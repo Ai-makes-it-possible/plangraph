@@ -52,7 +52,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     if let Some(answer) = pick.answer(state)? {
         if answer["owner_receipt_pending"] == true {
             let found = adapter
-                .recover_pick(&pick, None)?
+                .recover_pick(&pick)?
                 .ok_or("pick_admission_pending")?;
             if answer["run_id"] != found.run {
                 return Err("pick_admission_conflict".into());
@@ -69,7 +69,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     if pick.receipt.common.state == "dispatching" {
         // An absent answer cannot make it safe to ask another computer to start.
-        return match adapter.recover_pick(&pick, None)? {
+        return match adapter.recover_pick(&pick)? {
             Some(found) => settle(state, &mut pick, found, (o.clock)()),
             None => Err("pick_launch_outcome_unknown".into()),
         };
@@ -165,7 +165,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     let found = match found {
         Some(found) => found,
         None => adapter
-            .recover_pick(&pick, run)?
+            .recover_pick(&pick)?
             .ok_or("pick_admission_pending")?,
     };
     if run.is_some_and(|run| found.run != run) {
@@ -187,7 +187,7 @@ fn settle_refusal(
         .reason
         .clone()
         .ok_or("pick_state_invalid")?;
-    match adapter.recover_pick(pick, None) {
+    match adapter.recover_pick(pick) {
         Ok(Some(found)) => return settle(state, pick, found, clock()),
         Ok(None) => {
             start_record::result(state, clock(), pick.status_path()?, Err(&reason))?;

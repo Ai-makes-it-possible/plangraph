@@ -104,6 +104,19 @@ pub(super) fn check_placed_pick(state: &Path, launch: &Value) {
         String::from_utf8_lossy(&output.stderr).contains("dispatch ID"),
         "{output:?}"
     );
+    let mut sender_only = card.clone();
+    sender_only.as_object_mut().unwrap().remove("chain_pick");
+    sender_only.as_object_mut().unwrap().remove("pick_digest");
+    sender_only["batch_reason"] = json!("fix-round: fixture");
+    let output = batch_admission(&sender_only, |_| {});
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("invalid chain_pick"));
+
+    let mut supplied = card.clone();
+    supplied["claim_epochs"] = json!({KEY: 7});
+    let output = batch_admission(&supplied, |_| {});
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot carry supplied claim epochs"));
 
     let checkout = Path::new(card["repo"].as_str().unwrap());
     let branch = card["base_ref"].as_str().unwrap();
@@ -152,7 +165,16 @@ pub(super) fn check_placed_pick(state: &Path, launch: &Value) {
     other_pick.common.items[0].key = "plangraph:AAA-2".into();
     other_item["card"]["pick_digest"] = json!(other_pick.pick_digest());
     other_item["card"]["chain_pick"] = json!(other_pick);
-    for invalid in [no_steps, changed_steps, two_items, no_receipt, other_item] {
+    let mut sender_only_launch = launch.clone();
+    sender_only_launch["card"] = sender_only;
+    for invalid in [
+        no_steps,
+        changed_steps,
+        two_items,
+        no_receipt,
+        other_item,
+        sender_only_launch,
+    ] {
         let result = lane_request_with(state, invalid, |cmd| configure_owner(cmd, state, KEY));
         assert!(result.is_err(), "{result:?}");
     }

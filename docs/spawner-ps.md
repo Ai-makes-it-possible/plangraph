@@ -58,6 +58,8 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
+A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
+
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.
@@ -67,8 +69,10 @@ carry their reported reason in PS and the daemon log.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon
-waits for any current standalone reader to release the polling lock. An
-in-process wait for an unsettled run wakes the daemon poller for a new page.
+waits for the polling lock, then leaves 5 seconds between rounds with an open
+run and 25 seconds when its records and projection are idle. An in-process
+wait for an unsettled run wakes the daemon poller immediately. Concurrent waits
+can share a continuation binding within their own wait budgets.
 Origin receipts remain quarantined while awaiting valid owner evidence.
 For native writers and explicitly bound overflow receipts, the result reader
 and daemon fetch the full receipt before saving its end, including review
@@ -77,6 +81,7 @@ only an overflow flag use terminal metadata from the validated owner page.
 Saved ends survive outages and a later round can replace one with a newer
 owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
+The run journal checks the supervisor's monotonic handoff cutoff while holding its publication lock.
 The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal

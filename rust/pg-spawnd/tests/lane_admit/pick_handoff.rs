@@ -42,46 +42,37 @@ fn fixture_process() {
         fs::create_dir(&build).unwrap();
         let tools = owner_path(&state);
         let launch = json!({"card":card,"prompt":prompt,"launch":{"places":1,
-            "record":{"run_id":RUN,"run_kind":"native-codex","status":"running","role":"implement",
-                "repo":card["repo"],"base_ref":card["base_ref"],"host":OWNER,"tool_path":tools.to_str()}}});
+            "start":true,"starter_pid":std::process::id(),
+            "record":{"run_id":"run-originattempt","run_kind":"native-codex",
+                "status":"running","role":"implement","repo":card["repo"],
+                "base_ref":card["base_ref"],"host":OWNER,"tool_path":tools.to_str(),
+                "started":pg_worker_core::run::finalize::now()}}});
         check_placed_pick(&state, &launch);
+        let failed = root.join("fail-supervisor").exists();
+        let directory = state.join("runs").join(RUN);
+        if failed {
+            fs::create_dir_all(directory.join("writer-supervisor.lock")).unwrap();
+        }
         let response = lane_request_with(&state, launch, |cmd| {
             configure_owner(cmd, &state, KEY);
+            cmd.env("PG_SPAWND_BATCH_RUN_ID", RUN)
+                .env("PLANGRAPH_BUILD_MOUNTS", &build)
+                .env("PG_TEST_BUILD_MOUNT", &build);
         })
         .unwrap();
         assert_eq!(response["registration"][1], true);
-        if root.join("fail-supervisor").exists() {
-            let mut row = response["registration"][0].clone();
-            row["status"] = json!("failed");
-            row["ended"] = json!(1);
-            // A classified host fault can replace the generic error in the run row.
-            row["reason"] = json!("fixture_launch_fault");
-            lane_request_with(&state, json!({"launch":{"abort":row}}), |cmd| {
-                configure_owner(cmd, &state, KEY);
-            })
-            .unwrap();
-        } else {
-            // The real supervisor publishes its PID before the fixture refuses its live claim check.
-            let mut supervisor = Command::new(binary::spawnd());
-            configure_owner(&mut supervisor, &state, KEY);
-            let output = supervisor
-                .env("PLANGRAPH_BUILD_MOUNTS", &build)
-                .env("PG_TEST_BUILD_MOUNT", &build)
-                .arg("native-writer")
-                .arg(state.join("runs").join(RUN).join("native-request.json"))
-                .output()
-                .unwrap();
-            let page = lifecycle::page(&state, 0).unwrap();
-            assert!(
-                page["rows"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .any(|row| { row["run_id"] == RUN && row["supervisor_started"] == true }),
-                "{output:?}\n{page}"
-            );
-        }
+        assert_eq!(response["registration"][0]["run_id"], RUN);
+        assert_eq!(response["handed_off"], !failed, "{response}");
+        wait_for_fixture_run(&directory);
         let page = lifecycle::page(&state, 0).unwrap();
+        let rows = page["rows"].as_array().unwrap();
+        assert_ne!(rows[0]["supervisor_started"], true, "{page}");
+        assert_eq!(
+            rows.iter()
+                .any(|row| row["run_id"] == RUN && row["supervisor_started"] == true),
+            !failed,
+            "{page}"
+        );
         fs::write(
             root.join("owner-pages.json"),
             json!({"local":{"rows":[],"more":false},
@@ -99,6 +90,21 @@ fn fixture_process() {
             &env::vars().collect(),
             &args,
         ));
+    }
+}
+
+/// Wait for the fixture's supervisor to reach the terminal claim check before exporting owner rows.
+fn wait_for_fixture_run(directory: &Path) {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let row =
+            pg_worker_core::run::record_file::read_json(&directory.join("record.json")).unwrap();
+        if row["ended"].is_number() {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{row}");
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

@@ -75,6 +75,17 @@ fn current_pick_requires_live_unsettled_state() {
     write_waiting(&fixture_pick("run-expired", at - 3601));
     assert!(!has_current_pick(state).unwrap());
 
+    let terminal_holds = ["refused", "expired"].map(|terminal| {
+        let mut saved = fixture_pick(&format!("run-terminal{terminal}"), at);
+        saved.receipt.common.state = terminal.into();
+        saved.receipt.common.reason = Some("fixture terminal decision".into());
+        write_waiting(&saved);
+        assert!(saved.receipt.detail.expires > Utc::now());
+        assert!(saved.answer(state).unwrap().is_none());
+        has_current_pick(state).unwrap()
+    });
+    assert_eq!(terminal_holds, [false, false]);
+
     let mut saved = fixture_pick("run-current", at - 1);
     write_waiting(&saved);
     assert!(has_current_pick(state).unwrap());

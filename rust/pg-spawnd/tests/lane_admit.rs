@@ -96,6 +96,7 @@ mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
 #[path = "lane_admit/registration.rs"]
+#[cfg(target_os = "linux")]
 mod registration;
 
 /// Refuse an unassigned launch even when the launching process has its own item.
@@ -313,10 +314,13 @@ class Admitted(Exception):
     pass
 def stop_after_admission(*args):
     raise Admitted(json.dumps(real(*args)))
+async def inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
 try:
     with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), \
          patch.object(overflow, 'native_repo', return_value=Path('/')), \
          patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}), \
+         patch('asyncio.to_thread', inline), \
          patch('asyncio.create_subprocess_exec', return_value=probe), \
          patch.object(overflow, 'lane_admit', stop_after_admission):
         asyncio.run(overflow.native_spawn(service, card, options))

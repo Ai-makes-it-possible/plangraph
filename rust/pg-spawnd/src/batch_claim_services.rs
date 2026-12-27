@@ -1,6 +1,14 @@
 //! Read and verify launcher claim receipts through the Keeper boundary.
 use super::*;
 
+/// Only a complete launch-owned roster participates in the new claim lifecycle.
+pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
+    admission
+        .launch_claimed
+        .as_ref()
+        .is_some_and(|keys| !keys.is_empty() && keys.len() == admission.epochs.len())
+}
+
 impl Services {
     /// Confirm the process's configured login, without returning or storing its credential.
     pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
@@ -13,24 +21,17 @@ impl Services {
     }
 
     /// Verify the live holder and epoch for every admitted item without renewing the lease.
-    pub(in super::super) fn confirm(
-        &self,
-        items: &[String],
-        claimant: &str,
-        grants: &[Grant],
-    ) -> Result<(), String> {
-        if items.len() != grants.len() {
-            return Err("claim roster length differs".into());
-        }
-        items.iter().zip(grants).try_for_each(|(key, grant)| {
-            let mut show = self.keeper("show");
-            show.arg(key);
-            let (code, row) = invoke(show, 15, None, "show live claim")?;
-            if code != 0 || row["key"] != *key {
+    pub(in super::super) fn confirm(&self, claimant: &str, grants: &[Grant]) -> Result<(), String> {
+        grants.iter().try_for_each(|grant| {
+            let key = &grant.key;
+            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)?;
+            if row["error"] == "not_found" {
+                return Err(format!("Keeper claim on {key}: item missing"));
+            }
+            if row["key"] != *key || !row["state"].is_string() {
                 return Err(format!("Keeper did not return the live claim on {key}"));
             }
-            live_grant(Some(&row), key, claimant, grant)?;
-            Ok(())
+            live_grant(Some(&row), key, claimant, grant).map(|_| ())
         })
     }
 
@@ -61,13 +62,16 @@ impl Services {
             .collect()
     }
 
+    /// Select the claim checkpoint bound by the launcher or the standalone runner.
+    pub(in super::super) fn uses_launcher_admission(&self) -> bool {
+        self.claim_path
+            .file_name()
+            .is_some_and(|name| name == "admission.json")
+    }
+
     /// Resolve the chain admission for a launch-backed batch.
     pub(super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
-        if self
-            .claim_path
-            .file_name()
-            .is_none_or(|name| name != "admission.json")
-        {
+        if !self.uses_launcher_admission() {
             return Ok(None);
         }
         let state = self
@@ -77,6 +81,7 @@ impl Services {
             .ok_or("admission has no state root")?;
         chain_record::read(state, &self.run_id)
             .map_err(|error| error.to_string())?
+            .filter(|admission: &Receipt<Admission>| launch_owned(&admission.detail))
             .map(Some)
             .ok_or_else(|| "launcher admission missing".into())
     }
@@ -120,13 +125,15 @@ fn live_grant<'a>(
     claimant: &str,
     grant: &Grant,
 ) -> Result<&'a Value, String> {
-    row.filter(|row| {
-        key == grant.key
-            && row["key"] == key
-            && row["epoch"] == grant.epoch
-            && row["claimed_by"] == claimant
-            && row["state"] == "claimed"
-            && current_lease(row)
-    })
-    .ok_or_else(|| format!("Keeper claim on {key} does not match the admitted claimant and epoch"))
+    let reason = match row {
+        None => "item missing",
+        Some(row) if row["state"] != "claimed" => "item is no longer claimed",
+        Some(row) if row["claimed_by"] != claimant => "holder differs from the recorded claimant",
+        Some(row) if grant.key != key || row["epoch"] != grant.epoch => {
+            "epoch differs from the recorded grant"
+        }
+        Some(row) if !current_lease(row) => "lease is missing or expired",
+        Some(row) => return Ok(row),
+    };
+    Err(format!("Keeper claim on {key}: {reason}"))
 }

@@ -36,6 +36,11 @@ impl<'a> VerifiedPick<'a> {
             base_commit,
         })
     }
+
+    /// Return the authorization bound to the verified checkout.
+    pub(crate) fn receipt(&self) -> &'a Receipt<Pick> {
+        self.receipt
+    }
 }
 
 /// Refuse reuse of a registration when the caller changed its original authorization.
@@ -95,16 +100,12 @@ mod revision {
 
     pub(crate) struct RevisionCheck {
         pick: Receipt<Pick>,
-        before: Option<Value>,
+        before: Value,
     }
 
     impl RevisionCheck {
         /// Refuse a stale pick before claiming and keep the committed snapshot for the post-claim check.
-        pub(crate) fn capture(
-            card: &Value,
-            own: bool,
-            deadline: Instant,
-        ) -> Result<Option<Self>, String> {
+        pub(crate) fn capture(card: &Value, deadline: Instant) -> Result<Option<Self>, String> {
             if card["chain_pick"].is_null() {
                 return Ok(None);
             }
@@ -113,18 +114,13 @@ mod revision {
             let [item] = pick.common.items.as_slice() else {
                 return Err("pick must name one item".into());
             };
-            let before = if own {
-                let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline, true)
-                    .map_err(|error| format!("{}: {error}", item.key))?;
-                let changed = || format!("pick revision changed for {}", item.key);
-                let row = item_row(&snapshot, &item.key).ok_or_else(changed)?;
-                if row["state"] != "open" || !pick.detail.matches_item(item, row) {
-                    return Err(changed());
-                }
-                Some(snapshot)
-            } else {
-                None
-            };
+            let before = pg_spawnd::lane_keeper::claim_snapshot(deadline, true)
+                .map_err(|error| format!("{}: {error}", item.key))?;
+            let changed = || format!("pick revision changed for {}", item.key);
+            let row = item_row(&before, &item.key).ok_or_else(changed)?;
+            if row["state"] != "open" || !pick.detail.matches_item(item, row) {
+                return Err(changed());
+            }
             Ok(Some(Self { pick, before }))
         }
     }
@@ -143,33 +139,29 @@ mod revision {
         let item = &check.pick.common.items[0];
         let key = &item.key;
         let changed = || format!("pick revision changed for {key}");
-        let [live_revision] = live.as_slice() else {
+        if live.len() != 1 {
             return Err(changed());
-        };
-        if let Some(before) = &check.before {
-            let prior = item_row(before, key).ok_or_else(changed)?;
-            let current = item_row(after, key).ok_or_else(changed)?;
-            let next_epoch = prior["epoch"]
-                .as_u64()
-                .and_then(|epoch| epoch.checked_add(1));
-            if next_epoch != current["epoch"].as_u64()
-                || Pick::item_start_digest(prior) != Pick::item_start_digest(current)
-            {
-                return Err(changed());
-            }
-            let from = before["head_seq"].as_u64().ok_or_else(changed)?;
-            let through = after["head_seq"]
-                .as_u64()
-                .filter(|seq| *seq > from)
-                .ok_or_else(changed)?;
-            // A successful new grant on an open item writes one Keeper event and advances
-            // updated_at. When other events also intervened, verify the selected item's history.
-            if through - from > 1 {
-                verify_events(from, through, claimant, current, deadline)
-                    .map_err(|error| format!("{key}: {error}"))?;
-            }
-        } else if live_revision != &item.revision {
+        }
+        let prior = item_row(&check.before, key).ok_or_else(changed)?;
+        let current = item_row(after, key).ok_or_else(changed)?;
+        let next_epoch = prior["epoch"]
+            .as_u64()
+            .and_then(|epoch| epoch.checked_add(1));
+        if next_epoch != current["epoch"].as_u64()
+            || Pick::item_start_digest(prior) != Pick::item_start_digest(current)
+        {
             return Err(changed());
+        }
+        let from = check.before["head_seq"].as_u64().ok_or_else(changed)?;
+        let through = after["head_seq"]
+            .as_u64()
+            .filter(|seq| *seq > from)
+            .ok_or_else(changed)?;
+        // A successful new grant on an open item writes one Keeper event and advances
+        // updated_at. When other events also intervened, verify the selected item's history.
+        if through - from > 1 {
+            verify_events(from, through, claimant, current, deadline)
+                .map_err(|error| format!("{key}: {error}"))?;
         }
         Ok(vec![item.revision.clone()])
     }

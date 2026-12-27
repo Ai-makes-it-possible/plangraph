@@ -394,7 +394,8 @@ It records the launch result once per dispatch before settling the pick.
 The placed launcher checks the saved Keeper inputs before and after claiming and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
-receipt and evidence that the supervisor started. A terminal owner run that
+receipt and evidence that the supervisor took over from the starter. The
+registration's starter PID alone leaves the pick awaiting a start. A terminal owner run that
 never started a supervisor returns a refusal and permits one fresh authorization
 for the same pick when the Keeper status, dependencies, and launch inputs still
 agree with the original selection and the live gates pass.

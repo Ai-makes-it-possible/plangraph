@@ -41,11 +41,7 @@ fn read(env: &Env, card: &Value) -> Result<bool, String> {
 
 /// Require the forwarded dispatch identity and an exact local placement branch at its pinned commit.
 fn check_forwarded_pick(host: &str, card: &Value, pick: &Receipt<Pick>) -> Result<(), String> {
-    let sender = card["pick_sender_host"]
-        .as_str()
-        .filter(|sender| !sender.trim().is_empty())
-        .ok_or("missing pick sender host")?;
-    if sender == host {
+    if card["pick_sender_host"] == host {
         return Err("pick sender is this host and has no stored trial pick".into());
     }
     let key = &pick.common.batch_id;

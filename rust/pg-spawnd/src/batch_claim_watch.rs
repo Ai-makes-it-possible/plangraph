@@ -1,6 +1,7 @@
 //! Maintain the placed writer's epoch lease from the serving process.
+//! Only admissions for claims acquired by the placed launcher participate.
 use super::{
-    batch_services::Services,
+    batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
 };
 use pg_worker_core::{
@@ -125,7 +126,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
 
 const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
-const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
+pub(super) const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
 #[derive(Clone, Copy)]
 enum WriterState {
@@ -278,7 +279,7 @@ fn writer_state(
     WriterState::Active
 }
 
-/// A saved batch step transfers responsibility for the full admitted roster to the writer.
+/// Before the first step, a failed start has no saved work to resume.
 fn not_started(journal: &Value) -> bool {
     journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
 }
@@ -298,12 +299,13 @@ fn local_admission(state: &Path, run: &str) -> Result<Option<Receipt<Admission>>
         chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?;
     Ok(admission.filter(|row| {
         row.common.state == "admitted"
+            && launch_owned(&row.detail)
             && chain_record::owned(state, run, false).contains_key(Admission::FILE)
     }))
 }
 
-/// Reconcile one admission using the same authenticated principal as the launcher.
-fn maintain(
+/// Reconcile a local admission for claims acquired by its launcher.
+pub(super) fn maintain(
     state: &Path,
     run: &str,
     path: &Path,
@@ -376,27 +378,17 @@ fn maintain(
     );
     if let Some(reason) = release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
     {
-        release(
-            state,
-            admission,
-            &service,
-            reason,
-            now,
-            before_first_step || reason == INTERRUPTION_EXPIRED,
-            None,
-        )?;
+        release(state, admission, &service, reason, now, None)?;
         if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
             eprintln!("batch claim alarm for {run}: {reason}");
         }
         return Ok(());
     }
-    let (items, grants) = authorised_grants(&admission, &service, None)?;
+    let grants = admitted_grants(&admission)?;
+    let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
     let live = service.renewed_grants(&items, &grants)?;
     if live.len() < grants.len() {
-        for grant in live
-            .into_iter()
-            .filter(|grant| owns_epoch(&admission.detail, &grant.key))
-        {
+        for grant in live {
             service.release(grant, None)?;
         }
         save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
@@ -446,70 +438,34 @@ pub(crate) fn abort(
         &service,
         reason,
         chrono::Utc::now(),
-        true,
         Some(deadline),
     )
 }
 
-/// Verify that the serving Keeper login owns the recorded epochs.
-fn authorised_grants(
-    admission: &Receipt<Admission>,
-    service: &Services,
-    deadline: Option<Instant>,
-) -> Result<(Vec<String>, Vec<super::batch_services::Grant>), String> {
+fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String> {
     let items: Vec<_> = admission
         .common
         .items
         .iter()
         .map(|item| item.key.clone())
         .collect();
-    let grants = Services::admitted_grants(admission, &items)?;
-    if service.principal(deadline)? != admission.detail.claimant {
-        return Err(format!(
-            "serving Keeper login does not match claimant {}",
-            admission.detail.claimant
-        ));
-    }
-    Ok((items, grants))
-}
-
-/// A rollback can release an epoch only when admission recorded that the launch acquired it.
-fn owns_epoch(admission: &Admission, key: &str) -> bool {
-    admission
-        .launch_claimed
-        .as_ref()
-        .is_some_and(|keys| keys.contains(key))
+    Services::admitted_grants(admission, &items)
 }
 
 /// Release the recorded epochs and persist the terminal disposition before another pass.
-fn release(
+pub(super) fn release(
     state: &Path,
     admission: Receipt<Admission>,
     service: &Services,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
-    owned_only: bool,
     deadline: Option<Instant>,
 ) -> Result<(), String> {
-    if !owned_only
-        || admission
-            .detail
-            .epochs
-            .keys()
-            .any(|key| owns_epoch(&admission.detail, key))
-    {
-        let (_, grants) = authorised_grants(&admission, service, deadline)?;
-        for grant in grants
-            .iter()
-            .filter(|grant| !owned_only || owns_epoch(&admission.detail, &grant.key))
-        {
-            service.release(grant, deadline)?;
-        }
-    }
+    service.release_claims(&admitted_grants(&admission)?, deadline)?;
     save_release(state, admission, reason, now)
 }
 
-/// Retire the local admission after releasing its grants or abandoning an unaccepted handoff.
+/// Retire the local admission after its grants are released.
 fn save_release(
     state: &Path,
     mut admission: Receipt<Admission>,
@@ -532,42 +488,15 @@ mod tests {
     #[test]
     /// Run maintenance twice after a terminal disposition and count the actual Keeper requests.
     fn maintain_renews_resumable_runs_and_releases_ended_runs_once() {
-        exercise_maintenance(None);
+        exercise_maintenance();
     }
 
-    #[test]
-    /// A supervisor that refused before saving a PID leaves borrowed epochs alone.
-    fn refused_before_pid_keeps_borrowed_claim() {
-        exercise_maintenance(Some("borrowed-refused-before-pid"));
-    }
-
-    #[test]
-    /// A recorded PID is insufficient to consume a caller's epoch handoff.
-    fn exit_after_pid_before_first_step_keeps_borrowed_claim() {
-        exercise_maintenance(Some("borrowed-exit-after-pid"));
-    }
-
-    #[test]
-    /// A writer that failed after saving a step releases caller-provided epochs.
-    fn failure_after_first_step_releases_borrowed_claim() {
-        exercise_maintenance(Some("borrowed-failed-after-step"));
-    }
-
-    /// Drive maintenance through the saved state and Keeper calls for each selected case.
-    fn exercise_maintenance(selected: Option<&str>) {
+    /// Drive maintenance through the saved state and Keeper calls for each case.
+    fn exercise_maintenance() {
         let now = chrono::Utc::now();
         for (case, status, head, handoff, queue, interrupted, release) in [
             ("live", "running", false, false, None, false, false),
             ("keeper-closed", "running", false, false, None, false, true),
-            (
-                "keeper-closed-borrowed",
-                "running",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
             ("keeper-gone", "running", false, false, None, false, true),
             (
                 "keeper-offline",
@@ -633,79 +562,7 @@ mod tests {
             ("interrupted", "orphaned", false, false, None, true, false),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
-            (
-                "borrowed-registration-failed",
-                "",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-supervisor-exited",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-start-failed",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-refused-before-pid",
-                "refused",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-exit-after-pid",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-failed-after-step",
-                "failed",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
-            (
-                "borrowed-cancelled-after-step",
-                "cancelled",
-                false,
-                false,
-                None,
-                false,
-                true,
-            ),
         ] {
-            let added = matches!(
-                case,
-                "borrowed-refused-before-pid"
-                    | "borrowed-exit-after-pid"
-                    | "borrowed-failed-after-step"
-            );
-            if selected.map_or(added, |selected| selected != case) {
-                continue;
-            }
             let root = tempfile::tempdir().unwrap();
             let state = root.path();
             let run = "run-fixture";
@@ -730,11 +587,7 @@ mod tests {
                 },
                 detail: Admission {
                     implicit_launch: None,
-                    launch_claimed: Some(if case.starts_with("borrowed-") {
-                        Default::default()
-                    } else {
-                        ["demo:ONE".into()].into()
-                    }),
+                    launch_claimed: Some(["demo:ONE".into()].into()),
                     claimant: "fixture".into(),
                     epochs: [("demo:ONE".into(), 7)].into(),
                     computer: "fixture".into(),
@@ -743,30 +596,23 @@ mod tests {
                     reserved_head: None,
                 },
             };
-            if matches!(case, "keeper-closed" | "keeper-closed-borrowed") {
+            if case == "keeper-closed" {
                 admission.common.items.push(chain_record::Item {
                     key: "demo:TWO".into(),
                     revision: "r2".into(),
                 });
                 admission.detail.epochs.insert("demo:TWO".into(), 8);
-                if case == "keeper-closed" {
-                    admission
-                        .detail
-                        .launch_claimed
-                        .as_mut()
-                        .unwrap()
-                        .insert("demo:TWO".into());
-                }
+                admission
+                    .detail
+                    .launch_claimed
+                    .as_mut()
+                    .unwrap()
+                    .insert("demo:TWO".into());
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
-                let reason = if case == "borrowed-start-failed" {
-                    crate::lane_admit::START_FAILED
-                } else {
-                    case
-                };
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
-                    "started":started.timestamp(), "reason":reason, "exit_code": matches!(case, "signalled" | "borrowed-exit-after-pid").then_some(-9), "pid": (status == "running" || case == "borrowed-exit-after-pid").then_some(std::process::id()),
+                    "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running").then_some(std::process::id()),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -774,8 +620,7 @@ mod tests {
             if interrupted
                 || matches!(
                     case,
-                    "keeper-closed-borrowed"
-                        | "merged"
+                    "merged"
                         | "refused"
                         | "handed-over"
                         | "finished"
@@ -786,8 +631,6 @@ mod tests {
                         | "failed"
                         | "blocked"
                         | "repair-rounds-used-up"
-                        | "borrowed-failed-after-step"
-                        | "borrowed-cancelled-after-step"
                 )
             {
                 let step = if case == "landing-expired" {
@@ -840,7 +683,7 @@ mod tests {
                 .unwrap();
             }
             let heartbeat = match case {
-                "keeper-closed" | "keeper-closed-borrowed" => {
+                "keeper-closed" => {
                     r#"printf '%s\n' '{"results":[{"key":"demo:ONE","error":"locked"},{"key":"demo:TWO","epoch":8,"lease_until":"2099-01-01T00:00:00Z"}]}'; exit 2"#
                 }
                 "keeper-gone" => {
@@ -857,7 +700,6 @@ mod tests {
                     r#"#!/bin/sh
 printf '%s\n' "$1" >> calls
 case "$1" in
-whoami) printf '%s\n' '{{"name":"fixture"}}';;
 release)
     case "$3:$PG_EPOCH" in
         demo:ONE:7) printf '%s\n' '{{}}';;
@@ -907,26 +749,17 @@ esac
             let calls = fs::read_to_string(state.join("calls"));
             if release {
                 assert_eq!(saved.common.state, "released", "{case}");
-                if case.starts_with("borrowed-") && !case.ends_with("-after-step") {
-                    assert_eq!(
-                        calls.unwrap_err().kind(),
-                        std::io::ErrorKind::NotFound,
-                        "{case}"
-                    );
-                } else if matches!(
-                    case,
-                    "keeper-closed" | "keeper-closed-borrowed" | "keeper-gone"
-                ) {
+                if matches!(case, "keeper-closed" | "keeper-gone") {
                     let expected = if case == "keeper-closed" {
-                        "whoami\nheartbeat-batch\nrelease\n"
+                        "heartbeat-batch\nrelease\n"
                     } else {
-                        "whoami\nheartbeat-batch\n"
+                        "heartbeat-batch\n"
                     };
                     assert_eq!(calls.unwrap(), expected, "{case}");
                     assert_eq!(saved.common.reason.as_deref(), Some(KEEPER_CLAIM_ENDED));
                     assert_eq!(saved.common.attempt, 2);
                 } else {
-                    assert_eq!(calls.unwrap(), "whoami\nrelease\n", "{case}");
+                    assert_eq!(calls.unwrap(), "release\n", "{case}");
                 }
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
@@ -935,7 +768,7 @@ esac
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
                     calls.unwrap(),
-                    "whoami\nheartbeat-batch\nwhoami\nheartbeat-batch\n",
+                    "heartbeat-batch\nheartbeat-batch\n",
                     "{case}"
                 );
             }

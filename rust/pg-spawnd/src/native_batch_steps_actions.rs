@@ -120,7 +120,8 @@ impl Actions {
         let sample = disk_free(&mut self.host)?;
         self.require_disk(sample)?;
         let _guard = crate::writer_control::mutation_guard(&self.host.record_path)?;
-        if self.record["base_admitted"] == true && self.host.cwd.is_dir() {
+        let launched = self.services.uses_launcher_admission();
+        if self.host.cwd.is_dir() {
             self.host.verify_reserved_checkout(base)?;
         } else {
             self.host.prepare_at(Some(base))?;
@@ -132,8 +133,10 @@ impl Actions {
         self.record["admitted_base_sha"] = json!(base);
         self.host.save(&self.record)?;
         drop(_guard);
-        if self.services.claim_path.ends_with("admission.json") {
-            self.host.reserve_writer_branch()?;
+        if launched {
+            let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+            self.host
+                .reserve_writer_branch(|| self.services.renew(&self.items, claim))?;
         }
         Ok(Worktree {
             worktree: self
@@ -282,6 +285,15 @@ impl Actions {
     }
 }
 
+/// Set the terminal fields shared by the step runner and admission refusals.
+pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
+    record["exit_code"] = json!(code);
+    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+    record["reason"] = json!(reason);
+    record["error"] = json!(reason);
+    record["ended"] = json!(pg_worker_core::run::finalize::now());
+}
+
 impl StepActions for Actions {
     fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.restore_checkpoint(steps)
@@ -292,14 +304,10 @@ impl StepActions for Actions {
         if self.terminal_replay && self.record["exit_code"] == code {
             return Ok(());
         }
-        self.record["exit_code"] = json!(code);
         if let Ok(head) = self.host.head() {
             self.record["final_head"] = json!(head);
         }
-        self.record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-        self.record["reason"] = json!(reason);
-        self.record["error"] = json!(reason);
-        self.record["ended"] = json!(pg_worker_core::run::finalize::now());
+        record_outcome(&mut self.record, code, reason);
         self.host.save(&self.record)
     }
 
@@ -455,7 +463,15 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
-        let pushed = self.shell.push(head, stamp)?;
+        let services = &self.services;
+        let items = &self.items;
+        let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+        let pushed = self.shell.push_checked(head, stamp, || {
+            if services.uses_launcher_admission() {
+                services.renew(items, claim)?;
+            }
+            Ok(())
+        })?;
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;
         Ok(pushed)
@@ -483,12 +499,18 @@ impl StepActions for Actions {
         run: u64,
         attempt: u32,
     ) -> Result<TrainJoin, String> {
-        self.renew()?;
+        let launcher_claim = self.services.uses_launcher_admission();
+        if !launcher_claim {
+            self.renew()?;
+        }
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
         if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
             return Err("train join differs from the recorded CI attempt".into());
+        }
+        if launcher_claim {
+            self.renew()?;
         }
         self.services.train_join(head, pr, ci)
     }

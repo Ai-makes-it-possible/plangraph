@@ -25,19 +25,24 @@ The serving daemon checks the Unix socket or Windows pipe before recovering runs
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
-After the sandbox probe, the launcher calls Rust on a worker thread. Rust
-replays a saved registration before admission, then checks the lane and claims
-the batch under its own lock. Under the host lock it checks for replay again,
-counts places using the admitted roster, and publishes the supervisor request
-and journaled run record. A failed registration or supervisor start returns
-only the epochs the launch acquired. A failed supervisor start also saves the reason as `error`
-so `plangraph-spawn spawn --wait` can print it.
-Direct registration has a 60-second limit. Batch registration has an 11-minute
-limit, including the existing claim retry window of up to 10 minutes and time
-for rollback. Its Git and Keeper calls share the registration deadline. The launcher waits 65 seconds for ordinary admission and abort, and 720 seconds for a registration with a `batch_steps` object. Forwarded batch launches give the SSH launch call 810 seconds. After staging or a refused host, the adapter starts a batch only when its remaining budget covers the launch and cleanup. The private request carries the registration state directory so the supervisor and step runner use the state selected by `--state`.
+Ordinary cards and cards with supplied epochs use the 60-second lane check and
+the existing Python registration under the host lock. A Linux writer card with
+`batch_steps` and no supplied epochs uses Rust registration after its sandbox
+probe. A replay returns the existing run. A fresh registration checks lanes
+and acquires the claim under the batch lock, then counts places and publishes
+the private supervisor request and run record under the host lock.
+The detached caller shares its 180-second admission window with the registration.
+Git and Keeper calls stop early enough to replay and return a late grant. The
+final SSH hop carries the target cutoff and a run ID. If the reply is lost,
+the origin returns that ID so the caller can query the target's state.
+The private request carries the state selected by `--state`.
+After publication, the receipt identifies the durable run while the supervisor
+prepares the checkout.
 
 Named feeder picks travel on the card as `chain_pick`, `pick_digest` and
-`pick_sender_host`. Before taking either admission lock or claiming, the
+`pick_sender_host`. The receiving computer requires the forwarded authorization,
+one item, and the exact placement branch and pinned step configuration. A pick
+that carries its own claim epochs is refused. Before taking either admission lock or claiming, the
 launcher resolves the base ref under its work deadline. The placed launcher
 checks that commit against the Keeper admission and uses the new run ID when
 it writes `chain/pick.json` before publishing the run. A replay compares the
@@ -45,10 +50,18 @@ saved pick, authorization, checkout and pinned commit to the incoming values.
 A new placement branch at the same commit can recover the existing registration. The
 supplied brief stays bound to the pick digest. When the
 runner renders the writer's instructions, it uses the run owner's status file.
+The feeder settles a lost start reply from the owner's lifecycle page. The
+starter's PID records registration ownership until the supervisor takes over.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
-The `lane-admit` verb receives registration in a `launch` object and returns a
-lane-check response when called without it.
+The `lane-admit` verb receives batch registration in a `launch` object. The
+published record carries the starter's PID, process start and stderr path until
+the native supervisor takes ownership. Capacity reconciliation closes a run
+whose starter exited before that handoff. Retry and daemon maintenance return
+the abandoned run's epochs.
+A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
+a refusal. A live supervisor keeps its registration. A late supervisor reads the
+retirement under the same lock and exits with the stored reason before entering a step.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies
@@ -57,3 +70,5 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
+
+A queued native batch checks ownership and records its roster before waiting for capacity. The supervisor must claim ownership before the stored monotonic work cutoff for the current boot. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution.

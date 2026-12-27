@@ -3,6 +3,226 @@ use super::*;
 use pg_worker_core::{executable_test_support::write_private_executable, git_test_support};
 use std::{fs, process::Command};
 
+/// Publish a starter record and a request the real supervisor can open.
+fn pending_start(state: &Path, remaining: Duration) -> (std::path::PathBuf, Value) {
+    let directory = run_dir(state, "run-handoff").unwrap();
+    let path = directory.join("record.json");
+    let cutoff = monotonic_nanos().unwrap() + remaining.as_nanos() as u64;
+    let pending = json!({"run_id":"run-handoff","run_kind":"native-codex","status":"running",
+        "registration_starter_pid":1,"supervisor_pid":1,
+        "registration_work_boot_id":boot_id().unwrap(),"registration_work_deadline_ns":cutoff});
+    lifecycle::publish(state, &path, &pending).unwrap();
+    write(
+        &directory.join("native-request.json"),
+        &json!({"card":{},"state_root":state,"record_path":path,"prompt":"Plan item: demo:ONE"}),
+    )
+    .unwrap();
+    (path, pending)
+}
+
+/// A saved abort refuses the real supervisor, and an earlier handoff keeps its owner.
+#[test]
+fn startup_abort_and_supervisor_handoff_have_one_winner() {
+    use crate::native_writer_host::take_supervisor;
+    for handoff_first in [true, false] {
+        let state = tempfile::tempdir().unwrap();
+        let state = state.path();
+        let (path, pending) = pending_start(state, Duration::from_secs(5));
+        let owned = handoff_first.then(|| {
+            take_supervisor(state, &path).unwrap();
+            read_json(&path).unwrap()
+        });
+        let mut stopped = false;
+        let result = abort_start(
+            state,
+            &path,
+            &pending,
+            ADMISSION_TIMEOUT,
+            Instant::now() + Duration::from_secs(1),
+            || stopped = true,
+        )
+        .unwrap();
+        if let Some(owned) = owned {
+            assert_eq!(result, owned);
+            assert!(!stopped);
+        } else {
+            assert!(stopped);
+            assert_eq!(result["status"], "failed");
+            assert_eq!(
+                take_supervisor(state, &path).unwrap_err(),
+                result["reason"].as_str().unwrap()
+            );
+            // Leave the abort journaled with its projection still pending, as after a crash.
+            let watermark = state.join("run-lifecycle/published");
+            let completed: u64 = fs::read_to_string(&watermark).unwrap().parse().unwrap();
+            fs::write(watermark, (completed - 1).to_string()).unwrap();
+            write(&path, &pending).unwrap();
+            assert_eq!(
+                take_supervisor(state, &path).unwrap_err(),
+                "writer no longer awaits its supervisor"
+            );
+            assert_eq!(read_json(&path).unwrap(), result);
+        }
+    }
+}
+
+/// A starter abort keeps an already cancelled run and its original outcome.
+#[test]
+fn startup_abort_preserves_a_cancelled_run() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, Duration::from_secs(5));
+    let mut cancelled = pending.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["ended"] = json!(3);
+    lifecycle::publish(state, &path, &cancelled).unwrap();
+    let result = abort_start(
+        state,
+        &path,
+        &pending,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_secs(1),
+        || {},
+    )
+    .unwrap();
+    assert_eq!(result, cancelled);
+    assert_eq!(read_json(&path).unwrap(), cancelled);
+}
+
+/// A future UTC cutoff cannot substitute for a live cutoff on the current boot.
+#[test]
+fn startup_cutoff_refuses_late_supervisor_before_steps() {
+    let state = tempfile::tempdir().unwrap();
+    let (path, mut pending) = pending_start(state.path(), Duration::from_secs(60));
+    pending["registration_work_deadline_ms"] =
+        json!(chrono::Utc::now().timestamp_millis() + 60_000);
+    let request = path.with_file_name("native-request.json");
+    let launch = read_json(&request).unwrap();
+    for (field, value) in [
+        ("registration_work_deadline_ns", json!(0)),
+        ("registration_work_boot_id", json!("different-boot")),
+        ("registration_work_deadline_ns", Value::Null),
+    ] {
+        let mut row = pending.clone();
+        row[field] = value;
+        write(&path, &row).unwrap();
+        let error = crate::native_writer_host::start_registered(&launch, &request).unwrap_err();
+        assert_eq!(error, ADMISSION_TIMEOUT);
+        assert!(!path.with_file_name("batch-brief.md").exists());
+        assert_eq!(read_json(&path).unwrap(), row);
+    }
+}
+
+/// A lock held through the rollback budget must still leave the child reaped.
+#[test]
+fn startup_abort_reaps_child_when_admission_lock_times_out() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, Duration::ZERO);
+    let lock = crate::state::writer_admission_lock_for(state, Duration::ZERO).unwrap();
+    let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let result = abort_start(
+        state,
+        &path,
+        &pending,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_millis(50),
+        || {
+            child.kill().unwrap();
+            child.wait().unwrap();
+        },
+    );
+    let reaped = child.try_wait().unwrap().is_some();
+    if !reaped {
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+    drop(lock);
+    assert!(reaped);
+    assert_eq!(result.unwrap(), pending);
+    assert!(crate::native_writer_host::take_supervisor(state, &path).is_err());
+    assert!(!path.with_file_name("batch-brief.md").exists());
+}
+
+/// An exhausted caller budget must refuse before checking lanes or writing a claim.
+#[test]
+fn registration_rejects_an_elapsed_caller_deadline() {
+    let state = tempfile::tempdir().unwrap();
+    let request = json!({
+        "record":{"run_id":"run-expired"},
+        "prompt":"Plan item: demo:ONE",
+        "card":{"batch_steps":{}},
+        "admission_until":1,
+    });
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let error = register(state.path(), &request, &args, |_, _, _| {
+        panic!("expired admission reached the lane guard")
+    })
+    .unwrap_err();
+    assert_eq!(error, ADMISSION_TIMEOUT);
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+}
+
+/// Inventory reconciliation must free a registration whose starter has exited.
+#[test]
+fn registration_reaps_a_dead_starter_through_writer_capacity() {
+    const FIXTURE: &str = "PG_REGISTRATION_STARTER_FIXTURE";
+    const CHILD: &str = "PG_REGISTRATION_STARTER_CHILD";
+    let run_child = || {
+        let mut command = Command::new(env::current_exe().unwrap());
+        command.args(["--exact", std::thread::current().name().unwrap()]);
+        command
+    };
+    let Some(path) = env::var_os(FIXTURE) else {
+        let state = tempfile::tempdir().unwrap();
+        let output = run_child().env(FIXTURE, state.path()).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let path = run_dir(state.path(), "run-starter")
+            .unwrap()
+            .join("record.json");
+        let saved = read_json(&path).unwrap();
+        let occupancy =
+            decision_before(&json!({"state":state.path(),"places":1}), "capacity", None).unwrap();
+        assert_eq!(occupancy, json!([0, 1]));
+        assert_eq!(read_json(&path).unwrap()["status"], "failed");
+        assert!(saved["supervisor_pid"].is_u64());
+        assert!(saved["supervisor_pid_start"].is_u64());
+        assert_eq!(
+            saved["supervisor_stderr_path"],
+            json!(state.path().join("starter.log"))
+        );
+        return;
+    };
+    if env::var_os(CHILD).is_none() {
+        let output = run_child().env(CHILD, "1").output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let state = Path::new(&path);
+    let directory = run_dir(state, "run-starter").unwrap();
+    let mut record = json!({"run_id":"run-starter","status":"running",
+        "run_kind":"native-codex","role":"implement","started":1,
+        "supervisor_stderr_path":state.join("starter.log")});
+    let work = Instant::now() + Duration::from_secs(15);
+    annotate_starter(
+        &mut record,
+        crate::lane_admit::AdmissionDeadline {
+            work,
+            end: work + BATCH_ROLLBACK_WINDOW,
+        },
+    )
+    .unwrap();
+    save_launch(
+        state,
+        &directory,
+        &json!({"prompt":"work"}),
+        &json!({"item_keys":["demo:ONE"]}),
+        record,
+        None,
+    )
+    .unwrap();
+}
+
 /// A timed-out registration recovers its exact request and returns the acquired epoch.
 #[test]
 fn timed_out_registration_returns_the_claim_when_keeper_answers() {
@@ -87,6 +307,7 @@ esac
             Ok(args)
         },
         deadline,
+        None,
     )
     .unwrap_err();
     assert!(error.contains("timed out"), "{error}");

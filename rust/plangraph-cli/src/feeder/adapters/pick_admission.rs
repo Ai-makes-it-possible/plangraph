@@ -6,6 +6,7 @@ use crate::feeder::{
 };
 use pg_worker_core::run::{
     chain_record::{self, Admission, Pick, Receipt, Step},
+    lifecycle::native_supervisor_started,
     record::{is_terminal_status, valid_run_id},
     review_signal::is_origin_copy,
 };
@@ -35,14 +36,13 @@ impl<T: Transport> Adapters<'_, T> {
         }
         let mut row = reply.clone();
         row["chain"] = Value::Object(chain);
-        admission(&row, pick, true)
+        admission(&row, pick)
     }
 
     /// Page every configured owner, including owners other than the host that sent the request.
     pub(in crate::feeder) fn recover_pick(
         &self,
         pick: &Saved,
-        acknowledged: Option<&str>,
     ) -> Result<Option<PickAdmission>, String> {
         let end = Instant::now() + Duration::from_secs(30);
         let mut cursor = pick.cursor(&self.state)?;
@@ -58,8 +58,7 @@ impl<T: Transport> Adapters<'_, T> {
                 .ok_or("pick_admission_unavailable")?;
             for host in std::iter::once(&page["local"]).chain(hosts.values()) {
                 for row in host["rows"].as_array().into_iter().flatten() {
-                    let acknowledged = acknowledged.is_some_and(|run| row["run_id"] == run);
-                    if let Some(result) = admission(row, pick, acknowledged)? {
+                    if let Some(result) = admission(row, pick)? {
                         found.insert(result.run.clone(), result);
                     }
                 }
@@ -94,11 +93,7 @@ impl<T: Transport> Adapters<'_, T> {
 }
 
 /// Bind both receipts and distinguish registration from a supervisor start.
-fn admission(
-    row: &Value,
-    pick: &Saved,
-    acknowledged: bool,
-) -> Result<Option<PickAdmission>, String> {
+fn admission(row: &Value, pick: &Saved) -> Result<Option<PickAdmission>, String> {
     let claim = &row["chain"][Admission::FILE];
     if claim["batch_id"] != pick.id() || is_origin_copy(row) {
         return Ok(None);
@@ -112,8 +107,7 @@ fn admission(
     {
         return Err("pick_admission_conflict".into());
     }
-    let supervisor_started = row["supervisor_started"] == true
-        || row["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0);
+    let supervisor_started = native_supervisor_started(row);
     if pick.receipt.detail.previous_unstarted_run.as_deref() == Some(run) {
         return if supervisor_started {
             Err("pick_admission_conflict".into())
@@ -133,7 +127,7 @@ fn admission(
     let unstarted = !supervisor_started
         && row["ended"].is_number()
         && row["status"].as_str().is_some_and(is_terminal_status);
-    if !unstarted && (row["status"] == "refused" || (!acknowledged && !supervisor_started)) {
+    if !unstarted && (row["status"] == "refused" || !supervisor_started) {
         return Ok(None);
     }
     Ok(Some(PickAdmission {

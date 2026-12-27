@@ -1,28 +1,40 @@
 //! Bind the binary's batch command to an admitted native run under its supervisor lock.
 use super::{
-    batch_services::Services, batch_steps_actions::Actions, commands, output, Driver, Host,
+    batch_services::Services,
+    batch_steps_actions::{record_outcome, Actions},
+    commands, output, Driver, Host,
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
-    chain_record::{self, Admission},
+    chain_record::{self, Admission, Step},
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     io::Write,
     path::{Path, PathBuf},
     process::Command,
 };
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
+    report_exit(dispatch(argv, out))
+}
+
+/// Dispatch a batch while preserving the outcome for its registered supervisor.
+fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli::Refusal> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
-    let result = batch_steps_cli::dispatch_native(
+    batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,
         admit,
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
-    );
+    )
+}
+
+/// Preserve the command's exit status and error output.
+fn report_exit(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), String> {
     match result {
         Ok(0) => Ok(()),
         Ok(code) => std::process::exit(code),
@@ -35,10 +47,7 @@ pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String
 }
 
 /// Hand the placed launcher registration to the existing step runner.
-pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
-    let record = &request["record"];
-    let card = &request["card"];
-    let pins = &card["batch_steps"];
+pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
     let state = pg_spawnd::state::resolve_state(request["state_root"].as_str(), |key| {
         std::env::var_os(key)
     })?;
@@ -47,6 +56,89 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     if !matches_record_path(request, &directory.join("record.json")) {
         return Err("registration record is outside the configured native run directory".into());
     }
+    let record_path = directory.join("record.json");
+    take_supervisor(&state, &record_path)?;
+    let result = registered_steps(request, &path, &state, directory);
+    if let Err(error) = &result {
+        // A launch error before the runner takes over still belongs to the returned run.
+        if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
+            let current = commands::read_record(&record_path)?;
+            if current["status"] == "running" && current["ended"].is_null() {
+                commands::refuse_start(current, &record_path, 6, error.clone())?;
+            }
+        }
+    } else {
+        refill_writer_host();
+    }
+    result
+}
+
+/// Give an active feeder timer an immediate turn after a writer completes.
+fn refill_writer_host() {
+    use std::{process::Stdio, time::Duration};
+    let systemctl = |args: &[&str]| {
+        let mut command = Command::new("systemctl");
+        command.arg("--user").args(args).stdin(Stdio::null());
+        pg_worker_core::host_command::capture_with_environment(&mut command, Duration::from_secs(5))
+            .is_ok_and(|output| output.status.success())
+    };
+    if systemctl(&["is-active", "--quiet", "pg-feeder.timer"])
+        && !systemctl(&["start", "--no-block", "pg-feeder.service"])
+    {
+        eprintln!("native writer finished but the feeder could not be started");
+    }
+}
+
+/// Replace the starter identity before any setup that could outlive its process.
+pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
+    let _owner = crate::writer_control::supervisor_guard(path)?;
+    let record = commands::read_record(path)?;
+    if record["registration_starter_pid"].is_null() {
+        return Ok(());
+    }
+    if record["status"] != "running" {
+        return Err(record["reason"]
+            .as_str()
+            .unwrap_or("writer is no longer running")
+            .to_owned());
+    }
+    if !crate::lane_admit::awaiting_supervisor(&record) {
+        return Err("writer already has a supervisor".into());
+    }
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+        .ok_or("cannot identify the batch supervisor")?;
+    let mut owned = record.clone();
+    owned["supervisor_pid"] = json!(pid);
+    owned["supervisor_pid_start"] = json!(start);
+    owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
+    pg_worker_core::run::lifecycle::publish_recovered_before(
+        state,
+        path,
+        &record,
+        &owned,
+        crate::lane_admit::supervisor_cutoff(&record)?,
+    )
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into(),
+        _ => error.to_string(),
+    })?;
+    if commands::read_record(path)?["supervisor_pid"] != pid {
+        return Err("writer no longer awaits its supervisor".into());
+    }
+    Ok(())
+}
+
+/// Render the private step inputs and run them on the admitted host.
+fn registered_steps(
+    request: &Value,
+    path: &Path,
+    state: &Path,
+    directory: &Path,
+) -> Result<(), String> {
+    let record = &request["record"];
+    let card = &request["card"];
+    let pins = &card["batch_steps"];
     let brief = directory.join("batch-brief.md");
     pg_worker_core::run::record_io::atomic_write_private(
         &brief,
@@ -83,7 +175,11 @@ pub(super) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     std::env::set_var("PATH", text(record, "tool_path")?);
     std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
     std::env::set_var("PLANGRAPH_SPAWN_STATE", state);
-    execute(&args, &mut std::io::stdout())
+    let result = dispatch(&args, &mut std::io::stdout());
+    if let Err(error) = &result {
+        return Err(error.to_string());
+    }
+    report_exit(result)
 }
 
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {
@@ -196,14 +292,44 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let owner = crate::writer_control::supervisor_guard(&path)?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
+    if record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED {
+        return Err(crate::lane_admit::ABANDONED.into());
+    }
+    if record["status"] == "running"
+        && record["registration_starter_pid"].is_u64()
+        && crate::lane_admit::awaiting_supervisor(&record)
+    {
+        return Err("writer awaits its supervisor".into());
+    }
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
-    let launched = card["admission_run_id"].is_string();
+    if let Some(epochs) =
+        pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
+    {
+        let reason = "batch-steps cannot resume with caller-supplied claim epochs";
+        let released = release_supplied_epochs(&state, id, card, args, &epochs, reason)
+            .map_err(|error| format!("{reason}; could not return saved claims: {error}"))?;
+        if released {
+            // The admission release republishes the run snapshot.
+            let current = commands::read_record(&path)?;
+            if current["status"] == "running" {
+                let mut ended = current.clone();
+                record_outcome(&mut ended, 2, Some(reason));
+                pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &current, &ended)
+                    .map_err(|error| {
+                        format!("{reason}; could not finalize the run record: {error}")
+                    })?;
+            }
+        }
+        return Err(reason.into());
+    }
+    let launched = super::launch_claim::registered(card);
     if launched {
         let admission = chain_record::read::<Admission>(&state, id)
             .map_err(|error| error.to_string())?
+            .filter(|receipt| super::batch_services::launch_owned(&receipt.detail))
             .ok_or("launcher admission missing")?;
         super::launch_claim::bind(&admission, card, &args.items)?;
         let placed = record["host"].as_str().ok_or("writer computer missing")?;
@@ -338,6 +464,42 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         },
         actions,
     ))
+}
+
+/// Confirm release of a matching local admission, returning its epochs if still held.
+fn release_supplied_epochs(
+    state: &Path,
+    run: &str,
+    card: &Value,
+    args: &Args,
+    epochs: &BTreeMap<String, u64>,
+    reason: &str,
+) -> Result<bool, String> {
+    let Some(admission) =
+        chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?
+    else {
+        return Ok(false);
+    };
+    if card["admission_run_id"] != run
+        || card["batch_id"].as_str().unwrap_or(run) != admission.common.batch_id
+        || admission.detail.epochs != *epochs
+        || super::batch_services::launch_owned(&admission.detail)
+        || !chain_record::owned(state, run, false).contains_key(Admission::FILE)
+    {
+        return Err("caller-supplied epochs do not match a local admission".into());
+    }
+    super::launch_claim::bind(&admission, card, &args.items)?;
+    if admission.common.state != "released" {
+        let service = super::launch_claim::services(
+            admission.common.repository.clone(),
+            &admission.common.batch_id,
+            admission.detail.base_commit.clone(),
+            run,
+            args.repo.clone(),
+        );
+        super::claim_watch::release(state, admission, &service, reason, chrono::Utc::now(), None)?;
+    }
+    Ok(true)
 }
 
 /// A fresh run needs canonical provider executables; every restart (`resume`) keeps the card's

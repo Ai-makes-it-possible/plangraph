@@ -5,3 +5,4 @@ The launcher checks a trial pick's Keeper inputs before and after claiming. Admi
 A forwarded pick can recover its registration through a new placement branch at the authorized commit. Expired or settled local picks stop blocking unrelated forwarded dispatches.
 The forwarding computer verifies the stored dispatch. The receiving computer checks the sender, dispatch ID and exact placement branch against the carried pick. The launcher resolves the base within its deadline before locks and claims and uses the saved values for replay.
 The native supervisor renders a picked writer's report path from the receiving run directory.
+The trial launch uses native batch registration and counts the writer as started once its supervisor takes ownership. Partial forwarded pick cards and picks carrying their own claim epochs are refused.

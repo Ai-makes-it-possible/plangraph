@@ -60,6 +60,55 @@ fn native_batch_provider_exact_attempt_and_idempotent_join() {
     );
 }
 
+/// Replaying a rolled-back Keeper request must leave the checkpoint absent.
+#[test]
+fn closing_round_returns_grants_and_does_not_checkpoint_their_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut services = fixture(dir.path());
+    services.claim_path = dir.path().join("checkpoint/claim.json");
+    write_private_executable(
+        dir.path().join("pg"),
+        format!(
+            r#"#!/bin/sh
+live='{{"results":[{{"key":"demo:ONE","epoch":17,"lease_until":"{LEASE}"}},{{"key":"demo:TWO","epoch":18,"lease_until":"{LEASE}"}}]}}'
+case "$1" in
+claim-batch)
+  if [ ! -e requested ]; then touch checkpoint; fi
+  printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> requested
+  printf '%s\n' "$live";;
+heartbeat-batch)
+  if [ -e released ]; then
+    printf '%s\n' '{{"results":[{{"key":"demo:ONE","error":"bad_state"}},{{"key":"demo:TWO","error":"bad_state"}}]}}'
+    exit 2
+  fi
+  printf '%s\n' "$live";;
+release) printf '%s %s\n' "$3" "$PG_EPOCH" >> released; printf '{{}}';;
+*) exit 99;;
+esac
+"#,
+        ),
+    );
+    let items = ["demo:ONE".into(), "demo:TWO".into()];
+    let error = services.claim(&items).unwrap_err();
+    assert!(error.contains("cannot save batch claim"), "{error}");
+    assert_eq!(
+        fs::read_to_string(dir.path().join("released")).unwrap_or_default(),
+        "demo:ONE 17\ndemo:TWO 18\n",
+        "{error}"
+    );
+    assert!(!services.claim_path.exists());
+
+    // The write failure is no longer present, but the process stopped before journaling it.
+    fs::remove_file(dir.path().join("checkpoint")).unwrap();
+    let error = services.claim(&items).unwrap_err();
+    assert!(error.contains("did not renew every saved epoch"), "{error}");
+    let requests = fs::read_to_string(dir.path().join("requested")).unwrap();
+    let requests: Vec<_> = requests.lines().collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[0], requests[1]);
+    assert!(!services.claim_path.exists());
+}
+
 #[test]
 fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let dir = tempfile::tempdir().unwrap();
@@ -71,17 +120,19 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
     let request = Services::new_claim_request();
     assert!(services
-        .request_claim(&items, &request, deadline)
+        .request_claim(&items, &request, Some(deadline))
         .unwrap_err()
         .contains("unknown"));
     assert!(!dir.path().join("released").exists());
-    let refused = services.request_claim(&items, &request, deadline).unwrap();
+    let refused = services
+        .request_claim(&items, &request, Some(deadline))
+        .unwrap();
     assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
     for grant in refused.grants {
         services.release(&grant, Some(deadline)).unwrap();
     }
     let granted = services
-        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
         .unwrap();
     assert!(granted.refusal.is_none());
     let grants = granted.grants;
@@ -113,7 +164,7 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
         .request_claim(
             &["demo:ONE".into()],
             &Services::new_claim_request(),
-            deadline,
+            Some(deadline),
         )
         .unwrap();
     assert!(answer.grants.is_empty());
@@ -138,7 +189,7 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
     let answer = services
-        .request_claim(&items, &Services::new_claim_request(), deadline)
+        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
         .unwrap();
     assert!(answer.refusal.is_some());
     assert_eq!(answer.grants[0].epoch, 17);

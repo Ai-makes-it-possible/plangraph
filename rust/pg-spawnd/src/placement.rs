@@ -349,15 +349,12 @@ fn spawn_adapter(state: &Path, args: &Args, flags: Vec<String>) -> Result<Value,
         })
         .transpose()?
         .unwrap_or(0.0);
-    let launch_budget = crate::lane_admit::spawn_adapter_budget(
-        args.get("card")
-            .is_some_and(|card| card["batch_steps"].is_object()),
-    );
-    Duration::try_from_secs_f64(launch_budget.as_secs_f64() + wait)
+    // Preserve the adapter duration limit before admission can start a run.
+    Duration::try_from_secs_f64(380.0 + wait)
         .map_err(|_| parameter("wait_seconds exceeds the supported adapter duration"))?;
     argv.extend(["--".into(), prompt.into()]);
     // The origin may wait five minutes for a worker before returning a receipt.
-    let mut record = native_call(state, &argv, launch_budget)?;
+    let mut record = native_call(state, &argv, Duration::from_secs(380))?;
     crate::run_owner_client::wait_spawn(state, &mut record, Duration::from_secs_f64(wait))?;
     Ok(record)
 }

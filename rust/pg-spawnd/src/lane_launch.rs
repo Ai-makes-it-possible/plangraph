@@ -3,10 +3,7 @@
 
 use crate::lane_branches::WithBranches;
 use crate::lane_guard::{admit, check_keys, Observed, Refusal};
-use std::{
-    path::Path,
-    time::{Duration, Instant},
-};
+use std::{path::Path, time::Instant};
 
 /// The refusal used when a native admission exhausted its single work budget.
 pub const ADMISSION_TIMEOUT: &str = "writer admission timed out";
@@ -44,15 +41,7 @@ pub fn check_writer_lanes(
     reason: Option<&str>,
     keeper: impl FnOnce(&[String], Option<&Path>, Option<&str>) -> Result<bool, Refusal>,
 ) -> Result<Option<String>, Refusal> {
-    check_writer_lanes_before(
-        state,
-        repo,
-        push_ref,
-        keys,
-        reason,
-        Instant::now() + Duration::from_secs(60),
-        keeper,
-    )
+    check_writer_lanes_before(state, repo, push_ref, keys, reason, None, keeper)
 }
 
 /// Check the writer's lanes using the caller's absolute deadline for Git and Keeper reads.
@@ -62,7 +51,7 @@ pub fn check_writer_lanes_before(
     push_ref: Option<&str>,
     keys: &[String],
     reason: Option<&str>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     keeper: impl FnOnce(&[String], Option<&Path>, Option<&str>) -> Result<bool, Refusal>,
 ) -> Result<Option<String>, Refusal> {
     let reason = reason.map(str::trim);
@@ -84,7 +73,7 @@ pub fn check_writer_lanes_before(
             deadline,
         },
     );
-    if Instant::now() >= deadline {
+    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
         return Err(Refusal {
             code: "writer_admission_timeout",
             message: ADMISSION_TIMEOUT.into(),

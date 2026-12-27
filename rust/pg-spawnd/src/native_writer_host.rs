@@ -861,6 +861,8 @@ pub(crate) use commands::{execute, resume, resume_saved};
 mod batch_steps;
 #[cfg(target_os = "linux")]
 pub(crate) use batch_steps::execute as execute_batch_steps;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use batch_steps::{start_registered, take_supervisor};
 #[path = "native_writer_base.rs"]
 mod base;
 #[cfg(target_os = "linux")]
@@ -874,6 +876,7 @@ pub(crate) use launch_claim::saved_run as saved_batch_launch;
 #[cfg(target_os = "linux")]
 pub(crate) use launch_claim::{
     admit as admit_batch_launch_claim, lock_launch as lock_batch_launch,
+    registered as has_registered_batch_claim,
 };
 #[cfg(target_os = "linux")]
 #[path = "batch_claim_watch.rs"]

@@ -158,19 +158,23 @@ impl Placed {
         let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
             "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
-            "batch_steps":steps});
+            "pick_sender_host":"fixture-controller","batch_steps":steps});
         Self { state, repo, card }
     }
 
     /// Submit to the executable registration endpoint used by native_spawn on the receiving host.
     fn register(&self, run: &str, card: &Value) -> Result<Value, String> {
-        let request = json!({"card":card,"prompt":PROMPT,"launch":{"places":1,"record":{
-            "run_id":run,"run_kind":"native-codex","status":"running","role":"implement",
-            "repo":self.repo.path(),"host":"fixture-owner"}}});
-        self.send(request)
+        self.send(self.request(run, card))
     }
 
-    /// Run a registration or supervisor abort against the placed owner's state.
+    /// Build the registration input, with the test supplying start and starter PID if needed.
+    fn request(&self, run: &str, card: &Value) -> Value {
+        json!({"card":card,"prompt":PROMPT,"launch":{"places":1,"record":{
+            "run_id":run,"run_kind":"native-codex","status":"running","role":"implement",
+            "repo":self.repo.path(),"host":"fixture-owner"}}})
+    }
+
+    /// Run registration against the placed owner's state.
     fn send(&self, request: Value) -> Result<Value, String> {
         let home = self.state.path();
         lane_request_with(home, request, |cmd| {
@@ -306,12 +310,14 @@ fn unrelated_keeper_events_preserve_the_pick() {
 fn a_retried_pick_keeps_its_wish_source_through_the_placed_snapshot() {
     let launch = Placed::new();
     let home = launch.state.path();
-    let initial = launch.register(RUN, &launch.card).unwrap();
+    fs::create_dir_all(home.join("runs").join(RUN).join("writer-supervisor.lock")).unwrap();
+    let mut request = launch.request(RUN, &launch.card);
+    request["launch"]["start"] = json!(true);
+    request["launch"]["starter_pid"] = json!(std::process::id());
+    let initial = launch.send(request).unwrap();
     assert_eq!(initial["registration"][1], true);
-    let mut failed = initial["registration"][0].clone();
-    failed["status"] = json!("failed");
-    failed["ended"] = json!(1);
-    launch.send(json!({"launch":{"abort":failed}})).unwrap();
+    assert_eq!(initial["registration"][0]["status"], "failed", "{initial}");
+    assert_eq!(initial["handed_off"], false);
     assert!(home.join("released").exists());
     assert!(!home.join("held").exists());
 

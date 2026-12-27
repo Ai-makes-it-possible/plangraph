@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
 
@@ -158,6 +158,14 @@ impl<'a> Journal<'a> {
     }
 }
 
+/// Recognize a native supervisor in an owner record or its lifecycle projection.
+pub fn native_supervisor_started(record: &Value) -> bool {
+    record["supervisor_started"] == true
+        || (record["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0)
+            && (record["supervisor_pid"] != record["registration_starter_pid"]
+                || record["supervisor_pid_start"] != record["registration_starter_start"]))
+}
+
 /// Project bounded execution metadata, distinguishing native registration from a started supervisor.
 fn projection(record: &Value) -> Value {
     let phase = match record["status"].as_str() {
@@ -200,7 +208,7 @@ fn projection(record: &Value) -> Value {
     }
     if record["run_kind"] == "native-codex"
         && record["role"] == "implement"
-        && record["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0)
+        && native_supervisor_started(record)
     {
         event["supervisor_started"] = json!(true);
     }
@@ -242,9 +250,9 @@ pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
             orphaned["error"] = json!("orphaned");
         }
         orphaned["reason"] = json!("orphaned");
-        return publish_snapshot(state, path, &orphaned, None, false);
+        return publish_snapshot(state, path, &orphaned, None, false, None);
     }
-    publish_snapshot(state, path, record, None, false)
+    publish_snapshot(state, path, record, None, false, None)
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -254,7 +262,18 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), false)
+    publish_snapshot(state, path, after, Some(before), false, None)
+}
+
+/// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
+pub fn publish_recovered_before(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    cutoff: Instant,
+) -> io::Result<()> {
+    publish_snapshot(state, path, after, Some(before), false, Some(cutoff))
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
@@ -263,7 +282,7 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
         .map_err(io::Error::other)?
         .join("record.json");
     match super::record_file::read_json(&path) {
-        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true),
+        Ok(row) => publish_snapshot(state, &path, &row, Some(&row), true, None),
         Err(super::record_file::ReadError::Missing) => Ok(()),
         Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
     }
@@ -356,6 +375,7 @@ fn publish_snapshot(
     record: &Value,
     expected: Option<&Value>,
     chain_changed: bool,
+    cutoff: Option<Instant>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -369,6 +389,9 @@ fn publish_snapshot(
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
+    }
+    if cutoff.is_some_and(|cutoff| Instant::now() >= cutoff) {
+        return Err(io::ErrorKind::TimedOut.into());
     }
     if let Some(saved) = previous {
         if settled_stop_wins(&saved, record) {

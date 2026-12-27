@@ -57,7 +57,10 @@ impl Pick {
 impl Receipt<Pick> {
     /// Read a named pick and verify its card pins without opening the checkout.
     pub fn from_batch_card(card: &Value) -> Result<Option<Self>, String> {
-        if card["chain_pick"].is_null() && card["pick_digest"].is_null() {
+        if ["chain_pick", "pick_digest", "pick_sender_host"]
+            .into_iter()
+            .all(|field| card.get(field).is_none())
+        {
             return Ok(None);
         }
         let pick: Self = serde_json::from_value(card["chain_pick"].clone())
@@ -90,6 +93,16 @@ impl Receipt<Pick> {
         };
         if card["pick_digest"] != self.pick_digest() {
             return Err("pick digest differs from chain_pick".into());
+        }
+        if !card["pick_sender_host"].as_str().is_some_and(nonblank) {
+            return Err("missing pick sender host".into());
+        }
+        if !card["claim_epochs"].is_null()
+            && !card["claim_epochs"]
+                .as_object()
+                .is_some_and(|epochs| epochs.is_empty())
+        {
+            return Err("pick launch cannot carry supplied claim epochs".into());
         }
         if card["batch_id"] != *batch
             || card["item_keys"] != json!([item.key])

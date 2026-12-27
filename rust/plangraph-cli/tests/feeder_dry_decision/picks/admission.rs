@@ -392,6 +392,17 @@ fn a_remote_admission_for_the_wrong_revision_conflicts() {
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_admission_conflict", "{row}");
     owner["chain"]["admission.json"]["items"][0]["revision"] = json!(REVISION);
+    let mut starter = owner.clone();
+    starter
+        .as_object_mut()
+        .unwrap()
+        .remove("supervisor_started");
+    starter["registration_starter_pid"] = json!(451);
+    starter["supervisor_pid"] = json!(451);
+    owner_page(&feeder, computer, &[starter]);
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 2, "{row}");
+    assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
     owner_page(&feeder, computer, &[owner]);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
