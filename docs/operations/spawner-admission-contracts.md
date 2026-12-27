@@ -39,9 +39,13 @@ seconds on the host's `CLOCK_MONOTONIC` clock. The cutoff must fall within the
 next 180 seconds.
 Git and Keeper calls stop early enough to replay and return a late grant. The
 final SSH hop carries the remaining seconds, a target uptime sample, and a run ID.
-The relay samples the target with `pg-spawnd lane-admit --clock`. The command
-prints the boot ID and uptime in seconds on two lines. A failed or unreadable
-probe produces a finished receipt on the dispatcher before any launch is sent.
+The relay runs `pg-spawnd lane-admit --clock SOURCE` with the launch checkout,
+environment file, and `PYTHONPATH` on both SSH paths. It resolves the helper on
+`PATH`, then in `~/.local/bin`. The command prints the boot ID and uptime in
+seconds only when `SOURCE/plangraph/spawner/overflow.py` uses Rust batch
+registration with the inherited cutoff and run ID. A failed or
+unreadable probe refuses placement before launch. The dispatcher can try another
+host or settle the queued request without a remote owner.
 The target reads `PG_SPAWND_BATCH_ADAPTER_UNTIL` as
 `boot-id:uptime-seconds:remaining-seconds` and refuses unreadable values.
 The target checks its boot identity and counts the time spent opening the final

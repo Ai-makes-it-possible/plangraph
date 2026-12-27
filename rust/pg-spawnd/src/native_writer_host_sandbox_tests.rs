@@ -60,22 +60,27 @@ pub(super) fn fixture_host(dir: &tempfile::TempDir) -> (Host, PathBuf, PathBuf) 
     (host, repo, worktree)
 }
 
-#[cfg(unix)]
 #[test]
 /// A turn starts with an empty hook receipt and can end successfully after a last refusal.
 fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
+    if std::env::var_os("PLANGRAPH_STAND_IN_SESSION").is_some() {
+        let refusal = Path::new("../run/commit-refusal.json");
+        assert!(!refusal.exists(), "the previous turn's refusal survived");
+        fs::write(refusal, r#""refused staged gate""#).unwrap();
+        println!("SESSION: same-session");
+        return;
+    }
     let dir = tempfile::tempdir().unwrap();
     let (mut host, _, _) = fixture_host(&dir);
     fs::create_dir(host.record_path.parent().unwrap()).unwrap();
     let refusal = host.record_path.with_file_name("commit-refusal.json");
     fs::write(&refusal, r#""earlier turn or foreign fixture""#).unwrap();
-    let turn = dir.path().join("turn");
-    pg_worker_core::executable_test_support::write_private_executable(&turn,
-        "#!/bin/sh\ntest ! -e \"$1\" || exit 99\nprintf '%s\\n' '\"refused staged gate\"' > \"$1\"\nprintf 'SESSION: same-session\\n'\n");
     let _turn = super::test_seam::install(
         Some(vec![
-            turn.to_str().unwrap().into(),
-            refusal.to_str().unwrap().into(),
+            std::env::current_exe().unwrap().to_str().unwrap().into(),
+            "--exact".into(),
+            std::thread::current().name().unwrap().into(),
+            "--nocapture".into(),
         ]),
         None,
     );

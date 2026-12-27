@@ -21,7 +21,7 @@ use std::{
 };
 
 const USAGE: &str =
-    "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin) | --clock";
+    "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin) | --clock SOURCE";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
 
 /// Supply the local adapter's full admission window to registration fixtures.
@@ -64,14 +64,16 @@ pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
     })
 }
 
-/// Admit a launch on stdin against `--state`, or sample the target clock with `--clock`.
+/// Admit a launch on stdin or sample the target clock for the specified launch source.
 pub(crate) fn execute(
     args: &[String],
     input: impl Read,
     out: &mut dyn Write,
 ) -> Result<(), String> {
-    if args == ["--clock"] {
-        return forward::write_clock_sample(out);
+    if let [flag, source] = args {
+        if flag == "--clock" {
+            return forward::write_clock_sample(Path::new(source), out);
+        }
     }
     execute_with(args, input, out, admit_lane)
 }

@@ -61,8 +61,8 @@ metadata. Process and host measurements come from the owning observation.
 A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
 When the final launch reply is lost, `ps` shows the relay's send time until the
 origin receives the target's run record. Owner projection accepts the target's
-start time even if its clock is behind the relay's. A failed clock probe settles
-on the origin.
+start time even if its clock is behind the relay's. A failed clock probe leaves
+the dispatcher free to try the next host or settle the request locally.
 
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed

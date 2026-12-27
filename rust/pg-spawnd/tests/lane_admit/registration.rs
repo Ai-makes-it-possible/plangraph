@@ -241,7 +241,7 @@ fn forwarded_batch_uses_the_target_monotonic_budget() {
             state,
             "ssh",
             r#"#!/bin/sh
-case "$7" in 'pg-spawnd lane-admit --clock') exec "$FIXTURE_SPAWND" lane-admit --clock;; esac
+case "$7" in *'lane-admit --clock'*) exec "$FIXTURE_SPAWND" lane-admit --clock "$FIXTURE_SOURCE";; esac
 test "$FIXTURE_SLOW" = 0 || sleep 2
 touch "$PG_TOKEN_FILE.connected"
 exec sh -c "$7"
@@ -251,7 +251,6 @@ exec sh -c "$7"
             state,
             "fixture-launch",
             r#"#!/bin/sh
-printf 'BEGIN\n'
 sed "s/\"starter_pid\":314159/\"starter_pid\":$$/" "$FIXTURE_TARGET" > "$PG_TOKEN_FILE.launch"
 if "$FIXTURE_SPAWND" lane-admit --state "$FIXTURE_STATE" < "$PG_TOKEN_FILE.launch" > "$PG_TOKEN_FILE.reply" 2>"$PG_TOKEN_FILE.refusal"; then
     printf '{"run_id":"run-forwarded","status":"running"}\n'
@@ -262,9 +261,11 @@ printf 'END\n'
 "#,
         );
         std::fs::write(state.join("request"), target.to_string()).unwrap();
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
         let mut request = json!({"alias":"fixture",
-            "command":format!("PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch",budget.unwrap_or("")),
-            "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},"receipt":{"begin":"BEGIN","end":"END"}}});
+            "command":format!("true && printf '%s\\n' BEGIN && {{ PG_SPAWND_BATCH_RUN_ID=run-forwarded PG_SPAWND_BATCH_ADAPTER_UNTIL={} fixture-launch; }}",budget.unwrap_or("")),
+            "step":{"env":{"PYTHONPATH":source,"PG_SPAWND_BATCH_RUN_ID":"run-forwarded"},
+                "receipt":{"begin":"BEGIN","end":"END"}}});
         if let Some(budget) = budget {
             request["step"]["env"]["PG_SPAWND_BATCH_ADAPTER_UNTIL"] = json!(budget);
         }
@@ -274,6 +275,7 @@ printf 'END\n'
         let mut child = command
             .args(["lane-admit", "--forward"])
             .env("FIXTURE_SPAWND", binary::spawnd())
+            .env("FIXTURE_SOURCE", source)
             .env("FIXTURE_STATE", state)
             .env("FIXTURE_TARGET", state.join("request"))
             .env("FIXTURE_SLOW", if slow { "1" } else { "0" })
@@ -357,11 +359,11 @@ fn probe_forwarded_budget(budget: &str, probe: &str) -> (Value, bool, Duration) 
     pg_worker_core::executable_test_support::write_script(
         state.path(),
         "ssh",
-        &format!("#!/bin/sh\ncase \"$7\" in\n'pg-spawnd lane-admit --clock') touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
+        &format!("#!/bin/sh\ncase \"$7\" in\n*'lane-admit --clock'*) touch \"$PG_TOKEN_FILE.probed\"; {probe};;\n*) touch \"$PG_TOKEN_FILE.launched\";;\nesac\n"),
     );
     let request = json!({"alias":"fixture",
-        "command":format!("PG_SPAWND_BATCH_ADAPTER_UNTIL={budget} fixture-launch"),
-        "step":{"env":{"PG_SPAWND_BATCH_RUN_ID":"run-forwarded","PG_SPAWND_BATCH_ADAPTER_UNTIL":budget},
+        "command":format!("true && printf '%s\\n' BEGIN && {{ PG_SPAWND_BATCH_ADAPTER_UNTIL={budget} fixture-launch; }}"),
+        "step":{"env":{"PYTHONPATH":"/fixture/src","PG_SPAWND_BATCH_RUN_ID":"run-forwarded","PG_SPAWND_BATCH_ADAPTER_UNTIL":budget},
             "receipt":{"begin":"BEGIN","end":"END"}}});
     let mut input = tempfile::tempfile().unwrap();
     write!(input, "{request}").unwrap();
@@ -399,8 +401,9 @@ fn forward_reports_probe_failure_with_time_left() {
     ] {
         let (receipt, probed, _) = probe_forwarded_budget("90", probe);
         assert!(probed);
-        assert_eq!(receipt["status"], "failed", "{receipt}");
+        assert_eq!(receipt["status"], "refused", "{receipt}");
         assert_eq!(receipt["reason"], reason);
+        assert!(receipt["run_id"].is_null());
         assert!(receipt["receipt_outstanding"].is_null());
     }
 }
@@ -423,7 +426,7 @@ fn forward_bounds_a_hanging_probe_by_the_remaining_budget() {
         elapsed < Duration::from_millis(3500),
         "probe exceeded the remaining budget and tolerance: {elapsed:?}"
     );
-    assert_eq!(receipt["run_id"], "run-forwarded");
+    assert!(receipt["run_id"].is_null());
     assert_eq!(receipt["status"], "refused");
     assert_eq!(receipt["reason"], "base_admission_timeout");
 }
