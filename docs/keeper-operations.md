@@ -391,12 +391,12 @@ So before a request that used the document commits, the Keeper asks the remote f
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with
 `the decisions could not be checked, send it again`. When the head moved, nothing is committed:
 the document is read again outside the lock and the request runs again; after the third move it is
-refused with `the decisions changed three times while this request ran, send it again`. When the
-database session ends during that roll back, the request is answered with 503 and does not run
-again. A head that
-cannot be read refuses like an unreadable origin. A request that did not use the document, and a
-dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
-is still committed, except over the cap on refusals, where none is written. A row that lands
+refused with `the decisions changed three times while this request ran, send it again`. Before
+reading again, Keeper checks the original writer session under the request lock. A lost or
+replaced writer returns 503 before another fetch. Keeper refuses an unreadable head like an
+unreadable origin. Dry runs and writes that do not use the document skip the head check.
+A refusal rolls back the batch's changes. Keeper still commits the record of an oversight refusal
+within the cap on refusals. A row that lands
 between this question and the commit itself is still not seen. A failed early read is not kept: the
 verb tries once more when it needs the document, which is then under the lock. Requests never share
 a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
