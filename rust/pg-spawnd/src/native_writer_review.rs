@@ -336,6 +336,7 @@ impl Host {
         prompt.push_str(&inventory);
         let messages = self.git(&[
             "log",
+            "--no-merges",
             "--reverse",
             "--topo-order",
             "-z",

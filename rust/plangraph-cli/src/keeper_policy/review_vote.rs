@@ -13,7 +13,7 @@ use std::{
 
 #[derive(Deserialize)]
 pub(crate) struct Request {
-    state: PathBuf,
+    state: Option<PathBuf>,
     runs: Vec<String>,
     key: String,
     head: Value,
@@ -28,47 +28,63 @@ pub(crate) struct Request {
 }
 
 impl Request {
-    /// Return null for legacy runs and an empty list for a refused chain vote.
+    /// Give legacy runs to the existing reader and name any chain refusal.
     pub(crate) fn read(self) -> Value {
-        self.read_seats().unwrap_or_else(|_| json!([]))
+        self.read_seats().unwrap_or_else(|error| {
+            json!({"reason": format!("review requires a readable accepted chain vote: {error}")})
+        })
     }
 
     /// Verify the writer binding before converting the receipt into Keeper seat evidence.
     fn read_seats(self) -> io::Result<Value> {
+        let candidates = self.records.as_deref();
+        let batch = candidates
+            .into_iter()
+            .flatten()
+            .any(|(_, row)| chain_record::is_batch_seat(row));
+        let Some(state) = self.state.as_deref() else {
+            return if batch {
+                Err(io::Error::other(
+                    "writer state is unavailable to this adapter",
+                ))
+            } else {
+                Ok(Value::Null)
+            };
+        };
         let mut found = false;
         let (mut seats, mut seen) = (Vec::new(), BTreeSet::new());
         for id in &self.runs {
-            let directory = record::run_dir(&self.state, id).map_err(io::Error::other)?;
-            let bound_writer = if has_chain(&directory)? {
-                None
-            } else if let Some(records) = &self.records {
-                let Some(writer) = self.bound_writer(id, records) else {
-                    continue;
-                };
-                Some(writer)
-            } else {
-                None
+            let local_chain = chain_record::present(state, id)?;
+            let cited = match (local_chain, candidates) {
+                (true, _) | (_, None) => read_record(state, id)?,
+                (false, Some([(_, candidate)])) => candidate.clone(),
+                (false, Some(_)) if batch => {
+                    return Err(io::Error::other("ambiguous batch review citation"));
+                }
+                (false, Some(_)) => continue,
             };
-            let cited = read_record(&self.state, id)?;
-            found |= chain_record::is_batch_seat(&cited);
-            let parent = cited["native_writer_run"].as_str().or(bound_writer);
-            let writer_id = parent.unwrap_or(id);
-            let directory = record::run_dir(&self.state, writer_id).map_err(io::Error::other)?;
-            if !has_chain(&directory)? {
+            let parent = cited["native_writer_run"].as_str();
+            let parent_chain = match parent.filter(|run| record::valid_run_id(run)) {
+                Some(run) => chain_record::present(state, run)?,
+                None => false,
+            };
+            if !local_chain && !parent_chain && !chain_record::is_batch_seat(&cited) {
                 continue;
             }
             found = true;
-            let parent_record = parent
-                .map(|run| read_record(&self.state, run))
-                .transpose()?;
+            if !local_chain && candidates.is_some_and(|rows| self.bound_writer(id, rows).is_none())
+            {
+                return Err(io::Error::other("batch review citation identity mismatch"));
+            }
+            let parent_record = parent.map(|run| read_record(state, run)).transpose()?;
             let writer = parent_record.as_ref().unwrap_or(&cited);
-            if writer["run_id"] != writer_id || writer["role"] != "implement" {
+            if writer["run_id"] != parent.unwrap_or(id) {
                 return Err(io::Error::other("writer run id mismatch"));
             }
-            let Some(row) = chain_record::review_vote_evidence(&self.state, writer)? else {
+            let Some(row) = chain_record::review_vote(state, writer)? else {
                 continue;
             };
-            let head = row.detail.vote.head;
+            let head = row.detail.head;
             if self.head != head
                 && !self
                     .head
@@ -80,7 +96,7 @@ impl Request {
             if row.common.state == "accepted"
                 && row.common.items.iter().any(|item| item.key == self.key)
             {
-                for seat in row.detail.vote.seats {
+                for seat in row.detail.seats {
                     let Some(kind) = row.detail.witnesses.get(&seat.run_id) else {
                         continue;
                     };
@@ -94,7 +110,13 @@ impl Request {
                 }
             }
         }
-        Ok(if found { json!(seats) } else { Value::Null })
+        if !found {
+            return Ok(Value::Null);
+        }
+        if seats.is_empty() {
+            return Err(io::Error::other("no eligible seat for this item and head"));
+        }
+        Ok(json!(seats))
     }
 
     /// Bind a sole Keeper review candidate to its citation before following its writer link.
@@ -122,15 +144,6 @@ impl Request {
             return Some(writer);
         }
         None
-    }
-}
-
-/// Detect a chain entry so that a broken link is still treated as chain evidence.
-fn has_chain(directory: &Path) -> io::Result<bool> {
-    match directory.join("chain").symlink_metadata() {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error),
     }
 }
 

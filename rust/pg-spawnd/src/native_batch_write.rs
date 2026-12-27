@@ -1,9 +1,77 @@
 //! Publish the saved writer head and its checks in the writer's run chain.
-use super::Actions;
+use super::{native_writer, Actions, Driver, Fix};
 use pg_worker_core::run::chain_record::{self, Admission, Common, Receipt, Write};
 use serde_json::{json, Value};
 
 impl Actions {
+    /// Save the step input and the committed turn together before publishing its receipt.
+    pub(super) fn turn(
+        &mut self,
+        step: &str,
+        from: &str,
+        session: Option<&str>,
+        prompt: &str,
+    ) -> Result<(String, String), String> {
+        let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
+            .map_err(|(_, reason)| reason)?;
+        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
+            return Err("native turn returned another writer session".into());
+        }
+        self.host.save_writer_changes(&self.items)?;
+        let head = self.clean_head(None)?;
+        if !self.host.has_commits_beyond(&self.services.base, &head)? {
+            return Err(
+                "native turn failed to return the bound session and a committed head".into(),
+            );
+        }
+        self.record["session_id"] = json!(actual);
+        self.record["final_head"] = json!(head);
+        if head != from {
+            self.record["batch_saved_turn"] = json!({
+                "step":step, "from":from, "head":head, "session":actual
+            });
+        }
+        self.host.save(&self.record)?;
+        Ok((actual, head))
+    }
+
+    /// Reuse the exact saved turn only while its session and checkout still match.
+    pub(super) fn saved_turn(
+        &mut self,
+        step: &str,
+        from: &str,
+        expected_session: Option<&str>,
+    ) -> Result<Option<(String, String)>, String> {
+        let turn = &self.record["batch_saved_turn"];
+        if turn["step"] != step || turn["from"] != from {
+            return Ok(None);
+        }
+        let (Some(session), Some(head)) = (turn["session"].as_str(), turn["head"].as_str()) else {
+            return Err("saved batch turn is missing the head or session".into());
+        };
+        if session.is_empty()
+            || self.record["session_id"] != session
+            || self.record["final_head"] != head
+            || expected_session.is_some_and(|expected| session != expected)
+        {
+            return Err("saved batch turn differs from the run head or session".into());
+        }
+        let (session, head) = (session.to_owned(), head.to_owned());
+        self.clean_head(Some(&head))?;
+        Ok(Some((session, head)))
+    }
+
+    /// Complete the class checks and publish the fixed head on the first try or a retry.
+    pub(super) fn publish_fix(&mut self, from: &str, head: String) -> Result<Fix, String> {
+        native_writer::complete_fix_round(&mut self.record, &head)?;
+        self.host.save(&self.record)?;
+        if head == from {
+            return Err("fix left the batch head unchanged".into());
+        }
+        self.save_written_head(&head, "fix")?;
+        Ok(Fix { head })
+    }
+
     /// Bind a completed writer turn to the admitted head before checks can start.
     pub(super) fn save_written_head(&self, head: &str, step: &str) -> Result<(), String> {
         self.publish_write("saved", None, Write {

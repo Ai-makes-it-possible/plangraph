@@ -205,6 +205,8 @@ Keeper binds a batch review citation to the named seat in the writer-owned vote.
 Each accepted seat carries its serving provenance. Cards that require a witnessed
 seat reject CLI-reported identities, and votes without serving provenance supply
 no Keeper evidence.
+The same rule applies to a raw seat cited from a host mirror. Keeper reports
+when the adapter cannot read an accepted writer vote for that batch.
 
 The spawner registers the item, claim epoch, review round, verified head, and seat run before
 launch. The reviewer binds its boolean verdict and reason once. Direct delivery and replay

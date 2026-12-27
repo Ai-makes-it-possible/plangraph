@@ -5,6 +5,115 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
+#[test]
+/// The worktree action can resume an admitted reservation whose push was already accepted.
+fn worktree_action_reuses_a_reserved_checkout_after_restart() {
+    use pg_worker_core::{
+        fast_check_stamp,
+        run::chain_record::{self, Admission, Common, Item, Receipt},
+    };
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let worktree = root.path().join("worktree");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "--detach",
+            worktree.to_str().unwrap(),
+            &base,
+        ],
+    );
+    let branch = "refs/heads/lane/fixture";
+    let directory = run.join("cargo");
+    fs::create_dir(&directory).unwrap();
+    let record = json!({
+        "run_id":"run-fixture", "run_kind":"native-codex", "host":"fixture", "status":"running",
+        "repo":repo, "cwd":worktree, "review_dir":run.join("reviews"),
+        "tool_path":format!("{}:/usr/bin:/bin", tools.display()), "base_ref":"refs/heads/main",
+        "base_admitted":true, "admitted_base_sha":base, "cargo_build":Placement::legacy(directory),
+    });
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    let mut services = services(root.path(), &run, &tools, &base);
+    services.claim_path = run.join("chain/admission.json");
+    let receipt = Receipt {
+        common: Common {
+            schema: 1,
+            batch_id: "fixture".into(),
+            writer_run_id: "run-fixture".into(),
+            repository: "demo/repo".into(),
+            time: chrono::Utc::now(),
+            attempt: 1,
+            items: ITEMS
+                .map(|key| Item {
+                    key: key.into(),
+                    revision: "r1".into(),
+                })
+                .to_vec(),
+            state: "admitted".into(),
+            reason: None,
+        },
+        detail: Admission {
+            claimant: "fixture".into(),
+            epochs: ITEMS.map(|key| (key.into(), 7)).into(),
+            computer: "fixture".into(),
+            branch: branch.into(),
+            base_commit: base.clone(),
+            reserved_head: Some(base.clone()),
+        },
+    };
+    chain_record::write(root.path(), &receipt).unwrap();
+    write_private_executable(tools.join("pg"), "#!/bin/sh\ntest \"$1\" = show || exit 99\nprintf '%s\\n' '{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}'\n");
+    fast_check_stamp::publish(
+        &worktree,
+        &base,
+        &[fast_check_stamp::Check {
+            label: "fixture".into(),
+            rc: 0,
+            seconds: 0.0,
+        }],
+    )
+    .unwrap();
+    fast_check_stamp::reserve_lane(
+        &worktree,
+        &base,
+        branch,
+        Some(&base),
+        || unreachable!(),
+        |args| pg_worker_core::git::git(&worktree, args).map_err(|error| error.to_string()),
+    )
+    .unwrap();
+    let args = args(
+        &run,
+        &repo,
+        &root.path().join("brief.md"),
+        &tools.join("pg"),
+        &base,
+    );
+    let host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
+    let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
+    let claim = actions.claim(&args.items).unwrap();
+    assert_eq!(
+        actions
+            .worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)))
+            .unwrap()
+            .worktree,
+        worktree.to_str().unwrap()
+    );
+    let remote = root.path().join("origin.git");
+    let forged_head = git(
+        &remote,
+        &["rev-parse", &fast_check_stamp::receipt_ref_for(branch)],
+    );
+    git(&remote, &["update-ref", branch, &forged_head]);
+    assert!(actions
+        .worktree_with_disk(&claim.claim, &base, |_| Ok(DiskSample::fixture(64)))
+        .unwrap_err()
+        .contains("branch already reserved"));
+}
+
 fn ledger_host(root: &Path, run: &Path) -> Host {
     Host {
         cargo_slot: Default::default(),
@@ -77,7 +186,7 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             )
         );
         assert_eq!(worktree.exists(), created);
-        actions.finish(4).unwrap();
+        actions.finish(4, Some(&error)).unwrap();
         let saved: Value =
             serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
         assert_eq!(saved["reason"], error);
@@ -111,7 +220,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    first.finish(4).unwrap();
+    first.finish(4, Some("fixture failed")).unwrap();
 
     let mut saved: Value =
         serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
@@ -123,7 +232,7 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &args,
         "lane/fixture".into(),
     );
-    second.finish(0).unwrap();
+    second.finish(0, None).unwrap();
 
     let rows: Vec<Value> = fs::read_to_string(run.join("ledger.jsonl"))
         .unwrap()
@@ -134,4 +243,61 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
     assert_eq!(rows[0]["resume_number"], Value::Null);
     assert_eq!(rows[1]["resume_number"], json!(1));
     assert_eq!(rows[1]["exit_code"], json!(0));
+}
+
+/// A new action instance can publish the receipt for an already completed writer turn.
+#[test]
+fn native_batch_write_recovers_after_receipt_publication_fails() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(
+        &run,
+        &repo,
+        &root.path().join("brief"),
+        &tools.join("pg"),
+        &base,
+    );
+    let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
+        "status":"running","role":"implement","cwd":repo,"repo":repo});
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    let open = |record| {
+        Actions::new(
+            host(root.path(), &run, &repo, &tools),
+            record,
+            services(root.path(), &run, &tools, &base),
+            &args,
+            "lane/fixture".into(),
+        )
+    };
+    let _stand_in =
+        crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
+    let mut actions = open(record);
+    actions.claim(&args.items).unwrap();
+    let chain = run.join("chain");
+    fs::write(&chain, "").unwrap();
+    let error = actions
+        .write(repo.to_str().unwrap(), "fixture")
+        .unwrap_err();
+    assert!(error.contains("chain path is not a directory"), "{error}");
+    let saved = git(&repo, &["rev-parse", "HEAD"]);
+    assert_ne!(saved, base);
+    fs::remove_file(chain).unwrap();
+    let mut reopened = open(commands::read_record(&run.join("record.json")).unwrap());
+    reopened.claim(&args.items).unwrap();
+    let written = reopened.write(repo.to_str().unwrap(), "fixture").unwrap();
+    assert_eq!(written.head, saved);
+    assert_eq!(written.session, SESSION);
+    assert_eq!(
+        fs::read_to_string(root.path().join("turn-count")).unwrap(),
+        "1"
+    );
+    let receipt =
+        pg_worker_core::run::chain_record::read::<pg_worker_core::run::chain_record::Write>(
+            root.path(),
+            "run-fixture",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.detail.head, saved);
 }

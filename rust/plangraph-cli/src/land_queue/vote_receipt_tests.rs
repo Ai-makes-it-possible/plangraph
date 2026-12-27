@@ -43,18 +43,17 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         .read()
     };
     let queue = read(&state, "demo/repo").unwrap();
-    assert!(
-        count(
-            &queue.reviews[&head],
-            &BTreeSet::new(),
-            &writers,
-            &HashMap::new()
-        )
-        .counting
-    );
+    let votes = queue
+        .for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
+        .unwrap();
+    assert!(votes.counting);
+    assert!(!votes.high);
     assert_eq!(keeper(&head)[0]["run_id"], "run-review");
     assert_eq!(keeper(&head)[0]["witness_kind"], "witnessed");
-    assert_eq!(keeper(&base), json!([]));
+    assert!(keeper(&base)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("accepted chain vote"));
     for broken in [
         json!({"schema":2}),
         json!({"head":base}),
@@ -69,7 +68,10 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         fs::write(run.join("chain/vote.json"), invalid.to_string()).unwrap();
         let queue = read(&state, "demo/repo").unwrap();
         assert!(queue.damaged.contains(&head));
-        assert_eq!(keeper(&head), json!([]));
+        assert!(keeper(&head)["reason"]
+            .as_str()
+            .unwrap()
+            .contains("accepted chain vote"));
     }
 
     fs::write(
@@ -83,7 +85,10 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     .unwrap();
     fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
     assert!(read(&state, "demo/repo").unwrap().damaged.contains(&head));
-    assert_eq!(keeper(&head), json!([]));
+    assert!(keeper(&head)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("accepted chain vote"));
     fs::remove_file(run.join("chain/vote.json")).unwrap();
     fs::write(
         run.join("record.json"),
@@ -202,8 +207,14 @@ fn keeper_chain_vote_binds_each_citation_and_witness() {
     let first = keeper("run-first", false);
     assert_eq!(first.as_array().unwrap().len(), 1);
     assert_eq!(first[0]["run_id"], "run-first");
-    assert_eq!(keeper("run-unaccepted", true), json!([]));
-    assert_eq!(keeper("run-second", false), json!([]));
+    assert!(keeper("run-unaccepted", true)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("accepted chain vote"));
+    assert!(keeper("run-second", false)["reason"]
+        .as_str()
+        .unwrap()
+        .contains("accepted chain vote"));
     let second = keeper("run-second", true);
     assert_eq!(second.as_array().unwrap().len(), 1);
     assert_eq!(second[0]["run_id"], "run-second");

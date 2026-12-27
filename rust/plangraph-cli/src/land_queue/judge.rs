@@ -21,13 +21,13 @@ pub(crate) struct Sentence {
 
 /// What the reviews of exactly one head say, outside the writer families only.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Votes {
+pub(crate) struct Votes {
     /// A whole review without a HIGH finding counts.
     pub counting: bool,
     /// Some review of the head has a HIGH finding.
     pub high: bool,
     /// What each counting review names.
-    pub(crate) sentences: Vec<Sentence>,
+    pub sentences: Vec<Sentence>,
 }
 
 /// A Rust test the head no longer has, by its file at the merge base and its name.

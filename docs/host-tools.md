@@ -489,7 +489,7 @@ It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
 Role files, the registry, and the generated host projections share
 `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
+Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run

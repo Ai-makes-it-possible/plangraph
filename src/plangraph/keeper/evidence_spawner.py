@@ -131,9 +131,9 @@ class SpawnerRecordAdapter:
             raise ValueError("record exceeds size limit")
 
     def _chain_vote(self, key, head, run, allow_cli_reported, seat_only, records, require_diff_head):
-        if not self.local_runs or not (os.path.lexists(self.local_runs / run / "chain") or len(records) == 1 and RunRecordAdapter(None).valid_run_id(writer := records[0][1].get("native_writer_run")) and (os.path.lexists(self.local_runs / writer / "chain") or os.path.lexists(self.local_runs / run / "record.json"))): return None
-        try: return json.loads(__import__("subprocess").run([os.environ.get("PG_KEEPER_POLICY_BIN") or "plangraph", "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent), runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records if len(records) == 1 else [], require_diff_head=require_diff_head)), capture_output=True, text=True, check=True, timeout=5).stdout)
-        except (OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): return []
+        if not (any("native_writer_run" in record for _, record in records) or not records and self.local_runs and os.path.lexists(self.local_runs / run / "record.json")): return None
+        try: return json.loads(__import__("subprocess").run([os.environ.get("PG_KEEPER_POLICY_BIN") or "plangraph", "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head)), capture_output=True, text=True, check=True, timeout=5).stdout)
+        except (OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): return {"reason": "accepted chain vote reader unavailable"} if records else []
     def review_seats(self, item, head, decision_text, *, allow_cli_reported=False, allow_empty=False,
                      require_diff_head=False, require_explicit_accept=False, train_delta=None,
                      verdict_binding=None):
@@ -156,8 +156,8 @@ class SpawnerRecordAdapter:
                        if record.get("role") == "review"
                        and not record.get("origin_receipt")]
             if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records, require_diff_head)) is not None or (hosts and not records):
-                seats.extend(seat for seat in (chain or []) if verdict_binding is None and seat not in seats)
-                continue
+                if isinstance(chain, dict) and not allow_empty: raise ValueError(f"{run_id}: {chain['reason']}")
+                seats.extend(seat for seat in (chain if isinstance(chain, list) else []) if verdict_binding is None and seat not in seats); continue
             if len(records) != 1:
                 raise ValueError(f"{run_id}: missing or ambiguous record")
             host, record = records[0]

@@ -276,18 +276,20 @@ for tool in ('cargo', 'git', 'codex'):
         let node = node_bin.join("node");
         pg_worker_core::executable_test_support::write_executable(
             &node,
-            "#!/bin/sh\nexec /usr/bin/env python3 \"$@\"\n",
+            "#!/bin/sh\nexec /bin/bash \"$@\"\n",
         );
         let codex = node_bin.join("codex");
-        let (_, script) = codex_fixture::CODEX.split_once('\n').unwrap();
         pg_worker_core::executable_test_support::write_executable(
             &codex,
-            format!("#!/usr/bin/env node\n{script}"),
+            codex_fixture::script("/usr/bin/env node"),
         );
         codex
     } else {
         let codex = bin.join("codex");
-        pg_worker_core::executable_test_support::write_executable(&codex, codex_fixture::CODEX);
+        pg_worker_core::executable_test_support::write_executable(
+            &codex,
+            codex_fixture::script("/bin/bash"),
+        );
         codex
     };
     let spawnd = if systemd_path {

@@ -113,6 +113,7 @@ fn usage_limit_turn_pushes_the_committed_head_without_relaunching() {
 fn usage_limit_on_the_first_turn_pushes_nothing() {
     let mut driver = Fake {
         quota_from: Some(1),
+        commit_refusals: 1,
         uncommitted_turns: 1,
         ..fake()
     };

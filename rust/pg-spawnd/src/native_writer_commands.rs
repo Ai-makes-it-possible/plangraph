@@ -176,6 +176,11 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     );
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
     #[cfg(target_os = "linux")]
+    if request["card"]["admission_run_id"].is_string() {
+        drop(_owner);
+        return super::batch_steps::start_registered(&request, Path::new(request_path));
+    }
+    #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
     record["native_request_sha256"] = json!(request_digest);
@@ -228,6 +233,7 @@ pub(super) fn refuse_start(
     }
     record["status"] = json!("refused");
     record["exit_code"] = json!(exit_code);
+    record["error"] = json!(reason);
     record["reason"] = json!(reason);
     record["ended"] = json!(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
