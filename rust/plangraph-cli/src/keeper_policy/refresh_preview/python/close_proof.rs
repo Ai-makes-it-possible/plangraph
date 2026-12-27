@@ -204,10 +204,10 @@ fn mark_incidents(py: &Python, store: &Object<'_>, key: &str, p: &mut Prepared) 
         .method("_incidents_by_key", &[&py.text(key)?])?
         .decode_json()?;
     for proof in &mut p.proofs.live {
-        let Some(start) = proof.install.watch_start_ms else {
+        let Some(start) = proof.install.watch_start_ms() else {
             continue;
         };
-        let end = proof.install.watch_end_ms.unwrap_or(proof.observed_at_ms);
+        let end = proof.install.watch_end_ms().unwrap_or(proof.observed_at_ms);
         proof.incident_during_watch = rows.get(key).into_iter().flatten().any(|row| {
             row["at"]
                 .as_str()

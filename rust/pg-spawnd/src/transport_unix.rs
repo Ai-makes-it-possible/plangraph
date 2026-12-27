@@ -3,7 +3,7 @@
 #[cfg(test)]
 use crate::test_python;
 
-use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 extern "C" {
@@ -30,6 +30,11 @@ pub(crate) fn resolve_socket_path(flag: Option<&str>) -> Result<PathBuf, String>
 fn verify_socket_dir(dir: &Path) -> Result<(u64, u64), String> {
     let meta = std::fs::symlink_metadata(dir)
         .map_err(|e| format!("cannot stat {}: {e}", dir.display()))?;
+    socket_dir_identity(dir, &meta)
+}
+
+/// Require the socket's immediate parent to be private and owned by the daemon user.
+fn socket_dir_identity(dir: &Path, meta: &std::fs::Metadata) -> Result<(u64, u64), String> {
     if !meta.is_dir() {
         return Err("socket directory must be a directory, not a symlink".into());
     }
@@ -49,6 +54,50 @@ fn verify_socket_dir(dir: &Path) -> Result<(u64, u64), String> {
     Ok((meta.dev(), meta.ino()))
 }
 
+/// Check the endpoint before recovery without creating directories or unlinking sockets.
+pub(crate) fn check_socket_path(path: &Path) -> Result<(), String> {
+    let dir = socket_parent(path)?;
+    match dir.symlink_metadata() {
+        Ok(meta) => {
+            socket_dir_identity(dir, &meta)?;
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("cannot stat {}: {e}", dir.display())),
+    }
+    probe_socket(path)?;
+    Ok(())
+}
+
+/// Validate the pathname's syntax and address length without opening a socket.
+fn socket_parent(path: &Path) -> Result<&Path, String> {
+    if !path.is_absolute() {
+        return Err("--socket must be an absolute path".into());
+    }
+    let dir = path
+        .parent()
+        .ok_or_else(|| format!("socket path {} has no parent directory", path.display()))?;
+    std::os::unix::net::SocketAddr::from_pathname(path)
+        .map_err(|e| format!("invalid socket path {}: {e}", path.display()))?;
+    Ok(dir)
+}
+
+/// Identify a stale socket, and refuse a non-socket or a listening owner.
+fn probe_socket(path: &Path) -> Result<bool, String> {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    match path.symlink_metadata() {
+        Ok(meta) if meta.file_type().is_socket() => {}
+        Ok(_) => return Err("refusing non-socket file at socket path".into()),
+        Err(e) if e.kind() == NotFound => return Ok(false),
+        Err(e) => return Err(format!("cannot stat {}: {e}", path.display())),
+    }
+    match std::os::unix::net::UnixStream::connect(path) {
+        Ok(_) => Err(format!("already serving on {}", path.display())),
+        Err(e) if e.kind() == ConnectionRefused => Ok(true),
+        Err(e) if e.kind() == NotFound => Ok(false),
+        Err(e) => Err(format!("cannot probe socket {}: {e}", path.display())),
+    }
+}
+
 /// Bind the server socket at `path` with mode 0600.
 ///
 /// The parent directory is created 0700 when missing and must verify as owned
@@ -58,21 +107,14 @@ pub(crate) fn bind_listener(path: &Path) -> Result<std::os::unix::net::UnixListe
     bind_checked(path, || {})
 }
 
+/// Repeat the endpoint probe under the bind lock to catch a new listener.
 fn bind_checked(
     path: &Path,
     after_bind: impl FnOnce(),
 ) -> Result<std::os::unix::net::UnixListener, String> {
-    if !path.is_absolute() {
-        return Err("--socket must be an absolute path".into());
-    }
-    let dir = path
-        .parent()
-        .ok_or_else(|| format!("socket path {} has no parent directory", path.display()))?;
+    let dir = socket_parent(path)?;
     if !dir.is_dir() {
-        std::fs::DirBuilder::new()
-            .mode(0o700)
-            .recursive(true)
-            .create(dir)
+        pg_worker_core::run::record_io::ensure_private_dir(dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     }
     let identity = verify_socket_dir(dir)?;
@@ -82,19 +124,9 @@ fn bind_checked(
     if unsafe { flock(directory.as_raw_fd(), 2 | 4) } != 0 {
         return Err("already serving or binding socket directory".into());
     }
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if !meta.file_type().is_socket() {
-            return Err("refusing non-socket file at socket path".into());
-        }
-        match std::os::unix::net::UnixStream::connect(path) {
-            Ok(_) => return Err(format!("already serving on {}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
-                std::fs::remove_file(path)
-                    .map_err(|e| format!("cannot remove stale socket {}: {e}", path.display()))?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("cannot probe socket {}: {e}", path.display())),
-        }
+    if probe_socket(path)? {
+        std::fs::remove_file(path)
+            .map_err(|e| format!("cannot remove stale socket {}: {e}", path.display()))?;
     }
     let listener = std::os::unix::net::UnixListener::bind(path)
         .map_err(|e| format!("cannot bind {}: {e}", path.display()))?;
@@ -126,6 +158,7 @@ pub(crate) async fn connect(path: &Path) -> Result<tokio::net::UnixStream, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::DirBuilderExt;
 
     /// A short 0700 directory under /tmp: a host TMPDIR can be too long for a socket
     /// path (sun_path holds about 100 bytes) or sit on a filesystem without sockets.

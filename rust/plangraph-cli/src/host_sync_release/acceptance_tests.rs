@@ -1,7 +1,7 @@
 use super::*;
 use crate::close_proof::{Acceptance, LiveEvidence, Proofs};
 use pg_worker_core::executable_test_support;
-use pg_worker_core::run::chain_record::{Answer, Common, ItemRevision, Landing};
+use pg_worker_core::run::chain_record::{Common, GoalAnswer, Item as ChainItem, Landing};
 use serde_json::json;
 use std::cell::Cell;
 use std::process::Command;
@@ -88,31 +88,33 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
     let merged_ms = chrono::DateTime::parse_from_rfc3339(time)
         .unwrap()
         .timestamp_millis() as u64;
-    let landing = ChainRecord {
+    let landing = Receipt {
         common: Common {
             schema: 1,
             attempt: 1,
             batch_id: writer.into(),
             writer_run_id: writer.into(),
             repository: "fixture/repo".into(),
-            items: vec![ItemRevision {
+            items: vec![ChainItem {
                 key: KEY.into(),
                 revision: merge.clone(),
             }],
-            time: time.into(),
+            time: time.parse().unwrap(),
             state: "merged".into(),
             reason: None,
         },
-        step: LandingQueue(Landing {
-            number: 1,
-            reviewed_head: "b".repeat(40),
-            merge_run_id: Some(1),
-            merge_commit: Some(merge.clone()),
-            merge_time: Some(time.into()),
-            since: time.into(),
-        }),
+        detail: LandingQueue {
+            landing: Landing {
+                number: 1,
+                reviewed_head: "b".repeat(40),
+                merge_run_id: Some(1.to_string()),
+                merge_commit: Some(merge.clone()),
+                merge_time: Some(time.parse().unwrap()),
+                since: time.parse().unwrap(),
+            },
+        },
     };
-    landing.write(&state).unwrap();
+    chain_record::write(&state, &landing).unwrap();
     let bin = root.path().join("bin");
     fs::create_dir(&bin).unwrap();
     executable_test_support::write_ready_executable(
@@ -152,23 +154,19 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
         .unwrap_err()
         .contains("point is absent"));
     assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
-    let initial = ChainRecord::<Install>::read(&state, writer).unwrap();
+    let initial = chain_record::read::<Install>(&state, writer)
+        .unwrap()
+        .unwrap();
     assert_eq!(
-        initial.step.entries[0].answers["Release reports ready"]
-            .latest
-            .answer,
-        Answer::Passed
+        initial.detail.entries[0].answers["Release reports ready"],
+        GoalAnswer::Passed
     );
-    assert_eq!(initial.step.entries[0].watch_end_ms, None);
+    assert_eq!(initial.detail.entries[0].watch_end_ms(), None);
     if failed {
         fs::write(&answer, "failed\n").unwrap();
     }
     time.set(time.get() + 7_200_000);
-    let held = pg_worker_core::lockfile::lock_private(
-        &state.join("runs").join(writer).join("chain/.write.lock"),
-        Duration::ZERO,
-    )
-    .unwrap();
+    let held = Writer::lock(&state, writer).unwrap();
     clock_reads.set(0);
     let _ = release.run_due(&state, Some(&item));
     assert_eq!(
@@ -178,10 +176,12 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
     );
     drop(held);
     assert_eq!(release.run_due(&state, None).unwrap(), 1);
-    let watched = ChainRecord::<Install>::read(&state, writer).unwrap();
+    let watched = chain_record::read::<Install>(&state, writer)
+        .unwrap()
+        .unwrap();
     assert_eq!(watched.common.attempt, 2);
     assert_eq!(
-        watched.step.entries[0].watch_end_ms,
+        watched.detail.entries[0].watch_end_ms(),
         (!failed).then(|| time.get())
     );
     if let Some(older) = older {
@@ -190,34 +190,39 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
         earlier.common.batch_id = "run-earlier".into();
         earlier.common.items[0].revision = older.clone();
         let earlier_time = "2026-12-26T15:00:00Z";
-        earlier.common.time = earlier_time.into();
-        earlier.step.0.merge_time = Some(earlier_time.into());
-        earlier.step.0.merge_commit = Some(older);
-        earlier.step.0.number = 2;
+        earlier.common.time = earlier_time.parse().unwrap();
+        earlier.detail.landing.merge_time = Some(earlier_time.parse().unwrap());
+        earlier.detail.landing.merge_commit = Some(older);
+        earlier.detail.landing.number = 2;
         fs::create_dir_all(state.join("runs/run-earlier")).unwrap();
-        earlier.write(&state).unwrap();
+        chain_record::write(&state, &earlier).unwrap();
         assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 0);
-        let extended = ChainRecord::<Install>::read(&state, writer).unwrap();
-        assert_eq!(extended.step.entries[0].watch_end_ms, None);
+        let extended = chain_record::read::<Install>(&state, writer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(extended.detail.entries[0].watch_end_ms(), None);
         assert_eq!(
-            extended.step.entries[0].watch_start_ms,
-            initial.step.entries[0].watch_start_ms
+            extended.detail.entries[0].watch_start_ms(),
+            initial.detail.entries[0].watch_start_ms()
         );
         time.set(time.get() + 79_200_000);
         assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 1);
-        let final_watch = ChainRecord::<Install>::read(&state, writer).unwrap();
-        assert_eq!(final_watch.step.entries[0].watch_end_ms, Some(time.get()));
+        let final_watch = chain_record::read::<Install>(&state, writer)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            final_watch.detail.entries[0].watch_end_ms(),
+            Some(time.get())
+        );
         assert_eq!(release.run_due(&state, Some(&item)).unwrap(), 0);
         return;
     }
     assert_eq!(
-        watched.step.entries[0].answers["Release reports ready"]
-            .latest
-            .answer,
+        watched.detail.entries[0].answers["Release reports ready"],
         if failed {
-            Answer::Failed
+            GoalAnswer::Failed
         } else {
-            Answer::Passed
+            GoalAnswer::Passed
         }
     );
     assert_eq!(release.run_due(&state, None).unwrap(), 0);
@@ -241,7 +246,7 @@ fn fixture_watch(failed: bool, test: &str, longer: bool) {
             observed_at_ms: time.get(),
             watch_secs: 7200,
             incident_during_watch: false,
-            install: watched.step.entries[0].clone(),
+            install: watched.detail.entries[0].clone(),
         }],
         ..Proofs::default()
     };

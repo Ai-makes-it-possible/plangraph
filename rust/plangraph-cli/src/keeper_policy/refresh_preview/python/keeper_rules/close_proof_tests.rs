@@ -57,7 +57,7 @@ fn direct_review_write_refuses_missing_close_proof() {
 use crate::keeper_policy::refresh_preview::close_proof::Prepared;
 use crate::keeper_policy::refresh_preview::python;
 #[cfg(target_os = "linux")]
-use pg_worker_core::run::chain_record::{ChainRecord, Install, LandingQueue, Outcome};
+use pg_worker_core::run::chain_record::{self, Install, LandingQueue, Outcome, Receipt};
 
 #[cfg(target_os = "linux")]
 pub(crate) fn fixture_watch_write(
@@ -65,8 +65,8 @@ pub(crate) fn fixture_watch_write(
     plan: &[u8],
     facts: impl Fn() -> crate::close_proof::Proofs,
     state: &std::path::Path,
-    landing: ChainRecord<LandingQueue>,
-    install: ChainRecord<Install>,
+    landing: Receipt<LandingQueue>,
+    install: Receipt<Install>,
 ) {
     let Some(py) = interpreter_for(test.0, test.1) else {
         return;
@@ -78,7 +78,7 @@ pub(crate) fn fixture_watch_write(
     let key = py.text("demo:LAMPS").unwrap();
     let row = store.method("_item", &[&key]).unwrap();
     let writer = landing.common.writer_run_id.clone();
-    let merge = landing.step.0.merge_commit.clone().unwrap();
+    let merge = landing.detail.landing.merge_commit.clone().unwrap();
     let prepared = || {
         Prepared::fixture(
             row.decode_json().unwrap(),
@@ -113,14 +113,15 @@ pub(crate) fn fixture_watch_write(
     .unwrap();
     assert_eq!(fixture.show("demo:LAMPS")["state"], "done");
     python::close_proof::fixture_publish().unwrap();
-    let outcome = ChainRecord::<Outcome>::read(state, &writer).unwrap();
-    assert_eq!(outcome.step.entries[0].state, "done");
+    let outcome = chain_record::read::<Outcome>(state, &writer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.detail.entries[0].state, "done");
+    assert!(outcome.detail.entries[0]
+        .proofs
+        .contains_key("Release reports ready"));
     assert_eq!(
-        outcome.step.entries[0].proofs[0].point,
-        "Release reports ready"
-    );
-    assert_eq!(
-        outcome.step.entries[0].proofs[1].reference,
+        outcome.detail.entries[0].proofs["Merged"].reference,
         format!("landing-queue.json {merge}")
     );
     let write = store.method("_write", &[]).unwrap();
@@ -144,7 +145,9 @@ pub(crate) fn fixture_watch_write(
     .unwrap();
     python::close_proof::fixture_publish().unwrap();
     assert_eq!(
-        ChainRecord::<Outcome>::read(state, &writer).unwrap(),
+        chain_record::read::<Outcome>(state, &writer)
+            .unwrap()
+            .unwrap(),
         outcome
     );
 }

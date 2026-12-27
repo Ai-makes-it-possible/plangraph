@@ -256,7 +256,13 @@ pub(crate) fn execute(
         return crate::late_review::execute(rest);
     }
     if verb.as_deref() == Some("lane-admit") {
-        return crate::lane_admit::execute(&rest, std::io::stdin(), out);
+        return match crate::lane_admit::execute(&rest, std::io::stdin(), out) {
+            Err(error) if error.starts_with(crate::lane_admit::NO_WRITER_PLACE) => {
+                eprintln!("{error}");
+                std::process::exit(3);
+            }
+            result => result,
+        };
     }
     if verb.as_deref() == Some("native-writer-policy") {
         return crate::native_writer_policy::execute(&rest, std::io::stdin(), out);

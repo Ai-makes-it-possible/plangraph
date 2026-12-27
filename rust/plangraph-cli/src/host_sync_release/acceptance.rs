@@ -3,7 +3,7 @@ use super::{binary_dir, executable, object_id, restart_plan, sha256_file, state_
 use crate::close_proof::{source::Source, Item, LiveCommand, WatchLanding};
 use pg_worker_core::{
     live_probe::{run_bound, Spec},
-    run::chain_record::{ChainRecord, ChainWriter, Install, InstallEntry, LandingQueue},
+    run::chain_record::{self, Activation, Install, LandingQueue, Receipt, Writer},
 };
 use serde_json::Value;
 use std::{
@@ -120,7 +120,7 @@ impl Release<'_> {
             let Some(writer) = writer.to_str() else {
                 continue;
             };
-            let Ok(landing) = ChainRecord::<LandingQueue>::read(state, writer) else {
+            let Ok(Some(landing)) = chain_record::read::<LandingQueue>(state, writer) else {
                 continue;
             };
             if !landing
@@ -222,25 +222,23 @@ impl Release<'_> {
             merge,
             ..
         } = landing;
-        let writer = ChainWriter::lock(state, &landing.common.writer_run_id)
+        let writer = Writer::lock(state, &landing.common.writer_run_id)
             .map_err(|error| error.to_string())?;
         let mut record = match writer.read::<Install>() {
-            Ok(record) => record,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Ok(Some(record)) => record,
+            Ok(None) => {
                 let mut common = landing.common.clone();
                 common.attempt = 0;
-                ChainRecord {
+                Receipt {
                     common,
-                    step: Install {
+                    detail: Install {
                         entries: Vec::new(),
                     },
                 }
             }
             Err(_) => return Err("install record is unreadable".into()),
         };
-        if record.common.batch_id != landing.common.batch_id
-            || record.common.repository != landing.common.repository
-        {
+        if !chain_record::same_batch(&record.common, &landing.common) {
             return Err("install record belongs to another landing".into());
         }
         let source = Source {
@@ -267,15 +265,17 @@ impl Release<'_> {
         if live.is_empty() {
             return Ok(0);
         }
-        let index = record.step.entries.iter().position(|entry| {
-            entry.key == key
+        let index = record.detail.entries.iter().position(|entry| {
+            entry.item_key() == Some(key)
                 && entry.computer == self.computer
                 && entry.activation == self.activation
                 && entry.revision == self.revision
         });
         let mut entry = index
-            .map(|index| record.step.entries[index].clone())
-            .filter(|entry| entry.acceptance_digest == plan.digest() && entry.merge_commit == merge)
+            .map(|index| record.detail.entries[index].clone())
+            .filter(|entry| {
+                entry.acceptance_digest == plan.digest() && entry.merge_commit() == Some(merge)
+            })
             .unwrap_or_else(|| self.entry(key, merge, plan.digest()));
         let before = entry.clone();
         let checks = self.run_item(&mut entry, &live, watch_secs)?;
@@ -283,17 +283,16 @@ impl Release<'_> {
             return Ok(checks);
         }
         if let Some(index) = index {
-            record.step.entries[index] = entry;
+            record.detail.entries[index] = entry;
         } else {
-            record.step.entries.push(entry);
+            record.detail.entries.push(entry);
         }
         record.common.attempt = record
             .common
             .attempt
             .checked_add(1)
             .ok_or("install attempt overflow")?;
-        record.common.time =
-            chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        record.common.time = chrono::Utc::now();
         record.common.state = "installed".into();
         record.common.reason = None;
         writer.write(&record).map_err(|error| error.to_string())?;
@@ -301,36 +300,26 @@ impl Release<'_> {
     }
 
     /// Start a new, empty observation history at the published activation.
-    fn entry(&self, key: &str, merge: &str, digest: &str) -> InstallEntry {
-        InstallEntry {
-            key: key.into(),
-            computer: self.computer.into(),
-            merge_commit: merge.into(),
-            contains_merge: true,
-            activation: self.activation.clone(),
-            revision: self.revision.into(),
-            activated_at_ms: self.activated_at_ms,
-            acceptance_digest: digest.into(),
-            answers: Default::default(),
-            watch_start_ms: None,
-            watch_end_ms: None,
-        }
+    fn entry(&self, key: &str, merge: &str, digest: &str) -> Activation {
+        Activation::watched(
+            key.into(),
+            merge.into(),
+            self.computer.into(),
+            self.activation.clone(),
+            self.revision.into(),
+            self.activated_at_ms,
+            digest.into(),
+        )
     }
 
     /// Use the remaining tick time for direct, receipt-pinned commands.
     fn run_item(
         &self,
-        entry: &mut InstallEntry,
+        entry: &mut Activation,
         live: &[(&str, &LiveCommand)],
         watch_secs: u64,
     ) -> Result<usize, String> {
-        if entry
-            .watch_start_ms
-            .zip(entry.watch_end_ms)
-            .is_some_and(|(start, end)| end < start.saturating_add(watch_secs * 1000))
-        {
-            entry.watch_end_ms = None;
-        }
+        entry.extend_watch(watch_secs);
         let goals: Vec<_> = live.iter().map(|(point, _)| *point).collect();
         let due = entry.due(&goals, (self.clock)(), watch_secs);
         let mut count = 0;

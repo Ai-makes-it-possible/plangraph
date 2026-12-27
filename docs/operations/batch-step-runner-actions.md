@@ -1,6 +1,8 @@
 # Batch step providers
 
-`pg-spawnd batch-steps` claims ordered items through `pg claim-batch` on the admitted tool PATH. It repeats an uncertain claim with the same `PG_IDEMPOTENCY_KEY` and releases only acknowledged epochs from a definitive refusal. A caller can pass ordered `batch_claims` with `key` and `epoch` on the admitted request to avoid claiming twice. Before each dependent action, the runner checks that Keeper renewed the saved epochs.
+The placed launcher checks its sandbox, admits the lane, and claims the ordered items under its authenticated Keeper principal or verifies a claimant and epoch handoff. It then counts and reserves a writer place under the host admission lock. A repeated batch ID replays its published registration. Each claim attempt is numbered on disk before the request. Timeouts with an unknown outcome replay that key for up to ten minutes. A confirmed refusal or release lets the next launch use a fresh key, and an unreadable admission names the run and refuses the launch.
+
+The `claim` step verifies `chain/admission.json` and the current epochs before work. The serving daemon releases claims on a merged or refused landing queue receipt, a failed registration or start, or a failed or cancelled writer. It renews claims for successful work through landing, and releases them after 48 hours from the last saved step when no landing record appears. Interrupted writers have six hours from their last saved step to resume. An expired wait raises a single alarm, and the daemon saves the release reason using the same Keeper principal. Earlier standalone checkpoints retain their original held-claim format.
 
 The CI classifier receives one JSON object on stdin with `repo`, `head` and `pr`. It must echo that tuple and supply `classification` (`green` or `red`), `run` and `attempt` for the authoritative completed test attempt. The command has a 30-minute bound.
 
@@ -8,6 +10,12 @@ The train provider receives `repo`, `batch_key`, `head`, `pr`, `run` and `attemp
 
 Use audited, absolute provider executables pinned by the admitted card. The command consumes their receipts. Provider deployment and feeder rollout are separate work.
 
-The worktree step needs at least 5 GB (the native writer disk floor) and checks it twice: before the worktree is prepared and again after creation, because the checkout itself consumes disk. Either refusal is `disk_low`.
+The worktree step checks the 5 GB native writer floor before and after creation. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt. After interruption it verifies the registered detached worktree and reuses the reservation when the forge still advertises the intended head and its receipt.
+Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically.
+
+A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner.
+The launch receipt records each item's `updated_at` from the same live Keeper snapshot used to confirm the grant.
+
+The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item-Part` for each admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.

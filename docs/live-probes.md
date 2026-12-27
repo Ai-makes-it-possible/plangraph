@@ -21,9 +21,12 @@ result from the same pinned main tree before accepting the goal.
 Keeper compares the current item, the pinned main ref, the chain records and
 the local activation before the write. It compares remote observations in the
 controller’s protected run copy with the revision and activation times reported
-by that computer through release receipts. Remote answers become available when
-the serving daemon delivers the owning computer’s journal to that copy. The
-merge-close report lists the watch deadline and the checks still due.
+by that computer through release receipts. The shared chain stores install
+observations in `install.json` and Keeper results in `outcome.json`. The serving
+daemon imports the writer host's install receipt into the controller's run copy.
+Keeper checks that the authenticated source of an imported receipt matches the
+computer whose activation it proves. The merge-close report lists the watch
+deadline and the checks still due.
 For items with several landings, each landing needs green CI and its required
 review coverage. The newest installation anchors the watch, whose length is the
 longest required by any of the item's landings. A newly discovered landing can
@@ -45,7 +48,7 @@ stderr. Host-sync holds the run's chain lock from before evaluating which probes
 are due until each changed item is recorded. A failure remains terminal for
 that activation. A watch ends when its checks pass again after the required window.
 
-The existing feature probe service below still consumes its legacy envelope.
+## Legacy feature probe service
 
 The runner envelope for an item of kind `feature` carries `live_probe`: an absolute executable argv,
 exact expected stdout (including newline), and optional `timeout_secs` (default
@@ -84,7 +87,7 @@ failures exit nonzero, trigger the alert unit and log at daemon.alert. Operation
 must route that syslog priority to its monitored alert sink. Output is bounded
 on read; systemd caps output-file size and overall runtime.
 
-## Door integration required (not implemented here)
+### Door integration for the legacy probe service
 
 The engine and item schema are AUTH_DOOR_PATHS. The non-door Rust `close_gate`
 requires the latest trusted result for the item to pass, match its current spec,

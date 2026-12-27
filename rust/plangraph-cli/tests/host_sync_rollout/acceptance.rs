@@ -6,7 +6,7 @@ use super::*;
 /// Both activation and a held-candidate tick schedule checks on the running release.
 fn acceptance_checks_run_during_activation_and_with_a_held_tip() {
     use pg_worker_core::run::chain_record::{
-        ChainRecord, Common, Install, ItemRevision, Landing, LandingQueue,
+        self, Common, Install, Item as ChainItem, Landing, LandingQueue, Receipt,
     };
 
     let mut fixture = Fixture::new();
@@ -56,37 +56,39 @@ live = {{ command = ["fixture-bin", "ready"], expected = "ready", timeout_secs =
     let record = |key: &str, writer: &str, number| {
         let time = "2026-01-01T00:00:00Z";
         fs::create_dir_all(state.join("runs").join(writer)).unwrap();
-        ChainRecord {
+        let landing = Receipt {
             common: Common {
                 schema: 1,
                 attempt: 1,
                 batch_id: writer.into(),
                 writer_run_id: writer.into(),
                 repository: "example/fixture".into(),
-                items: vec![ItemRevision {
+                items: vec![ChainItem {
                     key: format!("fixture:{key}"),
                     revision: active.clone(),
                 }],
-                time: time.into(),
+                time: time.parse().unwrap(),
                 state: "merged".into(),
                 reason: None,
             },
-            step: LandingQueue(Landing {
-                number,
-                reviewed_head: active.clone(),
-                merge_run_id: Some(number),
-                merge_commit: Some(active.clone()),
-                merge_time: Some(time.into()),
-                since: time.into(),
-            }),
-        }
-        .write(&state)
-        .unwrap();
+            detail: LandingQueue {
+                landing: Landing {
+                    number,
+                    reviewed_head: active.clone(),
+                    merge_run_id: Some(number.to_string()),
+                    merge_commit: Some(active.clone()),
+                    merge_time: Some(time.parse().unwrap()),
+                    since: time.parse().unwrap(),
+                },
+            },
+        };
+        chain_record::write(&state, &landing).unwrap();
     };
     let installed = |writer| {
-        ChainRecord::<Install>::read(&state, writer)
+        chain_record::read::<Install>(&state, writer)
             .unwrap()
-            .step
+            .unwrap()
+            .detail
             .entries
             .remove(0)
     };
@@ -94,7 +96,7 @@ live = {{ command = ["fixture-bin", "ready"], expected = "ready", timeout_secs =
     let activation = fixture.run();
     assert!(activation.status.success(), "{activation:?}");
     let first = installed("run-first");
-    assert!(first.watch_start_ms.is_some());
+    assert!(first.watch_start_ms().is_some());
     let readback = fixture.command_with(
         &[("PLANGRAPH_RELEASE_ARTIFACT_RECEIPT", "1")],
         &[
@@ -131,7 +133,7 @@ live = {{ command = ["fixture-bin", "ready"], expected = "ready", timeout_secs =
         "{output:?}"
     );
     let second = installed("run-second");
-    assert!(second.watch_start_ms.is_some());
+    assert!(second.watch_start_ms().is_some());
     assert_eq!(
         (second.revision, second.activation),
         (active, first.activation)

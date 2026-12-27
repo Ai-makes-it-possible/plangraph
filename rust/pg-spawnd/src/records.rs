@@ -211,13 +211,22 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if (record["run_kind"] == "native-codex" || record["placed_checkout"].is_string())
-        && record["overflow_remote"] == true
-        && (record["status"] == "running" || record["ended"].is_null())
+    if has_remote_receipt(&record)
+        && (record["status"] == "running"
+            || record["ended"].is_null()
+            || record["receipt_outstanding"] == true)
     {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Runs whose full result is fetched by the overflow adapter.
+pub(crate) fn has_remote_receipt(record: &Value) -> bool {
+    record["overflow_remote"] == true
+        && (record["run_kind"] == "native-codex"
+            || matches!(record["role"].as_str(), Some("review" | "check"))
+            || record["placed_checkout"].is_string())
 }
 
 /// Refresh a local record without contacting the owner of a remote receipt.
@@ -239,6 +248,12 @@ pub(crate) fn supervisor_gone(record: &Value) -> bool {
     supervisors::gone(record).is_some()
 }
 
+/// Give a shell command that waits in the same state as the registered run.
+pub(crate) fn wait_command(state: &Path, run: &str) -> String {
+    let state = state.to_string_lossy().replace('\'', "'\\''");
+    format!("plangraph-spawn --state '{state}' wait {run}")
+}
+
 /// Render an MCP receipt without including the route plan or model output.
 fn mcp_receipt(record: &Value, state: &Path) -> Value {
     let mut receipt = serde_json::Map::new();
@@ -249,7 +264,13 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("host", &record["host"]),
         ("leg", &record["chosen_leg"]["id"]),
         ("head_sha", &record["final_head"]),
-        ("reason", &record["reason"]),
+        (
+            "reason",
+            record
+                .get("error")
+                .filter(|error| error.is_string())
+                .unwrap_or(&record["reason"]),
+        ),
         ("fetch_cmd", &record["fetch_cmd"]),
         ("seat_group", &record["seat_group"]),
     ];
@@ -268,14 +289,7 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         }
     }
     if let Some(id) = record["run_id"].as_str().filter(|id| valid_run_id(id)) {
-        let quote = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        receipt.insert(
-            "wait_cmd".into(),
-            serde_json::json!(format!(
-                "plangraph-spawn --state {} wait {id}",
-                quote(&state.to_string_lossy())
-            )),
-        );
+        receipt.insert("wait_cmd".into(), json!(wait_command(state, id)));
         receipt.insert(
             "record_path".into(),
             serde_json::json!(state.join("runs").join(id).join("record.json")),

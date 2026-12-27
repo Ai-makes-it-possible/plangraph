@@ -1,224 +1,392 @@
-//! Typed records owned by the programs that advance a writer's batch.
-use super::{
-    record::{run_dir, valid_item_key, valid_run_id},
-    record_file::{self, ReadError},
-    record_io::{atomic_write_private, ensure_private_dir},
-};
-use crate::{lockfile::lock_private, redact::redact};
+//! Versioned, private step receipts shared by the participants in a writer run.
+use super::{record, record_file, record_io};
+use chrono::{DateTime, Utc};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
-mod install;
-mod steps;
-pub use install::{Answer, GoalAnswers, Install, InstallEntry, Observation};
-pub use steps::{
-    Admission, Landing, LandingQueue, Outcome, OutcomeEntry, Pick, ProofLine, Seat, Vote,
-    WaitingSeat, Write,
-};
+pub const SCHEMA: u32 = 1;
+const MAX_BYTES: u64 = 32 * 1024;
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ItemRevision {
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Item {
     pub key: String,
     pub revision: String,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Common {
     pub schema: u32,
-    pub attempt: u64,
     pub batch_id: String,
     pub writer_run_id: String,
     pub repository: String,
-    pub items: Vec<ItemRevision>,
-    pub time: String,
+    pub items: Vec<Item>,
+    pub time: DateTime<Utc>,
+    pub attempt: u64,
     pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-pub struct ChainRecord<T> {
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Receipt<T> {
     #[serde(flatten)]
     pub common: Common,
     #[serde(flatten)]
-    pub step: T,
+    pub detail: T,
 }
 
-/// The step defines its filename and validates its own part of the chain record.
-pub trait Step: DeserializeOwned + Serialize + Eq {
+/// Payloads name their single file and the states from which consumers may proceed.
+pub trait Step: Serialize + DeserializeOwned + PartialEq {
     const FILE: &'static str;
+    const GOOD: &'static [&'static str];
 
-    /// Check the state-specific fields before using or publishing a record.
-    fn valid(&self, common: &Common) -> bool;
-}
-
-impl<T: Step> ChainRecord<T> {
-    /// Read a locally owned or authenticated daemon-fetched step from a specific writer run.
-    pub fn read(state: &Path, writer: &str) -> io::Result<Self> {
-        Self::read_at(&chain_dir(state, writer)?.join(T::FILE), writer)
-    }
-
-    /// Publish an entire new attempt, or leave the file alone on an exact retry.
-    pub fn write(&self, state: &Path) -> io::Result<bool> {
-        let writer = &self.common.writer_run_id;
-        ChainWriter::lock(state, writer)?.write(self)
+    /// Check the payload's binding to the ordered roster where that binding is required.
+    fn valid(&self, _: &Common) -> bool {
+        true
     }
 }
 
-/// Exclusive access to the chain while a reader decides what to publish.
-pub struct ChainWriter {
-    dir: PathBuf,
-    writer: String,
-    _lock: crate::lockfile::LockGuard,
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Pick {
+    pub wish: Value,
+    pub card_digest: String,
+    pub brief_digest: String,
+    pub created: DateTime<Utc>,
+    pub expires: DateTime<Utc>,
+    pub start_given_by: String,
 }
 
-impl ChainWriter {
-    /// Pin the run and hold its writer lock until the transaction finishes.
-    pub fn lock(state: &Path, writer: &str) -> io::Result<Self> {
-        let dir = chain_dir(state, writer)?;
-        if !dir.parent().is_some_and(|run| run.is_dir()) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "writer run is absent",
-            ));
-        }
-        ensure_private_dir(&dir)?;
-        private_chain_dir(&dir)?;
-        let lock =
-            lock_private(&dir.join(".write.lock"), Duration::ZERO).map_err(io::Error::other)?;
-        Ok(Self {
-            dir,
-            writer: writer.into(),
-            _lock: lock,
-        })
-    }
-
-    /// Read the version held stable by this writer lock.
-    pub fn read<T: Step>(&self) -> io::Result<ChainRecord<T>> {
-        ChainRecord::read_at(&self.dir.join(T::FILE), &self.writer)
-    }
-
-    /// Publish a complete next attempt while retaining the lock.
-    pub fn write<T: Step>(&self, record: &ChainRecord<T>) -> io::Result<bool> {
-        record.validate(&self.writer)?;
-        let path = self.dir.join(T::FILE);
-        match self.read::<T>() {
-            Ok(prior) if prior == *record => return Ok(false),
-            Ok(prior)
-                if prior.common.attempt.checked_add(1) == Some(record.common.attempt)
-                    && prior.common.batch_id == record.common.batch_id
-                    && prior.common.repository == record.common.repository
-                    && prior.common.items.iter().map(|item| &item.key).eq(record
-                        .common
-                        .items
-                        .iter()
-                        .map(|item| &item.key)) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound && record.common.attempt == 1 => {
-            }
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {
-                return Err(io::Error::other(
-                    "record requires the next attempt of this batch",
-                ))
-            }
-        }
-        let bytes = serde_json::to_vec(record).map_err(io::Error::other)?;
-        if bytes.len() as u64 > record_file::MAX_RECORD_BYTES {
-            return Err(io::Error::other("chain record exceeds size limit"));
-        }
-        atomic_write_private(&path, &bytes)?;
-        Ok(true)
-    }
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Admission {
+    pub claimant: String,
+    pub epochs: BTreeMap<String, u64>,
+    pub computer: String,
+    pub branch: String,
+    pub base_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_head: Option<String>,
 }
 
-impl<T: Step> ChainRecord<T> {
-    /// Bound the read and require a complete, correctly bound record.
-    fn read_at(path: &Path, writer: &str) -> io::Result<Self> {
-        let bytes = record_file::read_bytes(path).map_err(|error| match error {
-            ReadError::Missing => io::Error::new(io::ErrorKind::NotFound, "chain record is absent"),
-            ReadError::Invalid => io::Error::other("chain record is unreadable"),
-        })?;
-        let value: Self = serde_json::from_slice(&bytes)
-            .map_err(|_| io::Error::other("chain record is unreadable"))?;
-        value.validate(writer)?;
-        Ok(value)
-    }
+impl Step for Admission {
+    const FILE: &'static str = "admission.json";
+    const GOOD: &'static [&'static str] = &["admitted"];
 
-    /// Prevent mismatched run IDs, future schemas and incomplete records from proving anything.
-    fn validate(&self, writer: &str) -> io::Result<()> {
-        let common = &self.common;
-        let mut keys = BTreeSet::new();
-        let valid = common.schema == 1
-            && common.attempt != 0
-            && valid_run_id(writer)
-            && writer == common.writer_run_id
-            && id(&common.batch_id)
+    fn valid(&self, common: &Common) -> bool {
+        nonblank(&self.claimant)
+            && nonblank(&self.computer)
+            && self
+                .branch
+                .strip_prefix("refs/heads/")
+                .is_some_and(nonblank)
+            && commit_id(&self.base_commit)
+            && self
+                .reserved_head
+                .as_ref()
+                .is_none_or(|head| head == &self.base_commit)
+            && self.epochs.len() == common.items.len()
             && common
-                .repository
-                .split_once('/')
-                .is_some_and(|(owner, name)| id(owner) && id(name))
-            && common.time.ends_with('Z')
-            && chrono::DateTime::parse_from_rfc3339(&common.time).is_ok()
-            && id(&common.state.replace(' ', "_"))
-            && common.reason.as_deref().is_none_or(words)
-            && !common.items.is_empty()
-            && common.items.iter().all(|item| {
-                valid_item_key(&item.key) && object_id(&item.revision) && keys.insert(&item.key)
-            })
-            && self.step.valid(common);
-        valid
-            .then_some(())
-            .ok_or_else(|| io::Error::other("invalid chain record"))
+                .items
+                .iter()
+                .all(|item| self.epochs.get(&item.key).is_some_and(|epoch| *epoch > 0))
     }
 }
 
-/// Locate the canonical chain directory and reject links at the directory boundary.
-fn chain_dir(state: &Path, writer: &str) -> io::Result<PathBuf> {
-    let dir = run_dir(state, writer)
-        .map_err(io::Error::other)?
-        .join("chain");
-    match private_chain_dir(&dir) {
-        Ok(()) => Ok(dir),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(dir),
-        Err(error) => Err(error),
-    }
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Write {
+    pub head: String,
+    pub basis: Value,
+    pub gates: Vec<Value>,
+    pub check_stamp: String,
+    pub saved_step: String,
 }
 
-/// A chain directory belongs to the private run store.
-fn private_chain_dir(dir: &Path) -> io::Result<()> {
-    let meta = fs::symlink_metadata(dir)?;
-    if !meta.is_dir() {
-        return Err(io::Error::other("invalid chain directory"));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        if meta.permissions().mode() & 0o077 != 0 {
-            return Err(io::Error::other("chain directory is not private"));
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Vote {
+    pub head: String,
+    pub basis: Value,
+    pub seats: Vec<Seat>,
+    pub waiting: Vec<WaitingSeat>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Seat {
+    pub computer: String,
+    pub run_id: String,
+    pub served_family: String,
+    pub from: String,
+    pub through: String,
+    pub verdict: String,
+    pub high: u64,
+    pub med: u64,
+    pub low: u64,
+    pub guarded_paths: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WaitingSeat {
+    pub seat: String,
+    pub reason: String,
+    pub next_try: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Landing {
+    pub number: u64,
+    pub reviewed_head: String,
+    pub merge_run_id: Option<String>,
+    pub merge_commit: Option<String>,
+    pub merge_time: Option<DateTime<Utc>>,
+    pub since: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct LandingQueue {
+    #[serde(flatten)]
+    pub landing: Landing,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Install {
+    pub entries: Vec<Activation>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Activation {
+    pub computer: String,
+    pub contains_merge_commit: bool,
+    pub activation: String,
+    pub revision: String,
+    pub acceptance_digest: String,
+    pub answers: BTreeMap<String, GoalAnswer>,
+    pub watch_start: DateTime<Utc>,
+    pub watch_end: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    watch: Option<Watch>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalAnswer {
+    Passed,
+    Failed,
+    Unclear,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Outcome {
+    pub missing_goals: Vec<String>,
+    pub proofs: BTreeMap<String, Proof>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<OutcomeEntry>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Proof {
+    pub line: String,
+    pub reference: String,
+}
+
+macro_rules! step {
+    ($kind:ty, $file:literal, $($good:literal),+ $(,)?) => {
+        impl Step for $kind {
+            const FILE: &'static str = $file;
+            const GOOD: &'static [&'static str] = &[$($good),+];
         }
+    };
+}
+
+step!(Pick, "pick.json", "picked");
+step!(Write, "write.json", "saved", "checked");
+step!(Vote, "vote.json", "accepted");
+impl Step for Landing {
+    const FILE: &'static str = "landing.json";
+    const GOOD: &'static [&'static str] = &["handed over"];
+
+    fn valid(&self, _: &Common) -> bool {
+        self.number > 0 && commit_id(&self.reviewed_head)
+    }
+}
+
+impl Step for LandingQueue {
+    const FILE: &'static str = "landing-queue.json";
+    const GOOD: &'static [&'static str] = &["queued", "merged"];
+
+    fn valid(&self, common: &Common) -> bool {
+        self.landing.valid(common)
+            && (common.state != "merged"
+                || self.landing.merge_commit.as_deref().is_some_and(commit_id)
+                    && self
+                        .landing
+                        .merge_run_id
+                        .as_deref()
+                        .is_some_and(|id| record::valid_run_id(id) || github_run(id).is_some())
+                    && self.landing.merge_time.is_some())
+    }
+}
+
+/// Decode a workflow run ID while allowing existing daemon run IDs on the wire.
+pub fn github_run(id: &str) -> Option<u64> {
+    id.parse::<u64>()
+        .ok()
+        .filter(|run| *run > 0 && id.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+mod install;
+pub use install::watch_incident_lock;
+use install::Watch;
+mod steps;
+pub use steps::OutcomeEntry;
+
+/// A required text field cannot be empty or carry controls.
+fn nonblank(text: &str) -> bool {
+    !text.trim().is_empty() && !text.chars().any(char::is_control)
+}
+
+/// A chain commit pin is a full lowercase Git object ID.
+fn commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// A chain record is unreadable if its schema, binding or required fields are invalid.
+fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
+    let row = &receipt.common;
+    let slug = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+    };
+    let repo = row
+        .repository
+        .split_once('/')
+        .is_some_and(|(owner, name)| slug(owner) && slug(name));
+    let mut unique = BTreeSet::new();
+    let items = !row.items.is_empty()
+        && row.items.iter().all(|item| {
+            record::valid_item_key(&item.key)
+                && nonblank(&item.revision)
+                && unique.insert(&item.key)
+        });
+    if row.schema != SCHEMA
+        || row.writer_run_id != run
+        || !record::valid_run_id(run)
+        || !nonblank(&row.batch_id)
+        || row.attempt == 0
+        || !repo
+        || !items
+        || !nonblank(&row.state)
+        || (!T::GOOD.contains(&row.state.as_str()) && !row.reason.as_deref().is_some_and(nonblank))
+        || !receipt.detail.valid(row)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid chain {}", T::FILE),
+        ));
     }
     Ok(())
 }
 
-/// A record identifier is a nonempty portable name.
-fn id(value: &str) -> bool {
-    !value.is_empty()
-        && !value.starts_with(['.', '-'])
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
+/// Resolve a chain file using the run directory shared by every step producer.
+fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
+    let dir = record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("chain");
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if !meta.is_dir() {
+            return Err(io::Error::other("chain path is not a directory"));
+        }
+    }
+    Ok(dir)
 }
 
-/// An exact Git revision, in either supported hash format.
-fn object_id(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())
+/// Read one bounded receipt. An invalid file never counts as a missing or complete step.
+pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
+    Ok(read_with_source(state, run)?.map(|(row, _)| row))
 }
 
-/// Keep explanation fields bounded and clear of credential-shaped data.
-fn words(value: &str) -> bool {
-    !value.trim().is_empty() && value.len() <= 8192 && redact(value) == value
+/// Advance a locally owned step under the shared chain lock.
+pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    Writer::lock(state, &receipt.common.writer_run_id)?.write(receipt)
 }
+
+/// Serialize a read, update and publication in the same protected chain directory.
+pub struct Writer<'a> {
+    state: &'a Path,
+    run: &'a str,
+    dir: PathBuf,
+    _lock: crate::lockfile::LockGuard,
+}
+
+impl<'a> Writer<'a> {
+    /// Take the same lock for local publication and authenticated imports.
+    pub fn lock(state: &'a Path, run: &'a str) -> io::Result<Self> {
+        let dir = directory(state, run)?;
+        record_io::ensure_private_dir(&dir)?;
+        let lock = crate::lockfile::lock_private(&dir.join("lock"), Duration::from_secs(3))
+            .map_err(io::Error::other)?;
+        Ok(Self {
+            state,
+            run,
+            dir,
+            _lock: lock,
+        })
+    }
+
+    /// Read the local attempt while holding the lock.
+    pub fn read<T: Step>(&self) -> io::Result<Option<Receipt<T>>> {
+        match read_with_source(self.state, self.run)? {
+            Some((_, Some(_))) => Err(io::Error::other("chain receipt belongs to another host")),
+            row => Ok(row.map(|(row, _)| row)),
+        }
+    }
+
+    /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
+    pub fn write<T: Step>(&self, receipt: &Receipt<T>) -> io::Result<()> {
+        validate(receipt, self.run)?;
+        let attempt = if let Some(previous) = self.read::<T>()? {
+            if &previous == receipt {
+                return Ok(());
+            }
+            if !same_batch(&previous.common, &receipt.common) {
+                return Err(io::Error::other("chain receipt identity changed"));
+            }
+            previous
+                .common
+                .attempt
+                .checked_add(1)
+                .ok_or_else(|| io::Error::other("chain attempt overflow"))?
+        } else {
+            1
+        };
+        if receipt.common.attempt != attempt {
+            return Err(io::Error::other("chain receipt needs the next attempt"));
+        }
+        self.publish::<T>(&serde_json::to_value(receipt)?)?;
+        super::lifecycle::chain_changed(self.state, self.run)
+    }
+}
+
+/// Compare the immutable batch identity shared by steps and attempts.
+pub fn same_batch(a: &Common, b: &Common) -> bool {
+    a.writer_run_id == b.writer_run_id
+        && a.batch_id == b.batch_id
+        && a.repository == b.repository
+        && a.items == b.items
+}
+
+#[path = "chain_record_transport.rs"]
+mod transport;
+pub use transport::{import, owned, read_with_source};
+
+#[cfg(test)]
+#[path = "chain_record_tests.rs"]
+mod tests;

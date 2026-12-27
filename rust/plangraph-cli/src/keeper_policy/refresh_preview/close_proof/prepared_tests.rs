@@ -1,6 +1,6 @@
 use super::*;
 use pg_worker_core::run::{
-    chain_record::{Common, ItemRevision, Landing as Merge},
+    chain_record::{Common, Item as ChainItem, Landing as Merge},
     record::{RunRecord, Status},
 };
 use serde_json::json;
@@ -75,24 +75,26 @@ fn record(state: &Path, writer: &str, merge: &str, time: &str, run: u64) -> Land
             batch_id: writer.into(),
             writer_run_id: writer.into(),
             repository: REPO.into(),
-            items: vec![ItemRevision {
+            items: vec![ChainItem {
                 key: KEY.into(),
                 revision: merge.into(),
             }],
-            time: time.into(),
+            time: time.parse().unwrap(),
             state: "merged".into(),
             reason: None,
         },
-        step: LandingQueue(Merge {
-            number: run,
-            reviewed_head: merge.into(),
-            merge_run_id: Some(run),
-            merge_commit: Some(merge.into()),
-            merge_time: Some(time.into()),
-            since: time.into(),
-        }),
+        detail: LandingQueue {
+            landing: Merge {
+                number: run,
+                reviewed_head: merge.into(),
+                merge_run_id: Some(run.to_string()),
+                merge_commit: Some(merge.into()),
+                merge_time: Some(time.parse().unwrap()),
+                since: time.parse().unwrap(),
+            },
+        },
     };
-    landing.write(state).unwrap();
+    chain_record::write(state, &landing).unwrap();
     landing
 }
 
@@ -212,26 +214,21 @@ fn close_proof_regression_waiting_for_landing_pins_existing_install() {
     let recorded = record(state.path(), "run-a", &older, "2026-12-26T12:00:00Z", 1);
     let mut common = recorded.common;
     common.state = "installed".into();
-    ChainRecord {
+    let install = Receipt {
         common,
-        step: Install {
-            entries: vec![pg_worker_core::run::chain_record::InstallEntry {
-                key: KEY.into(),
-                computer: "node-a".into(),
-                merge_commit: older,
-                contains_merge: true,
-                activation: "activation-1".into(),
-                revision: newest.clone(),
-                activated_at_ms: 1,
-                acceptance_digest: "a".repeat(64),
-                answers: Default::default(),
-                watch_start_ms: None,
-                watch_end_ms: None,
-            }],
+        detail: Install {
+            entries: vec![pg_worker_core::run::chain_record::Activation::watched(
+                KEY.into(),
+                older,
+                "node-a".into(),
+                "activation-1".into(),
+                newest.clone(),
+                1,
+                "a".repeat(64),
+            )],
         },
-    }
-    .write(state.path())
-    .unwrap();
+    };
+    chain_record::write(state.path(), &install).unwrap();
     let row = json!({"key": KEY, "done_criteria": "Merged.", "review_tier": "none"});
     let catalog = Catalog::read(state.path().into(), None, false);
     let legacy = LegacyLanding {
@@ -260,7 +257,7 @@ fn close_proof_regression_waiting_for_landing_pins_existing_install() {
 #[test]
 /// An installed newest merge inherits the watch length of an older feeder merge.
 fn close_proof_regression_keeper_watch_uses_all_landings() {
-    use pg_worker_core::run::chain_record::InstallEntry;
+    use pg_worker_core::run::chain_record::Activation;
     let (repo, older, newest) = tree_with(|repo| {
         fs::create_dir_all(repo.join("acceptance.d")).unwrap();
         fs::write(repo.join("acceptance.d/ITEM.toml"), WATCH_PLAN).unwrap();
@@ -277,28 +274,31 @@ fn close_proof_regression_keeper_watch_uses_all_landings() {
         .unwrap()
         .digest()
         .to_owned();
-    ChainRecord {
+    let install = Receipt {
         common: pg_worker_core::run::chain_record::Common {
             state: "installed".into(),
             ..latest.common
         },
-        step: Install {
-            entries: vec![InstallEntry {
-                key: KEY.into(),
-                computer: "node-a".into(),
-                merge_commit: newest.clone(),
-                contains_merge: true,
-                activation: "activation-1-1".into(),
-                revision: newest.clone(),
-                activated_at_ms: 1,
-                acceptance_digest: digest,
-                answers: Default::default(),
-                watch_start_ms: None,
-                watch_end_ms: None,
-            }],
+        detail: Install {
+            entries: vec![Activation::watched(
+                KEY.into(),
+                newest.clone(),
+                "node-a".into(),
+                "activation-1-1".into(),
+                newest.clone(),
+                1,
+                digest,
+            )],
         },
-    }
-    .write(state.path())
+    };
+    chain_record::import(
+        state.path(),
+        "run-b",
+        "node-a",
+        <Install as chain_record::Step>::FILE,
+        &serde_json::to_value(&install).unwrap(),
+        false,
+    )
     .unwrap();
     let mut catalog = Catalog::read(state.path().into(), None, false);
     catalog.receipts.insert(

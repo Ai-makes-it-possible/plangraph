@@ -1,24 +1,20 @@
 use super::*;
 use pg_worker_core::run::chain_record::{
-    Answer, ChainRecord, Common, Install, InstallEntry, ItemRevision, Step,
+    self, Activation, Common, GoalAnswer, Install, Item as ChainItem, Receipt, Step,
 };
 use plangraph_cli::close_proof::{Disposition, LiveEvidence};
 
 /// A receipt and its watched answer describe the same installed activation.
-fn install(plan: &Acceptance) -> InstallEntry {
-    InstallEntry {
-        key: "fixture:RUNTIME".into(),
-        computer: "node-a".into(),
-        merge_commit: "a".repeat(40),
-        contains_merge: true,
-        activation: "activation-1".into(),
-        revision: "b".repeat(40),
-        activated_at_ms: 110,
-        acceptance_digest: plan.digest().into(),
-        answers: Default::default(),
-        watch_start_ms: None,
-        watch_end_ms: None,
-    }
+fn install(plan: &Acceptance) -> Activation {
+    Activation::watched(
+        "fixture:RUNTIME".into(),
+        "a".repeat(40),
+        "node-a".into(),
+        "activation-1".into(),
+        "b".repeat(40),
+        110,
+        plan.digest().into(),
+    )
 }
 
 /// Each computer in the deployment scope must currently contain the merge.
@@ -51,12 +47,12 @@ fn an_activation_and_two_ticks_finish_the_watch() {
     let mut row = install(&plan);
     let goals = ["Healthy"];
     assert_eq!(row.due(&goals, 111, 7200), goals);
-    assert!(!row.observe("Healthy", Answer::Passed, 111, &goals, 7200));
+    assert!(!row.observe("Healthy", GoalAnswer::Passed, 111, &goals, 7200));
     assert!(row.due(&goals, 112, 7200).is_empty());
     let end = 111 + 7_200_000;
     assert_eq!(row.due(&goals, end, 7200), goals);
-    assert!(!row.observe("Healthy", Answer::Passed, end, &goals, 7200));
-    assert_eq!(row.watch_end_ms, Some(end));
+    assert!(!row.observe("Healthy", GoalAnswer::Passed, end, &goals, 7200));
+    assert_eq!(row.watch_end_ms(), Some(end));
     assert!(row.due(&goals, end + 1, 7200).is_empty());
 }
 
@@ -64,12 +60,12 @@ fn an_activation_and_two_ticks_finish_the_watch() {
 #[test]
 fn the_first_failure_marks_an_install_for_incident_reporting() {
     let mut row = install(&live_plan());
-    assert!(!row.observe("Healthy", Answer::Unclear, 111, &["Healthy"], 7200));
-    assert!(row.observe("Healthy", Answer::Failed, 112, &["Healthy"], 7200));
-    assert!(!row.observe("Healthy", Answer::Failed, 113, &["Healthy"], 7200));
-    assert!(!row.observe("Healthy", Answer::Passed, 114, &["Healthy"], 7200));
+    assert!(!row.observe("Healthy", GoalAnswer::Unclear, 111, &["Healthy"], 7200));
+    assert!(row.observe("Healthy", GoalAnswer::Failed, 112, &["Healthy"], 7200));
+    assert!(!row.observe("Healthy", GoalAnswer::Failed, 113, &["Healthy"], 7200));
+    assert!(!row.observe("Healthy", GoalAnswer::Passed, 114, &["Healthy"], 7200));
     assert!(row.due(&["Healthy"], 115, 7200).is_empty());
-    assert_eq!(row.watch_end_ms, None);
+    assert_eq!(row.watch_end_ms(), None);
 }
 
 /// The file and its point words are exact proof identities.
@@ -104,7 +100,7 @@ fn a_receipt_alone_does_not_close_an_item() {
             receipt_computer: row.computer.clone(),
             receipt_activation: row.activation.clone(),
             receipt_revision: row.revision.clone(),
-            merge_commit: row.merge_commit.clone(),
+            merge_commit: row.merge_commit().unwrap().into(),
             merged_at_ms: 100,
             observed_at_ms: 10_000_000,
             watch_secs: 7200,
@@ -118,8 +114,8 @@ fn a_receipt_alone_does_not_close_an_item() {
         Err(Refusal(vec!["Healthy".into()])),
     );
     let install = &mut proofs.live[0].install;
-    install.observe("Healthy", Answer::Passed, 120, &["Healthy"], 7200);
-    install.observe("Healthy", Answer::Passed, 7_200_120, &["Healthy"], 7200);
+    install.observe("Healthy", GoalAnswer::Passed, 120, &["Healthy"], 7200);
+    install.observe("Healthy", GoalAnswer::Passed, 7_200_120, &["Healthy"], 7200);
     assert!(proofs.decide(&item, Some(&plan)).is_ok());
     proofs.live[0].receipt_activation = "new-activation".into();
     assert!(proofs.decide(&item, Some(&plan)).is_err());
@@ -130,8 +126,8 @@ fn a_receipt_alone_does_not_close_an_item() {
 fn an_answer_before_the_merge_does_not_count() {
     let plan = live_plan();
     let mut row = install(&plan);
-    row.observe("Healthy", Answer::Passed, 111, &["Healthy"], 7200);
-    row.observe("Healthy", Answer::Passed, 7_200_111, &["Healthy"], 7200);
+    row.observe("Healthy", GoalAnswer::Passed, 111, &["Healthy"], 7200);
+    row.observe("Healthy", GoalAnswer::Passed, 7_200_111, &["Healthy"], 7200);
     assert!(!row.proves("Healthy", 112, 7_200_111, 7200));
     assert!(row.proves("Healthy", 109, 7_200_111, 7200));
 }
@@ -140,8 +136,14 @@ fn an_answer_before_the_merge_does_not_count() {
 #[test]
 fn an_unclear_answer_keeps_it_open() {
     let mut row = install(&live_plan());
-    row.observe("Healthy", Answer::Passed, 111, &["Healthy"], 7200);
-    row.observe("Healthy", Answer::Unclear, 7_200_111, &["Healthy"], 7200);
+    row.observe("Healthy", GoalAnswer::Passed, 111, &["Healthy"], 7200);
+    row.observe(
+        "Healthy",
+        GoalAnswer::Unclear,
+        7_200_111,
+        &["Healthy"],
+        7200,
+    );
     assert!(!row.proves("Healthy", 109, 7_200_111, 7200));
     assert_eq!(row.due(&["Healthy"], 7_200_112, 7200), ["Healthy"]);
 }
@@ -233,32 +235,47 @@ fn an_unreadable_journal_closes_nothing() {
     let temp = tempfile::tempdir().unwrap();
     let run = temp.path().join("runs/run-writer");
     std::fs::create_dir_all(&run).unwrap();
-    let record = ChainRecord {
+    let record = Receipt {
         common: Common {
             schema: 1,
             attempt: 1,
             batch_id: "run-writer".into(),
             writer_run_id: "run-writer".into(),
             repository: "fixture/repo".into(),
-            items: vec![ItemRevision {
+            items: vec![ChainItem {
                 key: "fixture:RUNTIME".into(),
                 revision: "a".repeat(40),
             }],
-            time: "2026-12-26T16:00:00Z".into(),
+            time: "2026-12-26T16:00:00Z".parse().unwrap(),
             state: "watching".into(),
             reason: Some("waiting for second check".into()),
         },
-        step: Install {
+        detail: Install {
             entries: vec![install(&live_plan())],
         },
     };
     let path = run.join("chain").join(Install::FILE);
-    assert!(record.write(temp.path()).unwrap());
-    assert!(!record.write(temp.path()).unwrap());
+    chain_record::write(temp.path(), &record).unwrap();
+    let first = std::fs::read(&path).unwrap();
+    let prior_time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(prior_time))
+        .unwrap();
+    chain_record::write(temp.path(), &record).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), first);
     assert_eq!(
-        ChainRecord::<Install>::read(temp.path(), "run-writer").unwrap(),
+        std::fs::metadata(&path).unwrap().modified().unwrap(),
+        prior_time
+    );
+    assert_eq!(
+        chain_record::read::<Install>(temp.path(), "run-writer")
+            .unwrap()
+            .unwrap(),
         record
     );
     std::fs::write(&path, r#"{"schema":99}"#).unwrap();
-    assert!(ChainRecord::<Install>::read(temp.path(), "run-writer").is_err());
+    assert!(chain_record::read::<Install>(temp.path(), "run-writer").is_err());
 }

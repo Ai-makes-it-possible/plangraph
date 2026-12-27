@@ -27,7 +27,7 @@ impl Catalog {
         let mut newest: Option<WatchLanding<'_>> = None;
         let mut reviewed = true;
         for record in records {
-            let step = &record.step.0;
+            let step = &record.detail.landing;
             let landing = WatchLanding::read(record)?;
             let merge = landing.merge;
             if !record.common.repository.eq_ignore_ascii_case(&repository)
@@ -38,16 +38,19 @@ impl Catalog {
             if newest.map_or(Ok(true), |prior| landing.later_than(prior, source))? {
                 newest = Some(landing);
             }
-            let vote: Option<ChainRecord<Vote>> = optional(
-                ChainRecord::read(&p.state, &record.common.writer_run_id),
-                "vote record is unreadable",
-            )?;
+            let vote: Option<Receipt<Vote>> =
+                chain_record::read(&p.state, &record.common.writer_run_id)
+                    .map_err(|_| "vote record is unreadable")?;
             reviewed &= vote.as_ref().is_some_and(|vote| {
                 same_batch(&record.common, &vote.common)
-                    && super::super::vote::covers(source, &vote.step, &step.reviewed_head)
+                    && super::super::vote::covers(source, &vote.detail, &step.reviewed_head)
             });
             p.checked_landings.push((record.clone(), vote));
-            merges.entry(merge).or_default().push(step.merge_run_id);
+            merges.entry(merge).or_default().push(
+                step.merge_run_id
+                    .as_deref()
+                    .and_then(chain_record::github_run),
+            );
         }
         let mut legacy_merges = Vec::new();
         let mut waiting_for_landing = false;
@@ -92,10 +95,9 @@ impl Catalog {
         };
         if let Some(latest) = newest {
             p.landing = Some(latest.record.clone());
-            p.install = optional(
-                ChainRecord::read(&p.state, &latest.record.common.writer_run_id),
-                "install journal is unreadable",
-            )?;
+            p.install =
+                chain_record::read_with_source(&p.state, &latest.record.common.writer_run_id)
+                    .map_err(|_| "install journal is unreadable")?;
             if waiting_for_landing {
                 // A partial migration cannot prove which activation should start the watch.
                 p.details.push("waiting for the landing record".into());
