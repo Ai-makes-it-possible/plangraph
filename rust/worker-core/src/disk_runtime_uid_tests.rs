@@ -226,7 +226,7 @@ fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
     assert_eq!(scan().unreadable_processes["1"], "kernel");
 }
 
-/// Only missing fields from a still-live process of the cleanup user block hand-writer cleanup.
+/// Only missing fields from a still-live process of the cleanup user block either cleanup mode.
 #[test]
 fn hand_writer_inventory_requires_only_live_own_process_fields() {
     // SAFETY: geteuid has no preconditions.
@@ -260,6 +260,7 @@ fn hand_writer_inventory_requires_only_live_own_process_fields() {
     exit_during_read.join().unwrap();
     assert!(rows.unreadable_processes.contains_key("2"));
     assert!(!rows.unreadable_processes.contains_key("3"));
+    assert_eq!(rows.pressure_block(&candidate), None);
     assert_eq!(
         rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
         None
@@ -268,13 +269,17 @@ fn hand_writer_inventory_requires_only_live_own_process_fields() {
     let rows = inventory();
     assert!(rows.unreadable_processes.contains_key("1"));
     assert_eq!(
+        rows.pressure_block(&candidate),
+        Some("process_inventory_unreadable")
+    );
+    assert_eq!(
         rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
         Some("process_inventory_unreadable")
     );
     fs::remove_dir_all(foreign).unwrap();
 }
 
-/// Unreadable session helpers leave other evidence usable, while builders and unknown tasks block.
+/// Hand-writer cleanup recognizes session helpers, while drive pressure still requires their evidence.
 #[test]
 fn unreadable_session_helpers_allow_hand_writer_cleanup() {
     // SAFETY: geteuid has no preconditions.
@@ -308,9 +313,16 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
     }
     let check = || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
     let clone = temp.path().join("clone");
+    let inventory = check();
     assert_eq!(
-        check().hand_writer_blocking_reason(&clone, Path::new(""), &[]),
+        inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
         None
+    );
+    assert_eq!(inventory.unreadable_processes["3"], "(sd-pam)");
+    assert!(!inventory.foreign_unreadable_processes.contains("3"));
+    assert_eq!(
+        inventory.pressure_block(&clone),
+        Some("process_inventory_unreadable")
     );
     for (name, parent) in [
         ("cargo", 1),

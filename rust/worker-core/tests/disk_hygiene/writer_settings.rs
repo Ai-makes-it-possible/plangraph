@@ -258,38 +258,38 @@ fn review_apply_pass_clears_idle_outer_drive_target() {
     }
 }
 
-/// The default unprivileged proc scanner must allow an idle target alongside PID 1.
+/// The apply pass uses live proc evidence from the fixture to keep busy output and remove idle output.
 #[test]
 #[serial_test::serial(live_hygiene_inventory)]
 fn review_real_proc_pass_clears_idle_outer_drive_target() {
-    // SAFETY: geteuid has no preconditions.
-    let uid = unsafe { libc::geteuid() };
-    if uid == 0 {
-        eprintln!("requires an unprivileged account");
-        return;
-    }
+    use pg_worker_core::disk_runtime::test_support::set_command_reader;
+
     let Some((mount, output)) = support::mounted_hygiene_fixture() else {
         return;
     };
-    let (_fixture, mut command, target) = outer_drive_apply_fixture(mount, output.path());
-    let status = fs::read_to_string("/proc/1/status").unwrap();
-    let foreign = status
-        .lines()
-        .find_map(|line| line.strip_prefix("Uid:"))
-        .unwrap()
-        .split_ascii_whitespace()
-        .all(|id| id.parse::<u32>().unwrap() != uid);
-    let hidden_cwd = fs::read_link("/proc/1/cwd")
-        .is_err_and(|error| error.kind() == std::io::ErrorKind::PermissionDenied);
-    let report = support::successful_report(&support::capture(&mut command));
-    if foreign && hidden_cwd {
-        assert!(
-            report["unreadable_processes"]["1"].is_string(),
-            "{report:?}"
-        );
+    let (fixture, mut command, target) = outer_drive_apply_fixture(mount, output.path());
+    let home = fixture.path();
+    let mut apply = || {
+        let artifact = fs::File::open(target.join("artifact")).unwrap();
+        set_command_reader(&mut command, home);
+        let busy = support::successful_report(&support::capture(&mut command));
+        assert!(target.is_dir(), "{busy:?}");
+        assert!(!removed_under_outer_pressure(&busy), "{busy:?}");
+
+        drop(artifact);
+        set_command_reader(&mut command, home);
+        let idle = support::successful_report(&support::capture(&mut command));
+        assert!(!target.exists(), "{idle:?}");
+        assert!(removed_under_outer_pressure(&idle), "{idle:?}");
+    };
+    // SAFETY: geteuid has no preconditions.
+    if unsafe { libc::geteuid() } == 0 {
+        apply();
+    } else {
+        let witness = home.join("unreadable-process");
+        fs::write(&witness, "").unwrap();
+        support::with_unreadable_proc(CARGO_FIXTURE, &witness, |_| apply());
     }
-    assert!(!target.exists(), "{report:?}");
-    assert!(removed_under_outer_pressure(&report), "{report:?}");
 }
 
 /// Check that pressure reclamation was the stage which removed the target.

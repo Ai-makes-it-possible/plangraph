@@ -145,8 +145,8 @@ same observable process inventory. Any readable cwd, executable, descriptor, map
 allocation keeps its tree. The report records unreadable tasks by PID and
 process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
-and run ownership at removal. Kernel threads and exited tasks have no live
-references.
+and run ownership at removal. The scanner skips kernel threads and exited
+tasks, including those that become zombies during the scan.
 Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
 foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
 Hand-writer cleanup reports the PID and name of an unreadable process that
@@ -163,8 +163,8 @@ cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
 
 The inventory reports explicit target arguments on running Cargo and rustc
-processes alongside both Cargo target environment variables. Per-drive
-pressure cleanup requires readable evidence from every live process.
+processes alongside both Cargo target environment variables. Drive pressure still
+requires readable evidence from live session helpers owned by the cleanup account.
 
 ### Temporary filesystem quota cleanup
 

@@ -74,6 +74,10 @@ If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.
 
+The drive-pressure apply fixture scans its own live proc entry through the same
+inventory scanner. It checks that an open artifact keeps its target and that
+closing the descriptor allows the next apply pass to remove the target.
+
 Each action records the folder, allocated bytes, reason, and outer-drive space
 before and after. A `partially-removed` action credits successful unlinks when
 output remains parked for recovery. The outer and inner rows show this progress,
