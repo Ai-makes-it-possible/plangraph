@@ -76,6 +76,8 @@ fn lane_admit_with(
 mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
+#[path = "lane_admit/registration.rs"]
+mod registration;
 
 /// Refuse an unassigned launch even when the launching process has its own item.
 #[test]

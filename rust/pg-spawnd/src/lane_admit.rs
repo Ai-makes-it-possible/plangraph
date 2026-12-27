@@ -1,6 +1,6 @@
-//! `pg-spawnd lane-admit`: the admission of one native writer launch, run by the Python launch
-//! boundary (`overflow.native_spawn`) on the host that executes the writer, against that host's
-//! state. A request that placement sends to another host is checked there, never here.
+//! Target-host lane checks and native writer registration.
+#[path = "native_writer_registration.rs"]
+mod registration;
 use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
@@ -15,6 +15,7 @@ use std::{
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
+pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
 /// The refusal reasons of the lane guard, as they open a refusal message.
 const REASONS: [&str; 5] = [
     "lane_unreadable",
@@ -66,6 +67,12 @@ fn execute_with(
         return Err("lane-admit input too large".into());
     }
     let request: Value = serde_json::from_str(&text).map_err(|_| "lane-admit input is not JSON")?;
+    let state = PathBuf::from(state);
+    let launch = request.get("launch").filter(|value| !value.is_null());
+    if let Some(failed) = launch.and_then(|value| value.get("abort")) {
+        let record = registration::abort_launch(&state, failed)?;
+        return writeln!(out, "{record}").map_err(|error| error.to_string());
+    }
     let mut args = Args::new();
     for key in ["prompt", "card"] {
         args.insert(key.into(), request[key].clone());
@@ -74,24 +81,41 @@ fn execute_with(
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
     // The options no host state decides are refused before any run record is read.
+    crate::card_sandbox::refuse(&args["card"])?;
     crate::native_writer_host::check_launch_card(&args["card"])?;
-    let state = PathBuf::from(state);
     let card = args
         .get_mut("card")
         .and_then(Value::as_object_mut)
         .expect("validated card");
     card.remove("admission_run_id");
     let claim = card.remove("_launch_claim") == Some(Value::Bool(true));
+    let result = if let Some(launch) = launch {
+        let mut launch = launch
+            .as_object()
+            .ok_or("invalid launch registration")?
+            .clone();
+        launch.extend(args.clone());
+        registration::register(&state, &Value::Object(launch), &args, admit)?
+    } else {
+        admit_card(&state, &args, claim, admit)?["card"].clone()
+    };
+    writeln!(out, "{result}").map_err(|error| error.to_string())
+}
+
+/// Apply the lane guard and, for launches, bind the Keeper claim to the run.
+fn admit_card(
+    state: &Path,
+    args: &Args,
+    claim: bool,
+    admit: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
+) -> Result<Args, String> {
     #[cfg(target_os = "linux")]
     if claim {
-        let admitted = crate::native_writer_host::admit_batch_launch_claim(&state, &args, admit)?;
-        return writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string());
+        return crate::native_writer_host::admit_batch_launch_claim(state, args, admit);
     }
     #[cfg(not(target_os = "linux"))]
     let _ = claim;
-    let admitted =
-        admit(&state, &args).map_err(|error| error.into_error_data().message.into_owned())?;
-    writeln!(out, "{}", admitted["card"]).map_err(|error| error.to_string())
+    admit(state, args).map_err(|error| error.into_error_data().message.into_owned())
 }
 
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be

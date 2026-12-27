@@ -881,7 +881,7 @@ def native_repo(card):
     return Path(repo).resolve()
 
 
-def lane_admit(service, card, prompt):
+def lane_admit(service, card, prompt, launch=None):
     """Admit the launch against this host's run records; return the card to register.
 
     The one door of the lane guard: every native launch that runs here (MCP, CLI, a forwarded
@@ -890,10 +890,10 @@ def lane_admit(service, card, prompt):
     from plangraph.fleet_snapshot import _projection_binary
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
-                          input=json.dumps(dict(prompt=prompt, card=card)).encode(),
-                          capture_output=True, timeout=live_native_writers(dict(card=card), 'admission-timeout'))
+                          input=json.dumps(dict(prompt=prompt, card=card, launch=launch)), encoding='utf-8',
+                          capture_output=True, errors='replace', timeout=None if launch else 60)
     if done.returncode:
-        raise SpawnRefused(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
+        raise (WriterPlaceUnavailable if done.returncode == 3 else SpawnRefused)(done.stderr.strip())
     return json.loads(done.stdout)
 
 
@@ -948,7 +948,7 @@ async def native_spawn(self, card, options):
     if reason:
         return self.save_refusal(SpawnRefused(reason), card=card, placement=placement,
                                  host=host, reason=reason, run_kind='native-codex')
-    record = dict(run_kind='native-codex',
+    record = dict(run_id='run-' + uuid.uuid4().hex, run_kind='native-codex',
         host=host, status='running', started=time.time(), role='implement', writer_family='openai',
         base_ref=card.get('base_ref'), repo=str(repo),
         plan=dict(effort=effort, p_source='override'))
@@ -969,29 +969,18 @@ async def native_spawn(self, card, options):
                 record['keeper_parent_principal'] = parent['name']
         except (OSError, ValueError, AttributeError):
             pass  # A legacy launch can run; typed scope changes require a verified parent.
-    from .notify import inbox_lock
+    record_path = self._path(record['run_id'])
+    directory = record_path.parent
     registry = registry_caps()
     _, controller = placement_policy(registry, placement_config(registry, 'implement'))
     profile = native_writer_profile(registry, host)
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
-    def register():
-        with inbox_lock(self.state / 'native-writer-admission'):
-            if saved := live_native_writers(dict(card=card, state=str(self.state), prompt=options.get('prompt', '')), 'admission-record'):
-                return saved, None
-            active, limit = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')
-            if active >= limit:
-                raise WriterPlaceUnavailable(f'{NO_WRITER_PLACE}: {active}/{limit} places occupied')
-            record.update(live_native_writers(dict(profile=profile, card=card, places=limit), 'record'))
-            admitted = lane_admit(self, dict(card, _launch_claim=True), options.get('prompt', ''))
-            record.update(live_native_writers(dict(record=record, card=admitted, state=str(self.state),
-                prompt=options.get('prompt', ''), cargo_build=CARGO_BUILD.get() or None), 'prepare-launch'))
-            self._save(record)
-            return admitted, self._path(record['run_id']).parent
-    admitted, directory = await asyncio.to_thread(register)
-    if directory is None:
-        return admitted
+    record, fresh = (await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''),
+        dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get())))['registration']
+    if not fresh:
+        return record
     try:
         env = cargo_child_env(os.environ)
         process = await asyncio.create_subprocess_exec(binary, 'native-writer',
@@ -1000,8 +989,9 @@ async def native_spawn(self, card, options):
             env=env)
     except (OSError, RuntimeError) as exc:
         native_launch_failure(record, exc)
+        record = await asyncio.to_thread(lane_admit, self, {}, '', dict(abort=record))
         self._save(record)
-        return await asyncio.to_thread(live_native_writers, dict(card=admitted, state=str(self.state), record=record), 'abort-admission')
+        return record
     from .proc_kill import root_identity
     identity = root_identity(process.pid)
     async def finish():
@@ -1017,8 +1007,9 @@ async def native_spawn(self, card, options):
                 if final.get('resume_number'):
                     return
                 if final.get('status') == 'running':
+                    error = b'orphaned' if process.returncode < 0 else error
                     final.update(status='failed', exit_code=process.returncode or 6,
-                                 reason='orphaned' if process.returncode < 0 else error.decode(errors='replace')[-4096:], ended=time.time())
+                                 reason=error.decode(errors='replace')[-4096:], ended=time.time())
                 final.setdefault('ended', time.time())
                 self._save(final)
             if final['status'] == 'completed':

@@ -65,8 +65,11 @@ impl Guard {
         }
     }
 
-    /// Start background maintenance of an existing state directory after binding.
+    /// Start background maintenance after binding. Each watcher waits for state when needed.
     pub(crate) fn start_watchers(&mut self, root: &Path) {
+        if !self.owns_reconciliation() {
+            crate::records::reconcile_supervisors(root);
+        }
         self.start_watcher();
         self._owner_projection = crate::run_owner_client::Poller::start(root);
         #[cfg(target_os = "linux")]
@@ -140,9 +143,8 @@ fn replay_with(
     }
     Ok(())
 }
-/// Recover detached supervisors before optional daemon-owned adoption and reclaim.
+/// Finish the startup checks that must succeed before the daemon binds its endpoint.
 pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, String> {
-    crate::records::reconcile_supervisors(root);
     let mut guard = Guard::new(rss);
     // Keep the merged advisory config/shadow behavior. Only explicit on has
     // mutating startup authority in this rollout; off never enters reclaim.
@@ -165,6 +167,10 @@ pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, Strin
             }
         }
     } else {
+        pg_worker_core::run::record_io::ensure_private_dir(root).map_err(|error| {
+            format!("cannot create state directory {}: {error}", root.display())
+        })?;
+        crate::records::reconcile_supervisors(root);
         guard._owner = Some(
             crate::reconcile_store::lock(root, &root.join("reconcile.owner.lock"))
                 .map_err(|e| e.to_string())?,

@@ -135,8 +135,6 @@ fn prepare_supervisor(
     ),
     String,
 > {
-    pg_worker_core::run::record_io::ensure_private_dir(state)
-        .map_err(|error| format!("cannot create state directory {}: {error}", state.display()))?;
     cfg.run.state_dir = state.into();
     let rss = Arc::new(rss::Watch::from_env(state)?);
     pg_worker_core::run::lifecycle::recover(state).map_err(|error| error.to_string())?;

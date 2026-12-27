@@ -48,6 +48,9 @@ impl<'a> Pass<'a> {
         });
         let record = records::read_local_record(self.state, id)?;
         let projected = view.project(record.clone());
+        if !settled(&projected) && self.began.elapsed() < self.budget {
+            super::polling::request_refresh(self.state);
+        }
         if let Ok(directory) = run_dir(self.state, id) {
             return Ok(super::polling::settle(
                 self.state,

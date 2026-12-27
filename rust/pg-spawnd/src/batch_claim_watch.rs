@@ -31,18 +31,29 @@ impl ClaimWatch {
             eprintln!("batch claim watch unavailable: PG_URL unset");
             return None;
         }
-        let directory = state.join("run-lifecycle");
-        ensure_private_dir(&directory)
-            .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
-            .ok()?;
-        let guard = lockfile::try_lock(&directory.join("batch-claim-watch.lock"))
-            .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
-            .ok()??;
+        let guard = if state.is_dir() {
+            Some(watch_lock(state)?)
+        } else {
+            None
+        };
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let state = state.to_owned();
         let thread = thread::spawn(move || {
-            let _guard = guard;
+            let _guard = if let Some(guard) = guard {
+                guard
+            } else {
+                while !state.is_dir() {
+                    if stopping.load(Ordering::Acquire) {
+                        return;
+                    }
+                    thread::park_timeout(Duration::from_secs(1));
+                }
+                let Some(guard) = watch_lock(&state) else {
+                    return;
+                };
+                guard
+            };
             while !stopping.load(Ordering::Acquire) {
                 for path in crate::records::run_record_paths(&state) {
                     if stopping.load(Ordering::Acquire) {
@@ -77,6 +88,17 @@ impl ClaimWatch {
             thread: Some(thread),
         })
     }
+}
+
+/// Reserve maintenance ownership once a launcher or explicit recovery creates state.
+fn watch_lock(state: &Path) -> Option<lockfile::LockGuard> {
+    let directory = state.join("run-lifecycle");
+    ensure_private_dir(&directory)
+        .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
+        .ok()?;
+    lockfile::try_lock(&directory.join("batch-claim-watch.lock"))
+        .map_err(|error| eprintln!("batch claim watch unavailable: {error}"))
+        .ok()?
 }
 
 impl Drop for ClaimWatch {

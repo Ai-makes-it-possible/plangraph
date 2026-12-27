@@ -16,7 +16,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -26,8 +26,10 @@ const INTERVAL: Duration = Duration::from_secs(5);
 const FRESH_SECONDS: i64 = 45;
 const DAEMON_PROJECTION: &str = "owner-projection.json";
 const READER_PROJECTION: &str = "owner-reader-projection.json";
+static POLL_THREADS: Mutex<BTreeMap<PathBuf, thread::Thread>> = Mutex::new(BTreeMap::new());
 
 pub(crate) struct Poller {
+    state: PathBuf,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
@@ -35,11 +37,23 @@ pub(crate) struct Poller {
 impl Poller {
     /// Hold the projection owner's lock for the lifetime of the serving daemon.
     pub(crate) fn start(state: &Path) -> Option<Self> {
-        let directory = configured(state)?;
-        let state = state.to_path_buf();
+        if !crate::doctor_sources::inventory_path().is_file() {
+            return None;
+        }
+        let state_dir = state.to_path_buf();
+        let state = state_dir.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
         let thread = thread::spawn(move || {
+            while !state.is_dir() {
+                if stopping.load(Ordering::Acquire) {
+                    return;
+                }
+                thread::park_timeout(INTERVAL);
+            }
+            let Some(directory) = configured(&state) else {
+                return;
+            };
             let _guard = loop {
                 if stopping.load(Ordering::Acquire) {
                     return;
@@ -64,7 +78,12 @@ impl Poller {
                 thread::park_timeout(INTERVAL);
             }
         });
+        POLL_THREADS
+            .lock()
+            .expect("owner poll thread registry")
+            .insert(state_dir.clone(), thread.thread().clone());
         Some(Self {
+            state: state_dir,
             stop,
             thread: Some(thread),
         })
@@ -75,9 +94,28 @@ impl Drop for Poller {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);
         if let Some(thread) = self.thread.take() {
+            let mut threads = POLL_THREADS.lock().expect("owner poll thread registry");
+            if threads
+                .get(&self.state)
+                .is_some_and(|owner| owner.id() == thread.thread().id())
+            {
+                threads.remove(&self.state);
+            }
+            drop(threads);
             thread.thread().unpark();
             let _ = thread.join();
         }
+    }
+}
+
+/// Wake the in-process owner when a bounded run wait needs a newer page.
+pub(super) fn request_refresh(state: &Path) {
+    if let Some(thread) = POLL_THREADS
+        .lock()
+        .expect("owner poll thread registry")
+        .get(state)
+    {
+        thread.unpark();
     }
 }
 
@@ -408,7 +446,17 @@ pub(super) fn settle(
         }
         true
     };
-    if !records::has_remote_receipt(before) {
+    // Older dispatcher rows carried only the overflow flag. Their route has no full
+    // receipt binding, so their validated owner journal row supplies the terminal fields.
+    if !records::has_remote_receipt(before)
+        || (before["origin_receipt"] != true
+            && before["run_kind"] != "native-codex"
+            && !before["placed_checkout"].is_string())
+    {
+        after
+            .as_object_mut()
+            .expect("owner projection is an object")
+            .remove("receipt_outstanding");
         if after != *before {
             publish(before, &after);
         }

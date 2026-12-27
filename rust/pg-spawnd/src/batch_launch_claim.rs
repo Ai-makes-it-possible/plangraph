@@ -24,6 +24,10 @@ pub(crate) fn admit(
     args: &Args,
     check: impl FnOnce(&Path, &Args) -> Result<Args, ToolError>,
 ) -> Result<Args, String> {
+    let run = args
+        .get("registration_run_id")
+        .and_then(Value::as_str)
+        .map_or_else(new_run_id, str::to_owned);
     let mut args = args.clone();
     let card = args
         .get_mut("card")
@@ -33,7 +37,6 @@ pub(crate) fn admit(
     if !card.get("batch_steps").is_some_and(Value::is_object) {
         return check(state, &args).map_err(message);
     }
-    let run = new_run_id();
     let batch = match card.get("batch_id") {
         Some(value) => value
             .as_str()
@@ -202,7 +205,7 @@ fn existing(state: &Path, batch: &str) -> Result<Admissions, String> {
     Ok(history)
 }
 
-/// Replay a named launch under Python's registration lock before testing available places.
+/// Find a named launch under the writer registration lock before counting places.
 pub(crate) fn saved_run(
     state: &Path,
     card: &Value,
@@ -413,26 +416,22 @@ mod tests {
     fn placed_launch_refusals_reach_requeue_without_claiming() {
         let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
         let launch = overflow.split_once("async def native_spawn(").unwrap().1;
-        let register = launch.find("def register():").unwrap();
-        let registration = launch.find("await asyncio.to_thread(register)").unwrap();
-        let claim = launch.find("_launch_claim=True").unwrap();
+        let registration = launch.find("await asyncio.to_thread(lane_admit").unwrap();
         let probe_refusal = launch.find("if probe.returncode:").unwrap();
         let sandbox_refusal = launch
             .find("return self.save_refusal(SpawnRefused(reason)")
             .unwrap();
-        let place_refusal = launch.find("raise WriterPlaceUnavailable").unwrap();
         let start = launch.find("binary, 'native-writer'").unwrap();
         assert!(
-            probe_refusal < claim
-                && sandbox_refusal < claim
-                && place_refusal < claim
-                && register < claim
-                && claim < registration
-                && registration < start
+            probe_refusal < registration && sandbox_refusal < registration && registration < start
         );
-        assert!(launch[register..claim].contains("with inbox_lock("));
-        assert!(launch[claim..start].contains("self._save(record)"));
-        assert!(launch[start..].contains("'abort-admission'"));
+        assert!(launch[start..].contains("dict(abort=record)"));
+        let rust = include_str!("native_writer_registration.rs");
+        let lock = rust.find("writer_admission_lock(state)").unwrap();
+        let capacity = rust.find("if active >= limit").unwrap();
+        let claim = rust.find("super::admit_card(state, &args, true").unwrap();
+        let save = rust.find("save_launch(&directory, request").unwrap();
+        assert!(lock < capacity && capacity < claim && claim < save);
         let queue = overflow
             .split_once("def native_queue_card(")
             .unwrap()
@@ -528,19 +527,43 @@ mod tests {
         let run = &receipt.common.writer_run_id;
         let request = json!({"state": state.path(), "prompt": "Fixture\n\nPlan item: demo:ONE",
             "card": {"batch_id": "pick-fixture", "push_ref": receipt.detail.branch,
-                "batch_steps": {"repo": receipt.common.repository, "base": receipt.detail.base_commit}}});
-        let replay = || crate::native_writer_policy::decision(&request, "admission-record");
-        assert_eq!(replay().unwrap(), Value::Null);
+                "batch_steps": {"repo": receipt.common.repository, "base": receipt.detail.base_commit}},
+            "launch":{"places":0, "record":{}}});
+        assert_eq!(
+            saved_run(
+                state.path(),
+                &request["card"],
+                request["prompt"].as_str().unwrap()
+            )
+            .unwrap(),
+            Some(run.clone())
+        );
         let record = json!({"run_id": run, "status": "running", "run_kind": "native-codex"});
         let directory = pg_worker_core::run::record::run_dir(state.path(), run).unwrap();
         std::fs::write(directory.join("record.json"), record.to_string()).unwrap();
-        assert_eq!(replay().unwrap(), record);
+        let mut response = Vec::new();
+        crate::lane_admit::execute(
+            &["--state".into(), state.path().to_str().unwrap().into()],
+            request.to_string().as_bytes(),
+            &mut response,
+        )
+        .unwrap();
+        let response: Value = serde_json::from_slice(&response).unwrap();
+        assert_eq!(response["registration"], json!([record, false]));
         let mut released = receipt;
         released.common.state = "released".into();
         released.common.reason = Some("fixture release".into());
         released.common.attempt += 1;
         chain_record::write(state.path(), &released).unwrap();
-        assert_eq!(replay().unwrap(), Value::Null);
+        assert_eq!(
+            saved_run(
+                state.path(),
+                &request["card"],
+                request["prompt"].as_str().unwrap()
+            )
+            .unwrap(),
+            None
+        );
         let (replacement, ()) = with_admission(
             state.path(),
             "pick-fixture",

@@ -192,7 +192,8 @@ fn startup_reconciles_reused_supervisor_pids_and_saved_exits() {
         .unwrap();
     }
     let cfg = super::SupervisorCfg::new(pg_worker_core::run::supervise::Config::default());
-    let _daemon = super::prepare_supervisor(state.path(), cfg).unwrap();
+    let (mut recovery, _, _) = super::prepare_supervisor(state.path(), cfg).unwrap();
+    recovery.start_watchers(state.path());
     for (id, _, code, status) in fixtures {
         let path = state.path().join("runs").join(id).join("record.json");
         let row = pg_spawnd::record_file::read_json(&path).unwrap();

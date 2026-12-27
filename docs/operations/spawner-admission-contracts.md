@@ -20,14 +20,18 @@ Freshness admission and refused-worktree cleanup use the shared checkout Git env
 
 ## Writer batch admission
 
-The serving daemon checks the Unix socket or Windows pipe before recovering runs. On a valid startup it creates missing state with private permissions, recovers the journal and binds the supervisor's slots when reconciliation owns them. It starts reconciliation maintenance, claim renewal, owner polling and the replan runner after binding and before accepting clients.
+The serving daemon checks the Unix socket or Windows pipe before recovering runs. Explicitly enabled reconciliation initializes private state and binds the supervisor's slots. An ordinary startup binds its endpoint before scanning detached runs and settles them before accepting clients. Absent state produces an empty inventory, and state-backed maintenance starts once a launcher creates the directory.
 
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
-After the sandbox probe, a worker thread holds the host admission lock across
-capacity checks, the Keeper claim and registration. Rust prepares the private
-supervisor request from the admitted run ID and item roster.
+After the sandbox probe, the launcher calls Rust on a worker thread. Rust
+validates launch options before taking the host admission lock, replays an
+existing batch registration or counts places, then claims the roster and
+publishes the private supervisor request and run record. A failed registration
+or supervisor start releases the admitted epochs. The `lane-admit` verb
+receives registration in a `launch` object. Calls without that object keep
+their existing lane-check or claim response.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies

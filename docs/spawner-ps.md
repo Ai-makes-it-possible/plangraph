@@ -67,12 +67,15 @@ carry their reported reason in PS and the daemon log.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon
-waits for any current standalone reader to release the polling lock.
+waits for any current standalone reader to release the polling lock. An
+in-process wait for an unsettled run wakes the daemon poller for a new page.
 Origin receipts remain quarantined while awaiting valid owner evidence.
-A terminal owner row can carry a receipt outstanding status. The result reader and
-daemon fetch the full owner receipt before saving its end, including review output,
-served family and fetch instructions. Its saved end survives an outage, and a
-later legacy round can replace it with a newer owner start.
+For native writers and explicitly bound overflow receipts, the result reader
+and daemon fetch the full receipt before saving its end, including review
+output, served family and fetch instructions. Older dispatcher rows with
+only an overflow flag use terminal metadata from the validated owner page.
+Saved ends survive outages and a later round can replace one with a newer
+owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
 The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
