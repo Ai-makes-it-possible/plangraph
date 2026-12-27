@@ -14,15 +14,8 @@ use std::{
 
 type Phase = Arc<Mutex<Option<f64>>>;
 
-#[test]
 /// An undersized sample must fail before it opens or seeds a database.
-fn rejects_an_undersized_fixture_before_seeding() {
-    let Some(_interpreter) = super::interpreter(
-        module_path!(),
-        "rejects_an_undersized_fixture_before_seeding",
-    ) else {
-        return;
-    };
+pub(crate) fn rejects_an_undersized_fixture_before_seeding() {
     Python::attach(|py| {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("fixture.db");
@@ -47,14 +40,15 @@ fn phase(store: &Bound<'_, PyAny>, name: &str) -> PyResult<Phase> {
     Ok(elapsed)
 }
 
-/// Measure one disposable fixture with enough lanes for all changes.
+/// Measure a batch in one disposable schema.
 pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyResult<Value> {
     if groups == 0 || groups > n.saturating_sub(2) / 4 {
         return Err(PyValueError::new_err(format!(
             "batch fixture needs at least one group and 4 lane items per group plus 2 root items (items={n}, groups={groups})"
         )));
     }
-    let raw = fixture::open_sqlite(py, path)?;
+    let database = fixture::Database::new_at(py, path.to_owned())?;
+    let raw = database.conn.clone();
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, n, groups)?;
     let counted = fixture::Counted::new(&raw, None)?;
@@ -98,11 +92,10 @@ pub(super) fn run(py: Python<'_>, path: &Path, n: usize, groups: usize) -> PyRes
         (lock, "write"),
         Some(&kwargs),
     )?;
-    let result = super::super::request::in_context(&timer, |_| {
+    let result = super::in_context(&timer, || {
         store.call_method1("apply_ops", (&router, fixture::payload(py, json!(ops))?))
     })?;
     assert_eq!(result.get_item("applied")?.extract::<usize>()?, ops.len());
-    raw.call_method0("close")?;
     let observed = counted.observed.lock().unwrap();
     let changes = *changes.lock().unwrap();
     let validation = *validation.lock().unwrap();

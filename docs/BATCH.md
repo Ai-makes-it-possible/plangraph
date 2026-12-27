@@ -9,6 +9,8 @@ applies the ops as ONE atomic `apply_ops` call by default (all or nothing;
 see "Atomic mode"); `--per-op` replays them one verb at a time and stops at
 the first refusal. For implementation work, use [phase-batch orchestration](../skills/phase-batch-orchestration/SKILL.md).
 
+The batch graph's database tests select the [Keeper PostgreSQL fixture](TESTING.md#rust-keeper-fixtures-on-postgresql) when the test runs.
+
 ## Format (YAML)
 
 ```yaml

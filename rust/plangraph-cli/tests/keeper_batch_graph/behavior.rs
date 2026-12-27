@@ -1,5 +1,5 @@
 //! Exercise batch transactions, isolated graph copies, and rollback.
-use super::{fixture, install, interpreter};
+use super::{fixture, install, postgres};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict},
@@ -11,14 +11,14 @@ pub(super) struct Case<'py> {
     pub(super) counted: fixture::Counted<'py>,
     pub(super) store: Bound<'py, PyAny>,
     pub(super) router: Bound<'py, PyAny>,
-    _root: tempfile::TempDir,
+    database: fixture::Database<'py>,
 }
 
 impl<'py> Case<'py> {
     /// Open a fresh graph for each transaction or parity comparison.
     pub(super) fn new(py: Python<'py>) -> PyResult<Self> {
-        let root = tempfile::tempdir()?;
-        let raw = fixture::open_sqlite(py, &root.path().join("fixture.db"))?;
+        let database = fixture::Database::new(py)?;
+        let raw = database.conn.clone();
         let router = fixture::router(&raw)?;
         fixture::seed(&raw, 12, 2)?;
         let counted = fixture::Counted::new(&raw, None)?;
@@ -28,12 +28,12 @@ impl<'py> Case<'py> {
             counted,
             store,
             router,
-            _root: root,
+            database,
         })
     }
 
     /// Run the real batch verb as the fixture's router.
-    fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
+    pub(super) fn apply(&self, ops: Value, dry_run: bool) -> PyResult<Bound<'py, PyAny>> {
         let py = self.store.py();
         let kwargs = PyDict::new(py);
         kwargs.set_item("dry_run", dry_run)?;
@@ -42,6 +42,11 @@ impl<'py> Case<'py> {
             (&self.router, fixture::payload(py, ops)?),
             Some(&kwargs),
         )
+    }
+
+    /// Open another connection to the same disposable schema.
+    pub(super) fn connect(&self) -> PyResult<Bound<'py, PyAny>> {
+        self.database.connect()
     }
 
     /// Check that even error exits close the transaction and restore the fixture connection.
@@ -91,16 +96,14 @@ fn assert_state(graph: &Bound<'_, PyAny>, expected: &str) -> PyResult<()> {
 
 /// Run each native-only scenario in an isolated interpreter.
 fn check(name: &str, test: impl FnOnce(Case<'_>) -> PyResult<()>) {
-    let Some(py) = interpreter(module_path!(), name) else {
-        return;
-    };
-    install(&py).unwrap();
-    Python::attach(|py| test(Case::new(py)?)).unwrap();
+    postgres(module_path!(), name, |py| {
+        install(py).unwrap();
+        test(Case::new(py).unwrap()).unwrap();
+    });
 }
 
 /// A later edit sees a cancellation in the same transaction.
-#[test]
-fn a_change_sees_the_change_before_it() {
+pub(crate) fn a_change_sees_the_change_before_it() {
     check("a_change_sees_the_change_before_it", |case| {
         let result = case.apply(json!([cancel(), edit()]), true)?;
         let warning = result
@@ -117,8 +120,7 @@ fn a_change_sees_the_change_before_it() {
 }
 
 /// Changes to even the mutable nested values of a detached row stay local.
-#[test]
-fn a_caller_that_alters_its_items_changes_nothing_else() {
+pub(crate) fn a_caller_that_alters_its_items_changes_nothing_else() {
     check(
         "a_caller_that_alters_its_items_changes_nothing_else",
         |case| {
@@ -160,8 +162,7 @@ fn a_caller_that_alters_its_items_changes_nothing_else() {
 }
 
 /// The next op sees restored rows after a write followed by an op-level refusal.
-#[test]
-fn a_refused_change_leaves_no_trace_in_the_held_graph() {
+pub(crate) fn a_refused_change_leaves_no_trace_in_the_held_graph() {
     check(
         "a_refused_change_leaves_no_trace_in_the_held_graph",
         |case| {
@@ -201,18 +202,21 @@ fn a_refused_change_leaves_no_trace_in_the_held_graph() {
 }
 
 /// The explicitly supported failure fallback reads the fresh graph in the transaction.
-#[test]
-fn an_unreadable_position_reads_inside_the_lock() {
+pub(crate) fn an_unreadable_position_reads_inside_the_lock() {
     check("an_unreadable_position_reads_inside_the_lock", |case| {
         let py = case.store.py();
-        let execute = case.counted.connection.getattr("execute")?.unbind();
+        let execute = case
+            .counted
+            .connection
+            .getattr("_batch_test_observe")?
+            .unbind();
         let raw = case.raw.clone().unbind();
         let unavailable = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
             let py = args.py();
-            let sql: String = args.get_item(0)?.extract()?;
-            if sql == "PRAGMA data_version" {
+            let sql: String = args.get_item(1)?.extract()?;
+            if sql == "SELECT pg_current_snapshot()::text" {
                 let error = py
-                    .import("sqlite3")?
+                    .import("psycopg")?
                     .call_method1("OperationalError", ("position unavailable",))?;
                 return Err(PyErr::from_value(error));
             }
@@ -221,7 +225,9 @@ fn an_unreadable_position_reads_inside_the_lock() {
             }
             execute.bind(py).call(args, kwargs).map(Bound::unbind)
         })?;
-        case.counted.connection.setattr("execute", unavailable)?;
+        case.counted
+            .connection
+            .setattr("_batch_test_observe", unavailable)?;
         let reply = case.apply(json!([priority()]), true)?;
         assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
         let counts = case.counted.observed.lock().unwrap().counts;
@@ -231,8 +237,7 @@ fn an_unreadable_position_reads_inside_the_lock() {
 }
 
 /// Commit, dry run, refusal, timeout and lost connection all clear the batch.
-#[test]
-fn the_graph_ends_with_every_way_out() {
+pub(crate) fn the_graph_ends_with_every_way_out() {
     check("the_graph_ends_with_every_way_out", |case| {
         let py = case.store.py();
         case.check_exit(json!([priority()]), false)?;

@@ -366,3 +366,5 @@ impl<'py> Session<'py> {
 pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
     python::bind_embedded_snapshot_cache()
 }
+
+pub use python::run_keeper_daemon;

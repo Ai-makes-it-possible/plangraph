@@ -10,6 +10,7 @@ mod claim_activity;
 mod close_memory_test;
 mod commit_alias;
 mod daemon;
+pub use daemon::run_keeper_daemon;
 pub(super) mod decision_reads;
 pub(super) mod decision_rows;
 mod delivery;
@@ -369,4 +370,12 @@ pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
     let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
     py.bind_deployment()?;
     py.bind_snapshot_cache()
+}
+
+impl Object<'_> {
+    /// Borrow this interpreter's object while attached to the same runtime.
+    fn to_bound<'py>(&self, py: pyo3::Python<'py>) -> pyo3::Bound<'py, pyo3::PyAny> {
+        // Object owns the pointer, and from_borrowed_ptr takes a separate reference.
+        unsafe { pyo3::Bound::from_borrowed_ptr(py, self.value.cast()) }
+    }
 }

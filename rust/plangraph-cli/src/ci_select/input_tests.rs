@@ -11,7 +11,7 @@ use inventory::repo_inputs;
 
 use super::{
     inputs::{contains as rust_input, database_page},
-    selection::{paths, select, KEYS},
+    selection::{paths, pr_suites, select, KEYS},
 };
 
 /// Find the checkout used by Cargo or by a remapped nextest archive.
@@ -23,6 +23,56 @@ fn root() -> PathBuf {
         .expect("CI selector test checkout")
         .canonicalize()
         .unwrap()
+}
+
+/// A change to the batch graph or its integration target must run the PostgreSQL fixtures on a PR.
+#[test]
+fn ci_select_pull_requests_run_postgres_for_keeper_batch_inputs() {
+    let checkout = root();
+    let mut inputs = vec![
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs".to_owned(),
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs".to_owned(),
+        "rust/plangraph-cli/tests/keeper_storage_schema.rs".to_owned(),
+    ];
+    for dir in [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/",
+        "rust/plangraph-cli/tests/keeper_batch_graph/",
+        "rust/plangraph-cli/tests/keeper_storage_schema/",
+    ] {
+        let tracked = paths(&git_bytes(&checkout, &["ls-files", "-z", "--", dir]).unwrap());
+        assert!(!tracked.is_empty(), "no tracked inputs under {dir}");
+        inputs.extend(tracked);
+    }
+
+    let postgres = KEYS
+        .iter()
+        .position(|key| *key == "pytest-postgres")
+        .unwrap();
+    let unrelated = [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch.rs",
+        "rust/worker-core/src/gate_path_tables.rs",
+    ];
+    let cases = inputs
+        .into_iter()
+        .map(|path| (path, true))
+        .chain(unrelated.map(|path| (path.to_owned(), false)));
+    for (path, expected) in cases {
+        let mut changed = vec![path];
+        let selected = select(&changed);
+        assert!(!selected[7], "{changed:?}");
+        assert_eq!(
+            pr_suites(Some(&changed), selected)[postgres],
+            expected,
+            "{changed:?}"
+        );
+
+        changed.push("unknown.file".to_owned());
+        let selected = select(&changed);
+        assert_eq!(selected, [true; 8], "{changed:?}");
+        let narrowed = pr_suites(Some(&changed), selected);
+        assert!(!narrowed[7], "{changed:?}");
+        assert_eq!(narrowed[postgres], expected, "{changed:?}");
+    }
 }
 
 /// Require every out-of-tree Rust test input to be registered explicitly.

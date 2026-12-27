@@ -24,6 +24,7 @@ well-known includes that match system protoc. Temporal builds use the SDK's
 vendored descriptor compiler. Verify the Dell worker build with its shared target.
 
 Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
+The standalone `keeper_storage_schema` test target uses the same compiled binary for local and PostgreSQL CI runs.
 `plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
 to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
 

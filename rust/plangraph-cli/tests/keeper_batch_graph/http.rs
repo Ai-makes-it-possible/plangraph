@@ -1,6 +1,5 @@
 //! Count whole graph reads across the HTTP lock, including the first daemon batch.
-use super::{fixture, install, Interpreter};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
+use super::{fixture, install, postgres, start_daemon};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict},
@@ -20,94 +19,62 @@ enum Case {
     Startup,
 }
 
-#[test]
 /// A slice parent lineage query must leave the graph available for the next op.
-fn slice_creates_keep_the_prefetched_graph() {
+pub(crate) fn slice_creates_keep_the_prefetched_graph() {
     check("slice_creates_keep_the_prefetched_graph", Case::Slice);
 }
 
-#[test]
 /// Neither oversight gate should fetch the graph under the HTTP lock.
-fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
+pub(crate) fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
     check(
         "cold_oversight_uses_the_prefetch_before_and_after_begin",
         Case::Oversight,
     );
 }
 
-#[test]
 /// A release after prefetch must prevent a stale refusal from using the denied budget.
-fn oversight_rechecks_a_prefetched_refusal_after_release() {
+pub(crate) fn oversight_rechecks_a_prefetched_refusal_after_release() {
     check(
         "oversight_rechecks_a_prefetched_refusal_after_release",
         Case::OversightRelease,
     );
 }
 
-#[test]
 /// The original header refusal still applies and opens no graph reader.
-fn unsupported_idempotency_key_does_no_graph_io() {
+pub(crate) fn unsupported_idempotency_key_does_no_graph_io() {
     check(
         "unsupported_idempotency_key_does_no_graph_io",
         Case::UnsupportedKey,
     );
 }
 
-#[test]
 /// A request can arrive before the daemon invokes its ready callback.
-fn first_daemon_batch_has_hooks_before_ready() {
+pub(crate) fn first_daemon_batch_has_hooks_before_ready() {
     check("first_daemon_batch_has_hooks_before_ready", Case::Startup);
 }
 
 /// Isolate hooks and verify the production binding order at the daemon entry.
 fn check(name: &str, case: Case) {
-    let Some(interpreter) = interpreter_with(module_path!(), name, |child| {
-        child.env_remove("PG_DSN").env_remove("PG_SCHEMA");
-    }) else {
-        return;
-    };
-    if matches!(case, Case::Startup) {
-        check_startup(&interpreter);
-    } else {
-        install(&interpreter).unwrap();
-        Python::attach(|py| request(py, case)).unwrap();
-    }
-}
-
-/// Execute a request as soon as the Python daemon entry is called, before ready.
-fn check_startup(interpreter: &Interpreter) {
-    Python::attach(|py| {
-        let daemon = py.import("plangraph.keeper.daemon")?;
-        let run = PyCFunction::new_closure(py, None, None, |args, _| -> PyResult<i32> {
-            request(args.py(), Case::Startup)?;
-            Ok(0)
-        })?;
-        daemon.setattr("run", run)
-    })
-    .unwrap();
-    let config = interpreter
-        .module("types")
-        .unwrap()
-        .method("SimpleNamespace", &[])
-        .unwrap();
-    config.set("_data", &interpreter.dict().unwrap()).unwrap();
-    assert_eq!(
-        interpreter.run_daemon(&config, &interpreter.dict().unwrap()),
-        Ok(0)
-    );
+    postgres(module_path!(), name, |py| {
+        if matches!(case, Case::Startup) {
+            start_daemon(py, |py| request(py, Case::Startup)).unwrap();
+        } else {
+            install(py).unwrap();
+            request(py, case).unwrap();
+        }
+    });
 }
 
 /// Drive the real handler and Store with a cold cache and count SQL on both connections.
 fn request(py: Python<'_>, case: Case) -> PyResult<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("keeper.db");
-    let raw = fixture::open_sqlite(py, &path)?;
+    let database = fixture::Database::new(py)?;
+    let raw = database.conn.clone();
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, 12, 2)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
     let writer = fixture::Counted::new(&raw, Some(&lock))?;
     let store = fixture::store(&raw)?;
-    let read_conn = fixture::connect_sqlite(py, &path)?;
+    let read_conn = database.connect()?;
     let reader = fixture::Counted::new(&read_conn, Some(&lock))?;
     let read_view = fixture::store(&reader.connection)?.unbind();
     let opens = Arc::new(AtomicUsize::new(0));
@@ -119,8 +86,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
             .call_method1("nullcontext", (read_view.bind(args.py()),))
             .map(Bound::unbind)
     })?;
-    let schema = "fixture".into_pyobject(py)?.into_any();
-    let handler = make_handler(&store, &lock, &schema, read_store.as_any())?;
+    let handler = make_handler(&store, &lock, &database.schema, read_store.as_any())?;
     let headers = PyDict::new(py);
     if matches!(case, Case::UnsupportedKey) {
         headers.set_item("Idempotency-Key", "fixture-retry")?;
@@ -156,7 +122,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
 
     let released = matches!(case, Case::OversightRelease);
     if released {
-        release_before_oversight_gate(&store, &raw, &path)?;
+        release_before_oversight_gate(&store, &raw, &database)?;
     }
     store.setattr("conn", &writer.connection)?;
     let body = fixture::payload(py, body)?;
@@ -209,7 +175,6 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
         (expected, expected, 0, 0),
         "{read:?}"
     );
-    raw.call_method0("close")?;
     read_conn.call_method0("close")?;
     Ok(())
 }
@@ -218,14 +183,14 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
 fn release_before_oversight_gate(
     store: &Bound<'_, PyAny>,
     raw: &Bound<'_, PyAny>,
-    path: &std::path::Path,
+    database: &fixture::Database<'_>,
 ) -> PyResult<()> {
     let py = store.py();
     raw.call_method1(
         "execute",
         ("UPDATE items SET state='claimed' WHERE key='demo:K0002'",),
     )?;
-    let foreign = Mutex::new(Some(fixture::connect_sqlite(py, path)?.unbind()));
+    let foreign = Mutex::new(Some(database.connect()?.unbind()));
     let budget = store.getattr("_oversight_budget")?.unbind();
     let release = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
         let pending = foreign.lock().unwrap().take();
@@ -283,40 +248,31 @@ fn timed_request<'py>(
         (lock, "write"),
         Some(&kwargs),
     )?;
-    super::super::request::in_context(&timer, |_| {
+    super::in_context(&timer, || {
         handler.call_method1("_request_write", ("apply_ops", body, principal, ""))
     })
 }
 
 /// Verify the committed-read hook and timing on a real PostgreSQL adapter when configured.
-#[test]
-fn postgres_reads_committed_items_outside_the_http_lock() {
-    let Some(dsn) = pg_worker_core::test_postgres::authorized_dsn() else {
-        eprintln!("SKIP keeper batch fixture: no authorized Postgres test DSN");
-        return;
-    };
-    let Some(py) = interpreter_with(
+pub(crate) fn postgres_reads_committed_items_outside_the_http_lock() {
+    postgres(
         module_path!(),
         "postgres_reads_committed_items_outside_the_http_lock",
-        |child| {
-            child.env("PG_DSN", dsn).env_remove("PG_SCHEMA");
+        |py| {
+            install(py).unwrap();
+            postgres_request(py).unwrap();
         },
-    ) else {
-        return;
-    };
-    install(&py).unwrap();
-    Python::attach(postgres_request).unwrap();
+    );
 }
 
 /// Use a PostgreSQL read-only transaction and the native hook on the unwrapped writer.
 fn postgres_request(py: Python<'_>) -> PyResult<()> {
-    let temp = tempfile::tempdir()?;
-    let path = temp.path().join("keeper.db");
-    let db = py.import("plangraph.keeper.db")?;
-    let create = PyDict::new(py);
-    create.set_item("create", true)?;
-    let raw = db.call_method("open_db", (&path,), Some(&create))?;
+    let database = fixture::Database::new(py)?;
+    let raw = database.conn.clone();
     let schema = raw.getattr("schema")?;
+    let db = py.import("plangraph.keeper.db")?;
+    let path = database.path.clone();
+    let dsn = database.dsn.clone();
     let router = fixture::router(&raw)?;
     fixture::seed(&raw, 12, 2)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
@@ -331,6 +287,7 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
         assert!(!unlocked.bind(py).call_method0("_is_owned")?.is_truthy()?);
         let options = PyDict::new(py);
         options.set_item("schema", read_schema.bind(py))?;
+        options.set_item("dsn", &dsn)?;
         let scope = read_db
             .bind(py)
             .call_method("read_transaction", (&path,), Some(&options))?;
@@ -358,9 +315,7 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     let stderr = py
         .import("contextlib")?
         .call_method1("redirect_stderr", (&output,))?;
-    let reply = super::super::request::in_context(&stderr, |_| {
-        timed_request(&handler, &lock, body, router)
-    })?;
+    let reply = super::in_context(&stderr, || timed_request(&handler, &lock, body, router))?;
     let read = observed.lock().unwrap().take().expect("committed read");
     assert_eq!(read.lock().unwrap().counts.items, 1);
     assert_eq!(
@@ -375,6 +330,5 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     );
     let timing = output.call_method0("getvalue")?.extract::<String>()?;
     assert!(timing.contains("changes=2 whole_item_reads=1"), "{timing}");
-    raw.call_method0("close")?;
     Ok(())
 }

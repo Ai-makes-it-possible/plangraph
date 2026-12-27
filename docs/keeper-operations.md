@@ -306,16 +306,31 @@ The native Keeper installs the batch hooks before accepting HTTP requests.
 An eligible `apply_ops` reads the committed graph while the HTTP request lock
 is free. The first oversight check confirms a prefetched refusal once against
 current rows before recording a denial. The write transaction checks the
-snapshot position before the second oversight check. If it changed, the daemon
-compares item values and dependency pairs in SQL and reloads affected keys. If the
-position is unavailable, it reads the graph under the lock. The batch
-refreshes affected item and dependency rows as writes occur. A savepoint
-rollback invalidates the rows changed by that operation so the next operation
-reads their restored state. Slice creation's read-only parent lookup keeps
-the held graph available. The final validation still runs before commit.
+snapshot position before the second oversight check. When the position is
+readable, the daemon compares PostgreSQL row revisions and dependency pairs
+in SQL and reloads affected keys. If the position is unavailable, it reads the
+graph under the lock. The batch uses the verified graph for keyed item reads and lends
+definition checks the rows they inspect. Dependency replacements preserve the
+pairs that stay in the list. A savepoint rollback invalidates the rows changed
+by that operation so the next operation reads their restored state. Slice
+creation's read-only parent lookup keeps the held graph available. Final
+validation runs before commit. It reuses the prefetched findings for the before
+graph if reconciliation keeps them and for the after graph if the batch also
+leaves validation fields and dependency pairs unchanged. A metadata-only update
+found during reconciliation also discards the prefetched findings, so final
+validation computes them again.
+
+The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
+schema in its migration transaction. The commit-race tests require one full
+item read when another client commits during the early read and check the exact
+order of the item lookups that reconcile a commit before the lock. HTTP tests
+check that committed graph reads happen outside the request lock. The 400-change
+fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output
+path for an optional profile of the ignored lock-budget benchmark.
 
 The `request_timing` line for `apply_ops` includes `changes` and
-`whole_item_reads`. The read count includes a discarded snapshot and any
+`whole_item_reads`, plus `final_check_ms` for the pre-commit check. The
+read count includes a discarded snapshot and any
 other whole item reads during that request. An unsupported `Idempotency-Key`
 is refused before the graph reader opens.
 
