@@ -42,11 +42,17 @@ struct Pending {
     owner: Owner,
     dispatched: bool,
     local: bool,
+    #[serde(default)]
+    attempt: Option<String>,
 }
 
 /// Bind an adapter invocation to a live process, even across PID reuse.
 fn owner(pid: &str) -> Result<Owner, String> {
     let pid = pid.parse().map_err(|_| "invalid dispatch owner PID")?;
+    owner_at(pid)
+}
+
+fn owner_at(pid: u32) -> Result<Owner, String> {
     let start = process_start(pid).ok_or("cannot identify the dispatch owner process")?;
     Ok(Owner { pid, start })
 }
@@ -79,6 +85,29 @@ fn owner_gone(owner: Owner) -> bool {
     }
     #[cfg(not(any(unix, windows)))]
     false
+}
+
+#[cfg(target_os = "linux")]
+fn parent_pid(child: Owner) -> Option<u32> {
+    pg_worker_core::run::group_unix::proc_parent(Path::new("/proc"), child.pid, child.start)
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn parent_pid(child: Owner) -> Option<u32> {
+    pg_worker_core::orphan_keepalives::process_parent(child.pid, child.start)
+}
+
+#[cfg(not(any(target_os = "linux", all(windows, target_arch = "x86_64"))))]
+fn parent_pid(_: Owner) -> Option<u32> {
+    None
+}
+
+/// Match both process generations when a reservation crosses a process boundary.
+fn direct_child(parent: Owner, child: Owner) -> bool {
+    parent.start <= child.start
+        && parent_pid(child) == Some(parent.pid)
+        && process_start(parent.pid) == Some(parent.start)
+        && !owner_gone(parent)
 }
 
 /// Accept the seat adapter's candidate restrictions and keep card data off argv.
@@ -116,15 +145,14 @@ fn admit(
 ) -> Result<Value, String> {
     let choose = |id| choose(state, &request, registry, registry_path, id);
     if request.preview {
-        return Ok(placement(choose(None)?, None));
+        return Ok(placement(choose(None)?, None, None));
     }
     let owner = owner(pid)?;
     let id = format!("run-{}", pg_spawnd::pyjson::card_hash(&request.key));
-    let directory = state.join("placement").join("managed");
-    ensure_private_dir(&directory).map_err(|e| e.to_string())?;
-    let path = directory.join(format!("{id}.json"));
-    let _lock = lockfile::lock_private(&path.with_extension("lock"), Duration::from_secs(2))
+    let path = managed_path(state, &id);
+    ensure_private_dir(path.parent().expect("managed receipt directory"))
         .map_err(|e| e.to_string())?;
+    let _lock = lock_receipt(&path)?;
     let mut retrying_local_start = false;
     match read_json(&path) {
         Ok(prior) => {
@@ -141,7 +169,8 @@ fn admit(
                 let continuing = pending.owner == owner && request.previous.as_deref() == Some(&id);
                 // A caller reenters local admission only after native startup refuses a writer slot.
                 retrying_local_start = continuing && pending.local && pending.dispatched;
-                (!pending.dispatched && owner_gone(pending.owner))
+                (owner_gone(pending.owner)
+                    && (!pending.dispatched || confirmed_non_start(state, &id, &pending, true)))
                     || (continuing && !pending.dispatched)
                     || retrying_local_start
             });
@@ -160,6 +189,7 @@ fn admit(
         owner,
         dispatched: false,
         local: false,
+        attempt: Some(pg_worker_core::run::record::new_run_id()),
     };
     write_receipt(&path, &pending)?;
     let choice = match choose(Some(&id)) {
@@ -179,7 +209,7 @@ fn admit(
         release(state, &id, &path)?;
         return Err(error);
     }
-    Ok(placement(choice, Some(&id)))
+    Ok(placement(choice, Some(&id), pending.attempt.as_deref()))
 }
 
 /// Use the registry's per-role ramp, preserving caller restrictions without probing denied hosts.
@@ -238,8 +268,9 @@ fn choose(
 }
 
 /// Pass only the receipt fields the launcher needs, including specific no-host evidence.
-fn placement(choice: Choice, reservation_id: Option<&str>) -> Value {
-    json!({"host":choice.host, "reason":reason(&choice), "free_mb":choice.free_mb, "reservation_id":reservation_id})
+fn placement(choice: Choice, reservation_id: Option<&str>, attempt: Option<&str>) -> Value {
+    json!({"host":choice.host, "reason":reason(&choice), "free_mb":choice.free_mb,
+        "reservation_id":reservation_id, "reservation_attempt":attempt})
 }
 
 /// Combine the fleet verdict and per-host reasons for a refusal receipt.
@@ -266,12 +297,8 @@ fn refusal(role: &str, reason: &str) -> Value {
 
 /// Advance the current owner's dispatch state or settle its durable receipt.
 fn update(state: &Path, id: &str, owner: Owner, operation: &str) -> Result<(), String> {
-    let path = state
-        .join("placement")
-        .join("managed")
-        .join(format!("{id}.json"));
-    let _lock = lockfile::lock_private(&path.with_extension("lock"), Duration::from_secs(2))
-        .map_err(|e| e.to_string())?;
+    let path = managed_path(state, id);
+    let _lock = lock_receipt(&path)?;
     let prior = match read_json(&path) {
         Ok(receipt) => receipt,
         Err(ReadError::Missing) if operation == "settle" => return Ok(()),
@@ -284,6 +311,14 @@ fn update(state: &Path, id: &str, owner: Owner, operation: &str) -> Result<(), S
     let mut pending: Pending =
         serde_json::from_value(prior.clone()).map_err(|_| "invalid dispatch ownership")?;
     if pending.owner != owner {
+        if operation == "arm"
+            && pending.local
+            && pending.dispatched
+            && direct_child(pending.owner, owner)
+        {
+            pending.owner = owner;
+            return write_receipt(&path, &pending);
+        }
         return Err("dispatch ownership changed".into());
     }
     match operation {
@@ -297,10 +332,7 @@ fn update(state: &Path, id: &str, owner: Owner, operation: &str) -> Result<(), S
         }
         "settle" => match reconcile(state, id, &path, &prior)? {
             Some(_) => Ok(()),
-            None if !pending.dispatched
-                || pending.local
-                    && run_receipts(state, id).any(|record| record["status"] == "refused") =>
-            {
+            None if !pending.dispatched || confirmed_non_start(state, id, &pending, false) => {
                 release(state, id, &path)
             }
             None => Err("dispatch has no durable launch receipt; ownership retained".into()),
@@ -309,19 +341,94 @@ fn update(state: &Path, id: &str, owner: Owner, operation: &str) -> Result<(), S
     }
 }
 
+fn managed_path(state: &Path, id: &str) -> PathBuf {
+    state.join("placement/managed").join(format!("{id}.json"))
+}
+
+fn lock_receipt(path: &Path) -> Result<lockfile::LockGuard, String> {
+    lockfile::lock_private(&path.with_extension("lock"), Duration::from_secs(2))
+        .map_err(|e| e.to_string())
+}
+
+/// Hold the active placement until the native drive reservation publishes the writer PID.
+pub(crate) fn native_start_guard(
+    state: &Path,
+    record: &Value,
+) -> Result<Option<lockfile::LockGuard>, String> {
+    let Some(id) = record["placement"]["reservation_id"].as_str() else {
+        return Ok(None);
+    };
+    if !valid_run_id(id) {
+        return Err("invalid managed reservation ID".into());
+    }
+    let path = managed_path(state, id);
+    let lock = lock_receipt(&path)?;
+    let pending: Pending = read_json(&path)
+        .ok()
+        .and_then(|saved| serde_json::from_value(saved).ok())
+        .ok_or("missing managed native dispatch ownership")?;
+    let child = owner_at(std::process::id())?;
+    if !pending.local
+        || !pending.dispatched
+        || record["placement"]["reservation_attempt"].as_str() != pending.attempt.as_deref()
+        || !direct_child(pending.owner, child)
+        || run_receipts(state, id, pending.attempt.as_deref()).any(|receipt| launched(&receipt))
+    {
+        return Err("managed native dispatch ownership changed".into());
+    }
+    Ok(Some(lock))
+}
+
+fn has_pid(value: &Value) -> bool {
+    value.as_u64().is_some_and(|pid| pid != 0)
+}
+
+fn native_without_pid(record: &Value) -> bool {
+    record["run_kind"] == "native-codex"
+        && !has_pid(&record["pid"])
+        && !has_pid(&record["remote_process"]["pid"])
+}
+
+fn remote_creation_failed(record: &Value) -> bool {
+    record["overflow_remote"] == true
+        && record["status"] == "failed"
+        && record["reason"] == "native worker launch failed"
+        && native_without_pid(record)
+}
+
+/// A failed creation, or a local PID-less record whose owner died, permits a retry.
+fn confirmed_non_start(state: &Path, id: &str, pending: &Pending, owner_dead: bool) -> bool {
+    run_receipts(state, id, pending.attempt.as_deref()).any(|record| {
+        if pending.local {
+            record["status"] == "refused"
+                || native_without_pid(&record) && (record["status"] == "failed" || owner_dead)
+        } else {
+            remote_creation_failed(&record)
+        }
+    })
+}
+
+fn launched(record: &Value) -> bool {
+    if native_without_pid(record)
+        && (record["overflow_remote"] != true || remote_creation_failed(record))
+    {
+        return false;
+    }
+    matches!(
+        record["status"].as_str(),
+        Some("running" | "completed" | "unknown")
+    ) || has_pid(&record["pid"])
+        || has_pid(&record["remote_process"]["pid"])
+        || record["status"] == "failed"
+            && (record["run_kind"] == "check" || record["overflow_remote"] == true)
+}
+
 /// Confirm a started run from origin records before recovering or releasing the claim.
 fn reconcile(state: &Path, id: &str, path: &Path, prior: &Value) -> Result<Option<Value>, String> {
     if prior["run_id"].is_string() {
         return Ok(Some(prior.clone()));
     }
-    let receipt = run_receipts(state, id).find(|record| {
-        matches!(
-            record["status"].as_str(),
-            Some("running" | "completed" | "unknown")
-        ) || record["pid"].as_u64().is_some_and(|pid| pid != 0)
-            || record["status"] == "failed"
-                && (record["run_kind"] == "check" || record["overflow_remote"] == true)
-    });
+    let receipt = run_receipts(state, id, prior["attempt"].as_str()).find(launched);
     receipt
         .map(|record| {
             let group = &record["plan"]["seat_coverage"][0]["seat_group"];
@@ -333,11 +440,16 @@ fn reconcile(state: &Path, id: &str, path: &Path, prior: &Value) -> Result<Optio
 }
 
 /// Find origin records carrying this run's exact placement ID.
-fn run_receipts<'a>(state: &Path, id: &'a str) -> impl Iterator<Item = Value> + 'a {
+fn run_receipts<'a>(
+    state: &Path,
+    id: &'a str,
+    attempt: Option<&'a str>,
+) -> impl Iterator<Item = Value> + 'a {
     crate::records::run_record_paths(state)
         .filter_map(|path| read_json(&path).ok())
         .filter(move |record| {
             record["placement"]["reservation_id"] == id
+                && record["placement"]["reservation_attempt"].as_str() == attempt
                 && record["run_id"].as_str().is_some_and(valid_run_id)
         })
 }

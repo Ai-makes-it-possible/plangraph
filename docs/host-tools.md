@@ -489,8 +489,8 @@ coordinator's worker liveness and maintenance holds.
 The probe measures free RAM, CPU and I/O pressure separately, running native
 writers, and free bytes on the selected worktree and Cargo volumes. Existing
 session checkouts use the filesystem that contains their working directory.
-Managed seat and session placement use the same local probe command with the
-registry selected by the caller and the pinned checkout, when supplied.
+Managed seat and session placement probe with the caller's registry and any pinned checkout.
+Managed seat starts recheck live placement on every queue wake. A detached supervisor inherits its parent's local reservation.
 The CPU gate uses one-minute load per core and checks CPU pressure when
 available. Host I/O pressure of 40 percent triggers a disk-busy refusal. A
 writer's default load ceiling is 0.85. Host profiles can tighten it with
@@ -507,7 +507,7 @@ volume are refused. Receive time governs the 120-second reading lifetime,
 source clocks must be within 30 seconds, and capability evidence expires
 after 300 seconds. Starts sharing a spawner state reserve demand under the same
 lock for up to 120 seconds. A confirmed launch refusal releases the
-reservation. Within a placement tier, admitted candidates are ordered by RAM
+reservation. Local native writer retries recover records without a process ID after a confirmed creation failure or launch owner death. Within a placement tier, admitted candidates are ordered by RAM
 headroom, measured load per core, and work-disk headroom. With no admitted
 candidate the choice has no host.
 

@@ -353,6 +353,18 @@ fn filetime(time: FILETIME) -> u64 {
     (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime)
 }
 
+/// Read the parent PID from the same process handle that proves the child's creation time.
+pub fn process_parent(pid: u32, start: u64) -> Option<u32> {
+    // SAFETY: the numeric PID is queried through an owned process handle.
+    let handle =
+        Handle::new(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) }).ok()?;
+    let (created, _) = times(&handle)?;
+    if created != start {
+        return None;
+    }
+    u32::try_from(basic(&handle)?.parent).ok()
+}
+
 /// Read the actual process parent and the PEB address from the sampled handle.
 fn basic(handle: &Handle) -> Option<BasicInformation> {
     // SAFETY: class 0 fills the native PROCESS_BASIC_INFORMATION layout.

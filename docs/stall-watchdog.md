@@ -149,6 +149,9 @@ A process inventory that runs out of the pass's time records `run_budget`.
 
 ### Orphaned shell keepalives on Windows
 
+Managed spawn handoff uses the same Windows process inspection to verify the
+child's creation time and identify its parent before transferring a reservation.
+
 The x64 Windows task also runs `plangraph orphan-keepalives --apply` after its stall tick.
 `plangraph windows-watchdog-install CHECKOUT PYTHON` reads the checkout template,
 registers the UTF-16 task, and pins the installer executable or the path in

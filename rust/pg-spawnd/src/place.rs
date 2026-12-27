@@ -13,6 +13,7 @@ use std::{
 mod live;
 mod managed;
 pub(crate) use live::enrich_probe;
+pub(crate) use managed::native_start_guard;
 
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]\n       pg-spawnd place --live --class writer|reviewer|research|session --hosts a,b,c --run-id RUN [--log FILE]\n       pg-spawnd place --refresh";
 const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;

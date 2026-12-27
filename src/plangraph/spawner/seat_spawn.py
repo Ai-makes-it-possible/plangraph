@@ -442,9 +442,8 @@ def admit(service, options, *, card=None, preview=False):
         while True:
             if queued is not None and _queue_status(service, queued) != 'queued':
                 return service.result(queued['run_id'])
-            live = options['_placement'] = json.loads(overflow.subprocess.check_output((command := [__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'place', '--live', '--managed', str(state)]) + ['admit', str(os.getpid()), str(registry_path)], timeout=30, input=json.dumps([role, local, disk or local_readiness_refusal(public), {name: row.get('refusal') or overflow.readiness_leg_refusal(row, selected_leg) for name, row in rows.items()} if public and not pinned_cwd else {}, str(selected or repo) if named else None, preview or placed, [card, role, selected_leg, str(repo), options.get('prompt'), flags], (options.get('_placement') or {}).get('reservation_id')]).encode())) if config.get('registry', 'public_repos' in config) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json') else {}
-            if receipt := live.pop('receipt', None): return receipt
-            decision = overflow.decide(memory, role_mb, floor, rows, public,
+            if receipt := (live := json.loads(overflow.subprocess.check_output((command := [__import__('plangraph.fleet_snapshot', fromlist=['_projection_binary'])._projection_binary(), 'place', '--live', '--managed', str(state)]) + ['admit', str(os.getpid()), str(registry_path)], timeout=30, input=json.dumps([role, local, disk or local_readiness_refusal(public), {name: row.get('refusal') or overflow.readiness_leg_refusal(row, selected_leg) for name, row in rows.items()} if public and not pinned_cwd else {}, str(selected or repo) if named else None, preview or placed, [card, role, selected_leg, str(repo), options.get('prompt'), flags], (options.get('_placement') or {}).get('reservation_id')]).encode())) if config.get('registry', 'public_repos' in config) and os.path.lexists(registry_path := overflow.config_dir() / 'hosts.json') else {}).pop('receipt', None): options.pop('_placement', None); return receipt
+            decision = overflow.Decision(live['host'] if live['host'] != local else None, live['reason']) if live and (compare_local := True) else overflow.decide(memory, role_mb, floor, rows, public,
                                        remote_first=remote_first, local_refusal=health,
                                        host_order=tuple(config.get('hosts', {})), compare_local=compare_local,
                                        local_fallback=local_host.get('placement_fallback', False) or
@@ -453,9 +452,8 @@ def admit(service, options, *, card=None, preview=False):
                                                     (orchestration_only and explicit_cwd and role == 'implement'))
                                        and not local_repository_review,
                                        remote_required=remote_required, leg=selected_leg)
-            placement = dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
+            placement = options['_placement'] = live or dict(host=decision.host or (None if remote_required else local), reason=decision.reason,
                              free_mb=rows[decision.host]['mem_available_mb'] if decision.host else memory)
-            if live: decision, placement, compare_local = overflow.Decision(live['host'] if live['host'] != local else None, live['reason']), live, True
             if preview:
                 return dict(placement, overflow_remote=True) if decision.host else placement
             if (live and live['host'] == local) or (not live and (decision.reason == 'local room' or compare_local or (native and queued is not None and not remote_first))
@@ -505,12 +503,6 @@ def admit(service, options, *, card=None, preview=False):
                         selected, disk = disk_admission()
                         health = local_health(disk)
                         rows = load_rows()
-                        if not capacity_wait and not health and not overflow.memory_refusal(memory, role_mb, floor):
-                            taken = _close_queue(service, queued)
-                            if taken is not None:
-                                return taken
-                            if native: options['_placement'] = dict(host=local, reason='local room', free_mb=memory)
-                            return use_local()
                         continue
                     if target_refusal is None:
                         return _close_queue(service, queued, **placement_refusal(
