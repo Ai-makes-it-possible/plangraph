@@ -174,3 +174,89 @@ fn daemon_retries_a_chain_import_without_advancing_the_cursor() {
     );
     assert!(!chain_record::owned(origin.path(), run, false).contains_key(Admission::FILE));
 }
+
+/// Result refresh includes review and check receipts that have no placed checkout.
+#[test]
+fn records_refresh_remote_roles_without_checkout() {
+    const CHILD: &str = "PG_TEST_REMOTE_ROLE_RESULT";
+    let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let root = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, root.path())
+            .env("PG_SPAWND_ADAPTER", root.path().join("adapter"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    };
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("adapter"),
+        r#"#!/bin/sh
+test "$3" = result || exit 1
+printf '{"run_id":"%s","status":"completed","ended":2}\n' "$4"
+"#,
+    );
+    for role in ["review", "check"] {
+        let run = format!("run-{role}");
+        let path = root.join("runs").join(&run).join("record.json");
+        let row = json!({"run_id":run,"host":"fixture-owner","overflow_remote":true,
+            "role":role,"status":"running","started":1});
+        lifecycle::publish(&root, &path, &row).unwrap();
+        let result = records::read_record(&root, &json!(run))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(result["status"], "completed", "{role}: {result}");
+    }
+}
+
+/// A replay receipt can point to a run that exists only on the same remote owner.
+#[test]
+fn run_owner_wait_follows_a_remote_only_child() {
+    const CHILD: &str = "PG_TEST_REMOTE_CONTINUATION";
+    let Some(root) = std::env::var_os(CHILD).map(PathBuf::from) else {
+        let root = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("config"))
+            .env("PG_SPAWND_ADAPTER", root.path().join("adapter"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    };
+    let config = root.join("config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("ps-hosts.json"),
+        r#"{"hosts":[{"name":"fixture-owner","target":"fixture"},{"name":"other-owner","target":"other"}]}"#,
+    ).unwrap();
+    let record = json!({"run_id":"run-attempt","host":"fixture-owner","status":"unknown",
+        "role":"implement","run_kind":"native-codex","overflow_remote":true,
+        "batch_registration_receipt":true,"receipt_outstanding":true});
+    lifecycle::publish(&root, &root.join("runs/run-attempt/record.json"), &record).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        root.join("adapter"),
+        r#"#!/bin/sh
+case "$3:$4" in
+result:run-attempt)
+    printf '%s\n' '{"run_id":"run-attempt","host":"fixture-owner","role":"implement","run_kind":"native-codex","status":"completed","started":1,"ended":2,"exit_code":0,"child_run_id":"run-writer","overflow_remote":true}';;
+result:run-writer)
+    test -f "$2/runs/run-writer/record.json" || exit 1
+    grep -q '"host": "fixture-owner"' "$2/runs/run-writer/record.json" || exit 1
+    printf '%s\n' '{"run_id":"run-writer","host":"fixture-owner","role":"implement","run_kind":"native-codex","status":"completed","started":0,"ended":3,"exit_code":0,"overflow_remote":true,"final_head":"fixture-head"}';;
+runs:--changed-since)
+    case "$5" in
+      *'"fixture-owner":2'*) printf '%s\n' '{"hosts":{"fixture-owner":{"rows":[],"next_cursor":2,"more":false},"other-owner":{"rows":[],"next_cursor":1,"more":false}}}';;
+      *) printf '%s\n' '{"hosts":{"fixture-owner":{"rows":[{"seq":1,"run_id":"run-attempt","run_kind":"native-codex","role":"implement","status":"completed","started":1,"ended":2,"exit_code":0,"child_run_id":"run-writer"},{"seq":2,"run_id":"run-writer","run_kind":"native-codex","role":"implement","status":"completed","started":0,"ended":3,"exit_code":0}],"next_cursor":2,"more":false},"other-owner":{"rows":[{"seq":1,"run_id":"run-writer","role":"implement","status":"failed","started":0,"ended":3,"exit_code":6}],"next_cursor":1,"more":false}}}';;
+    esac;;
+*) exit 1;;
+esac
+"#,
+    );
+    let row = super::super::wait(&root, "run-attempt", false, Some(Duration::from_secs(4)))
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    assert_eq!(row["run_id"], "run-writer");
+    assert_eq!(row["host"], "fixture-owner");
+    assert_eq!(row["final_head"], "fixture-head");
+    assert_eq!(row["status"], "completed");
+}

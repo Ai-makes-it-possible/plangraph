@@ -100,13 +100,9 @@ pub(crate) fn current_branch(repo: &Path, deadline: Option<Instant>) -> Option<S
         .arg("-C")
         .arg(repo)
         .args(["symbolic-ref", "--quiet", "--short", "HEAD"]);
-    let output = match deadline {
-        Some(deadline) => {
-            host_command::capture_before(&mut command, Duration::from_secs(60), Some(deadline))
-        }
-        None => command.output(),
-    }
-    .ok()?;
+    let output =
+        host_command::capture_before(&mut command, crate::lane_branches::GIT_LIMIT, deadline)
+            .ok()?;
     output
         .status
         .success()

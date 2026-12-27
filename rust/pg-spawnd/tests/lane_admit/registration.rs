@@ -28,7 +28,10 @@ fn keeper_batch(state: &Path, repo: &Path) -> Value {
 case "$1" in
 whoami) printf '%s' '{"name":"fixture"}';;
 claim-batch) printf '{"results":[{"key":"%s","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}' "$FIXTURE_ITEM";;
-release) printf '{}';;
+release)
+    printf '%s\n' "$3" >> "$PG_TOKEN_FILE.released"
+    test -z "$FIXTURE_FAIL_RELEASE" || exit 91
+    printf '{}';;
 *) exit 99;;
 esac
 "#,
@@ -44,7 +47,7 @@ case "$target" in
 esac
 "#,
     );
-    json!({"repo":"example/repo","base":base,"origin":origin})
+    json!({"repo":"example/repo","base":base,"origin":origin,"batch_key":"fixture"})
 }
 
 /// Route every claim and lane read to the test double.
@@ -147,13 +150,10 @@ fn invalid_registration_does_not_touch_state() {
     assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
-/// A wedged Git child cannot hold a batch registration past its remaining caller budget.
-#[test]
-fn batch_registration_times_out_a_hanging_git_read() {
-    let state = tempfile::tempdir().unwrap();
-    let repo = pg_worker_core::git_test_support::main_checkout();
+/// A Git fixture marks the symbolic-ref call and stops answering.
+fn hanging_git(state: &Path) -> (std::ffi::OsString, std::path::PathBuf, std::path::PathBuf) {
     pg_worker_core::executable_test_support::write_ready_script(
-        state.path(),
+        state,
         "git",
         r#"#!/bin/sh
 for arg do
@@ -170,11 +170,19 @@ exec "$FIXTURE_GIT" "$@"
         .map(|dir| dir.join("git"))
         .find(|path| pg_worker_core::test_process::executable(path))
         .unwrap();
-    let paths = std::env::join_paths(
-        std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&path)),
-    )
-    .unwrap();
-    let entered = state.path().join("entered");
+    let paths =
+        std::env::join_paths(std::iter::once(state.to_owned()).chain(std::env::split_paths(&path)))
+            .unwrap();
+    let entered = state.join("entered");
+    (paths, git, entered)
+}
+
+/// A wedged Git child cannot hold a batch registration past its remaining caller budget.
+#[test]
+fn batch_registration_times_out_a_hanging_git_read() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let (paths, git, entered) = hanging_git(state.path());
     let mut input = tempfile::tempfile().unwrap();
     write!(
         input,
@@ -202,129 +210,155 @@ exec "$FIXTURE_GIT" "$@"
     assert!(!state.path().join("runs/run-timeout/record.json").exists());
 }
 
-/// A failed supervisor start settles the Rust registration before another writer can take its place.
+/// Standalone lane checks bound the branch lookup without an admission deadline.
 #[test]
-fn a_failed_start_returns_the_registered_place() {
+fn lane_check_bounds_symbolic_ref_without_a_launch_deadline() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let (paths, git, entered) = hanging_git(state.path());
+    let mut input = tempfile::tempfile().unwrap();
+    write!(
+        input,
+        "{}",
+        json!({"card":{"repo":repo.path()},"prompt":"Plan item: demo:ONE"})
+    )
+    .unwrap();
+    std::io::Seek::rewind(&mut input).unwrap();
+    let output = pg_worker_core::host_command::capture_with_stdin(
+        local_lane_environment(&mut Command::new(binary::spawnd()))
+            .args(["lane-admit", "--state"])
+            .arg(state.path())
+            .env("PATH", paths)
+            .env("FIXTURE_GIT", git)
+            .env("FIXTURE_ENTERED", &entered)
+            .stdin(input),
+        std::time::Instant::now() + Duration::from_secs(12),
+    );
+    assert!(entered.exists());
+    let output = output.expect("symbolic-ref exceeded the lane check's Git timeout");
+    assert!(output.status.success(), "{output:?}");
+}
+
+/// The start command hands off to a real supervisor or rolls back its registered claim.
+#[test]
+fn start_true_hands_off_or_returns_the_stored_rollback() {
+    use pg_spawnd::record_file::read_json;
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
     let batch = keeper_batch(state.path(), repo.path());
-    let path = state.path().join("runs/run-first/record.json");
-    let launch = |id, item| {
-        let (mut card, prompt) = if item == "ONE" {
-            (json!({"repo":repo.path()}), "Plan item: demo:ONE")
-        } else {
-            (
-                json!({"repo":repo.path(),"item_key":"","item":"demo:TWO"}),
-                "",
-            )
-        };
-        card["batch_steps"] = batch.clone();
-        card["push_ref"] = json!(format!("refs/heads/lane/{item}"));
-        json!({
-            "card":card,
-            "prompt":prompt,
-            "launch":{
-                "record":{"run_id":id,"run_kind":"native-codex","role":"implement","status":"running"},
-                "places":3, "profile":{"project_writer_places":{"demo":1}},
-            },
+    let launch = |id, item: &str, fail_start, fail_release| {
+        let directory = state.path().join("runs").join(id);
+        if fail_start {
+            std::fs::create_dir_all(directory.join("writer-supervisor.lock")).unwrap();
+        }
+        let request = json!({
+            "card":{"repo":repo.path(),"push_ref":format!("refs/heads/lane/{}", item.split_once(':').unwrap().1),"batch_steps":batch},
+            "prompt":format!("Plan item: {item}"),
+            "launch":{"start":true,"starter_pid":std::process::id(),"places":3,
+                "profile":{"project_writer_places":{"demo":1}},
+                "record":{"run_id":id,"run_kind":"native-codex","role":"implement",
+                    "status":"running","repo":repo.path(),"started":pg_worker_core::run::finalize::now()}},
+        });
+        let answer = super::lane_request_with(state.path(), request, |command| {
+            keeper_environment(command, state.path(), item);
+            command
+                .env("FLEET_SESSION_NAME", "fixture-parent-0001")
+                .env_remove("PLANGRAPH_SPAWN_PARENT_SESSION");
+            if fail_release {
+                command.env("FIXTURE_FAIL_RELEASE", "1");
+            }
         })
-    };
-    let send = |body: Value| {
-        let mut command = Command::new(binary::spawnd());
-        local_lane_environment(&mut command);
-        let item = body["card"]["item"].as_str().unwrap_or("demo:ONE");
-        keeper_environment(&mut command, state.path(), item);
-        let mut child = command
-            .env("FLEET_SESSION_NAME", "fixture-parent-0001")
-            .env_remove("PLANGRAPH_SPAWN_PARENT_SESSION")
-            .args(["lane-admit", "--state"])
-            .arg(state.path())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap();
-        write!(child.stdin.take().unwrap(), "{body}").unwrap();
-        child.wait_with_output().unwrap()
-    };
-    let first = send(launch("run-first", "ONE"));
-    assert!(first.status.success(), "{first:?}");
-    let answer: Value = serde_json::from_slice(&first.stdout).unwrap();
-    assert_eq!(answer["registration"][1], true);
-    assert_eq!(answer["item_keys"], json!(["demo:ONE"]));
-    assert_eq!(answer["registration"][0]["writer_capacity_scope"], "demo");
-    assert_eq!(
-        answer["registration"][0]["parent_session"],
-        "fixture-parent-0001"
-    );
-    assert_eq!(answer["registration"][0]["parent_role"], "fixture-parent");
-    assert!(answer["registration"][0]["wait_cmd"]
-        .as_str()
-        .unwrap()
-        .ends_with("wait run-first"));
-    let replay = send(launch("run-first", "ONE"));
-    assert!(replay.status.success(), "{replay:?}");
-    let replay: Value = serde_json::from_slice(&replay.stdout).unwrap();
-    assert_eq!(
-        replay["registration"],
-        json!([answer["registration"][0], false])
-    );
-    assert_eq!(
-        pg_spawnd::record_file::read_json(&path).unwrap(),
-        answer["registration"][0]
-    );
-    assert_eq!(send(launch("run-full", "TWO")).status.code(), Some(3));
-
-    let mut failed = answer["registration"][0].clone();
-    failed["status"] = json!("failed");
-    failed["reason"] = json!("native worker launch failed");
-    failed["exit_code"] = json!(6);
-    failed["ended"] = json!(2);
-    let abort = send(json!({"launch":{"abort":failed}}));
-    assert!(abort.status.success(), "{abort:?}");
-    let adapter = state.path().join("adapter");
-    pg_worker_core::executable_test_support::write_private_executable(
-        &adapter,
-        "#!/bin/sh\ncat \"$PLANGRAPH_SPAWN_STATE/runs/run-first/record.json\"\n",
-    );
-    let waited = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"))
-        .env("PG_SPAWND_ADAPTER", adapter)
-        .env("PLANGRAPH_SPAWN_STATE", state.path())
-        .args(["spawn", "--wait=1"])
-        .output()
         .unwrap();
-    assert_eq!(waited.status.code(), Some(6), "{waited:?}");
+        (directory, answer)
+    };
+
+    let (directory, answer) = launch("run-first", "demo:ONE", true, false);
+    let failed = &answer["registration"][0];
+    assert_eq!(failed["status"], "failed", "{answer}");
+    assert_eq!(failed["exit_code"], 6);
+    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
     assert_eq!(
-        String::from_utf8_lossy(&waited.stderr).trim(),
-        "native worker launch failed"
+        std::fs::read_to_string(state.path().join("token.released")).unwrap(),
+        "demo:ONE\n"
     );
-    failed["error"] = failed["reason"].clone();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&waited.stdout).unwrap(),
-        failed
-    );
-    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), failed);
     let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();
     assert_eq!(rows.first().unwrap()["status"], "running", "{journal}");
     assert_eq!(rows.last().unwrap()["status"], "failed", "{journal}");
-    let next = send(launch("run-second", "TWO"));
-    assert!(next.status.success(), "{next:?}");
-    let next: Value = serde_json::from_slice(&next.stdout).unwrap();
-    let mut cancelled = next["registration"][0].clone();
-    assert_eq!(cancelled["writer_capacity_scope"], "demo");
-    let path = state.path().join("runs/run-second/record.json");
-    cancelled["status"] = json!("cancelled");
-    cancelled["ended"] = json!(3);
-    pg_worker_core::run::lifecycle::publish(state.path(), &path, &cancelled).unwrap();
-    failed["run_id"] = json!("run-second");
-    let abort = send(json!({"launch":{"abort":failed}}));
-    assert!(abort.status.success(), "{abort:?}");
-    assert_eq!(
-        serde_json::from_slice::<Value>(&abort.stdout).unwrap(),
-        cancelled
+    let (directory, answer) = launch("run-second", "demo:TWO", false, false);
+    let record = &answer["registration"][0];
+    assert_eq!(answer["item_keys"], json!(["demo:TWO"]));
+    assert_eq!(record["writer_capacity_scope"], "demo");
+    assert_eq!(record["parent_session"], "fixture-parent-0001");
+    assert_eq!(record["parent_role"], "fixture-parent");
+    assert!(record["wait_cmd"]
+        .as_str()
+        .unwrap()
+        .ends_with("wait run-second"));
+    assert!(record["supervisor_pid"].is_u64(), "{record}");
+    assert_ne!(
+        record["supervisor_pid"], record["registration_starter_pid"],
+        "{record}"
     );
-    assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    let final_row = loop {
+        let row = read_json(&directory.join("record.json")).unwrap();
+        if row["ended"].is_number() {
+            break row;
+        }
+        assert!(std::time::Instant::now() < deadline, "{row}");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // The fixture omits a provider so the real child exits before running any writer work.
+    assert_eq!(
+        final_row["reason"],
+        "native batch request missing ci_class_command"
+    );
+    assert!(directory.join("batch-brief.md").is_file());
+    let (directory, answer) = launch("run-third", "demo:THREE", true, true);
+    let failed = &answer["registration"][0];
+    assert_eq!(failed["status"], "failed", "{answer}");
+    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
+    assert!(std::fs::read_to_string(state.path().join("token.released"))
+        .unwrap()
+        .ends_with("demo:THREE\n"));
+}
+
+/// A queued batch has a guarded roster and no launch claim.
+#[test]
+fn batch_queue_checks_ownership_and_extracts_prompt_keys() {
+    let state = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let card = json!({"run_kind":"native-codex","repo":repo.path(),"batch_steps":{}});
+    let prompt = "Plan item: demo:QUEUED";
+    let row = super::lane_admit(state.path(), prompt, card.clone()).unwrap();
+    assert_eq!(row["item_keys"], json!(["demo:QUEUED"]));
+    assert_eq!(std::fs::read_dir(state.path()).unwrap().count(), 0);
+    super::write_run(
+        state.path(),
+        "run-held",
+        &json!({
+            "run_id":"run-held","item_key":"demo:QUEUED","role":"implement","status":"running"
+        }),
+    );
+    let error = super::lane_admit(state.path(), prompt, card).unwrap_err();
+    assert!(error.contains("held by live lane run-held"), "{error}");
+}
+
+/// Scalar records must be refused before the starter fields are set.
+#[test]
+fn registration_refuses_a_scalar_record() {
+    let state = tempfile::tempdir().unwrap();
+    let error = super::lane_request_with(
+        state.path(),
+        json!({
+            "card":{"batch_steps":{}}, "prompt":"Plan item: demo:ONE",
+            "launch":{"record":1,"start":true,"starter_pid":std::process::id()}
+        }),
+        |_| {},
+    )
+    .unwrap_err();
+    assert!(error.contains("launch record"), "{error}");
 }
 
 /// Owner incidents reach the record gate only with the roster checked by lane admission.

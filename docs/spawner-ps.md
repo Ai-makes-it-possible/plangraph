@@ -58,6 +58,8 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
+A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
+
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.

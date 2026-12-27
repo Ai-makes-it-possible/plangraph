@@ -80,16 +80,20 @@ from plangraph.spawner.service import SpawnService
 class Stopped(Exception):
     pass
 
-async def inline(function, *args, **kwargs):
-    return function(*args, **kwargs)
-
 async def dispatch(state, pins, registered):
     service = SpawnService(state=state)
+    reported = []
+    service._report_writer_queue = reported.append
     card = dict(run_kind='native-codex', repo=str(state), **pins)
     probe = AsyncMock(returncode=0)
     probe.communicate.return_value = (b'{"tool_path":"fixture","resolved_tools":{},"sandbox_ok":true}', b'')
     run = subprocess.run
     seen = []
+    scheduled = []
+    async def inline(function, *args, **kwargs):
+        scheduled.append(function)
+        return function(*args, **kwargs)
+
     def launch(argv, **kwargs):
         if 'lane-admit' in argv:
             if kwargs.get('timeout') == 60:
@@ -127,7 +131,8 @@ async def dispatch(state, pins, registered):
                 assert not registered
     finally:
         ADMISSION_STARTED.reset(token)
-    assert seen == (['check', 'registration'] if registered else ['check'])
+    assert (launch in scheduled, bool(reported)) == (registered, False)
+    assert seen == (['registration'] if registered else ['check'])
     records = list(state.glob('runs/*/record.json'))
     if registered:
         assert not records

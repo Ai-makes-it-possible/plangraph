@@ -5,7 +5,7 @@ use pg_worker_core::run::{
     record::{run_dir, valid_run_id},
     review_signal::is_origin_copy,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     path::Path,
@@ -65,6 +65,34 @@ impl<'a> Pass<'a> {
         Ok(projected)
     }
 
+    /// Recover a missing continuation through the native receipt's bound target.
+    fn read_continuation(&mut self, id: &str, parent: &Value) -> Result<Value, ToolError> {
+        match self.read(id) {
+            Err(ToolError::Value(ref message))
+                if message == "unknown run id"
+                    && !self.local
+                    && parent["run_kind"] == "native-codex"
+                    && parent["overflow_remote"] == true => {}
+            result => return result,
+        }
+        let host = parent["host"]
+            .as_str()
+            .filter(|host| super::valid_label(host))
+            .ok_or_else(|| ToolError::Value("missing writer continuation owner".into()))?;
+        let directory =
+            run_dir(self.state, id).map_err(|error| ToolError::Value(error.to_string()))?;
+        let binding = json!({
+            "run_id": id, "host": host, "role": parent["role"], "run_kind": "native-codex",
+            "origin_receipt": true, "overflow_remote": true, "status": "unknown",
+            "receipt_outstanding": true, "batch_registration_receipt": true,
+            "placed_checkout": parent["placed_checkout"], "placement": parent["placement"],
+            "overflow_reason": parent["overflow_reason"],
+        });
+        records::save_initial_receipt(self.state, &directory, binding)
+            .map_err(ToolError::Internal)?;
+        self.read(id)
+    }
+
     /// Follow completed continuations using the same owner view and detect cycles.
     fn follow(
         &mut self,
@@ -83,7 +111,7 @@ impl<'a> Pass<'a> {
                 )));
             }
             *current = child.to_owned();
-            row = self.read(current)?;
+            row = self.read_continuation(current, &row)?;
         }
         Ok(row)
     }

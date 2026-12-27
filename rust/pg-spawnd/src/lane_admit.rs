@@ -17,12 +17,11 @@ use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
 pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
-const DIRECT_LIMIT: Duration = Duration::from_secs(60);
 
 /// Only a Linux batch writer without supplied epochs claims at registration.
 pub(crate) fn claims_at_launch(card: &Value, writer_os: &str) -> bool {
@@ -96,10 +95,6 @@ fn execute_with(
     }
     let state = PathBuf::from(state);
     let launch = request.get("launch").filter(|value| !value.is_null());
-    if let Some(failed) = launch.and_then(|value| value.get("abort")) {
-        let record = registration::abort_launch(&state, failed)?;
-        return writeln!(out, "{record}").map_err(|error| error.to_string());
-    }
     let mut args = Args::new();
     for key in ["prompt", "card"] {
         args.insert(key.into(), request[key].clone());
@@ -132,11 +127,6 @@ fn execute_with(
             &args,
             |state, args, deadline| admit(state, args, Some(deadline)),
         )?
-    } else if args["card"]["run_kind"] == "native-codex"
-        && claims_at_launch(&args["card"], std::env::consts::OS)
-    {
-        // The registration repeats the check after target launch options and replay are known.
-        args["card"].clone()
     } else {
         admit(&state, &args, None).map_err(admission_message)?["card"].clone()
     };

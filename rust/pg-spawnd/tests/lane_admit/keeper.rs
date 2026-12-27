@@ -224,19 +224,6 @@ esac
             .len(),
         1
     );
-    let path = state.path().join("runs/run-fast/record.json");
-    let mut failure = pg_spawnd::record_file::read_json(&path).unwrap();
-    failure["status"] = json!("failed");
-    failure["reason"] = json!("native worker launch failed");
-    failure["ended"] = json!(1);
-    lane_request_with(state.path(), json!({"launch":{"abort":failure}}), |cmd| {
-        cmd.env("PATH", &paths).env("FIXTURE_STATE", state.path());
-    })
-    .unwrap();
-    assert_eq!(
-        fs::read_to_string(state.path().join("releases")).unwrap(),
-        "demo:SLOW\ndemo:FAST\n"
-    );
 }
 
 #[test]

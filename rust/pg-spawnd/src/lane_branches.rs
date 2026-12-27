@@ -11,8 +11,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The longest one listing of the remote refs may take.
-const GIT_LIMIT: Duration = Duration::from_secs(10);
+/// The longest a Git command may take when reading branch lanes.
+pub(crate) const GIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// The lanes of one writer launch: those of `runs`, and the unmerged remote branches of `repo`
 /// other than the launch's own.

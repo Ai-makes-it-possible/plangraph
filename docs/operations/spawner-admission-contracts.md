@@ -56,3 +56,5 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
+
+A queued native batch checks ownership and records its roster before waiting for capacity. When registration starts the writer, the reply reflects the saved supervisor handoff or the rollback record.

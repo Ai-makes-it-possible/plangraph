@@ -937,7 +937,7 @@ async def native_spawn(self, card, options):
     from plangraph.routing_errors import SpawnRefused
     repo, effort = native_launch_checks(card, options)
     binary = _projection_binary()
-    card = await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
+    card = card if (batch := sys.platform.startswith('linux') and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {})) else await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
     from .host_ready import CARGO_BUILD, cargo_child_env, harness_path, refill_writer_host
     tool_env = dict(os.environ)
     tool_env['PATH'] = harness_path(tool_env, native_writer=True)
@@ -986,11 +986,10 @@ async def native_spawn(self, card, options):
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
-    if sys.platform.startswith('linux') and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {}):
-        launched = subprocess.run([binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, env=cargo_child_env(os.environ))
+    if batch:
+        launched = await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), admission_until=time.time() + ADMISSION_TIMEOUT - (time.monotonic() - (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic()))))), capture_output=True, text=True, env=cargo_child_env(os.environ))
         if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
-        if (record := json.loads(launched.stdout)['registration'][0]) and (report := getattr(self, '_report_writer_queue', None)): report(record)
-        return record if options.get('wait_seconds') == 0 else await self.wait(record['run_id'], options.get('wait_seconds'))
+        return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') == 0 else await self.wait(record['run_id'], options.get('wait_seconds'))
     # The target's run records are authoritative. Readiness is only a placement hint.
     with inbox_lock(self.state / 'native-writer-admission'):
         active, places = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')

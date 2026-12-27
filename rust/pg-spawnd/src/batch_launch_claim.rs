@@ -409,44 +409,6 @@ mod tests {
     };
 
     #[test]
-    /// Probe and sandbox refusals precede registration, and a host capacity refusal requeues.
-    fn placed_launch_refusals_reach_requeue() {
-        let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
-        let launch = overflow.split_once("async def native_spawn(").unwrap().1;
-        let registration = launch.find("launched = subprocess.run").unwrap();
-        let probe_refusal = launch.find("if probe.returncode:").unwrap();
-        let sandbox_refusal = launch
-            .find("return self.save_refusal(SpawnRefused(reason)")
-            .unwrap();
-        let start = launch.find("binary, 'native-writer'").unwrap();
-        assert!(
-            probe_refusal < registration && sandbox_refusal < registration && registration < start
-        );
-        let rust = include_str!("native_writer_registration.rs");
-        let registered = rust.find("match register_before(").unwrap();
-        let started = rust.find("start_supervisor(&directory)").unwrap();
-        let aborted = rust.find("abort_before(state, &failure").unwrap();
-        assert!(registered < started && started < aborted);
-        let queue = overflow
-            .split_once("def native_queue_card(")
-            .unwrap()
-            .1
-            .split_once("async def native_spawn(")
-            .unwrap()
-            .0;
-        assert!(queue.contains("return lane_admit(service, card, options.get('prompt', ''))"));
-        let dispatch = include_str!("../../../src/plangraph/spawner/seat_spawn.py");
-        let requeue = dispatch
-            .split_once("except WriterPlaceUnavailable as exc:")
-            .unwrap()
-            .1;
-        let readmit = requeue
-            .find("self.admit_spawn, options, card=card")
-            .unwrap();
-        assert!(readmit < requeue.find("if queued :=").unwrap());
-    }
-
-    #[test]
     /// A broken admission blocks the caller before another claim can be requested.
     fn unreadable_admission_names_the_run() {
         let state = tempfile::tempdir().unwrap();

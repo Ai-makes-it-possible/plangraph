@@ -14,18 +14,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const START_FAILED: &str = "native worker launch failed";
+#[cfg(target_os = "linux")]
+const START_FAILED: &str = "native worker launch failed";
 const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
 // Keep time for Keeper identity, request replay and release after the work cutoff.
 const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
 
-/// Admit outside the host lock, then serialize capacity and publication on the admitted card.
+/// Register under the host lock and acknowledge a requested start after supervisor handoff.
 pub(super) fn register(
     state: &Path,
     request: &Value,
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
+    if !request["record"].is_object() {
+        return Err("missing or invalid launch record".into());
+    }
     let now = Instant::now();
     let local = request["admission_until"].as_f64();
     let forwarded = env::var(super::forward::UNTIL)
@@ -69,23 +73,23 @@ pub(super) fn register(
         let record = &response["registration"][0];
         let id = record["run_id"].as_str().expect("registered run");
         let directory = run_dir(state, id).expect("validated registered run");
-        let started = if Instant::now() < deadline.work {
-            check_starter(record)
-                .and_then(|()| start_supervisor(&directory).map_err(|error| error.to_string()))
-        } else {
-            Err(ADMISSION_TIMEOUT.into())
-        };
-        if let Err(error) = started {
-            let mut failure = record.clone();
-            failure["status"] = json!("failed");
-            failure["ended"] = json!(pg_worker_core::run::finalize::now());
-            failure["exit_code"] = json!(6);
-            failure["reason"] = json!(format!("{START_FAILED}: {error}"));
-            // Once the record is durable, every reply carries its run id, including cleanup errors.
-            if let Ok(settled) = abort_before(state, &failure, START_FAILED, deadline.end) {
-                response["registration"][0] = settled;
+        let path = directory.join("record.json");
+        let started = check_starter(record).and_then(|()| start_supervisor(&path, deadline.work));
+        response["registration"][0] = match started {
+            Ok(owned) => owned,
+            Err(error) => {
+                let mut failure = record.clone();
+                failure["status"] = json!("failed");
+                failure["ended"] = json!(pg_worker_core::run::finalize::now());
+                failure["exit_code"] = json!(6);
+                failure["reason"] = json!(format!("{START_FAILED}: {error}"));
+                if let Err(cleanup) = abort_before(state, &failure, START_FAILED, deadline.end) {
+                    eprintln!("batch launch rollback for {id}: {cleanup}");
+                }
+                // Publication and Keeper release can fail independently.
+                read_json(&path).map_err(|_| "invalid launch run record")?
             }
-        }
+        };
     }
     if response["registration"][1] == false {
         if let Err(error) = retain_forwarded_replay(state, &request, &response["registration"][0]) {
@@ -114,7 +118,8 @@ fn unresolved_receipt(state: &Path, request: &Value, error: String) -> Result<Va
     row["reason"] = json!("batch claim cleanup pending");
     row["error"] = json!(error);
     scrub_record(&mut row);
-    save_unstarted_receipt(state, &directory, row).map(|record| response(record, false))
+    crate::records::save_initial_receipt(state, &directory, row)
+        .map(|record| response(record, false))
 }
 
 /// Keep a lost reply to a forwarded replay addressable through the attempted run ID.
@@ -130,24 +135,7 @@ fn retain_forwarded_replay(state: &Path, request: &Value, record: &Value) -> Res
     let now = pg_worker_core::run::finalize::now();
     let row = json!({"run_id":id,"run_kind":"native-codex","role":"implement","host":record["host"],
         "status":"completed","started":now,"ended":now,"exit_code":0,"child_run_id":record["run_id"]});
-    save_unstarted_receipt(state, &directory, row).map(|_| ())
-}
-
-/// Publish a terminal receipt only when this launch did not already publish its writer.
-fn save_unstarted_receipt(state: &Path, directory: &Path, record: Value) -> Result<Value, String> {
-    let path = directory.join("record.json");
-    ensure_private_dir(directory).map_err(|error| error.to_string())?;
-    let _lock =
-        pg_worker_core::lockfile::lock_private(&directory.join("record.json.lock"), Duration::ZERO)
-            .map_err(|error| error.to_string())?;
-    match read_json(&path) {
-        Ok(saved) => Ok(saved),
-        Err(ReadError::Missing) => {
-            lifecycle::publish(state, &path, &record).map_err(|error| error.to_string())?;
-            Ok(record)
-        }
-        Err(ReadError::Invalid) => Err("invalid launch run record".into()),
-    }
+    crate::records::save_initial_receipt(state, &directory, row).map(|_| ())
 }
 
 /// Register with the work cutoff and the separate claim rollback deadline.
@@ -396,23 +384,27 @@ pub(crate) fn check_starter(record: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Launch the registered writer detached from the admission subprocess and its pipes.
+/// Start a detached writer and observe the ownership it publishes under its supervisor lock.
 #[cfg(target_os = "linux")]
-fn start_supervisor(directory: &Path) -> std::io::Result<()> {
+fn start_supervisor(path: &Path, deadline: Instant) -> Result<Value, String> {
     use std::{
         os::unix::{fs::OpenOptionsExt, process::CommandExt},
         process::{Command, Stdio},
     };
+    if Instant::now() >= deadline {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(directory.join(SUPERVISOR_LOG))?;
-    let mut command = Command::new(env::current_exe()?);
+        .open(path.with_file_name(SUPERVISOR_LOG))
+        .map_err(|error| error.to_string())?;
+    let mut command = Command::new(env::current_exe().map_err(|error| error.to_string())?);
     command
         .arg("native-writer")
-        .arg(directory.join("native-request.json"))
+        .arg(path.with_file_name("native-request.json"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(log)
@@ -426,8 +418,34 @@ fn start_supervisor(directory: &Path) -> std::io::Result<()> {
             Ok(())
         });
     }
-    let _child = command.spawn()?;
-    Ok(())
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    let child_id = child.id();
+    let owned = move || {
+        read_json(path)
+            .ok()
+            .filter(|record| record["supervisor_pid"] == child_id && !awaiting_supervisor(record))
+    };
+    let error = loop {
+        if let Some(record) = owned() {
+            return Ok(record);
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                return owned()
+                    .ok_or_else(|| format!("supervisor exited before handoff ({status})"));
+            }
+            Ok(None) => {}
+            Err(error) => break error.to_string(),
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            break ADMISSION_TIMEOUT.into();
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(10)));
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    Err(error)
 }
 
 #[cfg(target_os = "linux")]
@@ -642,11 +660,7 @@ fn scrub_record(record: &mut Value) {
 }
 
 /// Publish a failed supervisor start and return its claim even if publication fails.
-pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, String> {
-    let deadline = Instant::now() + super::DIRECT_LIMIT;
-    abort_before(state, failure, START_FAILED, deadline)
-}
-
+#[cfg(target_os = "linux")]
 fn abort_before(
     state: &Path,
     failure: &Value,
