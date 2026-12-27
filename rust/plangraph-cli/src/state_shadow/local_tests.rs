@@ -21,7 +21,8 @@ fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {
 }
 
 #[test]
-fn observes_scoped_go_from_data_commits_without_a_message() {
+/// A drained Keeper bookmark skips the protected rollback export and resumes later Git rows.
+fn rollback_maps_keeper_bookmark_to_export_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = super::super::fixture(dir.path());
     let git = |args: &[&str]| {
@@ -35,7 +36,10 @@ fn observes_scoped_go_from_data_commits_without_a_message() {
             .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
         super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
     };
-    git(&["init", "-q"]);
+    git(&["init", "-qb", "main"]);
+    let remote = tempfile::tempdir().unwrap();
+    git(&["init", "--bare", "-q", remote.path().to_str().unwrap()]);
+    git(&["remote", "add", "origin", remote.path().to_str().unwrap()]);
     let log = dir.path().join("router/docs/decisions-log.md");
     fs::create_dir_all(log.parent().unwrap()).unwrap();
     fs::write(&log, "decisions\n").unwrap();
@@ -48,14 +52,14 @@ fn observes_scoped_go_from_data_commits_without_a_message() {
     )
     .unwrap();
     git(&["commit", "-qam", "two decisions"]);
-    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["push", "-q", "origin", "main"]);
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
-    let (cursor, events, _) = decisions(&config, Value::Null, deadline).unwrap();
+    let (cursor, events, _) = decisions(&config, Value::Null, None, deadline).unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].kind, "go");
     assert!(events[0].urgent);
     assert!(events[0].data["line"].as_str().unwrap().contains("D-1"));
-    assert!(decisions(&config, cursor.clone(), deadline)
+    assert!(decisions(&config, cursor.clone(), None, deadline)
         .unwrap()
         .1
         .is_empty());
@@ -80,7 +84,7 @@ fn observes_scoped_go_from_data_commits_without_a_message() {
         ["go", "grant"]
     );
     git(&["commit", "--allow-empty", "-qm", "unrelated after import"]);
-    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["push", "-q", "origin", "main"]);
     let later_git_cursor = git(&["rev-parse", "HEAD"]);
     let (late_switch, late_events, _) =
         ledger_decisions(&config, json!(later_git_cursor.trim()), deadline, position).unwrap();
@@ -94,9 +98,38 @@ fn observes_scoped_go_from_data_commits_without_a_message() {
 
     fs::write(&log, "decisions\n| D-5 | grant routing demo:A |\n| D-1 | GO routing demo:A |\n| D-2 | GO another-role |\n").unwrap();
     git(&["commit", "-qam", "export from Keeper"]);
-    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let (git_cursor, events, _) = decisions(&config, keeper_cursor, deadline).unwrap();
+    let export = git(&["rev-parse", "HEAD"]).trim().to_owned();
+    let mapping = |seq, commit| crate::site::config::DecisionRollback { seq, commit };
+    let valid = mapping(16, export.clone());
+    assert!(decisions(&config, keeper_cursor.clone(), Some(&valid), deadline).is_err());
+    git(&["push", "-q", "origin", "main"]);
+    for invalid in [
+        None,
+        Some(mapping(15, export.clone())),
+        Some(mapping(16, "invalid".into())),
+    ] {
+        assert!(decisions(&config, keeper_cursor.clone(), invalid.as_ref(), deadline).is_err());
+    }
+    let (git_cursor, events, _) =
+        decisions(&config, keeper_cursor.clone(), Some(&valid), deadline).unwrap();
+    assert_eq!(git_cursor, export);
+    assert!(events.is_empty());
+    use std::io::Write;
+    File::options()
+        .append(true)
+        .open(&log)
+        .unwrap()
+        .write_all(b"| D-6 | GO routing demo:A |\n")
+        .unwrap();
+    git(&["commit", "-qam", "after export"]);
+    git(&["push", "-q", "origin", "main"]);
+    let (git_cursor, events, _) =
+        decisions(&config, keeper_cursor, Some(&valid), deadline).unwrap();
     assert_eq!(git_cursor, git(&["rev-parse", "HEAD"]).trim());
     assert_eq!(events.len(), 1);
-    assert!(events[0].data["line"].as_str().unwrap().contains("D-5"));
+    assert!(events[0].data["line"].as_str().unwrap().contains("D-6"));
+    assert!(decisions(&config, git_cursor, Some(&valid), deadline)
+        .unwrap()
+        .1
+        .is_empty());
 }

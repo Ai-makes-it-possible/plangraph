@@ -22,6 +22,17 @@ pub(super) fn try_ledger(
     source: &str,
     initial: Option<(&str, &str)>,
 ) -> Option<std::io::Result<Keeper>> {
+    prepared_ledger(root, source, initial, None, |_| {})
+}
+
+/// Start with decision tables and any additional state needed for a startup assertion.
+pub(super) fn prepared_ledger(
+    root: &Path,
+    source: &str,
+    initial: Option<(&str, &str)>,
+    path: Option<std::path::PathBuf>,
+    prepare: impl FnOnce(&mut postgres::Client),
+) -> Option<std::io::Result<Keeper>> {
     let repo = root.join("data");
     let extra = json!({"decision_source":source,
         "decisions_file":repo.join(DECISIONS_LOG), "repos":{
@@ -36,6 +47,7 @@ pub(super) fn try_ledger(
         "refs/heads/main",
         &Setup {
             extra,
+            path,
             ..Setup::default()
         },
         |db| {
@@ -53,8 +65,31 @@ pub(super) fn try_ledger(
                     .unwrap();
                 }
             }
+            prepare(db);
         },
     )
+}
+
+/// Commit and protect the exact log bytes used by the import fixture.
+pub(super) fn protect(root: &Path, log: &str) -> String {
+    let repo = root.join("data");
+    fs::write(repo.join(DECISIONS_LOG), log).unwrap();
+    git(&repo, &["add", DECISIONS_LOG]);
+    git(&repo, &["commit", "-qm", "protected fixture"]);
+    git(&repo, &["push", "-q", "origin", "main"]);
+    git(&repo, &["rev-parse", "HEAD"])
+}
+
+/// Stage one valid part and return the matching import close request.
+pub(super) fn stage(keeper: &Keeper, head: &str, log: &str) -> Value {
+    let blob = hash(log);
+    keeper.json(
+        "decision_import",
+        Some(json!({
+            "blob_sha256":blob,"part":1,"parts":1,"content":log
+        })),
+    );
+    json!({"commit_sha":head,"blob_sha256":blob,"parts":1,"next_id":9001})
 }
 
 /// Apply the same ordered migration SQL as protected deployment.
@@ -112,6 +147,26 @@ pub(super) fn cli(
 /// Build a normal append request.
 pub(super) fn decision(text: &str) -> Value {
     json!({"project":"demo","by":"fixture-holder","text":text,"why":"","kind":"decision"})
+}
+
+/// Put an item in a closable claim backed by decision evidence for the current epoch.
+pub(super) fn claim_with_decision(keeper: &Keeper, key: &str, id: &str) -> Value {
+    let mut item = daemon::lane(key);
+    item["evidence_kinds"] = json!(["decision"]);
+    item["review_tier"] = json!("none");
+    let mut goal = goal("demo", key);
+    goal["id"] = json!(format!("GOAL-{key}"));
+    keeper.json("create_items", Some(json!({"items":[item, goal]})));
+    let key = format!("demo:{key}");
+    keeper.json(
+        "apply_ops",
+        Some(json!({
+            "ops":[{"op":"legacy_state","key":key,"state":"claimed"}]
+        })),
+    );
+    let evidence = json!({"key":key,"kind":"decision","ref":{"id":id}});
+    keeper.json("add_evidence_router", Some(evidence.clone()));
+    evidence
 }
 
 /// Terminate the fixture backend waiting on the ledger head query and collect its HTTP reply.
@@ -175,4 +230,44 @@ pub(super) fn pack_reservations(root: &Path, head: &str, ids: std::ops::Range<u6
         writeln!(packed, "{head} refs/decision-ids/D-{id}").unwrap();
     }
     packed.flush().unwrap();
+}
+/// Make a main branch and its local bare origin with a decision log at the requested revision.
+pub(super) fn log_repo(bytes: &[u8]) -> (tempfile::TempDir, String) {
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("data");
+    fs::create_dir(&data).unwrap();
+    git(&data, &["init", "-qb", "main"]);
+    git(root.path(), &["init", "-q", "--bare", "origin.git"]);
+    git(&data, &["remote", "add", "origin", "../origin.git"]);
+    let log = data.join(DECISIONS_LOG);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, bytes).unwrap();
+    git(&data, &["add", DECISIONS_LOG]);
+    git(&data, &["commit", "-qm", "fixture log"]);
+    git(&data, &["push", "-q", "origin", "main"]);
+    git(
+        &data,
+        &["push", "-q", "origin", "HEAD:refs/decision-ids/D-9000"],
+    );
+    let head = git(&data, &["rev-parse", "HEAD"]);
+    (root, head)
+}
+
+/// Read the candidate blob and reference floor with no Keeper or credentials.
+pub(super) fn preview(root: &Path, head: &str) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .current_dir(root)
+        .env("PLANGRAPH_ENV_FILE", root.join("fixture.env"))
+        .env_remove("PG_URL")
+        .env_remove("PG_TOKEN_FILE")
+        .args([
+            "decision",
+            "import",
+            "--data-repo",
+            "data",
+            "--commit",
+            head,
+        ])
+        .output()
+        .unwrap()
 }

@@ -77,6 +77,11 @@ pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String
         return Err(refusal.into());
     }
     let refs = std::str::from_utf8(&output.stdout).map_err(|_| refusal)?;
+    reservation_floor(refs)
+}
+
+/// Return the next ID after the highest reservation advertised by the remote.
+pub(crate) fn reservation_floor(refs: &str) -> Result<u64, String> {
     let max = refs
         .lines()
         .filter_map(|line| {

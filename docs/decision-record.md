@@ -43,14 +43,14 @@ plangraph decision export [--out FILE] [--partial]
 Import previews the pinned log, its SHA-256, its line counts and the next ID. That ID
 includes reservations on the data repository's origin. Use `--next` for separately
 reserved ranges. With `--apply`, the command checks that the forge shows no open
-decision or GO row pull requests, then stages the log in line-sized batches. The Keeper
-publishes the import only when the rebuilt document matches the received bytes.
-An identical import returns the original receipt. A replay requesting a higher ID floor
-is refused. An all-project L1 can archive protected Git history and its reserved range.
-Use the router profile for a reservation above that range. For an L1
-import, the Keeper gives its remote reservation check five seconds while holding
-the import transaction.
-A remote check that fails or exceeds the limit refuses the import.
+decision or GO row pull requests, then stages the log in line-sized batches. For
+both router and all-project L1 imports, the Keeper fetches its configured protected
+main and verifies the requested commit and bytes against that tip. It refuses an
+unavailable proof or a newer receipt published during the fetch. It publishes only
+when the rebuilt document matches the protected bytes. A replay with the same
+commit, bytes, sequence and effective ID floor returns the current receipt.
+An all-project L1 can archive the protected log and its reserved range. Use the
+router profile for a reservation above that range.
 
 Export writes an imported Keeper document to stdout or atomically to the requested file,
 preserving an existing file's permissions. An L1 may receive a filtered document.
@@ -103,18 +103,32 @@ serves that project, even if the retirement row names another project.
 A bare premise reference can name a local item whose ID another project also uses.
 Only the router can record an idle-claim hold, a live feeder grant or a migration GO.
 A hold must name a key, an integer epoch and an RFC 3339 expiry. A row's cells must
-preserve the exported table's structure. If the router records a decision already
+preserve the exported table's structure. GO statements and GO-KEYS require
+`kind = "go"`. If the router records a decision already
 written by an L1, the router's receipt has its own ID and author.
 Keeper-backed landing checks use the authenticated router approval for migration.
 OmniRoute accepts a Keeper decision ID only from the router or protected log history.
 
-If startup cannot fetch the protected log, it reports the fallback and checks the
-last fetched `origin/main`. Keep the log-edit refusal active for the entire switch.
+Keeper startup compares every byte of the protected log and the receipt digest
+with the document reconstructed through the receipt's saved sequence. Later Keeper
+rows appear in the live document. During an origin outage, startup verifies the
+last fetched tip for that origin and logs the commit, receipt and comparison.
+Keep the log-edit refusal active for the entire switch.
 
-To return to Git, pause decision writers, remove the data repository's log-edit
-refusal, and commit the full Keeper export as the decision log. Compare the
-protected log with the export before setting the Keeper and client sources to
-`log`. To restart an older binary, complete the export and commit first, then remove
-`decision_source` from the client `site.toml` and the Keeper configuration.
+To return to Git, pause decision writers and drain each shadow collector through
+the exported sequence. Remove the log-edit refusal and land the full Keeper export
+on protected main. Record its commit and sequence in each client's
+`[keeper.decision_rollback]` table with `commit` and `seq`, then fetch that commit
+into each collector's tracking ref. Compare the protected log with the export and
+set the Keeper and clients to `log`. Run one collector scan before downgrading to
+a binary that expects Git bookmarks.
+
+Carry-forward keeps the full base and each saved row. If an import refuses
+changed bytes, keep the source on `log` and pause writes during repair. List each
+changed or missing line and each repeated occurrence in the repair pull request,
+with its commit, affected row or line and proposed disposition. Get the operator's
+disposition for existing row edits, restore the preserved bytes and record approved
+effects as new rows. Land the repair and verify a fresh import before enabling the
+log-edit refusal or selecting `keeper`.
 When restoring a backup predating migration 31, select `log` and use the protected
 migration GO to install the ledger schema before selecting `keeper` again.

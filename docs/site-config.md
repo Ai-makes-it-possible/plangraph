@@ -45,6 +45,9 @@ python = "python3"
 timeout_s = 60
 decision_source = "log"                               # keeper selects the imported decision ledger
 
+# For rollback, set seq and commit in [keeper.decision_rollback] to the
+# drained Keeper sequence and the protected Git commit containing its export.
+
 [keeper.profiles.plan-order]
 token_file = "~/.config/plangraph/plan-order.token"
 

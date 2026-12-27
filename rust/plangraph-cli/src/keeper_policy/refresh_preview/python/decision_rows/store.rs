@@ -28,6 +28,32 @@ pub(in crate::keeper_policy::refresh_preview) struct Head {
     pub seq: i64,
 }
 
+/// Immutable bounds and identity of a verified import.
+#[derive(Deserialize)]
+pub(in crate::keeper_policy::refresh_preview) struct ImportReceipt {
+    pub commit_sha: String,
+    pub blob_sha256: String,
+    pub next_id: i64,
+    pub highest_seq: i64,
+    pub base_id: i64,
+}
+
+/// Read the receipt for the pinned document head, including its full base.
+pub(in crate::keeper_policy::refresh_preview) fn import_receipt(
+    py: &Python,
+    conn: &Object<'_>,
+    id: i64,
+) -> Result<ImportReceipt> {
+    select(
+        py,
+        conn,
+        "SELECT json_build_object('commit_sha',commit_sha,'blob_sha256',blob_sha256,
+         'next_id',next_id,'highest_seq',highest_seq,'base_id',COALESCE(base_import_id,id))::text
+         FROM decision_imports WHERE id=?",
+        &[&py.int(id)?],
+    )
+}
+
 /// Select a JSON scalar using parameters bound by the Keeper's Postgres adapter.
 pub(in crate::keeper_policy::refresh_preview) fn select<T: DeserializeOwned>(
     py: &Python,
@@ -216,7 +242,8 @@ pub(in crate::keeper_policy::refresh_preview) fn document(
     at: &Head,
 ) -> Result<String> {
     let sql = "WITH base AS (
-        SELECT line_no,line FROM decision_import_lines WHERE import_id=?
+        SELECT line_no,line FROM decision_import_lines WHERE import_id=(
+            SELECT COALESCE(base_import_id,id) FROM decision_imports WHERE id=?)
     ), boundary AS (
         SELECT COALESCE(MIN(line_no) FILTER (WHERE left(line,4)='|---'),MAX(line_no),0) AS line_no FROM base
     )
@@ -267,7 +294,7 @@ pub(super) fn canonical(id: &str) -> String {
     }
 }
 
-/// Report absent or changed rows, accounting for repeated lines.
+/// Report expected rows whose exact lines or occurrence counts differ.
 pub(in crate::keeper_policy::refresh_preview) fn missing(
     expected: &str,
     candidate: &str,
@@ -275,26 +302,15 @@ pub(in crate::keeper_policy::refresh_preview) fn missing(
     let candidate = indexed(candidate);
     indexed(expected)
         .into_iter()
-        .filter_map(|(id, mut lines)| {
-            lines.sort_unstable();
-            if let Some(found) = candidate.get(&id) {
-                for line in found {
-                    if let Ok(index) = lines.binary_search(line) {
-                        lines.remove(index);
-                    }
-                }
-            }
-            (!lines.is_empty()).then(|| format!("D-{id}"))
-        })
+        .filter_map(|(id, lines)| (candidate.get(&id) != Some(&lines)).then(|| format!("D-{id}")))
         .collect()
 }
 
-/// Preserve existing rows and carry new ones bottom to top so their sequence follows the log.
-pub(super) fn carry_plan<'a>(
+/// Validate every existing row and prepare new rows in bottom-to-top log order.
+pub(super) fn carried_rows<'a>(
     before: &str,
     log: &'a str,
-    native: &[Entry],
-) -> std::result::Result<(Vec<&'a str>, Vec<NewRow<'a>>), String> {
+) -> std::result::Result<Vec<NewRow<'a>>, String> {
     let missing = missing(before, log);
     if !missing.is_empty() {
         return Err(format!(
@@ -303,55 +319,37 @@ pub(super) fn carry_plan<'a>(
         ));
     }
     let existing = indexed(before);
-    for (id, lines) in indexed(log) {
-        if existing.get(&id).is_some_and(|previous| lines != *previous) {
-            return Err(format!("decision import conflicts with D-{id}"));
-        }
-    }
-    if native.is_empty() {
-        return Ok((log.split_inclusive('\n').collect(), Vec::new()));
-    }
-    let native: BTreeSet<_> = native
-        .iter()
-        .filter_map(|entry| row_cells(&entry.line).map(|(id, _)| canonical(id)))
-        .collect();
-    let mut base = Vec::new();
     let mut carried = Vec::new();
     let mut carried_ids = BTreeSet::new();
     for line in log.split_inclusive('\n') {
         let Some((id, project)) = row_cells(line) else {
-            base.push(line);
             continue;
         };
         let key = canonical(id);
-        if native.contains(&key) {
+        if existing.contains_key(&key) {
             continue;
         }
-        if existing.contains_key(&key) {
-            base.push(line);
-        } else {
-            let id = if id.bytes().all(|byte| byte.is_ascii_digit()) {
-                let number = id
-                    .parse::<i64>()
-                    .map_err(|_| format!("archived row D-{id} exceeds the numeric range"))?;
-                if number == 0 || !carried_ids.insert(number) {
-                    return Err(format!("invalid or repeated carried row D-{id}"));
-                }
-                Some(number)
-            } else {
-                None
-            };
-            carried.push(NewRow {
-                id,
-                project,
-                line: line.strip_suffix('\n').unwrap_or(line),
-                kind: "carried",
-                digest: None,
-            });
+        if key == "0" || !carried_ids.insert(key) {
+            return Err(format!("invalid or repeated carried row D-{id}"));
         }
+        let id = if id.bytes().all(|byte| byte.is_ascii_digit()) {
+            let number = id
+                .parse::<i64>()
+                .map_err(|_| format!("archived row D-{id} exceeds the numeric range"))?;
+            Some(number)
+        } else {
+            None
+        };
+        carried.push(NewRow {
+            id,
+            project,
+            line: line.strip_suffix('\n').unwrap_or(line),
+            kind: "carried",
+            digest: None,
+        });
     }
     carried.reverse();
-    Ok((base, carried))
+    Ok(carried)
 }
 
 /// Insert a native row or a carried historical row into the current write transaction.

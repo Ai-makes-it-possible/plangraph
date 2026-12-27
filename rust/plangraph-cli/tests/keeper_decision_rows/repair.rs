@@ -140,27 +140,13 @@ fn native_startup_refuses_a_ledger_missing_a_protected_row() {
 
 /// A native merge preview leaves the live adapter and its commit fence registered once.
 #[test]
-fn daemon_preview_preserves_the_moved_decision_head_refusal() {
+fn a_row_written_during_a_request_repeats_it() {
     let log = format!("{HEADER}| D-15 | demo | Approve demo:A. | fixture | |\n");
     let (root, head) = log_repo(log.as_bytes());
     let Some(mut keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
         return;
     };
-    let mut item = daemon::lane("A");
-    item["evidence_kinds"] = json!(["decision"]);
-    item["review_tier"] = json!("none");
-    keeper.json(
-        "create_items",
-        Some(json!({"items":[item, goal("demo", "A")]})),
-    );
-    keeper.json(
-        "apply_ops",
-        Some(json!({
-            "ops":[{"op":"legacy_state","key":"demo:A","state":"claimed"}]
-        })),
-    );
-    let evidence = json!({"key":"demo:A","kind":"decision","ref":{"id":"D-15"}});
-    keeper.json("add_evidence_router", Some(evidence.clone()));
+    let evidence = claim_with_decision(&keeper, "A", "D-15");
     let preview = keeper.json(
         "close_merged_auto",
         Some(json!({
@@ -192,6 +178,7 @@ fn daemon_preview_preserves_the_moved_decision_head_refusal() {
         keeper.json("decision_document?since=0", None)["rows"],
         json!([])
     );
+    fence::receipt_moves_without_a_row();
 }
 
 /// With only the site profile configured, recording posts and confirms the exact stored line.
@@ -318,6 +305,7 @@ fn import_refuses_zero_and_repeated_carried_ids() {
         ),
     ] {
         let log = format!("{document}{extra}");
+        let head = protect(root.path(), &log);
         let blob = hash(&log);
         keeper.json(
             "decision_import",

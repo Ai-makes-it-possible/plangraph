@@ -202,7 +202,7 @@ pub(super) fn read(
     config: &Config,
     keeper: &Client,
     cursor: Value,
-    decisions: Result<crate::decision_ledger::Source>,
+    decisions: Result<crate::site::config::Keeper>,
 ) -> Result<Observation> {
     let deadline = Instant::now() + TIMEOUT;
     let seq = cursor.as_u64().unwrap_or(0);
@@ -278,7 +278,7 @@ pub(super) fn read(
         }),
         "inbox" => local::lines(config, source, &config.inbox, cursor),
         "transcript" => local::lines(config, source, &config.transcript, cursor),
-        "decisions" => local::decision_source(config, keeper, decisions?, cursor, deadline),
+        "decisions" => local::decision_source(config, keeper, &decisions?, cursor, deadline),
         "github" => github::history(config, cursor, deadline),
         "main" => github::main(config, cursor, deadline),
         _ => Err("unknown source".into()),

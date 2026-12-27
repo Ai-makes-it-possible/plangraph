@@ -117,6 +117,7 @@ pub struct Keeper {
     pub timeout_s: u64,
     pub profiles: BTreeMap<String, KeeperProfile>,
     pub decision_source: crate::decision_ledger::Source,
+    pub decision_rollback: Option<DecisionRollback>,
 }
 
 impl Default for Keeper {
@@ -127,8 +128,17 @@ impl Default for Keeper {
             timeout_s: 60,
             profiles: BTreeMap::new(),
             decision_source: crate::decision_ledger::Source::Log,
+            decision_rollback: None,
         }
     }
+}
+
+/// Pair the drained Keeper sequence with the protected commit containing its export.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DecisionRollback {
+    pub seq: u64,
+    pub commit: String,
 }
 
 /// A principal names its token file only; the token itself never sits in this file.

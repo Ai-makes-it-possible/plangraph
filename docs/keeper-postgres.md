@@ -145,7 +145,9 @@ With the Keeper decision source, the GO must have been recorded by a router prin
 The landing commands (`tools/merge_batch.py land`, `pg go-row check`, `land-train go-verify`, `land-train finish`) and `ci-gate` (`land-train require-migration`) enforce or emit that field on the exact head.
 The Rust schema-gate fixtures use the same frozen `Migration` dataclass and tuple as
 the runtime registry. The CLI test checks that both readers report the same version.
-Native migration 31 adds the append-only decision ledger. Protected deployment applies
+Native migration 31 adds the append-only decision ledger. Its import receipts
+record the full base and the highest sequence verified against the protected log.
+Protected deployment applies
 all pending native migrations in one transaction. The minimum startup version remains
 30 with the default source. See [switch the decision source](decision-record.md#switch-the-decision-source).
 

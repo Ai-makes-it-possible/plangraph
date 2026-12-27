@@ -15,7 +15,7 @@ use super::{
 use crate::decision_ledger::row_cells;
 use serde_json::{json, Value};
 
-static IMPORT: MethodDef = method(c"native_decision_import", receive);
+static IMPORT: MethodDef = method(c"native_decision_import", import::receive);
 static WRITE: MethodDef = method(c"native_decision_append", append);
 static READ: MethodDef = keywords(c"native_decision_export", read);
 
@@ -130,37 +130,6 @@ fn gate(py: &Python, store: &Object<'_>, principal: &Object<'_>, read: bool) -> 
         roles.push(&spawner);
     }
     Ok(keeper(store, "_require_role", &roles)?.is_some())
-}
-
-/// A part can be staged before the source changes. Only the closing request publishes it.
-unsafe extern "C" fn receive(config: Raw, args: Raw) -> Raw {
-    invoke(config, args, |py, config, args| {
-        let (store, principal) = (args.tuple_at(0)?, args.tuple_at(1)?);
-        let input: Value = args.tuple_at(2)?.decode_json()?;
-        let router = py.decode(&principal.attr("role")?)? == "router";
-        let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
-        let actor = py.decode(&principal.attr("name")?)?;
-        transaction(py, &store, &principal, "decision_import", |conn| {
-            if !gate(py, &store, &principal, false)? {
-                return Ok(None);
-            }
-            if !installed(py, conn)? {
-                return refused(py, "unavailable", "decision ledger migration required");
-            }
-            if !router && !all_projects(py, &config, conn, &projects)? {
-                return refused(
-                    py,
-                    "forbidden",
-                    "decision import requires access to every project",
-                );
-            }
-            if input.get("part").is_some() {
-                import::stage(py, conn, input)
-            } else {
-                import::close(py, conn, &config, input, &actor, router)
-            }
-        })
-    })
 }
 
 /// Append only after checking the caller, the source and the row on the write connection.
@@ -281,12 +250,10 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                     &conn,
                     "SELECT json_build_array(
                     (SELECT commit_sha FROM decision_imports WHERE id=?),
-                    COALESCE((SELECT MAX(seq) FROM decision_rows WHERE seq<=? AND
-                      (id IS NULL OR id < (SELECT next_id FROM decision_imports WHERE id=?))),0)
+                    COALESCE((SELECT highest_seq FROM decision_imports WHERE id=?),0)
                 )::text",
                     &[
                         &py.int(position.import_id.unwrap_or(0))?,
-                        &py.int(position.seq)?,
                         &py.int(position.import_id.unwrap_or(0))?,
                     ],
                 )?;

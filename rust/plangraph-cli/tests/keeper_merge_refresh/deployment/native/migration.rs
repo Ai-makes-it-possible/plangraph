@@ -2,6 +2,8 @@
 use super::{fs, json, Command, Keeper, Path, Value};
 use pg_worker_core::executable_test_support::write_executable_with_mode;
 use postgres::{Client, NoTls};
+#[path = "migration/ledger.rs"]
+mod ledger;
 #[path = "migration/tools.rs"]
 mod tools;
 pub(super) use tools::{migration_tools, prepend_tools, role_dsn, write_dsn};
@@ -26,9 +28,20 @@ impl Drop for Runtime<'_> {
     }
 }
 
-/// Apply with a schema owner lacking CREATEDB, and verify that backup refusals precede writes.
+/// X1. Install every missing version, from 29 and from 30, under a distinct DDL role.
 #[test]
-fn deployment_migration_apply_uses_a_separate_backup_login() {
+fn one_migration_run_installs_every_missing_version() {
+    migration_checks(false);
+}
+
+/// X15. Protected migration administration selects the authenticated GO from Keeper.
+#[test]
+fn a_migration_finds_its_go_in_the_table() {
+    migration_checks(true);
+}
+
+/// Exercise the real migration command with separate scratch DDL, runtime and backup logins.
+fn migration_checks(check_ledger_go: bool) {
     let Some(mut keeper) = Keeper::new() else {
         return;
     };
@@ -183,6 +196,18 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
             .output()
             .unwrap()
     };
+    if check_ledger_go {
+        let installed = apply("D-42", &backup_dsn_file, false, false);
+        assert!(installed.status.success(), "{installed:?}");
+        let mut admin = Client::connect(&dsn, NoTls).unwrap();
+        admin
+            .batch_execute(&format!("SET search_path TO {}", keeper.schema))
+            .unwrap();
+        ledger::check(keeper, &mut admin, &cell, |id| {
+            apply(id, &backup_dsn_file, false, false)
+        });
+        return;
+    }
     let old_go = apply("D-45", &backup_dsn_file, false, false);
     assert!(!old_go.status.success());
     assert!(String::from_utf8_lossy(&old_go.stderr).contains(&format!("MIGRATION {latest}")));
@@ -367,33 +392,4 @@ fn deployment_migration_apply_uses_a_separate_backup_login() {
         reader.query_one(query, &[]).unwrap();
     }
     reader.batch_execute("ROLLBACK").unwrap();
-
-    let principal = "INSERT INTO principals(name,role,projects,token_sha256,active) VALUES
-        ('fixture-holder','l1','[\"project\"]','fixture-holder',1)";
-    admin.batch_execute(principal).unwrap();
-    keeper.configure(json!({"decision_source":"keeper"}));
-    let router_required = "must be recorded by a router principal";
-    let wrong_project = "must belong to the repository project";
-    for (id, project, author, expected) in [
-        (46i64, "project", "router", "already_installed"),
-        (47, "other", "router", wrong_project),
-        (48, "project", "fixture-holder", router_required),
-        (49, "project", "", router_required),
-    ] {
-        let line = format!("| D-{id} | {project} | {cell} | router | fixture |");
-        admin.execute(
-            "INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES ($1,$2,$3,'go',$4)",
-            &[&id, &project, &line, &author],
-        ).unwrap();
-        let result = apply(&format!("D-{id}"), &backup_dsn_file, false, false);
-        let success = id == 46;
-        assert_eq!(result.status.success(), success, "{result:?}");
-        let output = if success {
-            &result.stdout
-        } else {
-            &result.stderr
-        };
-        let message = String::from_utf8_lossy(output);
-        assert!(message.contains(expected), "{result:?}");
-    }
 }

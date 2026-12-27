@@ -5,6 +5,8 @@ use super::{
 };
 use std::ptr;
 mod fence;
+mod protected;
+pub(in crate::keeper_policy::refresh_preview) use protected::{configured_origin, ProofMode};
 
 static COMMIT: MethodDef = keywords(c"native_decision_commit", fence::commit);
 static DOCUMENT: MethodDef = keywords(c"native_decision_document", document);
@@ -194,7 +196,7 @@ fn within<'py, T>(
 
 /// A protected document and the origin to check before using it for a write.
 pub(in crate::keeper_policy::refresh_preview) struct Document<'py> {
-    head: String,
+    pub(in crate::keeper_policy::refresh_preview) head: String,
     pub(in crate::keeper_policy::refresh_preview) text: Object<'py>,
     origin: Origin<'py>,
 }
@@ -242,46 +244,26 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
             })
             .map_err(|_| FETCH_FAILED));
     }
-    read_origin(py, adapter, false)
+    read_origin(py, adapter)
 }
 
-/// Pin the Git log and report whether it was read from a fresh fetch.
-pub(in crate::keeper_policy::refresh_preview) fn read_origin<'py>(
+/// Pin the Git log at the tip returned by the current fetch.
+fn read_origin<'py>(
     py: &'py Python,
     adapter: &Object<'py>,
-    allow_cached: bool,
 ) -> Result<std::result::Result<Document<'py>, &'static str>> {
     let timing = py.module("plangraph.keeper.timing")?;
     let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
-    let fetch_limit = if allow_cached {
-        // Leave half the startup budget for reading the tracking ref if a fetch stalls.
-        (limit.decode_json::<f64>()? / 2.0).min(60.0)
-    } else {
-        60.0
-    };
     within(py, &limit, |over| {
         let at = Beside::new(py, adapter)?;
         if at.git(&["rev-parse", "--show-toplevel"], 30.0)?.is_none() {
             return Ok(Err(UNREAD));
         }
-        let fetch = [
-            "fetch",
-            "origin",
-            "+refs/heads/main:refs/remotes/origin/main",
-        ];
-        if at.git(&fetch, fetch_limit)?.is_none() {
-            if !allow_cached {
-                return Ok(Err(FETCH_FAILED));
-            }
-            eprintln!("keeper: decisions origin/main fetch failed at startup; checking the last fetched tracking ref");
-        }
-        let main = ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"];
-        let Some(head) = at.git(&main, 30.0)? else {
-            return Ok(Err(UNREAD));
+        let head = match at.fetch_tip(60.0)? {
+            Ok(head) => head,
+            Err(reason) => return Ok(Err(reason)),
         };
-        let head = py.decode(&head)?.trim().to_owned();
-        let blob = format!("{head}:./{}", at.name);
-        let Some(text) = at.git(&["cat-file", "blob", &blob], 30.0)? else {
+        let Some(text) = at.blob(&head)? else {
             return Ok(Err(UNREAD));
         };
         Ok(if over()? {
@@ -294,6 +276,44 @@ pub(in crate::keeper_policy::refresh_preview) fn read_origin<'py>(
             })
         })
     })
+}
+
+const TRACKING_MAIN: &str = "refs/remotes/origin/main";
+
+impl<'py> Beside<'py> {
+    /// Trust the tip reported by this fetch even if a concurrent fetch moves the tracking ref.
+    fn fetch_tip(&self, seconds: f64) -> Result<std::result::Result<String, &'static str>> {
+        let Some(output) = self.git(
+            &[
+                "fetch",
+                "--porcelain",
+                "--verbose",
+                "--no-tags",
+                "origin",
+                "+refs/heads/main:refs/remotes/origin/main",
+            ],
+            seconds,
+        )?
+        else {
+            return Ok(Err(FETCH_FAILED));
+        };
+        let output = self.py.decode(&output)?;
+        Ok(output
+            .lines()
+            .find_map(|line| {
+                let (update, reference) = line.rsplit_once(' ')?;
+                let (_, tip) = update.rsplit_once(' ')?;
+                (reference == TRACKING_MAIN && crate::land::chain::full_sha(tip))
+                    .then(|| tip.to_owned())
+            })
+            .ok_or(UNREAD))
+    }
+
+    /// Read the configured log byte for byte at the pinned commit.
+    fn blob(&self, head: &str) -> Result<Option<Object<'py>>> {
+        let blob = format!("{head}:./{}", self.name);
+        self.git(&["cat-file", "blob", &blob], 30.0)
+    }
 }
 
 /// Whether the Keeper is recording a refusal, which grants nothing.
@@ -332,69 +352,5 @@ impl Beside<'_> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use crate::{
-        keeper_policy::refresh_preview::daemon::test_support::interpreter_with, land::git,
-    };
-    use std::fs;
-
-    /// Startup reads the last tracking commit when a stalled fetch consumes its own budget.
-    #[test]
-    fn startup_uses_the_tracking_ref_after_a_stalled_fetch() {
-        let Some(py) = interpreter_with(
-            module_path!(),
-            "startup_uses_the_tracking_ref_after_a_stalled_fetch",
-            |child| {
-                let bin = tempfile::tempdir().unwrap();
-                let git =
-                    pg_worker_core::env_check::find_cli("git", std::env::var_os("PATH").as_deref())
-                        .unwrap();
-                pg_worker_core::executable_test_support::write_private_executable(
-                    bin.path().join("git"),
-                    format!("#!/bin/sh\ncase \" $* \" in *' fetch '*) exec sleep 8;; esac\nexec \"{}\" \"$@\"\n", git.display()),
-                );
-                let path = std::env::var_os("PATH").unwrap();
-                child.env(
-                    "PATH",
-                    std::env::join_paths(
-                        std::iter::once(bin.path().to_owned()).chain(std::env::split_paths(&path)),
-                    )
-                    .unwrap(),
-                );
-                bin
-            },
-        ) else {
-            return;
-        };
-
-        let repo = tempfile::tempdir().unwrap();
-        let path = repo.path().join("decisions.md");
-        let log = "| D-42 | demo | Cached decision. | fixture | |\n";
-        fs::write(&path, log).unwrap();
-        for args in [
-            &["init", "-qb", "main"][..],
-            &["add", "decisions.md"],
-            &["commit", "-qm", "fixture"],
-            &["update-ref", "refs/remotes/origin/main", "HEAD"],
-        ] {
-            git::out(repo.path(), args).unwrap();
-        }
-        let expected_head = git::out(repo.path(), &["rev-parse", "HEAD"]).unwrap();
-        let adapter = py
-            .module("types")
-            .unwrap()
-            .method("SimpleNamespace", &[])
-            .unwrap();
-        let path = py
-            .module("pathlib")
-            .unwrap()
-            .method("Path", &[&py.text(path.to_str().unwrap()).unwrap()])
-            .unwrap();
-        adapter.set("_path", &path).unwrap();
-        adapter.set("_read_timeout_s", &py.int(4).unwrap()).unwrap();
-        let document = read_origin(&py, &adapter, true).unwrap().unwrap();
-        assert_eq!(document.head, expected_head);
-        assert_eq!(py.decode(&document.text).unwrap(), log);
-    }
-}
+#[path = "head_tests.rs"]
+mod tests;

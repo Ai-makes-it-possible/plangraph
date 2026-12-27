@@ -94,7 +94,7 @@ pub(crate) fn source(home: &Path, env: &BTreeMap<String, String>) -> Result<Sour
 }
 
 /// Resolve site configuration against the caller's home and effective environment.
-fn config(
+pub(crate) fn config(
     home: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<crate::site::config::SiteConfig, String> {

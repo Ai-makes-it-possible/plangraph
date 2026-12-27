@@ -84,7 +84,7 @@ fn premise_scopes<'py>(
     if cached.truth()? {
         return Ok(cached);
     }
-    let encoded: String = with_connection(py, config, |conn| {
+    let encoded: Value = with_connection(py, config, |conn| {
         store::select(py, &conn,
             "SELECT COALESCE(json_agg(json_build_object('id','D-' || d.id,'project',d.project,
                 'line',d.line,'projects',CASE WHEN p.role='l1' THEN p.projects::json ELSE '[]'::json END)),'[]')::text
@@ -93,7 +93,7 @@ fn premise_scopes<'py>(
             &[],
         )
     })?;
-    let encoded = py.text(&encoded)?;
+    let encoded = py.json(&encoded)?;
     inputs.method("__setitem__", &[&key, &encoded])?;
     Ok(encoded)
 }
@@ -111,8 +111,7 @@ fn premise_projection<'py>(
         return Ok(cached);
     }
     let encoded = premise_scopes(py, config, inputs)?;
-    let scopes: Vec<ScopedRow> =
-        serde_json::from_str(&py.decode(&encoded)?).map_err(|error| error.to_string())?;
+    let scopes: Vec<ScopedRow> = encoded.decode_json()?;
     let book = inputs.method("__getitem__", &[&py.text("book")?])?;
     let project_name = py.decode(project)?;
     let (book, foreign) = project_premises(py, &book, &scopes, &project_name)?;
@@ -322,7 +321,12 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
                 Some(seq) => format!("keeper:{seq}"),
                 None => format!(
                     "import:{}",
-                    position.import_id.ok_or("decision import missing")?
+                    store::import_receipt(
+                        py,
+                        &conn,
+                        position.import_id.ok_or("decision import missing")?
+                    )?
+                    .base_id
                 ),
             };
             Ok(Some((read_from, line.clone(), stamp(&position))))
@@ -350,43 +354,5 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
 }
 
 #[cfg(all(test, unix))]
-#[test]
-/// Use one authority lookup across project projections and keep the newest applicable proof.
-fn premise_inputs_share_authority_without_sharing_project_effects() {
-    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
-    use serde_json::json;
-
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "premise_inputs_share_authority_without_sharing_project_effects",
-    ) else {
-        return;
-    };
-    let protected = "| D-11 | other | withdraws D-10 | router | |";
-    let foreign = "| D-12 | demo | withdraws D-10 | fixture | |";
-    let rows = json!({
-        "D-10":["| D-10 | demo | premise | fixture | |"],
-        "D-11":[protected], "D-12":[foreign],
-        "D-90":["| D-90 | other | WITHDRAWN by D-120 | fixture | |"],
-        "D-100":["| D-100 | other | withdraws D-90 | fixture | |"]
-    });
-    let scopes = json!([{"id":"D-12","line":foreign,"project":"demo","projects":["demo"]}]);
-    let inputs = py
-        .json(&json!({
-            "book":{"rows":rows,"superseded":{"D-10":"D-12"}},
-            "clock":{},
-            "_native_premise_scopes":scopes.to_string()
-        }))
-        .unwrap();
-    // The fixture has no database configuration. Both project views must use the shared lookup.
-    let config = py.dict().unwrap();
-    for (project, newest, foreign) in [("demo", "D-12", false), ("other", "D-11", true)] {
-        let projection =
-            premise_projection(&py, &config, &inputs, &py.text(project).unwrap()).unwrap();
-        let scoped: Value = projection.tuple_at(0).unwrap().decode_json().unwrap();
-        assert_eq!(scoped["book"]["superseded"]["D-10"], newest);
-        assert_eq!(scoped["book"]["superseded"]["D-90"], "D-120");
-        let excluded: Value = projection.tuple_at(1).unwrap().decode_json().unwrap();
-        assert_eq!(excluded.get("D-12").is_some(), foreign);
-    }
-}
+#[path = "ledger_tests.rs"]
+mod tests;

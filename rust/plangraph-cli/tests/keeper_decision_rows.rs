@@ -15,6 +15,12 @@ mod test_python;
 use daemon::{Keeper, Setup};
 #[path = "keeper_decision_rows/authority.rs"]
 mod authority;
+#[path = "keeper_decision_rows/cutover.rs"]
+mod cutover;
+#[path = "keeper_decision_rows/fence.rs"]
+mod fence;
+#[path = "keeper_decision_rows/import_proof.rs"]
+mod import_proof;
 #[path = "keeper_decision_rows/repair.rs"]
 mod repair;
 #[path = "keeper_decision_rows/support.rs"]
@@ -29,47 +35,6 @@ use std::{
     process::{Command, Output},
 };
 use support::*;
-
-/// Make a main branch and its local bare origin with a decision log at the requested revision.
-fn log_repo(bytes: &[u8]) -> (tempfile::TempDir, String) {
-    let root = tempfile::tempdir().unwrap();
-    let data = root.path().join("data");
-    fs::create_dir(&data).unwrap();
-    git(&data, &["init", "-qb", "main"]);
-    git(root.path(), &["init", "-q", "--bare", "origin.git"]);
-    git(&data, &["remote", "add", "origin", "../origin.git"]);
-    let log = data.join(DECISIONS_LOG);
-    fs::create_dir_all(log.parent().unwrap()).unwrap();
-    fs::write(&log, bytes).unwrap();
-    git(&data, &["add", DECISIONS_LOG]);
-    git(&data, &["commit", "-qm", "fixture log"]);
-    git(&data, &["push", "-q", "origin", "main"]);
-    git(
-        &data,
-        &["push", "-q", "origin", "HEAD:refs/decision-ids/D-9000"],
-    );
-    let head = git(&data, &["rev-parse", "HEAD"]);
-    (root, head)
-}
-
-/// Read the candidate blob and reference floor with no Keeper or credentials.
-fn preview(root: &Path, head: &str) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .current_dir(root)
-        .env("PLANGRAPH_ENV_FILE", root.join("fixture.env"))
-        .env_remove("PG_URL")
-        .env_remove("PG_TOKEN_FILE")
-        .args([
-            "decision",
-            "import",
-            "--data-repo",
-            "data",
-            "--commit",
-            head,
-        ])
-        .output()
-        .unwrap()
-}
 
 /// X3. Large input, legacy rows and either final delimiter survive the import and its retry.
 #[test]
@@ -110,7 +75,10 @@ fn an_import_gives_back_the_same_bytes() {
         assert_eq!(
             keeper
                 .admin
-                .query_one("SELECT count(*) FROM decision_imports", &[])
+                .query_one(
+                    "SELECT count(*) FROM decision_imports WHERE commit_sha=$1 AND blob_sha256=$2",
+                    &[&head, &hash(&log)]
+                )
                 .unwrap()
                 .get::<_, i64>(0),
             1
@@ -212,6 +180,8 @@ fn a_broken_import_leaves_nothing() {
             0
         );
     }
+    import_proof::reject_unverified_imports();
+    import_proof::refuse_overlapping_import();
 }
 
 /// X5. A scoped principal may write for its own project with its own authority.
@@ -251,6 +221,7 @@ fn only_router_and_l1_write_a_row() {
         "supersedes D-829",
         "withdraws D-830",
         "GO #6",
+        "GO-KEYS [demo:ITEM]",
         "contains | a bar",
         "contains\na line break",
     ] {
@@ -267,9 +238,16 @@ fn only_router_and_l1_write_a_row() {
         let (status, reply) = keeper.post_as_holder("decision_rows", body);
         assert!(matches!(status, 400 | 403), "{field}: {reply}");
     }
+    keeper.refusal(
+        "decision_rows",
+        row("GO-KEYS [demo:ITEM]"),
+        false,
+        400,
+        "cannot carry GO-KEYS",
+    );
 }
 
-/// X13. At the cutover the ID floor includes reservations that are absent from the log.
+/// X13. A complete cutover preserves saved row identities, order and the full base bytes.
 #[test]
 fn no_switch_loses_a_row() {
     let (root, head) =
@@ -277,6 +255,7 @@ fn no_switch_loses_a_row() {
     let report = preview(root.path(), &head);
     assert!(report.status.success(), "{report:?}");
     assert!(String::from_utf8(report.stdout).unwrap().contains("9001"));
+    cutover::cycle();
 }
 
 /// X6. Concurrent writes allocate distinct IDs and a retry returns the original receipt.

@@ -64,6 +64,13 @@ impl Row {
             "decision" if self.statement().is_some() => {
                 Err("a decision cannot carry a GO statement".into())
             }
+            "decision"
+                if [&self.project, &self.by, &self.text, &self.why]
+                    .iter()
+                    .any(|field| field.contains("GO-KEYS")) =>
+            {
+                Err("a decision cannot carry GO-KEYS".into())
+            }
             "decision" | "go" => Ok(()),
             _ => Err("kind must be decision or go".into()),
         }

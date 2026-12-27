@@ -94,13 +94,18 @@ fn git(config: &Config, args: &[&str], deadline: Instant) -> Result<String> {
 pub(super) fn decision_source(
     config: &Config,
     keeper: &crate::keeper_events::Client,
-    source: crate::decision_ledger::Source,
+    settings: &crate::site::config::Keeper,
     cursor: Value,
     deadline: Instant,
 ) -> Result<Observation> {
     use crate::decision_ledger::{self, Source};
-    if source == Source::Log {
-        return decisions(config, cursor, deadline);
+    if settings.decision_source == Source::Log {
+        return decisions(
+            config,
+            cursor,
+            settings.decision_rollback.as_ref(),
+            deadline,
+        );
     }
     // These events are observations. Scoped visibility is sufficient to advance over hidden rows.
     ledger_decisions(config, cursor, deadline, |query| {
@@ -194,17 +199,25 @@ fn ledger_decisions(
 }
 
 /// Observe the decision lines introduced by protected Git commits.
-fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Result<Observation> {
-    let since = cursor["git"]
+fn decisions(
+    config: &Config,
+    cursor: Value,
+    rollback: Option<&crate::site::config::DecisionRollback>,
+    deadline: Instant,
+) -> Result<Observation> {
+    let bookmark = cursor["keeper"]
         .as_str()
-        .or_else(|| {
-            cursor.as_str().filter(|bookmark| {
-                !bookmark
-                    .strip_prefix("keeper:")
-                    .is_some_and(|seq| seq.parse::<u64>().is_ok())
-            })
-        })
+        .or_else(|| cursor.as_str())
         .unwrap_or(&config.decision_base);
+    let since = if let Some(seq) = bookmark.strip_prefix("keeper:") {
+        let mapping = rollback.ok_or("Keeper decision bookmark requires a rollback mapping")?;
+        if seq.parse::<u64>().ok() != Some(mapping.seq) || !sha(&mapping.commit) {
+            return Err("rollback mapping must name the drained sequence and a Git commit".into());
+        }
+        &mapping.commit
+    } else {
+        bookmark
+    };
     let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
     decisions_through(config, since, tip.trim(), deadline)
 }

@@ -38,9 +38,12 @@ for the new session ID across Claude project directories. Decision rows are incl
 reference one of its explicitly scoped item keys. A scoped Keeper profile receives
 only its visible rows and advances across hidden sequences. When switching to the
 Keeper, the collector reads Git through the import commit before processing ledger
-appends. When returning to Git, it replays changes from the saved import commit
-through the current Git tip. Visible decisions introduced by the rollback export
-can notify again, including GO and grant rows that notify urgently.
+appends. For rollback, drain collectors through the exported sequence and fetch
+the protected export commit. Set `seq` and `commit` in `[keeper.decision_rollback]`
+alongside the `decision_source = "log"` setting in `[keeper]`. A matching Keeper
+bookmark resumes strictly after that Git commit, skipping the export. The collector
+saves the new Git bookmark with the events from its scan. A missing, mismatched
+or unverifiable mapping leaves the Keeper bookmark in place and reports a source failure.
 Run transitions are included
 when the run's role matches the collector or its item belongs to a project
 authorized by the current keeper identity. A router identity covers every run.

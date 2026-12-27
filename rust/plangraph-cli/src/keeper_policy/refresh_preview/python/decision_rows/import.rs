@@ -1,15 +1,14 @@
 //! Assemble, verify and publish one decision import in the Keeper transaction.
-use super::super::decision_reads::head::UNDER_LOCK_SECONDS;
-use super::store::{self, document, execute, head, select, since};
-use super::{refused, Object, Python, Result};
+use super::super::decision_reads::head::{configured_origin, ProofMode};
+use super::store::{self, document, execute, head, select};
+use super::{all_projects, gate, invoke, refused, Object, Python, Raw, Result};
 use crate::decision_ledger::{digest, log_text, Import, Part};
 use crate::land::{
     chain::{full_sha, lowercase_hex},
-    finish_row, git,
+    finish_row,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{path::Path, time::Duration};
 
 const VALID: &str = "invalid decision import metadata";
 
@@ -77,58 +76,109 @@ pub(super) fn stage<'py>(
     py.json(&json!({"part":request.part})).map(Some)
 }
 
-/// Validate the pinned protected blob and get the highest remote reservation.
-fn protected_floor(
-    py: &Python,
-    config: &Object<'_>,
-    commit: &str,
-    want: &str,
-) -> Result<Option<u64>> {
-    let file = config.attr("decisions_file")?;
-    if !file.truth()? {
-        return Ok(None);
-    }
-    let path = config.method("_resolve", &[&file])?;
-    let path = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
-    let file = Path::new(&path);
-    if !file.ends_with(finish_row::DECISIONS_LOG) {
-        return Ok(None);
-    };
-    let repo = file.ancestors().nth(3).ok_or("invalid decisions_file")?;
-    py.native(|| {
-        let main = "refs/remotes/origin/main";
-        let verified = git::out(repo, &["merge-base", commit, main]).is_ok_and(|sha| sha == commit)
-            && git::bytes(
-                repo,
-                &[
-                    "cat-file",
-                    "blob",
-                    &format!("{commit}:{}", finish_row::DECISIONS_LOG),
-                ],
+/// A validated request pinned to the receipt observed before querying Git.
+struct Prepared {
+    request: Import,
+    log: String,
+    observed: Option<i64>,
+}
+
+/// Stage a part, or verify and publish a closing request across the request lock boundary.
+pub(super) unsafe extern "C" fn receive(config: Raw, args: Raw) -> Raw {
+    invoke(config, args, |py, config, args| {
+        let (keeper, principal) = (args.tuple_at(0)?, args.tuple_at(1)?);
+        let input: Value = args.tuple_at(2)?.decode_json()?;
+        let router = py.decode(&principal.attr("role")?)? == "router";
+        let projects: Vec<String> = principal.attr("projects")?.decode_json()?;
+        let actor = py.decode(&principal.attr("name")?)?;
+        let check = |conn: &Object<'_>| -> Result<bool> {
+            if !gate(py, &keeper, &principal, false)? {
+                return Ok(false);
+            }
+            if !store::installed(py, conn)? {
+                refused(py, "unavailable", "decision ledger migration required")?;
+                return Ok(false);
+            }
+            if !router && !all_projects(py, &config, conn, &projects)? {
+                refused(
+                    py,
+                    "forbidden",
+                    "decision import requires access to every project",
+                )?;
+                return Ok(false);
+            }
+            Ok(true)
+        };
+        let mut prepared = None;
+        let reply = store::transaction(py, &keeper, &principal, "decision_import", |conn| {
+            if !check(conn)? {
+                return Ok(None);
+            }
+            if input.get("part").is_some() {
+                return stage(py, conn, input);
+            }
+            prepared = prepare(py, conn, input)?;
+            if prepared.is_some() {
+                py.module("builtins")?.attr("None").map(Some)
+            } else {
+                Ok(None)
+            }
+        })?;
+        let Some(prepared) = prepared else {
+            return Ok(reply);
+        };
+        let outside = py
+            .module("plangraph.keeper.timing")?
+            .method("outside_request_lock", &[])?;
+        let proof = py.with(&outside, |_| {
+            configured_origin(py, &config, ProofMode::Import)
+        })?;
+        store::transaction(py, &keeper, &principal, "decision_import", |conn| {
+            if !check(conn)? {
+                return Ok(None);
+            }
+            let proof = match proof {
+                Ok(proof) => proof,
+                Err(reason) => {
+                    return refused(
+                        py,
+                        "forbidden",
+                        &format!("protected decision proof unavailable ({reason})"),
+                    )
+                }
+            };
+            if proof.head != prepared.request.commit_sha || proof.log != prepared.log {
+                return refused(
+                    py,
+                    "forbidden",
+                    "import is not the protected decision log of the freshly fetched tip",
+                );
+            }
+            let old = head(py, conn)?;
+            if old.import_id != prepared.observed {
+                return refused(py, "conflict", "decision import changed while reading protected main; retry from a fresh fetch");
+            }
+            let Prepared { request, log, .. } = prepared;
+            publish(
+                py,
+                conn,
+                &old,
+                request,
+                &log,
+                (&actor, router, proof.reservation_floor),
             )
-            .is_ok_and(|bytes| digest(&bytes) == want);
-        verified
-            .then(|| {
-                crate::decision_ledger::transfer::remote_floor(
-                    repo,
-                    Duration::from_secs(UNDER_LOCK_SECONDS as u64),
-                )
-            })
-            .transpose()
+        })
     })
 }
 
-/// Publish exactly the bytes the sender supplied, or roll back the entire import.
-pub(super) fn close<'py>(
-    py: &'py Python,
-    conn: &Object<'py>,
-    config: &Object<'py>,
-    input: Value,
-    actor: &str,
-    router: bool,
-) -> Result<Option<Object<'py>>> {
+/// Reject malformed or incomplete requests before fetching protected main.
+fn prepare(py: &Python, conn: &Object<'_>, input: Value) -> Result<Option<Prepared>> {
+    let refusal = |reason: &str| -> Result<Option<Prepared>> {
+        refused(py, "validation", reason)?;
+        Ok(None)
+    };
     let Ok(request) = serde_json::from_value::<Import>(input) else {
-        return refused(py, "validation", VALID);
+        return refusal(VALID);
     };
     if !lowercase_hex(&request.blob_sha256, 64)
         || !full_sha(&request.commit_sha)
@@ -136,41 +186,8 @@ pub(super) fn close<'py>(
         || request.parts > i32::MAX as u32
         || !(1..i64::MAX).contains(&request.next_id)
     {
-        return refused(py, "validation", VALID);
+        return refusal(VALID);
     }
-    let blob = py.text(&request.blob_sha256)?;
-    let existing: Option<Receipt> = select(
-        py,
-        conn,
-        "SELECT COALESCE(
-        (SELECT json_build_object('import_id',id,'line_count',line_count,'next_id',next_id,
-            'blob_sha256',blob_sha256)::text FROM decision_imports WHERE blob_sha256=?),'null')",
-        &[&blob],
-    )?;
-    if let Some(existing) = existing {
-        if request.next_id > existing.next_id {
-            return refused(
-                py,
-                "conflict",
-                "decision import replay requests a higher ID floor than the original receipt",
-            );
-        }
-        return py.json(&existing).map(Some);
-    }
-    let protected = if router {
-        None
-    } else {
-        let Some(reserved) =
-            protected_floor(py, config, &request.commit_sha, &request.blob_sha256)?
-        else {
-            return refused(
-                py,
-                "forbidden",
-                "import is not the protected decision log of the named commit",
-            );
-        };
-        Some(reserved)
-    };
     let parts: Option<String> = select(
         py,
         conn,
@@ -180,82 +197,136 @@ pub(super) fn close<'py>(
         &[
             &py.int(request.parts.into())?,
             &py.int(request.parts.into())?,
-            &blob,
+            &py.text(&request.blob_sha256)?,
         ],
     )?;
     let Some(log) = parts else {
-        return refused(
-            py,
-            "validation",
-            "decision import is missing a part or its part counts disagree",
-        );
+        return refusal("decision import is missing a part or its part counts disagree");
     };
     if digest(log.as_bytes()) != request.blob_sha256 {
-        return refused(
-            py,
-            "validation",
-            "decision import SHA-256 differs from the joined parts",
-        );
+        return refusal("decision import SHA-256 differs from the joined parts");
     }
     if let Err(reason) = log_text(log.as_bytes()) {
-        return refused(py, "validation", &reason);
+        return refusal(&reason);
     }
-    let old = head(py, conn)?;
-    let previous = document(py, conn, &old)?;
-    let rows = since(py, conn, 0, old.seq)?;
-    let (base, carried) = match store::carry_plan(&previous, &log, &rows) {
-        Ok(plan) => plan,
-        Err(reason) => return refused(py, "conflict", &reason),
-    };
-    let Ok(floor) = i64::try_from(finish_row::next_decision(&[&log])) else {
+    Ok(Some(Prepared {
+        request,
+        log,
+        observed: head(py, conn)?.import_id,
+    }))
+}
+
+/// Store a full base or carry forward into the existing one under the write lock.
+fn publish<'py>(
+    py: &'py Python,
+    conn: &Object<'py>,
+    old: &store::Head,
+    request: Import,
+    log: &str,
+    (actor, router, reserved): (&str, bool, u64),
+) -> Result<Option<Object<'py>>> {
+    let prior = old
+        .import_id
+        .map(|id| store::import_receipt(py, conn, id))
+        .transpose()?;
+    let Ok(floor) = i64::try_from(finish_row::next_decision(&[log])) else {
         return refused(
             py,
             "validation",
             "decision id is outside the supported range",
         );
     };
-    let prior: i64 = select(
-        py,
-        conn,
-        "SELECT COALESCE(MAX(next_id),1)::text FROM decision_imports",
-        &[],
-    )?;
-    let Ok(reserved) = i64::try_from(protected.unwrap_or(1)) else {
+    let Ok(reserved) = i64::try_from(reserved) else {
         return refused(
             py,
             "validation",
             "protected decision reservation exceeds the numeric range",
         );
     };
-    if !router && request.next_id > reserved.max(floor).max(prior) {
+    let floor = reserved
+        .max(floor)
+        .max(prior.as_ref().map_or(1, |prior| prior.next_id));
+    if !router && request.next_id > floor {
         return refused(
             py,
             "forbidden",
             "only router may reserve IDs above the protected log and remote reservations",
         );
     }
-    let next = request.next_id.max(reserved).max(floor).max(prior);
+    let next = request.next_id.max(floor);
     let line_count = log.lines().count() as i64;
-    let id: i64 = select(py, conn, "INSERT INTO decision_imports
-        (commit_sha,blob_sha256,line_count,next_id,imported_by) VALUES (?,?,?,?,?) RETURNING to_json(id)::text",
-        &[&py.text(&request.commit_sha)?, &blob, &py.int(line_count)?, &py.int(next)?, &py.text(actor)?])?;
-    let encoded = serde_json::to_string(&base).map_err(|e| e.to_string())?;
-    execute(
+    if let Some((id, prior)) = old.import_id.zip(prior.as_ref()) {
+        if prior.commit_sha == request.commit_sha
+            && prior.blob_sha256 == request.blob_sha256
+            && prior.highest_seq == old.seq
+            && prior.next_id == next
+            && document(py, conn, old)? == log
+        {
+            return py
+                .json(&Receipt {
+                    import_id: id,
+                    blob_sha256: request.blob_sha256,
+                    line_count,
+                    next_id: next,
+                })
+                .map(Some);
+        }
+    }
+
+    let (base_id, highest_seq) = if old.seq == 0 {
+        (None, 0)
+    } else {
+        let base = prior
+            .ok_or("cannot carry decision rows without a full base")?
+            .base_id;
+        let before = document(py, conn, old)?;
+        let carried = match store::carried_rows(&before, log) {
+            Ok(rows) => rows,
+            Err(reason) => return refused(py, "conflict", &reason),
+        };
+        let mut seq = old.seq;
+        for row in carried {
+            seq = store::insert(py, conn, row, actor)?;
+        }
+        (Some(base), seq)
+    };
+    let id: i64 = select(
         py,
         conn,
-        "INSERT INTO decision_import_lines (import_id,line_no,line)
-        SELECT ?,ordinality,value FROM jsonb_array_elements_text(?::jsonb) WITH ORDINALITY",
-        &[&py.int(id)?, &py.text(&encoded)?],
+        "INSERT INTO decision_imports
+        (commit_sha,blob_sha256,line_count,next_id,imported_by,base_import_id,highest_seq)
+        VALUES (?,?,?,?,?,?,?) RETURNING to_json(id)::text",
+        &[
+            &py.text(&request.commit_sha)?,
+            &py.text(&request.blob_sha256)?,
+            &py.int(line_count)?,
+            &py.int(next)?,
+            &py.text(actor)?,
+            &py.json(&base_id)?,
+            &py.int(highest_seq)?,
+        ],
     )?;
-    for row in carried {
-        store::insert(py, conn, row, actor)?;
-    }
-    if document(py, conn, &head(py, conn)?)? != log {
-        return refused(
+    if base_id.is_none() {
+        let base: Vec<_> = log.split_inclusive('\n').collect();
+        let encoded = serde_json::to_string(&base).map_err(|error| error.to_string())?;
+        execute(
             py,
-            "conflict",
-            "decision document rebuilt from the table differs from the received bytes",
-        );
+            conn,
+            "INSERT INTO decision_import_lines (import_id,line_no,line)
+            SELECT ?,ordinality,value FROM jsonb_array_elements_text(?::jsonb) WITH ORDINALITY",
+            &[&py.int(id)?, &py.text(&encoded)?],
+        )?;
+    }
+    if document(
+        py,
+        conn,
+        &store::Head {
+            import_id: Some(id),
+            seq: highest_seq,
+        },
+    )? != log
+    {
+        return refused(py, "conflict", "decision document rebuilt from the full base and saved rows differs from the protected log bytes");
     }
     py.json(&Receipt {
         import_id: id,

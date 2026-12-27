@@ -111,11 +111,13 @@ pub const DECISION_ROWS: &str = r#"
 CREATE TABLE decision_imports (
     id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     commit_sha TEXT NOT NULL,
-    blob_sha256 TEXT NOT NULL UNIQUE,
+    blob_sha256 TEXT NOT NULL,
     line_count BIGINT NOT NULL,
     next_id BIGINT NOT NULL CHECK (next_id > 0),
     imported_by TEXT NOT NULL,
-    imported_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    imported_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    base_import_id BIGINT REFERENCES decision_imports(id),
+    highest_seq BIGINT NOT NULL DEFAULT 0 CHECK (highest_seq >= 0)
 );
 CREATE TABLE decision_import_lines (
     import_id BIGINT NOT NULL REFERENCES decision_imports(id),

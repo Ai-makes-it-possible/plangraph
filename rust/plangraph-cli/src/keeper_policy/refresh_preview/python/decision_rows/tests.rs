@@ -172,7 +172,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     assert!(send(
         &py,
         &store,
-        &router,
+        &principal,
         "decision_import",
         json!({
             "commit_sha":sha,"blob_sha256":digest(original.as_bytes()),
@@ -180,7 +180,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         })
     )
     .unwrap_err()
-    .contains("higher ID floor"));
+    .contains("only router may reserve IDs"));
 
     let forward = original.replacen(
         HEADER,
@@ -195,7 +195,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     publish(&py, &store, &router, &sha, &forward).unwrap();
     assert!(publish(&py, &store, &router, &older_sha, &older)
         .unwrap_err()
-        .contains("D-1900"));
+        .contains("freshly fetched tip"));
     verify_decisions(&py, &config).unwrap();
 
     let refs = crate::land::git::out(&remote, &["show-ref"]).unwrap();
@@ -219,7 +219,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
     )
     .unwrap_err()
     .contains("revoked or inactive"));
-    // The forged close and the two requests made after revocation are all audited.
+    // The forged close, out-of-scope floor and two requests after revocation are audited.
     assert_eq!(
         admin
             .query_one(
@@ -228,7 +228,7 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
             )
             .unwrap()
             .get::<_, i64>(0),
-        3
+        4
     );
     let principal = add_principal("fixture-active-l1", "l1", &["demo"]);
     let saved = send(&py, &store, &principal, "decision_rows", request.clone()).unwrap();
@@ -312,7 +312,8 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         exported.replace("| D-1900 | demo | after import |\n", ""),
         exported.replace("after import", "rewritten"),
     ] {
-        assert!(publish(&py, &store, &router, &sha, &broken)
+        let broken_sha = commit(&repo, &broken);
+        assert!(publish(&py, &store, &router, &broken_sha, &broken)
             .unwrap_err()
             .contains("D-1900"));
     }

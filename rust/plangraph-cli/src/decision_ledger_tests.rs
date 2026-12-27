@@ -220,3 +220,145 @@ fn write_confirms_a_finished_go_from_another_minute_only_with_the_same_evidence(
         );
     }
 }
+
+/// X11. The decision command and the GO writer confirm Keeper rows without changing remote refs.
+#[test]
+fn record_and_go_rows_push_nothing_with_the_keeper_source() {
+    use pg_worker_core::git_test_support::command;
+    let root = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = command(root.path()).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+        output.stdout
+    };
+    git(&["init", "-qb", "main"]);
+    git(&["init", "-q", "--bare", "origin.git"]);
+    git(&["commit", "--allow-empty", "-qm", "fixture"]);
+    git(&["remote", "add", "origin", "origin.git"]);
+    git(&["push", "-q", "origin", "main"]);
+    let before = git(&["ls-remote", "origin"]);
+    assert!(!before.is_empty());
+    let decision = "A Keeper decision.";
+    let go = format!("GO #8 GO-HEAD {} GO-KEYS [demo:ITEM]", "a".repeat(40));
+    let response = |seq, line| {
+        json!({
+            "source":"keeper","withheld":0,"seq":seq,"rows":[{"seq":seq,"line":line}]
+        })
+    };
+    with_replies(
+        root.path(),
+        &[
+            (
+                "GET /v1/decision_document?head=1",
+                json!({"source":"keeper","withheld":0}),
+            ),
+            ("POST /v1/decision_rows", json!({"id":42,"seq":1})),
+            (
+                "GET /v1/decision_document?since=0",
+                response(
+                    1,
+                    format!("| D-42 | demo | {decision} | writer | fixture |"),
+                ),
+            ),
+            (
+                "GET /v1/decision_document?head=1",
+                json!({"source":"keeper","withheld":0}),
+            ),
+            ("POST /v1/decision_rows", json!({"id":43,"seq":2})),
+            (
+                "GET /v1/decision_document?since=1",
+                response(2, format!("| D-43 | demo | {go} | writer | |")),
+            ),
+        ],
+        |env| {
+            let args = [
+                "record",
+                "--data-repo",
+                root.path().to_str().unwrap(),
+                "--project",
+                "demo",
+                "--by",
+                "writer",
+                "--text",
+                decision,
+                "--why",
+                "fixture",
+            ];
+            assert_eq!(
+                crate::decision_record::run(env, &args.map(str::to_owned)),
+                0
+            );
+            let recorded =
+                crate::land::finish::data::record_go(root.path(), env, "demo", "writer", &go)
+                    .unwrap();
+            assert_eq!((recorded.id, recorded.seq), (43, 2));
+        },
+    );
+    assert_eq!(git(&["ls-remote", "origin"]), before);
+}
+
+/// X16. The selected ledger exposes the withdrawal and rejects a partial authority document.
+#[cfg(unix)]
+#[test]
+fn a_withdrawn_grant_in_the_table_starts_no_writer() {
+    use crate::keeper_policy::refresh_preview::decision_row::read_text;
+    let python = crate::test_python::command();
+    const CHILD: &str = "PG_TEST_DECISION_GRANT_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        crate::test_python::copy_command_env(&python, &mut child);
+        let output = child
+            .env(CHILD, "1")
+            .args([
+                "--exact",
+                "decision_ledger::tests::a_withdrawn_grant_in_the_table_starts_no_writer",
+                "--nocapture",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+            "{output:?}"
+        );
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let grant = format!(
+        "| D-42 | demo | Feeder-Live: fixture {} | router | |",
+        "a".repeat(40)
+    );
+    let withdrawal = "| D-43 | demo | withdraws D-42 | router | |";
+    let doc = format!("{withdrawal}\n{grant}\n");
+    with_replies(
+        root.path(),
+        &[
+            (
+                "GET /v1/decision_document",
+                json!({"source":"keeper","withheld":0,"document":doc}),
+            ),
+            (
+                "GET /v1/decision_document?since=8",
+                json!({"source":"keeper","seq":9,"withheld":0,
+            "rows":[{"seq":9,"line":withdrawal}]}),
+            ),
+            (
+                "GET /v1/decision_document",
+                json!({"source":"keeper","withheld":1,"document":grant}),
+            ),
+        ],
+        |env| {
+            let document = read_document(root.path(), env).unwrap();
+            assert_eq!(
+                read_text(Some(python.get_program().into()), &document, "D-42"),
+                json!({"held":"decision_withdrawn"})
+            );
+            let client = login(root.path(), env).unwrap().0;
+            let events = read_response(&client, "?since=8", "fixture", true).unwrap();
+            assert_eq!(events["rows"], json!([{"seq":9,"line":withdrawal}]));
+            assert!(read_document(root.path(), env)
+                .unwrap_err()
+                .contains("document is partial"));
+        },
+    );
+}
