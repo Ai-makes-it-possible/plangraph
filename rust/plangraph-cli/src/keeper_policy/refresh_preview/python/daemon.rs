@@ -1,6 +1,6 @@
 //! Bind the native merge endpoint after the original Keeper server is ready.
 use super::{
-    batch::{invoke, method},
+    batch::{invoke, keywords, method},
     Object, Python, Raw, Result,
 };
 use serde::Serialize;
@@ -10,6 +10,8 @@ static READY: super::MethodDef = method(c"native_merge_ready", ready);
 static CONTROL: super::MethodDef = method(c"native_merge_control", control);
 static RECORD_FAILURE: super::MethodDef = method(c"native_merge_scan_failure", record_scan_failure);
 static SIGNAL_HANDLERS: super::MethodDef = method(c"native_signal_handlers", signals);
+static VERIFY_DECISIONS: super::MethodDef =
+    keywords(c"native_verify_decisions_at_start", verify_decisions);
 
 impl Python {
     /// Wrap the function of `module` that takes the signals, so that they stay recorded.
@@ -42,6 +44,11 @@ impl Python {
         self.bind_store_rules()?;
         let store = self.module("plangraph.keeper.store")?.attr("Store")?;
         self.bind_spec_gate(&store, &config.attr("_data")?)?;
+        super::decision_rows::install(self, config)?;
+        super::decision_reads::install(self, config)?;
+        let api = self.module("plangraph.keeper.api")?;
+        let serve = self.scoped_callable(&VERIFY_DECISIONS, &api.attr("make_server")?)?;
+        api.set("make_server", &serve)?;
         super::http_errors::install(self)?;
         super::project_access::install(self, &store)?;
         super::dep_audit::install(self, &store)?;
@@ -135,6 +142,57 @@ impl Python {
     }
 }
 
+/// Check both directions of the source change after the daemon has acquired the schema lock.
+unsafe extern "C" fn verify_decisions(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        super::super::deployment::verify_decisions(py, &args.tuple_at(1)?)?;
+        original.forward_keywords(&args, kwargs)
+    })
+}
+
+/// The native startup path must validate the source before the server can bind a listener.
+#[cfg(all(test, unix))]
+#[test]
+fn native_server_creation_checks_the_decision_source() {
+    use super::super::daemon::test_support::{interpreter_for, start_daemon_without_serving};
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "native_server_creation_checks_the_decision_source",
+    ) else {
+        return;
+    };
+    start_daemon_without_serving(&py);
+    let config = py
+        .module("types")
+        .unwrap()
+        .method("SimpleNamespace", &[])
+        .unwrap();
+    config
+        .set(
+            "_data",
+            &py.json(&json!({"decision_source":"invalid"})).unwrap(),
+        )
+        .unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let api = py.module("plangraph.keeper.api").unwrap();
+    let ready = api
+        .attr("make_server")
+        .unwrap()
+        .call_preserving_error(&[&none, &config], || Ok(()))
+        .unwrap();
+    assert!(ready.is_none(), "server creation skipped source validation");
+    let (_, error, _) = py.take_exception().unwrap();
+    let message = py
+        .module("builtins")
+        .unwrap()
+        .method("str", &[&error])
+        .unwrap();
+    assert!(py
+        .decode(&message)
+        .unwrap()
+        .contains("decision_source must be log or keeper"));
+}
+
 /// Install native processing after the authenticated Keeper server is ready.
 unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
@@ -170,7 +228,6 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::review_return::install(py)?;
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
-        super::decision_reads::install(py)?;
         super::pr_list::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {

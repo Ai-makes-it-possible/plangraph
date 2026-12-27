@@ -34,7 +34,7 @@ pub fn check(
             "keeper schema rises to {version}: the pull request names MIGRATION {version}"
         )),
         Some(version) => Err(format!(
-            "keeper schema rises to {version}: the pull request body needs one line `MIGRATION {version}`, and the deploy is `{}`, never a plain restart",
+            "keeper schema rises to {version}: the pull request body needs one line `MIGRATION {version}`. To install it, use `{}`",
             super::keeper_schema::restart_command(version)
         )),
     }

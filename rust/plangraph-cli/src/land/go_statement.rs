@@ -11,8 +11,38 @@ use std::{
 };
 
 /// Extract the single GO from a decision cell, including dated and numbered rulings.
-pub(super) fn statement(cell: &str) -> Option<&str> {
+pub(crate) fn statement(cell: &str) -> Option<&str> {
     ruling(cell).1
+}
+
+/// Split a finished GO statement into its subject, merge commit and CI proof.
+pub(super) fn merge_proof(statement: &str) -> Option<(&str, &str, &str)> {
+    let (subject, proof) = statement.split_once(" merged as ")?;
+    let (merge, ci) = proof.split_once(" (CI ")?;
+    Some((subject, merge, ci))
+}
+
+/// Identify a finished approval by its pull request, head, merge commit and CI run.
+pub(super) fn finished_approval<'a>(
+    cell: &'a str,
+    repo: &str,
+) -> Option<(u64, String, &'a str, u64)> {
+    let (subject, merge, ci) = merge_proof(statement(cell)?)?;
+    let (pr, head) = binding(subject, repo)?;
+    let run = ci.split_ascii_whitespace().next()?.parse().ok()?;
+    Some((pr, head, merge, run))
+}
+
+/// Ignore only the clock prefix on finished-train GO rows.
+pub(crate) fn publication_cell(cell: &str) -> &str {
+    let (prefix, statement) = ruling(cell);
+    if statement.is_some_and(|text| text.starts_with("GO #") && text.contains(" merged as ")) {
+        return prefix
+            .and_then(|prefix| cell.strip_prefix(prefix))
+            .unwrap_or(cell)
+            .trim_start();
+    }
+    cell
 }
 
 /// Return the accepted timestamp prefix and selected GO ruling.
@@ -95,7 +125,7 @@ pub fn binding(statement: &str, repo: &str) -> Option<(u64, String)> {
 }
 
 /// Extract a leading PR number and its optional repository qualifier.
-pub(super) fn pull_request(statement: &str) -> Option<(Option<&str>, u64)> {
+pub(crate) fn pull_request(statement: &str) -> Option<(Option<&str>, u64)> {
     static PR: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^GO\s+(?:([^\s#`]\S*)\s+PR\s+(?:#|`#)?|(?:`#|#))([0-9]+)`?(?:$|[\s,;:.])")
             .unwrap()

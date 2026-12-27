@@ -889,12 +889,10 @@ nothing and an item that is no longer claimed:
 
 ## Decision row read for feeder live starts
 
-`plangraph feed decision-row D-<number>` prints the decision cell of one row of
-the protected decision log as the Keeper's decision reader sees it on the log's
-origin main, or names why the row decides nothing. The feeder runs it on a writer
-computer before a live tick; see [live starts](writer-feeder.md#live-starts). It
-reads only: it needs no Keeper database and changes nothing but the log
-checkout's `origin/main`.
+`plangraph feed decision-row D-<number>` prints one active decision cell or the
+reason it cannot grant a start. It reads the explicit log or the
+[configured decision source](decision-record.md). A missing, ambiguous, withdrawn
+or unreadable decision holds the writer. See [live starts](writer-feeder.md#live-starts).
 
 ## Split-review receipt read-back
 

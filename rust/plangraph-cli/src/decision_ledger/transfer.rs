@@ -1,0 +1,253 @@
+//! Split, transfer and export immutable decision log bytes.
+use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIMIT};
+use crate::land::finish_row;
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, io::Write, path::Path, time::Duration};
+
+pub(super) const PART_LIMIT: usize = 900 * 1024;
+
+/// JSON string payload length, excluding the surrounding quotes.
+fn encoded_len(line: &str) -> usize {
+    line.bytes()
+        .map(|byte| match byte {
+            b'"' | b'\\' | b'\n' | b'\t' | b'\x08' | b'\x0c' => 2,
+            0..=31 => 6,
+            _ => 1,
+        })
+        .sum()
+}
+
+/// Partition on line boundaries and check the final encoded requests against the wire limit.
+pub(super) fn parts(log: &str, blob: &str) -> Result<Vec<Part>, String> {
+    let mut start = 0;
+    let mut end = 0;
+    let mut size = 0;
+    let mut chunks = Vec::new();
+    // Reserve the largest serialization of the metadata before packing the lines.
+    let overhead = serde_json::to_vec(&Part {
+        blob_sha256: blob.to_owned(),
+        part: u32::MAX,
+        parts: u32::MAX,
+        content: String::new(),
+    })
+    .map_err(|e| e.to_string())?
+    .len();
+    for (index, line) in log.split_inclusive('\n').enumerate() {
+        let len = encoded_len(line);
+        if overhead + len > PART_LIMIT {
+            return Err(format!(
+                "decision log line {} exceeds the import request limit",
+                index + 1
+            ));
+        }
+        if overhead + size + len > PART_LIMIT {
+            chunks.push(&log[start..end]);
+            start = end;
+            size = 0;
+        }
+        size += len;
+        end += line.len();
+    }
+    chunks.push(&log[start..]);
+    let parts = u32::try_from(chunks.len()).map_err(|_| "too many decision import parts")?;
+    Ok(chunks
+        .into_iter()
+        .zip(1..)
+        .map(|(content, part)| Part {
+            blob_sha256: blob.to_owned(),
+            part,
+            parts,
+            content: content.to_owned(),
+        })
+        .collect())
+}
+
+/// Read the next unreserved ID within the caller's Git time budget.
+pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String> {
+    let mut git = crate::land::git::command(repo, None);
+    git.args(["ls-remote", "--refs", "origin", "refs/decision-ids/*"]);
+    let refusal = "cannot read remote decision reservations";
+    let output = pg_worker_core::host_command::capture_with_stdout_limit(
+        &mut git,
+        timeout,
+        DOCUMENT_LIMIT as usize,
+    )
+    .map_err(|_| refusal)?;
+    if !output.status.success() {
+        return Err(refusal.into());
+    }
+    let refs = std::str::from_utf8(&output.stdout).map_err(|_| refusal)?;
+    reservation_floor(refs)
+}
+
+/// Return the next ID after the highest reservation advertised by the remote.
+pub(crate) fn reservation_floor(refs: &str) -> Result<u64, String> {
+    let max = refs
+        .lines()
+        .filter_map(|line| {
+            line.split_once("\trefs/decision-ids/D-")?
+                .1
+                .parse::<u64>()
+                .ok()
+        })
+        .max()
+        .unwrap_or(0);
+    max.checked_add(1)
+        .ok_or_else(|| "decision ID space exhausted".into())
+}
+
+/// Require a readable, paginated open pull request list and exclude in-flight row publications.
+fn no_open_rows(repo: &Path) -> Result<(), String> {
+    let output = std::process::Command::new("gh")
+        .current_dir(repo)
+        .args([
+            "api",
+            "--paginate",
+            "repos/{owner}/{repo}/pulls?state=open&per_page=100",
+            "--jq",
+            ".[] | [.number, .head.ref] | @tsv",
+        ])
+        .output()
+        .map_err(|e| format!("cannot list open decision pull requests: {e}"))?;
+    if !output.status.success() {
+        return Err("cannot list open decision pull requests for the data repository".into());
+    }
+    let lines =
+        std::str::from_utf8(&output.stdout).map_err(|_| "unreadable open pull request listing")?;
+    for line in lines.lines() {
+        let (number, head) = line
+            .split_once('\t')
+            .ok_or("unreadable open pull request listing")?;
+        if number.parse::<u64>().is_err() || head.is_empty() {
+            return Err("unreadable open pull request listing".into());
+        }
+        if ["land/d", "land/computed-d", "decision/D-"]
+            .iter()
+            .any(|prefix| head.starts_with(prefix))
+        {
+            return Err(format!("open decision pull request #{number} ({head})"));
+        }
+    }
+    Ok(())
+}
+
+/// Parse a small explicit flag set and reject repeated or unknown arguments.
+fn flags<'a>(
+    args: &'a [String],
+    values: &[&str],
+    switches: &[&str],
+) -> Result<BTreeMap<&'a str, &'a str>, String> {
+    let mut result = BTreeMap::new();
+    let mut rest = args.iter();
+    while let Some(flag) = rest.next() {
+        let value = if values.contains(&flag.as_str()) {
+            rest.next()
+                .ok_or_else(|| format!("{flag} needs a value"))?
+                .as_str()
+        } else if switches.contains(&flag.as_str()) {
+            ""
+        } else {
+            return Err(format!("unknown option {flag}"));
+        };
+        if result.insert(flag.as_str(), value).is_some() {
+            return Err(format!("duplicate option {flag}"));
+        }
+    }
+    Ok(result)
+}
+
+/// Preview the pinned log locally, or stage its parts and close the import.
+pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
+    let options = flags(args, &["--data-repo", "--commit", "--next"], &["--apply"])?;
+    let repo = Path::new(
+        options
+            .get("--data-repo")
+            .filter(|p| !p.is_empty())
+            .ok_or("--data-repo is required")?,
+    );
+    let revision = options.get("--commit").ok_or("--commit is required")?;
+    let head = crate::land::git::out(
+        repo,
+        &[
+            "rev-parse",
+            "--verify",
+            "--end-of-options",
+            &format!("{revision}^{{commit}}"),
+        ],
+    )?;
+    let bytes = crate::land::git::bytes(
+        repo,
+        &[
+            "cat-file",
+            "blob",
+            &format!("{head}:{}", finish_row::DECISIONS_LOG),
+        ],
+    )?;
+    let log = log_text(&bytes)?;
+    let next: u64 = options
+        .get("--next")
+        .map(|n| n.parse())
+        .transpose()
+        .map_err(|_| "invalid --next")?
+        .unwrap_or(1);
+    let next = next
+        .max(finish_row::next_decision(&[log]))
+        .max(remote_floor(repo, Duration::from_secs(20))?);
+    let blob_sha256 = digest(&bytes);
+    let chunks = parts(log, &blob_sha256)?;
+    let rows = log.lines().filter(|line| row_cells(line).is_some()).count();
+    let next_id =
+        i64::try_from(next).map_err(|_| "next decision ID exceeds the supported range")?;
+    if !options.contains_key("--apply") {
+        println!(
+            "{}",
+            json!({"rows":rows, "other_lines":log.lines().count()-rows, "blob_sha256":blob_sha256, "next_id":next_id})
+        );
+        return Ok(());
+    }
+    no_open_rows(repo)?;
+    let (client, _) = login(&home(env), env)?;
+    let request = Import {
+        blob_sha256,
+        commit_sha: head,
+        parts: chunks.len() as u32,
+        next_id,
+    };
+    for part in chunks {
+        let _: Value = client.post("v1/decision_import", &part)?;
+    }
+    let report: Value = client.post("v1/decision_import", &request)?;
+    println!("{report}");
+    Ok(())
+}
+
+/// Export the ledger document without any formatting or appended newline.
+pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
+    let options = flags(args, &["--out"], &["--partial"])?;
+    let (client, _) = login(&home(env), env)?;
+    let response: Value = client.get_bounded("v1/decision_document", DOCUMENT_LIMIT)?;
+    let withheld = response["withheld"]
+        .as_u64()
+        .ok_or("Keeper decision export lacks a visibility count")?;
+    if (withheld > 0 || response["partial"] == true) && !options.contains_key("--partial") {
+        return Err(format!("Keeper profile received a partial document ({withheld} decision rows withheld); use --partial to export the visible rows"));
+    }
+    let document = response["document"]
+        .as_str()
+        .ok_or("Keeper response does not contain a decision document")?;
+    if response["import_id"].is_null() {
+        return Err("Keeper has no decision import to export".into());
+    }
+    match options.get("--out") {
+        Some(path) => {
+            crate::atomic::write_keeping_permissions(Path::new(path), document.as_bytes())
+        }
+        None => {
+            let mut stdout = std::io::stdout().lock();
+            stdout
+                .write_all(document.as_bytes())
+                .and_then(|()| stdout.flush())
+        }
+    }
+    .map_err(|e| format!("cannot write decision export: {e}"))
+}

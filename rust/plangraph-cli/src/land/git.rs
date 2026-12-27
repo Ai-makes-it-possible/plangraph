@@ -73,7 +73,7 @@ pub fn out(dir: &Path, args: &[&str]) -> Result<String, String> {
         .to_owned())
 }
 
-pub(super) fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+pub(crate) fn bytes(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
     let o = run(dir, None, args)?;
     if !o.status.success() {
         return Err(format!(
