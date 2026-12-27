@@ -1,13 +1,14 @@
 //! Keeper-backed decision reads, including the closing proof.
 use super::super::{
     batch::{invoke, method},
-    decision_rows::{connection, source, store},
+    decision_rows::{connection, names, source, store},
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
 use super::{scoped, HANDLER};
-use serde_json::{json, Value};
-use std::sync::Mutex;
+use serde::Deserialize;
+use serde_json::Value;
+use std::{collections::BTreeMap, sync::Mutex};
 
 const CONFIG: &str = "_native_decision_ledger_config";
 static FETCH: MethodDef = method(c"native_decision_fetch_row", fetch);
@@ -34,59 +35,169 @@ pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
 /// Apply the native row's project scope before its staleness facts reach a claim or ready check.
 unsafe extern "C" fn premise(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        let (owner, item, inputs) = (args.tuple_at(0)?, args.tuple_at(1)?, args.tuple_at(2)?);
+        let adapter = owner.method("_adapter", &[&py.text("decisions")?])?;
+        let Some(config) = config(&adapter)? else {
+            return original.forward_keywords(&args, std::ptr::null_mut());
+        };
+        let project = item.method("__getitem__", &[&py.text("project")?])?;
+        let projection = premise_projection(py, &config, &inputs, &project)?;
+        let adjusted = projection.tuple_at(0)?;
+        let foreign = projection.tuple_at(1)?;
+        let args = py.arguments(&[&owner, &item, &adjusted])?;
         let Some(reply) = original.forward_keywords(&args, std::ptr::null_mut())? else {
             return Ok(None);
         };
         let mut context: Value = reply.decode_json()?;
-        let mut ids = Vec::new();
-        let number = |value: &Value| value.as_str()?.strip_prefix("D-")?.parse::<i64>().ok();
-        if let Some(newer) = context["newer_decisions"].as_array() {
-            ids.extend(newer.iter().filter_map(number));
-        }
-        if let Some(retirements) = context["superseded_premises"].as_object() {
-            ids.extend(retirements.values().filter_map(number));
-        }
-        if ids.is_empty() {
-            return Ok(Some(reply));
-        }
-        let adapter = args
-            .tuple_at(0)?
-            .method("_adapter", &[&py.text("decisions")?])?;
-        let Some(config) = config(&adapter)? else {
-            return Ok(Some(reply));
-        };
-        let project = py.decode(
-            &args
-                .tuple_at(1)?
-                .method("__getitem__", &[&py.text("project")?])?,
-        )?;
-        let scoped_rows: Vec<(i64, String)> = with_connection(py, &config, |conn| {
-            store::select(
-                py,
-                &conn,
-                "SELECT COALESCE(json_agg(json_build_array(d.id,d.project)),'[]')::text
-                FROM decision_rows d LEFT JOIN principals p ON p.name=d.recorded_by
-                WHERE d.id IN (SELECT value::bigint FROM json_array_elements_text(?::json))
-                AND d.kind<>'carried' AND p.role IS DISTINCT FROM 'router'",
-                &[&py.text(&json!(ids).to_string())?],
-            )
-        })?;
-        let allowed = |value: &Value| {
-            !number(value).is_some_and(|id| {
-                scoped_rows.iter().any(|(found, scope)| {
-                    *found == id
-                        && !super::super::decision_rows::names(scope).any(|name| name == project)
-                })
-            })
-        };
-        if let Some(newer) = context["newer_decisions"].as_array_mut() {
-            newer.retain(allowed);
-        }
-        if let Some(retirements) = context["superseded_premises"].as_object_mut() {
-            retirements.retain(|_, value| allowed(value));
+        if foreign.truth()? {
+            let newer = context["newer_decisions"]
+                .as_array_mut()
+                .ok_or("premise context has no newer decisions list")?;
+            let mut retained = Vec::with_capacity(newer.len());
+            for id in newer.drain(..) {
+                if !foreign.method("__contains__", &[&py.json(&id)?])?.truth()? {
+                    retained.push(id);
+                }
+            }
+            *newer = retained;
         }
         py.json(&context).map(Some)
     })
+}
+
+#[derive(Deserialize)]
+struct ScopedRow {
+    id: String,
+    project: String,
+    line: String,
+    projects: Vec<String>,
+}
+
+/// Read authenticated provenance once for the shared inputs that serve a claim or ready request.
+fn premise_scopes<'py>(
+    py: &'py Python,
+    config: &Object<'py>,
+    inputs: &Object<'py>,
+) -> Result<Object<'py>> {
+    let key = py.text("_native_premise_scopes")?;
+    let cached = inputs.method("get", &[&key])?;
+    if cached.truth()? {
+        return Ok(cached);
+    }
+    let encoded: String = with_connection(py, config, |conn| {
+        store::select(py, &conn,
+            "SELECT COALESCE(json_agg(json_build_object('id','D-' || d.id,'project',d.project,
+                'line',d.line,'projects',CASE WHEN p.role='l1' THEN p.projects::json ELSE '[]'::json END)),'[]')::text
+             FROM decision_rows d LEFT JOIN principals p ON p.name=d.recorded_by
+             WHERE d.id IS NOT NULL AND d.kind<>'carried' AND p.role IS DISTINCT FROM 'router'",
+            &[],
+        )
+    })?;
+    let encoded = py.text(&encoded)?;
+    inputs.method("__setitem__", &[&key, &encoded])?;
+    Ok(encoded)
+}
+
+/// Keep the item's view beside its shared input book and leave that original book intact.
+fn premise_projection<'py>(
+    py: &'py Python,
+    config: &Object<'py>,
+    inputs: &Object<'py>,
+    project: &Object<'py>,
+) -> Result<Object<'py>> {
+    let key = py.arguments(&[&py.text("_native_premise_projection")?, project])?;
+    let cached = inputs.method("get", &[&key])?;
+    if cached.truth()? {
+        return Ok(cached);
+    }
+    let encoded = premise_scopes(py, config, inputs)?;
+    let scopes: Vec<ScopedRow> =
+        serde_json::from_str(&py.decode(&encoded)?).map_err(|error| error.to_string())?;
+    let book = inputs.method("__getitem__", &[&py.text("book")?])?;
+    let project_name = py.decode(project)?;
+    let (book, foreign) = project_premises(py, &book, &scopes, &project_name)?;
+    let adjusted = py.dict()?;
+    adjusted.method("__setitem__", &[&py.text("book")?, &book])?;
+    let clock = py.text("clock")?;
+    adjusted.method(
+        "__setitem__",
+        &[&clock, &inputs.method("__getitem__", &[&clock])?],
+    )?;
+    let projection = py.arguments(&[&adjusted, &foreign])?;
+    inputs.method("__setitem__", &[&key, &projection])?;
+    Ok(projection)
+}
+
+/// Choose from all applicable retirements before the normal citation and confirmation checks.
+fn project_premises<'py>(
+    py: &'py Python,
+    book: &Object<'py>,
+    scopes: &[ScopedRow],
+    project: &str,
+) -> Result<(Object<'py>, Object<'py>)> {
+    if scopes.is_empty() {
+        return Ok((book.method("copy", &[])?, py.dict()?));
+    }
+    let rows: BTreeMap<String, Vec<String>> = book
+        .method("__getitem__", &[&py.text("rows")?])?
+        .decode_json()?;
+    let scopes: BTreeMap<_, _> = scopes.iter().map(|row| (row.id.as_str(), row)).collect();
+    let parser = py.module("plangraph.keeper.evidence_decisions")?;
+    let parse = |rows: &Object<'py>| -> Result<BTreeMap<String, String>> {
+        parser.method("superseded_map", &[rows])?.decode_json()
+    };
+    let mut protected = BTreeMap::new();
+    let mut scoped = Vec::new();
+    let mut foreign = BTreeMap::new();
+    for (id, lines) in &rows {
+        for line in lines {
+            if let Some(row) = scopes.get(id.as_str()).filter(|row| row.line == *line) {
+                let local = names(&row.project).any(|name| name == project);
+                if !local {
+                    foreign.insert(id, true);
+                }
+                scoped.push((id, line, *row, local));
+            } else {
+                protected.entry(id).or_insert_with(Vec::new).push(line);
+            }
+        }
+    }
+    // The legacy parser seeds self-retirement markers before comparing later rows.
+    let mut protected: Vec<_> = protected.into_iter().collect();
+    protected.sort_unstable_by_key(|(id, _)| (id.len(), *id));
+    let protected = py
+        .module("builtins")?
+        .method("dict", &[&py.json(&protected)?])?;
+    let mut retired = parse(&protected)?;
+    for (id, line, row, local) in scoped {
+        for (old, new) in parse(&py.json(&BTreeMap::from([(id, [line])]))?)? {
+            // A scoped writer may retire a decision in another project it serves.
+            let target_is_local = rows
+                .get(&old)
+                .and_then(|lines| match lines.as_slice() {
+                    [line] => crate::decision_ledger::row_cells(line),
+                    _ => None,
+                })
+                .is_some_and(|(_, scope)| {
+                    names(scope).any(|name| name == project)
+                        && names(scope)
+                            .all(|name| row.projects.iter().any(|allowed| allowed == name))
+                });
+            if (local || target_is_local)
+                && retired
+                    .get(&old)
+                    .is_none_or(|previous| (previous.len(), previous) < (new.len(), &new))
+            {
+                retired.insert(old, new);
+            }
+        }
+    }
+    let adjusted = book.method("copy", &[])?;
+    adjusted.method(
+        "__setitem__",
+        &[&py.text("superseded")?, &py.json(&retired)?],
+    )?;
+    Ok((adjusted, py.json(&foreign)?))
 }
 
 /// Get this adapter's configured ledger connection information.
@@ -236,4 +347,46 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
             ),
         }
     })
+}
+
+#[cfg(all(test, unix))]
+#[test]
+/// Use one authority lookup across project projections and keep the newest applicable proof.
+fn premise_inputs_share_authority_without_sharing_project_effects() {
+    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+    use serde_json::json;
+
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "premise_inputs_share_authority_without_sharing_project_effects",
+    ) else {
+        return;
+    };
+    let protected = "| D-11 | other | withdraws D-10 | router | |";
+    let foreign = "| D-12 | demo | withdraws D-10 | fixture | |";
+    let rows = json!({
+        "D-10":["| D-10 | demo | premise | fixture | |"],
+        "D-11":[protected], "D-12":[foreign],
+        "D-90":["| D-90 | other | WITHDRAWN by D-120 | fixture | |"],
+        "D-100":["| D-100 | other | withdraws D-90 | fixture | |"]
+    });
+    let scopes = json!([{"id":"D-12","line":foreign,"project":"demo","projects":["demo"]}]);
+    let inputs = py
+        .json(&json!({
+            "book":{"rows":rows,"superseded":{"D-10":"D-12"}},
+            "clock":{},
+            "_native_premise_scopes":scopes.to_string()
+        }))
+        .unwrap();
+    // The fixture has no database configuration. Both project views must use the shared lookup.
+    let config = py.dict().unwrap();
+    for (project, newest, foreign) in [("demo", "D-12", false), ("other", "D-11", true)] {
+        let projection =
+            premise_projection(&py, &config, &inputs, &py.text(project).unwrap()).unwrap();
+        let scoped: Value = projection.tuple_at(0).unwrap().decode_json().unwrap();
+        assert_eq!(scoped["book"]["superseded"]["D-10"], newest);
+        assert_eq!(scoped["book"]["superseded"]["D-90"], "D-120");
+        let excluded: Value = projection.tuple_at(1).unwrap().decode_json().unwrap();
+        assert_eq!(excluded.get("D-12").is_some(), foreign);
+    }
 }

@@ -97,6 +97,10 @@ in a withdrawal retires every named earlier decision, including live feeder
 grants, named merge-close grants, and idle-claim holds. A scoped writer needs
 authority over each decision in the list. An L1 can record plain decisions, scoped GOs,
 `Closes:` for its own items and retirement of local decisions that carry no router authority.
+Claim and ready use the newest retirement that applies to the item's project.
+A scoped retirement can also apply in the cited decision's project when the writer
+serves that project, even if the retirement row names another project.
+A bare premise reference can name a local item whose ID another project also uses.
 Only the router can record an idle-claim hold, a live feeder grant or a migration GO.
 A hold must name a key, an integer epoch and an RFC 3339 expiry. A row's cells must
 preserve the exported table's structure. If the router records a decision already

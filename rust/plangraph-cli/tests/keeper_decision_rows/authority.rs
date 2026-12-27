@@ -225,6 +225,77 @@ fn decision_premises_stay_within_the_appended_projects() {
     let foreign = keeper.json("show/other:SHARED-ITEM?fmt=json", None);
     assert_eq!(local["newer_decisions"], json!([id]));
     assert_eq!(foreign["newer_decisions"], json!([]));
+    let (code, reply) = keeper.post_as_holder("decision_rows", decision("Revise SHARED-ITEM."));
+    assert_eq!(code, 200, "{reply}");
+    let (code, reply) =
+        keeper.post_as_holder("decision_rows", decision("Revise other:SHARED-ITEM."));
+    assert_eq!(code, 403, "{reply}");
+}
+
+/// Unrelated retirement rows cannot mask one that applies to the cited decision's project.
+#[test]
+fn premise_retirements_choose_the_newest_applicable_row() {
+    let log = format!(
+        "{HEADER}| D-10 | demo | First premise. | fixture | |\n\
+         | D-11 | demo | Second premise. | fixture | |\n\
+         | D-12 | other | Third premise. | fixture | |\n\
+         | D-13 | other | withdraws D-10 | fixture | |\n"
+    );
+    let (root, head) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&head, &log))) else {
+        return;
+    };
+    let token = keeper.add_principal("fixture-multi", "l1", "demo,other");
+    let append = |text: &str, principal: &str| {
+        let mut body = decision(text);
+        body["by"] = json!(principal);
+        let reply = match principal {
+            "fixture-holder" => {
+                let (code, reply) = keeper.post_as_holder("decision_rows", body);
+                assert_eq!(code, 200, "{reply}");
+                reply
+            }
+            "fixture-multi" => {
+                let mut response = keeper.call_as("decision_rows", Some(&body), None, &token);
+                let reply = response.body_mut().read_json::<Value>().unwrap();
+                assert_eq!(response.status(), 200, "{reply}");
+                reply
+            }
+            _ => keeper.json("decision_rows", Some(body)),
+        };
+        format!("D-{}", reply["id"])
+    };
+    append("withdraws D-10", "fixture-holder");
+    append("withdraws D-11", "fixture-holder");
+    let router = append("withdraws D-11", "operator");
+    let multi = append("withdraws D-12", "fixture-multi");
+    let mut local = daemon::lane("ITEM");
+    local["title"] = json!("Fixture work");
+    let mut foreign = local.clone();
+    foreign["project"] = json!("other");
+    foreign["title"] = json!("Uses D-10, D-11 and D-12");
+    create_scoped_lanes(&keeper, local, foreign, "ITEM");
+
+    let expected = json!({"D-10":"D-13", "D-11":router, "D-12":multi});
+    let other = keeper.json("show/other:ITEM?fmt=json", None);
+    assert_eq!(other["superseded_premises"], expected);
+    let ready = keeper.json("ready?fmt=json&project=other&all=1", None);
+    let other = ready["needs_reconcile"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["key"] == "other:ITEM")
+        .expect("stale premise needs reconciliation");
+    assert_eq!(other["context"]["superseded_premises"], expected,);
+    let mut claim = keeper.call_as("claim", Some(&json!({"key":"other:ITEM"})), None, &token);
+    let status = claim.status();
+    let body: Value = claim.body_mut().read_json().unwrap();
+    assert_eq!(status, 400, "{body}");
+    assert!(
+        body.to_string()
+            .contains(&format!("premise D-12 superseded by {multi}")),
+        "{body}"
+    );
 }
 
 /// A scoped writer cannot close or retire existing foreign work or undo operator authority.

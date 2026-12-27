@@ -17,8 +17,8 @@ use fixtures::*;
 const HEADER: &str = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
 
 /// Run only against the test suite's disposable Unix-socket Postgres.
-fn interpreter(name: &str) -> Option<Python> {
-    interpreter_with(module_path!(), name, |child| {
+fn interpreter(module: &str, name: &str) -> Option<Python> {
+    interpreter_with(module, name, |child| {
         child.env_remove("PG_DSN");
         let runtime = keeper_postgres::runtime()?;
         crate::test_python::copy_command_env(&runtime, child);
@@ -52,7 +52,10 @@ fn send<'py>(
 /// X3, X5, X9, X11 and X13 exercise a complete switch cycle without a public socket.
 #[test]
 fn switch_cycle_and_readback_use_the_real_ledger_routes() {
-    let Some(py) = interpreter("switch_cycle_and_readback_use_the_real_ledger_routes") else {
+    let Some(py) = interpreter(
+        module_path!(),
+        "switch_cycle_and_readback_use_the_real_ledger_routes",
+    ) else {
         return;
     };
     let Some(dsn) = std::env::var_os("PG_DSN") else {
@@ -234,18 +237,29 @@ fn switch_cycle_and_readback_use_the_real_ledger_routes() {
         send(&py, &store, &principal, "decision_rows", request.clone()).unwrap(),
         saved
     );
-    for field in [
-        "Source: operator",
-        "Waives-seats: demo:ITEM",
-        "Closes: other:ITEM",
-        "withdraws D-1999",
-        "withdraws D-9001 and D-1999",
+    for (field, effect) in [
+        ("Source: operator", "Source: operator"),
+        ("Waives-seats: demo:ITEM", "Waives-seats:"),
+        (
+            "Closes: other:ITEM",
+            "Closes: outside the writer's project scope",
+        ),
+        (
+            "withdraws D-1999",
+            "retirement of a decision outside the writer's authority",
+        ),
+        (
+            "withdraws D-9001 and D-1999",
+            "retirement of a decision outside the writer's authority",
+        ),
     ] {
         let mut invalid = request.clone();
         invalid["text"] = json!(field);
-        assert!(send(&py, &store, &principal, "decision_rows", invalid)
-            .unwrap_err()
-            .contains("only router"));
+        assert_eq!(
+            send(&py, &store, &principal, "decision_rows", invalid).unwrap_err(),
+            format!("forbidden: Only the router may record {effect}."),
+            "{field}",
+        );
     }
     let go = send(&py,&store,&router,"decision_rows",
         json!({"project":"demo","by":"operator","text":"GO #9 GO-KEYS [demo:ITEM]","why":"","kind":"go"})).unwrap();

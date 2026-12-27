@@ -129,7 +129,7 @@ pub(super) fn local_retirements(
     })
 }
 
-/// Match the premise index's qualified keys and distinctive bare keys against current items.
+/// Qualified keys bind exactly. A bare key can name an item in the writer's own scope.
 pub(super) fn foreign_premise(
     py: &Python,
     conn: &Object<'_>,
@@ -147,9 +147,15 @@ pub(super) fn foreign_premise(
     select(
         py,
         conn,
-        "SELECT EXISTS(SELECT 1 FROM items i JOIN json_array_elements_text(?::json) t(value)
-        ON i.key=t.value OR (position(':' in t.value)=0 AND split_part(i.key,':',2)=t.value)
-        WHERE i.project NOT IN (SELECT value FROM json_array_elements_text(?::json)))::text",
+        "WITH tokens AS (SELECT value FROM json_array_elements_text(?::json)),
+              scope AS (SELECT value FROM json_array_elements_text(?::json))
+         SELECT EXISTS(SELECT 1 FROM tokens t JOIN items i
+         ON i.key=t.value OR (position(':' in t.value)=0 AND split_part(i.key,':',2)=t.value)
+         WHERE i.project NOT IN (SELECT value FROM scope)
+         AND NOT EXISTS (
+             SELECT 1 FROM items own JOIN scope s ON own.project=s.value
+             WHERE position(':' in t.value)=0 AND split_part(own.key,':',2)=t.value
+         ))::text",
         &[
             &py.text(&serde_json::to_string(&tokens).map_err(|e| e.to_string())?)?,
             &py.text(&serde_json::to_string(projects).map_err(|e| e.to_string())?)?,

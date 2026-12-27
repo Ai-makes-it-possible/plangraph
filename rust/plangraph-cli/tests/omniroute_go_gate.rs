@@ -1,7 +1,10 @@
 use std::{
     fs,
+    io::{BufRead, BufReader, Write},
+    net::TcpListener,
     path::Path,
     process::{Command, Output},
+    time::{Duration, Instant},
 };
 
 /// A successful exit alone gives no proof that the Windows verifier ran.
@@ -101,4 +104,90 @@ fn a_log_override_cannot_satisfy_the_selected_keeper_source() {
     assert_eq!(output.status.code(), Some(2), "{output:?}");
     assert!(output.stdout.is_empty());
     assert!(String::from_utf8_lossy(&output.stderr).contains("Keeper decision source"));
+}
+
+/// The verifier requires the Keeper proof even when a matching document row claims authority.
+#[test]
+fn keeper_decision_requires_an_active_router_proof() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let site = root.join("site.toml");
+    let token = root.join("token");
+    fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+    fs::write(&token, "fixture-token").unwrap();
+
+    for proof in [false, true] {
+        let server = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
+        server.set_nonblocking(true).unwrap();
+        let url = format!("http://{}", server.local_addr().unwrap());
+        let child = command(root, "D-42")
+            .env("PLANGRAPH_SITE_CONFIG", &site)
+            .env("PG_URL", url)
+            .env("PG_TOKEN_FILE", &token)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut stream = loop {
+            match server.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    if Instant::now() >= deadline {
+                        let mut child = child;
+                        let _ = child.kill();
+                        panic!(
+                            "no Keeper proof request: {:?}",
+                            child.wait_with_output().unwrap()
+                        );
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = String::new();
+        let mut reader = BufReader::new(&stream);
+        reader.read_line(&mut request).unwrap();
+        let mut headers = String::new();
+        loop {
+            let start = headers.len();
+            assert_ne!(reader.read_line(&mut headers).unwrap(), 0);
+            if &headers[start..] == "\r\n" {
+                break;
+            }
+        }
+        assert!(headers
+            .lines()
+            .any(|line| line.eq_ignore_ascii_case("authorization: Bearer fixture-token")));
+        let body = serde_json::json!({
+            "source":"keeper", "withheld":0, "partial":false, "router_decision":proof,
+            "document":"| D-42 | demo | Go ahead. | operator | |\n",
+        })
+        .to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert_eq!(
+            request,
+            "GET /v1/decision_document?router_decision=D-42 HTTP/1.1\r\n"
+        );
+        if proof {
+            assert!(output.status.success(), "{output:?}");
+            assert_eq!(output.stdout, b"GO-VERIFIED\n");
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{output:?}");
+            assert!(output.stdout.is_empty());
+            assert!(String::from_utf8_lossy(&output.stderr)
+                .contains("Keeper has no active router or protected-log decision D-42"));
+        }
+    }
 }

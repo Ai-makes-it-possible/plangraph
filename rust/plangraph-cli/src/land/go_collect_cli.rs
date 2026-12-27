@@ -294,7 +294,7 @@ mod tests {
             .any(|r| r.code == "migration_missing"));
     }
 
-    /// A Keeper approval is collected even when there is no usable data checkout.
+    /// Keeper collects ordinary GOs and authenticates migration GOs without a data checkout.
     #[test]
     fn keeper_go_collection_uses_the_configured_document() {
         let root = tempfile::tempdir().unwrap();
@@ -304,6 +304,7 @@ mod tests {
         let evidence = crate::land::go_verify_tests::green();
         let observed = &evidence.observed;
         let project = observed.repo.rsplit('/').next().unwrap();
+        let go = format!("GO #{} GO-HEAD {}", observed.pr, observed.pr_head);
         let approved = decision_ledger(
             root.path(),
             &env,
@@ -313,17 +314,21 @@ mod tests {
                 assert_eq!(scope, project);
                 Ok((
                     format!(
-                        "| D-42 | {project} | GO #{} GO-HEAD {} |",
-                        observed.pr, observed.pr_head
+                        "| D-42 | {project} | {go} |\n\
+                             | D-43 | {project} | {go}; MIGRATION 31 | operator |\n\
+                             | D-44 | {project} | {go}; MIGRATION 31 | fixture |"
                     ),
-                    BTreeSet::new(),
+                    BTreeSet::from(["D-44".into()]),
                     Aliases::default(),
                 ))
             },
         )
         .unwrap();
-        assert_eq!(approved.len(), 1);
+        assert_eq!(approved.len(), 2);
         assert_eq!(approved[0].d_id, "D-42");
+        assert_eq!(approved[0].migration, None);
+        assert_eq!(approved[1].d_id, "D-44");
+        assert_eq!(approved[1].migration, Some(31));
     }
 
     /// Collection can read an approved decision committed after the local data checkout was cloned.

@@ -29,10 +29,63 @@ pub(super) struct Schema {
 impl Drop for Schema {
     /// Isolate repeated runs against a persistent test database.
     fn drop(&mut self) {
-        let _ = self
-            .admin
-            .batch_execute(&format!("DROP SCHEMA {} CASCADE", self.name));
+        if let Err(error) = self.drop_schema() {
+            eprintln!(
+                "Keeper test could not drop schema {} within its lock budget: {}",
+                self.name,
+                error
+                    .as_db_error()
+                    .map_or("database connection failed", |e| e.message())
+            );
+            if !std::thread::panicking() {
+                panic!("Keeper test schema cleanup failed");
+            }
+        }
     }
+}
+
+impl Schema {
+    /// Bound cleanup when an unwinding test still has a schema transaction open.
+    fn drop_schema(&mut self) -> std::result::Result<(), postgres::Error> {
+        self.admin.batch_execute(&format!(
+            "SET LOCAL lock_timeout = '2s'; DROP SCHEMA {} CASCADE",
+            self.name
+        ))
+    }
+}
+
+/// A held table lock fails cleanup before the fixture's independent statement deadline.
+#[test]
+fn schema_cleanup_reports_a_held_lock() {
+    let Some(_py) = interpreter(module_path!(), "schema_cleanup_reports_a_held_lock") else {
+        return;
+    };
+    let Ok(dsn) = std::env::var("PG_DSN") else {
+        return;
+    };
+    let connect = || postgres::Client::connect(&dsn, postgres::NoTls).unwrap();
+    let (mut admin, mut holder) = (connect(), connect());
+    let pid: i32 = admin
+        .query_one("SELECT pg_backend_pid()", &[])
+        .unwrap()
+        .get(0);
+    let name = format!("ledger_cleanup_{pid}");
+    admin
+        .batch_execute(&format!(
+            "SET statement_timeout = '5s'; CREATE SCHEMA {name}; CREATE TABLE {name}.held (id int)"
+        ))
+        .unwrap();
+    let mut schema = Schema { admin, name };
+    let mut transaction = holder.transaction().unwrap();
+    transaction
+        .batch_execute(&format!("SELECT * FROM {}.held", schema.name))
+        .unwrap();
+    let result = schema.drop_schema();
+    transaction.rollback().unwrap();
+    assert_eq!(
+        result.unwrap_err().code(),
+        Some(&postgres::error::SqlState::LOCK_NOT_AVAILABLE),
+    );
 }
 
 /// Set up a local remote and return the exact commit holding the supplied log bytes.
