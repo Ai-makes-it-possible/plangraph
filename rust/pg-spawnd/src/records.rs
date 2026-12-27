@@ -241,6 +241,7 @@ pub(crate) fn save_initial_receipt(
             LockError::Timeout => io::Error::new(io::ErrorKind::TimedOut, error),
             LockError::Io(error) => error,
         })?;
+    lifecycle::recover(state)?;
     match read_json(&path) {
         Ok(saved) => Ok(saved),
         Err(ReadError::Missing) => {

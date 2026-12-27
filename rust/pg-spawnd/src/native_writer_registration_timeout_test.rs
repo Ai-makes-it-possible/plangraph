@@ -150,6 +150,28 @@ fn registration_rejects_an_elapsed_caller_deadline() {
     assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
 }
 
+#[test]
+fn a_forwarded_refusal_cannot_be_replaced_by_a_late_registration() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let directory = run_dir(state, "run-refused").unwrap();
+    let path = directory.join("record.json");
+    let refused = json!({"run_id":"run-refused", "status":"refused", "ended":2});
+    crate::records::save_initial_receipt(state, &directory, &refused, Duration::ZERO).unwrap();
+    let pending = json!({"run_id":"run-refused", "status":"running"});
+    let error = save_launch(
+        state,
+        &directory,
+        &json!({"prompt":"work"}),
+        &json!({}),
+        pending,
+    )
+    .unwrap_err();
+    assert!(error.contains("launch run id already exists"));
+    assert_eq!(read_json(&path).unwrap(), refused);
+    assert!(!directory.join("native-request.json").exists());
+}
+
 /// Inventory reconciliation must free a registration whose starter has exited.
 #[test]
 fn registration_reaps_a_dead_starter_through_writer_capacity() {
@@ -215,6 +237,8 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
     const FIXTURE: &str = "PG_REGISTRATION_TIMEOUT_FIXTURE";
     let Some(state) = env::var_os(FIXTURE) else {
         let state = tempfile::tempdir().unwrap();
+        let token = state.path().join("token");
+        fs::write(&token, "fixture-token").unwrap();
         let paths = env::join_paths(
             std::iter::once(state.path().to_owned())
                 .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
@@ -223,13 +247,14 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
         write_private_executable(
             state.path().join("pg"),
             r#"#!/bin/sh
+cd "${0%/*}" || exit 90
 case "$1" in
 whoami) printf '%s' '{"name":"fixture"}';;
 claim-batch)
     if [ ! -f held ]; then
         printf '%s' "$PG_IDEMPOTENCY_KEY" > request
         touch held
-        exec sleep 120
+        test -f fast-claim || exec sleep 120
     fi
     test "$PG_IDEMPOTENCY_KEY" = "$(cat request)" || exit 98
     printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
@@ -241,16 +266,33 @@ release)
 esac
 "#,
         );
+        write_private_executable(
+            state.path().join("curl"),
+            r#"#!/bin/sh
+for arg do target=$arg; done
+case "$target" in
+*/snapshot) printf '%s' '{"items":[{"key":"demo:ONE","state":"claimed","claimed_by":"fixture","epoch":7,"lease_until":"2099-01-01T00:00:00Z","updated_at":"r1"}]}';;
+*) exit 99;;
+esac
+"#,
+        );
         let test = format!(
             "{module}::timed_out_registration_returns_the_claim_when_keeper_answers",
             module = module_path!().split_once("::").unwrap().1
         );
-        let output = Command::new(env::current_exe().unwrap())
+        let mut command = Command::new(env::current_exe().unwrap());
+        command
             .args(["--exact", &test])
             .env(FIXTURE, state.path())
             .env("PATH", paths)
+            .env("PG_URL", "http://127.0.0.1")
+            .env("PG_TOKEN_FILE", token)
             .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
-            .output()
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output = pg_worker_core::executable_test_support::spawn(&mut command)
+            .unwrap()
+            .wait_with_output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(state.path().join("verified").is_file(), "{output:?}");
@@ -270,12 +312,17 @@ esac
         .output()
         .unwrap();
     let base = std::str::from_utf8(&base.stdout).unwrap().trim();
-    let request = json!({
+    let mut request = json!({
         "record":{"run_id":"run-timeout"},
         "prompt":"Plan item: demo:ONE",
         "card":{"repo":repo, "push_ref":"refs/heads/lane/fixture",
             "batch_steps":{"repo":"example/repo","base":base,"origin":origin}}
     });
+    let admit = |_: &Path, args: &super::super::Args, _: Instant| {
+        let mut args = args.clone();
+        args.get_mut("card").unwrap()["item_keys"] = json!(["demo:ONE"]);
+        Ok(args)
+    };
     let args = serde_json::from_value(request.clone()).unwrap();
     let now = Instant::now();
     let deadline = super::super::AdmissionDeadline {
@@ -283,24 +330,49 @@ esac
         // Keeper replay and release need their own margin when the test runner is busy.
         end: now + Duration::from_secs(65),
     };
-    let error = register_before(
-        state,
-        &request,
-        &args,
-        |_, args, _| {
-            let mut args = args.clone();
-            args.get_mut("card").unwrap()["item_keys"] = json!(["demo:ONE"]);
-            Ok(args)
-        },
-        deadline,
-    )
-    .unwrap_err();
+    let error = register_before(state, &request, &args, admit, deadline).unwrap_err();
     assert!(error.contains("timed out"), "{error}");
-    assert!(repo.join("request").is_file());
-    assert!(!repo.join("held").exists());
+    assert!(state.join("request").is_file());
+    assert!(!state.join("held").exists());
     let directory = run_dir(state, "run-timeout").unwrap();
     assert!(!directory.join("pending-batch-claim.json").exists());
     assert!(!directory.join("record.json").exists());
     assert!(Instant::now() < deadline.end);
+
+    // The monotonic work window stays open while the target's suspend-aware clock advances.
+    fs::write(state.join("fast-claim"), []).unwrap();
+    let boot = boot_id().unwrap();
+    request["places"] = json!(1);
+    request["record"] = json!({"run_id":"run-suspended", "status":"running",
+        "run_kind":"native-codex", "role":"implement", "started":pg_worker_core::run::finalize::now()});
+    request["record"]["registration_forwarded_cutoff"] = json!(format!("{boot}:100:90"));
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let deadline = super::super::AdmissionDeadline {
+        work: Instant::now() + Duration::from_secs(60),
+        end: Instant::now() + Duration::from_secs(105),
+    };
+    let registered = register_before(state, &request, &args, admit, deadline).unwrap();
+    let record = &registered["registration"][0];
+    let path = run_dir(state, "run-suspended").unwrap().join("record.json");
+    let remaining = |boot, seconds| {
+        move |value: &str| {
+            super::super::forward::target_remaining_at(value, boot, Duration::from_secs(seconds))
+        }
+    };
+    check_forwarded_cutoff(record, remaining(&boot, 100)).unwrap();
+    assert!(check_forwarded_cutoff(record, remaining("another-boot", 100)).is_err());
+    assert!(state.join("held").exists());
+    let refused = handoff(state, &path, record, deadline, || {
+        spawn_supervisor(&path, || {
+            check_forwarded_cutoff(record, remaining(&boot, 190))
+        })
+    })
+    .unwrap();
+    assert!(Instant::now() < deadline.work);
+    assert_eq!(refused["status"], "refused");
+    assert_eq!(refused["reason"], ADMISSION_TIMEOUT);
+    assert!(awaiting_supervisor(&refused));
+    assert_eq!(read_json(&path).unwrap(), refused);
+    assert!(!state.join("held").exists());
     fs::write(state.join("verified"), []).unwrap();
 }

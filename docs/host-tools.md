@@ -819,7 +819,7 @@ repository's managed `trains` directory on hosts with a configured work root.
 `--outside DIRECTORY...` lists Git work copies outside the configured roots.
 It exits 1 when it finds a copy and 2 when the scan cannot complete.
 
-A new native writer or batch-steps run gets its checkout at
+A new native writer or a batch started by the spawner gets its checkout at
 `<work root>/<project>/runs/<run id>`, and an agy review copy goes under
 `<work root>/<project>/review/`. The project is the name of the repository's
 origin. A host that names work drives never falls back to the run folder or the

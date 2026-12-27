@@ -5,11 +5,15 @@ epochs and saves its Keeper admission before starting the writer supervisor.
 Registration verifies the card's repository, origin, base and lane on the
 placed host. The supervisor dispatches the batch runner with the admitted item.
 Batch registration requires exactly one item and
-refuses any other roster before claiming it. The feeder's `feeder.off` hold applies to feeder
-dispatch. The spawner's registered launch uses its own admission.
+refuses any other roster before claiming it. The spawner's registered launch uses
+its own admission and the supervisor checks the startup cutoff at handoff.
+The [chain workflow](../../skills/phase-batch-orchestration/SKILL.md#run-the-chain)
+describes how the launcher calls the runner.
 
-For a local diagnostic invocation, the binary exposes the command below. The
-request must belong to an admitted run in the configured state directory.
+Use the command below to resume a saved, admitted run in the configured state
+directory. A direct fresh start is refused with `launcher admission missing`.
+A local `$HOME/.config/plangraph/feeder.off` hold blocks feeder dispatch and
+direct invocations before they open the request.
 
 ```text
 pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM

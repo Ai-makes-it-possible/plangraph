@@ -29,7 +29,7 @@ fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli
     batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,
-        admit,
+        |args| admit(args, false),
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
     )
@@ -117,17 +117,10 @@ pub(crate) fn take_supervisor(state: &Path, path: &Path) -> Result<(), String> {
     owned["supervisor_pid"] = json!(pid);
     owned["supervisor_pid_start"] = json!(start);
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
-    pg_worker_core::run::lifecycle::publish_recovered_before(
-        state,
-        path,
-        &record,
-        &owned,
-        crate::lane_admit::supervisor_cutoff(&record)?,
-    )
-    .map_err(|error| match error.kind() {
-        std::io::ErrorKind::TimedOut => pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into(),
-        _ => error.to_string(),
-    })?;
+    pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
+        crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)
+    })
+    .map_err(|error| error.to_string())?;
     if commands::read_record(path)?["supervisor_pid"] != pid {
         return Err("writer no longer awaits its supervisor".into());
     }
@@ -182,7 +175,7 @@ fn registered_steps(
     let result = batch_steps_cli::dispatch_registered(
         &args,
         crate::round_progress::MAX_ROUNDS,
-        admit,
+        |args| admit(args, true),
         &mut std::io::stdout(),
         &mut || chrono::Utc::now().timestamp_millis(),
     );
@@ -295,7 +288,7 @@ fn configured_run<'a>(
 }
 
 /// Validate a bound batch and reserve drives for its first activation.
-fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
+fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
     let path = directory.join("record.json");
@@ -317,59 +310,56 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     {
         return Err("native-request.json changed since batch activation".into());
     }
-    record["native_request_sha256"] = json!(digest);
     validate_identity(&request, &record, id, args, &path)?;
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
+    let resume = record["batch_steps_file"].is_string();
+    if !registered_start && !resume {
+        return Err("launcher admission missing".into());
+    }
     if let Some(epochs) =
         pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
     {
         let reason = "batch-steps cannot resume with caller-supplied claim epochs";
-        let released = release_supplied_epochs(&state, id, card, args, &epochs, reason)
-            .map_err(|error| format!("{reason}; could not return saved claims: {error}"))?;
-        if released {
-            // The admission release republishes the run snapshot.
-            let current = commands::read_record(&path)?;
-            if current["status"] == "running" {
-                let mut ended = current.clone();
-                record_outcome(&mut ended, 2, Some(reason));
-                pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &current, &ended)
-                    .map_err(|error| {
-                        format!("{reason}; could not finalize the run record: {error}")
-                    })?;
-            }
+        let matches = matches_supplied_admission(&state, id, card, args, &epochs)
+            .map_err(|error| format!("{reason}; {error}"))?;
+        if matches && record["status"] == "running" {
+            let mut ended = record.clone();
+            record_outcome(&mut ended, 2, Some(reason));
+            pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &record, &ended)
+                .map_err(|error| format!("{reason}; could not finalize the run record: {error}"))?;
         }
         return Err(reason.into());
     }
-    let launched = super::launch_claim::registered(card);
-    if launched {
-        let admission = chain_record::read::<Admission>(&state, id)
-            .map_err(|error| error.to_string())?
-            .filter(|receipt| super::batch_services::launch_owned(&receipt.detail))
-            .ok_or("launcher admission missing")?;
-        super::launch_claim::bind(&admission, card, &args.items)?;
-        let placed = record["host"].as_str().ok_or("writer computer missing")?;
-        let same_host = admission.detail.computer == placed
-            || crate::worker_liveness::registry().is_ok_and(|registry| {
-                registry
-                    .resolve(placed)
-                    .is_some_and(|entry| entry.id == admission.detail.computer)
-            });
-        if card["admission_run_id"] != id
-            || !same_host
-            || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
-        {
-            return Err("launcher admission differs from the placed writer identity".into());
-        }
+    if !super::launch_claim::registered(card) {
+        return Err("launcher admission missing".into());
+    }
+    let admission = chain_record::read_bound::<Admission>(&state, id, None)
+        .map_err(|error| error.to_string())?
+        .filter(|receipt| super::batch_services::launch_owned(&receipt.detail))
+        .ok_or("launcher admission missing")?;
+    super::launch_claim::bind(&admission, card, &args.items)?;
+    let placed = record["host"].as_str().ok_or("writer computer missing")?;
+    let same_host = admission.detail.computer == placed
+        || crate::worker_liveness::registry().is_ok_and(|registry| {
+            registry
+                .resolve(placed)
+                .is_some_and(|entry| entry.id == admission.detail.computer)
+        });
+    if card["admission_run_id"] != id
+        || !same_host
+        || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
+    {
+        return Err("launcher admission differs from the placed writer identity".into());
     }
     if pins["base"] != args.base || pins["batch_key"] != args.batch_key {
         return Err("batch base or key differs from the admitted card".into());
     }
-    let resume = record["batch_steps_file"].is_string();
     if !resume && args.items.len() != 1 {
         return Err(ONE_ITEM.into());
     }
+    record["native_request_sha256"] = json!(digest);
     let lane = text(card, "push_ref")?;
     let branch = lane
         .strip_prefix("refs/heads/lane/")
@@ -424,11 +414,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             commands::refuse_start(record, &path, 8, reason.clone())?;
             return Err(reason);
         }
-    }
-    if !launched {
-        let reason = "launcher admission missing".to_owned();
-        commands::refuse_start(record, &path, 5, reason.clone())?;
-        return Err(reason);
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
@@ -553,14 +538,13 @@ fn resume_batches(state: &Path, waiting_only: bool) {
     }
 }
 
-/// Release only a matching local legacy admission whose epochs were supplied by the caller.
-fn release_supplied_epochs(
+/// Identify the old local admission whose run may be finalized without releasing its epochs.
+fn matches_supplied_admission(
     state: &Path,
     run: &str,
     card: &Value,
     args: &Args,
     epochs: &BTreeMap<String, u64>,
-    reason: &str,
 ) -> Result<bool, String> {
     let Some(admission) =
         chain_record::read::<Admission>(state, run).map_err(|error| error.to_string())?
@@ -576,15 +560,6 @@ fn release_supplied_epochs(
         return Err("caller-supplied epochs do not match a local admission".into());
     }
     super::launch_claim::bind(&admission, card, &args.items)?;
-    if admission.common.state != "released" {
-        let service = super::launch_claim::services(
-            admission.common.repository.clone(),
-            admission.detail.base_commit.clone(),
-            run,
-            args.repo.clone(),
-        );
-        super::claim_watch::release(state, admission, &service, reason, chrono::Utc::now(), None)?;
-    }
     Ok(true)
 }
 

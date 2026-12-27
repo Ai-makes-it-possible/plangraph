@@ -1,6 +1,5 @@
 /// Give registration fixtures the same host-relative cutoff as Python's local adapter.
-#[cfg(target_os = "linux")]
-pub(crate) fn local_cutoff(seconds: f64) -> f64 {
+pub(super) fn local_cutoff(seconds: f64) -> f64 {
     let mut tick = libc::timespec {
         tv_sec: 0,
         tv_nsec: 0,

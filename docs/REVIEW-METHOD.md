@@ -193,6 +193,10 @@ Plangraph checkout in the host registry or through the installed Python package.
 
 ### Review a landed head
 
+The shared review and landing reader resolves Writer trailers through the model
+family table, including historical model aliases with free-form run notes.
+An empty trailer or one without an unambiguous family blocks writer attribution.
+
 Pass the original comparison with `plangraph review --repo PATH --base BASE
 --head HEAD --item KEY`. If the head is behind main, the CLI checks that the
 base is an ancestor of the reviewed head and that the head is contained in

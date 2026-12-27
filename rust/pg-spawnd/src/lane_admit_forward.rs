@@ -13,6 +13,23 @@ pub(super) const BOOT_ID_PATH: &str = "/proc/sys/kernel/random/boot_id";
 const UPTIME_PATH: &str = "/proc/uptime";
 const TRANSPORT_MARGIN: Duration = Duration::from_secs(2);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const CLOCK_COMMAND: &str = r#"
+binary=$(command -v pg-spawnd) || binary="$HOME/.local/bin/pg-spawnd"
+exec "$binary" lane-admit --clock
+"#;
+// Main's adapter supplies neither admission_until nor starter_pid to Rust registration.
+const CHECK_AND_LAUNCH: &str = r#"
+case ${PYTHONPATH-} in
+    ''|*:*) ;;
+    *) source=$PYTHONPATH/plangraph/spawner/overflow.py
+       if /usr/bin/grep -qw -- admission_until "$source" && /usr/bin/grep -qw -- starter_pid "$source"; then
+           exec "$@"
+       fi ;;
+esac
+ended=$(/bin/date +%s)
+printf '{"run_id":"%s","run_kind":"native-codex","status":"refused","exit_code":2,"reason":"remote_admission_source_incompatible","owner_freshness":"current","receipt_complete":true,"started":%s,"ended":%s}\n' "$PG_SPAWND_BATCH_RUN_ID" "$ended" "$ended"
+exit 2
+"#;
 
 #[derive(Debug)]
 enum PreparationError {
@@ -23,14 +40,14 @@ enum PreparationError {
 }
 
 impl PreparationError {
-    /// A settled probe failure follows the launch receipt path without polling for a writer.
-    fn receipt(self, run: &str) -> Value {
+    /// A refusal before dispatch supplies no run identity for the origin to adopt.
+    fn receipt(self) -> Value {
         let (reason, error) = match self {
             Self::Expired => {
-                return json!({"run_id":run,"status":"refused","reason":"base_admission_timeout"});
+                return json!({"status":"refused","reason":"base_admission_timeout"});
             }
             Self::InvalidRequest => {
-                return json!({"run_id":run,"status":"refused","reason":"invalid_forwarded_admission_request"});
+                return json!({"status":"refused","reason":"invalid_forwarded_admission_request"});
             }
             Self::ProbeFailed => (
                 "remote_admission_probe_failed",
@@ -41,9 +58,7 @@ impl PreparationError {
                 "the target cannot bound a forwarded start: unreadable SSH admission clock sample",
             ),
         };
-        let ended = now();
-        json!({"run_id":run,"run_kind":"native-codex","status":"failed","exit_code":2,
-            "started":ended,"ended":ended,"reason":reason,"error":error})
+        json!({"status":"refused","exit_code":2,"reason":reason,"error":error})
     }
 }
 
@@ -59,7 +74,7 @@ fn uptime(text: &str) -> Option<Duration> {
     Duration::try_from_secs_f64(text.split_whitespace().next()?.parse().ok()?).ok()
 }
 
-/// Advertise bounded forwarding and read the clock used to validate its deadline.
+/// Sample the target's suspend-aware clock before the final launch connection opens.
 pub(super) fn write_clock_sample(out: &mut dyn Write) -> Result<(), String> {
     let boot = std::fs::read_to_string(BOOT_ID_PATH).map_err(|error| error.to_string())?;
     let tick = std::fs::read_to_string(UPTIME_PATH).map_err(|error| error.to_string())?;
@@ -69,15 +84,24 @@ pub(super) fn write_clock_sample(out: &mut dyn Write) -> Result<(), String> {
 
 /// Count from the target's own clock sample, including time spent opening the launch channel.
 pub(super) fn target_remaining(value: &str) -> Option<Duration> {
+    let current_boot = std::fs::read_to_string(BOOT_ID_PATH).ok()?;
+    let tick = uptime(&std::fs::read_to_string(UPTIME_PATH).ok()?)?;
+    target_remaining_at(value, current_boot.trim(), tick)
+}
+
+pub(super) fn target_remaining_at(
+    value: &str,
+    current_boot: &str,
+    tick: Duration,
+) -> Option<Duration> {
     let (boot, rest) = value.split_once(':')?;
     let (sample, budget) = rest.split_once(':')?;
     let sample = Duration::try_from_secs_f64(sample.parse().ok()?).ok()?;
     let budget = seconds(budget.parse().ok()?)?;
-    let current_boot = std::fs::read_to_string(BOOT_ID_PATH).ok()?;
-    if boot.is_empty() || boot != current_boot.trim() {
+    if boot.is_empty() || boot != current_boot {
         return None;
     }
-    let elapsed = uptime(&std::fs::read_to_string(UPTIME_PATH).ok()?)?.checked_sub(sample)?;
+    let elapsed = tick.checked_sub(sample)?;
     budget.checked_sub(elapsed)
 }
 
@@ -94,21 +118,51 @@ fn launch_budget(deadline: Instant) -> Result<Duration, PreparationError> {
 fn launch_payload(
     remote: &str,
     body: Option<&str>,
+    step: &Value,
     original: &str,
     deadline: Instant,
     ssh: impl Fn(&str) -> Command,
 ) -> Result<(String, Option<String>), PreparationError> {
     let budget = launch_budget(deadline)?;
-    let probe = "pg-spawnd lane-admit --clock";
-    let probe = if body.is_some() {
-        let runner = remote
-            .strip_suffix(" pg-spawnd steps")
-            .ok_or(PreparationError::InvalidRequest)?;
-        format!("{runner} {probe}")
+    step["env"]["PYTHONPATH"]
+        .as_str()
+        .filter(|source| !source.is_empty())
+        .ok_or(PreparationError::InvalidRequest)?;
+    let mut plan = body
+        .map(serde_json::from_str::<Value>)
+        .transpose()
+        .map_err(|_| PreparationError::InvalidRequest)?;
+    let mut shell_prefix_len = 0;
+    let (probe, probe_body) = if let Some(plan) = &plan {
+        if plan["steps"].as_array().map(Vec::as_slice) != Some(std::slice::from_ref(step)) {
+            return Err(PreparationError::InvalidRequest);
+        }
+        let mut probe = plan.clone();
+        probe["steps"] = json!([{"argv":["/bin/sh", "-c", CLOCK_COMMAND],
+            "cwd":step["cwd"]}]);
+        (remote.to_owned(), Some(probe.to_string()))
     } else {
-        probe.into()
+        let begin = step["receipt"]["begin"]
+            .as_str()
+            .and_then(|begin| shlex::try_quote(begin).ok())
+            .ok_or(PreparationError::InvalidRequest)?;
+        // The receipt begins immediately after the env-file and checkout prefix.
+        let marker = format!(" && printf '%s\\n' {begin} && {{ ");
+        let (prefix, _) = remote
+            .rsplit_once(&marker)
+            .ok_or(PreparationError::InvalidRequest)?;
+        shell_prefix_len = prefix.len();
+        let clock = shlex::try_quote(CLOCK_COMMAND).expect("static clock command");
+        (
+            format!("{{ {prefix}; }} >/dev/null && /bin/sh -c {clock}"),
+            None,
+        )
     };
-    let reply = crate::adapter::run_command_input(ssh(&probe), budget.min(PROBE_TIMEOUT), None);
+    let reply = crate::adapter::run_command_input(
+        ssh(&probe),
+        budget.min(PROBE_TIMEOUT),
+        probe_body.as_deref(),
+    );
     // The target sampled before this reply arrived. Charging the next connection to that
     // sample makes its cutoff earlier than ours even if SSH or WSL startup is slow.
     let remaining = launch_budget(deadline)?;
@@ -136,23 +190,28 @@ fn launch_payload(
         sample.as_secs_f64(),
         remaining.as_secs_f64()
     );
-    if let Some(body) = body {
-        let mut plan: Value =
-            serde_json::from_str(body).map_err(|_| PreparationError::InvalidRequest)?;
-        let value = plan
-            .pointer_mut(&format!("/steps/0/env/{UNTIL}"))
-            .ok_or(PreparationError::InvalidRequest)?;
-        if *value != original {
-            return Err(PreparationError::InvalidRequest);
-        }
-        *value = json!(bound);
+    if let Some(plan) = &mut plan {
+        let launch = &mut plan["steps"][0];
+        launch["env"][UNTIL] = json!(bound);
+        launch["argv"]
+            .as_array_mut()
+            .ok_or(PreparationError::InvalidRequest)?
+            .splice(
+                ..0,
+                ["/bin/sh", "-c", CHECK_AND_LAUNCH, "sh"].map(|arg| json!(arg)),
+            );
         Ok((remote.into(), Some(plan.to_string())))
     } else {
         let assignment = format!("{UNTIL}={original}");
-        let (before, after) = remote
+        let (prefix, launch) = remote.split_at(shell_prefix_len);
+        let (before, after) = launch
             .split_once(&assignment)
             .ok_or(PreparationError::InvalidRequest)?;
-        Ok((format!("{before}{UNTIL}={bound}{after}"), None))
+        let guard = shlex::try_quote(CHECK_AND_LAUNCH).expect("static launch guard");
+        Ok((
+            format!("{prefix}{before}{UNTIL}={bound} /bin/sh -c {guard} sh{after}"),
+            None,
+        ))
     }
 }
 
@@ -212,12 +271,12 @@ pub(super) fn execute(request: &Value, out: &mut dyn Write) -> Result<(), String
         let budget = seconds(value).ok_or(PreparationError::InvalidRequest)?;
         // The parent still has to read the receipt, dispose of staging and save the origin copy.
         let deadline = began + budget.saturating_sub(Duration::from_secs(8));
-        let payload = launch_payload(remote, body, original, deadline, ssh)?;
+        let payload = launch_payload(remote, body, step, original, deadline, ssh)?;
         Ok((payload, deadline.saturating_duration_since(Instant::now())))
     };
     let ((remote, body), budget) = match prepare() {
         Ok(prepared) => prepared,
-        Err(error) => return write_receipt(out, begin, end, &error.receipt(run)),
+        Err(error) => return write_receipt(out, begin, end, &error.receipt()),
     };
     forward_with(out, begin, end, run, budget, || {
         crate::adapter::run_command_input(ssh(&remote), budget, body.as_deref())
@@ -234,7 +293,7 @@ fn forward_with(
     hop: impl FnOnce() -> Result<(i32, Vec<u8>, String), crate::errors::ToolError>,
 ) -> Result<(), String> {
     let row = if budget <= TRANSPORT_MARGIN {
-        PreparationError::Expired.receipt(run)
+        PreparationError::Expired.receipt()
     } else {
         let started = now();
         if let Ok((_, bytes, _)) = hop() {
@@ -268,79 +327,15 @@ fn valid_receipt(text: &str, begin: &str, end: &str) -> bool {
         first < last
             && serde_json::from_str::<Value>(&lines[first + 1..last].join("\n")).is_ok_and(
                 |record| {
-                    record["run_id"]
-                        .as_str()
-                        .is_some_and(pg_worker_core::run::record::valid_run_id)
+                    record["status"] == "refused"
+                        || record["run_id"]
+                            .as_str()
+                            .is_some_and(pg_worker_core::run::record::valid_run_id)
                 },
             )
     })
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Staging that spent the deadline never sends the writer launch.
-    #[test]
-    fn an_elapsed_forward_deadline_does_not_contact_the_target() {
-        let mut output = Vec::new();
-        forward_with(
-            &mut output,
-            "BEGIN",
-            "END",
-            "run-fixture",
-            Duration::ZERO,
-            || panic!("an expired launch reached SSH"),
-        )
-        .unwrap();
-        assert!(String::from_utf8(output)
-            .unwrap()
-            .contains("\"status\":\"refused\""));
-    }
-
-    /// A missing reply keeps the run ID sent in the request.
-    #[test]
-    fn an_unreadable_forward_receipt_keeps_the_target_identity() {
-        let mut output = Vec::new();
-        forward_with(
-            &mut output,
-            "BEGIN",
-            "END",
-            "run-fixture",
-            Duration::from_secs(10),
-            || Ok((255, b"BEGIN\n".to_vec(), String::new())),
-        )
-        .unwrap();
-        let output = String::from_utf8(output).unwrap();
-        assert!(valid_receipt(&output, "BEGIN", "END"));
-        let row: Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
-        assert_eq!(row["run_id"], "run-fixture");
-        assert_eq!(row["receipt_outstanding"], true);
-    }
-
-    /// The WSL relay samples the guest and puts the bound budget in its step environment.
-    #[cfg(unix)]
-    #[test]
-    fn wsl_forward_binds_the_guest_clock_sample() {
-        let remote =
-            "wsl.exe --distribution fixture --exec /usr/bin/env PATH=/usr/bin pg-spawnd steps";
-        let body =
-            json!({"cwd":"/fixture","steps":[{"env":{(UNTIL):"90"},"argv":["spawn"]}]}).to_string();
-        let (command, body) = launch_payload(remote, Some(&body), "90", Instant::now() + Duration::from_secs(90), |probe| {
-            assert_eq!(probe, "wsl.exe --distribution fixture --exec /usr/bin/env PATH=/usr/bin pg-spawnd lane-admit --clock");
-            let mut reply = Command::new("printf");
-            reply.args(["%s\n", "00000000-0000-0000-0000-000000000000", "12.34 2.34"]);
-            reply
-        }).unwrap();
-        assert_eq!(command, remote);
-        let plan: Value = serde_json::from_str(&body.unwrap()).unwrap();
-        assert_eq!(plan["cwd"], "/fixture");
-        assert_eq!(plan["steps"][0]["argv"], json!(["spawn"]));
-        let remaining = plan["steps"][0]["env"][UNTIL]
-            .as_str()
-            .unwrap()
-            .strip_prefix("00000000-0000-0000-0000-000000000000:12.34:")
-            .unwrap();
-        assert!((80.0..88.0).contains(&remaining.parse::<f64>().unwrap()));
-    }
-}
+#[path = "lane_admit_forward_tests.rs"]
+mod tests;

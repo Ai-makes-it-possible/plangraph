@@ -69,14 +69,21 @@ fn every_writer_family_of_the_range_comes_from_its_trailers() {
 }
 
 #[test]
-fn a_writer_trailer_cannot_hide_a_second_author_in_brackets() {
+fn a_writer_trailer_accepts_legacy_notes_and_family_aliases() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     git(repo, &["init", "-q", "-b", "main"]);
     commit(repo, "base.txt", "base");
-    for (index, trailer) in [
-        "Writer: gpt-6.2 (edits by cohere command r)",
-        "Writer: gpt-6.2\n  edits by cohere command r",
+    for (index, (trailer, family)) in [
+        ("Writer: gpt-6.2 (edits by cohere command r)", "openai"),
+        ("Writer: gpt-6.2\n  edits by cohere command r", "openai"),
+        ("Writer: gemini fixture", "google"),
+        ("Writer: subq fixture", "subq"),
+        ("Writer: Sonnet legacy review", "anthropic"),
+        (
+            "Writer: claude/gpt-6.2-sol (native-codex spawner run)",
+            "openai",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -84,21 +91,35 @@ fn a_writer_trailer_cannot_hide_a_second_author_in_brackets() {
         let parent = git(repo, &["rev-parse", "HEAD"]);
         commit(repo, &format!("{index}.txt"), &format!("edit\n\n{trailer}"));
         let head = git(repo, &["rev-parse", "HEAD"]);
-        assert!(writer_families(repo, &parent, &head, &[], &python)
-            .unwrap_err()
-            .contains("malformed Writer trailer"));
+        assert_eq!(
+            writer_families(repo, &parent, &head, &[], &python).unwrap(),
+            [family]
+        );
     }
 }
 
 #[test]
-fn a_writer_trailer_cannot_disguise_a_model_as_a_run_label() {
+fn writer_trailers_without_an_unambiguous_family_are_refused() {
     let sha = "a".repeat(40);
-    for writer in [
-        "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219)",
-        "gpt-6.2-sol claude-3-7-sonnet-20250219 (codex)",
-        "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219 hand edit)",
-        "codex/gpt-6.2-sol (claude-sonnet-5-6 spawner run)",
-        "claude/gpt-6.2-sol (native-codex spawner run)",
+    for (writer, reason) in [
+        ("", "malformed Writer trailer"),
+        ("fixture only", "unknown writer family"),
+        (
+            "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219)",
+            "unknown writer family",
+        ),
+        (
+            "gpt-6.2-sol claude-3-7-sonnet-20250219 (codex)",
+            "unknown writer family",
+        ),
+        (
+            "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219 hand edit)",
+            "unknown writer family",
+        ),
+        (
+            "codex/gpt-6.2-sol (claude-sonnet-5-6 spawner run)",
+            "unknown writer family",
+        ),
     ] {
         let result = delta_commit_families(std::slice::from_ref(&sha), &python, &|_| {
             Ok(
@@ -107,7 +128,7 @@ fn a_writer_trailer_cannot_disguise_a_model_as_a_run_label() {
             )
         });
         assert!(
-            matches!(result, Err(error) if error.contains("malformed Writer trailer")),
+            matches!(result, Err(error) if error.contains(reason)),
             "{writer}"
         );
     }

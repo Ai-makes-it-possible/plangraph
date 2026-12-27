@@ -31,10 +31,10 @@ fn local_lane_environment(command: &mut Command) -> &mut Command {
 }
 
 #[cfg(target_os = "linux")]
-#[path = "../../test_support/admission_clock.rs"]
-mod admission_clock;
+#[path = "common/admission_cutoff.rs"]
+mod admission_cutoff;
 #[cfg(target_os = "linux")]
-use admission_clock::local_cutoff;
+use admission_cutoff::local_cutoff;
 
 /// The verb as the Python launch boundary calls it: JSON on stdin, the card to register on stdout.
 fn lane_admit(state: &Path, prompt: &str, card: Value) -> Result<Value, String> {

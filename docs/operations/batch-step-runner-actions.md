@@ -10,10 +10,10 @@ The local adapter supplies a monotonic cutoff for registration, including replay
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.
 Direct registration fixtures sample the same local monotonic clock for each launch.
 
-Direct `batch-steps` calls require the launcher admission receipt and refuse a
-registration whose starter still owns the run. A resume with caller-supplied
-batch epochs is refused. Once its matching local admission is released, the
-run record ends with the refusal reason.
+Direct `batch-steps` calls require a saved run and its launcher admission
+receipt. They refuse a registration whose starter still owns the run. A resume
+with caller-supplied batch epochs ends the matching local run with the refusal
+reason and leaves the epochs with the caller.
 
 The worktree step checks the 5 GB native writer floor before and after creation. It verifies and reuses an existing registered detached worktree, including after interruption before the worktree step was saved. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt, and reuses that reservation when the forge still advertises both.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically. For claims acquired at launch, the runner checks Keeper directly before reserving or pushing a branch, creating its pull request, and storing the merge queue handover. A refusal ends the step with Keeper's reason.

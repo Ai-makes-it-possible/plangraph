@@ -8,3 +8,4 @@
 - The queue carries forward prior sends and refuses a completed independent HIGH even before the writer publishes its vote.
 - The settings page names the landing queue's pull request scope and test run cancellation mode.
 - A deferred review releases its writer place, preserves its checked head and resumes on the next eligible pass. Review recovery settles expired launches and reuses a saved verdict across step attempts.
+- Historical Writer trailers with model aliases and run notes remain readable in review and landing. A direct batch invocation requires saved launcher admission and a saved run.

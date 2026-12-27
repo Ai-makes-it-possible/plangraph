@@ -141,19 +141,20 @@ const SPAWNER_RUN: &str = " spawner run";
 /// Render the attribution requested in a feeder brief.
 pub fn spawner_writer_trailer(harness: &str, model: &str, leg: &str) -> String {
     let with_leg = format!("{harness}/{model} ({leg}{SPAWNER_RUN})");
-    if writer_model(&with_leg).is_some() {
+    if spawner_label_matches(&with_leg) {
         format!("Writer: {with_leg}")
     } else {
         format!("Writer: {harness}/{model}")
     }
 }
 
-/// The model is a single token. A run identifier and its label carry no authorship.
-fn writer_model(value: &str) -> Option<&str> {
-    let mut words = value.splitn(3, ' ');
-    let model = words.next()?;
+/// Include the generated route label only when it agrees with the declared model.
+fn spawner_label_matches(value: &str) -> bool {
+    let Some((model, tail)) = value.split_once(" (") else {
+        return false;
+    };
     let mut components = model.rsplit('/');
-    let name = components.next()?;
+    let name = components.next().unwrap_or_default();
     if !crate::writer_publish::valid_writer_model(name)
         || components.any(|prefix| {
             let claude_harness = prefix == "claude" && name.starts_with("claude-");
@@ -161,42 +162,25 @@ fn writer_model(value: &str) -> Option<&str> {
                 && (!crate::writer_publish::valid_writer_model(prefix) || model_label(prefix))
         })
     {
-        return None;
+        return false;
     }
-    if let Some(leg) = value
-        .strip_prefix(model)
-        .and_then(|tail| tail.strip_prefix(" ("))
-        .and_then(|tail| tail.strip_suffix(')'))
+    let Some(leg) = tail
+        .strip_suffix(')')
         .and_then(|label| label.strip_suffix(SPAWNER_RUN))
-    {
-        let harness = model.split_once('/')?.0;
-        let leg_model = leg
-            .strip_prefix(harness)
-            .and_then(|tail| tail.strip_prefix('-'))
-            .unwrap_or(leg);
-        return (label_token(leg)
-            && (!model_label(leg)
-                || without_effort(leg).eq_ignore_ascii_case(without_effort(name))
-                || without_effort(leg_model).eq_ignore_ascii_case(without_effort(name))))
-        .then_some(model);
-    }
-    let run = words.next();
-    let note = words.next();
-    if run.is_some_and(|run| !matches!(run, "low" | "medium" | "high" | "xhigh") && !writer_id(run))
-        || note.is_some_and(|note| {
-            !run.is_some_and(writer_id)
-                || !note
-                    .strip_prefix('(')
-                    .and_then(|note| note.strip_suffix(')'))
-                    .is_some_and(|label| {
-                        matches!(label, "codex" | "claude")
-                            || session_label(label.strip_suffix(" hand edit").unwrap_or(label))
-                    })
-        })
-    {
-        return None;
-    }
-    Some(model)
+    else {
+        return false;
+    };
+    let Some((harness, _)) = model.split_once('/') else {
+        return false;
+    };
+    let leg_model = leg
+        .strip_prefix(harness)
+        .and_then(|tail| tail.strip_prefix('-'))
+        .unwrap_or(leg);
+    label_token(leg)
+        && (!model_label(leg)
+            || without_effort(leg).eq_ignore_ascii_case(without_effort(name))
+            || without_effort(leg_model).eq_ignore_ascii_case(without_effort(name)))
 }
 
 fn without_effort(model: &str) -> &str {
@@ -240,36 +224,6 @@ fn model_label(value: &str) -> bool {
             .next()
             .is_some_and(|stem| STEMS.contains(stem))
     }) || STEMS.contains(&lower) && lower.bytes().any(|byte| byte.is_ascii_digit())
-}
-
-fn writer_id(value: &str) -> bool {
-    crate::run::record::valid_run_id(value)
-        || ["session_", "ses_"].iter().any(|prefix| {
-            value.strip_prefix(prefix).is_some_and(|tail| {
-                !tail.is_empty() && tail.bytes().all(|byte| byte.is_ascii_alphanumeric())
-            })
-        })
-        || (value.len() == 36
-            && value.bytes().enumerate().all(|(index, byte)| {
-                if matches!(index, 8 | 13 | 18 | 23) {
-                    byte == b'-'
-                } else {
-                    byte.is_ascii_hexdigit()
-                }
-            }))
-        || session_label(value)
-}
-
-fn session_label(value: &str) -> bool {
-    value.rsplit_once('-').is_some_and(|(label, number)| {
-        !model_label(value)
-            && !label.is_empty()
-            && label
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-            && number.len() >= 4
-            && number.bytes().all(|byte| byte.is_ascii_digit())
-    })
 }
 
 fn short(sha: &str) -> &str {
@@ -402,7 +356,7 @@ fn read_commit_families(
     read_log: &GitLogReader<'_>,
 ) -> Result<RangeFamilies, String> {
     // Merge commits are read too: their Writer trailers name who resolved the merge.
-    let format = "--format=%H%n%P%n%an%n%ae%n%(trailers:unfold,separator=%x0a)";
+    let format = "--format=%H%n%P%n%an%n%ae%n%(trailers:separator=%x0a)";
     let mut args = vec!["log", "-z", format];
     args.extend_from_slice(revs);
     let raw = read_log(&args)?;
@@ -436,13 +390,13 @@ fn read_commit_families(
             let val = val.trim().to_owned();
             match key.trim().to_ascii_lowercase().as_str() {
                 "writer" => {
-                    let model = writer_model(&val).ok_or_else(|| {
-                        format!(
+                    if val.is_empty() {
+                        return Err(format!(
                             "refused: malformed Writer trailer on {}",
                             short(&commit.sha)
-                        )
-                    })?;
-                    commit.writers.push(model.to_owned());
+                        ));
+                    }
+                    commit.writers.push(val);
                 }
                 "hand-edit" => commit.hand_edits.push(val),
                 "author" | "co-authored-by" | "signed-off-by" => commit.fallback.push(val),

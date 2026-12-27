@@ -12,8 +12,8 @@ use pg_worker_core::test_postgres::{
 };
 pub(crate) use registration::awaiting_supervisor;
 #[cfg(target_os = "linux")]
-pub(crate) use registration::{check_starter, supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
-use serde_json::Value;
+pub(crate) use registration::{check_starter, check_supervisor_cutoff, ABANDONED, SUPERVISOR_LOG};
+use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
@@ -64,7 +64,7 @@ pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
     })
 }
 
-/// Admit a launch on stdin against `--state`, or sample the target clock with `--clock`.
+/// Admit a launch on stdin or sample the target clock.
 pub(crate) fn execute(
     args: &[String],
     input: impl Read,
@@ -112,34 +112,78 @@ fn execute_with(
         return Err("lane-admit input needs a string prompt and an object card".into());
     }
     // The options no host state decides are refused before any run record is read.
-    crate::native_writer_host::check_launch_card(&args["card"])?;
+    let card_check = crate::native_writer_host::check_launch_card(&args["card"]);
     let result = if let Some(launch) = launch {
-        pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
-            .map_err(|error| error.message)?;
-        if !claims_at_launch(&args["card"], std::env::consts::OS) {
-            return Err(
-                "launch registration requires a Linux batch without supplied epochs".into(),
-            );
-        }
-        crate::card_sandbox::refuse(&args["card"])?;
-        let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
-        card.remove("admission_run_id");
-        card.remove("lane_admitted");
-        let mut launch = launch
-            .as_object()
-            .ok_or("invalid launch registration")?
-            .clone();
-        launch.extend(args.clone());
-        registration::register(
-            &state,
-            &Value::Object(launch),
-            &args,
-            |state, args, deadline| admit(state, args, Some(deadline)),
-        )?
+        (|| {
+            card_check?;
+            pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
+                .map_err(|error| error.message)?;
+            if !claims_at_launch(&args["card"], std::env::consts::OS) {
+                return Err(
+                    "launch registration requires a Linux batch without supplied epochs".into(),
+                );
+            }
+            crate::card_sandbox::refuse(&args["card"])?;
+            let card = args.get_mut("card").unwrap().as_object_mut().unwrap();
+            card.remove("admission_run_id");
+            card.remove("lane_admitted");
+            let mut registration = launch
+                .as_object()
+                .ok_or("invalid launch registration")?
+                .clone();
+            registration.extend(args.clone());
+            registration::register(
+                &state,
+                &Value::Object(registration),
+                &args,
+                |state, args, deadline| admit(state, args, Some(deadline)),
+            )
+        })()
+        .or_else(|error| forwarded_refusal(&state, launch, error))?
     } else {
+        card_check?;
         admit(&state, &args, None).map_err(admission_message)?["card"].clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
+}
+
+/// Make a prepublication refusal queryable even when SSH loses the reply.
+fn forwarded_refusal(state: &Path, launch: &Value, error: String) -> Result<Value, String> {
+    let Some((run, directory)) = std::env::var(forward::RUN_ID)
+        .ok()
+        .and_then(|run| {
+            let directory = pg_worker_core::run::record::run_dir(state, &run).ok()?;
+            Some((run, directory))
+        })
+        .filter(|_| launch["start"] == true && launch["record"].is_object())
+    else {
+        return Err(error);
+    };
+    let now = pg_worker_core::run::finalize::now();
+    let mut row = launch["record"].clone();
+    row["run_id"] = json!(run);
+    row["run_kind"] = json!("native-codex");
+    row["role"] = json!("implement");
+    row["status"] = json!("refused");
+    row["exit_code"] = json!(2);
+    row["started"] = json!(now);
+    row["ended"] = json!(now);
+    row["owner_freshness"] = json!("current");
+    row["receipt_complete"] = json!(true);
+    row["reason"] = json!(if error.starts_with(NO_WRITER_PLACE) {
+        "no_writer_place"
+    } else {
+        &error
+    });
+    row["error"] = json!(error);
+    registration::scrub_record(&mut row);
+    match crate::records::save_initial_receipt(state, &directory, &row, std::time::Duration::ZERO) {
+        Ok(saved) if saved["status"] == "refused" => Ok(registration::response(saved, false)),
+        Ok(_) => Err(error),
+        Err(storage) => Err(format!(
+            "{error}; could not save forwarded refusal: {storage}"
+        )),
+    }
 }
 
 /// Apply the lane guard and, for launches, bind the Keeper claim to the run.

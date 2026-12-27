@@ -9,7 +9,9 @@ fn batch_steps_records_its_checkout_under_the_work_root() {
     let drive = root.join("drive");
     fs::create_dir(&build).unwrap();
     fs::create_dir_all(drive.join("plangraph/worktrees")).unwrap();
-    let mut command = real_batch_steps_command(&fixture);
+    let direct = real_batch_steps_command(&fixture);
+    bind_fixture_admission(&fixture);
+    let mut command = registered_batch_steps_command(&direct, &fixture);
     pg_worker_core::executable_test_support::write_private_executable(
         fixture.root().join("bin/mountpoint"),
         "#!/bin/sh\nexit 0\n",

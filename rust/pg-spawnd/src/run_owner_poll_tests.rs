@@ -262,7 +262,7 @@ fn run_owner_wait_follows_a_remote_only_child() {
         let root = tempfile::tempdir().unwrap();
         pg_worker_core::executable_test_support::write_executable(
             root.path().join("ssh"),
-            "#!/bin/sh\ncase \"$7\" in 'pg-spawnd lane-admit --clock') printf '%s\\n' '00000000-0000-0000-0000-000000000000' '123.45 0.00'; exit 0;; esac\nexit 255\n",
+            "#!/bin/sh\ncase \"$7\" in *'lane-admit --clock'*) printf '%s\\n' '00000000-0000-0000-0000-000000000000' '123.45 0.00'; exit 0;; esac\nexit 255\n",
         );
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
@@ -286,9 +286,9 @@ fn run_owner_wait_follows_a_remote_only_child() {
         r#"{"hosts":[{"name":"fixture-owner","target":"fixture"},{"name":"other-owner","target":"other"}]}"#,
     ).unwrap();
     let mut result = Vec::new();
-    let request = json!({"alias":"fixture", "command":"PG_SPAWND_BATCH_ADAPTER_UNTIL=180 spawn",
+    let request = json!({"alias":"fixture", "command":"true && printf '%s\\n' BEGIN && { PG_SPAWND_BATCH_ADAPTER_UNTIL=180 spawn; }",
         "step":{"receipt":{"begin":"BEGIN","end":"END"},
-            "env":{"PG_SPAWND_BATCH_RUN_ID":"run-attempt","PG_SPAWND_BATCH_ADAPTER_UNTIL":"180"}}});
+            "env":{"PYTHONPATH":"/fixture/src","PG_SPAWND_BATCH_RUN_ID":"run-attempt","PG_SPAWND_BATCH_ADAPTER_UNTIL":"180"}}});
     crate::lane_admit::execute(
         &["--forward".into()],
         request.to_string().as_bytes(),
