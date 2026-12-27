@@ -1,5 +1,5 @@
 import { item, plan, stamp } from "./support/fixtures.ts"
-import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
+import { expect, noSidewaysOverflow, openAgentRows, test, touchTargets } from "./support/test.ts"
 
 const items = [item("alpha", "BUILD-1", "claimed", "BUILD", [], { title: "Build the frame" })]
 
@@ -7,13 +7,19 @@ test("Now renders standstills from the granted data file", async ({ app, page })
   if (page.viewportSize()?.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
   app.files["project-progress.json"] = {
     findings: [{ project: "demo<&>", cause: "No writer session", since: 1893588000 }],
-    unread: [{ project: "demo<&>", source: "Git commits" }],
+    unread: Array.from({ length: 9 }, (_, i) => ({ project: "demo<&>", source: i ? `Source ${i}` : "Git commits" })),
     sources: [],
   }
   await app.open("#/now")
   const findings = page.getByRole("region", { name: "Project progress" })
   await expect(findings.locator('[data-finding="no_progress"]')).toHaveCount(1)
   await expect(findings).toContainText("demo<&>")
+  await expect(findings.getByText("No writer session", { exact: false })).toBeHidden()
+  await expect(findings.getByText("9 sources could not be read", { exact: true })).toBeVisible()
+  await expect(findings.locator("li").filter({ visible: true })).toHaveCount(0)
+  await findings.getByText("9 sources could not be read", { exact: true }).click()
+  await expect(findings.locator("li").filter({ visible: true })).toHaveCount(9)
+  await findings.getByText("demo<&>", { exact: true }).click()
   await expect(findings).toContainText("No writer session")
   await expect(findings.locator("time")).toHaveAttribute("datetime", new Date(1893588000_000).toISOString())
   await expect(findings).toContainText("Git commits for demo<&> could not be read")
@@ -21,6 +27,7 @@ test("Now renders standstills from the granted data file", async ({ app, page })
 })
 
 test("Now distinguishes absent project progress from unreadable data", async ({ app, page }) => {
+  await expect(page.getByRole("region", { name: "Project progress" })).toHaveCount(0)
   const response = page.waitForResponse("**/project-progress.json")
   await app.open("#/now")
   expect((await response).status()).toBe(404)
@@ -80,6 +87,8 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   const one = cards.filter({ has: page.getByRole("heading", { name: "host-one" }) })
   await expect(one.getByTestId("run")).toHaveCount(2)
   await expect(one.getByText("2 runs read", { exact: true })).toBeVisible()
+  await expect(one.getByTestId("run").filter({ visible: true })).toHaveCount(0)
+  await openAgentRows(page)
   const run = one.getByTestId("run").filter({ hasText: "model-a" }).filter({ hasText: "BUILD-1" })
   await expect(run).toContainText("Claude session")
   await expect(run).toContainText("Build the frame")
@@ -96,7 +105,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
   await expect(two.getByTestId("load")).toContainText("not measured")
-  await expect(cards.filter({ hasText: "host-three" })).toContainText("No runs in the spawner's records.")
+  await expect(cards.filter({ hasText: "host-three" }).locator('[aria-label="Agents"] > p')).toHaveText(["claude", "codex", "agy", "opencode"])
   await expect(cards.filter({ hasText: "host-three" }).getByText("0 runs", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
@@ -113,7 +122,7 @@ test("WEB-NEXT-NOW: a host with a source that was not read is not said to run no
   const card = page.getByTestId("host-card")
   await expect(card).toContainText("Not read: sessions. Reading a file or folder of it is not allowed.")
   await expect(card.getByText("0 runs read", { exact: true })).toBeVisible()
-  await expect(card).toContainText("No runs in what could be read.")
+  await expect(card.locator('[aria-label="Agents"] > p')).toHaveText(["claude", "codex", "agy", "opencode"])
   await expect(card).not.toContainText("No runs in the spawner's records.")
 })
 
@@ -158,12 +167,14 @@ test("WEB-NOW-EVERY-AGENT-KIND: an agent started by hand says so and its place i
   app.files = { "plan.json": plan(items), "agents.json": { generated_at: stamp(60), hosts: [host("host-one", { agents, resources })] } }
   await app.open("#/now")
   const card = page.getByTestId("host-card")
+  await openAgentRows(page)
   const hand = card.getByTestId("run").filter({ hasText: "codex-41" })
   await expect(hand).toContainText("Codex")
   await expect(hand).toContainText("Started by hand")
   await expect(hand).toContainText("Folder build")
   await expect(card.getByTestId("run").filter({ hasText: "w1" })).not.toContainText("by hand")
-  await expect(card.getByTestId("load")).toContainText("2 of 5 places, and 1 agent started by hand")
+  await card.getByTestId("host-details").locator("summary").click()
+  await expect(card.getByTestId("host-details")).toContainText("2 of 5 places, and 1 agent started by hand")
   await noSidewaysOverflow(page)
 })
 
@@ -175,7 +186,9 @@ test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their numbe
   await app.open("#/now")
   const card = page.getByTestId("host-card").filter({ has: page.getByRole("heading", { name: "host-one" }) })
   await expect(card).toContainText("5 disks")
-  const rows = card.getByTestId("disk")
+  await expect(card.getByTestId("disk")).toHaveCount(5)
+  await card.getByTestId("host-details").locator("summary").click()
+  const rows = card.getByTestId("disk-detail")
   await expect(rows).toHaveCount(5)
   await expect(rows.nth(0)).toContainText("400 GB used, 550.5 GB free of 1007 GB")
   await expect(rows.nth(0)).toContainText("watched by admission")
@@ -204,6 +217,7 @@ test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is 
     },
   }
   await app.open("#/now")
+  await openAgentRows(page)
   const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
   await expect(run("silent")).toContainText("implement")
   await expect(run("silent").getByTestId("quiet")).toHaveText("No sign of life for 30 min")
@@ -234,6 +248,9 @@ test("WEB-NOW-TREE-AND-WAIT-REASON: the page draws who started whom across compu
     },
   }
   await app.open("#/now")
+  const treeSummary = page.getByText(/Who started whom \(2\)/)
+  await expect(page.getByTestId("tree").filter({ visible: true })).toHaveCount(0)
+  await treeSummary.click()
   const trees = page.getByTestId("tree")
   await expect(trees).toHaveCount(2)
   const led = trees.filter({ hasText: "lane-lead" })
@@ -244,10 +261,19 @@ test("WEB-NOW-TREE-AND-WAIT-REASON: the page draws who started whom across compu
   const ended = trees.filter({ hasText: "lane-gone" })
   await expect(ended.getByTestId("node").nth(0)).toContainText("no longer running")
   await expect(ended.getByTestId("node").nth(1)).toContainText("Waits for an answer of the owner")
+  await openAgentRows(page)
   const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
   await expect(run("lane-writer")).toContainText("Parent: lane-lead")
   await expect(run("lane-writer")).toContainText("Waits for tests")
   await expect(run("lane-alone")).not.toContainText("Parent:")
   await expect(run("lane-alone")).not.toContainText("Waits for")
   await noSidewaysOverflow(page)
+})
+
+test("a readable and empty progress file adds no notice", async ({ app, page }) => {
+  app.files["project-progress.json"] = { findings: [], unread: [], sources: [] }
+  const finished = page.waitForResponse("**/project-progress.json")
+  await app.open("#/now")
+  await finished
+  await expect(page.getByRole("region", { name: "Project progress" })).toHaveCount(0)
 })

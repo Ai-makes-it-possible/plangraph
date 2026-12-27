@@ -309,10 +309,10 @@ describe("hosts", () => {
   test("resources are read in numbers and words; what is missing is not measured, never 0", () => {
     const [host] = readAgents({ hosts: [{ host: "a", resources: { cores: amount, memory_gb: { used: null, allowed: 24, total: null }, disk_gb: { used: 400 } } }] }).hosts
     expect(meters(host!.resources!)).toEqual([
-      { label: "Cores", text: "3.5 of 6 cores, machine has 12", share: 3.5 / 6 },
-      { label: "Memory", text: "use not measured, 24 GB memory allowed, machine size not measured", share: null },
-      { label: "Disk", text: "400 GB disk used, allowance not measured, machine size not measured", share: null },
-      { label: "Places", text: "not measured", share: null },
+      { label: "Cores", text: "3.5 of 6 cores, machine has 12", compact: "3.5 of 6 cores", allowed: 6, share: 3.5 / 6 },
+      { label: "Memory", text: "use not measured, 24 GB memory allowed, machine size not measured", compact: "use not measured, 24 GB memory allowed", allowed: 24, share: null },
+      { label: "Disk", text: "400 GB disk used, allowance not measured, machine size not measured", compact: "400 GB disk used, allowance not measured", allowed: null, share: null },
+      { label: "Places", text: "not measured", compact: "not measured", allowed: null, share: null },
     ])
     expect(readAgents({ hosts: [{ host: "a" }] }).hosts[0]!.resources).toBeNull()
   })

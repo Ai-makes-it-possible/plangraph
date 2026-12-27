@@ -237,7 +237,7 @@ The [Telemetry page](specs/WEB-TELEMETRY-PAGE.md) reads the existing landing dat
 
 If any of those variables appears in the render environment, the publisher logs one line per variable with its name and the collector environment file where it belongs.
 
-Each chart names a source that is not set, empty, unreadable or out of date. When the collector itself has stored no state for 3 hours, the chart names the collector's last record.
+The empty-chart disclosure names sources that are unset, empty or unreadable. Cards with stale data keep the source warning beside the plot. When the collector has stored no state for three hours, the card gives the collector's last record. The export dialog previews the filtered UTC rows before downloading them.
 
 The tick reports forge lookup failures as `renamed`, `access`, `time_limit` or
 `bad_answer`. A redirect supplies repository identity evidence only. Later ticks

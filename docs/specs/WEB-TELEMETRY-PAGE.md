@@ -7,7 +7,7 @@
 - evidence_after_deploy. The route fetches a bounded file only on entry. Failed sources yield a reason, and all charts expose their observed dates and missing coverage.
 
 ## Objective
-A lazy Telemetry page reads existing stores for seven measurements with UTC today, seven and thirty calendar-day spans.
+The Telemetry page starts with joined 24 h, 7 days, 30 days and Own range controls. Own accepts UTC dates and times. Range, grouping and available project, computer and model filters are in the address. Cards form two columns from 1,100 pixels. Kind groups tracks in one card per chart, with per-computer disk pictures. Computer and Project group the same series into their sections and put unassigned series last.
 
 ## Decision sources
 Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedules describe intended cadence. The controller's database, run roots and history are unavailable in this seat, so actual current coverage is unverified. The publisher reports coverage and observation dates from the data it finds.
@@ -29,12 +29,12 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer.
 
 ## Missing sources
-An empty chart shows its reason in place of the plot and table. The page distinguishes an unset source, an unreadable store and a collector without observations. The page follows a configured former name once the store has collected under the new name. The repository lookup and chart queries use the same SQLite snapshot. Collector-source freshness uses the clock after that snapshot opens. A chart with old data shows the last record date beside the plot. Load and writer charts use `agents_stale_seconds` from `configuration/settings-page.toml`. Other charts use the source states described in `docs/throughput-telemetry.md`.
+Empty charts are counted under one closed disclosure, with each name, source reason or unsupported filter inside. The page distinguishes an unset source, an unreadable store and a collector without observations. The page follows a configured former name once the store has collected under the new name. The repository lookup and chart queries use the same SQLite snapshot. Collector-source freshness uses the clock after that snapshot opens. A chart with old data shows the last record date beside the plot. Load and writer charts use `agents_stale_seconds` from `configuration/settings-page.toml`. Other charts use the source states described in `docs/throughput-telemetry.md`.
 
 Empty throughput charts distinguish an empty hourly store, a store with hourly readings for other repositories only, and a span with no readings for the selected repository. The message includes no repository names.
 
 ## Call paths
-live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
+live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. A card shows its latest reading, unit, axis limits and observed times. Point at a reading or use the arrow keys on the plot. Legend entries switch individual series and keep their colours when filtering. The info button shows the source, age and coverage. The export dialog opens with the page range and publishes CSV or JSON with the same fields as its preview. It follows the selected series and includes rows whose start is at or after From and before To. The dialog bounds the range to the published 30 daily or seven hourly days and shows the publication times. A stored weekly CI interval retains its original start and end.
 The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
 The release test checks that this timestamp falls within the publication run.
 
@@ -44,7 +44,7 @@ The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environ
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 
 ## Tests
-`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.

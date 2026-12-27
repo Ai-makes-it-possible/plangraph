@@ -5,6 +5,9 @@ import type { ItemIndex } from "./details"
 
 export interface Run {
   name: string | null
+  provider: string | null
+  role: string | null
+  project: string | null
   /** The role, or else what runs it. */
   kind: string
   model: string | null
@@ -44,12 +47,14 @@ export interface HostCard {
   /** What limits its disk, in words. */
   limit: string | null
   runs: Run[]
-  disks: { name: string; text: string; watched: boolean }[] | null
+  disks: (Disk & { text: string })[] | null
 }
 
 export interface Meter {
   label: string
   text: string
+  compact?: string
+  allowed?: number | null
   /** Used part of what is allowed, 0 to 1; null without both numbers. */
   share: number | null
 }
@@ -74,7 +79,7 @@ function meter(label: string, unit: string, { used, allowed, total }: Amount, ma
             ? `use ${missing}, ${units(allowed)} ${unit} allowed`
             : missing
   const size = !machine ? "" : total !== null ? `, machine has ${units(total)}` : main === missing ? "" : `, machine size ${missing}`
-  return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
+  return { label, text: main + size, compact: main, allowed, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
 export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = [], byHand = 0, number = basicNumber): Meter[] {
@@ -130,6 +135,9 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   const item = agent.item === null ? undefined : (index.byKey.get(agent.item) ?? index.byKey.get(`${agent.project}:${agent.item}`))
   return {
     name: agent.name,
+    provider: agent.runtime,
+    role: agent.role,
+    project: agent.project ?? item?.project ?? null,
     kind: agent.role ?? (agent.runtime === null ? "Agent" : (RUNTIMES[agent.runtime] ?? agent.runtime)),
     model: agent.model,
     item,
@@ -148,10 +156,11 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   }
 }
 
-function disk({ name, usedGb, freeGb, totalGb, watched, reason }: Disk, number: typeof basicNumber) {
+function disk(value: Disk, number: typeof basicNumber) {
+  const { usedGb, freeGb, totalGb, reason } = value
   const known = usedGb !== null && freeGb !== null && totalGb !== null
   const text = known ? `${figure(usedGb, number)} GB used, ${figure(freeGb, number)} GB free of ${figure(totalGb, number)} GB` : reasonWords(reason)
-  return { name, text, watched }
+  return { ...value, text }
 }
 
 /**

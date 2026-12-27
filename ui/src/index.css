@@ -170,3 +170,45 @@
 @keyframes appear {
   from { opacity: 0; }
 }
+
+/* Resource colours are shared by Now and Telemetry. Disk slots follow inventory order. */
+[data-kind="cpu"] { --kind-ink: #165bc4; }
+[data-kind="memory"] { --kind-ink: #6d35b1; }
+[data-kind="disk-0"] { --kind-ink: #af4c08; }
+[data-kind="disk-1"] { --kind-ink: #007a73; }
+[data-kind="disk-2"] { --kind-ink: #a52176; }
+[data-kind="disk-3"] { --kind-ink: #677418; }
+[data-kind="disk-4"] { --kind-ink: #744423; }
+[data-kind="disk-5"] { --kind-ink: #007696; }
+[data-kind="writers"] { --kind-ink: #247847; }
+[data-computer-colour="0"] { --computer-ink: #1857ae; }
+[data-computer-colour="1"] { --computer-ink: #ab4c12; }
+[data-computer-colour="2"] { --computer-ink: #00776c; }
+[data-computer-colour="3"] { --computer-ink: #8f327e; }
+[data-computer-colour="4"] { --computer-ink: #626e1a; }
+[data-computer-colour="5"] { --computer-ink: #4c358c; }
+
+@media (prefers-color-scheme: dark) {
+  [data-kind="cpu"] { --kind-ink: #7fb3ff; }
+  [data-kind="memory"] { --kind-ink: #c8a5ff; }
+  [data-kind="disk-0"] { --kind-ink: #f3a160; }
+  [data-kind="disk-1"] { --kind-ink: #56d2bc; }
+  [data-kind="disk-2"] { --kind-ink: #ee8bc6; }
+  [data-kind="disk-3"] { --kind-ink: #c7d579; }
+  [data-kind="disk-4"] { --kind-ink: #c6a181; }
+  [data-kind="disk-5"] { --kind-ink: #75c7ef; }
+  [data-kind="writers"] { --kind-ink: #78d891; }
+  [data-computer-colour="0"] { --computer-ink: #7baaff; }
+  [data-computer-colour="1"] { --computer-ink: #ffac69; }
+  [data-computer-colour="2"] { --computer-ink: #65d9c3; }
+  [data-computer-colour="3"] { --computer-ink: #ee90d5; }
+  [data-computer-colour="4"] { --computer-ink: #d0db85; }
+  [data-computer-colour="5"] { --computer-ink: #b5a0f0; }
+}
+
+@layer base {
+  :where(summary, select, input, dialog):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: -2px;
+  }
+}

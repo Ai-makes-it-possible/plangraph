@@ -13,8 +13,8 @@ export interface SettingGroup {
 
 /** Every word of the query stands somewhere in the setting. */
 function matches(setting: Setting, words: string[]) {
-  const { subject, name, value, running, hosts, projects, file, id } = setting
-  const text = [subject, name, value, running, hosts, projects, file, id].join("\n").toLowerCase()
+  const { subject, name, value, running, hidden, hosts, projects, file, id } = setting
+  const text = [subject, name, hidden ? "hidden" : value, hidden ? null : running, hosts, projects, file, id].join("\n").toLowerCase()
   return words.every((word) => text.includes(word))
 }
 
@@ -45,7 +45,7 @@ export function groupSettings(settings: Setting[], query: string, onlyDiffers: b
 export function stateOf(setting: Setting, now: number, span = duration): string {
   const on = setting.seenOn ? ` on ${setting.seenOn}` : ""
   if (setting.inForce === "yes") return `In force${on}`
-  if (setting.inForce === "no") return `Differs${on}: the service runs with ${setting.running ?? "another value"}`
+  if (setting.inForce === "no") return `Differs${on}: the service runs with ${setting.hidden ? "hidden" : setting.running ?? "another value"}`
   const age = secondsSince(setting.answeredAt, now)
   const answered = age === null ? "Never answered." : `Last answer ${span(age)} ago.`
   return `Unknown: ${setting.reason ?? "no report"}. ${answered}`
@@ -63,4 +63,36 @@ export function wishState(setting: Setting, wish: SettingWish, change: SettingCh
     return "In force"
   }
   return change?.state === "waiting" ? "Waiting" : "Saved"
+}
+
+/** Name the section from the published setting id, even when its structure is unknown. */
+export function settingSection(id: string): string {
+  const [path = "", key = ""] = id.split("#", 2)
+  const host = /^configuration\/hosts\/([^/]+)\.toml$/.exec(path)?.[1]
+    ?? (path.endsWith("hosts.json") ? /^hosts\.([^.]+)/.exec(key)?.[1] : undefined)
+  if (host) return host
+  if (path.endsWith("catalog/ai-registry.json")) {
+    const name = /(?:^|\.)models\.([^.]+(?:\.\d[^.]*)*)/.exec(key)?.[1] ?? /^providers\.([^.]+)/.exec(key)?.[1]
+    if (name) return name
+  }
+  const part = /^policy\.([^.]+)/.exec(key || path)?.[1]
+  const segments = path.split("/")
+  const file = (segments.at(-1) ?? "").replace(/(?:\.(?:example|env|timer|service|toml|json|conf))+$/, "")
+  const program = part ?? (/^(policy|config|settings)$/.test(file) ? segments.at(-2) ?? file : file)
+  const names: Record<string, string> = { "disk-hygiene": "Disk cleaning", "plangraph-render": "Page", "render": "Page", "feeder-live": "Feeder", "pg-feeder": "Feeder" }
+  const words = (names[program] ?? program).replace(/[-_]+/g, " ").trim()
+  return words ? words[0]!.toUpperCase() + words.slice(1) : "Other"
+}
+
+
+/** Each setting is listed in exactly one section of its area. */
+export function settingSections(settings: Setting[]) {
+  const sections = new Map<string, Setting[]>()
+  for (const setting of settings) {
+    const name = settingSection(setting.id)
+    const rows = sections.get(name)
+    if (rows) rows.push(setting)
+    else sections.set(name, [setting])
+  }
+  return sections
 }

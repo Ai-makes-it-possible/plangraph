@@ -83,6 +83,7 @@ export function Shell({
   route,
   waiting,
   path,
+  pathControls,
   generated,
   keeperReadAt,
   headSeq,
@@ -93,6 +94,7 @@ export function Shell({
   route: Route
   waiting: number | null
   path: Crumb[]
+  pathControls?: ReactNode
   generated: string | null
   keeperReadAt: string | null
   headSeq: number | null
@@ -108,7 +110,7 @@ export function Shell({
         <Stamp keeperReadAt={keeperReadAt} generated={generated} headSeq={headSeq} />
         {user}
       </header>
-      <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-x-auto border-b px-3 text-sm sm:px-4">
+      {path.length > 0 && <nav aria-label="Path" data-testid="path" className="flex min-w-0 items-center gap-1 overflow-hidden border-b px-3 text-sm sm:px-4">
         {path.map((crumb, i) => (
           <Fragment key={i}>
             {i > 0 && <span className="text-muted-foreground" aria-hidden>›</span>}
@@ -116,18 +118,21 @@ export function Shell({
               <a
                 href={hrefOf(crumb.route)}
                 title={crumb.tooltip}
-                className="flex h-10 max-w-80 min-w-10 shrink-0 items-center rounded-md px-1 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                className="flex h-10 max-w-80 min-w-10 shrink items-center rounded-md px-1 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50"
               >
                 <CrumbText crumb={crumb} />
               </a>
             ) : (
-              <span aria-current="location" title={crumb.tooltip} className="flex h-10 min-w-0 items-center px-1 font-semibold">
-                <CrumbText crumb={crumb} />
-              </span>
+              route.page === "project" || route.page === "item" ? (
+                <h1 aria-current="location" title={crumb.tooltip} className="flex h-10 min-w-0 max-w-[55%] items-center px-1 text-xl font-semibold">
+                  <CrumbText crumb={crumb} />
+                </h1>
+              ) : <span aria-current="location" className="flex h-10 items-center px-1 font-semibold"><CrumbText crumb={crumb} /></span>
             )}
           </Fragment>
         ))}
-      </nav>
+        {pathControls}
+      </nav>}
       <main className="relative min-h-0 flex-1 overflow-auto">{children}</main>
       <PageLinks
         current={route.page}

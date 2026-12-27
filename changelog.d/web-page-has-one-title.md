@@ -1,0 +1,1 @@
+- Simplify the web pages with single titles, compact Now cards, grouped Telemetry with per-card exports, settings areas, and project wish panels.

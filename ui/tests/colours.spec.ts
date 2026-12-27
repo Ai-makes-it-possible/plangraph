@@ -2,7 +2,7 @@
 import type { Locator, Page } from "@playwright/test"
 import { item, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
-import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
+import { openAgentRows, expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
 const asked = {
   waits_on_operator: true,
@@ -53,6 +53,7 @@ test("a project has one colour on every page, with its name beside it", async ({
   seen.push(await colourIn(page.getByTestId("details").locator("header"), "orchard"))
   await noSidewaysOverflow(page)
   await app.open("#/now")
+  await openAgentRows(page)
   seen.push(await colourIn(page.getByTestId("run"), "orchard"))
   await app.open("#/pulls")
   seen.push(await colourIn(page.getByTestId("pull-row"), "orchard"))

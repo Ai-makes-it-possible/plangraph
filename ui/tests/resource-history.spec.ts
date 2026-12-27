@@ -22,6 +22,8 @@ test("Now fetches one resource history with a gap and summaries", async ({ app, 
   const host = page.getByTestId("host-card")
   await expect(host.getByText("Last 24 hours")).toBeVisible()
   await expect(host.getByRole("img", { name: "Processor load" }).locator("path")).toHaveCount(2)
+  await expect(host.getByTestId("host-details")).not.toHaveAttribute("open", "")
+  await host.getByTestId("host-details").locator("summary").click()
   await expect(host.getByText(/Lowest 1 · Median 3 · Highest 5/)).toBeVisible()
   await expect(host.getByRole("img", { name: "Work disk" })).toBeVisible()
   expect(reads).toHaveLength(1)
@@ -40,6 +42,59 @@ test("Now matches host-less resource history from older releases by index", asyn
   await app.open("#/now")
   const cards = page.getByTestId("host-card")
   await expect(cards).toHaveCount(2)
+  await cards.filter({ hasText: "Workshop" }).getByTestId("host-details").locator("summary").click()
   await expect(cards.filter({ hasText: "Workshop" }).getByText(/Lowest 2 · Median 4 · Highest 6/)).toBeVisible()
   await expect(cards.filter({ hasText: "Yard" }).getByRole("img", { name: "Processor load" })).toHaveCount(0)
+})
+
+test("Now keeps seven labelled and contrasted lines ahead of closed Details", async ({ app, page }) => {
+  const disks = ["Bench", "Drawer", "Tray", "Shelf", "Box"].map((name) => ({ name, used_gb: 91, free_gb: 9, total_gb: 100 }))
+  const values = [8, 9, null, 9, 9]
+  app.files["agents.json"] = { hosts: [{
+    host: "Workshop", readable: true, agents: [], disks,
+    resources: { cores: { used: 9, allowed: 10 }, memory_gb: { used: 9.5, allowed: 12.2 } },
+    limited_by_drive: "D:",
+  }, { host: "Annex", readable: false, agents: [], reason: "timeout" }] }
+  app.files["resource-history.json"] = { hosts: [{
+    index: 0, host: "Workshop", cpu: values, memory: values, disks: disks.map((_, index) => ({ index, values })),
+  }] }
+  await app.open("#/now")
+  const card = page.getByTestId("host-card").filter({ hasText: "Workshop" })
+  await expect(card.getByText("Limited by drive D:")).toBeVisible()
+  await expect(card.getByTestId("host-details")).not.toHaveAttribute("open", "")
+  expect(await card.evaluate((node) => !!(node.querySelector("svg[role=img]")!.compareDocumentPosition(node.querySelector('[data-testid="host-details"]')!) & Node.DOCUMENT_POSITION_FOLLOWING))).toBe(true)
+  const lines = card.getByRole("img").filter({ has: page.locator("path[stroke]") })
+  await expect(lines).toHaveCount(7)
+  for (const label of ["Processor load", "Memory used", ...disks.map(({ name }) => name)]) {
+    await expect(card.getByRole("img", { name: label, exact: true })).toBeVisible()
+  }
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme })
+    const tones = await lines.evaluateAll((nodes) => {
+      const canvas = document.createElement("canvas")
+      canvas.width = canvas.height = 1
+      const brush = canvas.getContext("2d")!
+      const brightness = (color: string) => {
+        brush.fillStyle = color
+        brush.fillRect(0, 0, 1, 1)
+        const [r, g, b] = Array.from(brush.getImageData(0, 0, 1, 1).data).slice(0, 3).map((channel) => {
+          const s = channel / 255
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+        })
+        return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!
+      }
+      return nodes.map((svg) => {
+        const ink = getComputedStyle(svg.querySelector("path")!).stroke
+        const a = brightness(ink)
+        const b = brightness(getComputedStyle(svg.closest("section")!).backgroundColor)
+        return { ink, contrast: (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) }
+      })
+    })
+    expect(new Set(tones.map(({ ink }) => ink)).size).toBe(7)
+    expect(tones.every(({ contrast }) => contrast >= 3)).toBe(true)
+  }
+  const unread = page.getByTestId("host-card").filter({ hasText: "Annex" })
+  await expect(unread.getByText("No result came in time.")).toBeVisible()
+  await expect(unread.getByTestId("load").getByText("Processor load")).toBeVisible()
+  await noSidewaysOverflow(page)
 })

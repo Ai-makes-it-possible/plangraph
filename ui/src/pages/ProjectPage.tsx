@@ -26,6 +26,8 @@ import { READABLE_ZOOM } from "@/model/view"
 import { Legend } from "@/shell/Legend"
 import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
+import type { WishRow } from "@/model/wishes"
+import { ProjectWishes } from "./ProjectWishes"
 import { ItemDetails } from "./ItemDetails"
 
 const NOTHING = "There is nothing to show for this project in the plan."
@@ -44,6 +46,7 @@ const Graph = lazyPart<ComponentProps<typeof GroupCanvas> & { list: ReactNode }>
 )
 
 interface Props {
+  wishes?: WishRow[]
   items: Item[]
   groups: GroupsFile
   deployment?: DeploymentCounts
@@ -57,8 +60,9 @@ interface Props {
 }
 
 /** Show the project, its recorded delivery totals and the selected phase or item. */
-export function ProjectPage({ items, groups, deployment, route, address, answers, picked }: Props) {
+export function ProjectPage({ items, groups, deployment, route, address, answers, picked, wishes }: Props) {
   const { plural } = useFormats()
+  const wishesOpen = !!(wishes?.length && route.wishes)
   const index = useMemo(() => indexItems(items), [items])
   const tree = useMemo(() => buildTree(items, route.project, groups), [items, route.project, groups])
   const boxes = useMemo(() => boxedOf(tree), [tree])
@@ -166,7 +170,8 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
 
   const escape = useRef(() => {})
   escape.current = () => {
-    if (marked !== null && !route.graph) closeItem()
+    if (wishesOpen) go({ wishes: false })
+    else if (marked !== null && !route.graph) closeItem()
     else if (phase || route.phase !== null) closePanel()
     else if (open.size) closeAll()
   }
@@ -263,7 +268,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
     if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
   }, [covered])
 
-  if (!tree.groups.length && marked === null) return <Note>{NOTHING}</Note>
+  if (!tree.groups.length && marked === null && !wishesOpen) return <Note>{NOTHING}</Note>
 
   const list = (
     <GroupList
@@ -281,7 +286,6 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
     <div className="flex h-full flex-col">
       {/* On the phone an opened phase is a page of its own. */}
       <div className={`flex flex-wrap items-center gap-2 border-b px-3 py-1 sm:px-4 ${phone && (phase || alone) ? "hidden" : ""}`}>
-        <h1 className="sr-only">{name}</h1>
         {tree.counts.total > 0 && (
           <>
             <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
@@ -326,7 +330,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
         </div>
       </div>
       <div ref={setStage} className="relative flex min-h-0 flex-1">
-        <div inert={covered} className="relative min-w-0 flex-1 overflow-auto">
+        <div inert={covered || wishesOpen} className="relative min-w-0 flex-1 overflow-auto">
           {!boxes.groups.length ? (
             <Note>{tree.counts.total ? "No item of this project is in a group." : NOTHING}</Note>
           ) : !drawn ? (
@@ -383,6 +387,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
           />
         )}
         {alone}
+        {wishesOpen && <ProjectWishes rows={wishes!} groups={groups} close={() => go({ wishes: false })} />}
       </div>
     </div>
   )

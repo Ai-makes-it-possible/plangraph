@@ -4,56 +4,40 @@ import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableRow } from "@/components/ui/table"
 import type { GroupsFile } from "@/data/groups"
-import type { Item } from "@/data/plan"
 import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { isClosed } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
-import { wishesOf, type WishRow } from "@/model/wishes"
+import { type WishRow } from "@/model/wishes"
 
 const MISSING = "not recorded"
 
-/** Show the wishes published with the plan above the project list. */
-export function WishList({ items, groups }: { items: Item[]; groups: GroupsFile }) {
-  const { number, plural } = useFormats()
-  const [open, setOpen] = useState(true)
+/** Render the wishes assigned to this project. */
+export function WishList({ rows, groups }: { rows: WishRow[]; groups: GroupsFile }) {
+  const { number } = useFormats()
   const [finished, setFinished] = useState(false)
-  const contentId = useId()
   const finishedId = useId()
-  const rows = wishesOf(items)
-  if (!rows) return null
+  if (!rows.length) return null
   const active = rows.filter(({ item }) => !isClosed(item))
   const rest = rows.filter(({ item }) => isClosed(item))
+  const warnings = rest.filter(({ unknownProject }) => unknownProject).length
 
   return (
-    <section className="mb-6">
-      <h2>
-        <Button variant="ghost" className="mb-2 h-10 text-lg font-semibold" aria-expanded={open}
-          aria-controls={contentId} onClick={() => setOpen(!open)}>
-          {open ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-          Your wishes ({number(rows.length)})
-        </Button>
-      </h2>
-      <div id={contentId} hidden={!open}>
-        {rows.length > 0 && (
-          <div role="region" aria-label={plural(rows.length, "wish", "wishes")} tabIndex={0}
-            className="max-h-80 overflow-y-auto rounded-xl border bg-card shadow-xs focus-visible:outline-2 focus-visible:outline-ring">
-            {active.length > 0 && <WishTable rows={active} groups={groups} label="Open wishes" />}
-            {rest.length > 0 && (
-              <>
-                <Button variant="ghost" className="m-2 h-10" aria-expanded={finished}
-                  aria-controls={finishedId} onClick={() => setFinished(!finished)}>
-                  {finished ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
-                  Finished wishes ({number(rest.length)})
-                </Button>
-                <div id={finishedId} hidden={!finished}>
-                  {finished && <WishTable rows={rest} groups={groups} label="Finished wishes" />}
-                </div>
-              </>
-            )}
+    <section className="rounded-xl border bg-card">
+      {active.length > 0 && <WishTable rows={active} groups={groups} label="Open wishes" />}
+      {rest.length > 0 && (
+        <>
+          <Button variant="ghost" className="m-2 h-10" aria-expanded={finished}
+            aria-controls={finishedId} onClick={() => setFinished(!finished)}>
+            {finished ? <ChevronDown aria-hidden /> : <ChevronRight aria-hidden />}
+            Finished wishes ({number(rest.length)})
+            {warnings > 0 && <span className="text-xs text-warn">{number(warnings)} {warnings === 1 ? "warning" : "warnings"}</span>}
+          </Button>
+          <div id={finishedId} hidden={!finished}>
+            {finished && <WishTable rows={rest} groups={groups} label="Finished wishes" />}
           </div>
-        )}
-      </div>
+        </>
+      )}
     </section>
   )
 }
@@ -91,12 +75,13 @@ function WishTableRow({ row, groups }: { row: WishRow; groups: GroupsFile }) {
           </Button>
         </div>
         <p className={`wrap-anywhere text-muted-foreground ${open ? "" : "line-clamp-2"}`}>{state?.text ?? MISSING}</p>
-        <div className="mt-1 flex items-center gap-3 text-xs text-muted-foreground">
+        {row.unknownProject && <p className="text-xs text-warn">Project {row.unknownProject} not known</p>}
+        <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
           {item.state === "cancelled" && <span className="shrink-0 font-medium">Cancelled</span>}
           {counts.total ? (
             <>
-              <span className="shrink-0">{number(counts.done)} of {number(counts.total)} done</span>
-              <Progress counts={counts} label={`Work on ${title}`} />
+              <span className="shrink-0">{number(counts.done)} of {number(counts.total)} done{counts.running > 0 && `, ${number(counts.running)} in work`}</span>
+              <Progress doneOnly counts={counts} label={`Work on ${title}`} />
             </>
           ) : "no work items yet"}
         </div>

@@ -14,7 +14,7 @@ interface Point {
   until: number | null
 }
 
-interface Series extends Record<Dimension, string | null> {
+export interface Series extends Record<Dimension, string | null> {
   label: string | null
   values: Point[]
 }
@@ -123,13 +123,30 @@ export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString(
 export const utcRow = (seconds: number, step: number) =>
   step === HOUR ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
 
-/** Export the visible table including empty observations and weekly interval ends. */
-export function telemetryCsv(rows: TrendRow[], step = DAY) {
+export interface TelemetryRange { from: number; to: number }
+
+/** Select export rows using their start and an exclusive upper bound. */
+export const exportRows = (rows: TrendRow[], range: TelemetryRange) =>
+  rows.filter(({ at }) => at >= range.from && at < range.to)
+
+/** Share the same column names and values between CSV and JSON. */
+export function telemetryRecords(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
+  return (range ? exportRows(rows, range) : rows).map((row) => ({
+    [step === HOUR ? "hour_utc" : "day_utc"]: utcRow(row.at, step),
+    end_utc_exclusive: row.until === null ? null : utcDay(row.until),
+    series: row.label,
+    value: row.value,
+    observations: row.samples || null,
+  }))
+}
+
+/** Export the selected table including empty observations and weekly interval ends. */
+export function telemetryCsv(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
   const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
   return [
     `${step === HOUR ? "hour" : "day"}_utc,end_utc_exclusive,series,value,observations`,
-    ...rows.map((row) => [
-      utcRow(row.at, step), row.until === null ? "" : utcDay(row.until), quote(row.label), row.value ?? "", row.samples || "",
+    ...telemetryRecords(rows, step, range).map((row) => [
+      row[step === HOUR ? "hour_utc" : "day_utc"], row.end_utc_exclusive ?? "", quote(row.series), row.value ?? "", row.observations ?? "",
     ].join(",")),
   ].join("\r\n") + "\r\n"
 }

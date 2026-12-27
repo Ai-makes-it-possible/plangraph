@@ -98,8 +98,8 @@ test("without groups.json the list still stands and says so", async ({ app, page
   await expect.poll(() => names(page)).toEqual(["harbour", "alpha", "field-notes"])
 })
 
-test("wishes come from the same plan and open above projects", async ({ app, page }) => {
-  const older = item("plangraph", "WISH-FLAP", "open", "BOX", ["alpha:A-4", "alpha:A-1"], {
+test("wishes come from the same plan and open inside their project", async ({ app, page }) => {
+  const older = item("plangraph", "WISH-FLAP", "open", "BOX", ["alpha:A-4", "alpha:A-3"], {
     title: "Make a flap",
     description: 'His words: "Use paper" (01-03); "Make a flap" (12-31)\nHe sees: A paper flap.\nState 2031-01-05: Waiting for a sample.',
     done_criteria: "Check: Open the box. Or: his word.",
@@ -108,7 +108,7 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
     title: "Add a label",
     description: 'His words: "Label the lid" (01-02)\nState 2031-01-05: Sketching.',
   })
-  const missing = item("plangraph", "WISH-TRAY", "open", "BOX", [], { title: "Make a tray" })
+  const missing = item("plangraph", "WISH-TRAY", "open", "BOX", [], { title: "Make a tray", description: "Project: unknown-area" })
   const done = item("plangraph", "WISH-CARD", "done", "BOX", [], { title: "Make a card" })
   const cancelled = item("plangraph", "WISH-DIVIDER", "cancelled", "BOX", [], {
     title: "Add a divider",
@@ -119,15 +119,19 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
   app.files["plan.json"] = plan([...data, gate])
   await app.open()
 
-  const heading = page.getByRole("heading", { name: /Your wishes/ })
-  const toggle = heading.getByRole("button", { name: `Your wishes (${gate.depends_on.length})` })
-  const beforeProjects = page.getByRole("heading").filter({ hasText: /Your wishes|^Projects$/ })
-  await expect(beforeProjects).toHaveText([/Your wishes/, "Projects"])
+  await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeInViewport()
+  await expect(page.getByRole("table", { name: "Open wishes" })).toHaveCount(0)
+  await expect(page.getByRole("heading", { name: "Wishes", exact: true })).toHaveCount(0)
+  await page.locator('[data-project="plangraph"]').getByRole("link", { name: "3 wishes" }).click()
+  const toggle = page.getByRole("button", { name: "Wishes (5)" })
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await page.reload()
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
   const active = page.getByRole("table", { name: "Open wishes" })
   await expect(active.getByRole("link")).toHaveText(["Make a flap", "Add a label", "Make a tray"])
   const row = active.getByRole("row").filter({ hasText: "Make a flap" })
   await expect(row.getByText("Waiting for a sample.")).toBeVisible()
-  await expect(row.getByText("1 of 2 done")).toBeVisible()
+  await expect(row.getByText("1 of 2 done, 1 in work")).toBeVisible()
   const details = row.getByRole("button", { name: "Details for Make a flap" })
   await expect(details).toHaveAttribute("aria-expanded", "false")
   await expect(row.getByText("A paper flap.")).toBeHidden()
@@ -139,6 +143,7 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
   }
 
   const undated = active.getByRole("row").filter({ hasText: "Make a tray" })
+  await expect(undated.getByText("Project unknown-area not known")).toBeVisible()
   await expect(undated.getByText("no work items yet")).toBeVisible()
   await undated.getByRole("button", { name: "Details for Make a tray" }).click()
   await expect(undated.getByText("not recorded", { exact: true })).toHaveCount(5)
@@ -155,7 +160,7 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
   await noSidewaysOverflow(page)
   await touchTargets(page)
 
-  await toggle.click()
+  await page.keyboard.press("Escape")
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(active).toBeHidden()
   await toggle.click()
@@ -164,8 +169,8 @@ test("wishes come from the same plan and open above projects", async ({ app, pag
 
   const added = item("plangraph", "WISH-RIBBON", "open", "BOX", [], { title: "Tie a ribbon" })
   app.files["plan.json"] = plan([...data, added, { ...gate, depends_on: [...gate.depends_on, added.key] }])
-  await app.open()
-  await expect(heading).toHaveText(`Your wishes (${gate.depends_on.length + 1})`)
+  await app.open("#/project/plangraph?wishes=1")
+  await expect(page.getByRole("button", { name: "Wishes (6)" })).toBeVisible()
   await expect(active.getByRole("link", { name: "Tie a ribbon" })).toBeVisible()
 })
 
@@ -177,7 +182,34 @@ test("many short wishes leave projects near the top on a phone", async ({ app, p
   const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", wishes.map((wish) => wish.key))
   app.files["plan.json"] = plan([...items, ...wishes, gate])
   await app.open()
-  await expect(page.getByRole("table", { name: "Open wishes" }).getByRole("row")).toHaveCount(wishes.length)
+  await expect(page.getByRole("table", { name: "Open wishes" })).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Projects", exact: true })).toBeInViewport()
+  await page.getByRole("link", { name: "28 wishes" }).click()
+  await expect(page.getByRole("table", { name: "Open wishes" }).getByRole("row")).toHaveCount(wishes.length)
+  await noSidewaysOverflow(page)
+})
+
+test("project wish counts partition the gate and running work leaves the done bar empty", async ({ app, page }) => {
+  const moved = item("plangraph", "WISH-MOVE", "open", "BOX", ["alpha:A-3"], { description: "Project: alpha" })
+  const local = item("harbour", "WISH-LOCAL", "open", "H")
+  const fallback = item("harbour", "WISH-FALLBACK", "open", "H", [], { description: "Project: nowhere" })
+  const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [moved.key, local.key, fallback.key])
+  app.files["plan.json"] = plan([...items, gate, moved, local, fallback])
+  await app.open()
+  const links = page.getByTestId("project-row").getByRole("link", { name: /^\d+ wish/ })
+  await expect(links).toHaveCount(2)
+  const texts = await links.allTextContents()
+  expect(texts.reduce((sum, label) => sum + Number.parseInt(label, 10), 0)).toBe(gate.depends_on.length)
+  await page.locator('[data-project="alpha"]').getByRole("link", { name: "1 wish", exact: true }).click()
+  const alpha = page.getByRole("table", { name: "Open wishes" })
+  await expect(alpha.getByRole("link")).toHaveText([moved.title])
+  const bar = alpha.getByRole("progressbar")
+  await expect(bar).toHaveAttribute("aria-valuenow", "0")
+  expect(await bar.locator("div").evaluateAll((all) => all.every((part) => part.getBoundingClientRect().width === 0))).toBe(true)
+  await expect(alpha.getByText("0 of 1 done, 1 in work")).toBeVisible()
+  await app.open("#/project/harbour?wishes=1")
+  const harbour = page.getByRole("table", { name: "Open wishes" })
+  await expect(harbour.getByRole("link")).toHaveText([local.title, fallback.title])
+  await expect(harbour.getByText("Project nowhere not known")).toBeVisible()
   await noSidewaysOverflow(page)
 })

@@ -1,8 +1,9 @@
 # The page Settings
 
 The page `#/settings` shows which settings are in force. Its heading is available while
-the data loads or when `settings.json` is unavailable. The owner's login can request edits to the feeder limits.
-The profile language field controls date and number formatting for the signed-in login.
+the data loads or when `settings.json` is unavailable. The wide layout has an area list with counts and the phone has an area selector. Differs opens first when it has rows. Otherwise the page starts in Places and limits. The address keeps the selected area. Search in the title row can find any area and shows results under their original areas and sections.
+
+Sections group IDs by computer, provider, model, policy part or source program. An area with more than five sections initially opens the first section. A setting shows its name, value, state mark and a changed mark when the value differs from its default. Open it for the running value, default, scope, source and edit. The profile language field is under Your profile and formats dates and numbers for the signed-in login.
 
 ## Edit a setting
 
@@ -21,8 +22,7 @@ undo proposes the previous value.
 If main already held the requested value and the publisher opened no pull request, undo reports
 that it cannot attribute the change to the request.
 
-If a background refresh fails, the page marks the last readable settings as stale. Search and refresh
-keep drafts and pending retries for settings that remain in the list.
+If a background refresh fails, the page marks the last readable settings as stale. Changing area, searching or refreshing the data keeps drafts and pending retries during the visit.
 
 The existing publisher reconciles requests when `PLANGRAPH_WEB_SETTINGS_WRITE=1` and
 `PLANGRAPH_SETTINGS_TOKEN_FILE` names a readable file containing a dedicated forge token as `GH_TOKEN=…`.
