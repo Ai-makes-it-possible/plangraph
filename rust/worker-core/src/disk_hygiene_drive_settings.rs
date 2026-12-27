@@ -1,7 +1,7 @@
 //! Local drive limits and outer-volume free-space readings.
 use crate::{
     cleanup_policy::in_time,
-    disk_hygiene::{display_path, HygieneReport},
+    disk_hygiene::{display_path, Device, HygieneReport},
     disk_runtime,
     host_profile::expand_home,
 };
@@ -12,6 +12,8 @@ use std::{
     process::Command,
     time::{Duration, Instant},
 };
+
+const SPACE_PROBE_FOR: Duration = Duration::from_secs(3);
 
 pub struct DriveLimits {
     pub(super) mount: PathBuf,
@@ -39,7 +41,7 @@ pub fn configured() -> io::Result<Vec<DriveLimits>> {
 fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
     let bytes = crate::host_command::output_before(
         Command::new("wslpath").arg("-u").arg(backing),
-        Duration::from_secs(3),
+        SPACE_PROBE_FOR,
         Some(end),
     )?;
     let name = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
@@ -67,27 +69,37 @@ pub(super) fn read_space(
     Ok(free)
 }
 
-/// Refresh the measured outer rows once the pass has finished removing output.
+/// Give each configured outer volume a fresh probe budget after cleanup.
 pub fn sample_final(
     drives: &[DriveLimits],
     report: &mut HygieneReport,
-    end: Instant,
     sample: &dyn Fn(&Path) -> io::Result<u64>,
 ) {
     for drive in drives {
-        let Some(row) = report
+        let row = report
             .outer_drives
             .iter_mut()
-            .find(|row| row.mount == drive.mount)
-        else {
-            continue;
-        };
-        let result = drive.sample_with(end, sample).and_then(|free| {
-            if drive.mount.metadata()?.dev() != row.device {
-                return Err(io::Error::other("configured drive changed during cleanup"));
+            .find(|row| row.mount == drive.mount);
+        let measured = drive.sample_volume(Instant::now() + SPACE_PROBE_FOR, sample);
+        let (row, result) = match (row, measured) {
+            (Some(row), measured) => {
+                let result = measured.and_then(|(device, free)| {
+                    if device != row.device {
+                        return Err(io::Error::other("configured drive changed during cleanup"));
+                    }
+                    Ok(free)
+                });
+                (row, result)
             }
-            Ok(free)
-        });
+            (None, Ok((device, free))) => {
+                let row = Device::new(device, drive.mount.clone(), None, drive.thresholds());
+                (report.outer_drives.push_mut(row), Ok(free))
+            }
+            (None, Err(error)) => {
+                drive.record_error(report, error);
+                continue;
+            }
+        };
         row.observe(
             result.as_ref().ok().copied(),
             std::time::UNIX_EPOCH
@@ -121,6 +133,15 @@ impl DriveLimits {
         end: Instant,
         sample: &dyn Fn(&Path) -> io::Result<u64>,
     ) -> io::Result<u64> {
+        self.sample_volume(end, sample).map(|(_, free)| free)
+    }
+
+    /// Pair the reading with the verified identity of the inner mount.
+    fn sample_volume(
+        &self,
+        end: Instant,
+        sample: &dyn Fn(&Path) -> io::Result<u64>,
+    ) -> io::Result<(u64, u64)> {
         let device = self.device()?;
         let backing = self
             .backing
@@ -133,7 +154,7 @@ impl DriveLimits {
                 "configured drive changed during measurement",
             ));
         }
-        Ok(free)
+        Ok((device, free))
     }
 
     /// Tell the sampler whether this setting needs a real hygiene pass, including on errors.

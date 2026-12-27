@@ -2,7 +2,7 @@
 use super::*;
 use crate::pressure_tests::support;
 use pg_worker_core::run::record_io;
-use std::os::unix::fs::MetadataExt;
+use std::{cell::Cell, os::unix::fs::MetadataExt};
 
 const GIB: u64 = 1 << 30;
 
@@ -23,17 +23,7 @@ fn park(target: &Path) -> PathBuf {
     artifact
 }
 
-/// Exercise both cleanup stages against a native mount with disk space tied to the files.
-#[test]
-fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
-    if !support::isolated_test(|_| {}) {
-        return;
-    }
-    let Some((mount, mounted)) = support::mounted_hygiene_fixture() else {
-        return;
-    };
-    let home = PathBuf::from(env::var_os("HOME").unwrap());
-    let (fixture, repo, _) = support::fixture();
+fn configure_drive(home: &Path, repo: &Path, mount: &Path) {
     let config = home.join(".config/plangraph");
     let profiles = repo.join("configuration/hosts");
     fs::create_dir_all(&config).unwrap();
@@ -51,6 +41,20 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
         ),
     )
     .unwrap();
+}
+
+/// Exercise both cleanup stages against a native mount with disk space tied to the files.
+#[test]
+fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
+    if !support::isolated_test(|_| {}) {
+        return;
+    }
+    let Some((mount, mounted)) = support::mounted_hygiene_fixture() else {
+        return;
+    };
+    let home = PathBuf::from(env::var_os("HOME").unwrap());
+    let (fixture, repo, _) = support::fixture();
+    configure_drive(&home, &repo, mount);
     let pins = fixture.path().join("pins.json");
     fs::write(&pins, "[]").unwrap();
     for case in ["native", "parked", "floor_met"] {
@@ -147,4 +151,120 @@ fn drive_pressure_handoff_and_final_samples_follow_cleanup() {
         assert!(alerts.is_ok(), "{case}: {alerts:?}");
         assert!(!report.summary.alarm, "{case}: {report:?}");
     }
+}
+
+fn drive_receipt_pass(
+    pass_for: Duration,
+    sample: impl Fn(bool, Instant) -> io::Result<u64>,
+    verify: impl FnOnce(HygieneReport, &Path, &Path),
+) {
+    if !support::isolated_test(|_| {}) {
+        return;
+    }
+    let Some((mount, mounted)) = support::mounted_hygiene_fixture() else {
+        return;
+    };
+    let home = PathBuf::from(env::var_os("HOME").unwrap());
+    let (fixture, repo, _) = support::fixture();
+    configure_drive(&home, &repo, mount);
+    let pins = fixture.path().join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let tree = mounted.path().join("checkout");
+    support::git(
+        &repo,
+        &["worktree", "add", "--detach", tree.to_str().unwrap()],
+    );
+    support::aged_rust_target(&tree, 4096);
+    let mut budget = Budget::new(Instant::now(), &Instant::now);
+    budget.pass_for = pass_for;
+    budget.first_for = pass_for;
+    let end = budget.start + pass_for;
+    let report = execute_with(
+        &[
+            "--apply",
+            "--repo",
+            repo.to_str().unwrap(),
+            "--pins",
+            pins.to_str().unwrap(),
+            "--root",
+            mounted.path().to_str().unwrap(),
+            "--alarm-free-bytes",
+            "1",
+            "--cleanup-free-bytes",
+            &(2 * GIB).to_string(),
+        ]
+        .map(str::to_owned),
+        crate::release::ReleasePolicy::Unrestricted,
+        fixture.path(),
+        &home,
+        &home.join("units"),
+        vec![],
+        &[],
+        &budget,
+        Duration::ZERO,
+        |_| Ok(HygieneInventory::default()),
+        |path| {
+            Ok(disk_runtime::DiskSpace {
+                free: sample(path == mount, end)?,
+                total: 4 * GIB,
+            })
+        },
+        || Ok((vec![], vec![], None)),
+        Default::default(),
+    )
+    .unwrap();
+    verify(report, fixture.path(), mount);
+}
+
+#[test]
+fn drive_receipt_refreshes_after_the_initial_sample_fails() {
+    let sampled = Cell::new(false);
+    drive_receipt_pass(
+        Duration::from_secs(30),
+        |outer, _| match outer {
+            true if !sampled.replace(true) => Err(io::Error::other("initial outer probe failed")),
+            true => Ok(GIB / 2),
+            false => Ok(3 * GIB),
+        },
+        |mut report, state, mount| {
+            let [row] = report.outer_drives.as_slice() else {
+                panic!("missing recovered drive: {report:?}");
+            };
+            assert_eq!(row.mount, mount);
+            assert_eq!(row.start_free_bytes, None);
+            assert_eq!(row.end_free_bytes, Some(GIB / 2));
+            let (receipt, queued) = report.persist(state, || Ok("fixture".into()));
+            receipt.unwrap();
+            queued.unwrap();
+            assert_eq!(
+                fs::read_dir(state.join("watchdog/outbox")).unwrap().count(),
+                1
+            );
+        },
+    );
+}
+
+#[test]
+fn drive_receipt_samples_after_the_cleanup_budget_expires() {
+    let outer_seen = Cell::new(false);
+    drive_receipt_pass(
+        Duration::from_secs(2),
+        |outer, end| {
+            if outer {
+                outer_seen.set(true);
+            } else if outer_seen.get() {
+                std::thread::sleep(end.saturating_duration_since(Instant::now()));
+            }
+            Ok(GIB)
+        },
+        |mut report, state, _| {
+            assert!(report.partial(), "{report:?}");
+            let (receipt, queued) = report.persist(state, || Ok("fixture".into()));
+            receipt.unwrap();
+            queued.unwrap();
+            assert!(report.summary.error.is_none(), "{report:?}");
+            assert_eq!(report.outer_drives[0].start_free_bytes, Some(GIB));
+            assert_eq!(report.outer_drives[0].end_free_bytes, Some(GIB));
+        },
+    );
 }

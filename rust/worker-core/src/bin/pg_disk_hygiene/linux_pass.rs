@@ -284,7 +284,7 @@ pub(super) fn execute_with(
         )?;
     }
     report.sample_devices(free);
-    disk_hygiene_drive::sample_final(&drives, &mut report, end, &free);
+    disk_hygiene_drive::sample_final(&drives, &mut report, &free);
     report.keep_timed_out();
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();

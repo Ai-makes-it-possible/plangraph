@@ -26,6 +26,15 @@ mod targets;
 pub(crate) use targets::owning_mount;
 pub use targets::Targets;
 
+impl DriveLimits {
+    fn thresholds(&self) -> Thresholds {
+        Thresholds {
+            alarm_free_bytes: self.alarm.unwrap_or(0),
+            cleanup_free_bytes: self.cleanup.unwrap_or(0),
+        }
+    }
+}
+
 /// Measure the allocated bytes and require an uninterrupted ownership walk under the lease.
 fn measure(item: Candidate, end: Instant) -> io::Result<FinalProof> {
     let mut proof = FinalProof::begin_pressure(item).map_err(io::Error::other)?;
@@ -134,10 +143,7 @@ fn reclaim_drive<'a>(
 ) -> io::Result<()> {
     let device = drive.mount.metadata()?.dev();
     let started = sample(end)?;
-    let limits = Thresholds {
-        alarm_free_bytes: drive.alarm.unwrap_or(0),
-        cleanup_free_bytes: drive.cleanup.unwrap_or(0),
-    };
+    let limits = drive.thresholds();
     let mut row = Device::new(device, drive.mount.clone(), Some(started), limits);
     let ready = rank_pressure_targets(
         drive,

@@ -181,7 +181,13 @@ impl Targets {
                 &|| budget.before_unlink(end),
                 &mut handled,
             ) {
-                drive.record_error(report, error);
+                if error.kind() == io::ErrorKind::TimedOut {
+                    report
+                        .summary
+                        .skip_failed(&drive.mount, "pressure sample: ", &error);
+                } else {
+                    drive.record_error(report, error);
+                }
             }
         }
         report.outer_drive_mounts = self.mounts;
