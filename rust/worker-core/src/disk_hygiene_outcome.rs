@@ -3,7 +3,10 @@
 use super::display_path;
 use super::{HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
-use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
+use crate::{
+    disk_hygiene_drive::owning_mount,
+    host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS},
+};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -57,7 +60,7 @@ impl HygieneReport {
         }
     }
 
-    /// Detect and route real pressure regardless of the filesystem mutation policy.
+    /// Detect pressure and route kept paths by the same configured boundaries as reclamation.
     #[cfg(target_os = "linux")]
     pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
         let partial = self.partial();
@@ -87,7 +90,12 @@ impl HygieneReport {
                 .kept
                 .iter()
                 .filter(|path| {
-                    path.device == Some(row.device) && (!outer || path.path.starts_with(&row.mount))
+                    path.device == Some(row.device)
+                        && (!outer
+                            || owning_mount(
+                                &path.path,
+                                self.outer_drive_mounts.iter().map(PathBuf::as_path),
+                            ) == Some(row.mount.as_path()))
                 })
                 .collect();
             if kept.is_empty() && (below_cleanup || rule.is_some()) {
@@ -166,6 +174,36 @@ mod tests {
         assert_eq!(alerts[0]["observed_at"], 123);
     }
 
+    /// Kept paths and the no-candidate entry belong to their own configured mounts.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_nested_outer_drive_alerts_own_their_kept_paths() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.outer_drives = vec![
+            outer_drive("/parent", 3, 3),
+            outer_drive("/parent/child", 4, 4),
+        ];
+        report.outer_drive_mounts = vec!["/parent".into(), "/parent/child".into()];
+        let mut child = kept("/parent/child/cargo-target", Some(100), "active");
+        child.device = Some(1);
+        report.kept.push(child);
+        for _ in 0..2 {
+            let alerts = report.pressure_events();
+            assert_eq!(alerts.len(), 2, "{alerts:?}");
+            assert_eq!(alerts[0]["kept"].as_array().unwrap().len(), 1);
+            assert_eq!(alerts[0]["kept"][0]["path"], "/parent");
+            assert_eq!(alerts[0]["kept"][0]["reason"], "no_candidates");
+            assert_eq!(alerts[1]["kept"].as_array().unwrap().len(), 1);
+            assert_eq!(alerts[1]["kept"][0]["path"], "/parent/child/cargo-target");
+        }
+        assert_eq!(report.kept.len(), 2);
+        report.outer_drives.pop();
+        let alerts = report.pressure_events();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["kept"].as_array().unwrap().len(), 1);
+        assert_eq!(alerts[0]["kept"][0]["path"], "/parent");
+    }
+
     /// Two low configured mounts sharing a device each keep a separate outbox receipt.
     #[test]
     #[cfg(target_os = "linux")]
@@ -173,6 +211,7 @@ mod tests {
         let state = tempfile::tempdir().unwrap();
         let mut report = HygieneReport::new(Duration::from_secs(123), true);
         report.outer_drives = vec![outer_drive("/first", 3, 3), outer_drive("/second", 4, 4)];
+        report.outer_drive_mounts = vec!["/first".into(), "/second".into()];
         let persist = || Ok("fixture".to_owned());
         for _ in 0..2 {
             let (written, queued) = report.persist(state.path(), persist);

@@ -22,6 +22,7 @@ mod settings;
 pub use settings::{configured, DriveLimits};
 #[path = "disk_hygiene_drive_targets.rs"]
 mod targets;
+pub(crate) use targets::owning_mount;
 pub use targets::Targets;
 
 /// Measure the allocated bytes and require an uninterrupted ownership walk under the lease.
@@ -116,7 +117,7 @@ fn protect_nested_runs(
     Ok(())
 }
 
-/// Carry pressure errors from the check preceding or following the action back to the pass.
+/// Credit completed deletions and carry pressure sample errors back to the pass.
 #[allow(clippy::too_many_arguments)]
 fn reclaim_drive<'a>(
     drive: &DriveLimits,
@@ -172,7 +173,8 @@ fn reclaim_drive<'a>(
                 continue;
             }
         }
-        match reclaim_one(
+        let mut removed = None;
+        if let Err(error) = reclaim_one(
             &item,
             recovery,
             linked,
@@ -182,33 +184,35 @@ fn reclaim_drive<'a>(
             inventory,
             protection,
             before_unlink,
+            &mut removed,
         ) {
-            Ok((bytes, credit)) => {
-                let before = free;
-                if apply {
-                    credited = credited.saturating_add(credit);
-                    report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(credit);
-                    crate::hygiene_watchdog::freed(credit);
-                    // Keep the action visible even when the follow-up probe fails.
-                    let after = sample(end);
-                    record_action(
-                        report,
-                        &item.scope,
-                        bytes,
-                        recovery,
-                        before,
-                        after.as_ref().ok().copied(),
-                    );
-                    free = after?;
-                } else {
-                    let projected = report.summary.projected.project(&item.scope, credit);
-                    free = free.saturating_add(projected);
-                    record_action(report, &item.scope, bytes, recovery, before, Some(free));
-                }
-            }
-            Err(error) => report
+            report
                 .summary
-                .skip_failed(&item.scope, "pressure cleanup: ", &error),
+                .skip_failed(&item.scope, "pressure cleanup: ", &error);
+        }
+        let Some((bytes, credit)) = removed else {
+            continue;
+        };
+        let before = free;
+        if apply {
+            credited = credited.saturating_add(credit);
+            report.summary.freed_bytes = report.summary.freed_bytes.saturating_add(credit);
+            crate::hygiene_watchdog::freed(credit);
+            // Keep the action visible even when the follow-up probe fails.
+            let after = sample(end);
+            record_action(
+                report,
+                &item.scope,
+                bytes,
+                recovery,
+                before,
+                after.as_ref().ok().copied(),
+            );
+            free = after?;
+        } else {
+            let projected = report.summary.projected.project(&item.scope, credit);
+            free = free.saturating_add(projected);
+            record_action(report, &item.scope, bytes, recovery, before, Some(free));
         }
     }
     let id = drive.mount.metadata()?.dev();
@@ -231,7 +235,7 @@ fn reclaim_drive<'a>(
     Ok(())
 }
 
-/// Revalidate protection and process evidence while holding the target and build locks.
+/// Revalidate under the target and build locks and report deletion independently of later errors.
 #[allow(clippy::too_many_arguments)]
 fn reclaim_one(
     item: &Candidate,
@@ -243,7 +247,8 @@ fn reclaim_one(
     inventory: &dyn Fn(Instant) -> io::Result<HygieneInventory>,
     protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
     before_unlink: &dyn Fn() -> bool,
-) -> io::Result<(u64, u64)> {
+    removed: &mut Option<(u64, u64)>,
+) -> io::Result<()> {
     let original = &item.scope;
     let proof = measure(item.clone(), end)?;
     if crate::cargo_pool_trim::hygiene_slot_leased(original, state, true)? {
@@ -272,16 +277,28 @@ fn reclaim_one(
     if !proof.unchanged(end) {
         return Err(io::Error::other("build output changed since measurement"));
     }
-    if apply {
-        crate::cleanup_policy::remove_until(
-            original,
-            None,
-            Some(state),
-            "disk-hygiene-drive-pressure",
-            Some(end),
-            || {
-                crate::cleanup_policy::last_step(Some(end), before_unlink, || {
-                    parked::remove(original, item.identity, recovery, linked, end, |path| {
+    let (bytes, credit) = proof.measured_output();
+    if !apply {
+        *removed = Some((bytes, credit));
+        return Ok(());
+    }
+    let mut retained_root_bytes = None;
+    let result = crate::cleanup_policy::remove_until(
+        original,
+        None,
+        Some(state),
+        "disk-hygiene-drive-pressure",
+        Some(end),
+        || {
+            crate::cleanup_policy::last_step(Some(end), before_unlink, || {
+                parked::remove(
+                    original,
+                    item.identity,
+                    recovery,
+                    linked,
+                    end,
+                    &mut retained_root_bytes,
+                    |path| {
                         if !proof.unchanged_after_rename(path, end) {
                             return Err(io::Error::other(
                                 "parked output changed after measurement",
@@ -294,12 +311,18 @@ fn reclaim_one(
                         }
                         protect_nested_runs(&proof, &item.path, state, end)?;
                         check(path)
-                    })
-                })
-            },
-        )?;
+                    },
+                )
+            })
+        },
+    );
+    if let Some(retained) = retained_root_bytes {
+        *removed = Some((
+            bytes.saturating_sub(retained),
+            credit.saturating_sub(retained),
+        ));
     }
-    Ok(proof.measured_output())
+    result
 }
 
 /// Report both observed volumes, or the projected free space in a preview.

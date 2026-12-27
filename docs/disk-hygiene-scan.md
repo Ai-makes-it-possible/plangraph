@@ -68,10 +68,12 @@ before creating an empty destination. A failed allocation leaves a receipt
 and the parked directory for a retry.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
-before and after. Apply measures again after each removal. A preview reports
-projected space from the bytes it could reclaim.
-Outer-drive alerts use the final reading and are queued separately for each
-configured mount, including mounts that share a device.
+before and after. Apply credits deleted output and measures again even if
+creating the linked destination or clearing the receipt fails. The failure is
+reported alongside the removal. A preview reports projected space from the
+bytes it could reclaim. Outer-drive alerts use the final reading and are queued
+separately for each configured mount. Cleanup targets and paths kept in an
+alert belong to their innermost configured mount, including on a shared device.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was

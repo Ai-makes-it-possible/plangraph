@@ -176,6 +176,9 @@ mod hygiene_report {
         pub devices: BTreeMap<u64, Device>,
         /// Separate readings for the volumes that back opted-in profile drives.
         pub outer_drives: Vec<Device>,
+        /// Configured drive boundaries, including ones without a sample on this pass.
+        #[cfg(target_os = "linux")]
+        pub(crate) outer_drive_mounts: Vec<PathBuf>,
         pub kept: Vec<KeptPath>,
         pub started_at: Duration,
         pub time_to_first_removal: Option<f64>,

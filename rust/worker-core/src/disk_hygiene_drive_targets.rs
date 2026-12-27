@@ -10,6 +10,16 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Assign a path to its innermost configured mount, including the mount root itself.
+pub(crate) fn owning_mount<'a>(
+    path: &Path,
+    mounts: impl Iterator<Item = &'a Path>,
+) -> Option<&'a Path> {
+    mounts
+        .filter(|mount| path.starts_with(mount))
+        .max_by_key(|mount| mount.components().count())
+}
+
 /// Targets handed over by the cleaner's existing pool and shared-cache discovery.
 pub struct Targets {
     mounts: Vec<PathBuf>,
@@ -68,11 +78,10 @@ impl Targets {
             .then_some(root)
     }
 
-    /// Keep unrelated pools out of the pressure recovery scan.
+    /// Consider only roots strictly below their assigned mount for pressure cleanup.
     fn participates(&self, path: &Path) -> bool {
-        self.mounts
-            .iter()
-            .any(|mount| path != mount && path.starts_with(mount))
+        owning_mount(path, self.mounts.iter().map(PathBuf::as_path))
+            .is_some_and(|mount| path != mount)
     }
 
     /// Keep a configured target on the list if its original name was vacated by parking.
@@ -116,7 +125,7 @@ impl Targets {
         Ok(())
     }
 
-    /// Reclaim against the opted-in limits, returning the roots handled by the pressure pass.
+    /// Reclaim against the opted-in limits and retain every configured boundary for alerts.
     pub fn reclaim(
         self,
         drives: &[DriveLimits],
@@ -129,12 +138,8 @@ impl Targets {
         let mut handled = BTreeSet::new();
         for drive in drives {
             let matching = self.paths.iter().filter(|(path, _)| {
-                drive.contains(path)
-                    && !drives.iter().any(|other| {
-                        other.mount.starts_with(&drive.mount)
-                            && other.mount != drive.mount
-                            && other.contains(path)
-                    })
+                owning_mount(path, self.mounts.iter().map(PathBuf::as_path))
+                    == Some(drive.mount.as_path())
             });
             let result = reclaim_drive(
                 drive,
@@ -165,6 +170,7 @@ impl Targets {
                 }
             }
         }
+        report.outer_drive_mounts = self.mounts;
         handled
     }
 }
@@ -210,7 +216,7 @@ mod tests {
         let id = crate::disk_hygiene::file_identity(&test.metadata().unwrap());
         let end = || std::time::Instant::now() + std::time::Duration::from_secs(30);
         assert!(std::panic::catch_unwind(|| {
-            parked::remove(&test, id, false, true, end(), |_| {
+            parked::remove(&test, id, false, true, end(), &mut None, |_| {
                 panic!("interrupt after parking")
             })
         })
@@ -220,7 +226,7 @@ mod tests {
             targets.pending_shared_destination(&link),
             Some(test.clone())
         );
-        parked::remove(&test, id, true, true, end(), |_| Ok(())).unwrap();
+        parked::remove(&test, id, true, true, end(), &mut None, |_| Ok(())).unwrap();
         assert!(
             link.is_dir(),
             "the next build must be able to resolve the configured alias"

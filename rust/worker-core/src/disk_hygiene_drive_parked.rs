@@ -99,13 +99,14 @@ fn write_receipt(slot: &File, receipt: &Receipt, end: Instant) -> io::Result<()>
     slot.sync_all()
 }
 
-/// Park held output, refresh its proof, then delete or restore without replacing new output.
+/// Park and delete held output, preserving the deletion result if finishing the operation fails.
 pub(super) fn remove(
     original: &Path,
     id: Identity,
     recovery: bool,
     linked: bool,
     end: Instant,
+    retained_root_bytes: &mut Option<u64>,
     check: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     remove_with(
@@ -114,18 +115,21 @@ pub(super) fn remove(
         recovery,
         linked,
         end,
+        retained_root_bytes,
         check,
         crate::disk_runtime::create_dir_at,
     )
 }
 
-/// Permit deterministic testing of directory allocation on a full filesystem.
+/// Record completed content and root deletion before attempting later steps that can fail.
+#[allow(clippy::too_many_arguments)]
 fn remove_with(
     original: &Path,
     id: Identity,
     recovery: bool,
     linked: bool,
     end: Instant,
+    retained_root_bytes: &mut Option<u64>,
     check: impl FnOnce(&Path) -> io::Result<()>,
     create_dir: impl FnOnce(&File, &std::ffi::OsStr) -> io::Result<File>,
 ) -> io::Result<()> {
@@ -194,7 +198,9 @@ fn remove_with(
         receipt.deleting = true;
         write_receipt(&slot, &receipt, end)?;
     }
+    let root_bytes = file.metadata()?.blocks().saturating_mul(512);
     remove_contents(&file, Some(end))?;
+    *retained_root_bytes = Some(root_bytes);
     if linked {
         // Free space before creating the link destination. Keep the parked leaf and
         // receipt for a retry if directory allocation still fails.
@@ -208,6 +214,7 @@ fn remove_with(
     }
     checked_directory(&slot, parked, id)?;
     unlink(&slot, parked, libc::AT_REMOVEDIR)?;
+    *retained_root_bytes = Some(0);
     fs::remove_file(descriptor_path(&slot).join(RECEIPT))
 }
 
@@ -231,12 +238,23 @@ mod tests {
         let slot = location(&target).unwrap();
         let artifact = slot.join(OUTPUT).join("artifact");
         let fail = |_: &File, _: &std::ffi::OsStr| Err(io::Error::from_raw_os_error(libc::ENOSPC));
+        let mut retained_root_bytes = None;
         assert_eq!(
-            remove_with(&target, id, false, true, end(), |_| Ok(()), fail)
-                .unwrap_err()
-                .raw_os_error(),
+            remove_with(
+                &target,
+                id,
+                false,
+                true,
+                end(),
+                &mut retained_root_bytes,
+                |_| Ok(()),
+                fail
+            )
+            .unwrap_err()
+            .raw_os_error(),
             Some(libc::ENOSPC)
         );
+        assert!(retained_root_bytes.is_some());
         assert!(!alias.exists());
         assert!(
             !artifact.exists(),
@@ -249,6 +267,7 @@ mod tests {
             true,
             true,
             end(),
+            &mut None,
             |_| Ok(()),
             |parent, name| {
                 if artifact.exists() {

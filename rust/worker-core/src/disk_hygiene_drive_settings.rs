@@ -122,9 +122,4 @@ impl DriveLimits {
             ),
         )
     }
-
-    /// Match the innermost configured boundary before considering paths on the device.
-    pub(super) fn contains(&self, path: &Path) -> bool {
-        path != self.mount && path.starts_with(&self.mount)
-    }
 }

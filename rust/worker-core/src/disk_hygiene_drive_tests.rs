@@ -69,23 +69,25 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
     let end = || Instant::now() + Duration::from_secs(30);
     let id = crate::disk_hygiene::file_identity(&fs::metadata(&target).unwrap());
     let refusal = |_: &Path| Err(io::Error::other("late open"));
-    assert!(parked::remove(&target, id, false, false, end(), refusal).is_err());
+    assert!(parked::remove(&target, id, false, false, end(), &mut None, refusal).is_err());
     assert!(target.join("old").is_file());
     let saw_renamed = Cell::new(false);
-    assert!(parked::remove(&target, id, false, false, end(), |renamed| {
-        saw_renamed.set(renamed.join("old").is_file());
-        fs::create_dir(&target)?;
-        fs::write(target.join("new"), "new")?;
-        refusal(renamed)
-    })
-    .is_err());
+    assert!(
+        parked::remove(&target, id, false, false, end(), &mut None, |renamed| {
+            saw_renamed.set(renamed.join("old").is_file());
+            fs::create_dir(&target)?;
+            fs::write(target.join("new"), "new")?;
+            refusal(renamed)
+        })
+        .is_err()
+    );
     assert!(saw_renamed.get());
     assert!(parked::pending(&target)
         .unwrap()
         .unwrap()
         .join("old")
         .is_file());
-    parked::remove(&target, id, true, false, end(), |_| Ok(())).unwrap();
+    parked::remove(&target, id, true, false, end(), &mut None, |_| Ok(())).unwrap();
     assert!(target.join("new").is_file());
     assert!(parked::pending(&target).unwrap().is_none());
 }
@@ -139,6 +141,53 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
         actions.contains("outer_free_before=7 outer_free_after=20"),
         "{actions}"
     );
+}
+
+/// A linked destination failure still credits the parked deletion and refreshes the alarm sample.
+#[test]
+fn review_link_destination_failure_reports_deleted_output() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let target = root.join("cargo-target");
+    fs::create_dir(&target).unwrap();
+    let artifact = target.join("artifact");
+    fs::write(&artifact, [0x5a; 4096]).unwrap();
+    let credit = artifact.metadata().unwrap().blocks() * 512;
+    let drive = DriveLimits {
+        mount: root.clone(),
+        backing: None,
+        alarm: Some(10),
+        cleanup: Some(20),
+    };
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    reclaim_drive(
+        &drive,
+        std::iter::once((target.as_path(), true)),
+        &mut report,
+        &root.join("state"),
+        Instant::now() + Duration::from_secs(30),
+        &|_| Ok(HygieneInventory::default()),
+        &|item, _| {
+            if item.path != target {
+                // A regular file at the original name prevents reopening it as a directory.
+                fs::write(&target, "replacement")?;
+            }
+            Ok(None)
+        },
+        &|_| Ok(if artifact.exists() { 7 } else { 20 }),
+        &|| true,
+    )
+    .unwrap();
+    let parked = parked::pending(&target).unwrap().unwrap();
+    assert!(!parked.join("artifact").exists());
+    assert_eq!(fs::read_to_string(&target).unwrap(), "replacement");
+    let error = io::Error::from_raw_os_error(libc::ENOTDIR).to_string();
+    assert!(report.summary.skipped[0].contains(&error), "{report:?}");
+    assert_eq!(report.summary.freed_bytes, credit);
+    assert_eq!(report.outer_drives[0].freed_bytes, credit);
+    assert_eq!(report.outer_drives[0].end_free_bytes, Some(20));
+    assert!(report.summary.actions[0].contains("outer_free_before=7 outer_free_after=20"));
+    assert!(report.pressure_events().is_empty());
 }
 
 /// A concurrent release can reach the floor between ranking and the first removal.
