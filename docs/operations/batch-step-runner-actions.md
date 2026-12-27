@@ -21,8 +21,11 @@ If publishing `chain/write.json` fails after the turn saves a commit, the
 step retries publication from the saved turn when the checkout still matches.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis.
-A moved basis puts the chain review in `waiting`. The next invocation rechecks
-the same head and resumes review once the basis matches the admitted batch.
+A move before dispatch defers review and the next invocation refreshes the
+same head's checks. Once a reviewer has started, the runner collects its answer
+for the exact head and the originally checked basis. A rejection proceeds to
+fixes. An acceptance on a stale basis triggers fresh checks before another seat
+is requested.
 For a head above the split limit, the existing review path re-runs fast checks
 and records the stale report as `review_base_retry`. That path allows
 `REVIEW_TRIES` (three) reviews in total, with a third stale report failing the step.

@@ -1,6 +1,8 @@
 //! Render review output from the stored answer or the harness event stream.
 use crate::review_split::{key_tail, parse_verdict_text, unquoted_lines, SeatVerdict};
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// A synthetic footer written when no review answer could be rendered.
 pub const DIAGNOSTIC_REVIEW_TEXT: &str =
@@ -385,7 +387,7 @@ pub fn successful_claude_result(frame: &Value) -> Option<&str> {
         .flatten()
 }
 
-/// Return the leading finding token and its payload for plaintext or Markdown lists.
+/// Return the leading finding token and payload, skipping empty severity tallies.
 pub fn finding_head(line: &str) -> Option<(&str, &str)> {
     fn lead(s: &str) -> &str {
         s.trim_start_matches(|c: char| c.is_whitespace() || "#-*_[(".contains(c))
@@ -404,5 +406,66 @@ pub fn finding_head(line: &str) -> Option<(&str, &str)> {
     let end = rest
         .find(|c: char| !c.is_alphanumeric())
         .unwrap_or(rest.len());
-    Some(rest.split_at(end))
+    let (severity, tail) = rest.split_at(end);
+    if matches!(severity, "HIGH" | "MED" | "LOW") && NO_FINDING.is_match(rest) {
+        return None;
+    }
+    Some((severity, tail))
+}
+
+static HIGH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bHIGH\b").unwrap());
+/// What stands right before a `HIGH` that says there is none.
+static NONE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:^|[^A-Za-z0-9_.])(?:0|zero|without|not",
+        r"|no(?: (?:new|open|remaining|unresolved|other|further))?",
+        r"|(?:no findings?|none|nothing)(?: (?:of|at|rated|rated at))?)",
+        r"(?: a| any)?[\s`*_(]*$",
+    ))
+    .unwrap()
+});
+/// What stands right after it: `HIGH: none`, `HIGH/MED: 0`, `HIGH-free`.
+static NONE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*(?: (?:findings?|severity|issues?|count))*",
+        r"[\s:=|*_`]*(?:(?:none|zero|n/a)\b|0(?:[\s,;|)\]*_`]|\.(?:\s|$)|$)",
+        r"|no(?: findings?)?\s*(?:[.,;|)]|$)))",
+    ))
+    .unwrap()
+});
+
+/// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
+/// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
+static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:HIGH|MED|LOW)[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*",
+        r"(?: (?:findings?|severity|issues?|count))*[\s:=|*_`]*",
+        r"(?:none|zero|n/a|0|no(?: (?:findings?|issues?))?)(?: (?:findings?|found))?)",
+        r"[\s`*_)\]]*(?:$|[.;](?:\s|$)|(?:[,|/]\s*)?(?:HIGH|MED|LOW|NIT)s?\b)",
+    ))
+    .unwrap()
+});
+
+/// A count of findings right after the word: nothing before it takes that back.
+static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[`*_]*[\s:=|]+[1-9]").unwrap());
+
+/// Count lines that name a HIGH finding, including ones in prose or a table.
+pub fn high_findings(answer: &str) -> u64 {
+    unquoted_lines(answer)
+        .filter(|line| {
+            let explicit =
+                finding_head(line).is_some_and(|(level, _)| matches!(level, "HIGH" | "P1"));
+            explicit
+                || HIGH.find_iter(line).any(|word| {
+                    let (before, after) = (&line[..word.start()], &line[word.end()..]);
+                    COUNTED.is_match(after)
+                        || !NONE_BEFORE.is_match(before) && !NONE_AFTER.is_match(after)
+                })
+        })
+        .count() as u64
+}
+
+/// Whether an answer contains at least one HIGH finding outside quoted material.
+pub fn names_high(answer: &str) -> bool {
+    high_findings(answer) != 0
 }

@@ -58,43 +58,38 @@ fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option<Value>, St
     recover_review(state, pending, head, false)
 }
 
-/// Keep the batch receipt replayable until the review checkpoint is saved.
+/// Recover the current seat. Batch callers settle it only after validating the decision.
 pub(crate) fn recover_review(
     state: &Path,
     pending: &Path,
     head: &str,
-    retain: bool,
+    batch: bool,
 ) -> Result<Option<Value>, String> {
     let _lock = receipt_lock(pending)?;
     let ready = pending.with_extension("ready.json");
-    if let Some(result) = read_pending(&ready)? {
+    let Some(request) = read_pending(pending)? else {
+        let Some(result) = read_pending(&ready)? else {
+            return Ok(None);
+        };
         if result["head"] != head {
             return Err("late review head mismatch".into());
         }
-        remove(pending)?;
-        if !retain {
-            remove(&ready)?;
+        if batch {
+            return Ok(Some(result));
         }
+        remove(&ready)?;
         return Ok((!missing_driver_tests(&result)).then_some(result));
-    }
-    let Some(request) = read_pending(pending)? else {
-        return Ok(None);
     };
     if request["head"] != head {
         return Err("late review head mismatch".into());
     }
+    if !batch {
+        remove(&ready)?;
+    }
     let record = match read_run(state, &request) {
         Ok(record) => record,
-        Err(error) if retain => {
-            if request["expected_end"]
-                .as_f64()
-                .is_some_and(|deadline| now() < deadline + GRACE_SECONDS)
-            {
-                return Ok(Some(pending_result(&request)));
-            }
-            return Err(format!(
-                "pending review record unavailable after its deadline: {error}"
-            ));
+        Err(error) if batch => {
+            return wait_or_expire(&request, &format!("record unavailable: {error}"))
         }
         Err(_) => {
             discard(pending, &request)?;
@@ -102,16 +97,63 @@ pub(crate) fn recover_review(
         }
     };
     if response_live(&record) {
+        if batch {
+            let status = record["status"].as_str().unwrap_or("seat group pending");
+            return wait_or_expire(&request, status);
+        }
         return Ok(Some(pending_result(&request)));
     }
-    Ok(finish_pending(
-        state,
-        pending,
-        &request,
-        &record,
-        retain.then_some(ready.as_path()),
-    )?
-    .filter(|result| !missing_driver_tests(result)))
+    if batch {
+        return Ok(Some(match publish(state, pending, &request, &record) {
+            Ok(Some(result)) => result,
+            Ok(None) => failed(
+                &request,
+                record["reason"].as_str().unwrap_or("review run incomplete"),
+            ),
+            Err(reason) => failed(&request, &reason),
+        }));
+    }
+    Ok(finish_pending(state, pending, &request, &record, None)?
+        .filter(|result| !missing_driver_tests(result)))
+}
+
+/// The batch owns the dispatch deadline even if the worker leaves a live record behind.
+fn wait_or_expire(request: &Value, detail: &str) -> Result<Option<Value>, String> {
+    let deadline = request["expected_end"]
+        .as_f64()
+        .filter(|deadline| deadline.is_finite())
+        .ok_or("late review deadline missing")?;
+    Ok(Some(if now() < deadline {
+        pending_result(request)
+    } else {
+        failed(
+            request,
+            &format!(
+                "{} {detail}",
+                pg_spawnd::step_runner::REVIEW_DEADLINE_EXCEEDED,
+            ),
+        )
+    }))
+}
+
+/// Report a completed attempt without a usable decision.
+fn failed(request: &Value, reason: &str) -> Value {
+    json!({"status":"review_failed","head":request["head"],"run_id":request["run_id"],"reason":reason})
+}
+
+/// Replace the pending state with a validated result, or retire an unusable attempt.
+pub(crate) fn settle_batch(pending: &Path, result: Option<&Value>) -> Result<(), String> {
+    let _lock = receipt_lock(pending)?;
+    let ready = pending.with_extension("ready.json");
+    if let Some(result) = result {
+        save_pending(&ready, result)?;
+    } else {
+        remove(&ready)?;
+    }
+    if let Some(request) = read_pending(pending)? {
+        discard(pending, &request)?;
+    }
+    Ok(())
 }
 
 fn response_live(record: &Value) -> bool {
@@ -362,6 +404,9 @@ mod tests {
         save_pending(&run, &record).unwrap();
         let result = read();
         assert_eq!(result["verdict"], "ACCEPT");
+        assert!(pending.exists());
+        settle_batch(&pending, Some(&result)).unwrap();
+        assert!(!pending.exists());
         fs::remove_file(run).unwrap();
         assert_eq!(read(), result);
     }

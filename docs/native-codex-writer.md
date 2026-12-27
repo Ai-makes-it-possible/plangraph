@@ -53,10 +53,15 @@ head, roster and stamp before asking for a reviewer outside all writer families.
 a split use the existing split dispatch.
 
 The writer's `chain/vote.json` records the covered range, seat identity, verdict,
-finding counts, serving provenance and any guarded-path declaration. An unavailable seat or changed
-base leaves an outcome of `waiting` with a reason and next try. The next
-`batch-steps` invocation starts from the saved review checkpoint and checks for
-the existing pending seat before dispatching.
+finding counts, serving provenance and any guarded-path declaration. The command saves
+a running review's next try, then checks the same run until it ends or reaches its
+deadline. A restart uses that saved run. An invalid answer consumes an attempt and
+the next attempt dispatches a new reviewer. An unavailable seat or a base that
+still needs preparation yields `waiting` with its reason and next try.
+
+A rejection stays bound to its exact head when main moves. The command saves an
+acceptance with the basis the seat reviewed and refreshes checks on a moved base
+before requesting a vote for the refreshed basis.
 
 ## Writer lifecycle
 

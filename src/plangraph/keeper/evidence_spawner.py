@@ -132,7 +132,7 @@ class SpawnerRecordAdapter:
 
     def _chain_vote(self, key, head, run, allow_cli_reported, seat_only, records, require_diff_head):
         if not (any("native_writer_run" in record for _, record in records) or not records and self.local_runs and os.path.lexists(self.local_runs / run / "record.json")): return None
-        try: return json.loads(__import__("subprocess").run([os.environ.get("PG_KEEPER_POLICY_BIN") or "plangraph", "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head)), capture_output=True, text=True, check=True, timeout=5).stdout)
+        try: return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head)), capture_output=True, text=True, check=True, timeout=5).stdout)
         except (OSError, ValueError, TypeError, __import__("subprocess").SubprocessError): return {"reason": "accepted chain vote reader unavailable"} if records else []
     def review_seats(self, item, head, decision_text, *, allow_cli_reported=False, allow_empty=False,
                      require_diff_head=False, require_explicit_accept=False, train_delta=None,

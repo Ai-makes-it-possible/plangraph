@@ -5,7 +5,7 @@ use pg_worker_core::{executable_test_support::write_private_executable, run::cha
 use std::fs;
 
 const FIXTURE: &str = "PG_BATCH_CHAIN_FIXTURE";
-const ORIGIN: &str = "ssh://example.invalid/demo/repo.git";
+const ORIGIN: &str = "ssh://example.invalid/Demo/Repo.git";
 
 /// A newly written head reaches one review and publishes its accepted owner receipt.
 #[test]
@@ -20,6 +20,356 @@ fn native_batch_checked_head_reaches_review_and_vote() {
             check_vote(actions, &head, 1);
         },
     );
+}
+
+/// Both empty HIGH tallies allow an exact-head acceptance.
+#[test]
+fn native_batch_accepts_empty_high_tallies() {
+    for case in ["none", "zero"] {
+        if std::env::var("PG_BATCH_REVIEW_CASE").is_ok_and(|selected| selected != case) {
+            continue;
+        }
+        isolated("native_batch_accepts_empty_high_tallies", case, |actions| {
+            let (head, _, stamp) = first_head(actions);
+            assert!(matches!(
+                decided(actions.review_attempt(&head, &stamp).unwrap()).verdict,
+                Verdict::Accept
+            ));
+            check_vote(actions, &head, 1);
+        });
+    }
+}
+
+/// A missing verdict is a paid failure and the next attempt can reach a new valid reviewer.
+#[test]
+fn native_batch_retries_an_answer_without_a_verdict() {
+    isolated(
+        "native_batch_retries_an_answer_without_a_verdict",
+        "invalid",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            assert!(actions.review_attempt(&head, &stamp).is_err());
+            assert!(matches!(
+                decided(actions.review_attempt(&head, &stamp).unwrap()).verdict,
+                Verdict::Accept
+            ));
+            check_vote(actions, &head, 1);
+            assert_eq!(review_starts(actions), 2);
+        },
+    );
+}
+
+/// The command counts a bad answer once before spending the next review attempt.
+#[test]
+fn native_batch_command_records_a_bad_answer_before_retrying() {
+    isolated_actions(
+        "native_batch_command_records_a_bad_answer_before_retrying",
+        "invalid-command",
+        |actions, args| {
+            let state = actions.host.state.clone();
+            run_command(actions, &args);
+            let rows = commands::read_record(&args.steps).unwrap();
+            assert_eq!(rows["rows"][4]["stage"]["attempt"], 1);
+            assert_eq!(rows["rows"][4]["step"]["result"]["status"], "failed");
+            let reason = rows["rows"][4]["step"]["result"]["reason"]
+                .as_str()
+                .unwrap();
+            assert!(reason.contains("no verdict line") && reason.contains("run-invalid"));
+            assert_eq!(rows["rows"][5]["stage"]["attempt"], 2);
+            assert_eq!(
+                rows["rows"][5]["step"]["result"]["output"]["review"],
+                "run-accepted"
+            );
+            assert_eq!(
+                fs::read_to_string(state.join("review-starts")).unwrap(),
+                "start\nstart\n"
+            );
+            let vote = chain_record::read::<chain_record::Vote>(&state, "run-fixture")
+                .unwrap()
+                .unwrap();
+            assert_eq!(vote.common.state, "accepted");
+            assert_eq!(vote.detail.seats[0].run_id, "run-accepted");
+        },
+    );
+}
+
+/// A finished rejection is still binding when the checked main ref moves.
+#[test]
+fn native_batch_keeps_rejection_when_main_moves() {
+    isolated(
+        "native_batch_keeps_rejection_when_main_moves",
+        "pending-reject",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            let moved = git(&actions.host.cwd, &["rev-parse", "HEAD"]);
+            git(
+                &actions.host.cwd,
+                &["update-ref", "refs/remotes/origin/main", &moved],
+            );
+            complete_review(&actions.host.state, "run-rejected");
+            assert!(matches!(
+                decided(actions.review_attempt(&head, &stamp).unwrap()).verdict,
+                Verdict::RequestChanges
+            ));
+            let vote = chain_record::review_vote(&actions.host.state, &actions.record)
+                .unwrap()
+                .unwrap();
+            assert_eq!(vote.common.state, "request_changes");
+            assert_eq!(vote.detail.seats[0].high, 1);
+            assert_eq!(review_starts(actions), 1);
+        },
+    );
+}
+
+/// A moved base leaves the first acceptance bound to its original checks.
+#[test]
+fn native_batch_keeps_old_acceptance_and_rechecks_the_moved_base() {
+    isolated(
+        "native_batch_keeps_old_acceptance_and_rechecks_the_moved_base",
+        "pending-accept-moved",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            let original = actions.record["review_base"].clone();
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            let repo = &actions.host.cwd;
+            let base = &actions.services.base;
+            let tree = git(repo, &["rev-parse", &format!("{base}^{{tree}}")]);
+            let moved = git(
+                repo,
+                &["commit-tree", &tree, "-p", base, "-m", "main moved"],
+            );
+            let remote = actions.host.state.join("origin.git");
+            git(
+                repo,
+                &[
+                    "--git-dir",
+                    remote.to_str().unwrap(),
+                    "fetch",
+                    repo.to_str().unwrap(),
+                    &format!("{moved}:refs/heads/main"),
+                ],
+            );
+            git(repo, &["update-ref", "refs/remotes/origin/main", &moved]);
+            complete_review(&actions.host.state, "run-accepted");
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp),
+                Err(reason) if reason.starts_with("base_stale:")
+            ));
+            check_vote(actions, &head, 2);
+            assert_eq!(
+                actions.record["batch_review_receipts"]["run-accepted"]["review_basis"],
+                original
+            );
+            assert_eq!(actions.record["review_base"]["observed_main"], moved);
+            assert_eq!(review_starts(actions), 1);
+            let reviewed = decided(actions.review_attempt(&head, &stamp).unwrap());
+            assert_eq!(reviewed.review, "run-refreshed");
+            check_vote(actions, &head, 3);
+            assert_eq!(review_starts(actions), 2);
+        },
+    );
+}
+
+/// An older invalid result cannot consume the receipt of a live reviewer.
+#[test]
+fn native_batch_pending_seat_takes_priority_over_old_invalid_result() {
+    isolated(
+        "native_batch_pending_seat_takes_priority_over_old_invalid_result",
+        "pending-legacy",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            let pending = fs::read_dir(&actions.host.reviews)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_str()
+                        .unwrap()
+                        .starts_with("late-review-")
+                        && path
+                            .extension()
+                            .is_some_and(|extension| extension == "json")
+                })
+                .unwrap();
+            crate::late_review::save_pending(
+                &pending.with_extension("ready.json"),
+                &json!({
+                    "head":head,"verdict":"no_verdict","reason":"review_tests_unavailable"
+                }),
+            )
+            .unwrap();
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(_)
+            ));
+            assert!(pending.exists());
+            complete_review(&actions.host.state, "run-accepted");
+            assert!(matches!(
+                decided(actions.review_attempt(&head, &stamp).unwrap()).verdict,
+                Verdict::Accept
+            ));
+            assert_eq!(review_starts(actions), 1);
+            assert!(!pending.exists());
+        },
+    );
+}
+
+/// The batch command settles a live review in the process that dispatched it.
+#[test]
+fn native_batch_command_collects_a_running_reviewer() {
+    isolated_actions(
+        "native_batch_command_collects_a_running_reviewer",
+        "pending",
+        |actions, args| {
+            let state = actions.host.state.clone();
+            let finish = std::thread::spawn({
+                let state = state.clone();
+                move || {
+                    assert!(wait_for_saved_review(&state), "review wait was never saved");
+                    complete_review(&state, "run-accepted");
+                }
+            });
+            let receipt = run_command(actions, &args);
+            finish.join().unwrap();
+            assert_ne!(receipt["outcome"], "waiting", "{receipt}");
+            check_saved_acceptance(&state);
+        },
+    );
+}
+
+/// A killed batch command resumes its original review with a fresh process.
+#[test]
+fn native_batch_command_resumes_a_running_reviewer() {
+    isolated_actions(
+        "native_batch_command_resumes_a_running_reviewer",
+        "pending-resume",
+        |actions, args| {
+            let state = actions.host.state.clone();
+            let receipt = run_command(actions, &args);
+            assert_ne!(receipt["outcome"], "waiting", "{receipt}");
+            check_saved_acceptance(&state);
+        },
+    );
+}
+
+/// A dead reviewer ends the command at its own deadline without another dispatch.
+#[test]
+fn native_batch_command_reports_a_review_deadline() {
+    isolated_actions(
+        "native_batch_command_reports_a_review_deadline",
+        "pending-dead",
+        |actions, args| {
+            let state = actions.host.state.clone();
+            let receipt = run_command(actions, &args);
+            assert_eq!(receipt["step"], "review", "{receipt}");
+            let reason = receipt["reason"].as_str().unwrap();
+            assert!(
+                reason.contains("deadline") && reason.contains("run-accepted"),
+                "{receipt}"
+            );
+            assert_eq!(
+                fs::read_to_string(state.join("review-starts")).unwrap(),
+                "start\n"
+            );
+        },
+    );
+}
+
+/// Drive the real command dispatcher and native Actions against fixture admission.
+fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Value {
+    use pg_spawnd::batch_steps_cli::{dispatch_native, Admitted};
+    let mut argv = Vec::new();
+    for (flag, value) in [
+        ("--repo", args.repo.to_str().unwrap()),
+        ("--batch-key", &args.batch_key),
+        ("--base", &args.base),
+        ("--brief", args.brief.to_str().unwrap()),
+        ("--steps", args.steps.to_str().unwrap()),
+        ("--request", args.request.to_str().unwrap()),
+        (
+            "--ci-class-command",
+            args.ci_class_command.to_str().unwrap(),
+        ),
+        (
+            "--train-join-command",
+            args.train_join_command.to_str().unwrap(),
+        ),
+        ("--item", ITEMS[0]),
+    ] {
+        argv.extend([flag.into(), value.into()]);
+    }
+    let admitted = Admitted {
+        repo_slug: actions.services.repo.clone(),
+        origin: ORIGIN.into(),
+        run_id: actions.host.run_id.clone(),
+        host: "fixture".into(),
+        lane: "refs/heads/lane/fixture".into(),
+        worktree: actions.host.cwd.clone(),
+        items: args.items.clone(),
+        base: args.base.clone(),
+        journal: false,
+        _owner: crate::writer_control::supervisor_guard(&actions.host.record_path).unwrap(),
+    };
+    let mut out = Vec::new();
+    dispatch_native(&argv, 3, |_| Ok((admitted, actions)), &mut out, &mut || {
+        chrono::Utc::now().timestamp_millis()
+    })
+    .unwrap();
+    serde_json::from_slice(&out).unwrap()
+}
+
+/// Observe the wait only after it has settled the step intent.
+fn wait_for_saved_review(state: &Path) -> bool {
+    let run = state.join("runs/run-fixture");
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    while std::time::Instant::now() < until {
+        if run.join("chain/vote.json").exists() && !run.join("batch-steps-intent.json").exists() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    false
+}
+
+/// The command kept its original reviewer and wrote its vote.
+fn check_saved_acceptance(state: &Path) {
+    let row = chain_record::read::<chain_record::Vote>(state, "run-fixture")
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.common.state, "accepted");
+    assert_eq!(row.detail.seats[0].run_id, "run-accepted");
+    assert_eq!(
+        fs::read_to_string(state.join("review-starts")).unwrap(),
+        "start\n"
+    );
+}
+
+/// Count reviewer dispatches while route lookups remain free.
+fn review_starts(actions: &Actions) -> usize {
+    fs::read_to_string(actions.host.state.join("review-starts"))
+        .unwrap()
+        .lines()
+        .count()
+}
+
+/// Finish the review on the same run that supplied the pending receipt.
+fn complete_review(state: &Path, id: &str) {
+    let path = state.join("runs").join(id).join("record.json");
+    let mut row = commands::read_record(&path).unwrap();
+    row["status"] = json!("completed");
+    crate::late_review::save_pending(&path, &row).unwrap();
 }
 
 /// A fix after a rejected head gets a new receipt covering the full admitted range.
@@ -108,6 +458,15 @@ fn check_vote(actions: &Actions, head: &str, attempt: u64) {
 
 /// Isolate the repository registry, local Git transport, and model commands from other tests.
 fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
+    isolated_actions(name, case, |mut actions, _| check(&mut actions));
+}
+
+/// Give the tests real native Actions and optionally restart the same admitted run.
+fn isolated_actions(
+    name: &str,
+    case: &str,
+    check: impl FnOnce(Actions, pg_spawnd::batch_steps_cli::Args),
+) {
     if let Some(root) = std::env::var_os(FIXTURE).map(PathBuf::from) {
         let _stand_ins =
             crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")), None);
@@ -115,7 +474,10 @@ fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
         let repo = root.join("repo");
         let tools = root.join("tools");
         let brief = root.join("brief.md");
-        let base = git(&repo, &["rev-parse", "HEAD"]);
+        let base = git(
+            &repo,
+            &["rev-parse", "refs/plangraph/native/run-fixture/base"],
+        );
         let args = args(&run, &repo, &brief, &tools.join("provider"), &base);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
@@ -123,22 +485,36 @@ fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
             "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),"base_ref":"refs/heads/main",
             "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
             "cargo_build":pg_worker_core::cargo_build_target::Placement::legacy(run.join("cargo"))});
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
+        let record = if std::env::var_os("PG_BATCH_CHAIN_RESUME").is_some() {
+            commands::read_record(&run.join("record.json")).unwrap()
+        } else {
+            fs::write(run.join("record.json"), record.to_string()).unwrap();
+            record
+        };
         let mut host = host(&root, &run, &repo, &tools);
         host.python_src = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         host.review_cli = vec![tools.join("reviewer").to_str().unwrap().into()];
-        check(&mut Actions::new(
-            host,
-            record,
-            services(&root, &run, &tools, &base),
-            &args,
-            "lane/fixture".into(),
-        ));
+        check(
+            Actions::new(
+                host,
+                record,
+                services(&root, &run, &tools, &base),
+                &args,
+                "lane/fixture".into(),
+            ),
+            args,
+        );
         return;
     }
     let (root, _, tools) = fixture();
     let root = root.path();
     let repo = root.join("repo");
+    if matches!(
+        case,
+        "pending" | "pending-resume" | "pending-dead" | "invalid-command"
+    ) {
+        git(&repo, &["checkout", "--detach", "--quiet"]);
+    }
     git(&repo, &["remote", "set-url", "origin", ORIGIN]);
     let config = root.join("config");
     let registry = pg_worker_core::git_test_support::host_registry(&config, &repo, root);
@@ -146,9 +522,15 @@ fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
     hosts["hosts"][0]["repos"]["plangraph"]["remote"] = json!(ORIGIN);
     fs::write(registry, hosts.to_string()).unwrap();
     fs::write(root.join("brief.md"), "fixture prompt\n").unwrap();
+    fs::write(
+        root.join("runs/run-fixture/native-request.json"),
+        json!({"prompt":"fixture prompt\n"}).to_string(),
+    )
+    .unwrap();
+    write_private_executable(tools.join("provider"), "#!/bin/sh\nexit 1\n");
     write_private_executable(
         tools.join("git-ssh"),
-        "#!/bin/sh\nexec git-upload-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\"\n",
+        "#!/bin/sh\ncase \"$2\" in git-upload-pack*) exec git-upload-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\";; *) exit 1;; esac\n",
     );
     write_private_executable(
         tools.join("reviewer"),
@@ -169,8 +551,10 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
     );
     let current = std::env::current_exe().unwrap();
     let module = module_path!().split_once("::").unwrap().1;
-    let output = Command::new(&current)
+    let mut command = Command::new(&current);
+    command
         .env(FIXTURE, root)
+        .env("HOME", root)
         .env("XDG_CONFIG_HOME", config)
         .env("GIT_SSH_COMMAND", tools.join("git-ssh"))
         .env("GIT_SSH_VARIANT", "simple")
@@ -180,9 +564,24 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
             "PG_BATCH_REVIEW_NODE",
             format!("{module}::reviewer_program"),
         )
-        .args(["--exact", &format!("{module}::{name}"), "--nocapture"])
-        .output()
-        .unwrap();
+        .args(["--exact", &format!("{module}::{name}"), "--nocapture"]);
+    if case == "pending-resume" {
+        use std::os::unix::process::ExitStatusExt;
+        let mut child = command.spawn().unwrap();
+        let saved = wait_for_saved_review(root);
+        std::thread::sleep(Duration::from_millis(100));
+        let _ = child.kill();
+        let status = child.wait().unwrap();
+        assert!(saved, "review wait was never saved");
+        assert_eq!(
+            status.signal(),
+            Some(libc::SIGKILL),
+            "first command exited before restart"
+        );
+        complete_review(root, "run-accepted");
+        command.env("PG_BATCH_CHAIN_RESUME", "1");
+    }
+    let output = command.output().unwrap();
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
         output.status.success() && stdout.contains("1 passed; 0 failed"),
@@ -233,19 +632,46 @@ assert proof and proof['diff_base'] == proof['base'], proof
     );
     assert!(std::env::var_os("PG_BATCH_REVIEW_LEG").is_none());
     assert_eq!(card["required_review_pair"], case == "pair");
-    let rejected = case == "fix" && writer["review"].is_null();
+    use std::io::Write as _;
+    let starts = root.join("review-starts");
+    let first = !starts.exists();
+    writeln!(
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(starts)
+            .unwrap(),
+        "start"
+    )
+    .unwrap();
+    let rejected = case == "fix" && writer["review"].is_null() || case == "pending-reject";
     let head = card["diff_ref"]["head"].as_str().unwrap();
     let text = if rejected {
         "FINDING: HIGH fixture.txt:1 - fix the fixture turn - ENTRY POINT fixture.txt:1\nVERDICT: REQUEST_CHANGES"
     } else {
-        "FILES READ: fixture.txt:1\nVERDICT: ACCEPT"
+        match case.as_str() {
+            "none" => "FILES READ: fixture.txt:1\nHIGH: none\nVERDICT: ACCEPT",
+            "zero" => "FILES READ: fixture.txt:1\nHIGH: 0\nVERDICT: ACCEPT",
+            "invalid" | "invalid-command" if first => "FILES READ: fixture.txt:1",
+            _ => "FILES READ: fixture.txt:1\nVERDICT: ACCEPT",
+        }
     };
     let id = if rejected {
         "run-rejected"
+    } else if case.starts_with("invalid") && first {
+        "run-invalid"
+    } else if case == "pending-accept-moved" && !first {
+        "run-refreshed"
     } else {
         "run-accepted"
     };
-    let record = json!({"run_id":id,"role":"review","status":"completed","exit_code":0,
+    let status = if case.starts_with("pending") && first {
+        "running"
+    } else {
+        "completed"
+    };
+    let record = json!({"run_id":id,"role":"review","status":status,"exit_code":0,
+        "expected_end":pg_worker_core::run::finalize::now() + 3.0,
         "head_sha":head,"host":"fixture","native_writer_run":"run-fixture","item_keys":ITEMS,
         "chosen_leg":{"id":"fixture-leg","tool_mode":"tools"},
         "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",

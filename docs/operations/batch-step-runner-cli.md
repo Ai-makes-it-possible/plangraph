@@ -24,7 +24,7 @@ The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`. 
 
 | Exit | Outcome |
 |---|---|
-| 0 | `joined` |
+| 0 | `joined` or `waiting` for review admission |
 | 2 | Usage or binding refusal |
 | 3 | `ci_red` |
 | 4 | `failed` |
@@ -33,3 +33,7 @@ The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`. 
 | 7 | `invalid` |
 
 The supervisor lock spans admission, checkpoint replay and execution. CI and train admission require the configured providers to support the [exact tuple contract](batch-step-runner-actions.md).
+
+While a dispatched review is queued or running, the settled review checkpoint
+lets the command wait until the saved next try or review deadline. Restarting
+with the same arguments resumes collection of that reviewer.

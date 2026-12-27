@@ -8,10 +8,12 @@ cancels only [runs nobody needs](#runs-nobody-needs).
 ## Land queue tick
 
 For a batch head with `chain/vote.json`, the queue reads the writer's exact-head
-receipt and checks the seat family against the head's writers. Batch seats enter
+receipt and checks the seat family against the head's writers. Repository names
+match regardless of case. Batch seats enter
 the tally through the writer's receipt. The queue includes independent reviews
 of that exact head in the same tally, and any open HIGH from a counted family
-blocks entry. A waiting receipt supplies no passing vote. An unreadable or
+blocks entry. Empty HIGH tallies supply zero findings, and a HIGH named in a
+sentence or table counts. A waiting receipt supplies no passing vote. An unreadable or
 mismatched receipt makes that candidate unreadable.
 Older receipts that lack the writer-family binding remain readable as chain
 records. The queue requires that binding for review evidence.

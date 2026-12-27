@@ -440,8 +440,14 @@ impl Host {
                 )
             };
         if !base_stale || batch {
-            if let Some(result) = late_review::recover_review(&self.state, &pending, head, batch)? {
-                if !base_stale || result["status"] == "review_running" {
+            if let Some(mut result) =
+                late_review::recover_review(&self.state, &pending, head, batch)?
+            {
+                if batch {
+                    result["batch_review_receipt"] = json!(pending);
+                    return Ok(result);
+                }
+                if !base_stale {
                     return Ok(result);
                 }
             }
@@ -690,8 +696,13 @@ impl Host {
             let started = primary["started"]
                 .as_f64()
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
+            let limit = started + f64::from(max_min * 60);
+            let expected_end = primary["expected_end"]
+                .as_f64()
+                .filter(|deadline| batch && deadline.is_finite())
+                .map_or(limit, |deadline| deadline.min(limit));
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
-                "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
+                "expected_end":expected_end,"changed_paths":paths});
             if let Some(group) = group {
                 let ids = review_group::run_ids(&group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
@@ -755,7 +766,7 @@ impl Host {
         atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         verdict["path"] = json!(path);
         if batch {
-            late_review::save_pending(&pending.with_extension("ready.json"), &verdict)?;
+            verdict["batch_review_receipt"] = json!(pending);
         }
         Ok(verdict)
     }

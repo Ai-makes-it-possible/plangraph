@@ -350,7 +350,8 @@ changes only the production code.
 
 For a native writer verdict, finish each finding with ` - ENTRY POINT path:line`
 and cite the caller or command that triggers the behavior. A malformed or missing
-entry point causes the verdict to be rejected.
+entry point causes the verdict to be rejected. An empty severity tally such as
+`HIGH: none` or `HIGH: 0` requires no entry-point citation.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
 

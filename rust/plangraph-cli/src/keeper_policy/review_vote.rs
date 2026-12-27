@@ -68,10 +68,10 @@ impl Request {
                 Some(run) => chain_record::present(state, run)?,
                 None => false,
             };
-            if !local_chain && !parent_chain && !chain_record::is_batch_seat(&cited) {
+            let batch_seat = chain_record::is_batch_seat(&cited);
+            if !local_chain && !parent_chain && !batch_seat {
                 continue;
             }
-            found = true;
             if !local_chain && candidates.is_some_and(|rows| self.bound_writer(id, rows).is_none())
             {
                 return Err(io::Error::other("batch review citation identity mismatch"));
@@ -82,8 +82,12 @@ impl Request {
                 return Err(io::Error::other("writer run id mismatch"));
             }
             let Some(row) = chain_record::review_vote(state, writer)? else {
+                // A raw batch seat still requires its writer's vote. A writer
+                // citation alone is also used for runs that never reach a vote.
+                found |= batch_seat;
                 continue;
             };
+            found = true;
             let head = row.detail.head;
             if self.head != head
                 && !self

@@ -3,6 +3,24 @@ use crate::keeper_policy::review_vote::Request;
 use pg_worker_core::run::chain_record::{write, Receipt, Vote};
 use serde_json::json;
 
+/// A chain directory alone supplies no seat and does not block other citations.
+#[test]
+fn keeper_skips_a_writer_without_a_vote() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path();
+    fs::create_dir_all(state.join("runs/run-empty/chain")).unwrap();
+    save_record(
+        state,
+        &json!({"run_id":"run-empty","role":"implement","host":"fixture"}),
+    );
+    let result = serde_json::from_value::<Request>(json!({
+        "state":state,"runs":["run-empty"],"key":"demo:ONE","head":"a".repeat(40),"records":[]
+    }))
+    .unwrap()
+    .read();
+    assert!(result.is_null(), "{result}");
+}
+
 /// Both readers accept the same exact-head independent seat and fail closed on corrupt votes.
 #[test]
 fn queue_and_keeper_read_the_same_exact_head_vote() {
@@ -50,6 +68,29 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     assert!(!votes.high);
     assert_eq!(keeper(&head)[0]["run_id"], "run-review");
     assert_eq!(keeper(&head)[0]["witness_kind"], "witnessed");
+    assert!(
+        read(&state, "Demo/Repo")
+            .unwrap()
+            .for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
+            .unwrap()
+            .counting
+    );
+    fs::create_dir_all(state.join("runs/run-empty/chain")).unwrap();
+    save_record(
+        &state,
+        &json!({"run_id":"run-empty","role":"implement","host":"fixture"}),
+    );
+    save_record(
+        &state,
+        &json!({"run_id":"run-review","role":"review","host":"fixture","head_sha":head,
+            "native_writer_run":"run-writer","item_keys":["demo:ONE"]}),
+    );
+    let keeper_with_empty = serde_json::from_value::<Request>(json!({
+        "state":state,"runs":["run-empty", "run-review"],"key":"demo:ONE","head":head
+    }))
+    .unwrap()
+    .read();
+    assert_eq!(keeper_with_empty, keeper(&head));
     assert!(keeper(&base)["reason"]
         .as_str()
         .unwrap()

@@ -35,6 +35,13 @@ pub trait StepActions {
     fn review_attempt(&mut self, head: &str, stamp: &str) -> Result<ReviewAttempt, String> {
         self.review(head, stamp).map(ReviewAttempt::Decided)
     }
+    /// Read the saved next try when a dispatched review still needs collection.
+    fn review_retry_at(
+        &self,
+        _head: &str,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
+        Ok(None)
+    }
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String>;
     fn push(&mut self, head: &str, stamp: &str, review: &str) -> Result<Push, String>;
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String>;

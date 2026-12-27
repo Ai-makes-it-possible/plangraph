@@ -427,6 +427,11 @@ impl StepActions for Actions {
         self.batch_review(head, stamp)
     }
 
+    /// Look up the polling time for the pending seat in the saved batch vote.
+    fn review_retry_at(&self, head: &str) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
+        self.batch_review_retry_at(head)
+    }
+
     /// Keep a deferred writer available for batch-steps to reopen.
     fn finish_waiting(&mut self, reason: &str) -> Result<(), String> {
         self.record["status"] = json!("waiting");

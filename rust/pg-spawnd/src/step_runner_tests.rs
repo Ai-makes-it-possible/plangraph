@@ -238,6 +238,28 @@ fn a_step_that_keeps_failing_stops_the_batch_with_its_reason() {
     );
 }
 
+/// Restoring the checkpoint cannot spend another paid review after the cap.
+#[test]
+fn a_spent_review_budget_stays_spent_on_resume() {
+    let mut actions = Script::new(&[]);
+    actions.fail.extend([
+        ("review", "no verdict line"),
+        ("review", "review tests unavailable"),
+    ]);
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let outcome = runner.run(&mut actions, &mut Rows::default(), &mut tick());
+    assert!(matches!(outcome, Outcome::Failed { step: "review", .. }));
+    let checkpoint = serde_json::to_value(runner.steps()).unwrap();
+    let prefix = serde_json::from_value(checkpoint).unwrap();
+    let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+    let mut actions = Script::new(&[]);
+    assert_eq!(
+        resumed.run(&mut actions, &mut Rows::default(), &mut tick()),
+        outcome
+    );
+    assert!(actions.calls.is_empty());
+}
+
 #[test]
 fn a_red_ci_class_ends_the_list_without_a_train_join() {
     let mut actions = Script::new(&[]);

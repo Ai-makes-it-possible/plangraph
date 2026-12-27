@@ -1,13 +1,18 @@
 //! Publish the native batch's review result against its saved write receipt.
 use super::{Actions, Driver, StepActions};
+use crate::late_review;
 use pg_spawnd::step_runner::ReviewAttempt;
 use pg_worker_core::{
     review_split::{key_tail, needs_review_parts, unquoted_lines},
-    review_text::{finding_head, stated_identity},
-    run::chain_record::{self, Receipt, Seat, Vote, WaitingSeat, Witness, Write},
+    review_text::{finding_head, high_findings, stated_identity},
+    run::{
+        chain_record::{self, Receipt, Seat, Step, Vote, WaitingSeat, Witness, Write},
+        record::valid_run_id,
+    },
     writer_families::{keeper_family_table, python_command, writer_families},
 };
 use serde_json::{json, Value};
+use std::path::Path;
 
 impl Actions {
     /// Resume the admitted head using the write receipt and the existing seat transport.
@@ -72,7 +77,7 @@ impl Actions {
         )?;
         self.record["item_keys"] = json!(self.items);
         self.host.save(&self.record)?;
-        let result = match stale.then(|| self.fast_checks(head)).transpose() {
+        let mut result = match stale.then(|| self.fast_checks(head)).transpose() {
             Err(reason) if reason == "native review basis differs from the active batch" => {
                 json!({"head":head,"status":"base_stale","reason":"base_stale: review basis is still moving"})
             }
@@ -89,6 +94,10 @@ impl Actions {
         if result["head"] != head {
             return Err("native review returned another head".into());
         }
+        let receipt = result
+            .as_object_mut()
+            .and_then(|fields| fields.remove("batch_review_receipt"));
+        let pending = receipt.as_ref().and_then(Value::as_str).map(Path::new);
         let mut vote = Receipt {
             common: write.common,
             detail: Vote {
@@ -117,6 +126,12 @@ impl Actions {
                         wait.seat == seat && wait.reason == reason && wait.next_try > now
                     })
                     .map_or(now + chrono::TimeDelta::seconds(60), |wait| wait.next_try);
+                let next_try = result["expected_end"]
+                    .as_f64()
+                    .and_then(|deadline| {
+                        chrono::DateTime::from_timestamp_millis((deadline * 1000.0).ceil() as i64)
+                    })
+                    .map_or(next_try, |deadline| next_try.min(deadline));
                 vote.detail.waiting.push(WaitingSeat {
                     seat: seat.into(),
                     reason: reason.into(),
@@ -130,26 +145,22 @@ impl Actions {
                 } else {
                     1
                 };
-                let rows = seat_rows(&result);
-                vote.detail.seats = seats(rows, &self.services.base, head, count, &trusted_python)?;
-                vote.detail.witnesses = vote
-                    .detail
-                    .seats
-                    .iter()
-                    .zip(rows)
-                    .filter_map(|(seat, row)| {
-                        Witness::from_source(&row["serving_witness"])
-                            .map(|kind| (seat.run_id.clone(), kind))
-                    })
-                    .collect();
-                let accepted = result["verdict"] == "ACCEPT";
-                vote.common.state = if accepted {
-                    "accepted"
-                } else {
-                    "request_changes"
+                if let Err(reason) = decision(
+                    &mut vote,
+                    &result,
+                    &self.services.base,
+                    count,
+                    &trusted_python,
+                ) {
+                    if let Some(pending) = pending {
+                        late_review::settle_batch(pending, None)?;
+                    }
+                    return Err(reason);
                 }
-                .into();
-                vote.common.reason = (!accepted).then(|| "review requested changes".into());
+                result["review_basis"] = vote.detail.basis.clone();
+                if let Some(pending) = pending {
+                    late_review::settle_batch(pending, Some(&result))?;
+                }
                 None
             }
         };
@@ -164,9 +175,104 @@ impl Actions {
         }
         match waiting {
             Some(reason) => Ok(ReviewAttempt::Waiting(reason)),
-            None => self.store_review(head, result).map(ReviewAttempt::Decided),
+            None => {
+                self.refresh_accepted_review(&vote, &result, stamp)?;
+                self.store_review(head, result).map(ReviewAttempt::Decided)
+            }
         }
     }
+
+    /// Read the saved polling time only for a dispatched review with no answer yet.
+    pub(super) fn batch_review_retry_at(
+        &self,
+        head: &str,
+    ) -> Result<Option<chrono::DateTime<chrono::Utc>>, String> {
+        let vote = chain_record::read_bound::<Vote>(&self.host.state, &self.host.run_id, None)
+            .map_err(|error| error.to_string())?;
+        Ok(vote
+            .filter(|row| row.detail.head == head && row.common.state == "waiting")
+            .and_then(|row| {
+                row.detail
+                    .waiting
+                    .into_iter()
+                    .find(|wait| wait.reason.starts_with("review_running:"))
+            })
+            .map(|wait| wait.next_try))
+    }
+
+    /// Preserve the acceptance for its original basis before refreshing the head's checks.
+    fn refresh_accepted_review(
+        &mut self,
+        vote: &Receipt<Vote>,
+        result: &Value,
+        stamp: &str,
+    ) -> Result<(), String> {
+        if vote.common.state != "accepted"
+            || vote.detail.basis["observed_main"]
+                == self
+                    .host
+                    .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?
+        {
+            return Ok(());
+        }
+        let run = result["run_id"]
+            .as_str()
+            .ok_or("batch review run id missing")?;
+        self.record["batch_review_receipts"][run] = result.clone();
+        self.host.save(&self.record)?;
+        let refreshed = self.fast_checks(&vote.detail.head)?;
+        if refreshed.stamp != stamp || self.record["review_base"] != vote.detail.basis {
+            return Err("base_stale: saved acceptance reviewed the previous basis".into());
+        }
+        Ok(())
+    }
+}
+
+/// Convert a completed attempt to a vote only when all its seats and verdict agree.
+fn decision(
+    vote: &mut Receipt<Vote>,
+    result: &Value,
+    base: &str,
+    count: usize,
+    python: &dyn Fn() -> std::process::Command,
+) -> Result<(), String> {
+    let state = match result["verdict"].as_str() {
+        Some("ACCEPT") => "accepted",
+        Some("REQUEST_CHANGES")
+            if result["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty()) =>
+        {
+            "request_changes"
+        }
+        _ => {
+            let reason = result["reason"]
+                .as_str()
+                .unwrap_or("native reviewer did not provide an exact, actionable verdict");
+            let run = result["run_id"].as_str().unwrap_or("unknown run");
+            return Err(format!("{reason} ({run})"));
+        }
+    };
+    if !result["run_id"].as_str().is_some_and(valid_run_id) {
+        return Err("native review did not return a run receipt".into());
+    }
+    let rows = seat_rows(result);
+    vote.detail.seats = seats(rows, base, &vote.detail.head, count, python)?;
+    vote.detail.witnesses = vote
+        .detail
+        .seats
+        .iter()
+        .zip(rows)
+        .filter_map(|(seat, row)| {
+            Witness::from_source(&row["serving_witness"]).map(|kind| (seat.run_id.clone(), kind))
+        })
+        .collect();
+    vote.common.state = state.into();
+    vote.common.reason = (state == "request_changes").then(|| "review requested changes".into());
+    if !vote.detail.valid(&vote.common) {
+        return Err("native review did not produce a valid vote".into());
+    }
+    Ok(())
 }
 
 /// Use individual results for a group and the top-level result for one seat.
@@ -208,13 +314,14 @@ fn seats(
                     table.registered.contains(*name) && table.canonical.get(&model) == Some(*name)
                 })
                 .ok_or("review model does not witness the served family")?;
-            let mut counts = [0_u64; 3];
+            let text = row["text"].as_str().unwrap_or_default();
+            let mut med = 0;
+            let mut low = 0;
             let mut guarded = Vec::new();
-            for line in unquoted_lines(row["text"].as_str().unwrap_or_default()) {
+            for line in unquoted_lines(text) {
                 match finding_head(line).map(|(severity, _)| severity) {
-                    Some("HIGH" | "P1") => counts[0] += 1,
-                    Some("MED" | "P2") => counts[1] += 1,
-                    Some("LOW") => counts[2] += 1,
+                    Some("MED" | "P2") => med += 1,
+                    Some("LOW") => low += 1,
                     _ => {}
                 }
                 if ["NO-CHECK-WEAKENED", "PLANNED-ADDITION"]
@@ -232,9 +339,9 @@ fn seats(
                 from: base.into(),
                 through: head.into(),
                 verdict: field("verdict")?.into(),
-                high: counts[0],
-                med: counts[1],
-                low: counts[2],
+                high: high_findings(text),
+                med,
+                low,
                 guarded_paths: guarded.join("\n"),
             })
         })
@@ -262,6 +369,9 @@ mod tests {
         assert_eq!(vote[0].guarded_paths, "NO-CHECK-WEAKENED: fixture.txt");
         assert!(seats(seat_rows(&result), &base, &head, 2, &python).is_err());
         assert!(seats(seat_rows(&result), &base, &base, 1, &python).is_err());
+        result["text"] = json!("HIGH: 0\n| fixture.txt | HIGH | skip the gate |");
+        let vote = seats(seat_rows(&result), &base, &head, 1, &python).unwrap();
+        assert_eq!(vote[0].high, 1);
         result["served_model"] = json!("gpt-6.2-sol");
         assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
     }

@@ -16,6 +16,9 @@ use state::State;
 mod ports;
 pub use ports::{ReviewAttempt, StageSink, StepActions};
 
+/// The pending seat outlived its deadline, so this step cannot dispatch another seat.
+pub const REVIEW_DEADLINE_EXCEEDED: &str = "review deadline exceeded:";
+
 enum Attempt {
     Row(Step),
     Waiting { head: String, reason: String },
@@ -223,9 +226,12 @@ impl Runner {
     /// Report a terminal outcome from the saved prefix without opening another step.
     pub fn terminal(&self) -> Option<Outcome> {
         if let Some(row) = self.steps.rows.last() {
-            if let Some(reason) =
-                failure(&row.step).filter(|reason| reason.starts_with("gate timed out:"))
-            {
+            if let Some(reason) = failure(&row.step).filter(|reason| {
+                (matches!(row.step, Step::Review { .. })
+                    && self.progress.attempt > self.limits.attempts)
+                    || reason.starts_with("gate timed out:")
+                    || reason.starts_with(REVIEW_DEADLINE_EXCEEDED)
+            }) {
                 return Some(Outcome::Failed {
                     step: step_name(&row.step),
                     step_index: row.stage.step_index,
@@ -343,7 +349,8 @@ impl Runner {
         }))
     }
 
-    /// Run the list to its end: a joined train, a red CI, or the step that stopped it.
+    /// Run to a terminal outcome or an admission wait. Poll dispatched reviews after
+    /// settling their intent, so a restart can recover the same seat.
     pub fn run(
         &mut self,
         actions: &mut dyn StepActions,
@@ -358,7 +365,21 @@ impl Runner {
             let (index, attempt) = (self.progress.index, self.progress.attempt);
             let step = match self.attempt_step(actions, sink) {
                 Ok(Attempt::Row(step)) => step,
-                Ok(Attempt::Waiting { head, reason }) => return Outcome::Waiting { head, reason },
+                Ok(Attempt::Waiting { head, reason }) => match actions.review_retry_at(&head) {
+                    Ok(Some(next_try)) => {
+                        std::thread::sleep(
+                            (next_try - chrono::Utc::now()).to_std().unwrap_or_default(),
+                        );
+                        continue;
+                    }
+                    Ok(None) => return Outcome::Waiting { head, reason },
+                    Err(reason) => {
+                        return Outcome::NotSaved {
+                            step_index: index,
+                            reason,
+                        }
+                    }
+                },
                 Err(reason) => {
                     return Outcome::NotSaved {
                         step_index: index,
@@ -394,12 +415,11 @@ impl Runner {
             }
             self.last_end = ended;
             let step = &self.steps.rows.last().expect("row just pushed").step;
-            let reason = failure(step).unwrap_or_default().to_owned();
             if !self.progress.advance(step) && self.progress.attempt > self.limits.attempts {
                 return Outcome::Failed {
                     step: name,
                     step_index: index,
-                    reason,
+                    reason: failure(step).unwrap_or_default().into(),
                 };
             }
         }

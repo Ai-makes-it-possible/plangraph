@@ -57,7 +57,14 @@ fn batch_review_citations_preserve_the_witness_policy() {
     }))
     .unwrap();
     chain_record::write(root.path(), &receipt).unwrap();
-    let output = test_python::command().env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+    let installed = root.path().join(".local/bin/plangraph");
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    fs::copy(env!("CARGO_BIN_EXE_plangraph"), &installed).unwrap();
+    let output = test_python::command()
+        .env_remove("PG_KEEPER_POLICY_BIN")
+        .env("HOME", root.path())
+        .env("USERPROFILE", root.path())
+        .env("PATH", "")
         .args(["-c", r#"
 import json, sys
 from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
