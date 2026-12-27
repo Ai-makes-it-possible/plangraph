@@ -147,9 +147,8 @@ process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
 and run ownership at removal. Kernel threads and exited tasks have no live
 references.
-Outer-drive cleanup combines target and build locks with inventory evidence.
-It reports unreadable foreign tasks and keeps targets with readable references
-from any user or missing evidence from the cleanup user.
+Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
+foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
 Hand-writer cleanup reports the PID and name of an unreadable process that
 blocks its account-wide check. It accepts missing fields from recognized
 session helpers and still uses any readable references they supply.
