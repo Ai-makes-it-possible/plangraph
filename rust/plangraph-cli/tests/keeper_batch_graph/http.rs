@@ -1,15 +1,11 @@
 //! Count whole graph reads across the HTTP lock, including the first daemon batch.
-use super::{fixture, install, reader::Reader, Interpreter};
-use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_with;
+use super::{fixture, install, postgres, reader::Reader};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict},
 };
-use serde_json::json;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
-};
+use serde_json::{json, Value};
+use std::sync::Mutex;
 
 #[derive(Clone, Copy)]
 enum Case {
@@ -21,12 +17,14 @@ enum Case {
 }
 
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A slice parent lineage query must leave the graph available for the next op.
 fn slice_creates_keep_the_prefetched_graph() {
     check("slice_creates_keep_the_prefetched_graph", Case::Slice);
 }
 
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// Neither oversight gate should fetch the graph under the HTTP lock.
 fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
     check(
@@ -36,6 +34,7 @@ fn cold_oversight_uses_the_prefetch_before_and_after_begin() {
 }
 
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A release after prefetch must prevent a stale refusal from using the denied budget.
 fn oversight_rechecks_a_prefetched_refusal_after_release() {
     check(
@@ -45,6 +44,7 @@ fn oversight_rechecks_a_prefetched_refusal_after_release() {
 }
 
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// The original header refusal still applies and opens no graph reader.
 fn unsupported_idempotency_key_does_no_graph_io() {
     check(
@@ -54,6 +54,7 @@ fn unsupported_idempotency_key_does_no_graph_io() {
 }
 
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 /// A request can arrive before the daemon invokes its ready callback.
 fn first_daemon_batch_has_hooks_before_ready() {
     check("first_daemon_batch_has_hooks_before_ready", Case::Startup);
@@ -61,66 +62,45 @@ fn first_daemon_batch_has_hooks_before_ready() {
 
 /// Isolate hooks and verify the production binding order at the daemon entry.
 fn check(name: &str, case: Case) {
-    let Some(interpreter) = interpreter_with(module_path!(), name, |child| {
-        child.env_remove("PG_DSN").env_remove("PG_SCHEMA");
-    }) else {
-        return;
-    };
-    if matches!(case, Case::Startup) {
-        check_startup(&interpreter);
-    } else {
-        install(&interpreter).unwrap();
-        Python::attach(|py| request(py, case)).unwrap();
-    }
+    postgres(module_path!(), name, |py| {
+        if matches!(case, Case::Startup) {
+            check_startup(py).unwrap();
+        } else {
+            install(py, false).unwrap();
+            request(py, case).unwrap();
+        }
+    });
 }
 
 /// Execute a request as soon as the Python daemon entry is called, before ready.
-fn check_startup(interpreter: &Interpreter) {
-    Python::attach(|py| {
-        let daemon = py.import("plangraph.keeper.daemon")?;
-        let run = PyCFunction::new_closure(py, None, None, |args, _| -> PyResult<i32> {
-            request(args.py(), Case::Startup)?;
-            Ok(0)
-        })?;
-        daemon.setattr("run", run)
-    })
-    .unwrap();
-    let config = interpreter
-        .module("types")
-        .unwrap()
-        .method("SimpleNamespace", &[])
-        .unwrap();
-    config.set("_data", &interpreter.dict().unwrap()).unwrap();
+fn check_startup(py: Python<'_>) -> PyResult<()> {
+    fixture::Counted::install(py)?;
+    let daemon = py.import("plangraph.keeper.daemon")?;
+    let run = PyCFunction::new_closure(py, None, None, |args, _| -> PyResult<i32> {
+        request(args.py(), Case::Startup)?;
+        Ok(0)
+    })?;
+    daemon.setattr("run", run)?;
+    let config = py.import("types")?.call_method0("SimpleNamespace")?;
+    config.setattr("_data", PyDict::new(py))?;
     assert_eq!(
-        interpreter.run_daemon(&config, &interpreter.dict().unwrap()),
+        plangraph_cli::keeper_policy::run_embedded_keeper_daemon(&config, PyDict::new(py).as_any()),
         Ok(0)
     );
+    Ok(())
 }
 
 /// Drive the real handler and Store with a cold cache and count SQL on both connections.
 fn request(py: Python<'_>, case: Case) -> PyResult<()> {
-    let tmp = tempfile::tempdir()?;
-    let path = tmp.path().join("keeper.db");
-    let raw = fixture::open_sqlite(py, &path)?;
-    let router = fixture::router(&raw)?;
-    fixture::seed(&raw, 12, 2)?;
+    let database = fixture::Database::new(py)?;
+    let raw = &database.conn;
+    let router = fixture::router(raw)?;
+    fixture::seed(raw, 12, 2)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
-    let writer = fixture::Counted::new(&raw, Some(&lock))?;
-    let store = fixture::store(&raw)?;
-    let read_conn = fixture::connect_sqlite(py, &path)?;
-    let reader = fixture::Counted::new(&read_conn, Some(&lock))?;
-    let read_view = fixture::store(&reader.connection)?.unbind();
-    let opens = Arc::new(AtomicUsize::new(0));
-    let read_opens = Arc::clone(&opens);
-    let read_store = PyCFunction::new_closure(py, None, None, move |args, _| {
-        read_opens.fetch_add(1, Ordering::Relaxed);
-        args.py()
-            .import("contextlib")?
-            .call_method1("nullcontext", (read_view.bind(args.py()),))
-            .map(Bound::unbind)
-    })?;
-    let schema = "fixture".into_pyobject(py)?.into_any();
-    let handler = make_handler(&store, &lock, &schema, read_store.as_any())?;
+    let writer = fixture::Counted::observe(raw, Some(&lock), false)?;
+    let store = fixture::store(raw)?;
+    let reader = Reader::new(&database, &lock)?;
+    let handler = make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
     let headers = PyDict::new(py);
     if matches!(case, Case::UnsupportedKey) {
         headers.set_item("Idempotency-Key", "fixture-retry")?;
@@ -140,7 +120,7 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
             (router, json!({"ops":ops}), 2)
         }
         Case::Oversight | Case::OversightRelease => (
-            fixture::oversight(&raw, &store, &router)?,
+            fixture::oversight(raw, &store, &router)?,
             json!({"batch_ref":"fixture", "ops":[{
                 "op":"priority", "key":"demo:K0002", "priority":5,
                 "reason":"Fixture priority", "finding":"fixture-1"
@@ -156,9 +136,8 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
 
     let released = matches!(case, Case::OversightRelease);
     if released {
-        release_before_oversight_gate(&store, &raw, &path)?;
+        release_before_oversight_gate(&store, &database)?;
     }
-    store.setattr("conn", &writer.connection)?;
     let body = fixture::payload(py, body)?;
     let result = timed_request(&handler, &lock, body, principal);
     if matches!(case, Case::UnsupportedKey) {
@@ -191,7 +170,6 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
         );
     }
     let written = writer.observed.lock().unwrap().counts;
-    let read = reader.observed.lock().unwrap().counts;
     assert_eq!(
         (
             written.items,
@@ -203,29 +181,22 @@ fn request(py: Python<'_>, case: Case) -> PyResult<()> {
         "{written:?}"
     );
     let expected = usize::from(!matches!(case, Case::UnsupportedKey));
-    assert_eq!(opens.load(Ordering::Relaxed), expected);
-    assert_eq!(
-        (read.items, read.edges, read.locked_items, read.locked_edges),
-        (expected, expected, 0, 0),
-        "{read:?}"
-    );
-    raw.call_method0("close")?;
-    read_conn.call_method0("close")?;
+    reader.verify_opens(expected);
+    reader.verify(expected, |_| {});
     Ok(())
 }
 
 /// Use a second connection to commit a release after the request loaded its graph.
 fn release_before_oversight_gate(
     store: &Bound<'_, PyAny>,
-    raw: &Bound<'_, PyAny>,
-    path: &std::path::Path,
+    database: &fixture::Database<'_>,
 ) -> PyResult<()> {
     let py = store.py();
-    raw.call_method1(
+    database.conn.call_method1(
         "execute",
         ("UPDATE items SET state='claimed' WHERE key='demo:K0002'",),
     )?;
-    let foreign = Mutex::new(Some(fixture::connect_sqlite(py, path)?.unbind()));
+    let foreign = Mutex::new(Some(database.connect()?.unbind()));
     let budget = store.getattr("_oversight_budget")?.unbind();
     let release = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
         let pending = foreign.lock().unwrap().take();
@@ -268,6 +239,22 @@ pub(super) fn make_handler<'py>(
     Ok(handler)
 }
 
+/// Exercise the request with an isolated committed snapshot before the writer transaction.
+pub(super) fn apply<'py>(
+    database: &fixture::Database<'py>,
+    store: &Bound<'py, PyAny>,
+    principal: Bound<'py, PyAny>,
+    body: Value,
+) -> PyResult<Bound<'py, PyAny>> {
+    let py = store.py();
+    let lock = py.import("threading")?.call_method0("RLock")?;
+    let reader = Reader::new(database, &lock)?;
+    let handler = make_handler(store, &lock, &database.schema, reader.open.as_any())?;
+    let reply = timed_request(&handler, &lock, fixture::payload(py, body)?, principal)?;
+    reader.verify(1, |_| {});
+    reply.get_item(0)
+}
+
 /// Enter the same timing context that owns the real HTTP request lock.
 pub(super) fn timed_request<'py>(
     handler: &Bound<'py, PyAny>,
@@ -275,6 +262,16 @@ pub(super) fn timed_request<'py>(
     body: Bound<'py, PyAny>,
     principal: Bound<'py, PyAny>,
 ) -> PyResult<Bound<'py, PyAny>> {
+    timed_request_with_timer(handler, lock, body, principal).map(|(reply, _)| reply)
+}
+
+/// Return the timer so a benchmark can read the recorded lock hold.
+pub(super) fn timed_request_with_timer<'py>(
+    handler: &Bound<'py, PyAny>,
+    lock: &Bound<'py, PyAny>,
+    body: Bound<'py, PyAny>,
+    principal: Bound<'py, PyAny>,
+) -> PyResult<(Bound<'py, PyAny>, Bound<'py, PyAny>)> {
     let py = handler.py();
     let kwargs = PyDict::new(py);
     kwargs.set_item("verb", "apply_ops")?;
@@ -283,45 +280,36 @@ pub(super) fn timed_request<'py>(
         (lock, "write"),
         Some(&kwargs),
     )?;
-    super::super::request::in_context(&timer, |_| {
+    let reply = super::in_context(&timer, || {
         handler.call_method1("_request_write", ("apply_ops", body, principal, ""))
-    })
+    })?;
+    Ok((reply, timer))
 }
 
 /// Verify the committed-read hook and timing on a real PostgreSQL adapter when configured.
 #[test]
-fn postgres_reads_committed_items_outside_the_http_lock() {
-    let Some(dsn) = pg_worker_core::test_postgres::authorized_dsn() else {
-        eprintln!("SKIP keeper batch fixture: no authorized Postgres test DSN");
-        return;
-    };
-    let Some(py) = interpreter_with(
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
+fn reads_committed_items_outside_the_http_lock() {
+    postgres(
         module_path!(),
-        "postgres_reads_committed_items_outside_the_http_lock",
-        |child| {
-            child.env("PG_DSN", dsn).env_remove("PG_SCHEMA");
+        "reads_committed_items_outside_the_http_lock",
+        |py| {
+            install(py, false).unwrap();
+            postgres_request(py).unwrap();
         },
-    ) else {
-        return;
-    };
-    install(&py).unwrap();
-    Python::attach(postgres_request).unwrap();
+    );
 }
 
 /// Use a PostgreSQL read-only transaction and the native hook on the unwrapped writer.
 fn postgres_request(py: Python<'_>) -> PyResult<()> {
-    let temp = tempfile::tempdir()?;
-    let path = temp.path().join("keeper.db");
-    let db = py.import("plangraph.keeper.db")?;
-    let create = PyDict::new(py);
-    create.set_item("create", true)?;
-    let raw = db.call_method("open_db", (&path,), Some(&create))?;
-    let router = fixture::router(&raw)?;
-    fixture::seed(&raw, 12, 2)?;
+    let database = fixture::Database::new(py)?;
+    let raw = &database.conn;
+    let router = fixture::router(raw)?;
+    fixture::seed(raw, 12, 2)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
-    let store = fixture::store(&raw)?;
-    let reader = Reader::new(&raw, &lock, &path, true)?;
-    let handler = make_handler(&store, &lock, &reader.schema, reader.open.as_any())?;
+    let store = fixture::store(raw)?;
+    let reader = Reader::new(&database, &lock)?;
+    let handler = make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
     let body = fixture::payload(
         py,
         json!({"ops":[super::behavior::cancel(), super::behavior::edit()]}),
@@ -330,10 +318,8 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     let stderr = py
         .import("contextlib")?
         .call_method1("redirect_stderr", (&output,))?;
-    let reply = super::super::request::in_context(&stderr, |_| {
-        timed_request(&handler, &lock, body, router)
-    })?;
-    reader.verify(|_| {});
+    let reply = super::in_context(&stderr, || timed_request(&handler, &lock, body, router))?;
+    reader.verify(1, |_| {});
     assert_eq!(
         reply
             .get_item(0)?
@@ -346,6 +332,5 @@ fn postgres_request(py: Python<'_>) -> PyResult<()> {
     );
     let timing = output.call_method0("getvalue")?.extract::<String>()?;
     assert!(timing.contains("changes=2 whole_item_reads=1"), "{timing}");
-    raw.call_method0("close")?;
     Ok(())
 }

@@ -4,7 +4,7 @@ use std::sync::LazyLock;
 
 /// Drop held rows for graph statements whose writes are not tracked by key.
 pub(super) fn untracked_write(sql: &str) -> bool {
-    if sql.starts_with("SELECT ") || sql.starts_with("PRAGMA ") {
+    if sql.starts_with("SELECT ") {
         return false;
     }
     if !sql

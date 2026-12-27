@@ -9,8 +9,6 @@ use super::{
     sql::untracked_write,
 };
 pub(super) use hooks::postgres_execute;
-#[cfg(test)]
-pub(super) use hooks::proxy_type;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
@@ -20,20 +18,8 @@ use std::{
     sync::Mutex,
 };
 
-/// Whether the original connection uses the Postgres adapter.
-#[cfg(test)]
-pub(super) fn postgres(conn: &Bound<'_, PyAny>) -> bool {
-    conn.getattr("backend")
-        .and_then(|value| value.extract::<String>())
-        .is_ok_and(|kind| kind == "postgres")
-}
-
-/// Return the position only if the backend can answer it.
+/// Read the PostgreSQL snapshot position when the connection can supply it.
 pub(super) fn position(conn: &Bound<'_, PyAny>) -> Option<String> {
-    #[cfg(test)]
-    if !postgres(conn) {
-        return sqlite_position(conn);
-    }
     conn.call_method1("execute", ("SELECT pg_current_snapshot()::text",))
         .and_then(|cursor| cursor.call_method0("fetchone"))
         .and_then(|row| row.get_item(0))
@@ -41,28 +27,8 @@ pub(super) fn position(conn: &Bound<'_, PyAny>) -> Option<String> {
         .ok()
 }
 
-/// Include writes made through both the fixture connection and a second connection.
-#[cfg(test)]
-fn sqlite_position(conn: &Bound<'_, PyAny>) -> Option<String> {
-    let version = conn
-        .call_method1("execute", ("PRAGMA data_version",))
-        .and_then(|cursor| cursor.call_method0("fetchone"))
-        .and_then(|row| row.get_item(0))
-        .and_then(|value| value.extract::<i64>())
-        .ok()?;
-    let own = conn
-        .getattr("total_changes")
-        .and_then(|value| value.extract::<i64>())
-        .ok()?;
-    Some(format!("{version}:{own}"))
-}
-
 /// Recover from a failed position read without leaving Postgres's transaction aborted.
 fn position_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
-    #[cfg(test)]
-    if !postgres(conn) {
-        return Ok(position(conn));
-    }
     conn.call_method1("execute", ("SAVEPOINT keeper_batch_op",))?;
     let observed = position(conn);
     if observed.is_none() {
@@ -101,16 +67,6 @@ impl BatchConnection {
                 ..State::default()
             }),
         }
-    }
-
-    /// Postgres executes through the native class hook, on its original instance.
-    #[cfg(test)]
-    pub(super) fn postgres(&self, py: Python<'_>) -> bool {
-        let conn = self.conn.bind(py);
-        py.import("plangraph.keeper.db_pg")
-            .and_then(|module| module.getattr("PgConnection"))
-            .and_then(|class| conn.is_instance(&class))
-            .unwrap_or(false)
     }
 
     /// Borrow prefetched rows without consuming the later transaction baseline.

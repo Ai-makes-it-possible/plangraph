@@ -34,6 +34,9 @@ retries verification once. A bad or missing signature fails verification.
 | reaper | marks a rebuild or publishes synchronously | when the reap revision changes or a synchronous publication needs retry |
 | tests | file after a write | call `server.flush_snapshot()` or poll `head_seq` |
 
+The embedded snapshot and batch fixtures load PostgreSQL client dependencies
+from the same test interpreter.
+
 The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per cache generation: a new committed head starts one, and so does
 a changed deployment row. Those values may age indefinitely on an idle

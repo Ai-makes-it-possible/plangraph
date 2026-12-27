@@ -3,6 +3,7 @@ mod consumers;
 mod fixture;
 mod hooks;
 use super::test_python;
+pub(super) use hooks::install_packages;
 
 use fixture::{run, Fixture};
 use pyo3::prelude::*;

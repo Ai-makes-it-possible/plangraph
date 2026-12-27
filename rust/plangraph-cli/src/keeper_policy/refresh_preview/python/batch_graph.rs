@@ -24,6 +24,7 @@ type Hook = for<'py> fn(
 ) -> PyResult<Py<PyAny>>;
 
 #[cfg(test)]
+#[path = "batch_graph/writer_test.rs"]
 mod tests;
 
 thread_local! {
@@ -50,12 +51,6 @@ fn install_hooks(py: Python<'_>, interpreter: &Interpreter) -> PyResult<()> {
         .import("plangraph.keeper.db_pg")?
         .getattr("PgConnection")?;
     wrap(interpreter, &store, "_apply_ops", apply)?;
-    #[cfg(test)]
-    {
-        let proxy = connection::proxy_type(py)?;
-        store.setattr("_native_batch_connection_type", proxy)?;
-        wrap(interpreter, &store, "_prelock", prelock)?;
-    }
     wrap(interpreter, &store, "_all_items", all_items)?;
     store.setattr("_native_batch_db_item", store.getattr("_item")?)?;
     wrap(interpreter, &store, "_item", item)?;
@@ -127,33 +122,11 @@ fn apply(
     let early = EARLY
         .with(|early| early.borrow_mut().as_mut().map(Option::take))
         .unwrap_or_else(|| Graph::committed(&store).ok().flatten());
-    let adapter = Arc::new(BatchConnection::new(conn.clone().unbind(), early));
-    ACTIVE.replace(Some((store.as_ptr() as usize, Arc::clone(&adapter))));
+    let adapter = Arc::new(BatchConnection::new(conn.unbind(), early));
+    ACTIVE.replace(Some((store.as_ptr() as usize, adapter)));
     let reply = original.call(args, kwargs);
     ACTIVE.take();
-    #[cfg(test)]
-    if !store.getattr("conn")?.is(&conn) {
-        store.setattr("conn", conn)?;
-    }
     reply.map(Bound::unbind)
-}
-
-/// SQLite's connection methods are read-only attributes, so adapt the fixture store
-/// only once its pre-lock work has finished. Postgres uses the per-thread hook.
-#[cfg(test)]
-fn prelock(
-    original: &Bound<'_, PyAny>,
-    args: &Bound<'_, PyTuple>,
-    kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<Py<PyAny>> {
-    let result = original.call(args, kwargs)?;
-    let store = args.get_item(0)?;
-    if let Some(adapter) = active(&store) {
-        if !adapter.postgres(store.py()) {
-            store.setattr("conn", adapter.proxy(&store)?)?;
-        }
-    }
-    Ok(result.unbind())
 }
 
 /// Confirm a prefetched refusal against current rows before the Store audits it.

@@ -1,5 +1,8 @@
 # Keeper delivery evidence
 
+The [Keeper batch graph](keeper-operations.md#batch-graph-reads) validates
+delivery changes against PostgreSQL rows before committing a batch.
+
 ## Merge hints
 
 Keeper shows `trailer only SHA` when the item's `Plan-Item` commit has an empty

@@ -4,6 +4,7 @@
 mod attempt_filter;
 #[path = "keeper_storage_schema/examples_inputs.rs"]
 mod examples_inputs;
+mod keeper_batch_graph;
 #[path = "../../test_support/keeper_postgres.rs"]
 mod keeper_postgres;
 mod keeper_snapshot_cache;

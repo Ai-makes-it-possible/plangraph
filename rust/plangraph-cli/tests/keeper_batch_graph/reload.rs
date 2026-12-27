@@ -1,46 +1,20 @@
 //! Check changes committed between loading the graph and beginning the write.
-use super::{fixture, install, Interpreter};
-use pyo3::{
-    prelude::*,
-    types::{PyCFunction, PyDict},
-};
+use super::{fixture, http};
+use pyo3::{prelude::*, types::PyCFunction};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use tempfile::tempdir;
-
-/// Exercise item changes, deletions and edge-only changes from a second connection.
-pub(super) fn exercise(interpreter: &Interpreter, postgres: bool) {
-    Python::attach(|py| check_foreign_commit(py, interpreter, postgres)).unwrap();
-}
 
 /// A second writer may change the graph without appending an event.
-fn check_foreign_commit(py: Python<'_>, interpreter: &Interpreter, postgres: bool) -> PyResult<()> {
-    let temp = tempdir()?;
-    let path = temp.path().join("fixture.db");
-    let (foreign, raw) = if postgres {
-        let db = py.import("plangraph.keeper.db")?;
-        let open = db.getattr("open_db")?;
-        let options = PyDict::new(py);
-        options.set_item("create", true)?;
-        let raw = open.call((&path,), Some(&options))?;
-        options.clear();
-        options.set_item("schema", raw.getattr("schema")?)?;
-        (open.call((&path,), Some(&options))?, raw)
-    } else {
-        let raw = fixture::open_sqlite(py, &path)?;
-        (fixture::connect_sqlite(py, &path)?, raw)
-    };
-    let router = fixture::router(&raw)?;
-    fixture::seed(&raw, 12, 2)?;
-    let counted = if postgres {
-        fixture::Counted::observe_postgres(interpreter, &raw, None, false)?
-    } else {
-        fixture::Counted::new(&raw, None)?
-    };
-    install(interpreter).unwrap();
-    let store = fixture::store(&counted.connection)?;
+pub(super) fn exercise(py: Python<'_>) -> PyResult<()> {
+    let database = fixture::Database::new(py)?;
+    let raw = &database.conn;
+    let foreign = database.connect()?;
+    let router = fixture::router(raw)?;
+    fixture::seed(raw, 12, 2)?;
+    let counted = fixture::Counted::observe(raw, None, false)?;
+    let store = fixture::store(raw)?;
 
     let foreign = foreign.unbind();
     let prelock = store.getattr("_prelock")?.unbind();
@@ -115,12 +89,12 @@ fn check_foreign_commit(py: Python<'_>, interpreter: &Interpreter, postgres: boo
         "key": "demo:K0002",
         "fields": {"depends_on": ["demo:K0004"]}
     }]);
-    let ops = py
-        .import("json")?
-        .call_method1("loads", (ops.to_string(),))?;
-    let options = PyDict::new(py);
-    options.set_item("dry_run", true)?;
-    let answer = store.call_method("apply_ops", (router, ops), Some(&options))?;
+    let answer = http::apply(
+        &database,
+        &store,
+        router,
+        serde_json::json!({"ops":ops, "dry_run":true}),
+    )?;
     let warning = answer
         .get_item("results")?
         .get_item(0)?
@@ -129,8 +103,7 @@ fn check_foreign_commit(py: Python<'_>, interpreter: &Interpreter, postgres: boo
         .extract::<String>()?;
     assert_eq!(warning, "dropped cancelled dependency demo:K0004");
     let counts = counted.observed.lock().unwrap().counts;
-    assert_eq!(counts.items, 1);
-    assert_eq!(counts.edges, 1);
-    raw.call_method0("close")?;
+    // The committed reader supplied the only full graph read.
+    assert_eq!((counts.items, counts.edges), (0, 0));
     Ok(())
 }

@@ -1,14 +1,9 @@
 //! Count statements, materialized rows, and graph rows for a representative HTTP batch.
-use super::{fixture, http, install, interpreter, interpreter_with, reader::Reader, Interpreter};
-use pyo3::{
-    prelude::*,
-    types::{PyCFunction, PyDict},
-};
+use super::{fixture, http, install, postgres, reader::Reader, write_profile};
+use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
 use std::{
-    ffi::OsString,
     ops::Range,
-    path::PathBuf,
     sync::{Arc, Mutex},
     time::Instant,
 };
@@ -19,34 +14,17 @@ const STATEMENTS_PER_CHANGE: usize = 26;
 const ROWS_PER_CHANGE: usize = 128;
 
 #[test]
-/// Bound both SQL and graph work on the live-size in-process fixture.
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
+/// Bound SQL and graph work on a live-size PostgreSQL graph.
 fn live_size_mixed_batch_bounds_locked_work() {
-    let Some(native) = interpreter(module_path!(), "live_size_mixed_batch_bounds_locked_work")
-    else {
-        return;
-    };
-    native.bind_store_rules().unwrap();
-    Python::attach(|py| exercise(py, &native, false)).unwrap();
-}
-
-#[test]
-/// Check the same workload and budgets through PostgreSQL's adapter.
-fn postgres_live_size_mixed_batch_bounds_locked_work() {
-    let Some(dsn) = pg_worker_core::test_postgres::authorized_dsn() else {
-        eprintln!("SKIP live-size Keeper fixture: no authorized Postgres test DSN");
-        return;
-    };
-    let Some(native) = interpreter_with(
+    postgres(
         module_path!(),
-        "postgres_live_size_mixed_batch_bounds_locked_work",
-        |child| {
-            child.env("PG_DSN", dsn).env_remove("PG_SCHEMA");
+        "live_size_mixed_batch_bounds_locked_work",
+        |py| {
+            install(py, true).unwrap();
+            exercise(py).unwrap();
         },
-    ) else {
-        return;
-    };
-    native.bind_store_rules().unwrap();
-    Python::attach(|py| exercise(py, &native, true)).unwrap();
+    );
 }
 
 /// Seed reviews, aliases, decision texts, and paths with both dependency and need edges.
@@ -180,108 +158,18 @@ fn work_per_op(trace: &BatchTrace, statements: &[fixture::Statement]) -> (usize,
     maxima
 }
 
-/// Keep concurrent backend profiles on distinct paths, including non-UTF-8 prefixes.
-fn profile_path(mut prefix: OsString, postgres: bool) -> PathBuf {
-    prefix.push(if postgres { ".postgres" } else { ".sqlite" });
-    prefix.into()
-}
-
-#[test]
-/// An identical user prefix can capture both backends in a single suite.
-fn profile_paths_are_backend_specific() {
-    let prefix = OsString::from("keeper.profile");
-    assert_eq!(
-        profile_path(prefix.clone(), false),
-        PathBuf::from("keeper.profile.sqlite")
-    );
-    assert_eq!(
-        profile_path(prefix, true),
-        PathBuf::from("keeper.profile.postgres")
-    );
-}
-
-#[test]
-/// The real PgConnection class hook adapts SQL even without a database server.
-fn raw_writer_hook_sends_rewritten_update_to_adapter() {
-    let Some(native) = interpreter(
-        module_path!(),
-        "raw_writer_hook_sends_rewritten_update_to_adapter",
-    ) else {
-        return;
-    };
-    Python::attach(|py| -> PyResult<()> {
-        let postgres = py.import("plangraph.keeper.db_pg")?;
-        let raw = postgres
-            .getattr("PgConnection")?
-            .call1((py.None(), "fixture"))?;
-        let cursor = postgres.getattr("PgCursor")?.unbind();
-        let control = PyCFunction::new_closure(py, None, None, move |args, _| {
-            cursor
-                .bind(args.py())
-                .call1((Vec::<String>::new(), 0))
-                .map(Bound::unbind)
-        })?;
-        raw.setattr("_control", control)?;
-        let cursor = postgres.getattr("PgCursor")?.unbind();
-        let run = PyCFunction::new_closure(py, None, None, move |args, _| {
-            cursor
-                .bind(args.py())
-                .call1(([("demo:ROOT",)], 1))
-                .map(Bound::unbind)
-        })?;
-        raw.setattr("_run", run)?;
-        let lock = py.import("threading")?.call_method0("RLock")?;
-        let writer = fixture::Counted::observe_postgres(&native, &raw, Some(&lock), true)?;
-        install(&native).unwrap();
-        let store = fixture::store(&writer.connection)?;
-        let adapter = Arc::new(super::super::BatchConnection::new(
-            raw.clone().unbind(),
-            None,
-        ));
-        let previous = super::super::ACTIVE.replace(Some((store.as_ptr() as usize, adapter)));
-        let result = super::super::request::in_context(&lock, |_| {
-            raw.call_method1("execute", ("BEGIN IMMEDIATE",))?;
-            raw.call_method1(
-                "execute",
-                ("UPDATE items SET priority=? WHERE key=?", (1, "demo:ROOT")),
-            )
-        });
-        super::super::ACTIVE.replace(previous);
-        result?;
-        assert_native_update(&writer.observed.lock().unwrap().statements);
-        Ok(())
-    })
-    .unwrap();
-}
-
 /// Run the HTTP request with a committed read view and report all locked statements.
-fn exercise(py: Python<'_>, native: &Interpreter, postgres: bool) -> PyResult<()> {
-    let temp = tempfile::tempdir()?;
-    let path = temp.path().join("keeper.db");
-    let raw = if postgres {
-        let options = PyDict::new(py);
-        options.set_item("create", true)?;
-        py.import("plangraph.keeper.db")?
-            .call_method("open_db", (&path,), Some(&options))?
-    } else {
-        let conn = fixture::open_sqlite(py, &path)?;
-        conn.call_method1("execute", ("CREATE INDEX idx_events_key ON events(key)",))?;
-        conn.call_method1("execute", ("CREATE INDEX idx_events_type ON events(type)",))?;
-        conn
-    };
-    let router = fixture::router(&raw)?;
-    seed(&raw)?;
+fn exercise(py: Python<'_>) -> PyResult<()> {
+    let database = fixture::Database::new(py)?;
+    let raw = &database.conn;
+    let router = fixture::router(raw)?;
+    seed(raw)?;
     let lock = py.import("threading")?.call_method0("RLock")?;
-    let writer = if postgres {
-        fixture::Counted::observe_postgres(native, &raw, Some(&lock), true)?
-    } else {
-        fixture::Counted::observe(&raw, Some(&lock), true)?
-    };
-    install(native).unwrap();
-    let store = fixture::store(&writer.connection)?;
+    let writer = fixture::Counted::observe(raw, Some(&lock), true)?;
+    let store = fixture::store(raw)?;
     let trace = trace_ops(&store, &writer)?;
-    let reader = Reader::new(&raw, &lock, &path, postgres)?;
-    let handler = http::make_handler(&store, &lock, &reader.schema, reader.open.as_any())?;
+    let reader = Reader::new(&database, &lock)?;
+    let handler = http::make_handler(&store, &lock, &database.schema, reader.open.as_any())?;
     let body = fixture::payload(py, json!({"ops": operations(), "base_seq": 46900}))?;
     let profile = std::env::var_os("BATCH_FIXTURE_PROFILE")
         .map(|path| -> PyResult<_> {
@@ -293,7 +181,7 @@ fn exercise(py: Python<'_>, native: &Interpreter, postgres: bool) -> PyResult<()
     let outcome = http::timed_request(&handler, &lock, body, router);
     if let Some((profile, path)) = profile {
         profile.call_method0("disable")?;
-        profile.call_method1("dump_stats", (profile_path(path, postgres),))?;
+        write_profile(&profile, path)?;
     }
     let reply = outcome?;
     let json: String = py
@@ -301,10 +189,9 @@ fn exercise(py: Python<'_>, native: &Interpreter, postgres: bool) -> PyResult<()
         .call_method1("dumps", (&reply.get_item(0)?,))?
         .extract()?;
     eprintln!("reply={json}");
-    raw.call_method0("close")?;
     let observed = writer.observed.lock().unwrap();
     let maxima = work_per_op(&trace.lock().unwrap(), &observed.statements);
-    reader.verify(|statements| print_statements("reader", statements));
+    reader.verify(1, |statements| print_statements("reader", statements));
     print_statements("writer", &observed.statements);
     assert_native_update(&observed.statements);
     let (locked, locked_rows) = observed

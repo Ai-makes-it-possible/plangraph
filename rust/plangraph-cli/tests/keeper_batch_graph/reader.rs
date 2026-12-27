@@ -4,52 +4,43 @@ use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict},
 };
-use std::{
-    path::Path,
-    sync::{Arc, Mutex},
+use std::sync::{
+    atomic::{AtomicUsize, Ordering},
+    Arc, Mutex,
 };
 
 type Observations = Arc<Mutex<fixture::Observed>>;
 
 pub(super) struct Reader<'py> {
-    pub(super) schema: Bound<'py, PyAny>,
     pub(super) open: Bound<'py, PyCFunction>,
+    opens: Arc<AtomicUsize>,
     observed: Arc<Mutex<Vec<Observations>>>,
 }
 
 impl<'py> Reader<'py> {
-    /// Open a fresh read Store through the backend's read context on every call.
+    /// Open a fresh read Store in a PostgreSQL read-only transaction on every call.
     pub(super) fn new(
-        raw: &Bound<'py, PyAny>,
+        database: &fixture::Database<'py>,
         lock: &Bound<'py, PyAny>,
-        path: &Path,
-        postgres: bool,
     ) -> PyResult<Self> {
-        let py = raw.py();
-        let schema = if postgres {
-            raw.getattr("schema")?
-        } else {
-            "fixture".into_pyobject(py)?.into_any()
-        };
+        let py = lock.py();
+        let opens = Arc::new(AtomicUsize::new(0));
+        let attempted = Arc::clone(&opens);
         let observed = Arc::new(Mutex::new(Vec::new()));
-        let label = schema.clone().unbind();
-        let path = path.to_owned();
+        let label = database.schema.clone().unbind();
+        let path = database.path.clone();
         let measured = Arc::clone(&observed);
         let lock = lock.clone().unbind();
         let open = PyCFunction::new_closure(py, None, None, move |args, _| {
+            attempted.fetch_add(1, Ordering::Relaxed);
             let py = args.py();
-            let scope = if postgres {
-                let options = PyDict::new(py);
-                options.set_item("schema", label.bind(py))?;
-                py.import("plangraph.keeper.db")?.call_method(
-                    "read_transaction",
-                    (&path,),
-                    Some(&options),
-                )?
-            } else {
-                let conn = fixture::connect_sqlite(py, &path)?;
-                py.import("contextlib")?.call_method1("closing", (conn,))?
-            };
+            let options = PyDict::new(py);
+            options.set_item("schema", label.bind(py))?;
+            let scope = py.import("plangraph.keeper.db")?.call_method(
+                "read_transaction",
+                (&path,),
+                Some(&options),
+            )?;
             let manager = py.import("unittest.mock")?.call_method0("MagicMock")?;
             manager
                 .getattr("__exit__")?
@@ -68,16 +59,20 @@ impl<'py> Reader<'py> {
             Ok::<_, PyErr>(manager.unbind())
         })?;
         Ok(Self {
-            schema,
             open,
+            opens,
             observed,
         })
     }
 
     /// Check the complete read work, including readers that were discarded.
-    pub(super) fn verify(&self, visit: impl Fn(&[fixture::Statement])) {
+    pub(super) fn verify(
+        &self,
+        expected_reads: usize,
+        visit: impl Fn(&[fixture::Statement]),
+    ) -> fixture::Counts {
         let observed = self.observed.lock().unwrap();
-        let mut reads = 0;
+        let mut counts = fixture::Counts::default();
         for (index, read) in observed.iter().enumerate() {
             let read = read.lock().unwrap();
             visit(&read.statements);
@@ -88,8 +83,20 @@ impl<'py> Reader<'py> {
                 "committed reader {} ran SQL under the HTTP lock",
                 index + 1
             );
-            reads += read.counts.items;
+            counts.sql += read.counts.sql;
+            counts.items += read.counts.items;
+            counts.edges += read.counts.edges;
         }
-        assert_eq!(reads, 1, "whole item reads across all committed readers");
+        assert_eq!(
+            (counts.items, counts.edges),
+            (expected_reads, expected_reads),
+            "whole graph reads across all committed readers"
+        );
+        counts
+    }
+
+    /// Check the number of read views opened even when no SQL was issued.
+    pub(super) fn verify_opens(&self, expected: usize) {
+        assert_eq!(self.opens.load(Ordering::Relaxed), expected);
     }
 }

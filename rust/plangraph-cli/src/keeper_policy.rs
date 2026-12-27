@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 
 #[cfg(unix)]
-pub use refresh_preview::bind_embedded_snapshot_cache;
+pub use refresh_preview::{
+    bind_embedded_batch_graph, bind_embedded_snapshot_cache, run_embedded_keeper_daemon,
+};
 
 pub(crate) const NATIVE_REFRESH_READY: &str = "keeper: native merge refresh installed";
 

@@ -369,3 +369,23 @@ pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
     py.bind_deployment()?;
     py.bind_snapshot_cache()
 }
+
+/// Use the same Store bindings for an embedded batch as at daemon startup.
+pub(super) fn bind_embedded_batch_graph(with_store_rules: bool) -> Result<()> {
+    let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    if with_store_rules {
+        py.bind_store_rules()?;
+    }
+    batch_graph::install(&py)
+}
+
+/// Keep startup ordering identical when the caller already owns the interpreter.
+pub(super) fn run_embedded_keeper_daemon(
+    config: &pyo3::Bound<'_, pyo3::PyAny>,
+    settings: &pyo3::Bound<'_, pyo3::PyAny>,
+) -> Result<i32> {
+    let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    let config = py.object(config.clone().into_ptr().cast(), "use Keeper config")?;
+    let settings = py.object(settings.clone().into_ptr().cast(), "use Keeper settings")?;
+    py.run_daemon(&config, &settings)
+}

@@ -1,7 +1,7 @@
 //! Compare the original and native replies and database journals as serialized bytes.
 use super::{
     behavior::{cancel, edit, priority, Case},
-    fixture, install, interpreter,
+    fixture, http, install, postgres,
 };
 use pyo3::{
     prelude::*,
@@ -12,109 +12,145 @@ use std::sync::{Arc, Mutex};
 
 /// Count real validator calls below the native reuse layer.
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 fn final_validation_reuses_prepared_and_final_findings() {
-    let Some(native) = interpreter(
+    postgres(
         module_path!(),
         "final_validation_reuses_prepared_and_final_findings",
-    ) else {
-        return;
-    };
-    Python::attach(|py| -> PyResult<()> {
-        let views = py.import("plangraph.views")?;
-        let validate = views.getattr("validate")?.unbind();
-        let calls = Arc::new(Mutex::new((false, 0usize, 0usize)));
-        let observed = Arc::clone(&calls);
-        let count = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-            {
-                let mut observed = observed.lock().unwrap();
-                if observed.0 {
-                    observed.2 += 1;
-                } else {
-                    observed.1 += 1;
-                }
+        |py| check_validation_reuse(py).unwrap(),
+    );
+}
+
+/// Count prefetch and final-validation calls in separate phases.
+fn check_validation_reuse(py: Python<'_>) -> PyResult<()> {
+    let views = py.import("plangraph.views")?;
+    let validate = views.getattr("validate")?.unbind();
+    let calls = Arc::new(Mutex::new((false, 0usize, 0usize)));
+    let observed = Arc::clone(&calls);
+    let count = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+        {
+            let mut observed = observed.lock().unwrap();
+            if observed.0 {
+                observed.2 += 1;
+            } else {
+                observed.1 += 1;
             }
-            validate
-                .bind(args.py())
-                .call(args, kwargs)
-                .map(Bound::unbind)
-        })?;
-        views.setattr("validate", count)?;
-        install(&native).unwrap();
-        for (ops, expected) in [(json!([priority()]), 0), (json!([cancel(), edit()]), 1)] {
-            let case = Case::new(py)?;
-            let final_validation = case.store.getattr("_final_validation")?.unbind();
-            let observed = Arc::clone(&calls);
-            let final_check = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-                observed.lock().unwrap().0 = true;
-                let result = final_validation.bind(args.py()).call(args, kwargs);
-                observed.lock().unwrap().0 = false;
-                result.map(Bound::unbind)
-            })?;
-            case.store.setattr("_final_validation", final_check)?;
-            *calls.lock().unwrap() = (false, 0, 0);
-            let count = ops.as_array().unwrap().len();
-            let reply = case.apply(ops, false)?;
-            assert_eq!(reply.get_item("applied")?.extract::<usize>()?, count);
-            let (_, outside, inside) = *calls.lock().unwrap();
-            assert_eq!(outside, 1, "prepare the before findings once");
-            assert_eq!(
-                inside, expected,
-                "whole validator calls during final validation"
-            );
         }
-        Ok(())
-    })
-    .unwrap();
+        validate
+            .bind(args.py())
+            .call(args, kwargs)
+            .map(Bound::unbind)
+    })?;
+    views.setattr("validate", count)?;
+    install(py, false)?;
+    for (ops, expected) in [(json!([priority()]), 0), (json!([cancel(), edit()]), 1)] {
+        let case = Case::new(py)?;
+        let final_validation = case.store.getattr("_final_validation")?.unbind();
+        let observed = Arc::clone(&calls);
+        let final_check = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+            observed.lock().unwrap().0 = true;
+            let result = final_validation.bind(args.py()).call(args, kwargs);
+            observed.lock().unwrap().0 = false;
+            result.map(Bound::unbind)
+        })?;
+        case.store.setattr("_final_validation", final_check)?;
+        *calls.lock().unwrap() = (false, 0, 0);
+        let count = ops.as_array().unwrap().len();
+        let reply = http::apply(
+            &case.database,
+            &case.store,
+            case.router.clone(),
+            json!({"ops":ops}),
+        )?;
+        assert_eq!(reply.get_item("applied")?.extract::<usize>()?, count);
+        let (_, outside, inside) = *calls.lock().unwrap();
+        assert_eq!(outside, 1, "prepare the before findings once");
+        assert_eq!(
+            inside, expected,
+            "whole validator calls during final validation"
+        );
+    }
+    Ok(())
 }
 
 /// A replacement must leave the retained pair physically untouched.
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 fn replacing_dependencies_only_writes_changed_pairs() {
-    let Some(native) = interpreter(
+    postgres(
         module_path!(),
         "replacing_dependencies_only_writes_changed_pairs",
-    ) else {
-        return;
-    };
-    install(&native).unwrap();
-    Python::attach(|py| -> PyResult<()> {
-        let case = Case::new(py)?;
-        case.raw.call_method1("executescript", (
-            "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007');
-             CREATE TEMP TABLE edge_writes (verb TEXT, target TEXT);
-             CREATE TEMP TRIGGER record_edge_delete AFTER DELETE ON edges WHEN OLD.src='demo:K0002'
-             BEGIN INSERT INTO edge_writes VALUES ('delete', OLD.dst); END;
-             CREATE TEMP TRIGGER record_edge_insert AFTER INSERT ON edges WHEN NEW.src='demo:K0002'
-             BEGIN INSERT INTO edge_writes VALUES ('insert', NEW.dst); END;",
+        |py| check_changed_pairs(py).unwrap(),
+    );
+}
+
+/// Record each physical edge insert and delete on the writer's session.
+fn check_changed_pairs(py: Python<'_>) -> PyResult<()> {
+    install(py, false)?;
+    let case = Case::new(py)?;
+    case.raw.call_method1("execute", (
+            "INSERT INTO edges(src,dst) VALUES ('demo:K0002','demo:K0006'),('demo:K0002','demo:K0007')",
         ))?;
-        let reply = case.apply(
-            json!([{"op":"edit","key":"demo:K0002","fields":{"depends_on":["K0004","K0006","K0008"]}}]),
-            false,
-        )?;
-        assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
-        let writes = case.raw.call_method1("execute", ("SELECT verb,target FROM edge_writes ORDER BY verb,target",))?;
-        let writes = writes.try_iter()?.map(|row| {
+    // The fixture owns the schema and can install DDL using its admin connection.
+    let admin = case.raw.getattr("_raw")?;
+    for sql in [
+        "CREATE TEMP TABLE edge_writes (verb TEXT, target TEXT)",
+        "CREATE FUNCTION record_edge_write() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 IF TG_OP = 'DELETE' THEN
+                     INSERT INTO pg_temp.edge_writes VALUES ('delete', OLD.dst);
+                 ELSE
+                     INSERT INTO pg_temp.edge_writes VALUES ('insert', NEW.dst);
+                 END IF;
+                 RETURN NULL;
+             END; $$",
+        "CREATE TRIGGER record_edge_delete AFTER DELETE ON edges
+             FOR EACH ROW WHEN (OLD.src='demo:K0002') EXECUTE FUNCTION record_edge_write()",
+        "CREATE TRIGGER record_edge_insert AFTER INSERT ON edges
+             FOR EACH ROW WHEN (NEW.src='demo:K0002') EXECUTE FUNCTION record_edge_write()",
+    ] {
+        admin.call_method1("execute", (sql,))?;
+    }
+    let reply = case.apply(
+        json!([{"op":"edit","key":"demo:K0002","fields":{"depends_on":["K0004","K0006","K0008"]}}]),
+        false,
+    )?;
+    assert_eq!(reply.get_item("applied")?.extract::<usize>()?, 1);
+    let writes = case.raw.call_method1(
+        "execute",
+        ("SELECT verb,target FROM edge_writes ORDER BY verb,target",),
+    )?;
+    let writes = writes
+        .try_iter()?
+        .map(|row| {
             let row = row?;
-            Ok((row.get_item(0)?.extract::<String>()?, row.get_item(1)?.extract::<String>()?))
-        }).collect::<PyResult<Vec<_>>>()?;
-        assert_eq!(writes, [
+            Ok((
+                row.get_item(0)?.extract::<String>()?,
+                row.get_item(1)?.extract::<String>()?,
+            ))
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    assert_eq!(
+        writes,
+        [
             ("delete".into(), "demo:K0007".into()),
             ("insert".into(), "demo:K0008".into()),
-        ]);
-        Ok(())
-    }).unwrap();
+        ]
+    );
+    Ok(())
 }
 
 /// All accepted and refused fixture cases preserve their original wire and journal data.
 #[test]
+#[cfg_attr(not(keeper_batch_postgres), ignore = "requires a PostgreSQL fixture")]
 fn answers_equal_the_recorded_ones() {
-    let Some(py) = interpreter(module_path!(), "answers_equal_the_recorded_ones") else {
-        return;
-    };
-    let before = Python::attach(record).unwrap();
-    install(&py).unwrap();
-    let after = Python::attach(record).unwrap();
-    assert_eq!(after, before);
+    postgres(module_path!(), "answers_equal_the_recorded_ones", |py| {
+        fixture::Counted::install(py).unwrap();
+        let before = record(py).unwrap();
+        install(py, false).unwrap();
+        let after = record(py).unwrap();
+        assert_eq!(after, before);
+    });
 }
 
 /// Record the same route outcomes for router, a granted lead and oversight.
@@ -161,7 +197,7 @@ fn record(py: Python<'_>) -> PyResult<String> {
         ("plangraph.keeper.store_oversight.secrets.token_urlsafe",),
         Some(&patch_options),
     )?;
-    let oversight = super::super::request::in_context(&patch, |_| {
+    let oversight = super::in_context(&patch, || {
         fixture::oversight(&case.raw, &case.store, &case.router)
     })?;
     let oversight_op = json!({

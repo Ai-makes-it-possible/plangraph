@@ -57,8 +57,9 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
         let arm_end = (i + 1..end)
             .find(|&j| here(j) && tokens[j] == "UNION")
             .unwrap_or(end);
-        let filtered = (i + 1..arm_end).filter(|&j| here(j)).any(|j| {
-            match tokens[j].as_str() {
+        let filtered = (i + 1..arm_end)
+            .filter(|&j| here(j))
+            .any(|j| match tokens[j].as_str() {
                 "LIMIT" | "FETCH" => true,
                 "WHERE" => {
                     let predicate_end = (j + 1..arm_end)
@@ -73,8 +74,7 @@ pub(crate) fn full_reads(sql: &str) -> (usize, usize) {
                     !literal_true(&tokens[j + 1..predicate_end])
                 }
                 _ => false,
-            }
-        });
+            });
         if filtered {
             continue;
         }
@@ -121,7 +121,10 @@ fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
     }
     assert_eq!(full_reads("SELECT dst, src FROM EDGES e"), (0, 1));
     assert_eq!(full_reads("SELECT * FROM items AS i WHERE i.key=?"), (0, 0));
-    assert_eq!(full_reads("SELECT * FROM items WHERE TRUE AND key=?"), (0, 0));
+    assert_eq!(
+        full_reads("SELECT * FROM items WHERE TRUE AND key=?"),
+        (0, 0)
+    );
     assert_eq!(full_reads("SELECT * FROM items WHERE TRUE = FALSE"), (0, 0));
     assert_eq!(full_reads("SELECT * FROM items WHERE TRUE LIMIT 1"), (0, 0));
     assert_eq!(

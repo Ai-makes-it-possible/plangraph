@@ -320,10 +320,10 @@ leaves validation fields and dependency pairs unchanged. A metadata-only update
 found during reconciliation also discards the prefetched findings, so final
 validation computes them again.
 
-The live-size regression fixture counts each change's savepoint and release
+The PostgreSQL live-size fixture counts each change's savepoint and release
 against its statement budget and aggregates reads across every committed
-reader. Set `BATCH_FIXTURE_PROFILE` to a path prefix to save profiles with
-`.sqlite` and `.postgres` suffixes.
+reader. When running an individual benchmark, set `BATCH_FIXTURE_PROFILE` to
+the profile output path.
 
 The `request_timing` line for `apply_ops` includes `changes` and
 `whole_item_reads`, plus `final_check_ms` for the pre-commit check. The
