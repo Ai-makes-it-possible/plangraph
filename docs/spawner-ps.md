@@ -86,8 +86,9 @@ supervisor has published its PID. Pick recovery uses that evidence with the
 owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an
 unstarted dispatch. The next pick authorization records that run's ID in
-`previous_unstarted_run`. The pick receipt binds a digest of the selected
-Keeper inputs so that a retry can verify them after the claim was returned.
+`previous_unstarted_run`. The pick receipt binds the batch-step configuration
+and a digest of the selected Keeper inputs. The retry verifies those inputs
+after the claim was returned using a digest that excludes claim state.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

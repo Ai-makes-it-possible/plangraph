@@ -93,9 +93,19 @@ fn keep_permitted(state: &Path, leaving: &[Value]) -> std::io::Result<()> {
     crate::atomic::write(&file, (kept + &paths).as_bytes())
 }
 
-/// Add one row. The caller holds the feeder's tick lock.
+/// Add one row. A repeated settlement keeps the result recorded after the most recent start.
+/// The caller holds the feeder's tick lock.
 pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
     let mut rows = records(state).ok_or("start_record_unreadable")?;
+    if row["event"] == "result"
+        && rows
+            .iter()
+            .rev()
+            .find(|old| old["status_path"] == row["status_path"])
+            .is_some_and(|old| old["event"] == "result")
+    {
+        return Ok(());
+    }
     if row["event"] == "withdrawn"
         && !rows
             .iter()

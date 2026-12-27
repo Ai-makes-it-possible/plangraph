@@ -147,7 +147,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             return 2;
         }
     };
-    let state = home.join(".local/state/plangraph/feeder");
+    let state = picks::state_path(home);
     if o.start_pick.is_some() {
         o.setting = live::Setting::read(home).ok();
     }

@@ -15,7 +15,7 @@ Reservation reads Git's porcelain report to confirm creation. Routine lane publi
 
 A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner. Before the first saved batch step, rollback returns only epochs the launch acquired. A failed or cancelled writer that saved a step releases the full batch.
 The launch receipt records each item's `updated_at` from the same live Keeper snapshot used to confirm the grant. A pending claim is settled only by an admission for the same granted epochs, even when a retry reuses a run ID.
-For a named feeder pick, the admission retains the authorized revision from before the claim. The launcher confirms that the revision changed only through its own claim before it publishes the admission. A changed item returns the acquired epoch and names the item in the refusal.
+For a named feeder pick, the launcher checks the authorized revision or retry inputs before claiming. It then checks that its own claim accounts for the selected item's revision change and that the pick inputs still agree. The admission retains the original revision. If the item changes during the claim, the launcher returns the acquired epoch and names the item in the refusal.
 
 The write and fix steps use the managed staged gates and save outstanding edits in a commit with one `Plan-Item:` trailer per admitted key. The fast-check step checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 

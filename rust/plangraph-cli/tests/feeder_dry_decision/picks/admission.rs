@@ -1,4 +1,5 @@
 use super::*;
+use pg_worker_core::run::chain_record::SUPERVISOR_START_FAILED;
 
 const SPAWNER_STATE: &str = ".local/state/plangraph";
 
@@ -151,6 +152,84 @@ fn a_refusal_survives_an_owner_page_outage() {
     assert_eq!(code, 2, "{row}");
     assert_eq!(row, refusal);
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// An unavailable journal leaves the dispatch recoverable.
+#[test]
+fn an_interrupted_pick_settlement_before_the_result_write() {
+    check_interrupted_settlement(false);
+}
+
+/// A committed result can finish settlement without recording a second result.
+#[test]
+fn an_interrupted_pick_settlement_after_the_result_write() {
+    check_interrupted_settlement(true);
+}
+
+/// Exercise both a refused launch and a verified unstarted owner run.
+fn check_interrupted_settlement(recorded: bool) {
+    for (refused, reason) in [
+        (false, SUPERVISOR_START_FAILED),
+        (true, "fixture launch refused"),
+    ] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        let initial_reason = if refused {
+            fake_launcher(
+                &feeder,
+                r#"printf '{"run_id":"run-refused","status":"refused","reason":"fixture launch refused"}'; exit 2"#,
+            );
+            reason
+        } else {
+            fake_launcher(&feeder, "exit 1");
+            "pick_launch_outcome_unknown"
+        };
+        assert_eq!(start_pick(&feeder, &id).1["reason"], initial_reason);
+        if refused {
+            owner_page(&feeder, HOST, &[]);
+        } else {
+            let mut owner = owner_row(&feeder, &id, "run-interrupted", HOST);
+            owner.as_object_mut().unwrap().remove("supervisor_started");
+            owner["status"] = json!("failed");
+            owner["ended"] = json!(chrono::Utc::now().timestamp());
+            owner["chain"]["admission.json"]["state"] = json!("released");
+            owner_page(&feeder, HOST, &[owner]);
+        }
+
+        let journal = format!("{STATE}/starts.jsonl");
+        let initial = fs::read_to_string(feeder.at(&journal)).unwrap();
+        let start: Value = serde_json::from_str(initial.trim()).unwrap();
+        if recorded {
+            // Keep the committed journal and restore the receipt from before settlement.
+            let path = pick_path(&id);
+            let dispatch = fs::read(feeder.at(&path)).unwrap();
+            assert_eq!(start_pick(&feeder, &id).1["reason"], reason);
+            feeder.write(&path, dispatch);
+        } else {
+            feeder.write(&journal, "unreadable");
+            assert_eq!(
+                start_pick(&feeder, &id).1["reason"],
+                "start_record_unreadable"
+            );
+            feeder.write(&journal, initial);
+        }
+        feeder.write(".config/plangraph/feeder.off", []);
+        assert_eq!(start_pick(&feeder, &id).1["reason"], reason);
+        assert_eq!(
+            start_pick(&feeder, &id).1["reason"],
+            if refused { reason } else { "kill_switch" }
+        );
+        let records = fs::read_to_string(feeder.at(&journal)).unwrap();
+        let results: Vec<Value> = records
+            .lines()
+            .map(|line| serde_json::from_str::<Value>(line).unwrap())
+            .filter(|row| row["event"] == "result")
+            .collect();
+        assert_eq!(results.len(), 1, "{records}");
+        assert_eq!(results[0]["error"], reason);
+        assert_eq!(results[0]["status_path"], start["status_path"]);
+        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+    }
 }
 
 /// A lost reply for a terminal run without a supervisor permits just one retry.

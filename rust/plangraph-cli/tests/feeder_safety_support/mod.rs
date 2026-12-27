@@ -296,12 +296,12 @@ esac
         );
     }
 
+    /// Use Cargo's CLI binary or a CLI installed in the fixture by a cross-crate test.
     pub fn command(&self) -> Command {
-        self.command_for(
-            option_env!("CARGO_BIN_EXE_plangraph")
-                .expect("plangraph test binary")
-                .as_ref(),
-        )
+        let program = option_env!("CARGO_BIN_EXE_plangraph")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.at("bin/plangraph"));
+        self.command_for(program.as_os_str())
     }
 
     /// Start a child with fixture-owned state and no inherited runtime configuration.

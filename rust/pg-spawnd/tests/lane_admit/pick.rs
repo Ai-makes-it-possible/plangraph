@@ -25,7 +25,8 @@ fn install_keeper(home: &Path, item: &str) {
     fs::write(
         home.join("before"),
         json!({"head_seq":10,
-        "items":[{"key":item,"state":"open","epoch":6,"updated_at":EDITED}]})
+        "items":[{"key":item,"state":"open","epoch":6,"updated_at":EDITED,"priority":20,
+                  "note":"wish: WISH-FIXTURE"}]})
         .to_string(),
     )
     .unwrap();
@@ -33,7 +34,8 @@ fn install_keeper(home: &Path, item: &str) {
         home.join("after"),
         json!({"head_seq":11, "items":[{"key":item,
         "state":"claimed","epoch":7,"claimed_by":"fixture-holder",
-        "lease_until":"2099-01-01T00:00:00Z","updated_at":CLAIMED}]})
+        "lease_until":"2099-01-01T00:00:00Z","updated_at":CLAIMED,"priority":20,
+        "note":"wish: WISH-FIXTURE"}]})
         .to_string(),
     )
     .unwrap();
@@ -41,10 +43,18 @@ fn install_keeper(home: &Path, item: &str) {
         home,
         "curl",
         r#"#!/bin/sh
-for last do :; done
+fields=
+for last do
+  case "$last" in fields=*) fields=${last#fields=} ;; esac
+done
 case "$last" in
   */v1/show) printf '%s' '{"work_exists":{"lanes":[]}}' ;;
-  */v1/snapshot) if [ -f "$FIXTURE_STATE/held" ]; then cat "$FIXTURE_STATE/after"; else cat "$FIXTURE_STATE/before"; fi ;;
+  */v1/snapshot)
+    snapshot="$FIXTURE_STATE/before"
+    if [ -f "$FIXTURE_STATE/held" ]; then snapshot="$FIXTURE_STATE/after"; fi
+    PICK_SNAPSHOT="$snapshot" PICK_SNAPSHOT_FIELDS="$fields" \
+      "$PICK_SNAPSHOT_TEST" --exact "$PICK_SNAPSHOT_CASE" --nocapture | tail -n 1
+    ;;
   */v1/events) cat "$FIXTURE_STATE/events" ;;
   *) exit 93 ;;
 esac
@@ -54,15 +64,18 @@ esac
         home,
         "pg",
         r#"#!/bin/sh
+epoch=7
+if [ -f "$FIXTURE_STATE/released" ]; then epoch=8; fi
 case "$1" in
   whoami) printf '%s' '{"name":"fixture-holder"}' ;;
   claim-batch)
     test "$3" = "$FIXTURE_ITEM" || exit 94
+    printf 'claim\n' >> "$FIXTURE_STATE/claims"
     touch "$FIXTURE_STATE/held"
-    printf '{"results":[{"key":"%s","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3"
+    printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3" "$epoch"
     ;;
   release)
-    test "$3" = "$FIXTURE_ITEM" && test "$PG_EPOCH" = 7 && rm "$FIXTURE_STATE/held" || exit 95
+    test "$3" = "$FIXTURE_ITEM" && test "$PG_EPOCH" = "$epoch" && rm "$FIXTURE_STATE/held" || exit 95
     touch "$FIXTURE_STATE/released"
     printf '{}'
     ;;
@@ -74,12 +87,37 @@ esac
 
 /// Choose the placed host's tools and Keeper login.
 fn configure_owner(cmd: &mut Command, state: &Path, item: &str) {
+    let module = module_path!().split_once("::").unwrap().1;
     cmd.env("PATH", owner_path(state))
+        .env("PICK_SNAPSHOT_TEST", std::env::current_exe().unwrap())
+        .env(
+            "PICK_SNAPSHOT_CASE",
+            format!("{module}::keeper_snapshot_projection"),
+        )
         .env("PG_URL", "http://fixture.invalid")
         .env("PG_TOKEN_FILE", state.join("token"))
         .env("FIXTURE_STATE", state)
         .env("FIXTURE_ITEM", item)
         .env("PLANGRAPH_HOST_NAME", "fixture-owner");
+}
+
+/// Apply Keeper's item field projection at the fixture's snapshot boundary.
+#[test]
+fn keeper_snapshot_projection() {
+    let Some(path) = std::env::var_os("PICK_SNAPSHOT") else {
+        return;
+    };
+    let fields = std::env::var("PICK_SNAPSHOT_FIELDS").unwrap();
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    if !fields.is_empty() {
+        for item in snapshot["items"].as_array_mut().unwrap() {
+            item.as_object_mut()
+                .unwrap()
+                .retain(|key, _| key == "key" || fields.split(',').any(|field| field == key));
+        }
+    }
+    println!("\n{snapshot}");
+    std::process::exit(0);
 }
 
 /// Keep the launched supervisor on the same fixture tools as registration.
@@ -105,33 +143,22 @@ impl Placed {
             .unwrap();
         let base = std::str::from_utf8(&rev.stdout).unwrap().trim();
         install_keeper(home, ITEM);
-        let pick = json!({
+        let snapshot: Value =
+            serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
+        let mut pick: chain_record::Receipt<chain_record::Pick> = serde_json::from_value(json!({
             "schema":1,"batch_id":BATCH,"writer_run_id":BATCH,"repository":"fixture/repo",
             "items":[{"key":ITEM,"revision":EDITED}],"time":"2026-12-26T11:20:45Z",
             "attempt":1,"state":"picked","wish":"WISH-FIXTURE","start_given_by":"fixture-coordinator",
             "card_digest":"1".repeat(64), "brief_digest":format!("{:x}",Sha256::digest(PROMPT)),
-            "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z"
-        });
-        let digest = format!(
-            "{:x}",
-            Sha256::digest(
-                json!([
-                    pick["schema"],
-                    pick["batch_id"],
-                    pick["repository"],
-                    pick["items"],
-                    pick["wish"],
-                    pick["card_digest"],
-                    pick["brief_digest"],
-                    pick["created"],
-                    pick["expires"]
-                ])
-                .to_string()
-            )
-        );
+            "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z",
+            "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0])
+        })).unwrap();
+        let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH});
+        pick.pin_batch_steps(&steps).unwrap();
+        let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
             "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
-            "batch_steps":{"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH}});
+            "batch_steps":steps});
         Self { state, repo, card }
     }
 
@@ -220,41 +247,68 @@ fn unrelated_keeper_events_preserve_the_pick() {
     assert_eq!(receipt.common.items[0].revision, EDITED);
 }
 
-/// The placed host accepts a returned revision only while the selected inputs still agree.
+/// A pick with a wish source can start once and retry after the unchanged claim is returned.
 #[test]
-fn a_retried_pick_checks_the_current_item_at_the_placed_owner() {
-    for edited in [false, true] {
-        let launch = Placed::new();
+fn a_retried_pick_keeps_its_wish_source_through_the_placed_snapshot() {
+    let launch = Placed::new();
+    let home = launch.state.path();
+    let initial = launch.register(RUN, &launch.card).unwrap();
+    assert_eq!(initial["registration"][1], true);
+    let mut failed = initial["registration"][0].clone();
+    failed["status"] = json!("failed");
+    failed["ended"] = json!(1);
+    launch.send(json!({"launch":{"abort":failed}})).unwrap();
+    assert!(home.join("released").exists());
+    assert!(!home.join("held").exists());
+
+    let mut card = launch.card.clone();
+    card["chain_pick"]["previous_unstarted_run"] = json!(RUN);
+    card["chain_pick"]["time"] = json!("2026-12-26T11:22:00Z");
+    let mut before: Value =
+        serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
+    before["head_seq"] = json!(12);
+    before["items"][0]["epoch"] = json!(7);
+    before["items"][0]["updated_at"] = json!("2026-12-26T11:21:30Z");
+    fs::write(home.join("before"), before.to_string()).unwrap();
+    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
+    after["head_seq"] = json!(13);
+    after["items"][0]["epoch"] = json!(8);
+    after["items"][0]["updated_at"] = json!("2026-12-26T11:22:01Z");
+    fs::write(home.join("after"), after.to_string()).unwrap();
+
+    let retry = "run-retry";
+    assert_eq!(
+        launch.register(retry, &card).unwrap()["registration"][1],
+        true
+    );
+    let receipt = chain_record::read::<chain_record::Admission>(home, retry)
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.common.items[0].revision, EDITED);
+    assert_eq!(receipt.detail.epochs[ITEM], 8);
+    assert_eq!(
+        fs::read_to_string(home.join("claims")).unwrap(),
+        "claim\nclaim\n"
+    );
+}
+
+/// A Keeper edit that is visible before the claim must result in no claim request.
+#[test]
+fn an_item_edited_before_the_claim_is_never_claimed() {
+    for retry in [false, true] {
+        let mut launch = Placed::new();
         let home = launch.state.path();
         let mut before: Value =
             serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
-        let mut card = launch.card.clone();
-        let mut pick: chain_record::Receipt<chain_record::Pick> =
-            serde_json::from_value(card["chain_pick"].clone()).unwrap();
-        pick.detail.item_start_digest =
-            Some(chain_record::Pick::item_start_digest(&before["items"][0]));
-        pick.detail.previous_unstarted_run = Some("run-unstarted".into());
-        pick.common.time = "2026-12-26T11:20:55Z".parse().unwrap();
-        card["pick_digest"] = json!(pick.pick_digest());
-        card["chain_pick"] = json!(pick);
         before["items"][0]["updated_at"] = json!("2026-12-26T11:20:50Z");
-        if edited {
-            before["items"][0]["depends_on"] = json!(["demo:DEPENDENCY"]);
-        }
+        before["items"][0]["note"] = json!("wish: WISH-EDITED");
         fs::write(home.join("before"), before.to_string()).unwrap();
-
-        let result = launch.register(RUN, &card);
-        if edited {
-            let error = result.unwrap_err();
-            assert!(error.contains(ITEM), "{error}");
-            assert!(home.join("released").exists());
-        } else {
-            assert_eq!(result.unwrap()["registration"][1], true);
-            let receipt = chain_record::read::<chain_record::Admission>(home, RUN)
-                .unwrap()
-                .unwrap();
-            assert_eq!(receipt.common.items[0].revision, EDITED);
+        if retry {
+            launch.card["chain_pick"]["previous_unstarted_run"] = json!("run-unstarted");
         }
+        let error = launch.register(RUN, &launch.card).unwrap_err();
+        assert!(error.contains(ITEM), "{error}");
+        assert!(!home.join("claims").exists());
     }
 }
 

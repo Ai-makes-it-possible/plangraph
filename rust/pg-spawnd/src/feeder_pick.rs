@@ -1,31 +1,17 @@
 //! Verify a named feeder pick on the placed host and publish its owner receipt.
 use pg_worker_core::run::chain_record::{self, Admission, Pick, Receipt};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::path::Path;
 
 /// Check the original pick and brief before its named registration can claim or replay.
 pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>>, String> {
-    if card["chain_pick"].is_null() && card["pick_digest"].is_null() {
+    let Some(pick) = Receipt::<Pick>::from_batch_card(card)? else {
         return Ok(None);
-    }
-    let pick: Receipt<Pick> = serde_json::from_value(card["chain_pick"].clone())
-        .map_err(|_| "invalid chain_pick on the launch card")?;
+    };
     let batch = &pick.common.batch_id;
-    if card["pick_digest"] != pick.pick_digest() {
-        return Err("pick digest differs from chain_pick".into());
-    }
     if pick.detail.brief_digest != format!("{:x}", Sha256::digest(prompt)) {
         return Err("pick brief digest differs from the launch brief".into());
-    }
-    let keys: Vec<_> = pick.common.items.iter().map(|item| &item.key).collect();
-    if keys.len() != 1
-        || card["batch_id"] != *batch
-        || card["batch_steps"]["batch_key"] != *batch
-        || card["batch_steps"]["repo"] != pick.common.repository
-        || card["item_keys"] != json!(keys)
-    {
-        return Err("pick roster or repository differs from the launch card".into());
     }
     pick.authorize(batch)
         .map(Some)
@@ -95,7 +81,7 @@ mod revision {
     }
 
     impl RevisionCheck {
-        /// Keep the committed Keeper snapshot from immediately before an owned claim.
+        /// Refuse a stale pick before claiming and keep the committed snapshot for the post-claim check.
         pub(crate) fn capture(
             card: &Value,
             own: bool,
@@ -109,10 +95,18 @@ mod revision {
             let [item] = pick.common.items.as_slice() else {
                 return Err("pick must name one item".into());
             };
-            let before = own
-                .then(|| pg_spawnd::lane_keeper::claim_snapshot(deadline))
-                .transpose()
-                .map_err(|error| format!("{}: {error}", item.key))?;
+            let before = if own {
+                let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline, true)
+                    .map_err(|error| format!("{}: {error}", item.key))?;
+                let changed = || format!("pick revision changed for {}", item.key);
+                let row = item_row(&snapshot, &item.key).ok_or_else(changed)?;
+                if row["state"] != "open" || !pick.detail.matches_item(item, row) {
+                    return Err(changed());
+                }
+                Some(snapshot)
+            } else {
+                None
+            };
             Ok(Some(Self { pick, before }))
         }
     }
@@ -140,9 +134,8 @@ mod revision {
             let next_epoch = prior["epoch"]
                 .as_u64()
                 .and_then(|epoch| epoch.checked_add(1));
-            if prior["state"] != "open"
-                || !check.pick.detail.matches_item(item, prior)
-                || next_epoch != current["epoch"].as_u64()
+            if next_epoch != current["epoch"].as_u64()
+                || Pick::item_start_digest(prior) != Pick::item_start_digest(current)
             {
                 return Err(changed());
             }

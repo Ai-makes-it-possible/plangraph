@@ -18,6 +18,11 @@ const CURSOR: &str = "pick-admission-cursor.json";
 const REASON: &str = "eligible batch selected by the feeder";
 pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
 
+/// Locate the feeder's private state for trial selection and spawn admission.
+pub(super) fn state_path(home: &Path) -> std::path::PathBuf {
+    home.join(".local/state/plangraph/feeder")
+}
+
 pub(super) enum PickFailure {
     Unsent(String),
     Refused(String),
@@ -301,13 +306,20 @@ impl Saved {
     }
 
     /// Durably authorize one dispatch with this request's identity and time.
-    pub(super) fn begin(&mut self, state: &Path, giver: &str, at: i64) -> Result<(), String> {
+    pub(super) fn begin(
+        &mut self,
+        state: &Path,
+        giver: &str,
+        at: i64,
+        steps: &Value,
+    ) -> Result<(), String> {
         if self.expired(at) {
             return Err("pick_expired".into());
         }
         if giver.is_empty() || giver.chars().any(char::is_control) || !safe(giver) {
             return Err("start_giver_unavailable".into());
         }
+        self.receipt.pin_batch_steps(steps)?;
         self.receipt.common.state = "dispatching".into();
         self.receipt.common.reason = Some("waiting for launch admission".into());
         self.receipt.common.time = now(at)?;
@@ -582,6 +594,7 @@ pub(super) fn record(
             expires: created + Duration::hours(1),
             start_given_by: String::new(),
             item_start_digest: Some(item_start_digest),
+            batch_steps_digest: None,
             previous_unstarted_run: None,
         },
     };

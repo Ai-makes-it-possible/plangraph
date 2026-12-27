@@ -19,11 +19,11 @@ supervisor saved a PID. Admission reserves time to return acquired epochs
 before its caller's deadline.
 
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
-receipt and its digest through placement. The owner validates the digest, brief
-and roster. Keeper advances `updated_at` when claiming, so the owner verifies
-the original revision across the claim using the Keeper snapshots and the
-events between them. A changed or unverifiable revision returns the launcher's
-epoch and names the item. The native registration writes the run's
+receipt and its digest through placement. The owner validates the digest, brief,
+roster and batch steps. It refuses a stale pick before calling Keeper to claim
+the item. Keeper advances `updated_at` on a claim, so the owner compares the
+selected inputs across the claim and verifies any intervening events. An edit
+during the claim returns the launcher's epoch and names the item. Native registration writes the run's
 `chain/pick.json` before exposing the run to lifecycle readers.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger

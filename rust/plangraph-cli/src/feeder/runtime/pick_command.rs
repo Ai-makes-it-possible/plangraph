@@ -116,7 +116,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     check_source()?;
     let at = (o.clock)();
     let status = pick.status_path()?.to_owned();
-    pick.begin(state, giver, at)?;
+    pick.begin(state, giver, at, &card["batch_steps"])?;
     if let Err(error) = start_record::start(
         state,
         at,
@@ -133,6 +133,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         return Err(error);
     }
     card["chain_pick"] = json!(pick.record_for_run(pick.id()));
+    card["pick_digest"] = json!(pick.digest());
     let row = match adapter.launch_pick(home, &card, &pick.input.brief) {
         Ok(row) => row,
         Err(PickFailure::Unsent(reason)) => {
@@ -168,7 +169,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     settle(state, &mut pick, found, (o.clock)())
 }
 
-/// A saved refusal stands during an outage. Owner evidence can still permit one retry.
+/// Reconcile a saved refusal, recording the result before moving the receipt out of recovery.
 fn settle_refusal(
     state: &Path,
     adapter: &Adapters<'_, Keeper<'_>>,
@@ -184,8 +185,8 @@ fn settle_refusal(
     match adapter.recover_pick(pick, None) {
         Ok(Some(found)) => return settle(state, pick, found, clock()),
         Ok(None) => {
-            pick.defer(state, false, &reason)?;
             start_record::result(state, clock(), pick.status_path()?, Err(&reason))?;
+            pick.defer(state, false, &reason)?;
         }
         Err(error) if error == "pick_admission_unavailable" => (),
         Err(error) => return Err(error),
@@ -193,12 +194,12 @@ fn settle_refusal(
     Err(reason)
 }
 
-/// Link an owner-verified start or keep the outcome of an unstarted dispatch.
+/// Record the owner-verified result before settling the pick receipt or linking the run.
 fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
     if !found.started {
         let reason = SUPERVISOR_START_FAILED;
-        pick.defer_unstarted(state, found.run, reason)?;
         start_record::result(state, at, pick.status_path()?, Err(reason))?;
+        pick.defer_unstarted(state, found.run, reason)?;
         return Err(reason.into());
     }
     start_record::result(

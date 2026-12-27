@@ -293,8 +293,10 @@ The command uses the spec write set when present and otherwise uses the Keeper i
 Groups below five appear under `unbatched` and invalid metadata appears under `skipped`.
 The command makes no claims or launches and runs while the feeder is off.
 
-Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A card with
-one to four items can carry `batch_reason: "fix-round: <reason>"` for an earlier run or
+Spawn checks explicit writer batch cards (cards with `item_keys`) before placement. A card
+whose `batch_steps` match the stored trial pick requires exactly one item, even when related
+items are ready. Other batch cards require five to twenty items. A card with one to four items
+can carry `batch_reason: "fix-round: <reason>"` for an earlier run or
 `batch_reason: "no-related-ready-item"` when no related item is ready. The second exception
 checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
@@ -310,7 +312,7 @@ another live claim outside the batch is released by its own epoch and skipped as
 `files_reserved_by:<key>`, so two hosts that claim at once never both keep overlapping files
 (both may yield; the next tick retries). A failed launch releases only its own batch's claims.
 Multi-item cards list every key as `item_keys` and carry the union of the files.
-For a roster below five items, the feeder requests the `no-related-ready-item`
+For an ordinary batch roster below five items, the feeder requests the `no-related-ready-item`
 exception and Keeper checks the relationship against its current ready set.
 When the configured cap would split a related set into a short roster, the
 feeder emits a single-item card using `item_key`. Its
@@ -379,7 +381,8 @@ run-owner lifecycle pages for the pick's admission across the fleet. Once a
 dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
-The placed launcher verifies the Keeper revision and publishes
+It records the launch result once per dispatch before settling the pick.
+The placed launcher checks the saved Keeper inputs before and after claiming and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and evidence that the supervisor started. A terminal owner run that

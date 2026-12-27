@@ -10,6 +10,12 @@ const KEY: &str = "plangraph:AAA-1";
 /// Start the public feeder or the placed launcher as a fixture-owned child process.
 #[test]
 fn fixture_process() {
+    if env::var_os("PICK_FIXTURE_ADMIT").is_some() {
+        std::process::exit(plangraph_cli::feeder::admit_batch(
+            &env::vars().collect(),
+            &[],
+        ));
+    }
     if env::var_os("PICK_FIXTURE_RECEIVE").is_some() {
         let root = env::current_dir().unwrap();
         let state = root.join("owner");
@@ -21,6 +27,7 @@ fn fixture_process() {
         let launch = json!({"card":card,"prompt":prompt,"launch":{"places":1,
             "record":{"run_id":RUN,"run_kind":"native-codex","status":"running","role":"implement",
                 "repo":card["repo"],"base_ref":card["base_ref"],"host":OWNER,"tool_path":tools.to_str()}}});
+        check_pick_size(&root, &state, &launch);
         let response = lane_request_with(&state, launch, |cmd| {
             configure_owner(cmd, &state, KEY);
         })
@@ -78,11 +85,93 @@ fn fixture_process() {
     }
 }
 
+/// Submit the staged card to the same batch admission that the spawn transport invokes.
+fn batch_admission(card: &Value) -> std::process::Output {
+    let mut child = Command::new(env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!(
+                "{}::fixture_process",
+                module_path!().split_once("::").unwrap().1
+            ),
+            "--nocapture",
+        ])
+        .env("PICK_FIXTURE_ADMIT", "1")
+        .env_remove("PICK_FIXTURE_RECEIVE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(card.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap()
+}
+
+/// Both admission boundaries require one item and the batch steps of the authorized pick.
+fn check_pick_size(root: &Path, state: &Path, launch: &Value) {
+    let card = &launch["card"];
+    let output = batch_admission(card);
+    assert!(output.status.success(), "{output:?}");
+    assert!(card["batch_reason"].is_null());
+    let key = card["batch_id"].as_str().unwrap();
+    let receipt_path = root
+        .join(crate::feeder_safety_support::STATE)
+        .join("runs")
+        .join(key)
+        .join("chain/pick.json");
+    let stored = fs::read(&receipt_path).unwrap();
+    fs::remove_file(&receipt_path).unwrap();
+    let output = batch_admission(card);
+    fs::write(&receipt_path, &stored).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+
+    let mut other_pick: chain_record::Receipt<chain_record::Pick> =
+        serde_json::from_value(card["chain_pick"].clone()).unwrap();
+    other_pick.common.items[0].key = "plangraph:AAA-2".into();
+    let mut stored_other: Value = serde_json::from_slice(&stored).unwrap();
+    stored_other["items"][0]["key"] = json!("plangraph:AAA-2");
+    fs::write(&receipt_path, stored_other.to_string()).unwrap();
+    let output = batch_admission(card);
+    fs::write(&receipt_path, stored).unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+
+    let mut no_steps = launch.clone();
+    no_steps["card"]
+        .as_object_mut()
+        .unwrap()
+        .remove("batch_steps");
+    let mut changed_steps = launch.clone();
+    changed_steps["card"]["batch_steps"]["train_join_command"] = json!("/fixture/changed");
+    let mut two_items = launch.clone();
+    two_items["card"]["item_keys"] = json!([KEY, "plangraph:AAA-2"]);
+    for invalid in [&no_steps, &changed_steps, &two_items] {
+        let output = batch_admission(&invalid["card"]);
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
+    }
+    let mut no_receipt = launch.clone();
+    no_receipt["card"]
+        .as_object_mut()
+        .unwrap()
+        .remove("chain_pick");
+    let mut other_item = launch.clone();
+    other_item["card"]["pick_digest"] = json!(other_pick.pick_digest());
+    other_item["card"]["chain_pick"] = json!(other_pick);
+    for invalid in [no_steps, changed_steps, two_items, no_receipt, other_item] {
+        let result = lane_request_with(state, invalid, |cmd| configure_owner(cmd, state, KEY));
+        assert!(result.is_err(), "{result:?}");
+    }
+    assert!(!state.join("claims").exists());
+}
+
 /// Capture the public feeder reply with an isolated checkout and transport.
 fn feed(feeder: &Feeder, args: &[&str]) -> (i32, Value) {
     let test = env::current_exe().unwrap();
     let path = module_path!().split_once("::").unwrap().1;
-    let provider = feeder.at("bin/git").canonicalize().unwrap();
     let output = feeder
         .command_for(test.as_os_str())
         .args([
@@ -93,8 +182,14 @@ fn feed(feeder: &Feeder, args: &[&str]) -> (i32, Value) {
         .env("PICK_FIXTURE_FEED", json!(args).to_string())
         .env("PICK_FIXTURE_TEST", test)
         .env("PICK_FIXTURE_PATH", path)
-        .env("PLANGRAPH_BATCH_CI_CLASS_COMMAND", &provider)
-        .env("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND", provider)
+        .env(
+            "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+            feeder.at("bin/ci-provider").canonicalize().unwrap(),
+        )
+        .env(
+            "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+            feeder.at("bin/train-provider").canonicalize().unwrap(),
+        )
         .output()
         .unwrap();
     let result = String::from_utf8_lossy(&output.stdout);
@@ -108,6 +203,8 @@ fn feed(feeder: &Feeder, args: &[&str]) -> (i32, Value) {
 fn lost_reply_uses_the_pick_written_by_the_placed_launcher() {
     for failed in [false, true] {
         let feeder = Feeder::new(HOST);
+        feeder.script("ci-provider", "exit 1");
+        feeder.script("train-provider", "exit 1");
         assert!(git_test_support::command(&feeder.at(""))
             .args([
                 "remote",
@@ -125,7 +222,9 @@ fn lost_reply_uses_the_pick_written_by_the_placed_launcher() {
         );
         feeder.write("deploy/feeder/house-rules.md", "fixture rules");
         let inventory = json!({"head_seq":10,"items":[{"key":KEY,"state":"open",
-            "updated_at":EDITED,"epoch":6,"priority":20,"note":"wish: WISH-FIXTURE"}]});
+            "updated_at":EDITED,"epoch":6,"priority":20,"note":"wish: WISH-FIXTURE"},
+            {"key":"plangraph:AAA-2","state":"open","updated_at":EDITED,"epoch":1,
+             "priority":10,"note":"wish: WISH-FIXTURE"}]});
         for file in ["ready.json", "snapshot.json"] {
             feeder.write(file, inventory.to_string());
         }
@@ -135,6 +234,12 @@ fn lost_reply_uses_the_pick_written_by_the_placed_launcher() {
         let state = feeder.at("owner");
         fs::create_dir(&state).unwrap();
         install_keeper(&state, KEY);
+        std::os::unix::fs::symlink(binary::spawnd(), feeder.at("bin/pg-spawnd")).unwrap();
+        fs::write(state.join("before"), inventory.to_string()).unwrap();
+        let mut after: Value =
+            serde_json::from_slice(&fs::read(state.join("after")).unwrap()).unwrap();
+        after["items"][0]["priority"] = inventory["items"][0]["priority"].clone();
+        fs::write(state.join("after"), after.to_string()).unwrap();
         feeder.script("python3", r#"
 case "$*" in
     *'cli ps'*) /bin/cat "$HOME/runs.json" ;;
@@ -175,6 +280,27 @@ esac
             page["hosts"][OWNER]["rows"][0]["chain"]["pick.json"]["start_given_by"],
             "fixture"
         );
+        if !failed {
+            let dir = state.join("runs").join(RUN);
+            let read = |path: &Path| -> Value {
+                serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+            };
+            let card = read(&feeder.at("staged-card"));
+            let pins = &card["batch_steps"];
+            let inputs = read(&dir.join("batch-steps-inputs.json"));
+            assert_eq!(inputs["repo_slug"], pins["repo"]);
+            for key in ["base", "batch_key", "origin"] {
+                assert_eq!(inputs[key], pins[key], "{key}");
+            }
+            for key in ["ci_class_command", "train_join_command"] {
+                assert_eq!(inputs["files"][key], pins[key], "{key}");
+            }
+            assert_eq!(inputs["items"], card["item_keys"]);
+            assert_eq!(
+                read(&dir.join("record.json"))["batch_steps_file"],
+                json!(dir.join("batch-steps.json"))
+            );
+        }
         let (code, answer) = feed(&feeder, &args);
         if failed {
             assert_eq!(code, 2, "{answer}");

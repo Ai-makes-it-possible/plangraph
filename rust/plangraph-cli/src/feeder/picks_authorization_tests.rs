@@ -30,6 +30,7 @@ fn retry_has_its_own_authorization() {
                 expires: created + Duration::hours(1),
                 start_given_by: String::new(),
                 item_start_digest: None,
+                batch_steps_digest: None,
                 previous_unstarted_run: None,
             },
         },
@@ -39,9 +40,14 @@ fn retry_has_its_own_authorization() {
         },
     };
     write_receipt(state.path(), &saved.receipt).unwrap();
-    saved.begin(state.path(), "first-giver", at + 1).unwrap();
+    let steps = json!({"batch_key":"run-pick"});
+    saved
+        .begin(state.path(), "first-giver", at + 1, &steps)
+        .unwrap();
     saved.defer(state.path(), true, "kill_switch").unwrap();
-    saved.begin(state.path(), "second-giver", at + 2).unwrap();
+    saved
+        .begin(state.path(), "second-giver", at + 2, &steps)
+        .unwrap();
     let receipt = saved.record_for_run("run-writer");
     assert_eq!(receipt.detail.start_given_by, "second-giver");
     assert_eq!(receipt.common.time, now(at + 2).unwrap());

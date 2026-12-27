@@ -463,9 +463,11 @@ impl<T: Transport> Adapters<'_, T> {
             return Err("pick_writer_has_no_claiming_launch_path".into());
         }
         let mut card = pick.input.card.clone();
+        card.as_object_mut()
+            .expect("stored pick card")
+            .remove("batch_reason");
         card["item_keys"] = json!(pick.keys().collect::<Vec<_>>());
         card["batch_id"] = json!(pick.id());
-        card["pick_digest"] = json!(pick.digest());
         card["batch_steps"] = json!({
             "base": card["base_ref"],
             "batch_key": pick.id(),

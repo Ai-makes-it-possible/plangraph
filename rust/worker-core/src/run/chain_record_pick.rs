@@ -6,10 +6,9 @@ use sha2::{Digest, Sha256};
 use std::io;
 
 impl Pick {
-    /// Fingerprint the Keeper inputs to selection and the brief, excluding lease bookkeeping.
+    /// Fingerprint the Keeper inputs to selection and the brief across claim and return.
     pub fn item_start_digest(row: &Value) -> String {
         let fields = [
-            "state",
             "depends_on",
             "prerequisites_reviewed",
             "prerequisites",
@@ -36,21 +35,79 @@ impl Pick {
             "merge_batch",
             "category",
         ];
-        let mut inputs = json!(fields.map(|field| &row[field]));
+        // Keep the old open-item fingerprint layout. Check the actual state at admission.
+        let mut inputs = json!(std::iter::once(Value::String("open".into()))
+            .chain(fields.map(|field| row[field].clone()))
+            .collect::<Vec<_>>());
         inputs.sort_all_objects();
         format!("{:x}", Sha256::digest(inputs.to_string()))
     }
 
-    /// Require the selected revision on a first dispatch and the selected inputs on a retry.
+    /// Require the selected inputs and the original revision on a first dispatch.
     pub fn matches_item(&self, item: &Item, row: &Value) -> bool {
-        match (&self.previous_unstarted_run, &self.item_start_digest) {
-            (Some(_), Some(expected)) => Self::item_start_digest(row) == *expected,
-            _ => row["updated_at"] == item.revision,
-        }
+        self.item_start_digest
+            .as_ref()
+            .is_none_or(|expected| Self::item_start_digest(row) == *expected)
+            && ((self.previous_unstarted_run.is_some() && self.item_start_digest.is_some())
+                || row["updated_at"] == item.revision)
     }
 }
 
 impl Receipt<Pick> {
+    /// Read and verify a named pick carried by either side of the launch handoff.
+    pub fn from_batch_card(card: &Value) -> Result<Option<Self>, String> {
+        if card["chain_pick"].is_null() && card["pick_digest"].is_null() {
+            return Ok(None);
+        }
+        let pick: Self = serde_json::from_value(card["chain_pick"].clone())
+            .map_err(|_| "invalid chain_pick on the launch card")?;
+        pick.check_batch_card(card)?;
+        Ok(Some(pick))
+    }
+
+    /// Pin the exact step configuration on the first authorization and require it on retry.
+    pub fn pin_batch_steps(&mut self, steps: &Value) -> Result<(), String> {
+        let digest = batch_steps_digest(steps).ok_or("missing pick batch steps")?;
+        if self
+            .detail
+            .batch_steps_digest
+            .as_ref()
+            .is_some_and(|saved| *saved != digest)
+        {
+            return Err("pick batch steps differ from the saved pick".into());
+        }
+        self.detail.batch_steps_digest = Some(digest);
+        Ok(())
+    }
+
+    /// Verify the single-item roster and exact stored step configuration on a launch card.
+    fn check_batch_card(&self, card: &Value) -> Result<(), String> {
+        let batch = &self.common.batch_id;
+        let steps = &card["batch_steps"];
+        let [item] = self.common.items.as_slice() else {
+            return Err("pick must name one item".into());
+        };
+        if card["pick_digest"] != self.pick_digest() {
+            return Err("pick digest differs from chain_pick".into());
+        }
+        if card["batch_id"] != *batch
+            || card["item_keys"] != json!([item.key])
+            || steps["batch_key"] != *batch
+            || steps["repo"] != self.common.repository
+            || steps["base"] != card["base_ref"]
+        {
+            return Err("pick roster or repository differs from the launch card".into());
+        }
+        if batch_steps_digest(steps)
+            .as_ref()
+            .zip(self.detail.batch_steps_digest.as_ref())
+            .is_none_or(|(actual, expected)| actual != expected)
+        {
+            return Err("pick batch steps differ from the saved pick".into());
+        }
+        Ok(())
+    }
+
     /// Identify the immutable pick across the feeder and the placed launcher's receipts.
     pub fn pick_digest(&self) -> String {
         let pins = json!([
@@ -68,6 +125,10 @@ impl Receipt<Pick> {
         digest.update(pins.to_string());
         if let Some(item) = &self.detail.item_start_digest {
             digest.update(item);
+        }
+        if let Some(steps) = &self.detail.batch_steps_digest {
+            digest.update(b"batch_steps:");
+            digest.update(steps);
         }
         format!("{:x}", digest.finalize())
     }
@@ -88,4 +149,14 @@ impl Receipt<Pick> {
         validate(&receipt, run)?;
         Ok(receipt)
     }
+}
+
+/// Canonicalize the complete batch-step object before fingerprinting it.
+fn batch_steps_digest(steps: &Value) -> Option<String> {
+    if !steps.is_object() {
+        return None;
+    }
+    let mut steps = steps.clone();
+    steps.sort_all_objects();
+    Some(format!("{:x}", Sha256::digest(steps.to_string())))
 }

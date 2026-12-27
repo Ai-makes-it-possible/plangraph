@@ -325,7 +325,7 @@ fn start(
     }
     let pick = crate::feeder_pick::RevisionCheck::capture(card, own, deadline.work)?;
     let finish = |grants: &[Grant]| {
-        let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work)?;
+        let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work, pick.is_some())?;
         let revisions = Services::admission_revisions(items, &claimant, grants, &snapshot)?;
         let revisions =
             crate::feeder_pick::revisions(pick, &snapshot, &claimant, revisions, deadline.work)?;

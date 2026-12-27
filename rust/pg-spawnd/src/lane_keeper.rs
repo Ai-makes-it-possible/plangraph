@@ -217,13 +217,13 @@ pub fn login() -> Option<Call> {
     }))
 }
 
-/// Read current claim identities and item update timestamps from the Keeper snapshot.
+/// Read claim identities, with full item rows when verifying a feeder pick.
 #[cfg(target_os = "linux")]
-pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
+pub fn claim_snapshot(deadline: Instant, pick_inputs: bool) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
-    let args = [
+    let mut args = vec![
         "--fail",
         "--get",
         "--data-urlencode",
@@ -231,12 +231,15 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         "--data-urlencode",
         "blocks=items",
         "--data-urlencode",
-        "fields=key,state,epoch,claimed_by,lease_until,updated_at",
-        "--data-urlencode",
         "fmt=json",
-        "--",
-        &target,
     ];
+    if !pick_inputs {
+        args.extend([
+            "--data-urlencode",
+            "fields=key,state,epoch,claimed_by,lease_until,updated_at",
+        ]);
+    }
+    args.extend(["--", &target]);
     request(
         token_file,
         &args,

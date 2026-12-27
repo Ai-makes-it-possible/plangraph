@@ -12,6 +12,7 @@ use std::{
 
 mod owner_incident;
 use owner_incident::OwnerIncident;
+mod trial_pick;
 
 pub(super) const MIN_ITEMS: usize = 5;
 pub(super) const MAX_ITEMS: usize = 20;
@@ -244,12 +245,18 @@ pub fn run(env: &Env, args: &[String]) -> i32 {
             return Err("batch card exceeds size limit".into());
         }
         let card: Value = serde_json::from_slice(&input).map_err(|_| "invalid batch card JSON")?;
-        let incident = check(&card, |keys| {
-            let keeper = Keeper { env };
-            only_started(env, repo, &keeper, keys)
-                .and_then(|only| related_ready(&keeper, repo, keys, only))
-                .map_err(|error| format!("batch_size: cannot verify related ready items: {error}"))
-        })?;
+        let incident = if trial_pick::admit(env, &card)? && card.get("batch_exception").is_none() {
+            None
+        } else {
+            check(&card, |keys| {
+                let keeper = Keeper { env };
+                only_started(env, repo, &keeper, keys)
+                    .and_then(|only| related_ready(&keeper, repo, keys, only))
+                    .map_err(|error| {
+                        format!("batch_size: cannot verify related ready items: {error}")
+                    })
+            })?
+        };
         if recording && incident.is_none() {
             return Err("batch_size: missing owner_incident exception".into());
         }
