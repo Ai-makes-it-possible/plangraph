@@ -462,6 +462,9 @@ impl Host {
         if let Some(item) = item {
             card["item_key"] = json!(item);
         }
+        if writer["batch_steps_file"].is_string() {
+            card["item_keys"] = writer["item_keys"].clone();
+        }
         let folder = self
             .record_path
             .parent()

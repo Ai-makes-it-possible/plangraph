@@ -1,8 +1,6 @@
 //! Resolve an authenticated request only against the executing owner's current run.
 use crate::{
-    checked_run_result::{
-        scope, sealed_bytes, serving_witness, sha256, verified_answer, REFERENCE, REPOSITORY,
-    },
+    checked_run_result::{scope, sealed_bytes, serving_witness, sha256, REFERENCE, REPOSITORY},
     evidence::regular,
     result_access::{self as access, Assertion, Attempt, Operation},
 };
@@ -136,68 +134,14 @@ pub(crate) fn load(
         return Err("result attempt type is unsupported");
     };
     let refused = "checked result evidence is absent or invalid";
-    let (base, head, diff, part) = scope(record).ok_or(refused)?;
     let run = record["run_id"].as_str().ok_or(refused)?;
     let dir = run_dir(state, run).map_err(|_| refused)?;
-    let active = record["attempts"]
-        .as_array()
-        .filter(|rows| rows.len() as u64 == index)
-        .and_then(|rows| rows.last())
-        .ok_or(refused)?;
-    let witness = serving_witness(active).ok_or(refused)?;
-    let reference = &record[REFERENCE];
-    if record["role"] != "review"
-        || record["status"] != "completed"
-        || record["exit_code"] != 0
-        || !record["survivors"].is_null()
-        || is_origin_copy(record)
-        || !record["review_binding_error"].is_null()
-        || (part.is_null() && record["completion"]["review_binding"] != record["review_binding"])
-        || reference["version"] != 1
-        || reference["attempt"] != index
-    {
-        return Err(refused);
-    }
     regular(&state.join("runs"), true).map_err(|_| refused)?;
     regular(&dir, true).map_err(|_| refused)?;
-    let bytes =
-        sealed_bytes(&dir.join(format!("checked-review-{index}.json"))).map_err(|_| refused)?;
-    if reference["artifact_digest"] != sha256(&bytes) {
-        return Err(refused);
-    }
-    let result: Value = serde_json::from_slice(&bytes).map_err(|_| refused)?;
-    let answer = result["answer"].as_str().ok_or(refused)?;
-    let expected_items: std::collections::BTreeSet<_> = record["item_keys"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(&record["item_key"]))
-        .filter_map(Value::as_str)
-        .collect();
-    if result["version"] != 1
-        || result["run_id"] != run
-        || result["owner"] != record["host"]
-        || result["generation"] != record["generation"]
-        || result["attempt"] != index
-        || result["repository"] != record[REPOSITORY]
-        || result["item_keys"] != json!(expected_items)
-        || result["base"] != base
-        || result["head"] != head
-        || result["diff_digest"] != diff
-        || &result["part"] != part
-        || result["witness"] != witness
-        || result["answer_digest"] != reference["answer_digest"]
-        || result["answer_digest"] != sha256(answer.as_bytes())
-        || result["answer_bytes"] != reference["answer_bytes"]
-        || result["answer_bytes"] != answer.len()
-    {
-        return Err(refused);
-    }
-    let verdict = verified_answer(record, answer, head).ok_or(refused)?;
-    if result["verdict"] != verdict.as_str() {
-        return Err(refused);
-    }
-    Ok(bytes)
+    pg_worker_core::run::checked_review::load(record, index, |index| {
+        sealed_bytes(&dir.join(format!("checked-review-{index}.json"))).ok()
+    })
+    .map(|(_, bytes)| bytes)
 }
 
 /// Resolve an admitted seat for the supervisor using the same terminal verification as the wire.

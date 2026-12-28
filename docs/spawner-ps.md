@@ -120,3 +120,17 @@ The report has one row per pair in run ID order, with `run_id`, `owner_state`
 and `dispatcher_state` columns. The command prints the terminal and still
 running counts. An unset or empty `PLANGRAPH_B16_BUNDLE` skips the replay
 without writing the report.
+
+## Stored batch review votes
+
+The review step of `pg-spawnd batch-steps` marks the writer's saved review receipt
+with its repository and roster. The receipt names the reviewer run and exact head.
+The queue and Keeper read the owner's record and verify the sealed terminal
+artifact and both digests. A configured owner mirror carries the original
+record and sealed artifact under the owner and run IDs. Origin copies and overflow
+snapshots give no evidence.
+
+A stored batch approval needs one unsplit review, an exact `HEAD:` line, one
+passing `VERDICT:` line, and a readable `FILES READ:` line. The judge ignores
+remarks regardless of their labels. An actionable HIGH or an unreadable verdict
+anywhere in the answer prevents the review from supplying an approval.

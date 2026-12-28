@@ -979,3 +979,15 @@ for the Keeper to answer before `keeper-whoami` fails a rollout.
 
 While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
 source `keeper-items` ([land queue](land-queue.md)).
+
+## Stored batch review evidence
+
+Under D-7864, merge close can add an independent batch review for a card without
+risk tags. Keeper applies the ordinary family thresholds. The closing key must be in the writer and reviewer
+rosters. Keeper checks the seat against the exact merged head and runs the
+ordinary witnessed-seat checks for the closing item. A missing, ambiguous,
+refused or contradictory batch record supplies no evidence. Explicit seat
+citations keep their ordinary checks. Keeper shares the writer index across
+automatic close candidates and prepares the batch witness within preflight.
+A router close can look up its cited writer runs directly when it lacks a seat.
+The vote supplies review evidence. Delivery and item proof checks still apply.

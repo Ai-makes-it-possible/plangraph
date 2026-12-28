@@ -6,6 +6,7 @@ pub mod baseline;
 pub mod batch_audit;
 pub mod batch_merge;
 pub mod batch_size;
+mod batch_vote_sources;
 pub mod bench_fetch;
 pub mod brief_tests;
 pub mod ci_select;

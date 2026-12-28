@@ -41,6 +41,7 @@ tokio = { version = "1.53", features = ["test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 plangraph-cli = { path = "../plangraph-cli" }
+pyo3 = { version = "0.27", default-features = false, features = ["auto-initialize"] }
 socket2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]

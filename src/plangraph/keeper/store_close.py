@@ -689,7 +689,7 @@ class CloseMixin:
         if after is not None and not isinstance(after, str):
             raise Refused("validation", "after must be an item key")
         indexes, closed, listed, pending, parts = {}, [], [], [], []
-        deployments = []
+        deployments, batch_writers = [], {}
         frozen = self.__dict__.get("_frozen_lanes")
         scan_errors = dict(self.__dict__.get("_merge_scan_errors", {})) if frozen else {}
 
@@ -738,7 +738,7 @@ class CloseMixin:
                 if len(found) > 1:
                     raise Refused("evidence_unverified",
                                   f"merge_repo_ambiguous: {', '.join(found)} (name one with Merge-Repo:)")
-                tagged = item if found[0] == item["project"] else dict(item, _merge_project=found[0])
+                tagged = dict(item, _batch_writers=batch_writers, _merge_project=found[0])
                 result = self._auto_close_one(principal, tagged, require_seats, apply, now)
             except Refused as exc:
                 reason = f"{exc.code}: {exc.msg}"

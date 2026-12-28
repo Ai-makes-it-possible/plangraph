@@ -1,0 +1,5 @@
+["pg-spawnd batch-steps stored review vote"]
+documentation = "docs/spawner-ps.md#stored-batch-review-votes"
+
+["plangraph keeper-policy batch-merge-vote"]
+documentation = "docs/keeper-operations.md#stored-batch-review-evidence"

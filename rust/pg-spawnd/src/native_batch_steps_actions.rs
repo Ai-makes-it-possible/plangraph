@@ -2,6 +2,10 @@
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 
+#[cfg(all(test, unix))]
+#[path = "native_batch_vote_fixture.rs"]
+mod vote_fixture;
+
 use super::{
     batch_services::Services,
     commands,
@@ -18,7 +22,7 @@ use pg_worker_core::{
         BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree,
         Write,
     },
-    run::record::valid_run_id,
+    run::{chain_record::BatchVoteBinding, record::valid_run_id},
 };
 use serde_json::{json, Value};
 use std::{
@@ -395,6 +399,10 @@ impl StepActions for Actions {
             _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
         self.record["batch_review_receipts"][&id] = run.clone();
+        self.record["batch_review_receipts"][&id]["batch_vote"] = json!(BatchVoteBinding {
+            repository: self.services.repo.clone(),
+            item_keys: self.items.clone(),
+        });
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
             native_writer::rounds::observe(
@@ -916,6 +924,12 @@ pub(in crate::native_writer_host) mod tests {
         let accepted = resumed.review(&head2, &checks.stamp).unwrap();
         assert!(matches!(accepted.verdict, Verdict::Accept));
         assert_eq!(accepted.review, "run-review2");
+        let stored: Value =
+            serde_json::from_slice(&fs::read(&resumed.host.record_path).unwrap()).unwrap();
+        assert_eq!(
+            stored["batch_review_receipts"][&accepted.review]["batch_vote"],
+            json!({"repository":"demo/repo","item_keys":resumed.items})
+        );
         assert_eq!(resumed.record["session_id"], SESSION);
     }
 }

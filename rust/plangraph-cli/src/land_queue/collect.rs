@@ -1,5 +1,6 @@
 //! Read the sources of one tick and the facts of each open pull request.
 use super::{
+    batch_votes,
     checks::{self, Answers, Check},
     git,
     judge::{Facts, Listed, LostTest, Work},
@@ -15,6 +16,7 @@ use crate::{
 };
 use pg_worker_core::{ci_docs_only, gate_path_tables, writer_families};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
 };
@@ -30,6 +32,7 @@ pub(super) struct Sources {
     required: ready::Required,
     pub known: Items,
     records: Records,
+    batch: OnceCell<crate::batch_vote_sources::Index>,
     pub main: Answer,
     gate_paths: regex::RegexSet,
 }
@@ -127,6 +130,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 required,
                 known,
                 records,
+                batch: OnceCell::new(),
                 main: answer,
                 gate_paths,
             })
@@ -233,6 +237,7 @@ fn work(
 
 /// Judgeable facts of one pull request.
 fn facts(
+    ctx: &Ctx<'_>,
     world: &mut World<'_>,
     sources: &Sources,
     canonical: &HashMap<String, String>,
@@ -254,13 +259,31 @@ fn facts(
         .lines()
         .any(|line| line.trim() == "EXCEPTION:main-red-fix")
         .then_some("EXCEPTION:main-red-fix");
-    Ok(Facts {
+    let mut facts = Facts {
         head,
         parts,
         ci_green,
         main_refused: main_state::admit(&sources.main.state, exception).is_err(),
         spec_only: ci_docs_only::spec_only_paths(&own.range.paths),
-    })
+    };
+    if !facts.counting() && !facts.high() {
+        let index = sources.batch.get_or_init(|| ctx.runs.index(None));
+        if let Some(candidates) = index.get(&own.head) {
+            let writers = if own.reviewed(&sources.records) {
+                answers.get(own.check("writers")).ok()
+            } else {
+                own.check("writers")
+                    .run(ctx)
+                    .ok()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            };
+            if let Some(writers) = writers {
+                facts.head.votes.counting =
+                    batch_votes::approved(ctx, &own.head, candidates, &writers);
+            }
+        }
+    }
+    Ok(facts)
 }
 
 /// Every open pull request, in the order of the sources. An error names a source all of them need.
@@ -332,7 +355,7 @@ pub(super) fn candidates(
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
                 facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                    .and_then(|read| facts(ctx, world, sources, &canonical, &answers, pull, &read)),
             }
         })
         .collect())

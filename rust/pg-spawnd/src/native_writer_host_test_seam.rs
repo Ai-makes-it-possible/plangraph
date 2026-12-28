@@ -70,7 +70,11 @@ pub(super) fn run_review_stand_in(
         .env("PLANGRAPH_STAND_IN_REVIEW_HEAD", head);
     let output = command.output().map_err(|error| error.to_string())?;
     if !output.status.success() {
-        return Err(format!("review stand-in failed ({})", output.status));
+        return Err(format!(
+            "review stand-in failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
     String::from_utf8_lossy(&output.stdout)
         .lines()

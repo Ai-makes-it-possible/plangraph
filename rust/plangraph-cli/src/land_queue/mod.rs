@@ -2,6 +2,7 @@
 //! (D-7658) into the GitHub merge queue, then stop the test runs nobody needs (D-7745). It acts
 //! only with `PG_LAND_QUEUE_MODE=act`; every other value, and none, is the shadow. It removes no
 //! queue entry and reruns nothing.
+mod batch_votes;
 mod checks;
 #[cfg(all(test, unix))]
 mod checks_tests;
@@ -56,6 +57,7 @@ pub(crate) struct Ctx<'a> {
     pub slug: &'a str,
     pub act: bool,
     pub now: i64,
+    pub runs: &'a crate::batch_vote_sources::Sources,
     pub python: &'a (dyn Fn() -> Command + Sync),
     /// Sources that failed before the tick could start.
     pub unread: Vec<String>,
@@ -237,8 +239,10 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     let (named, ledger) = main_gh::repo_and_ledger(home, Some(&slug), "main")?;
     let matrix = main_gh::matrix_from_toml(main_gh::MATRIX)?;
     let python = || pg_worker_core::writer_families::python_command(Some(&repo));
+    let runs = crate::batch_vote_sources::Sources::configured(home, env);
     let ctx = Ctx {
         home,
+        runs: &runs,
         repo: &repo,
         slug: &slug,
         act: env
@@ -301,3 +305,6 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 
         2
     })
 }
+
+#[cfg(all(test, unix))]
+mod batch_vote_tests;

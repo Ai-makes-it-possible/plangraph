@@ -1,5 +1,6 @@
 //! Policy for verified evidence assembled by Keeper.
 
+mod batch_merge_vote;
 #[cfg(unix)]
 mod claim_activity;
 #[cfg(unix)]
@@ -230,6 +231,8 @@ pub fn run(args: &[String]) -> i32 {
             serde_json::from_reader::<_, merge_refresh::CloseScan>(input)
                 .map(|scan| json!(scan.projects()))
         }
+        Some("batch-merge-vote") => serde_json::from_reader::<_, batch_merge_vote::Request>(input)
+            .map(|request| json!(request.read())),
         Some("batch-lane-ancestry") => serde_json::from_reader::<_, lane_ancestry::Request>(input)
             .map(lane_ancestry::Request::read),
         Some("batch-refresh-observations") => {
@@ -259,7 +262,7 @@ pub fn run(args: &[String]) -> i32 {
             };
         }
         _ => {
-            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|merge-refresh|merge-scope|question-report");
+            eprintln!("usage: plangraph keeper-policy deploy-pending|host-sync-proof|local-ref|local-check|refresh-merged-default-ref|order-merge-refresh-projects|close-scan-projects|batch-deploy-snapshot|deploy-part-hosts|batch-lane-ancestry|batch-refresh-observations|batch-merged-prs|batch-merge-vote|merge-refresh|merge-scope|question-report");
             return 2;
         }
     };
