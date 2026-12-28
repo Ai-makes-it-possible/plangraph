@@ -51,12 +51,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
         }
     }
 }
-pub(super) fn schema() -> Value {
-    serde_json::from_str(include_str!(
-        "../../../src/plangraph/web/agents_schema.json"
-    ))
-    .expect("schema")
-}
+pub(super) use pg_worker_core::agents_web::schema;
 fn listed(schema: &Value, key: &str, text: &str) -> bool {
     schema[key]
         .as_array()
@@ -191,7 +186,7 @@ fn disks(found: &Value) -> Value {
         })
         .collect()
 }
-/// The stored and published form of an inventory: known fields only, in their own shapes.
+/// The stored form of an inventory: known fields only, in their own shapes.
 pub(super) fn project_view(data: &Value) -> Value {
     let hosts: Vec<_> = data["hosts"]
         .as_array()
@@ -270,7 +265,6 @@ pub(super) fn complete(data: &mut Value) {
         entry["last_contact_at"] = entry["last_contact_at"].clone();
         entry["resources"] = resources(&entry["resources"]);
         entry["disks"] = disks(&entry["disks"]);
-        entry["harness_sessions"] = entry["harness_sessions"].clone();
     }
 }
 /// The failed source that names a broken host configuration.

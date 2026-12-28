@@ -83,7 +83,9 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
             // No computer here has a drive that limits it, so that field is not there.
             let mut fields = listed(&schema, &["host_fields"]);
             fields.retain(|field| *field != "limited_by_drive");
-            assert_eq!(keys(host), fields);
+            let mut actual = keys(host);
+            actual.retain(|field| *field != "harness_sessions");
+            assert_eq!(actual, fields);
             if let Some(reason) = host["reason"].as_str() {
                 assert!(listed(&schema, &["reasons"]).contains(&reason), "{reason}");
             }
@@ -160,4 +162,37 @@ fn a_written_inventory_is_named_in_one_line() {
     // The whole inventory is still printed where it is asked for.
     let printed: Value = serde_json::from_str(&run(&["--write", "--json"])).unwrap();
     assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
+}
+
+/// The installed publication command removes telemetry even from previously stored inventories.
+#[test]
+fn agents_view_publish_omits_private_session_summaries() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let secret = "fixture-token";
+    let inventory = ".local/state/plangraph/agents-view.json";
+    put(
+        path,
+        inventory,
+        json!({"hosts":[{"host":"sample-node","readable":true,"agents":[],
+            "harness_sessions":{"complete":true,"records":[
+                {"id":"0123456701234567","branch":secret,"started":1,"last":2}
+            ]},"extra":secret}]}),
+    );
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env_clear()
+        .env("HOME", path)
+        .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+        .args(["agents-view", "--publish"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let published = String::from_utf8(output.stdout).unwrap();
+    assert!(published.contains("sample-node"));
+    assert!(!published.contains(secret));
+    assert!(!published.contains("harness_sessions"));
+    assert!(fs::read_to_string(path.join(inventory))
+        .unwrap()
+        .contains(secret));
 }

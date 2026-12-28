@@ -467,6 +467,8 @@ synthetic host IDs. The PostgreSQL CI job supplies the disposable database.
 
 Package placement reads `[fleet_share]` from each candidate's host profile in the card's checkout and refuses a host whose [share](operations/fleet-share.md) cannot take the reservation; an unreadable or refused profile refuses that host with its reason.
 
+The operator's web inventory uses the public field list shared by the fleet
+collector and publisher. Session summaries feed the controller's private telemetry.
 
 ## Writer PostgreSQL test fixture
 

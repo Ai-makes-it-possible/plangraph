@@ -143,6 +143,7 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
     // First: a release that stops below leaves the served one as it is.
     crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
+    web_release::sanitize_agents(&cfg.out.join("site"))?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -253,7 +254,12 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
     let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
-    output.status.success().then_some(output.stdout)
+    if !output.status.success() {
+        return None;
+    }
+    let mut view = serde_json::from_slice(&output.stdout).ok()?;
+    pg_worker_core::agents_web::retain_public(&mut view)?;
+    Some(view.to_string().into_bytes())
 }
 
 /// Find the same spawner in an interactive shell and in a service with a reduced PATH.

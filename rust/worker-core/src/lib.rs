@@ -10,6 +10,7 @@ mod test_python;
 
 pub mod activity;
 pub mod admission;
+pub mod agents_web;
 pub mod batch_steps;
 pub mod budget;
 pub mod bus_receipt;

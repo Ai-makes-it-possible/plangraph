@@ -73,6 +73,7 @@ fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String>
     mark_stale(&mut view, clock()?);
     super::agent_view_projection::mask_words(&mut view, words);
     complete(&mut view);
+    pg_worker_core::agents_web::retain_public(&mut view).ok_or("invalid inventory")?;
     writeln!(out, "{view}").map_err(|e| e.to_string())
 }
 /// `agents-view`: collect, mask and print or store the inventory, or publish the stored one.

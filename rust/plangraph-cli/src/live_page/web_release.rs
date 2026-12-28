@@ -29,6 +29,40 @@ const LINK: &str = ".current-";
 /// Beside the site: the assets each release brought itself, one name a line.
 const OWN: &str = "web-assets";
 
+/// Reapply the inventory allowlist to the served and retained releases before a switch.
+pub(super) fn sanitize_agents(site: &Path) -> io::Result<()> {
+    let releases = site.join("releases");
+    for folder in [site, &releases] {
+        match fs::symlink_metadata(folder) {
+            Ok(found) if found.is_dir() => {}
+            Ok(_) => return Err(io::Error::other("a release path is not a real folder")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    for release in fs::read_dir(&releases)? {
+        let release = release?;
+        if !release.file_type()?.is_dir() {
+            continue;
+        }
+        let path = release.path().join("agents.json");
+        let Some(bytes) = web_source::file(&path, "agents.json")? else {
+            continue;
+        };
+        let Ok(mut data) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            fs::remove_file(path)?;
+            continue;
+        };
+        let former = data.clone();
+        if pg_worker_core::agents_web::retain_public(&mut data).is_none() {
+            fs::remove_file(path)?;
+        } else if data != former {
+            crate::atomic::write_keeping_permissions(&path, data.to_string().as_bytes())?;
+        }
+    }
+    Ok(())
+}
+
 /// Publish `files` under `site/releases` and point `site/current` at them.
 /// The caller holds the publication lock. Returns why old releases could not be removed.
 pub(super) fn publish(

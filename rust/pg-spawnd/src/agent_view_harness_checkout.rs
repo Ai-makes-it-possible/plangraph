@@ -65,13 +65,8 @@ fn repository(root: &Path, until: Instant) -> Option<String> {
     repository_tag(&identity.host, &identity.path)
 }
 
-/// Bind checkout facts once, including the absence of a batch branch.
-pub(super) fn identify(
-    cwd: &Path,
-    summary: &mut Session,
-    repositories: &mut BTreeMap<PathBuf, Option<String>>,
-    until: Instant,
-) {
+/// Bind branch and item once, including the absence of a batch branch.
+pub(super) fn identify(cwd: &Path, summary: &mut Session) {
     let Some((root, git)) = git_dir(cwd) else {
         return;
     };
@@ -81,10 +76,19 @@ pub(super) fn identify(
         summary.item =
             text(&root.join("BRIEF.md"), 256 * 1024).and_then(|brief| brief_key(&brief, false));
     }
-    summary.repository = repositories
+}
+
+/// Retry an unresolved origin at most once per checkout in this collection pass.
+pub(super) fn resolve(
+    cwd: &Path,
+    repositories: &mut BTreeMap<PathBuf, Option<String>>,
+    until: Instant,
+) -> Option<String> {
+    let (root, _) = git_dir(cwd)?;
+    repositories
         .entry(root.into())
         .or_insert_with(|| repository(root, until))
-        .clone();
+        .clone()
 }
 
 #[derive(Default)]

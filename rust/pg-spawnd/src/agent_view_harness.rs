@@ -24,6 +24,8 @@ mod events;
 #[cfg(test)]
 #[path = "agent_view_harness_tests.rs"]
 mod tests;
+#[path = "agent_view_harness_walk.rs"]
+mod walk;
 
 const RETAIN: i64 = 7 * DAY;
 const MAX_LINE: u64 = 4 * 1024 * 1024;
@@ -54,6 +56,19 @@ fn already_seen() -> bool {
 }
 
 impl Cursor {
+    /// Keep the first checkout facts and try to fill its repository while time remains.
+    fn identify(&mut self, repositories: &mut BTreeMap<PathBuf, Option<String>>, until: Instant) {
+        if let Some(cwd) = &self.cwd {
+            if !self.identified {
+                checkout::identify(cwd, &mut self.summary);
+                self.identified = true;
+            }
+            if self.summary.repository.is_none() && Instant::now() < until {
+                self.summary.repository = checkout::resolve(cwd, repositories, until);
+            }
+        }
+    }
+
     /// Open a regular file without following a link or waiting on a named pipe.
     fn scan(
         &mut self,
@@ -89,6 +104,7 @@ impl Cursor {
             .modified()?
             .duration_since(UNIX_EPOCH)
             .map_or(0, |at| at.as_secs() as i64);
+        self.identify(repositories, deadline);
         file.seek(SeekFrom::Start(self.offset))?;
         let mut reader = BufReader::new(file);
         let mut line = Vec::new();
@@ -119,9 +135,8 @@ impl Cursor {
                 self.offset += count as u64;
                 if let Ok(row) = serde_json::from_slice::<Value>(&line) {
                     self.event(&row, harness);
-                    if let Some(cwd) = self.cwd.as_ref().filter(|_| !self.identified) {
-                        checkout::identify(cwd, &mut self.summary, repositories, deadline);
-                        self.identified = true;
+                    if !self.identified && self.cwd.is_some() {
+                        self.identify(repositories, deadline);
                     }
                 }
             } else {
@@ -145,38 +160,17 @@ impl Cursor {
     }
 }
 
-/// Walk only the harness's known storage depth and stop enumerating at the deadline.
-fn discover(
-    root: &Path,
-    levels: usize,
-    harness: Harness,
-    until: Instant,
-    paths: &mut Vec<(PathBuf, Harness)>,
-) -> io::Result<()> {
-    let children = match fs::read_dir(root) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    for child in children {
-        if Instant::now() >= until {
-            return Err(io::ErrorKind::TimedOut.into());
-        }
-        let child = child?;
-        let kind = child.file_type()?;
-        let path = child.path();
-        if levels > 0 && kind.is_dir() {
-            discover(&path, levels - 1, harness, until, paths)?;
-        } else if levels == 0
-            && kind.is_file()
-            && path.extension().is_some_and(|ext| ext == "jsonl")
-            && (!matches!(harness, Harness::Codex)
-                || child.file_name().to_string_lossy().starts_with("rollout-"))
-        {
-            paths.push((path, harness));
-        }
-    }
-    Ok(())
+#[derive(Default, Deserialize, Serialize)]
+struct Checkpoint {
+    cursors: BTreeMap<PathBuf, Cursor>,
+    walks: [walk::Walk; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Saved {
+    Current(Checkpoint),
+    OffsetsOnly(BTreeMap<PathBuf, Cursor>),
 }
 
 struct Snapshot {
@@ -227,63 +221,65 @@ fn collect(
         Duration::from_millis(30),
     )
     .map_err(io::Error::other)?;
-    let mut cursors: BTreeMap<PathBuf, Cursor> = match fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => BTreeMap::new(),
+    let mut state = match fs::read(&path) {
+        Ok(bytes) => match serde_json::from_slice(&bytes)? {
+            Saved::Current(state) => state,
+            Saved::OffsetsOnly(cursors) => Checkpoint {
+                cursors,
+                ..Checkpoint::default()
+            },
+        },
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Checkpoint::default(),
         Err(error) => return Err(error),
     };
-    let mut paths = Vec::new();
     let codex = std::env::var_os("CODEX_HOME").map_or_else(|| home.join(".codex"), PathBuf::from);
     let claude =
         std::env::var_os("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
-    let remaining = until.saturating_duration_since(Instant::now());
+    let start = Instant::now();
+    let halfway = start + until.saturating_duration_since(start) / 2;
     let mut incomplete = false;
-    for (root, levels, harness) in [
-        (codex.join("sessions"), 3, Harness::Codex),
-        (claude.join("projects"), 1, Harness::Claude),
-    ] {
-        let discovery_end = Instant::now() + remaining / 8;
-        incomplete |= discover(&root, levels, harness, discovery_end, &mut paths).is_err();
-    }
     let cutoff = now - RETAIN;
-    let mut paths: Vec<_> = paths
-        .into_iter()
-        .filter_map(|(path, harness)| {
-            let meta = fs::symlink_metadata(&path).ok()?;
-            let modified = meta
-                .modified()
-                .ok()?
-                .duration_since(UNIX_EPOCH)
-                .ok()?
-                .as_secs() as i64;
-            (modified >= cutoff).then_some((modified, path, harness))
-        })
-        .collect();
-    paths.sort_unstable_by_key(|row| std::cmp::Reverse(row.0));
     let mut repositories = BTreeMap::new();
-    for (_, file, harness) in paths {
-        if Instant::now() >= until {
-            incomplete = true;
-            break;
+    for (walk, (root, depth, harness, end)) in state.walks.iter_mut().zip([
+        (codex.join("sessions"), 3, Harness::Codex, halfway),
+        (claude.join("projects"), 1, Harness::Claude, until),
+    ]) {
+        walk.begin(&root, depth);
+        while walk.pending() && Instant::now() < end {
+            let Ok(Some(file)) = walk.step(matches!(harness, Harness::Codex)) else {
+                continue;
+            };
+            if !recent(&file, cutoff) {
+                continue;
+            }
+            let cursor = state.cursors.entry(file.clone()).or_default();
+            incomplete |= cursor.scan(&file, harness, end, &mut repositories).is_err()
+                || Instant::now() >= end;
         }
-        let cursor = cursors.entry(file.clone()).or_default();
-        incomplete |= cursor
-            .scan(&file, harness, until, &mut repositories)
-            .is_err();
+        incomplete |= walk.incomplete();
     }
-    cursors.retain(|_, cursor| cursor.modified >= cutoff);
-    incomplete |= Instant::now() >= until;
+    state.cursors.retain(|_, cursor| cursor.modified >= cutoff);
     publish(Snapshot {
-        skipped: cursors.values().fold(0_u64, |total, cursor| {
+        skipped: state.cursors.values().fold(0_u64, |total, cursor| {
             total.saturating_add(cursor.summary.skipped_lines)
         }),
-        rows: cursors
+        rows: state
+            .cursors
             .values()
             .map(|cursor| cursor.summary.clone())
             .collect(),
         incomplete,
     });
-    atomic_write_private(&path, &serde_json::to_vec(&cursors)?)
+    atomic_write_private(&path, &serde_json::to_vec(&state)?)
+}
+
+/// Ignore transcripts outside the retention window before reopening them.
+fn recent(path: &Path, cutoff: i64) -> bool {
+    fs::symlink_metadata(path)
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|stamp| stamp.duration_since(UNIX_EPOCH).ok())
+        .is_some_and(|stamp| stamp.as_secs() as i64 >= cutoff)
 }
 
 /// Budget the transcript scan separately from checkpointing and receiving its partial answer.

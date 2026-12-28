@@ -263,7 +263,7 @@ fn sample(
             continue;
         };
         row.last_commit = last_commit.filter(|at| *at <= now);
-        if !runs_readable {
+        if !runs_readable || result.unknown_writer_projects > 0 {
             result.readings.push(row);
             continue;
         }

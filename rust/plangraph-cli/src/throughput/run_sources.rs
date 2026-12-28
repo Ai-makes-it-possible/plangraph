@@ -17,6 +17,7 @@ impl Inputs {
         repo: &str,
         now: i64,
         quota_failed: bool,
+        gh: &Path,
     ) -> (Self, [Source; 3]) {
         const RECORDS: &str = "writer_records";
         const QUOTA: &str = "quota";
@@ -64,22 +65,15 @@ impl Inputs {
                 _ => Source::new(QUOTA, State::Unreadable),
             },
         };
-        inputs.native_sessions = inputs.session_ids();
         let name = run_sessions::SOURCE;
         let harness = match run_sessions::home(env) {
             Some(home) => match run_sessions::read(
                 home,
-                &inputs.native_sessions,
-                &run_sessions::repositories(env, repo),
+                &inputs.session_ids(),
+                &run_sessions::repositories(env, repo, gh),
             ) {
                 Ok(sessions) => {
-                    let latest = sessions
-                        .rows
-                        .iter()
-                        .map(|(_, row)| row)
-                        .chain(sessions.joined.values())
-                        .filter_map(|row| row.last)
-                        .max();
+                    let latest = sessions.rows.iter().filter_map(|(_, row)| row.last).max();
                     inputs.joined_usage = sessions.joined;
                     inputs.harness_rows = sessions.rows;
                     inputs.harness_coverage = Some((sessions.unknown, sessions.skipped));

@@ -328,19 +328,16 @@ impl Db {
             ON CONFLICT DO UPDATE SET landed=MIN(throughput_item_landing.landed,excluded.landed)",
         )?;
         // A commit that arrives on its own never replaces the row of the train that carried its part.
-        let mut arrival_row = connection.prepare(
+        let mut row = connection.prepare(
             "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
             ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
-            seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0
-            WHERE throughput_accept_part.legacy=1 OR
+            seconds=excluded.seconds,commits=excluded.commits,legacy=0,
+            model=CASE WHEN excluded.tokens IS NULL AND throughput_accept_part.legacy=0
+                AND throughput_accept_part.tokens IS NOT NULL THEN throughput_accept_part.model ELSE excluded.model END,
+            tokens=coalesce(excluded.tokens,CASE WHEN throughput_accept_part.legacy=0 THEN throughput_accept_part.tokens END)
+            WHERE ?9 OR throughput_accept_part.legacy=1 OR
               (throughput_accept_part.sha=excluded.sha AND throughput_accept_part.landed=excluded.landed)",
-        )?;
-        let mut train_row = connection.prepare(
-            "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
-            seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0",
         )?;
         // Verified part rows replace the legacy sample of the same landing: it counted that landing once.
         let mut joined =
@@ -352,7 +349,7 @@ impl Db {
                 landing.execute(params![repo, item, arrival.at])?;
             }
         }
-        for (set, row) in [(arrivals, &mut arrival_row), (trains, &mut train_row)] {
+        for (set, train) in [(arrivals, false), (trains, true)] {
             for arrival in set {
                 let parts = inputs.accepted_parts(arrival);
                 if let Some(heads) = &arrival.part_heads {
@@ -366,7 +363,7 @@ impl Db {
                     }
                 }
                 for (head, accepted) in &parts {
-                    row.execute(params![
+                    let written = row.execute(params![
                         repo,
                         head,
                         arrival.sha,
@@ -374,8 +371,12 @@ impl Db {
                         accepted.seconds,
                         accepted.model,
                         accepted.tokens,
-                        accepted.commits
+                        accepted.commits,
+                        train
                     ])?;
+                    if written > 0 && accepted.tokens.is_some() {
+                        super::session_store::replace(connection, repo, arrival.at, accepted.run)?;
+                    }
                 }
                 if !parts.is_empty() {
                     for (member, _) in &arrival.members {

@@ -2,3 +2,6 @@
 - Count distinct reviewed heads across writer runs for each merged PR and label review history with a missing writer record as partial.
 - Resolve repository renames through the forge while continuing to fill independent collector settings during forge outages.
 - Keep the process scan buildable on Windows by handling the process-exit errno only on Unix.
+- Keep session summaries private in new and retained web releases, resume discovery across ticks, and retry unresolved origins.
+- Verify former repository names on collection, keep harness usage until measured landed usage replaces it, and count landed review witnesses without a writer record.
+- Suppress no-session findings while an active writer's project is unknown.

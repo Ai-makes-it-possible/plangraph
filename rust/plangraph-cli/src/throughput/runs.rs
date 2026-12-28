@@ -12,7 +12,6 @@ pub(super) struct Inputs {
     pub(super) quota: Option<Value>,
     pub(super) harness_rows: Vec<(String, pg_worker_core::resource_history::harness::Session)>,
     pub(super) harness_coverage: Option<(usize, u64)>,
-    pub(super) native_sessions: std::collections::BTreeSet<String>,
     pub(super) joined_usage: BTreeMap<String, pg_worker_core::resource_history::harness::Session>,
 }
 
@@ -24,6 +23,7 @@ pub(super) struct WriterTime {
 }
 
 pub(super) struct Accepted<'a> {
+    pub run: &'a Value,
     pub seconds: i64,
     pub commits: u64,
     pub model: Option<&'a str>,
@@ -273,6 +273,12 @@ impl Inputs {
     pub fn accepted_parts(&self, arrival: &Arrival) -> Vec<(String, Accepted<'_>)> {
         let mut found: BTreeMap<&str, Accepted<'_>> = BTreeMap::new();
         for run in self.writers() {
+            if run["role"]
+                .as_str()
+                .is_some_and(|role| !pg_worker_core::resource_history::harness::writer_role(role))
+            {
+                continue;
+            }
             let review = &run["review"];
             let Some(head) = review["head"].as_str() else {
                 continue;
@@ -309,19 +315,15 @@ impl Inputs {
             let (model, tokens) = if tokens.is_some() {
                 (model, tokens)
             } else {
-                let summary = ["session_id", "sessionId", "run_id"]
-                    .into_iter()
-                    .find_map(|key| {
-                        let id = run[key].as_str()?;
-                        self.joined_usage
-                            .get(&pg_worker_core::resource_history::harness::session_tag(id))
-                    });
+                let summary = super::run_sessions::session_tags(run)
+                    .find_map(|id| self.joined_usage.get(&id));
                 (
                     summary.and_then(|row| row.model.as_deref()).or(model),
                     summary.and_then(|row| row.tokens).map(|usage| usage.total),
                 )
             };
             let candidate = Accepted {
+                run,
                 seconds: wait,
                 commits: 0,
                 model,

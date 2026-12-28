@@ -30,22 +30,26 @@ impl Inputs {
                     && run["role"].as_str().is_none_or(harness::writer_role)
                     && !pg_worker_core::run::review_signal::is_origin_copy(run)
             })
-            .flat_map(|run| {
-                ["session_id", "sessionId", "run_id"]
-                    .into_iter()
-                    .filter_map(|key| run[key].as_str().map(harness::session_tag))
-            })
+            .flat_map(session_tags)
             .collect()
     }
 }
 
+/// Use the same record identifiers to join usage and retire its stored harness equivalent.
+pub(super) fn session_tags(run: &Value) -> impl Iterator<Item = String> + '_ {
+    ["session_id", "sessionId", "run_id"]
+        .into_iter()
+        .filter_map(|key| run[key].as_str().map(harness::session_tag))
+}
+
 /// Use the collector's GitHub identity and its verified former names.
-pub(super) fn repositories(env: &Env, repo: &str) -> BTreeSet<String> {
+pub(super) fn repositories(env: &Env, repo: &str, gh: &Path) -> BTreeSet<String> {
     std::iter::once(repo)
         .chain(
             env.get(repository_move::FORMER)
                 .into_iter()
-                .flat_map(|names| repository_move::former_names(names)),
+                .flat_map(|names| repository_move::former_names(names))
+                .filter(|name| crate::keeper_policy::merged_pr_batch::redirect(gh, name, repo)),
         )
         .filter_map(|name| harness::repository_tag("github.com", name))
         .collect()
@@ -130,10 +134,9 @@ pub(super) fn read(
         match &row.repository {
             Some(tag) if repositories.contains(tag) => {
                 if known.contains(&id) {
-                    joined.insert(id, row);
-                } else {
-                    rows.push((host, row));
+                    joined.insert(id, row.clone());
                 }
+                rows.push((host, row));
             }
             Some(_) => {}
             None => unknown += 1,
@@ -181,9 +184,13 @@ mod tests {
         input.records.insert("review".into(),
             json!({"run_kind":"fleet-session","role":"review","session_id":"different fixture session"}));
         let sessions = read(home.path(), &input.session_ids(), &BTreeSet::from([repo])).unwrap();
-        assert_eq!(sessions.rows.len(), 1);
-        assert_eq!(sessions.rows[0].1.id, other);
-        assert_eq!(sessions.rows[0].1.role.as_deref(), Some("review"));
+        assert_eq!(sessions.rows.len(), 2);
+        let review = sessions
+            .rows
+            .iter()
+            .find(|(_, row)| row.id == other)
+            .unwrap();
+        assert_eq!(review.1.role.as_deref(), Some("review"));
         assert_eq!(sessions.joined.len(), 1);
         assert_eq!(sessions.joined[&id].last, Some(2));
         assert!(!sessions.incomplete);

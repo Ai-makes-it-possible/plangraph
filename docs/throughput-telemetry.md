@@ -120,30 +120,35 @@ still give their rows.
 
 Each agents-view collection reads new Codex rollout and Claude transcript lines
 within its time budget. The private cursor file retains offsets for seven days.
-The collector checkpoints partial scans and counts lines over 4 MiB that it skips.
-It binds the checkout branch and brief item at the first observation. The fleet
+The collector checkpoints partial scans, including pending directories and
+transcripts in each harness sweep, and counts lines over 4 MiB that it skips.
+On Linux it also checkpoints positions within wide directories. It binds the
+checkout branch and brief item at the first observation and retries unresolved
+origins on later passes. The private fleet
 inventory carries a session digest, a hosted repository digest, recorded times,
 role and numeric usage. Checkout paths and transcript contents stay on the
 source computer. Codex reports cumulative usage and turn ends. Claude's
 per-message usage is deduplicated, and the collector settles it after an idle hour.
 
 The hourly collector compares the checkout's repository to the published name
-and its verified former names. It names unreadable inventories and counts
+and former names whose redirect the forge confirms on that collection, even
+after old database keys have moved. It names unreadable inventories and counts
 omissions with unknown repositories on the charts that use sessions. Recorded
 roles take precedence over fallback attribution to batch branches. A spawner
 ledger supplies usage first, with a joined session filling missing accepted-part
-usage. The landing database retains unmatched closed sessions by session ID
+usage. A native run displaces its harness total only after storing measured
+usage for a landing in a captured hour. The database retains closed sessions by session ID
 and rolls their usage up by the UTC day of the first closed observation. A later
 increase updates that day's total. The page reads the stored totals after the
 live session summaries expire. A start is attributed only when branch or item
 evidence identifies one merged PR and one candidate writer. Writer counts use
 the running process inventory, including hand-started batch writers.
 
-Review rounds count distinct reviewed heads for each merged PR with a writer
-record. The accepted landed head anchors native history and the batch links
-older rounds to the same PR. A completed witness can corroborate its landed
-head. When only a reviewer's record is available, the PR is named as partial
-with its writer computer and model unrecorded and its round count omitted.
+Review rounds count distinct reviewed heads for each merged PR. The accepted
+landed head anchors native history and the batch links older rounds to the
+same PR. A completed review witness counts for its landed head by itself.
+When only the witness is available, the PR is named as partial and its writer
+computer and model are unrecorded.
 
 ## Time to merge
 

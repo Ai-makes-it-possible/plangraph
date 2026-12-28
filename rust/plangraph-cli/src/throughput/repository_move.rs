@@ -227,7 +227,10 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
         }
         counts.insert(table, json!({"moved":moved,"collisions":collisions}));
     }
-    if counts.contains_key("throughput_harness_session") {
+    if ["throughput_harness_session", "throughput_harness_replaced"]
+        .iter()
+        .any(|table| counts.contains_key(*table))
+    {
         super::session_store::roll_up(&transaction, new, None).map_err(database_error)?;
     }
     transaction.commit().map_err(database_error)?;

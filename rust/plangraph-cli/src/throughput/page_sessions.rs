@@ -274,6 +274,14 @@ mod stored_tests {
             .unwrap();
         let inventory = home.path().join(harness::INVENTORY);
         fs::create_dir_all(inventory.parent().unwrap()).unwrap();
+        let gh = home.path().join("gh");
+        let reply = |name| {
+            pg_worker_core::executable_test_support::write_executable(
+                &gh,
+                format!("#!/bin/sh\nprintf '%s\\n' '{{\"data\":{{\"repository\":{{\"nameWithOwner\":\"{name}\",\"defaultBranchRef\":{{\"name\":\"main\"}}}}}}}}'\n"),
+            );
+        };
+        reply(repo);
         let row = |id, repository, role, total, last| {
             json!({"id":harness::session_tag(id),"repository":repository,"role":role,
                 "last":last, "started":old+60, "ended":last,
@@ -289,7 +297,7 @@ mod stored_tests {
                 ]}}]}).to_string()).unwrap();
         };
         let tick = |db: &Connection, at| {
-            let (inputs, readings) = Inputs::load_for_tick(&env, repo, at, false);
+            let (inputs, readings) = Inputs::load_for_tick(&env, repo, at, false, &gh);
             session_store::store(db, repo, at, &inputs).unwrap();
             sources::store(db, repo, now, &readings).unwrap();
         };
@@ -304,6 +312,12 @@ mod stored_tests {
             )
         };
         write(12, old + 180);
+        reply("Former/Repo");
+        tick(&db, old + HOUR);
+        let charts = page();
+        assert_eq!(charts.tokens.series.len(), 1);
+        assert_eq!(charts.tokens.series[0].values[0].value, 3.0);
+        reply(repo);
         tick(&db, old + HOUR);
         assert!(page()
             .tokens

@@ -123,3 +123,60 @@ fn oversized_harness_line_keeps_following_claude_usage() {
     assert_eq!(cursor.summary.tokens.unwrap().total, 6);
     assert_eq!(cursor.summary.skipped_lines, 1);
 }
+
+/// A failed origin lookup retries at EOF without reading a later branch or brief.
+#[test]
+fn harness_repository_recovers_without_changing_session_checkout_facts() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let git = pg_worker_core::git_test_support::command;
+    assert!(git(root).args(["init", "-q"]).status().unwrap().success());
+    fs::write(
+        root.join(".git/HEAD"),
+        "ref: refs/heads/codex/batch-first\n",
+    )
+    .unwrap();
+    fs::write(root.join("BRIEF.md"), "Plan item: fixture:FIRST\n").unwrap();
+    let path = root.join("rollout.jsonl");
+    append(
+        &mut File::create(&path).unwrap(),
+        json!({"type":"session_meta","timestamp":AT,"payload":{"id":ID,"cwd":root}}),
+    );
+    let mut cursor = Cursor::default();
+    let scan = |cursor: &mut Cursor| {
+        cursor
+            .scan(
+                &path,
+                Harness::Codex,
+                Instant::now() + Duration::from_secs(2),
+                &mut BTreeMap::new(),
+            )
+            .unwrap();
+    };
+    scan(&mut cursor);
+    assert!(cursor.summary.repository.is_none());
+    assert_eq!(cursor.summary.branch.as_deref(), Some("codex/batch-first"));
+    let item = cursor.summary.item.clone();
+    assert_eq!(item.as_deref(), Some("fixture:FIRST"));
+    let offset = cursor.offset;
+    fs::write(
+        root.join(".git/HEAD"),
+        "ref: refs/heads/codex/batch-later\n",
+    )
+    .unwrap();
+    fs::write(root.join("BRIEF.md"), "Plan item: fixture:LATER\n").unwrap();
+    assert!(git(root)
+        .args(["remote", "add", "origin", "https://github.com/fixture/repo"])
+        .status()
+        .unwrap()
+        .success());
+    let mut cursor: Cursor = serde_json::from_value(json!(cursor)).unwrap();
+    scan(&mut cursor);
+    assert_eq!(
+        cursor.summary.repository,
+        pg_worker_core::resource_history::harness::repository_tag("github.com", "fixture/repo")
+    );
+    assert_eq!(cursor.offset, offset);
+    assert_eq!(cursor.summary.branch.as_deref(), Some("codex/batch-first"));
+    assert_eq!(cursor.summary.item, item);
+}

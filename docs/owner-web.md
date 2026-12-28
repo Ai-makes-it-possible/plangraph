@@ -288,8 +288,9 @@ refs of the project's checkout in the host registry. It uses the
 existing `PG_TOKEN_FILE` read login and `PLANGRAPH_WEB_GROUPS` setting.
 The Git read does not fetch. Projects whose checkout is unavailable are marked
 unread. Now puts each idle project in a chip with its name and elapsed time. Open the chip for the cause and start time. The unread-source count opens the list of failed reads. The age of the agent data is beside the Now title.
-The owner also sees how many active writers have no known project. Readings
-for projects with known evidence continue.
+The owner also sees how many active writers have no known project. An
+unlocated writer leaves writer absence unconfirmed and suppresses no-session
+findings until the fleet can locate its active writers.
 
 A finding can name exhausted writer model budgets, no writer session,
 no free computer, or that all ready items wait for the owner. The publisher

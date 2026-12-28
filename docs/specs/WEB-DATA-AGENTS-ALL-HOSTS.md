@@ -34,7 +34,7 @@ The batch brief. Decisions taken by the writer:
 ## State and ownership
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
-The remote inventory also carries allowlisted harness session summaries. Partial scans deliver their observed rows with an incomplete flag and the number of oversized lines skipped. Run roles come from the same local record scan that supplies the agent inventory. Private offsets and transcript paths remain on the originating computer.
+The private remote inventory carries allowlisted harness session summaries for the throughput collector. The web publisher applies the public field list in `agents_schema.json` to new and retained copies of `agents.json`. Partial scans deliver their observed rows to the collector with an incomplete flag and the number of oversized lines skipped. Run roles come from the same local record scan that supplies the agent inventory. Private offsets and transcript paths remain on the originating computer.
 
 ## Call paths
 

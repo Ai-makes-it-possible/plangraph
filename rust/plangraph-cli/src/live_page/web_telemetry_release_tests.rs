@@ -191,3 +191,36 @@ fn telemetry_publishes_old_agent_readings_by_the_configured_age_limit() {
         assert_eq!(chart["reason"], json!(reason), "{chart}");
     }
 }
+
+/// Every reachable copy of the inventory uses the public fields, even across publisher upgrades.
+#[test]
+fn agent_releases_exclude_private_session_fields() {
+    let site = Fixture::new();
+    site.seed();
+    fs::remove_file(site.path("private/render-tree/ui/package-lock.json")).unwrap();
+    site.write("scrub-words", "");
+    site.write("groups.json", r#"{"groups":[]}"#);
+    let secret = "fixture-token";
+    let inventory = json!({"hosts":[{"host":"fixture-node","harness_sessions":{"records":[
+        {"branch":secret}]},"extra":secret,"agents":[{"name":"writer","extra":secret}],
+        "resources":{"cores":{"used":2,"extra":secret}},
+        "disks":[{"name":"work","extra":secret}]}],"extra":secret});
+    let previous = "out/site/releases/previous/agents.json";
+    site.write(previous, &inventory.to_string());
+    let private = "home/.local/state/plangraph/agents-view.json";
+    site.write(private, &inventory.to_string());
+
+    assert_eq!(site.publish("one"), 0);
+    for text in [
+        site.served("agents.json").unwrap(),
+        fs::read_to_string(site.path(previous)).unwrap(),
+    ] {
+        assert!(!text.contains(secret), "{text}");
+        assert!(!text.contains("harness_sessions"), "{text}");
+        assert!(!text.contains("extra"), "{text}");
+        assert!(text.contains("fixture-node"), "{text}");
+    }
+    assert!(fs::read_to_string(site.path(private))
+        .unwrap()
+        .contains(secret));
+}

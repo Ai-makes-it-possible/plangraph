@@ -88,21 +88,20 @@ impl Charts {
             let seat = records
                 .iter()
                 .any(|row| crate::land_queue::votes::decided_head(row) == Some(part.head.as_str()));
-            let Some(anchor) = matched.get(part.head.as_str()).copied().flatten() else {
+            let anchor = matched.get(part.head.as_str()).copied().flatten();
+            if anchor.is_none() {
                 partial.push(pr);
-                if !seat && !matched.contains_key(part.head.as_str()) {
-                    missing.push(pr);
-                }
-                continue;
-            };
-            let history = std::iter::once(anchor).chain(records.iter().copied().filter(|row| {
-                !std::ptr::eq(*row, anchor)
-                    && row["run_kind"] == "native-codex"
-                    && runs::round_pr(anchor).is_none_or(|number| number == pr)
-                    && runs::round_pr(row) == Some(pr)
-                    && anchor["batch_key"].is_string()
-                    && row["batch_key"] == anchor["batch_key"]
-            }));
+            }
+            let history = anchor.into_iter().flat_map(|anchor| {
+                std::iter::once(anchor).chain(records.iter().copied().filter(move |row| {
+                    !std::ptr::eq(*row, anchor)
+                        && row["run_kind"] == "native-codex"
+                        && runs::round_pr(anchor).is_none_or(|number| number == pr)
+                        && runs::round_pr(row) == Some(pr)
+                        && anchor["batch_key"].is_string()
+                        && row["batch_key"] == anchor["batch_key"]
+                }))
+            });
             let mut witnesses = history
                 .flat_map(|row| row["reviews"].as_array().into_iter().flatten())
                 .filter(|row| matches!(row["verdict"].as_str(), Some("ACCEPT" | "REQUEST_CHANGES")))
@@ -114,8 +113,10 @@ impl Charts {
             if witnesses.is_empty() {
                 missing.push(pr);
             } else {
-                self.rounds
-                    .add(dimensions(anchor), point(part.at, witnesses.len() as f64));
+                self.rounds.add(
+                    anchor.map_or_else(Dimensions::default, &dimensions),
+                    point(part.at, witnesses.len() as f64),
+                );
                 note(&mut self.rounds.through, part.at);
             }
         }
@@ -163,7 +164,7 @@ mod tests {
         cohort.add(33, 102, "seat-only", &Value::Null);
         let rows = [
             json!({"run_kind":"native-codex","round_pr":"https://forge.example.invalid/demo/repo/pull/31",
-                "batch_key":"demo:batch","final_head":"three","review":{"head":"three","verdict":"ACCEPT"},
+                "batch_key":"demo:batch","final_head":"three","host":"writer","review":{"head":"three","verdict":"ACCEPT"},
                 "reviews":[{"head":"three","verdict":"ACCEPT"},{"head":"three","verdict":"ACCEPT"}]}),
             json!({"run_kind":"native-codex","round_pr":"31","batch_key":"demo:batch","final_head":"two",
                 "reviews":[{"head":"one","verdict":"REQUEST_CHANGES"},{"head":"two","verdict":"REQUEST_CHANGES"}]}),
@@ -198,9 +199,12 @@ mod tests {
             model: row["requested_model"].as_str().map(str::to_owned),
             ..Dimensions::default()
         });
-        assert_eq!(charts.rounds.series.len(), 1);
+        assert_eq!(charts.rounds.series.len(), 2);
         assert_eq!(charts.rounds.series[0].values[0].value, 3.0);
-        assert_eq!(charts.rounds.series[0].values[0].samples, 1);
+        let witnessed = &charts.rounds.series[1];
+        assert_eq!(witnessed.dimensions, Dimensions::default());
+        assert_eq!(witnessed.values[0].value, 1.0);
+        assert_eq!(witnessed.values[0].samples, 1);
         let reason = charts.rounds.reason.as_deref().unwrap();
         assert!(reason.contains("#32"));
         assert!(reason.contains("#33"));
