@@ -1,3 +1,4 @@
+import { PageTitle } from "@/shell/PageTitle"
 import { useMemo } from "react"
 import { projectName, type GroupsFile } from "@/data/groups"
 import type { PlanFile } from "@/data/plan"
@@ -29,7 +30,7 @@ export function DecisionsPage({ plan, groups, route }: Props) {
 
   return (
     <div className="mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8">
-      <h1 className="mb-4 text-2xl font-semibold tracking-tight">Decisions</h1>
+      <div className="mb-4"><PageTitle>Decisions</PageTitle></div>
       {route.id !== null ? (
         <>
           <a href={hrefOf({ ...route, id: null })} className={LINK}>All decisions</a>

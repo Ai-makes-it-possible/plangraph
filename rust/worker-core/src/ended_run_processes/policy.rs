@@ -83,11 +83,11 @@ impl Policy {
             fixture_paths: false,
         };
         for root in &policy.roots {
-            crate::automatic_reap::validate_hand_writer_root(root)
-                .map_err(|_| io::Error::other("invalid PG_ENDED_RUN_PROCESS_ROOTS"))?;
             if policy.protected(root) {
                 return Err(cleanup_policy::protected());
             }
+            crate::automatic_reap::validate_hand_writer_root(root)
+                .map_err(|_| io::Error::other("invalid PG_ENDED_RUN_PROCESS_ROOTS"))?;
         }
         let mut identities = BTreeSet::new();
         if policy.orphans.iter().any(|entry| {

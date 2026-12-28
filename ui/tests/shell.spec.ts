@@ -10,7 +10,7 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
   // The page under test is the one of this commit, not an older build.
   await expect(page.getByTestId("build-stamp")).toContainText(`build ${execFileSync("git", ["rev-parse", "--short", "HEAD"]).toString().trim()}`)
   await expect(page.getByTestId("data-age")).toHaveAttribute("data-stale", "false")
-  await expect(page.getByTestId("path")).toHaveText("Projects")
+  await expect(page.getByRole("heading", { name: "Projects", exact: true, level: 1 })).toBeVisible()
 
   await page.keyboard.press("/")
   await expect(page.getByRole("combobox", { name: "Search items" })).toBeFocused()
@@ -18,9 +18,9 @@ test("UI-FLOW-TESTS: frame with page names, search, path, build stamp and data a
 
   await page.getByRole("link", { name: "Now" }).filter({ visible: true }).click()
   await expect(page).toHaveURL(/#\/now$/)
-  await expect(page.getByTestId("path")).toHaveText("Now")
+  await expect(page.getByRole("heading", { name: "Now", exact: true, level: 1 })).toBeVisible()
   await page.goBack()
-  await expect(page.getByTestId("path")).toHaveText("Projects")
+  await expect(page.getByRole("heading", { name: "Projects", exact: true, level: 1 })).toBeVisible()
 
   await expect(page.getByTestId("project-row").first()).toBeVisible()
   await noSidewaysOverflow(page)
@@ -46,7 +46,7 @@ test("WEB-SERVE-FOLDER: an old #sel= or ?sel= link opens the item and takes its 
 test("WEB-SERVE-FOLDER: an address of an old tab opens its page without a history entry", async ({ app, page }) => {
   await app.open("#gc=3&pg=hosts")
   await expect(page).toHaveURL(`${app.base}#/now`)
-  await expect(page.getByTestId("path")).toHaveText("Now")
+  await expect(page.getByRole("heading", { name: "Now", exact: true, level: 1 })).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL("about:blank")
 })
@@ -56,7 +56,7 @@ test("WEB-SERVE-FOLDER: an old address, a step further and Back ends at the new 
   await app.open("#fpr=harbour")
   await expect(page.getByTestId("path")).toHaveText("Projects›harbour")
   await page.getByRole("link", { name: "Now", exact: true }).filter({ visible: true }).click()
-  await expect(page.getByTestId("path")).toHaveText("Now")
+  await expect(page.getByRole("heading", { name: "Now", exact: true, level: 1 })).toBeVisible()
   await page.goBack()
   await expect(page).toHaveURL(`${app.base}#/project/harbour`)
   await expect(page.getByTestId("path")).toHaveText("Projects›harbour")
@@ -86,7 +86,7 @@ test("the header and page navigation keep the space used before Telemetry and th
   await page.setViewportSize({ width, height: page.viewportSize()!.height })
   await app.open()
   await expect(page.getByTestId("build-stamp")).toBeVisible()
-  const header = page.locator("header")
+  const header = page.locator("body header").first()
   const navigation = page.getByRole("navigation", { name: "Pages", exact: true })
   expect((await header.boundingBox())?.height).toBe(57)
   expect((await navigation.boundingBox())?.height).toBe(width === 390 ? 57 : 40)
@@ -117,4 +117,60 @@ test("UI-FLOW-TESTS: a missing or broken plan gives a plain sentence", async ({ 
   app.files = { "plan.json": "{" }
   await page.reload()
   await expect(page.getByText("plan.json could not be read.")).toBeVisible()
+})
+
+test("each page has one visible title", async ({ app, page }) => {
+  const { width, height } = page.viewportSize()!
+  if (width === 1440) await page.setViewportSize({ width: 1400, height })
+  const decision = { id: "D-1", text: "Build the pier", attribute: "human" }
+  app.files = { "plan.json": plan(harbourItems(), { decisions: [decision] }), "groups.json": harbourGroups }
+  for (const [address, title] of [
+    ["#/", "Projects"], ["#/questions", "Questions"], ["#/decisions", "Decisions"],
+    ["#/questions/history", "Questions"], ["#/decisions/D-1", "Decisions"],
+    ["#/now", "Now"], ["#/pulls", "Pull requests"], ["#/telemetry", "Telemetry"],
+    ["#/settings", "Settings"], ["#/project/harbour", "harbour"],
+    ["#/project/harbour?item=SCREEN-1", "SCREEN-1"],
+  ]) {
+    await app.open(address)
+    await expect(page.locator("h1")).toHaveCount(1)
+    await expect(page.locator("h1")).toHaveText(title!)
+    await expect(page.locator("h1")).toBeVisible()
+    if (!address!.startsWith("#/project/")) {
+      await expect(page.getByTestId("path")).toHaveCount(0)
+      await expect(page.locator("main").getByText(title!, { exact: true })).toHaveCount(1)
+    }
+    await noSidewaysOverflow(page)
+  }
+})
+
+test("long current breadcrumbs fit and can show their full text", async ({ app, page }, info) => {
+  const name = "LONG-BREADCRUMB-".repeat(12) + "END"
+  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+  await app.open(`#/decisions/${name}`)
+  await expect(page.getByText(`Decision ${name} is not in this plan.`, { exact: true })).toBeVisible()
+  await noSidewaysOverflow(page)
+  for (const address of [`#/questions/harbour%3A${name}`, `#/project/harbour?item=${name}`]) {
+    await app.open(address)
+    const path = page.getByRole("navigation", { name: "Path", exact: true })
+    const current = path.locator('[aria-current="location"]')
+    const label = current.getByText(name, { exact: true })
+    await expect(label).toBeVisible()
+    await expect.poll(() => label.evaluate((element) => ({
+      ellipsis: getComputedStyle(element).textOverflow,
+      clipped: element.scrollWidth > element.clientWidth && element.clientWidth > 0,
+      inside: element.getBoundingClientRect().right <= element.closest("nav")!.getBoundingClientRect().right,
+    }))).toEqual({ ellipsis: "ellipsis", clipped: true, inside: true })
+    const trigger = current.getByRole("button", { name })
+    if (info.project.name === "phone") await trigger.tap()
+    else {
+      await trigger.focus()
+      await page.keyboard.press("Enter")
+    }
+    const disclosed = page.locator("[popover]:popover-open")
+    await expect(disclosed.getByText(name, { exact: true })).toBeVisible()
+    await expect.poll(() => disclosed.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true)
+    await page.keyboard.press("Escape")
+    await expect(disclosed).toHaveCount(0)
+    await noSidewaysOverflow(page)
+  }
 })

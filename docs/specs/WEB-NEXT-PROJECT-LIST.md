@@ -8,11 +8,11 @@
 
 ## Objective
 
-The start page of `ui/` shows the owner’s wishes above the projects. The reader can change the project order.
+The start page of `ui/` shows the projects, their work and their open wish counts. The title row shows the count of projects with work and the control for changing their order.
 
 ## Decision sources
 
-The owner's choice of React and TypeScript below `ui/` (D-7467), the item text of batch UI-4 and the owner’s request for wishes on the start page (D-7821).
+The owner's choice of React and TypeScript below `ui/` (D-7467), the item text of batch UI-4 and the owner’s 2026-12-27 instruction to put wishes in their projects.
 
 ## State and ownership
 
@@ -22,11 +22,13 @@ The Rust publisher reads the version 1 Keeper dispositions from the snapshot use
 Each count has `done` and its partition `merged` (Keeper `pending`), `deployed`, `nothing_to_deploy` and `unknown`. A missing or unreadable disposition counts as unknown. Published projects and tracks with no done items have zero totals.
 Each reader's totals use only the items in their scoped plan. The reader gets the disposition without the underlying installation duties.
 
-## Your wishes
+## Project wishes
 
-The section reads the direct dependencies of `plangraph:OWNER-WISHES` in the published plan. When the gate is absent, the start page shows the projects. The heading gives the wish count and folds the section. The list scrolls within a bounded area so the projects remain near the top on phones.
+The project panel reads the direct dependencies of `plangraph:OWNER-WISHES` in the published plan. A valid `Project: ID` line names the project. Otherwise the project comes from the wish key, and an unknown named project is flagged in its row. The open count beside a project links to its panel. In the project title row, Wishes opens a 420 px panel over the graph or a full-width view on a phone. The graph and any covered phase or item panel are inert while wishes are open. The address records whether it is open and Escape closes it.
 
-Each row links to the item and shows its recorded state and a count of done work among its direct predecessors. It says “no work items yet” when the count has no work. The details button reveals the quoted words with their dates, the visible result, the check and the state date. A missing or malformed field reads “not recorded”.
+Each row links to the item and shows its recorded state and a count of done work among its direct predecessors. Only done work fills the bar, and work in progress is counted beside it. It says “no work items yet” when the count has no work. The details button reveals the quoted words with their dates, the visible result, the check and the state date. A missing or malformed field reads “not recorded”.
+
+The project’s Wishes button uses the same open count as the Projects list. A project with only finished wishes still opens its panel from the button.
 
 The parser reads these forms from the published fields.
 
@@ -39,7 +41,7 @@ Open wishes sort by the earliest quoted date, with undated wishes last. Each quo
 ## Call paths
 
 `ui/src/App.tsx::App` renders `ui/src/pages/ProjectList.tsx::ProjectList`, which reads `ui/src/model/projects.ts::projectRows` and `orderRows`.
-`ProjectList` renders `WishList`, which gets its rows from `ui/src/model/wishes.ts::wishesOf`. Wish progress uses the same count as projects.
+`wishesByProject` in `ui/src/model/wishes.ts` groups the published wishes for both the Projects count and the ProjectPage panel. Wish progress uses the same count as projects.
 
 ## Reuse
 

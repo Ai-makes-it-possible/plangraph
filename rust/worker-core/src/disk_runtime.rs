@@ -57,6 +57,10 @@ pub fn hygiene_summary(state: &Path, report: &[u8]) -> io::Result<String> {
     for key in ["actions", "skipped", "kept"] {
         line[key] = row[key].as_array().map_or(0, Vec::len).into();
     }
+    if let Some(failures) = row["outer_drive_probe_failures"].as_array() {
+        let mounts: Vec<_> = failures.iter().map(|failure| &failure["mount"]).collect();
+        line["outer_drive_probe_failures"] = serde_json::json!(mounts);
+    }
     Ok(line.to_string())
 }
 
@@ -88,6 +92,14 @@ pub struct DiskSpace {
 }
 
 impl DiskSpace {
+    /// Require a possible filesystem size before making a cleanup decision.
+    pub fn validate(self) -> io::Result<Self> {
+        if self.total == 0 || self.free > self.total {
+            return Err(io::Error::other("invalid drive size"));
+        }
+        Ok(self)
+    }
+
     pub fn meets_floor(self, min_bytes: u64, min_percent: u8) -> bool {
         self.total > 0 && self.free >= self.required_free(min_bytes, min_percent)
     }
@@ -140,10 +152,13 @@ pub fn disk_space(path: &Path) -> io::Result<DiskSpace> {
     }
     // SAFETY: successful statvfs initialized stat.
     let stat = unsafe { stat.assume_init() };
-    let bytes = |blocks| ((blocks as u128) * (stat.f_frsize as u128)).min(u64::MAX as u128) as u64;
+    let bytes = |blocks| {
+        u64::try_from((blocks as u128) * (stat.f_frsize as u128))
+            .map_err(|_| io::Error::other("invalid drive size"))
+    };
     Ok(DiskSpace {
-        free: bytes(stat.f_bavail),
-        total: bytes(stat.f_blocks),
+        free: bytes(stat.f_bavail)?,
+        total: bytes(stat.f_blocks)?,
     })
 }
 #[cfg(windows)]
@@ -170,7 +185,7 @@ pub use hygiene::{
     hygiene_references_direct, read_hygiene_processes,
 };
 #[cfg(target_os = "linux")]
-pub(crate) use hygiene::{process_stat, ProcStat};
+pub(crate) use hygiene::{process_stat, with_cleanup_fds, ProcStat};
 
 #[cfg(target_os = "linux")]
 #[path = "disk_runtime_inventory.rs"]

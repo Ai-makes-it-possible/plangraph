@@ -32,6 +32,20 @@ fn a_regressed_schema_is_refused_and_unchanged_needs_no_field() {
     assert_eq!(codes(&e), Vec::<&str>::new());
 }
 
+/// Collected evidence retains a rise to an already published installable version.
+#[test]
+fn an_increased_startup_minimum_requires_go_for_the_published_migration() {
+    let mut evidence = serde_json::to_value(green()).unwrap();
+    evidence["keeper_schema"] = serde_json::json!({"base": 29, "head": 29, "base_version": 28});
+    let mut evidence: Evidence = serde_json::from_value(evidence).unwrap();
+    assert_eq!(codes(&evidence), ["migration_missing"]);
+    evidence.approvals[0].migration = Some(29);
+    assert!(codes(&evidence).is_empty());
+    evidence.keeper_schema.base_version = None;
+    evidence.keeper_schema.head_version = Some(28);
+    assert_eq!(codes(&evidence), ["migration_regressed"]);
+}
+
 #[test]
 fn evidence_without_the_schema_versions_does_not_parse() {
     let mut value = serde_json::to_value(green()).unwrap();

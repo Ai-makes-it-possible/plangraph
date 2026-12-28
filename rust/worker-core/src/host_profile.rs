@@ -45,6 +45,10 @@ pub struct Drive {
     pub order: u32,
     #[serde(default = "default_drive_floor_gb")]
     pub min_free_gb: u64,
+    /// Alarm when the drive holding build output has less than this many GiB free.
+    pub alarm_free_gb: Option<u64>,
+    /// Clear idle build output when the drive has less than this many GiB free.
+    pub cleanup_free_gb: Option<u64>,
     /// Whether this drive is solid-state.
     #[serde(default)]
     pub ssd: bool,
@@ -261,6 +265,7 @@ impl HostProfile {
                     drive.path
                 ));
             }
+            drive.validate_hygiene_limits()?;
         }
         for role in self.selection.keys() {
             if self.drives_for(*role).is_empty() {

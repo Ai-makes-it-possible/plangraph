@@ -25,6 +25,19 @@ fn schema_mismatch_fires() {
     assert_eq!(signals[0].subject, "schema-mismatch");
 }
 
+/// X2. An additive ledger migration does not make either supported schema unhealthy.
+#[test]
+fn accepts_both_the_startup_and_latest_native_schema() {
+    use crate::keeper_deployment_schema::{LATEST, VERSION};
+    for version in VERSION..=LATEST {
+        let body = serde_json::json!({"status":"ok","schema_version":version}).to_string();
+        assert!(health(Ok(body.into_bytes()), 0, 2, || Ok(VERSION))
+            .unwrap()
+            .0
+            .is_empty());
+    }
+}
+
 #[test]
 fn keeper_down_still_writes_the_finding() {
     use crate::oversight::{

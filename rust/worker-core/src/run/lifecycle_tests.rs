@@ -1,5 +1,50 @@
 use super::*;
 
+/// Chain receipts wake journal consumers even when the run projection is unchanged.
+#[test]
+fn chain_update_advances_the_lifecycle_cursor() {
+    let state = tempfile::tempdir().unwrap();
+    let path = state.path().join("runs/run-chain/record.json");
+    let record = json!({"run_id":"run-chain", "run_kind":"native-codex", "status":"running"});
+    publish(state.path(), &path, &record).unwrap();
+    publish(state.path(), &path, &record).unwrap();
+    assert_eq!(page(state.path(), 0).unwrap()["next_cursor"], 1);
+    chain_changed(state.path(), "run-chain").unwrap();
+    let update = page(state.path(), 1).unwrap();
+    assert_eq!(update["next_cursor"], 2);
+    assert_eq!(update["rows"][0]["run_id"], "run-chain");
+}
+
+#[test]
+fn chain_update_uses_the_record_recovered_under_the_journal_lock() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let relative = PathBuf::from("runs/run-chain/record.json");
+    let path = state.join(&relative);
+    let record = json!({"run_id":"run-chain", "run_kind":"native-codex", "status":"running"});
+    publish(state, &path, &record).unwrap();
+    let mut current = record.clone();
+    current["local_detail"] = json!("written by another publisher");
+    assert_eq!(projection(&record), projection(&current));
+    let entry = Entry {
+        path: relative,
+        record: current.clone(),
+    };
+    durable_write(
+        &state.join("run-lifecycle/2.json"),
+        &serde_json::to_vec(&entry).unwrap(),
+    )
+    .unwrap();
+
+    chain_changed(state, "run-chain").unwrap();
+
+    assert_eq!(page(state, 2).unwrap()["next_cursor"], 3);
+    assert_eq!(
+        super::super::record_file::read_json(&path).unwrap(),
+        current
+    );
+}
+
 /// Admission timeout owns the final outcome after a successful stop in either publisher.
 #[test]
 fn admission_timeout_survives_a_late_runner_write() {

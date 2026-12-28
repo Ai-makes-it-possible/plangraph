@@ -141,6 +141,155 @@ fn keeper_handler<'py>(py: &'py Python, fixture: &Fixture<'py>) -> Object<'py> {
     handler
 }
 
+/// Keep batch authority with l1 and worker and require the current claimant and epoch.
+#[test]
+fn batch_lease_verbs_preserve_roles_and_epoch_checks() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "batch_lease_verbs_preserve_roles_and_epoch_checks",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    start_daemon_without_serving(&py);
+    let clock = clock(&py, &fixture);
+    let handler = keeper_handler(&py, &fixture);
+    let auth = py.module("plangraph.keeper.auth").unwrap();
+    let login = |name, role, project| {
+        auth.method(
+            "add_principal",
+            &[
+                &fixture.conn,
+                &py.text(name).unwrap(),
+                &py.text(role).unwrap(),
+                &py.json(&[project]).unwrap(),
+            ],
+        )
+        .unwrap()
+    };
+    let first_login = login("launch-one", "l1", "demo");
+    let second_login = login("launch-two", "worker", "demo");
+    let outside_login = login("launch-outside", "worker", "else");
+    let spawner = login("launch-spawner", "spawner", "demo");
+    let send = |token: &Object<'_>, verb: &str, value: Value| {
+        let principal = auth
+            .method("authenticate", &[&fixture.conn, token])
+            .unwrap();
+        handler
+            .attr("_write")
+            .unwrap()
+            .call_preserving_error(
+                &[
+                    &py.text(verb).unwrap(),
+                    &py.json(&value).unwrap(),
+                    &principal,
+                ],
+                || Ok(()),
+            )
+            .unwrap()
+            .map(|reply| reply.decode_json::<Value>().unwrap())
+            .ok_or_else(|| py.exception_summary().unwrap())
+    };
+    let claim =
+        |login| send(login, "claim_batch", json!({"keys":[KEY]})).unwrap()["results"][0].clone();
+    let heartbeat = |login, epoch| {
+        send(
+            login,
+            "heartbeat_batch",
+            json!({"claims":[{"key":KEY,"epoch":epoch}]}),
+        )
+        .unwrap()["results"][0]
+            .clone()
+    };
+    let release = |login, epoch| send(login, "release", json!({"key":KEY,"epoch":epoch}));
+
+    assert_eq!(claim(&outside_login)["error"], "forbidden");
+    for (verb, body) in [
+        ("claim", json!({"key":KEY})),
+        ("claim_batch", json!({"keys":[KEY]})),
+    ] {
+        assert!(send(&spawner, verb, body)
+            .unwrap_err()
+            .contains("forbidden"));
+    }
+    let first = claim(&first_login);
+    let first_epoch = first["epoch"].as_u64().unwrap();
+    clock
+        .set("return_value", &py.json(&(START + 180)).unwrap())
+        .unwrap();
+    let renewed = heartbeat(&first_login, first_epoch);
+    assert_eq!(renewed["epoch"], first_epoch);
+    assert!(renewed["lease_until"].as_str() > first["lease_until"].as_str());
+
+    assert_eq!(heartbeat(&second_login, first_epoch)["error"], "forbidden");
+    fixture.sql("UPDATE items SET delegate='launch-spawner' WHERE key='demo:LAMPS'");
+    assert!(send(
+        &spawner,
+        "heartbeat_batch",
+        json!({"claims":[{"key":KEY,"epoch":first_epoch}]}),
+    )
+    .unwrap_err()
+    .contains("forbidden"));
+    assert!(release(&spawner, first_epoch)
+        .unwrap_err()
+        .contains("forbidden"));
+    fixture.sql("UPDATE items SET delegate='launch-two' WHERE key='demo:LAMPS'");
+    assert_eq!(heartbeat(&second_login, first_epoch)["epoch"], first_epoch);
+    assert!(release(&second_login, first_epoch)
+        .unwrap_err()
+        .contains("forbidden"));
+    assert_eq!(release(&first_login, first_epoch).unwrap()["key"], KEY);
+    let second = claim(&first_login);
+    let second_epoch = second["epoch"].as_u64().unwrap();
+    assert!(second_epoch > first_epoch);
+    assert_eq!(heartbeat(&first_login, first_epoch)["error"], "epoch_stale");
+    assert!(release(&first_login, first_epoch)
+        .unwrap_err()
+        .contains("epoch_stale"));
+    assert_eq!(heartbeat(&first_login, second_epoch)["epoch"], second_epoch);
+    assert_eq!(release(&first_login, second_epoch).unwrap()["key"], KEY);
+
+    fixture
+        .call(
+            "create_items",
+            "router",
+            &[json!([
+                {"project":"demo","id":"INDEX","kind":"goal","title":"Verify the index","depends_on":["STALE"]},
+                {"project":"demo","id":"STALE","title":"Stale work index","done_criteria":"The index is verified.",
+                 "description":"Why: stale.\nHow: verify."}
+            ])],
+        )
+        .unwrap();
+    let index = py
+        .json(&json!({"demo":{
+            "stale":true,"reason":"fixture index expired","commits":{},"prs":{},"branches":[]
+        }}))
+        .unwrap();
+    let stale_index = py
+        .module("unittest.mock")
+        .unwrap()
+        .attr("Mock")
+        .unwrap()
+        .call(&[], &[("return_value", &index)])
+        .unwrap();
+    fixture.store.set("_work_indexes", &stale_index).unwrap();
+    let refused = send(&first_login, "claim_batch", json!({"keys":["demo:STALE"]})).unwrap();
+    assert_eq!(refused["results"][0]["error"], "bad_state");
+    assert!(refused["results"][0]["msg"]
+        .as_str()
+        .unwrap()
+        .contains("work index unverified: fixture index expired"));
+    let forced = send(
+        &first_login,
+        "claim_batch",
+        json!({
+            "keys":["demo:STALE"],"force_stale":"fixture override"
+        }),
+    )
+    .unwrap();
+    assert!(forced["results"][0]["epoch"].as_u64().is_some(), "{forced}");
+}
+
 /// Verify the alert threshold, cross-lane work, a dated hold, and the atomic idle release.
 #[test]
 fn claim_activity_watchdog_uses_current_epoch_and_commits_one_release_incident() {

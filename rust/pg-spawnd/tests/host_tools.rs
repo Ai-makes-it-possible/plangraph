@@ -49,19 +49,17 @@ fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
 /// A pressure hold refuses builds without reporting a writable target as unwritable.
 #[test]
 fn startup_writability_reports_a_writable_target_during_a_build_hold() {
-    use pg_worker_core::disk_pressure::{record_with, Limits};
+    use pg_worker_core::disk_pressure::{record, Limits};
     use std::collections::BTreeMap;
 
     let fixture = tempfile::tempdir().unwrap();
     let state = fixture.path().join("state");
     let target = fixture.path().join("cache").join("target");
-    record_with(
+    record(
         &state,
         10,
         BTreeMap::from([(7, 4)]),
         Limits::new(5, 10, 15).unwrap(),
-        true,
-        |_| Ok(()),
     )
     .unwrap();
     let command = || {

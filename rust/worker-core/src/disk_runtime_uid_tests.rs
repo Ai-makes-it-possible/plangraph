@@ -137,6 +137,34 @@ fn observable_inventory_counts_denied_own_processes() {
     );
 }
 
+/// Pressure requires complete evidence from its own user and keeps readable foreign references.
+#[test]
+fn review_pressure_accepts_verified_foreign_unreadable_processes() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let busy = temp.path().join("busy");
+    let idle = temp.path().join("idle");
+    let proc = temp.path().join("proc");
+    fixture_process(&proc, "1", if uid == 0 { 1 } else { 0 }, &busy);
+    let inventory =
+        || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(3)).unwrap();
+    let rows = inventory();
+    assert!(rows.unreadable_processes.contains_key("1"));
+    assert_eq!(rows.pressure_block(&idle), None);
+    assert_eq!(rows.pressure_block(&busy), Some("busy"));
+    let own = fixture_process(&proc, "2", uid, temp.path());
+    assert_eq!(
+        inventory().pressure_block(&idle),
+        Some("process_inventory_unreadable")
+    );
+    fs::write(own.join("comm"), "ssh-agent").unwrap();
+    assert_eq!(
+        inventory().pressure_block(&idle),
+        Some("process_inventory_unreadable")
+    );
+}
+
 /// Exercise the service environment selection without an installed reader.
 #[test]
 fn observable_inventory_is_the_service_default() {
@@ -196,4 +224,122 @@ fn scoped_inventory_ignores_kernel_threads_without_ignoring_userspace() {
     assert!(scan().unreadable_processes.is_empty());
     stat(0);
     assert_eq!(scan().unreadable_processes["1"], "kernel");
+}
+
+/// Only missing fields from a still-live process of the cleanup user block either cleanup mode.
+#[test]
+fn hand_writer_inventory_requires_only_live_own_process_fields() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let proc = temp.path().join("proc");
+    let elsewhere = temp.path().join("elsewhere");
+    fs::create_dir(&elsewhere).unwrap();
+    let live = fixture_process(&proc, "1", uid, &elsewhere);
+    for name in ["root", "exe"] {
+        symlink(&elsewhere, live.join(name)).unwrap();
+    }
+    fs::write(live.join("maps"), "").unwrap();
+    fs::write(live.join("comm"), "live fixture").unwrap();
+    let foreign = fixture_process(&proc, "2", uid + 1, &elsewhere);
+    let exited = fixture_process(&proc, "3", uid, &elsewhere);
+    let comm = exited.join("comm");
+    let name = std::ffi::CString::new(comm.as_os_str().as_encoded_bytes()).unwrap();
+    // SAFETY: name is a terminated path in the test's private proc fixture.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let exit_during_read = std::thread::spawn(move || {
+        use std::io::Write as _;
+        let mut comm = fs::OpenOptions::new().write(true).open(comm).unwrap();
+        fs::write(exited.join("stat"), "3 (fixture) Z").unwrap();
+        comm.write_all(b"exiting fixture").unwrap();
+    });
+    let inventory =
+        || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
+    let candidate = temp.path().join("output");
+    let rows = inventory();
+    exit_during_read.join().unwrap();
+    assert!(rows.unreadable_processes.contains_key("2"));
+    assert!(!rows.unreadable_processes.contains_key("3"));
+    assert_eq!(rows.pressure_block(&candidate), None);
+    assert_eq!(
+        rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
+        None
+    );
+    fs::remove_file(live.join("exe")).unwrap();
+    let rows = inventory();
+    assert!(rows.unreadable_processes.contains_key("1"));
+    assert_eq!(
+        rows.pressure_block(&candidate),
+        Some("process_inventory_unreadable")
+    );
+    assert_eq!(
+        rows.hand_writer_blocking_reason(&candidate, Path::new(""), &[]),
+        Some("process_inventory_unreadable")
+    );
+    fs::remove_dir_all(foreign).unwrap();
+}
+
+/// Hand-writer cleanup recognizes session helpers, while drive pressure still requires their evidence.
+#[test]
+fn unreadable_session_helpers_allow_hand_writer_cleanup() {
+    // SAFETY: geteuid has no preconditions.
+    let uid = unsafe { libc::geteuid() };
+    let temp = tempfile::tempdir().unwrap();
+    let proc = temp.path().join("proc");
+    let task = |id: &str, name: &str, parent: u32, owner| {
+        let path = fixture_process(&proc, id, owner, temp.path());
+        fs::write(path.join("comm"), name).unwrap();
+        fs::write(
+            path.join("stat"),
+            format!("{id} ({name}) S {parent} {} 42\n", "0 ".repeat(17)),
+        )
+        .unwrap();
+        path
+    };
+    for (id, name, owner) in [("1", "systemd", uid), ("2", "sshd", 0)] {
+        let path = task(id, name, 0, owner);
+        for field in ["root", "exe"] {
+            symlink(temp.path(), path.join(field)).unwrap();
+        }
+        fs::write(path.join("maps"), "").unwrap();
+    }
+    for (id, name, parent) in [
+        ("3", "(sd-pam)", 1),
+        ("4", "sshd", 2),
+        ("5", "ssh-agent", 1),
+        ("6", "sshd-session", 2),
+    ] {
+        task(id, name, parent, uid);
+    }
+    let check = || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
+    let clone = temp.path().join("clone");
+    let inventory = check();
+    assert_eq!(
+        inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
+        None
+    );
+    assert_eq!(inventory.unreadable_processes["3"], "(sd-pam)");
+    assert!(!inventory.foreign_unreadable_processes.contains("3"));
+    assert_eq!(
+        inventory.pressure_block(&clone),
+        Some("process_inventory_unreadable")
+    );
+    for (name, parent) in [
+        ("cargo", 1),
+        ("unrecognized", 1),
+        ("(sd-pam)", 2),
+        ("sshd", 1),
+    ] {
+        let path = task("7", name, parent, uid);
+        let inventory = check();
+        assert_eq!(
+            inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
+            Some("process_inventory_unreadable"),
+        );
+        assert!(inventory
+            .hand_writer_inventory_error()
+            .to_string()
+            .contains(&format!("PID 7 ({name})")));
+        fs::remove_dir_all(path).unwrap();
+    }
 }

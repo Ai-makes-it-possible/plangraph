@@ -2,6 +2,53 @@ use super::*;
 use serde_json::json;
 use std::fs;
 
+#[test]
+fn only_batches_without_supplied_epochs_register_on_linux() {
+    let card = json!({"batch_steps":{},"claim_epochs":null});
+    assert!(claims_at_launch(&card, "linux"));
+    assert!(!claims_at_launch(&card, "macos"));
+    let supplied = json!({"batch_steps":{},"claim_epochs":{"demo:ONE":7}});
+    assert!(!claims_at_launch(&supplied, "linux"));
+    assert!(!claims_at_launch(&json!({}), "linux"));
+}
+
+/// A host hint carried by a local adapter cannot look like an incoming dispatch.
+#[test]
+fn batch_placement_ignores_a_local_host_marker_without_dispatch_reason() {
+    const FIXTURE: &str = "PG_TEST_BATCH_LOCAL_HOST_MARKER";
+    if std::env::var_os(FIXTURE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(FIXTURE, "1")
+            .env("PLANGRAPH_PLACED_HOST", "fixture")
+            .env_remove("PLANGRAPH_PLACEMENT_REASON")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    assert!(
+        check_batch_placement(&json!({"batch_steps":{}}), Some("fixture"), None, false).is_ok()
+    );
+}
+
+/// Run the lane check with the standard deadline and the fixture's Keeper response.
+fn admit_with(
+    state: &Path,
+    args: &Args,
+    keeper: impl FnOnce(
+        &[String],
+        Option<&Path>,
+        Option<&str>,
+    ) -> Result<bool, pg_spawnd::lane_guard::Refusal>,
+) -> Result<Args, ToolError> {
+    super::admit_with(state, args, None, keeper)
+}
+
 /// Refuse an empty writer roster before any local state or Keeper admission is needed.
 #[test]
 fn admitted_writer_roster_rejects_an_unassigned_start() {
@@ -72,7 +119,9 @@ fn matching_push_destination_does_not_authorize_a_legacy_held_lane() {
     let admit = |prompt| {
         let request = json!({"prompt":prompt, "card":card}).to_string();
         let mut out = Vec::new();
-        execute_with(&cli, request.as_bytes(), &mut out, admit_fixture)?;
+        execute_with(&cli, request.as_bytes(), &mut out, |state, args, _| {
+            admit_fixture(state, args)
+        })?;
         Ok::<Value, String>(serde_json::from_slice(&out).unwrap())
     };
     let error = admit(prompt).unwrap_err();
@@ -164,7 +213,7 @@ fn keyless_postgres_request_probes_the_checkout_root() {
     let subdir = repo.path().join("subdir");
     fs::create_dir(&subdir).unwrap();
     let card = json!({"requires_postgres_test_fixture":true});
-    check_postgres_fixture(Some(&subdir), &card, &[], |project| {
+    check_postgres_fixture(Some(&subdir), &card, &[], None, |project| {
         assert_eq!(
             project.canonicalize().unwrap(),
             repo.path().canonicalize().unwrap()

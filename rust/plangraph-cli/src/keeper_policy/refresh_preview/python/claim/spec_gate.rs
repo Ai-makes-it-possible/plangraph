@@ -55,13 +55,8 @@ impl Python {
             let native = self.scoped_callable(callback, &payload)?;
             class.set(name, &descriptor.call(&[&native], &[])?)?;
         }
-        let name = self.text("spec_gate")?;
+        bind_write_route(self, "spec_gate", &ROUTE, settings)?;
         let routes = self.module("plangraph.keeper.api_routes")?;
-        routes.attr("WRITE_VERBS")?.method("add", &[&name])?;
-        let route = self.scoped_callable(&ROUTE, settings)?;
-        routes
-            .attr("ROUTER_VERBS")?
-            .method("__setitem__", &[&name, &route])?;
         for code in ["needs_spec", "unknown"] {
             routes
                 .attr("STATUS")?
@@ -71,9 +66,26 @@ impl Python {
     }
 }
 
+/// Bind a native write route that applies its own role and scope checks.
+pub(in crate::keeper_policy::refresh_preview::python) fn bind_write_route(
+    py: &Python,
+    verb: &str,
+    callback: &'static MethodDef,
+    payload: &Object<'_>,
+) -> Result<()> {
+    let name = py.text(verb)?;
+    let routes = py.module("plangraph.keeper.api_routes")?;
+    routes.attr("WRITE_VERBS")?.method("add", &[&name])?;
+    let route = py.scoped_callable(callback, payload)?;
+    routes
+        .attr("ROUTER_VERBS")?
+        .method("__setitem__", &[&name, &route])?;
+    Ok(())
+}
+
 /// Call a method of a Keeper object. `None` leaves its Python exception pending with its type, so
 /// a refusal and a lost database connection go the Keeper's normal way.
-fn keeper<'py>(
+pub(in crate::keeper_policy::refresh_preview::python) fn keeper<'py>(
     object: &Object<'py>,
     name: &str,
     args: &[&Object<'py>],

@@ -49,7 +49,13 @@ fn exercise(name: &str, loss: Loss) {
     };
     Python::attach(|py| {
         let fixture = Fixture::new(py, loss).unwrap();
-        install(&interpreter).unwrap();
+        let config = interpreter
+            .module("types")
+            .unwrap()
+            .method("SimpleNamespace", &[])
+            .unwrap();
+        config.set("_data", &interpreter.dict().unwrap()).unwrap();
+        install(&interpreter, &config).unwrap();
         let verb = interpreter.text("apply_ops").unwrap();
         let body = interpreter
             .json(&serde_json::json!({"ops":[{"op":"close_on_decision"}]}))

@@ -149,9 +149,7 @@ fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLe
             continue;
         };
         for entry in entries.flatten() {
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
-            if !(name.starts_with(".cargo") && name.ends_with("lock")) {
+            if !is_cargo_build_lock(&entry.file_name()) {
                 continue;
             }
             let file = fs::File::open(entry.path()).ok()?;
@@ -159,6 +157,13 @@ fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLe
         }
     }
     Some(held)
+}
+
+/// Whether a leaf is a Cargo build lock, including older Cargo versions' lock names.
+#[cfg(unix)]
+pub(crate) fn is_cargo_build_lock(name: &std::ffi::OsStr) -> bool {
+    let name = name.as_encoded_bytes();
+    name.starts_with(b".cargo") && name.ends_with(b"lock")
 }
 
 /// Refuse operations requiring Cargo's locks where the target pool has no lease support.

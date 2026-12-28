@@ -9,6 +9,9 @@ web build's jail must not hold.
 A measured shortage on an eligible build drive returns `StorageFull`,
 including when refreshing a saved pin. An unavailable mount reports its
 probe error. Drives excluded by the placement rule do not trigger reclamation.
+Per-drive hygiene limits are read from the same local host profile as the
+Cargo admission settings. On WSL, the hygiene limits measure the filesystem
+holding the configured sparse disk file.
 
 Fast checks and suites use the shared compiler cache with incremental mode off.
 A leased numbered slot retains its checkout and Cargo target between runs.
@@ -174,6 +177,7 @@ launcher and Rust Cargo pool use POSIX flock on Unix and matching file sharing
 modes on Windows. Runs hold shared leases. Timer ranking takes an exclusive
 lease for each slice, and the selected candidate keeps its lease through the
 final proof and removal. Hygiene reports a held lease and keeps the candidate.
+Build concurrency and hygiene discovery recognize the same shared pool slot names.
 The lock file stays in place after release and after its target directory is removed.
 
 Hygiene resolves `PLANGRAPH_CARGO_TARGET_DIR` with the same home expansion and
@@ -390,3 +394,6 @@ also checks the space above the writer's start floor.
 Checks that do not invoke Cargo can record a legacy placement without
 allocating a target directory. Relocated pool directories still require
 ownership, mount, and write-access checks.
+a build hold.
+a build hold. A hand-writer shell can obtain the same shared-target placement with
+[`plangraph rust-build env`](../setup.md#cargo-from-a-hand-writer-clone).

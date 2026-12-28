@@ -19,6 +19,17 @@ Python seats and local preflight checks get Cargo settings from a current
 GitHub Actions toolchain setup, the setup action supplies the CI incremental
 setting before that binary is available.
 
+### Cargo from a hand-writer clone
+
+On Linux, run `plangraph rust-build env` in the clone before starting Cargo with
+that environment. It reports the host's admitted shared Cargo target along with
+the resource settings. It exits with the admission reason when placement is
+refused. The command reads the hand-writer roots from the environment or
+`$HOME/.config/plangraph/hand-writer-reaper.env`, the same file as the installed
+units, even when `XDG_CONFIG_HOME` is set.
+If the settings file is unreadable or malformed, the command reports the error
+before emitting Cargo settings.
+
 The selected user home is HOME, with USERPROFILE as a fallback. The env-file path
 is PLANGRAPH_ENV_FILE or `<home>/.config/plangraph/plangraph.env`.
 Environment loading uses process values, then env-file values, then built-in

@@ -19,6 +19,11 @@ use std::{
 
 const JOURNAL: &str = "disk-paused-builds.json";
 
+/// Read the boot identity shared by the pause journal and stopped-build monitor.
+pub(super) fn boot_id() -> io::Result<String> {
+    fs::read_to_string("/proc/sys/kernel/random/boot_id")
+}
+
 #[cfg(test)]
 #[path = "disk_pressure_builds_tests.rs"]
 mod tests;
@@ -64,7 +69,7 @@ fn control_with_ancestry(
         BTreeSet::new()
     };
 
-    let boot = fs::read_to_string("/proc/sys/kernel/random/boot_id")?;
+    let boot = boot_id()?;
     let saved = match fs::read(&journal) {
         Ok(bytes) => serde_json::from_slice::<Paused>(&bytes).map_err(io::Error::from),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Paused {
@@ -230,7 +235,7 @@ fn signal(fd: &OwnedFd, signal: libc::c_int) -> io::Result<bool> {
 }
 
 /// Check ownership before reading proc state or considering a task as a signal target.
-fn owned_task(path: &Path, uid: u32) -> io::Result<Option<ProcStat>> {
+pub(super) fn owned_task(path: &Path, uid: u32) -> io::Result<Option<ProcStat>> {
     match fs::metadata(path) {
         Ok(meta) if meta.uid() == uid => process_stat(path),
         Ok(_) => Ok(None),
@@ -362,9 +367,8 @@ fn youngest_builds(
     Ok(tasks)
 }
 
-/// Resolve Cargo's explicit destination in its process namespace before using the cwd device.
-fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
-    let command = fs::read(pid.join("cmdline"))?;
+/// Read Cargo's explicit target from either spelling of the argument.
+pub(crate) fn explicit_cargo_target(command: &[u8]) -> Option<&[u8]> {
     let mut words = command.split(|&byte| byte == 0).skip(1);
     while let Some(word) = words.next() {
         if word == b"--" {
@@ -376,8 +380,17 @@ fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
             word.strip_prefix(b"--target-dir=")
         };
         if let Some(target) = target.filter(|target| !target.is_empty()) {
-            return process_cargo_path(pid, Path::new(OsStr::from_bytes(target)));
+            return Some(target);
         }
+    }
+    None
+}
+
+/// Resolve Cargo's explicit destination in its process namespace before using the cwd device.
+fn cargo_path(pid: &Path) -> io::Result<PathBuf> {
+    let command = fs::read(pid.join("cmdline"))?;
+    if let Some(target) = explicit_cargo_target(&command) {
+        return process_cargo_path(pid, Path::new(OsStr::from_bytes(target)));
     }
     let env = fs::read(pid.join("environ"))?;
     for key in [b"CARGO_TARGET_DIR=".as_slice(), b"CARGO_BUILD_TARGET_DIR="] {

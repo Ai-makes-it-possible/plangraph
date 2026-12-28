@@ -398,6 +398,16 @@ proposal behavior until they declare `writer_models`.
 
 ## Operations
 
+With `PLANGRAPH_BASE_DECISIONS_FILE` unset or empty, the live grant uses the
+site's `keeper.decision_source`. The `log` source holds with
+`decision_log_unconfigured`. The `keeper` source reads `/v1/decision_document`
+and requires a complete document from the Keeper ledger. Configuration or read
+failures, including withheld rows, hold with `decision_unreadable`. The row
+check holds with `decision_missing`, `decision_ambiguous`, or
+`decision_withdrawn` for an absent, duplicate, or retired grant.
+A later withdrawal can retire several grants in one decision. The feeder checks
+every D-id in the list with either source.
+
 See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),
 <a id="free-disk-for-a-new-start"></a>[disk admission](writer-feeder-operation.md#free-disk-for-a-new-start),
@@ -415,6 +425,8 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="windows-task-samples"></a>[Windows samples](writer-feeder-operation.md#windows-task-samples),
 <a id="independent-admission-limits"></a>[admission limits](writer-feeder-operation.md#independent-admission-limits)
 and <a id="postgresql-test-fixture-admission"></a>[PostgreSQL fixtures](writer-feeder-operation.md#postgresql-test-fixture-admission).
+On the placed host, recording an owner incident uses the remaining writer
+admission time.
 See <a id="native-codex-quota-observations"></a>[native quota observations](writer-feeder-quota.md#native-codex-quota-observations)
 and <a id="publishing-the-quota-snapshot"></a>[snapshot publishing](writer-feeder-quota.md#publishing-the-quota-snapshot)
 for the quota producers.

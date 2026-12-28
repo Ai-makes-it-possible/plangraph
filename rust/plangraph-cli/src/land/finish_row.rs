@@ -26,13 +26,13 @@ pub struct Go<'a> {
 /// One more than the highest `D-<n>` in any of `texts`.
 pub fn next_decision(texts: &[&str]) -> u64 {
     let id = Regex::new(r"\bD-(\d+)\b").expect("static regex");
-    texts
+    let highest = texts
         .iter()
         .flat_map(|text| id.captures_iter(text))
         .filter_map(|c| c[1].parse::<u64>().ok())
         .max()
-        .unwrap_or(0)
-        + 1
+        .unwrap_or(0);
+    highest.saturating_add(1)
 }
 
 /// Free text that goes into the row: one line, no table bar, no second key block or verdict.

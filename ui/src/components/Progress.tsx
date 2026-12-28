@@ -13,7 +13,7 @@ export const countsText = (c: Counts, format: (n: number) => string = String) =>
   PARTS.map(([key, word]) => `${format(c[key])} ${word}`).join(" · ")
 
 /** Share done as a bar; then what is in work, then what waits, and the missing rest stays empty. */
-export function Progress({ counts, label = "Share done", number = false }: { counts: Counts; label?: string; number?: boolean }) {
+export function Progress({ counts, label = "Share done", number = false, doneOnly = false }: { counts: Counts; label?: string; number?: boolean; doneOnly?: boolean }) {
   const { number: format } = useFormats()
   const percent = percentDone(counts)
   const share = (n: number) => `${counts.total ? (n / counts.total) * 100 : 0}%`
@@ -29,8 +29,8 @@ export function Progress({ counts, label = "Share done", number = false }: { cou
         className="flex h-2 flex-1 overflow-hidden rounded-full bg-foreground/10"
       >
         <div className="bg-state-done" style={{ width: share(counts.done) }} />
-        <div className="bg-state-claimed" style={{ width: share(counts.running) }} />
-        <div className="bg-muted-foreground/45" style={{ width: share(counts.waiting) }} />
+        {!doneOnly && <div className="bg-state-claimed" style={{ width: share(counts.running) }} />}
+        {!doneOnly && <div className="bg-muted-foreground/45" style={{ width: share(counts.waiting) }} />}
       </div>
       {number && <span className="w-10 text-right text-sm tabular-nums">{percent === null ? "–" : `${format(percent)}%`}</span>}
     </div>

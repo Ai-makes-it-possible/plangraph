@@ -126,7 +126,13 @@ impl Drop for Claims {
     }
 }
 
-/// Read `claim_epochs`: the claims a launcher holds, as positive epochs by item key.
+/// Read a card's caller-supplied claims. Only a nonempty, valid map supplies epochs.
+pub fn supplied(card: &Value) -> Result<Option<BTreeMap<String, u64>>, Refusal> {
+    let epochs = presented(&card["claim_epochs"])?;
+    Ok((!epochs.is_empty()).then_some(epochs))
+}
+
+/// Validate a map of positive claim epochs by item key.
 pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
     let invalid = || Refusal {
         code: "batch_input",
@@ -149,9 +155,18 @@ pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
         .collect()
 }
 
-/// The claim the Keeper shows on an item, as the name of its holder. The Keeper records the
-/// claiming login, the epoch and the lease; it records no lane and no host.
-pub(crate) fn holder(show: &Value) -> String {
+/// Describe a Keeper claim when the claiming principal, epoch and lease are the only evidence.
+pub fn holder(show: &Value) -> String {
+    describe_holder(show, "")
+}
+
+/// Describe the holder of a Keeper claim without an attached run receipt.
+pub fn launch_holder(show: &Value) -> String {
+    describe_holder(show, ", run not known yet")
+}
+
+/// Format the claims named by the lane checks.
+fn describe_holder(show: &Value, hint: &str) -> String {
     let text = |field: &str| {
         show[field]
             .as_str()
@@ -162,10 +177,18 @@ pub(crate) fn holder(show: &Value) -> String {
         .as_u64()
         .map_or_else(|| "unknown".into(), |epoch| epoch.to_string());
     format!(
-        "claim of {} (epoch {epoch}, lease until {})",
+        "claim of {} (epoch {epoch}, lease until {}{hint})",
         text("claimed_by"),
         text("lease_until")
     )
+}
+
+/// Identify a claim refusal for an item that Keeper already granted to another caller.
+pub fn is_claim_collision(row: &Value) -> bool {
+    row["error"] == "conflict"
+        && row["msg"]
+            .as_str()
+            .is_some_and(|message| message.ends_with("already claimed"))
 }
 
 /// Claim every key, all or none. A key another writer claimed refuses unless an override was
@@ -218,7 +241,7 @@ pub fn take(
         };
         let message = answer["msg"].as_str().unwrap_or_default();
         match error.as_str() {
-            Some("conflict") if message.ends_with("already claimed") => {
+            Some(_) if is_claim_collision(&answer) => {
                 let show = call(Verb::Show(key)).unwrap_or(Value::Null);
                 let refusal = format!("lane_collision: {key} is held by {}", holder(&show));
                 if !override_requested {
@@ -268,7 +291,9 @@ pub fn for_run(
         .collect();
     let file = directory.join(FILE);
     let held = Held {
-        presented: presented(&card["claim_epochs"]).map_err(|refusal| refusal.message)?,
+        presented: supplied(card)
+            .map_err(|refusal| refusal.message)?
+            .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
         own: read_json(&file)
             .ok()

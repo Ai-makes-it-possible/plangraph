@@ -78,9 +78,9 @@ report for that host and surface its `alarm` or failure.
 The hygiene report's `free_bytes` is the lowest final free-space sample, with
 its mount in `free_bytes_mount`. Each device names the sampled `root` and the
 mount point, and reports start and end samples and reclaimed or projected bytes.
-A pseudo filesystem participates only when hygiene discovers an owned cleanup
-tree there. A tmpfs that holds the account's test scratch can therefore contribute
-a pressure reading. The first Linux invocation writes the deletion preview even
+A pseudo filesystem participates when it is a configured hand-writer filesystem
+or hygiene discovers an owned cleanup tree there. A tmpfs that holds the account's
+test scratch can therefore contribute a pressure reading. The first Linux invocation writes the deletion preview even
 when the service requests apply. Deletion also requires the per-host setting
 `PG_DISK_HYGIENE_DELETE=1`. The `kept` rows give the paths and reasons for retained caches.
 Zero bytes reclaimed below a device's cleanup floor queues a Keeper routing
@@ -91,6 +91,9 @@ Each alert names the affected mount and lists up to five kept paths with their
 reasons. The stall watchdog retries delivery from the private outbox until
 Keeper acknowledges the event ID. A pass that ran out of time is partial, not
 failed (see [disk hygiene under its time limit](../disk-hygiene-scan.md)).
+Failed final outer-drive probes also queue a Keeper alert for each affected
+mount, even for drives without an alarm floor. If a timeout leaves an earlier
+reading, the alert gives its value and original Unix timestamp.
 
 The timer records `started_at`, `time_to_first_removal`, and
 `first_removal_deadline_missed` alongside the device report. The first-removal
@@ -127,6 +130,44 @@ It clears once the device reaches the resume line and the projection clears.
 An unavailable configured mount or a device identity change during sampling
 preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
+If hand-writer settings are unreadable or invalid, the sampler still records
+explicitly configured writer roots and other known devices, keeps holds for
+unsampled devices, and reconciles build pauses from that snapshot. A held device
+still requests cleanup. The hygiene pass stops before discovery, and both commands
+report the settings error.
+
+### Per-drive hygiene limits
+
+Set optional `alarm_free_gb` and `cleanup_free_gb` alongside `min_free_gb` in a local
+host profile's `[[drives]]` entry. For example, a drive can set `alarm_free_gb = 17`
+and `cleanup_free_gb = 23`. These values are GiB. Each omitted key leaves its
+additional hygiene trigger disabled. The profile rejects a cleanup limit at or
+below its alarm limit when both are set.
+
+For a WSL drive, both limits read the Windows filesystem holding the profile's
+`vhdx` file. The sampler requests the hygiene service when a configured limit is
+crossed or its drive cannot be read, even when all inner filesystems are healthy.
+Hygiene reports a failed reading as an alarm and an error. Untouched targets
+remain eligible for ordinary cleanup under inner-drive and Cargo pool limits.
+
+The cleanup limit authorizes an attempt to clear idle configured Cargo output,
+including the shared target and the plan-order test target. Fresh output is
+eligible only while free space is below the cleanup limit. The existing dry-run,
+host release, and apply switches govern deletion.
+When mounts are nested, the innermost configured mount owns each target and its
+kept-path entry. Pressure cleanup preserves the mount directory itself and can
+recover parked Cargo pool slots beneath it. Pressure discovery reads parking
+folders only for pools at or below a configured mount and reports a parking fault
+against its pool while continuing discovery. Interrupted deletion and failed
+link repair preserve the credit for successful unlinks. Ordinary cleanup starts
+with fresh inner-device readings and can reconsider targets that failed
+pressure-specific checks. A target stays protected when the cleanup account's
+process evidence for it is incomplete. Final outer-drive reads run independently
+under one deadline, with timestamps taken by the workers as they read each
+volume. The receipt raises an alarm and names each mount that timed out, and
+any earlier valid reading for that mount still informs its free-space alert.
+
+### Build admission holds
 
 The hold closes native and child Cargo placement and requests
 `pg-disk-hygiene.service` immediately. Hygiene raises the cleanup floor on
@@ -152,6 +193,16 @@ the sampler cannot inspect its own process ancestry.
 If the pause journal cannot be read, the sampler logs a warning, preserves it
 and retries on the next tick. Only verified task identities receive signals.
 The sampler excludes its own process and ancestor builds from pause selection.
+Each tick also observes stopped Cargo and rustc processes owned by the worker
+account. An observed stop lasting more than ten minutes queues one host alarm
+through the same routing and attended inboxes. A gap longer than 81 seconds
+restarts the observation clock for unreported stops, allowing three missed
+20-second ticks plus the one-second accuracy window. A reported alarm stays
+active across gaps while any build that triggered it remains stopped. When those
+builds clear, the sampler writes one recovery line to the journal. Other builds
+can trigger a later alarm on their own observation clocks. If a legacy snapshot
+holds an alarm with reset clocks, the sampler carries it for the stopped identities
+in that snapshot until they clear.
 The pressure CLI smoke test uses a disposable Cargo process and a local
 cleanup-command fixture to exercise hold, opt-in and opt-out through
 `pg-disk-hygiene --sample-pressure`.

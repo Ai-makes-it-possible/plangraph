@@ -1,3 +1,4 @@
+import { PageTitle } from "@/shell/PageTitle"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { useEffect, useState, type Dispatch, type RefObject, type SetStateAction } from "react"
 import { Button } from "@/components/ui/button"
@@ -92,7 +93,7 @@ export function QuestionsPage({ questions, groups, owner, now, cameFrom, view: [
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
       <header>
-        <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
+        <PageTitle>Questions</PageTitle>
         <div className="mt-2 flex">
           <Parts history={false} />
         </div>

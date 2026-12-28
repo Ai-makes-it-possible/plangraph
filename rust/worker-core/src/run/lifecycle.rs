@@ -8,9 +8,10 @@ use serde_json::{json, Value};
 use std::fs;
 use std::io;
 use std::path::{Component, Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
+const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -86,12 +87,24 @@ pub fn published_since(state: &Path, cutoff: i64) -> io::Result<Vec<Value>> {
 
 impl<'a> Journal<'a> {
     fn open(state: &'a Path) -> io::Result<Self> {
+        Self::open_for(state, LOCK_WAIT)
+    }
+
+    /// Open with the caller's lock budget, including a single immediate attempt.
+    fn open_for(state: &'a Path, wait: Duration) -> io::Result<Self> {
         let dir = state.join("run-lifecycle");
         ensure_private_dir(&dir)?;
         #[cfg(unix)]
         fs::File::open(state)?.sync_all()?;
-        let lock = lock_with_retry(&dir.join("lock"), Duration::from_secs(3), &mut rand::rng())
-            .map_err(io::Error::other)?;
+        let lock =
+            lock_with_retry(&dir.join("lock"), wait, &mut rand::rng()).map_err(
+                |error| match error {
+                    crate::lockfile::LockError::Timeout if wait.is_zero() => {
+                        io::ErrorKind::WouldBlock.into()
+                    }
+                    error => io::Error::other(error),
+                },
+            )?;
         Ok(Self {
             state,
             dir,
@@ -155,6 +168,22 @@ impl<'a> Journal<'a> {
             return Ok(published + 1);
         }
         Ok(published)
+    }
+
+    fn append(&self, published: u64, path: &Path, record: &Value) -> io::Result<()> {
+        if !valid_relative(path) || !record["run_id"].as_str().is_some_and(valid_run_id) {
+            return Err(invalid("invalid lifecycle record identity"));
+        }
+        let entry = Entry {
+            path: path.to_owned(),
+            record: record.clone(),
+        };
+        let seq = published
+            .checked_add(1)
+            .filter(|seq| *seq < u64::MAX)
+            .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
+        durable_write(&self.row_path(seq), &serde_json::to_vec(&entry)?)?;
+        self.complete(seq, &entry)
     }
 }
 
@@ -228,9 +257,55 @@ pub fn recover(state: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Inspect the projected record under the journal lock without waiting or recovering.
+pub fn try_inspect(
+    state: &Path,
+    path: &Path,
+    inspect: impl FnOnce(&Value) -> io::Result<()>,
+) -> io::Result<Value> {
+    let _journal = Journal::open_for(state, Duration::ZERO)?;
+    let current =
+        super::record_file::read_json(path).map_err(|_| invalid("invalid lifecycle record"))?;
+    inspect(&current)?;
+    Ok(current)
+}
+
+/// Inspect the recovered record and optionally publish an update without waiting for the lock.
+pub fn try_update(
+    state: &Path,
+    path: &Path,
+    update: impl FnOnce(&Value) -> io::Result<Option<Value>>,
+) -> io::Result<Value> {
+    let relative = path
+        .strip_prefix(state)
+        .ok()
+        .filter(|path| valid_relative(path))
+        .ok_or_else(|| invalid("invalid lifecycle record path"))?;
+    let journal = Journal::open_for(state, Duration::ZERO)?;
+    let published = journal.recover()?;
+    let current =
+        super::record_file::read_json(path).map_err(|_| invalid("invalid lifecycle record"))?;
+    let Some(next) = update(&current)? else {
+        return Ok(current);
+    };
+    if next["run_id"] != current["run_id"] || settled_stop_wins(&current, &next) {
+        return Err(invalid("lifecycle update changed a settled record"));
+    }
+    journal.append(published, relative, &next)?;
+    Ok(next)
+}
+
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.
 pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
-    publish_snapshot(state, path, record, None)
+    if super::record::native_supervisor_signalled(record) {
+        let mut orphaned = record.clone();
+        if record["error"].is_null() || record["error"] == record["reason"] {
+            orphaned["error"] = json!("orphaned");
+        }
+        orphaned["reason"] = json!("orphaned");
+        return publish_snapshot(state, path, &orphaned, None, None, || Ok(()));
+    }
+    publish_snapshot(state, path, record, None, None, || Ok(()))
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -240,7 +315,54 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before))
+    publish_snapshot(state, path, after, Some(before), None, || Ok(()))
+}
+
+/// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
+pub fn publish_recovered_before(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    cutoff: Instant,
+) -> io::Result<()> {
+    publish_recovered_checked(state, path, before, after, Some(cutoff), || {
+        if Instant::now() >= cutoff {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        Ok(())
+    })
+}
+
+/// Apply a recovered snapshot after checking its deadline under the journal lock.
+pub fn publish_recovered_checked(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+    cutoff: Option<Instant>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    publish_snapshot(state, path, after, Some(before), cutoff, check)
+}
+
+/// Wake lifecycle consumers when a chain file changed without changing the run's status.
+pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    let path = super::record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("record.json");
+    let journal = Journal::open(state)?;
+    let published = journal.recover()?;
+    match super::record_file::read_json(&path) {
+        Ok(row) => {
+            let relative = path
+                .strip_prefix(state)
+                .map_err(|_| invalid("record outside state root"))?;
+            journal.append(published, relative, &row)
+        }
+        Err(super::record_file::ReadError::Missing) => Ok(()),
+        Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
+    }
 }
 
 /// Use the journal for native records and serialize legacy cancellation projections in place.
@@ -329,6 +451,8 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
+    cutoff: Option<Instant>,
+    check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
@@ -336,13 +460,17 @@ fn publish_snapshot(
     if !valid_relative(relative) || !record["run_id"].as_str().is_some_and(valid_run_id) {
         return Err(invalid("invalid lifecycle record identity"));
     }
-    let journal = Journal::open(state)?;
+    let wait = cutoff.map_or(LOCK_WAIT, |end| {
+        LOCK_WAIT.min(end.saturating_duration_since(Instant::now()))
+    });
+    let journal = Journal::open_for(state, wait)?;
     let published = journal.recover()?;
     let previous =
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if expected.is_some() && previous.as_ref() != expected {
         return Ok(());
     }
+    check()?;
     if let Some(saved) = previous {
         if settled_stop_wins(&saved, record) {
             return if saved["run_kind"] == "native-codex" {
@@ -354,47 +482,21 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if projection(&saved) == projection(record) {
+        // A new supervisor must be recoverable before it can take responsibility for the run.
+        if projection(&saved) == projection(record)
+            && saved["supervisor_pid"] == record["supervisor_pid"]
+            && saved["supervisor_pid_start"] == record["supervisor_pid_start"]
+        {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }
-    let entry = Entry {
-        path: relative.to_owned(),
-        record: record.clone(),
-    };
-    let seq = published
-        .checked_add(1)
-        .filter(|seq| *seq < u64::MAX)
-        .ok_or_else(|| invalid("lifecycle sequence exhausted"))?;
-    durable_write(&journal.row_path(seq), &serde_json::to_vec(&entry)?)?;
-    journal.complete(seq, &entry)
+    journal.append(published, relative, record)
 }
 
-pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
-    if !state.join("run-lifecycle").exists() && cursor == 0 {
-        return Ok(json!({"rows": [], "next_cursor": 0, "more": false, "review_projection": 1}));
-    }
-    let journal = Journal::open(state)?;
-    let published = journal.recover()?;
-    if cursor > published {
-        return Err(invalid("lifecycle cursor is ahead of this host"));
-    }
-    let end = published.min(cursor.saturating_add(PAGE_SIZE));
-    let mut rows = Vec::new();
-    while cursor < end {
-        cursor += 1;
-        let entry = journal
-            .row(cursor)?
-            .ok_or_else(|| invalid("missing lifecycle entry"))?;
-        let mut row = projection(&entry.record);
-        row["seq"] = json!(cursor);
-        rows.push(row);
-    }
-    Ok(
-        json!({"rows": rows, "next_cursor": cursor, "more": cursor < published,
-        "review_projection": 1}),
-    )
-}
+#[path = "lifecycle_page.rs"]
+mod paging;
+pub use paging::page;
+
 #[cfg(test)]
 #[path = "lifecycle_tests.rs"]
 mod tests;

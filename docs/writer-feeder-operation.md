@@ -226,10 +226,10 @@ decision number keep the tick dry, and so does a tick without `--live-facts`; th
 
 ### The decision that permits it
 
-The number in the file permits nothing by itself. Every live tick fetches the origin main of the
-decision log that `PLANGRAPH_BASE_DECISIONS_FILE` names (the log the spawner reads its waivers
-from) and reads that one row with the Keeper's decision reader. The decision cell of the row must
-hold exactly one token of this form, with single spaces and the full 40 digit commit id:
+With the `log` source, each live tick fetches origin main of the log named by
+`PLANGRAPH_BASE_DECISIONS_FILE`. With the `keeper` source, it reads the Keeper ledger and
+only the router can record a live grant. The decision cell must hold exactly one token
+of this form, with single spaces and the full 40 digit commit id:
 
 ```text
 Feeder-Live: <host id> <full commit id>

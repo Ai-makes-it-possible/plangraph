@@ -4,7 +4,7 @@ use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict, PyList, PyString, PyTuple},
 };
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::BTreeSet};
 
 #[derive(Clone, Default)]
 pub(super) enum Rows {
@@ -12,7 +12,22 @@ pub(super) enum Rows {
     Detached,
     ReadOnly,
     Cancel,
-    Edit(String),
+    Edit(String, Option<EditInputs>),
+    Create {
+        gates: BTreeSet<String>,
+        fixes: BTreeSet<String>,
+    },
+    Caps {
+        gates: BTreeSet<String>,
+        deps: BTreeSet<String>,
+    },
+}
+
+#[derive(Clone, Default)]
+pub(super) struct EditInputs {
+    pub(super) deps: BTreeSet<String>,
+    pub(super) fixes: Option<String>,
+    pub(super) include_current_deps: bool,
 }
 
 thread_local! {
@@ -21,15 +36,17 @@ thread_local! {
 
 /// Scope the explicit read-only and single-row-edit callers.
 pub(super) fn install(interpreter: &Interpreter, store: &Bound<'_, PyAny>) -> PyResult<()> {
-    for name in [
-        "_create",
-        "_check_definition_dependency_caps",
-        "_final_validation",
-    ] {
-        wrap(interpreter, store, name, read_only)?;
-    }
+    wrap(interpreter, store, "_final_validation", read_only)?;
     wrap(interpreter, store, "_cancel", cancel)?;
     wrap(interpreter, store, "_cancel_repairs", read_only)?;
+    wrap(interpreter, store, "_create", create)?;
+    wrap(interpreter, store, "_under_gate", under_gate)?;
+    wrap(
+        interpreter,
+        store,
+        "_check_definition_dependency_caps",
+        caps,
+    )?;
     wrap(interpreter, store, "_edit", edit)?;
     wrap(interpreter, store, "_recheck_change_under_lock", recheck)?;
     let py = store.py();
@@ -129,14 +146,115 @@ fn edit(
     args: &Bound<'_, PyTuple>,
     kwargs: Option<&Bound<'_, PyDict>>,
 ) -> PyResult<Py<PyAny>> {
-    let mode = if let Ok(key) = args.get_item(2).and_then(|key| key.extract()) {
-        Rows::Edit(key)
+    let store = args.get_item(0)?;
+    if active(&store).is_none_or(|batch| !batch.in_transaction()) || args.len() < 4 {
+        return original.call(args, kwargs).map(Bound::unbind);
+    }
+    let mode = if let Ok(key) = args.get_item(2).and_then(|key| key.extract::<String>()) {
+        let fields = args.get_item(3)?;
+        let mut inputs = edit_inputs(&fields)?;
+        if let (Some(inputs), Some(crate::spec::prerequisite_git::Policy::Verified(policy))) = (
+            &mut inputs,
+            super::super::spec_prerequisites::observed_spec(&key),
+        ) {
+            inputs.include_current_deps = !policy.items.is_empty();
+            inputs.deps.extend(policy.items);
+        }
+        if store
+            .call_method1("resolve_key", (&key,))?
+            .extract::<String>()?
+            != key
+        {
+            Rows::Detached
+        } else {
+            Rows::Edit(key, inputs)
+        }
     } else {
         Rows::Detached
     };
     scoped(original, args, kwargs, mode)
 }
 
+/// An unexpanded replacement form uses the general graph loan.
+fn edit_inputs(fields: &Bound<'_, PyAny>) -> PyResult<Option<EditInputs>> {
+    let Ok(fields) = fields.cast::<PyDict>() else {
+        return Ok(None);
+    };
+    let mut inputs = EditInputs::default();
+    if let Some(deps) = fields.get_item("depends_on")? {
+        if !deps.is_instance_of::<PyList>() && !deps.is_instance_of::<PyTuple>() {
+            return Ok(None);
+        }
+        for dep in deps.try_iter()? {
+            if let Ok(dep) = dep?.extract() {
+                inputs.deps.insert(dep);
+            }
+        }
+    }
+    inputs.fixes = fields
+        .get_item("fixes")?
+        .and_then(|value| value.extract().ok());
+    Ok(Some(inputs))
+}
+
+/// Collect attachments and fix targets from the definitions the Store normalized.
+fn create(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    scoped(
+        original,
+        args,
+        kwargs,
+        Rows::Create {
+            gates: BTreeSet::new(),
+            fixes: BTreeSet::new(),
+        },
+    )
+}
+
+/// Capture a successfully checked gate and the definition that names it.
+fn under_gate(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let gate = original.call(args, kwargs)?;
+    ROWS.with(|rows| -> PyResult<()> {
+        if let Rows::Create { gates, fixes } = &mut *rows.borrow_mut() {
+            if !gate.is_none() {
+                gates.insert(gate.get_item("key")?.extract()?);
+            }
+            if let Ok(fix) = args.get_item(2)?.get_item("fixes")?.extract() {
+                fixes.insert(fix);
+            }
+        }
+        Ok(())
+    })?;
+    Ok(gate.unbind())
+}
+
+/// Loan the current targets, attachment gates, and split-gate suggestions.
+fn caps(
+    original: &Bound<'_, PyAny>,
+    args: &Bound<'_, PyTuple>,
+    kwargs: Option<&Bound<'_, PyDict>>,
+) -> PyResult<Py<PyAny>> {
+    let mut deps = BTreeSet::new();
+    let mut gates = BTreeSet::new();
+    if active(&args.get_item(0)?).is_some_and(|batch| batch.in_transaction()) {
+        for definition in args.get_item(1)?.try_iter()? {
+            let dependencies: Vec<String> = definition?.get_item("depends_on")?.extract()?;
+            deps.extend(dependencies);
+        }
+        for attachment in args.get_item(2)?.try_iter()? {
+            let gate: String = attachment?.get_item(1)?.get_item("key")?.extract()?;
+            gates.extend([format!("{gate}-A"), format!("{gate}-B"), gate]);
+        }
+    }
+    scoped(original, args, kwargs, Rows::Caps { gates, deps })
+}
 /// Restore the borrow mode after every call, including a refused mutation.
 fn scoped(
     original: &Bound<'_, PyAny>,
@@ -173,9 +291,10 @@ fn recheck(
     let deps = args.get_item(2)?;
     let derived = args.get_item(3)?.is_truthy()?;
     let (index, previous) = batch.dependency_index(&store, key.to_str()?, &deps, derived)?;
-    store.call_method1("_check_dependency_cap", (&key, deps, index, previous))?;
+    store.call_method1("_check_dependency_cap", (&key, &deps, index, previous))?;
     let names = PyDict::new(py);
     names.set_item("affected", PyTuple::new(py, [&key])?)?;
     store.call_method("_validate_change", (py.None(), py.None()), Some(&names))?;
+    batch.stage_edges(&store, key.to_str()?, &deps)?;
     Ok(py.None())
 }

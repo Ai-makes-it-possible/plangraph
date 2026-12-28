@@ -11,6 +11,10 @@ use std::{
     cell::Cell,
     fs, io,
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Arc,
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -24,7 +28,7 @@ pub(super) struct Fixture {
     pub state: PathBuf,
     pub scratch: PathBuf,
     /// Set once a pass has sampled its devices, which ends its discovery.
-    pub sampled: Cell<bool>,
+    pub sampled: Arc<AtomicBool>,
 }
 
 impl Fixture {
@@ -45,7 +49,7 @@ impl Fixture {
             trees,
             state,
             scratch,
-            sampled: Cell::new(false),
+            sampled: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -73,6 +77,7 @@ impl Fixture {
             "1",
         ]
         .map(str::to_owned);
+        let sampled = self.sampled.clone();
         execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -84,8 +89,8 @@ impl Fixture {
             budget,
             Duration::ZERO,
             inventory,
-            |_| {
-                self.sampled.set(true);
+            move |_| {
+                sampled.store(true, Relaxed);
                 Ok(DiskSpace {
                     free: 0,
                     total: 100,
@@ -229,7 +234,7 @@ fn five_thousand_small_folders_and_two_large_targets_report_both_targets() {
     let passed = Cell::new(Duration::ZERO);
     let start = Instant::now();
     let clock = || {
-        if fixture.sampled.get() {
+        if fixture.sampled.load(Relaxed) {
             passed.set(passed.get() + Duration::from_secs(1));
         }
         start + passed.get()

@@ -50,7 +50,7 @@ pub(super) fn watch_read_closures(py: Python<'_>, closed: Arc<AtomicUsize>) -> P
 }
 
 /// Locate dependencies installed in the active Python used by the PostgreSQL CI job.
-pub(super) fn install_packages(py: Python<'_>) -> PyResult<()> {
+pub(crate) fn install_packages(py: Python<'_>) -> PyResult<()> {
     let mut command = super::test_python::command();
     command.args(["-m", "sysconfig"]);
     let output = pg_worker_core::test_process::execute(
