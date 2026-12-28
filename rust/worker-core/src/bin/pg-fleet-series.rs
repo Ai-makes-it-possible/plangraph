@@ -2,15 +2,15 @@
 use pg_worker_core::{fleet_collect, host_projection::config_dir, hosts::HostRegistry};
 use std::{env, io, path::PathBuf, process::ExitCode};
 
-/// Report the version before resolving any host state, or collect a sample for the local identity.
+/// Report the version, resolve the local ID, or sample the fleet from this host.
 fn run() -> io::Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args == ["--version"] {
         println!("pg-fleet-series {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if args != ["sample"] {
-        return Err(io::Error::other("usage: pg-fleet-series sample"));
+    if args != ["sample"] && args != ["self-id"] {
+        return Err(io::Error::other("usage: pg-fleet-series sample|self-id"));
     }
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|home| !home.is_empty())
@@ -29,6 +29,13 @@ fn run() -> io::Result<()> {
         {
             return Err(io::Error::other("collector registry identity mismatch"));
         }
+    }
+    if args == ["self-id"] {
+        if registry.self_host.trim().is_empty() {
+            return Err(io::Error::other("registry self identity is empty"));
+        }
+        println!("{}", local.id);
+        return Ok(());
     }
     let state = fleet_collect::state_path(&home, |key| env::var_os(key));
     let sample = fleet_collect::collect_local(&registry, &state);

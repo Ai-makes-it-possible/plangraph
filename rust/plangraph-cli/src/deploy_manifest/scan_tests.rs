@@ -1,6 +1,46 @@
 use super::tests::{bins, set};
 use super::*;
 
+/// Work roles get only their own readiness probe, and an empty identity fails closed.
+#[test]
+fn work_host_readiness_is_local() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let manifest = Manifest::load_from_repo(&repo).unwrap();
+    let unit = |name| manifest.unit.iter().find(|unit| unit.name == name).unwrap();
+    let work = unit("host-ready-self");
+    assert_eq!(work.hosts, ["worker", "wsl"]);
+    assert!(unit("pg-fleet-series")
+        .hosts
+        .iter()
+        .all(|role| work.hosts.contains(role) || unit("host-ready").hosts.contains(role)));
+    let service =
+        std::fs::read_to_string(repo.join("deploy/host-ready-self/host-ready-self.service"))
+            .unwrap();
+    let command = service.split("ExecStart=:/bin/sh -ec '").nth(1).unwrap();
+    let (script, _) = command.split_once("' host-ready-self ").unwrap();
+    assert!(script.contains(r#"export PLANGRAPH_HOST_NAME="$id""#));
+    if cfg!(unix) {
+        let run = |script: &str, lookup| {
+            std::process::Command::new("/bin/sh")
+                .args(["-ec", script, "host-ready-self", lookup])
+                .output()
+                .unwrap()
+        };
+        let output = run(script, "/bin/true");
+        assert_eq!(output.status.code(), Some(1));
+        assert_eq!(output.stderr, b"host-ready-self: empty local host id\n");
+        let probe = run(
+            &script.replace("/usr/bin/python3", "/bin/echo"),
+            "/bin/echo",
+        );
+        assert!(probe.status.success());
+        assert_eq!(
+            probe.stdout,
+            b"-m plangraph.spawner.host_ready --host self-id\n"
+        );
+    }
+}
+
 /// A temporary repository with `tracked` committed to the index and `untracked` only on disk.
 pub(super) fn repo_with(tracked: &[(&str, &str)], untracked: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();

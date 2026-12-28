@@ -61,7 +61,6 @@ pub(super) fn bins(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
-/// Every fleet sampler needs a current local readiness report.
 #[test]
 fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -72,17 +71,7 @@ fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
         .iter()
         .find(|unit| unit.name == "host-ready")
         .unwrap();
-    let sampler = manifest
-        .unit
-        .iter()
-        .find(|unit| unit.name == "pg-fleet-series")
-        .unwrap();
-    assert!(
-        sampler.hosts.iter().all(|role| unit.hosts.contains(role)),
-        "host-ready roles {:?} must cover pg-fleet-series roles {:?}",
-        unit.hosts,
-        sampler.hosts
-    );
+    assert_eq!(unit.hosts, ["keeper"]);
     assert_eq!(unit.enable_unit().unwrap(), "host-ready.timer");
     assert_eq!(unit.service_unit().as_deref(), Some("host-ready.service"));
     let service = read("deploy/host-ready/host-ready.service");

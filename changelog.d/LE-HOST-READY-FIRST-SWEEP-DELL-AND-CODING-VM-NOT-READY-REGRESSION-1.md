@@ -1,1 +1,1 @@
-- Automatic host sync starts the readiness timer on worker and WSL hosts so fleet sampling can use fresh local reports for placement.
+- Worker and WSL hosts refresh their own placement readiness through host sync. The keeper continues to sweep the fleet.

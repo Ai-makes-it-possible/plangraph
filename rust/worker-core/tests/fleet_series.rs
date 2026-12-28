@@ -32,7 +32,7 @@ fn version_works_without_host_configuration() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(
             output.stderr,
-            b"pg-fleet-series: usage: pg-fleet-series sample\n"
+            b"pg-fleet-series: usage: pg-fleet-series sample|self-id\n"
         );
     }
 }

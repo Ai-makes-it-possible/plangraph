@@ -14,6 +14,7 @@ The same observations feed the [placement request](feeder-decision-evidence.md#p
 Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
 Its rollout probe uses `pg-fleet-series --version`, which prints the binary name
 and version without reading or writing host state.
+`pg-fleet-series self-id` prints the canonical registry self ID for the local readiness service.
 Check that `systemctl --user is-active pg-fleet-series.timer` succeeds and that
 the newest row in this host's history is reachable and at most 120 seconds old.
 

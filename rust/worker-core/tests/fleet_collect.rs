@@ -304,17 +304,18 @@ case "$6" in
 esac
 "#,
     );
-    let sample = || {
+    let run = |verb| {
         Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
             .env_clear()
             .env("HOME", home.path())
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PATH", &bin)
-            .arg("sample")
+            .arg(verb)
             .output()
             .unwrap()
     };
-    let reply = sample();
+    assert_eq!(run("self-id").stdout, b"fern\n");
+    let reply = run("sample");
     assert!(reply.status.success(), "{reply:?}");
     let output = String::from_utf8(reply.stdout).unwrap();
     let lines: Vec<serde_json::Value> = output
@@ -378,7 +379,7 @@ esac
         .unwrap()
         .remove("wsl_distro");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    let posix = sample();
+    let posix = run("sample");
     assert!(posix.status.success(), "{posix:?}");
     let stdout = String::from_utf8(posix.stdout).unwrap();
     let peer: serde_json::Value = serde_json::from_str(stdout.lines().nth(1).unwrap()).unwrap();
@@ -390,7 +391,7 @@ esac
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     fs::remove_file(state.join("fleet/local.json")).unwrap();
     fs::create_dir(state.join("fleet/local.json")).unwrap();
-    let failed = sample();
+    let failed = run("sample");
     assert!(!failed.status.success(), "{failed:?}");
     let outage: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
     assert_eq!(outage["collected"], false);

@@ -288,9 +288,17 @@ name = "host-ready"
 owner = "attended-impl"
 dir = "host-ready"
 files = ["host-ready.service", "host-ready.timer"]
-hosts = ["keeper", "worker", "wsl"]
+hosts = ["keeper"]
 env_files = ["plangraph.env"]
-first_run = "systemctl --user is-active host-ready.timer succeeds and the sweep refreshes the local host's readiness file"
+first_run = "systemctl --user start host-ready.service journals a verdict and refreshes the readiness file for each registry candidate"
+
+[[unit]]
+name = "host-ready-self"
+dir = "host-ready-self"
+files = ["host-ready-self.service", "host-ready-self.timer"]
+hosts = ["worker", "wsl"]
+env_files = ["plangraph.env"]
+first_run = "systemctl --user start host-ready-self.service succeeds and the local readiness file has a checked_at after the service started"
 
 [[unit]]
 name = "plangraph-agents-view"

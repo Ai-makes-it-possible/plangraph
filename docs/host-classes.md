@@ -11,7 +11,9 @@ On every class a `plangraph.env` line written by hand wins over the host profile
 
 The class does not select setup work. The [fleet setup components](setup-components.md)
 select hosts by platform, registry id and deployment role.
-Hosts in the keeper, worker and WSL deployment roles run `host-ready.timer`, which refreshes the local readiness report that writer placement reads.
+The keeper role runs the fleet sweep (`host-ready.timer`). Host sync enables
+`host-ready-self.timer` on worker and WSL hosts to refresh the local report that writer placement reads.
+On the new host, `systemctl --user start host-ready-self.service` must succeed with `checked_at` after the start.
 
 The class does not say what a computer serves either. The optional `serves` on its registry
 entry limits what its spawner's [readiness](../deploy/systemd/README.md) requires.

@@ -500,8 +500,8 @@ Role files, the registry, and the generated host projections share
 When a host entry supplies `state_dir`, the generator includes it in both published host files. Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
-Restart the affected spawner units. Run
-`python3 -m plangraph.spawner.host_ready --json` on each placement origin.
+Restart the affected spawner units. Run the fleet readiness sweep with
+`python3 -m plangraph.spawner.host_ready --json` on the keeper.
 Confirm each host reports a trusted checkout, matching main SHA, working
 tools and login, a pre-push test interpreter (the checkout's `.venv`, else
 `PREFLIGHT_PYTHON`, else `python3`, resolved as the hook does) with `pytest` and `xdist`, the probe process's umask and the `UMask` of the host's
@@ -510,7 +510,7 @@ ten-minute freshness window expires, and the `package-readiness` record before
 its 120-second window expires.
 
 The deploy manifest assigns the `host-ready.service` and `host-ready.timer`
-user units to the keeper, worker and WSL roles. Install the files from `deploy/host-ready/` in
+user units to the keeper role. Install the files from `deploy/host-ready/` in
 the orchestration user's `~/.config/systemd/user/`, run `systemctl --user
 daemon-reload`, then enable `host-ready.timer` with `systemctl --user enable
 --now host-ready.timer`. The timer starts a sweep 30 seconds after boot and
