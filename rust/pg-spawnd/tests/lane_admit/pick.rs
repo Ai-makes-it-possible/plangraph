@@ -80,7 +80,7 @@ case "$1" in
     printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3" "$epoch"
     ;;
   heartbeat-batch)
-    test "$2" = --claim && test "$3" = "$FIXTURE_ITEM" && test "$4" = "$epoch" && test -f "$FIXTURE_STATE/held" || exit 95
+    test "$2" = --json && test "$3" = --claim && test "$4" = "$FIXTURE_ITEM" && test "$5" = "$epoch" && test -f "$FIXTURE_STATE/held" || exit 95
     if [ "$FIXTURE_CLAIM_SERVICE" = 1 ]; then
       touch "$FIXTURE_STATE/service-renewed"
     elif [ -f "$FIXTURE_STATE/wait-for-service-renew" ]; then
@@ -90,7 +90,7 @@ case "$1" in
       done
       test -f "$FIXTURE_STATE/service-renewed" || exit 95
     fi
-    printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3" "$epoch"
+    printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$4" "$epoch"
     ;;
   release)
     test "$3" = "$FIXTURE_ITEM" && test "$PG_EPOCH" = "$epoch" && rm "$FIXTURE_STATE/held" || exit 95
