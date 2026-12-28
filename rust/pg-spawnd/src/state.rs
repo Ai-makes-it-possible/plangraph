@@ -8,5 +8,13 @@ pub const WRITER_ADMISSION_LOCK: &str = "native-writer-admission.lock";
 
 /// Serialize writer admission while the host's policy and inventory are read.
 pub fn writer_admission_lock(state: &Path) -> Result<LockGuard, LockError> {
-    lock_private(&state.join(WRITER_ADMISSION_LOCK), Duration::from_secs(120))
+    writer_admission_lock_for(state, Duration::from_secs(120))
+}
+
+/// Take the same host lock within the registration's remaining budget.
+pub fn writer_admission_lock_for(state: &Path, budget: Duration) -> Result<LockGuard, LockError> {
+    lock_private(
+        &state.join(WRITER_ADMISSION_LOCK),
+        budget.min(Duration::from_secs(120)),
+    )
 }

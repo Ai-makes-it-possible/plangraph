@@ -335,7 +335,10 @@ impl Host {
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
         prompt.push_str(&inventory);
         let messages = self.git(&[
+            "-c",
+            pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
             "log",
+            "--no-merges",
             "--reverse",
             "--topo-order",
             "-z",

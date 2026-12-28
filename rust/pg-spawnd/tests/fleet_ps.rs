@@ -4,6 +4,8 @@
 mod common;
 #[path = "common/installed_mcp.rs"]
 mod installed_mcp;
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "fleet_ps/waits.rs"]
 mod waits;
 
@@ -12,6 +14,7 @@ use installed_mcp::Shim;
 use pg_worker_core::{executable_test_support::write_executable, run::lifecycle};
 use serde_json::{json, Value};
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -25,7 +28,7 @@ fn spawnd_genconfig_serves_remote_checkout_sources() {
     let root = tempfile::tempdir().unwrap();
     let registry = root.path().join("hosts.json");
     fs::write(&registry, r#"{"hosts":[{"id":"fixture","aliases":["worker"],"os":"linux","transport":"ssh","repos":{"plangraph":{"root":"/srv/fixture"}},"caps":{"mem_floor_mb":1}}]}"#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+    let output = Command::new(spawnd_env::spawnd_binary())
         .args(["genconfig", "sources", "--registry"])
         .arg(registry)
         .output()
@@ -75,6 +78,9 @@ case "$1" in
         printf '%s\n' "$3" > "$FIXTURE_CURSOR"
         cat "$FIXTURE_RESPONSE"
         ;;
+    result)
+        cat "$FIXTURE_RECEIPTS/$2"
+        ;;
     spawn)
         if test -n "${FIXTURE_REVIEW_GROUP:-}"; then
             for flag in "$@"; do
@@ -109,7 +115,7 @@ esac
     }
 
     /// Use the real binary with a fixture transport and private state.
-    fn command(&self, program: &str) -> Command {
+    fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);
         command
             .env_clear()
@@ -117,6 +123,7 @@ esac
             .env("PATH", "/usr/bin:/bin")
             .env("PG_SPAWND_ADAPTER", self.root.path().join("adapter"))
             .env("FIXTURE_RESPONSE", &self.response)
+            .env("FIXTURE_RECEIPTS", self.root.path().join("receipts"))
             .env("FIXTURE_CURSOR", self.root.path().join("cursor.json"))
             .env("FIXTURE_PUBLISHER", self.root.path().join("publisher"))
             .env("PLANGRAPH_SPAWN_STATE", &self.state);
@@ -126,6 +133,17 @@ esac
     /// Replay only the owner page associated with the given input cursor.
     fn page(&self, cursor: u64) {
         let page = lifecycle::page(&self.owner, cursor).unwrap();
+        let receipts = self.root.path().join("receipts");
+        fs::create_dir_all(&receipts).unwrap();
+        for row in page["rows"].as_array().unwrap() {
+            let id = row["run_id"].as_str().unwrap();
+            let path = self.owner.join("runs").join(id).join("record.json");
+            let mut receipt: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+            receipt["host"] = json!("owner-fixture");
+            receipt["origin_receipt"] = json!(true);
+            receipt["overflow_remote"] = json!(true);
+            fs::write(receipts.join(id), receipt.to_string()).unwrap();
+        }
         self.respond(page);
     }
 
@@ -138,7 +156,7 @@ esac
     /// Read a command's JSON, including a terminal failure's record.
     fn query(&self, args: &[&str], code: i32) -> Value {
         let output = self
-            .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+            .command(spawnd_env::spawn_binary())
             .args(args)
             .output()
             .unwrap();
@@ -155,8 +173,8 @@ esac
     /// Launch the installed MCP shim against a disposable server.
     fn mcp(&self) -> (ChildGuard, Shim) {
         Shim::start(
-            self.command(env!("CARGO_BIN_EXE_pg-spawnd")),
-            self.command(env!("CARGO_BIN_EXE_plangraph-spawn")),
+            self.command(spawnd_env::spawnd_binary()),
+            self.command(spawnd_env::spawn_binary()),
             &self.root.path().join("spawnd.sock"),
         )
     }
@@ -273,6 +291,7 @@ fn owner_mcp_spawn_wait_status_and_ps() {
     );
     fleet.page(0);
     let (_daemon, mut shim) = fleet.mcp();
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 1);
     let spawned = shim.run_tool(
         "plangraph_agent_spawn",
         json!({

@@ -425,6 +425,8 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="windows-task-samples"></a>[Windows samples](writer-feeder-operation.md#windows-task-samples),
 <a id="independent-admission-limits"></a>[admission limits](writer-feeder-operation.md#independent-admission-limits)
 and <a id="postgresql-test-fixture-admission"></a>[PostgreSQL fixtures](writer-feeder-operation.md#postgresql-test-fixture-admission).
+On the placed host, recording an owner incident uses the remaining writer
+admission time.
 See <a id="native-codex-quota-observations"></a>[native quota observations](writer-feeder-quota.md#native-codex-quota-observations)
 and <a id="publishing-the-quota-snapshot"></a>[snapshot publishing](writer-feeder-quota.md#publishing-the-quota-snapshot)
 for the quota producers.

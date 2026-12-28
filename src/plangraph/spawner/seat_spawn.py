@@ -270,6 +270,7 @@ def admit(service, options, *, card=None, preview=False):
     native = (card or {}).get('run_kind') == 'native-codex'
     config = overflow.placement_config(registry, None if native else role)
     local, orchestration_only = overflow.placement_policy(registry, config)
+    if 'batch_steps' in (card or {}) and overflow.lane_admit(service, card, '', placement={}) != ['batch-placement-checked']: raise SpawnRefused('installed pg-spawnd is too old for batch placement checks')
     development_last_resort = overflow.local_development_refused(registry, role)
     remote_first = orchestration_only or development_last_resort
     state = getattr(service, 'state', None)
@@ -535,6 +536,7 @@ def admit(service, options, *, card=None, preview=False):
                     record['retry_at'] = time.time() + admission_poll()
                 break
             name = decision.host
+            if 'batch_steps' in (card or {}): options['_writer_queue'], queued = queued, None; overflow.lane_admit(service, card, '', placement=dict(target=name)); raise SpawnRefused('installed pg-spawnd is too old for batch placement checks')
             attempted_remote = True
             if placed_cwd and checkout_head is None:
                 checkout_head = overflow.clean_checkout_head(cwd)

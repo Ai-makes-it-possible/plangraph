@@ -224,11 +224,20 @@ pub fn capture_with_environment_until(
     command: &mut Command,
     deadline: Instant,
 ) -> io::Result<Output> {
+    capture_with_environment_limit_until(command, deadline, 1024 * 1024)
+}
+
+/// Capture a prepared command with an absolute deadline and a caller-specific stdout limit.
+pub fn capture_with_environment_limit_until(
+    command: &mut Command,
+    deadline: Instant,
+    stdout_limit: usize,
+) -> io::Result<Output> {
     capture_output(
         command,
         None,
         Some((deadline, deadline)),
-        CaptureLimit::Exact(1024 * 1024),
+        CaptureLimit::Exact(stdout_limit),
     )
 }
 

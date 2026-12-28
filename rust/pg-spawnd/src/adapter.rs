@@ -30,9 +30,39 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
         Command::new(program)
     };
     if python_adapter {
+        apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli"]);
     }
     Ok(cmd)
+}
+
+/// Preserve the configured package search path and add the trusted checkout as a fallback.
+/// The caller may be inside a different project's checkout.
+pub(crate) fn apply_python_source(command: &mut Command) {
+    let source = |root: &Path| {
+        let src = root.join("src");
+        src.join("plangraph/spawner/cli.py")
+            .is_file()
+            .then_some(src)
+    };
+    let checkout = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().find_map(source))
+        .or_else(|| {
+            let path = crate::worker_liveness::registry_path().ok()?;
+            let registry = pg_worker_core::host_projection::read_file(&path).ok()?;
+            let root = pg_worker_core::hosts::trusted_checkout(&registry, &std::env::home_dir()?)?;
+            source(&root)
+        });
+    if let Some(src) = checkout {
+        let inherited = std::env::var_os("PYTHONPATH").unwrap_or_default();
+        let paths = std::env::split_paths(&inherited)
+            .filter(|path| !path.as_os_str().is_empty())
+            .chain([src]);
+        if let Ok(paths) = std::env::join_paths(paths) {
+            command.env("PYTHONPATH", paths);
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -82,7 +112,8 @@ impl Adapter<'_> {
         timeout: Duration,
         input: Option<&str>,
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
-        let mut cmd = command(args.first().is_some_and(|verb| verb == "spawn"))?;
+        let spawn = args.first().is_some_and(|verb| verb == "spawn");
+        let mut cmd = command(spawn)?;
         cmd.arg("--state").arg(self.0).args(args);
         run_command_input(cmd, timeout, input)
     }
@@ -199,6 +230,57 @@ mod tests {
 
     // PG_SPAWND_ADAPTER is process-global: the tests that set it run one at a time.
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    /// An executable outside the checkout finds the spawner through the trusted registry.
+    fn lifecycle_adapter_imports_without_pythonpath() {
+        const CHILD: &str = "PG_TEST_ADAPTER_NO_PYTHONPATH";
+        let dir = tempfile::tempdir().unwrap();
+        if std::env::var_os(CHILD).is_none() {
+            let checkout = crate::test_python::cargo_manifest::manifest_dir()
+                .join("../..")
+                .canonicalize()
+                .unwrap();
+            pg_worker_core::git_test_support::host_registry(dir.path(), &checkout, dir.path());
+            let executable = std::env::current_exe().unwrap();
+            let detached = dir.path().join("adapter-test");
+            if std::fs::hard_link(&executable, &detached).is_err() {
+                pg_worker_core::executable_test_support::write_executable(
+                    &detached,
+                    std::fs::read(&executable).unwrap(),
+                );
+            }
+            let python = crate::test_python::command();
+            let out = Command::new(detached)
+                .args([
+                    "--exact",
+                    std::thread::current().name().unwrap(),
+                    "--nocapture",
+                ])
+                .current_dir(dir.path())
+                .env(CHILD, "1")
+                .env("HOME", dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("PG_SPAWND_PYTHON", python.get_program())
+                .env("PYTHONDONTWRITEBYTECODE", "1")
+                .env_remove("PG_SPAWND_ADAPTER")
+                .env_remove("PYTHONHOME")
+                .env_remove("PYTHONPATH")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "stdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            );
+            return;
+        }
+        let (code, _, error) = Adapter(dir.path())
+            .run(&["--help".into()], Duration::from_secs(10))
+            .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+        assert_eq!(code, 0, "{error}");
+    }
 
     #[test]
     fn timeout_kills_group_and_bounds_capture() {

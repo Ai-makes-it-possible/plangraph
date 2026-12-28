@@ -612,6 +612,8 @@ connections.
 
 The writer fixture regressions cover both bootstrap and service launch arguments,
 the private socket query, and readiness outcomes from the preflight command.
+Native registration gives fixture discovery and probes the remaining admission
+time, including each Git lookup of a trusted spec card.
 
 ## The list of settings
 

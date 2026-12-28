@@ -31,23 +31,48 @@ use std::{
 pub(crate) struct Guard {
     rss: Arc<RssWatch>,
     stop: Arc<AtomicBool>,
+    watcher: Option<Box<dyn FnOnce() + Send>>,
     thread: Option<std::thread::JoinHandle<()>>,
     // On: released after watcher joins. Off/shadow deliberately have no owner lock.
     _owner: Option<LockGuard>,
+    _owner_projection: Option<crate::run_owner_client::Poller>,
+    #[cfg(target_os = "linux")]
+    _claim_watch: Option<crate::native_writer_host::ClaimWatch>,
 }
 impl Guard {
     /// Keep the reconciliation owner and its shared RSS admission gate alive.
-    fn new(rss: Arc<RssWatch>) -> Self {
+    pub(crate) fn new(rss: Arc<RssWatch>) -> Self {
         Self {
             rss,
             stop: Arc::new(AtomicBool::new(false)),
+            watcher: None,
             thread: None,
             _owner: None,
+            _owner_projection: None,
+            #[cfg(target_os = "linux")]
+            _claim_watch: None,
         }
     }
 
     pub(crate) fn owns_reconciliation(&self) -> bool {
         self._owner.is_some()
+    }
+
+    /// Start the adopted-run watcher once the daemon has bound its endpoint.
+    fn start_watcher(&mut self) {
+        if let Some(watcher) = self.watcher.take() {
+            self.thread = Some(std::thread::spawn(watcher));
+        }
+    }
+
+    /// Start background maintenance after binding. Each watcher waits for state when needed.
+    pub(crate) fn start_watchers(&mut self, root: &Path) {
+        self.start_watcher();
+        self._owner_projection = crate::run_owner_client::Poller::start(root);
+        #[cfg(target_os = "linux")]
+        {
+            self._claim_watch = crate::native_writer_host::ClaimWatch::start(root);
+        }
     }
 }
 impl Drop for Guard {
@@ -115,9 +140,8 @@ fn replay_with(
     }
     Ok(())
 }
-/// Recover detached supervisors before optional daemon-owned adoption and reclaim.
+/// Finish the startup checks that must succeed before the daemon binds its endpoint.
 pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, String> {
-    crate::records::reconcile_supervisors(root);
     let mut guard = Guard::new(rss);
     // Keep the merged advisory config/shadow behavior. Only explicit on has
     // mutating startup authority in this rollout; off never enters reclaim.
@@ -139,14 +163,17 @@ pub(crate) fn configured(root: &Path, rss: Arc<RssWatch>) -> Result<Guard, Strin
                 }
             }
         }
-        return Ok(guard);
+    } else {
+        pg_worker_core::run::record_io::ensure_private_dir(root).map_err(|error| {
+            format!("cannot create state directory {}: {error}", root.display())
+        })?;
+        crate::records::reconcile_supervisors(root);
+        guard._owner = Some(
+            crate::reconcile_store::lock(root, &root.join("reconcile.owner.lock"))
+                .map_err(|e| e.to_string())?,
+        );
+        start(root, &mut guard).map_err(|e| e.to_string())?;
     }
-    std::fs::create_dir_all(root).map_err(|_| ReconcileError::Io.to_string())?;
-    guard._owner = Some(
-        crate::reconcile_store::lock(root, &root.join("reconcile.owner.lock"))
-            .map_err(|e| e.to_string())?,
-    );
-    start(root, &mut guard).map_err(|e| e.to_string())?;
     Ok(guard)
 }
 #[cfg(any(target_os = "linux", windows))]
@@ -154,7 +181,7 @@ fn start(root: &Path, guard: &mut Guard) -> Result<(), ReconcileError> {
     start_releasing(root, guard, bindings::release_watched)
 }
 
-/// Reclaim at startup and fence adopted runs through terminal slot release.
+/// Reclaim at startup and prepare the watcher that fences adopted runs through slot release.
 #[cfg(any(target_os = "linux", windows))]
 fn start_releasing(
     root: &Path,
@@ -268,7 +295,7 @@ fn start_releasing(
     let root = root.to_path_buf();
     let stop = guard.stop.clone();
     let rss = guard.rss.clone();
-    guard.thread = Some(std::thread::spawn(move || {
+    guard.watcher = Some(Box::new(move || {
         let mut pending_release = Vec::new();
         let mut release_error_logged = false;
         let mut admission = None;

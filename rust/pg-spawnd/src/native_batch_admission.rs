@@ -7,7 +7,7 @@ use std::{
     io::{Seek, Write},
     path::Path,
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 /// Check run scope before placement and again while the target registers the run.
@@ -90,7 +90,10 @@ pub(crate) fn check_card(state: &Path, card: &Value) -> Result<(), ToolError> {
 const OWNER_INCIDENT_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// Ask the shared batch gate to verify the reconciled roster before the target saves its run.
-pub(crate) fn owner_incident_receipt(card: &Value) -> Result<Value, String> {
+pub(crate) fn owner_incident_receipt(
+    card: &Value,
+    deadline: Option<Instant>,
+) -> Result<Value, String> {
     const UNAVAILABLE: &str = "batch_size: owner_incident admission unavailable";
     if card["lane_admitted"] != true {
         return Err("batch_size: owner_incident requires an admitted roster".into());
@@ -103,11 +106,18 @@ pub(crate) fn owner_incident_receipt(card: &Value) -> Result<Value, String> {
     command
         .args(["batch", "admit", "--record-owner-incident", "--repo", repo])
         .stdin(input);
-    let output = pg_worker_core::host_command::capture_with_environment(
+    let limit = Instant::now() + OWNER_INCIDENT_TIMEOUT;
+    let output = pg_worker_core::host_command::capture_with_stdin(
         &mut command,
-        OWNER_INCIDENT_TIMEOUT,
+        deadline.map_or(limit, |end| end.min(limit)),
     )
-    .map_err(|_| UNAVAILABLE)?;
+    .map_err(|error| {
+        if deadline.is_some() && error.kind() == std::io::ErrorKind::TimedOut {
+            "batch_size: owner_incident admission timed out"
+        } else {
+            UNAVAILABLE
+        }
+    })?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let reason = stderr.lines().find(|line| line.starts_with("batch_size:"));

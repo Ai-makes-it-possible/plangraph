@@ -114,6 +114,11 @@ pub(super) fn finish(
         record["terminal_outcome"] = json!(REVIEW_SETUP_GAP);
     }
     record["reason"] = json!(reason);
+    if let Some(reason) = reason.as_deref() {
+        record["error"] = json!(reason);
+    } else if let Some(fields) = record.as_object_mut() {
+        fields.remove("error");
+    }
     if exit == 0 && record["status_line"] == "DONE" && record["review"]["verdict"] == "ACCEPT" {
         record["review_test_status"] = json!(if record["review"]["tested"] == true {
             "reported"
