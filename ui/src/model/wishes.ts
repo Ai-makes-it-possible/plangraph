@@ -15,6 +15,15 @@ export interface WishRow {
 /** Count wishes whose items are still open. */
 export const openWishCount = (rows: readonly WishRow[] = []) => rows.filter(({ item }) => !isClosed(item)).length
 
+/** Count open wishes for each project omitted from the project tables. */
+export function hiddenWishCounts(wishes: ReadonlyMap<string, WishRow[]>, listed: readonly string[]) {
+  const visible = new Set(listed)
+  return [...wishes].flatMap(([project, rows]) => {
+    const count = openWishCount(rows)
+    return !visible.has(project) && count > 0 ? [[project, count] as const] : []
+  })
+}
+
 const GATE = "plangraph:OWNER-WISHES"
 const QUOTE = /"[^"]+" \((\d{2}-\d{2})\)/g
 const SEPARATOR = /(?:\s*[,;/]\s*|\s+(?:and\s+)?)/

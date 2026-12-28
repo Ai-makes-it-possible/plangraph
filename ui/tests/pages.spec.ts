@@ -32,10 +32,10 @@ test("a host with some resources keeps the other numbers of the fleet sample", a
   }
   await app.open("#/now")
   const card = page.getByTestId("host-card")
-  for (const text of ["2 of 3 places", "40 % of CPU in use", "12.0 GB free", "200 GB free"]) await expect(card).toContainText(text)
+  for (const text of ["2 of 3 places", "40 % of CPU in use", "11.18 GiB free", "186.26 GiB free"]) await expect(card).toContainText(text)
   const details = card.getByTestId("host-details")
   await details.locator("summary").click()
-  await expect(details.getByText("Disk older sample: 186.3 GiB free, machine size not measured", { exact: true })).toBeVisible()
+  await expect(details.getByText("Disk older sample: 186.26 GiB free, machine size not measured", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
 })
 

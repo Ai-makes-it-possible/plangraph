@@ -58,3 +58,10 @@ it.each([HOUR, DAY])("exports only rows whose starts are inside the half-open ra
   const csv = telemetryCsv(rows, step, { from: today + step, to: today + 3 * step })
   expect(csv.trim().split("\r\n").slice(1).map((line) => line.split(",").at(-2))).toEqual(["1", "2"])
 })
+
+it("labels exported storage values as GiB and preserves their recorded amounts", () => {
+  const rows = [{ at: today, until: null, label: "Sample", value: 2010, samples: 1 }]
+  expect(telemetryCsv(rows, DAY, undefined, "GiB")).toBe(
+    'day_utc,end_utc_exclusive,series,value_gib,observations\r\n1970-01-31,,"Sample",2010,1\r\n',
+  )
+})

@@ -3,7 +3,7 @@ import { expect, noSidewaysOverflow, test } from "./support/test.ts"
 test("Now fetches one resource history with a gap and summaries", async ({ app, page }) => {
   app.files["agents.json"] = { hosts: [{
     host: "Lab", readable: true, agents: [],
-    resources: { cores: { used: 4 }, memory_gb: { used: 12 }, disk_gb: { used: 92, allowed: 96, total: 100 } },
+    resources: { cores: { used: 4 }, memory_gb: { used: 12 }, disk_gb: { used: 92, allowed: 96, total: 100 }, places: { used: 0, allowed: 8 } },
     disks: [{ name: "Work disk", used_gb: 92, free_gb: 8, total_gb: 100 }],
   }] }
   const tracks = [[1, 2, null, 4, 5], [10, 11, null, 12, 13], [90, 91, null, 92, 93]]
@@ -23,8 +23,12 @@ test("Now fetches one resource history with a gap and summaries", async ({ app, 
   await expect(host.getByText("Last 24 hours")).toBeVisible()
   await expect(host.getByRole("img", { name: "Processor load" }).locator("path")).toHaveCount(2)
   await expect(host.getByTestId("host-details")).not.toHaveAttribute("open", "")
-  await expect(host.getByTestId("load").getByText("92 of 100 GB", { exact: true })).toBeVisible()
+  await expect(host.getByTestId("load").getByText("92 of 100 GiB", { exact: true })).toBeVisible()
   await host.getByTestId("host-details").locator("summary").click()
+  const places = host.getByRole("progressbar", { name: "Places used of what is allowed" })
+  await expect(places).toHaveAttribute("aria-valuenow", "0")
+  await expect(places).toHaveAttribute("aria-valuetext", "0 of 8 places")
+  await expect(places).toHaveClass(/rounded-full/)
   await expect(host.getByText(/Lowest 1 cores · Median 3 cores · Highest 5 cores/)).toBeVisible()
   await expect(host.getByText(/Lowest 10 GiB · Median 11.5 GiB · Highest 13 GiB/)).toBeVisible()
   await expect(host.getByText("Disk 92 of 96 GiB disk, machine has 100 GiB", { exact: true })).toBeVisible()

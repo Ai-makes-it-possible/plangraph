@@ -2,7 +2,7 @@ import { useId, useRef } from "react"
 import { Info } from "lucide-react"
 import { Trend } from "@/components/Trend"
 import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
-import { compactStorage, secondsSince } from "@/lib/format"
+import { compactStorage, GIB, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { metricInk } from "@/model/metricColours"
 import { telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
@@ -15,17 +15,18 @@ const ink = "inline-block h-0 w-4 shrink-0 border-t-2"
 const newest = (track: Track) => track.rows.findLast(({ value }) => value !== null)
 
 /** Use hours for seconds and percent for disks with known capacity. */
-function reading(value: number, chart: Chart, format: Formats["significant"], capacity?: number) {
-  return capacity ? `${format(Math.round(value / capacity * 100))} %`
-    : chart.unit === "seconds" ? `${format(value / 3600)} h` : format(value)
+function reading(value: number, chart: Chart, { significant, storageNumber }: Formats, capacity?: number) {
+  return capacity ? `${significant(Math.round(value / capacity * 100))} %`
+    : chart.unit === "seconds" ? `${significant(value / 3600)} h`
+    : chart.unit === GIB ? compactStorage(value, null, storageNumber) : significant(value)
 }
 
 /** Add used and total storage to a percentage and name partial daily sums. */
 function latestText(track: Track, chart: Chart, today: number, formats: Formats) {
   const row = newest(track)
   if (row?.value == null) return null
-  const value = reading(row.value, chart, formats.significant, track.capacity)
-  const size = track.capacity && compactStorage(row.value, track.capacity, formats.significant)
+  const value = reading(row.value, chart, formats, track.capacity)
+  const size = track.capacity && compactStorage(row.value, track.capacity, formats.storageNumber)
   const partial = chart.step === DAY && !chart.average && row.until === null && row.at === today
   return `${value}${size ? ` · ${size}` : ""}${partial ? " · today so far" : ""}`
 }
@@ -53,7 +54,8 @@ export const hasPicture = ({ tracks }: Measurement) => canPlot(tracks)
 function Picture({ tracks, label, axis, chart, suggestWeek }: {
   tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart; suggestWeek: boolean
 }) {
-  const { axisDate, axisTime, significant } = useFormats()
+  const formats = useFormats()
+  const { axisDate, axisTime, significant } = formats
   if (!tracks.length) return null
   if (!canPlot(tracks) || axis.from >= axis.to) {
     return <p className="text-xs text-muted-foreground">{chart.step === DAY
@@ -69,7 +71,7 @@ function Picture({ tracks, label, axis, chart, suggestWeek }: {
     return { label: `${id} ${label}`, colour, values: anchors.map((at) => byTime.get(at) ?? null) }
   })
   const high = percent ? 100 : Math.max(1, ...measured.map(({ value }) => value!))
-  const format = (value: number) => percent ? `${significant(Math.round(value))} %` : reading(value, chart, significant)
+  const format = (value: number) => percent ? `${significant(Math.round(value))} %` : reading(value, chart, formats)
   const date = (at: number) => axisDate(at * 1000)
   const clock = (at: number) => axisTime(at * 1000)
   const time = (at: number) => chart.step === DAY ? date(at) : `${date(at)} ${clock(at)}`

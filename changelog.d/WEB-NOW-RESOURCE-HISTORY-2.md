@@ -1,0 +1,1 @@
+- Now and Telemetry show binary storage units, Telemetry distinguishes lines within a project, and Projects keeps hidden wishes reachable and dismisses the full title before the open panel.

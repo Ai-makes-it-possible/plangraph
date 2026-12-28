@@ -139,7 +139,7 @@ export function Shell({
         {pathControls}
       </nav>}
       {current && (
-        <div key={current.label} id={fullCrumbId} popover="auto"
+        <div key={current.label} id={fullCrumbId} popover="auto" data-full-title=""
           className="m-auto max-h-[80dvh] max-w-[90vw] overflow-auto rounded-lg border bg-card p-3 text-sm shadow-lg wrap-anywhere">
           <span>{current.tooltip ?? current.label}</span>{current.key && <span className="ml-1.5 font-mono">{current.key}</span>}
         </div>

@@ -258,7 +258,7 @@ test("short resource ranges use and export the same five-minute readings", async
     series: [{ computer: name, label: id === "disk" ? `${name} · Disk 1` : null, values: [{ at: today, value, samples: 1 }] }],
   })) }
   app.files["resource-history.json"] = { start: today, step, hosts: [
-    { index: 0, host: name, cpu: [3, null, 5], memory: [8, null, 9], disks: [{ index: 0, values: [1350, null, 1380] }] },
+    { index: 0, host: name, cpu: [3, null, 5], memory: [1007, null, 2010], disks: [{ index: 0, values: [1350, null, 1380] }] },
   ] }
   let reads = 0
   page.on("request", (request) => { if (request.url().endsWith("/resource-history.json")) reads++ })
@@ -267,18 +267,27 @@ test("short resource ranges use and export the same five-minute readings", async
   await expect(disk.getByText("One reading so far.", { exact: true })).toBeVisible()
   expect(reads).toBe(0)
   await page.getByRole("button", { name: "24 h" }).click()
-  await expect(disk.getByText("92 % · 1.38 of 1.5 TB", { exact: true })).toBeVisible()
+  await expect(disk.getByText("92 % · 1.35 of 1.46 TiB", { exact: true })).toBeVisible()
   for (const title of ["Processor load", "Memory used", "Disk used"]) {
     await expect(page.getByRole("region", { name: new RegExp(`^${title}`) }).getByRole("img").locator("path")).toHaveCount(2)
   }
+  const memory = page.getByRole("region", { name: /^Memory used/ })
+  await expect(memory.getByText("1.96 TiB", { exact: true }).first()).toBeVisible()
+  const plot = memory.getByRole("img")
+  await plot.focus()
+  await plot.press("Home")
+  await expect(memory.locator('[aria-live="polite"]')).toContainText("1,007 GiB")
+  await plot.press("End")
+  await expect(memory.locator('[aria-live="polite"]')).toContainText("1.96 TiB")
   await disk.getByRole("button", { name: "Export Disk used" }).click()
   const modal = page.getByRole("dialog")
+  await expect(modal.getByRole("columnheader", { name: "Value (GiB)" })).toBeVisible()
   await expect(modal.getByText(/one value per 5 minutes/)).toBeVisible()
   await expect(modal.getByText("Fixture node · /sample", { exact: true }).first()).toBeVisible()
   const file = page.waitForEvent("download")
   await modal.getByRole("button", { name: "Download", exact: true }).click()
   const csv = await readFile(await (await file).path(), "utf8")
-  expect(csv).toMatch(/^minute_utc,/)
+  expect(csv).toMatch(/^minute_utc,end_utc_exclusive,series,value_gib,observations/)
   expect(csv).toContain(',"Fixture node · /sample",1380,1')
   expect(reads).toBe(1)
 })

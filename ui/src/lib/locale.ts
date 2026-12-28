@@ -1,5 +1,5 @@
 import { createContext, useContext } from "react"
-import { day, duration, instant, plural, stamp } from "./format"
+import { day, duration, instant, plural, stamp, storageNumber } from "./format"
 
 /** Use the browser's number locale when the saved language is absent or unsupported. */
 export function supportedLocale(value: string | null): string | undefined {
@@ -29,6 +29,7 @@ export function formats(locale?: string) {
     locale,
     number,
     measure,
+    storageNumber: storageNumber(locale),
     significant: new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 }).format,
     axisDate: new Intl.DateTimeFormat(locale ?? "en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format,
     axisTime: new Intl.DateTimeFormat(locale ?? "en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format,

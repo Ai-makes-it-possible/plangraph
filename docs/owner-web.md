@@ -272,7 +272,7 @@ Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_r
 
 Questions history and decision details use the same page title as their lists. The Questions tabs and the All decisions link provide the way back.
 
-Projects, Questions, Decisions, Now, Pull requests, Telemetry and Settings start with one visible title. Page controls share the title row and can wrap below it on a phone. Project and plan item addresses place the title at the end of the breadcrumb. Project wishes load on opening. The project graph keeps its frame under the desktop panel. On a phone the wishes view replaces the graph controls and includes a way back.
+Projects, Questions, Decisions, Now, Pull requests, Telemetry and Settings start with one visible title. Page controls share the title row and can wrap below it on a phone. Project and plan item addresses place the title at the end of the breadcrumb. Escape dismisses an open full breadcrumb title before closing wishes, an item or a phase. Project wishes load on opening. The project graph keeps its frame under the desktop panel. On a phone the wishes view replaces the graph controls and includes a way back.
 
 ## Project standstills on Now
 

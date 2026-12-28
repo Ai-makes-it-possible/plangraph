@@ -1,3 +1,4 @@
+import { ProgressBar } from "@/components/Progress"
 import { Badge } from "@/components/ui/badge"
 import type { HostHistory } from "@/data/resourceHistory"
 import type { GroupsFile } from "@/data/groups"
@@ -43,10 +44,13 @@ export function NowHost({ card, age, contact, groups, history, grouping }: {
           {summary.length > 0 && (
             <ul className="grid gap-1" aria-label="Machine totals">
               {summary.map(({ label, text, share }) => (
-                <li key={label}>
-                  {label} {text}
-                  {label === "Places" && share !== null && <progress aria-label="Places used of what is allowed"
-                    value={share} max={1} className="ml-2 h-2 w-20" />}
+                <li key={label} className={label === "Places" ? "flex flex-wrap items-center gap-x-2" : undefined}>
+                  <span>{label} {text}</span>
+                  {label === "Places" && share !== null && <div className="flex w-20">
+                    <ProgressBar label="Places used of what is allowed" value={Math.round(share * 100)} text={text}>
+                      <div className="bg-state-claimed" style={{ width: `${share * 100}%` }} />
+                    </ProgressBar>
+                  </div>}
                 </li>
               ))}
             </ul>

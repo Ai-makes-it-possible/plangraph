@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { DeploymentCounts } from "@/data/deployment"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
@@ -15,7 +15,7 @@ import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
-import { openWishCount, type WishRow } from "@/model/wishes"
+import { hiddenWishCounts, openWishCount, type WishRow } from "@/model/wishes"
 import { PageTitle } from "@/shell/PageTitle"
 
 const DASH = "–"
@@ -35,6 +35,8 @@ export function ProjectList({ items, groups, owner, deployment, wishes }: {
   const listed =
     status?.kind === "conflict" ? fullOrder(items, groups, order) : (draft?.order ?? savedOrder(order))
   const rows = orderRows(projectRows(items, groups), listed, groups)
+  const hidden = hiddenWishCounts(wishes, rows.map(({ name }) => name))
+  const hiddenTotal = hidden.reduce((sum, [, count]) => sum + count, 0)
   const active = rows.filter((r) => !r.finished)
   const rest = rows.filter((r) => r.finished)
   const drawn = active.map((r) => r.name)
@@ -97,6 +99,22 @@ export function ProjectList({ items, groups, owner, deployment, wishes }: {
         </div>}>Projects</PageTitle>
       </div>
       {active.length ? table(active, "Projects", movable) : <p className="text-sm text-muted-foreground">No project has open or running items.</p>}
+      {hiddenTotal > 0 && (
+        <details className="mt-2 text-sm text-muted-foreground">
+          <summary className="disclosure flex min-h-10 cursor-pointer items-center gap-2 focus-visible:outline-2 focus-visible:outline-ring">
+            {number(hiddenTotal)} wishes in hidden projects
+          </summary>
+          <ul className="pl-6">
+            {hidden.map(([project, count]) => (
+              <li key={project}>
+                <a href={hrefOf(projectRoute(project, { wishes: true }))} className="inline-flex min-h-10 min-w-10 items-center underline wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
+                  {projectName(groups, project)} · {plural(count, "wish", "wishes")}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {rest.length > 0 && (
         <>
           <Button variant="ghost" className="mt-4 h-10 gap-2" aria-expanded={finished} onClick={() => setFinished(!finished)}>

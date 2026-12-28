@@ -24,9 +24,9 @@ The connection audit reads `last_observed_at`, the newest included frame's Unix 
 
 ## Card and Details
 
-Now draws each track beside its current reading and shows a bar when history is absent. Used and total storage each use TB from 1,000 GB and GB below it, as in “861 GB of 1.01 TB”. A reading at or above 90 percent of allowance uses the warning colour.
+Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A disk reading at or above 90 percent of the drive’s total uses the warning colour.
 
-Details labels each track's lowest, median and highest values in cores for processor use and GiB for memory and disk use. Disk totals and free space in Details also use GiB. Details formats the extents using the signed-in reader's profile language, with up to two fractional digits. If the profile has no supported language, the browser's default locale supplies the number format.
+Details uses cores for processor extents and the same GiB and TiB rule for memory and disk extents, machine totals and free space. Readings use the signed-in reader’s profile language or the browser’s default locale.
 
 ## Reuse
 

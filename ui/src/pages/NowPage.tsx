@@ -21,7 +21,7 @@ import { ProjectProgress } from "./ProjectProgress"
 
 /** Join current cards and their published resource history by computer name. */
 export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
-  const { duration, number } = useFormats()
+  const { duration, number, storageNumber } = useFormats()
   const now = useNow()
   const history = useResourceHistory()
   const { options, setOptions } = usePageOptions()
@@ -29,7 +29,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
   // Without agents.json the older list inside the plan is all there is.
   const file = agents?.ok ? agents.data : (plan?.agentsView ?? null)
   const index = useMemo(() => indexItems(plan?.items ?? []), [plan])
-  const cards = useMemo(() => hostCards(file, plan?.fleet ?? [], index, number), [file, plan, index, number])
+  const cards = useMemo(() => hostCards(file, plan?.fleet ?? [], index, number, storageNumber), [file, plan, index, number, storageNumber])
 
   if (!agents) return <div className="p-3"><PageTitle>Now</PageTitle><Note>Loading the agents…</Note></div>
   const failure = agents.ok ? null : agents.reason === "missing" ? "No agents.json." : "agents.json could not be read."

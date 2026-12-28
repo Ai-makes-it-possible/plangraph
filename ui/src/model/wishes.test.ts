@@ -1,6 +1,6 @@
 import { expect, test } from "vitest"
 import { readPlan } from "@/data/plan"
-import { wishesByProject, wishesOf } from "./wishes"
+import { hiddenWishCounts, openWishCount, wishesByProject, wishesOf } from "./wishes"
 
 test("wishes come from the gate and use the older quote across a year boundary", () => {
   const { items } = readPlan({ items: [
@@ -91,4 +91,19 @@ test("wishes have one project, with an unknown named project falling back to the
   const grouped = wishesByProject(items)
   expect(grouped.get("beta")?.map((row) => row.item.id)).toEqual(["a"])
   expect(grouped.get("alpha")?.map((row) => [row.item.id, row.unknownProject])).toEqual([["b", undefined], ["c", "missing"]])
+})
+
+test("visible and hidden project counts account for all open wishes", () => {
+  const { items } = readPlan({ items: [
+    { project: "plangraph", key: "plangraph:OWNER-WISHES", state: "open", depends_on: ["kit:a", "box:b", "box:c", "tray:d"] },
+    { project: "kit", key: "kit:a", state: "open" },
+    { project: "box", key: "box:b", state: "claimed" },
+    { project: "box", key: "box:c", state: "open" },
+    { project: "tray", key: "tray:d", state: "cancelled" },
+  ] })
+  const grouped = wishesByProject(items)
+  const hidden = hiddenWishCounts(grouped, ["kit"])
+  expect(hidden).toEqual([["box", 2]])
+  expect(openWishCount(grouped.get("kit")) + hidden.reduce((sum, [, count]) => sum + count, 0)).toBe(openWishCount(wishesOf(items)!))
+  expect(hiddenWishCounts(grouped, ["kit", "box"])).toEqual([])
 })
