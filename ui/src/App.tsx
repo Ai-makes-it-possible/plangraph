@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { PageTitle } from "@/shell/PageTitle"
 import { wishesByProject, type WishRow } from "@/model/wishes"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -12,7 +12,7 @@ import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
-import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
+import { hrefOf, navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
 import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
@@ -24,6 +24,7 @@ import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTit
 import { ALL_PAST, type PastView } from "@/pages/pastView"
 import { Colours } from "@/pages/ProjectMark"
 import type { QuestionsView } from "@/pages/QuestionsPage"
+import type { WishesExit } from "@/pages/useProjectPanelFocus"
 import { lazyPage } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
@@ -145,6 +146,7 @@ export function App() {
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
   const projectWishes = route.page === "project" ? wishes.get(route.project)?.length ?? 0 : 0
+  const wishesExit = useRef<WishesExit | null>(null)
   return (
     <Locale value={locale}>
     <Colours value={colours}>
@@ -154,7 +156,11 @@ export function App() {
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
       pathControls={route.page === "project" && projectWishes > 0 && (
         <Button id="project-wishes-trigger" size="lg" variant="ghost" className="ml-auto shrink-0 px-2"
-          aria-expanded={!!route.wishes} onClick={() => navigate({ ...route, wishes: !route.wishes })}>
+          aria-expanded={!!route.wishes} onClick={() => {
+            const next = { ...route, wishes: !route.wishes }
+            wishesExit.current = route.wishes ? { address: hrefOf(next), reason: "switch" } : null
+            navigate(next)
+          }}>
           Wishes ({locale.number(projectWishes)})
         </Button>
       )}
@@ -178,7 +184,7 @@ export function App() {
       }
     >
       <div key={owner.person} className="flex h-full flex-col">
-        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, wishes }} />
+        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, wishes, wishesExit }} />
       </div>
     </Shell>
     </Colours>
@@ -200,10 +206,11 @@ interface PageProps {
   answers: Answers
   questions: Question[] | null
   wishes: Map<string, WishRow[]>
+  wishesExit: RefObject<WishesExit | null>
   now: number
 }
 
-function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, wishes }: PageProps) {
+function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, wishes, wishesExit }: PageProps) {
   /** What the list of questions is narrowed to; it lasts while one of them is open. */
   const view = useState<QuestionsView>({ project: null, show: "all" })
   const pastView = useState<PastView>(ALL_PAST)
@@ -252,7 +259,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage wishes={wishes.get(route.project)} key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
+          <ProjectPage wishes={wishes.get(route.project)} wishesExit={wishesExit} key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
             deployment={plan.deploymentProgress.get(route.project)} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (

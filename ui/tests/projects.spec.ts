@@ -207,8 +207,7 @@ test("wide-screen wishes block keyboard access to the covered panel", async ({ a
   }
 })
 
-test("leaving wishes by a phase breadcrumb focuses the phone panel", async ({ app, page }) => {
-  test.skip(page.viewportSize()!.width >= 640, "The phase panel covers the page on a phone")
+test("wishes return focus to their exit destination", async ({ app, page }) => {
   const wish = item("alpha", "WISH-LABEL", "open", "SCREENS")
   const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [wish.key])
   app.files["plan.json"] = plan([...items, wish, gate])
@@ -220,14 +219,44 @@ test("leaving wishes by a phase breadcrumb focuses the phone panel", async ({ ap
   await app.open("#/project/alpha?phase=SCREENS&item=A-1&wishes=1")
   const close = page.getByRole("button", { name: "Close wishes" })
   const toggle = page.getByRole("button", { name: "Wishes (1)" })
-  await expect(close).toBeFocused()
-  await page.getByRole("link", { name: "SCREENS" }).click()
-  await expect(close).toBeHidden()
-  await expect(page.getByTestId("details")).toHaveCount(0)
-  await expect(page.getByTestId("panel")).toBeFocused()
-  await toggle.click()
-  await close.click()
-  await expect(toggle).toBeFocused()
+  const panel = page.getByTestId("panel")
+  await test.step("phase breadcrumb focuses the unmarked panel", async () => {
+    await expect(close).toBeFocused()
+    await page.getByRole("link", { name: "SCREENS" }).click()
+    await expect(close).toBeHidden()
+    await expect(page.getByTestId("details")).toHaveCount(0)
+    await expect(panel).toBeFocused()
+  })
+  await test.step("the close button and Escape focus the Wishes button", async () => {
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await close.click()
+    await expect(close).toBeHidden()
+    await expect(toggle).toBeFocused()
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await page.keyboard.press("Escape")
+    await expect(close).toBeHidden()
+    await expect(toggle).toBeFocused()
+  })
+  await test.step("the header switch keeps focus even with a phase panel", async () => {
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await toggle.click()
+    await expect(close).toBeHidden()
+    await expect(panel).toBeVisible()
+    await expect(toggle).toBeFocused()
+  })
+  await test.step("Back without a panel focuses the Wishes button", async () => {
+    await page.getByRole("link", { name: "alpha", exact: true }).click()
+    await expect(panel).toHaveCount(0)
+    await toggle.click()
+    await expect(close).toBeFocused()
+    await page.goBack()
+    await expect(close).toBeHidden()
+    await expect(panel).toHaveCount(0)
+    await expect(toggle).toBeFocused()
+  })
 })
 
 test("many short wishes leave projects near the top on a phone", async ({ app, page }) => {

@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, List, Network, X } from "lucide-react"
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import type { DeploymentCounts } from "@/data/deployment"
@@ -14,7 +14,7 @@ import { PhasePanel } from "@/graph/PhasePanel"
 import { useScene } from "@/graph/useScene"
 import { indexItems } from "@/model/details"
 import { useFormats } from "@/lib/locale"
-import { navigate, redirect, type ProjectRoute } from "@/lib/route"
+import { hrefOf, navigate, redirect, type ProjectRoute } from "@/lib/route"
 import { usePhone } from "@/lib/useMedia"
 import { useSize } from "@/lib/useSize"
 import { useStoredFlag } from "@/lib/useStored"
@@ -28,7 +28,7 @@ import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import type { WishRow } from "@/model/wishes"
 import type { ProjectWishes as WishesPanel } from "./ProjectWishes"
-import { useProjectPanelFocus } from "./useProjectPanelFocus"
+import { useProjectPanelFocus, type WishesExit } from "./useProjectPanelFocus"
 import { ItemDetails } from "./ItemDetails"
 
 const ProjectWishes = lazyPart<ComponentProps<typeof WishesPanel>>(
@@ -53,6 +53,7 @@ const Graph = lazyPart<ComponentProps<typeof GroupCanvas> & { list: ReactNode }>
 
 interface Props {
   wishes?: WishRow[]
+  wishesExit: RefObject<WishesExit | null>
   items: Item[]
   groups: GroupsFile
   deployment?: DeploymentCounts
@@ -66,7 +67,7 @@ interface Props {
 }
 
 /** Show the project, its recorded delivery totals and the selected phase or item. */
-export function ProjectPage({ items, groups, deployment, route, address, answers, picked, wishes }: Props) {
+export function ProjectPage({ items, groups, deployment, route, address, answers, picked, wishes, wishesExit }: Props) {
   const { plural } = useFormats()
   const wishesOpen = !!(wishes?.length && route.wishes)
   const index = useMemo(() => indexItems(items), [items])
@@ -122,7 +123,12 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   // The box to focus after a step.
   const [wanted, setWanted] = useState<{ box: string } | null>(null)
 
-  const go = (over: Partial<ProjectRoute>) => navigate({ ...route, open: openList, unfolded: unfoldedList, ...over })
+  /** Keep the visible boxes in the next address and record an explicit wishes exit. */
+  const go = (over: Partial<ProjectRoute>, reason?: WishesExit["reason"]) => {
+    const next = { ...route, open: openList, unfolded: unfoldedList, ...over }
+    if (reason) wishesExit.current = { address: hrefOf(next), reason }
+    navigate(next)
+  }
   const noPhase = { phase: null, item: null, graph: false }
   const without = (list: string[], id: string) => list.filter((other) => other !== id)
   const toggle = (group: string) => {
@@ -172,11 +178,8 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   }
   const closeAll = () => go({ open: [], unfolded: [], ...noPhase })
   const closeItem = () => go({ item: null })
-  const dismissingWishes = useRef(false)
-  const closeWishes = () => {
-    dismissingWishes.current = true
-    go({ wishes: false })
-  }
+  /** Close wishes by button or Escape and return to the header trigger. */
+  const closeWishes = () => go({ wishes: false }, "dismiss")
   const escape = useRef(() => {})
   escape.current = () => {
     if (wishesOpen) closeWishes()
@@ -259,7 +262,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
       <div className="min-h-0 flex-1 overflow-auto">{details}</div>
     </aside>
   )
-  useProjectPanelFocus({ covered, stage, phase: route.phase, marked, listed, wishesOpen, entering, dismissingWishes })
+  useProjectPanelFocus({ covered, stage, phase: route.phase, marked, listed, wishesOpen, entering, wishesExit })
 
   if (!tree.groups.length && marked === null && !wishesOpen) return <Note>{NOTHING}</Note>
 

@@ -10,7 +10,7 @@ const SPAWNER_MODELS = [
   ["claude", /^(?:claude-.+|sonnet|opus|haiku|fable)$/],
   ["codex", /^gpt-\d/],
   ["agy", /^gemini-\d/],
-  ["opencode", /^(?:deepseek-v\d|flint-\d|glm-\d|kimi-k\d|longcat-\d|minimax-m\d|mimo-v\d|muse-(?:ember|spark)-\d|nemotron-\d|subq-savant-\d)|^beam-free$/],
+  ["opencode", /^(?:deepseek-v\d|flint-\d|glm-\d|kimi-k\d|longcat-\d|minimax-m\d|muse-(?:ember|spark)-\d|nemotron-\d|subq-savant-\d)|^beam-free$/],
 ] as const
 const ROLES = {
   implement: "writer", writer: "writer", fix: "writer",
