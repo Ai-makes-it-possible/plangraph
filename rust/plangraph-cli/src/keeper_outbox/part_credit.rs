@@ -5,8 +5,14 @@ use super::{
 };
 use pg_worker_core::{
     lane_delete::valid_sha,
-    review_split::{part_delivery_id, REQUIRED_LEGS, REQUIRED_SEATS},
-    run::record::{normalize_item_key, valid_item_key, valid_run_id},
+    review_split::{
+        part_delivery_id, DISPATCHER_CREDENTIAL_ERROR, DISPATCHER_FILE_ID_ENV, REQUIRED_LEGS,
+        REQUIRED_SEATS,
+    },
+    run::{
+        private_credential::PrivateCredential,
+        record::{normalize_item_key, valid_item_key, valid_run_id},
+    },
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +20,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 pub(crate) const VERB: &str = "part_review_reconcile";
@@ -322,9 +328,7 @@ pub(super) fn execute(args: &[String]) -> io::Result<Value> {
     if dry_run {
         return Ok(json!({"dry_run":true,"requests":requests.len()}));
     }
-    let token_path = std::env::var_os("PG_TOKEN_FILE")
-        .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?;
-    let token = fs::read_to_string(token_path)?;
+    let token = dispatcher_credential()?;
     let url = url.trim_end_matches('/');
     let fingerprint = digest(&serde_json::to_vec(&(VERB, url, token.trim()))?);
     let mut path = queue_path(&fingerprint)?.into_os_string();
@@ -349,10 +353,7 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
             "usage: keeper-outbox part-credit-context URL KEY",
         ));
     };
-    let token = fs::read_to_string(
-        std::env::var_os("PG_TOKEN_FILE")
-            .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?,
-    )?;
+    let token = dispatcher_credential()?;
     let binding = Transport::new(url, token.trim()).part_context(key)?;
     if binding["key"] != key.as_str()
         || binding["epoch"].as_u64().is_none()
@@ -364,6 +365,18 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
         ));
     }
     Ok(binding)
+}
+
+/// Validate privacy and any supervisor-selected identity on the descriptor used to read.
+fn dispatcher_credential() -> io::Result<String> {
+    let path = std::env::var_os("PG_TOKEN_FILE")
+        .map(PathBuf::from)
+        .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?;
+    let selected = std::env::var_os(DISPATCHER_FILE_ID_ENV);
+    PrivateCredential::open(&path)
+        .filter(|file| selected.as_ref().is_none_or(|id| id == file.identity()))
+        .and_then(PrivateCredential::read_text)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, DISPATCHER_CREDENTIAL_ERROR))
 }
 
 #[path = "part_credit_generation.rs"]

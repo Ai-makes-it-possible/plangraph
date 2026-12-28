@@ -924,7 +924,8 @@ The service registers the part-credit endpoints when this configuration is prese
 The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
 `PG_URL` and the dispatcher credential to bind the round and deliver requests.
 When the dispatcher file setting is unset, both calls use `PG_TOKEN_FILE`.
-An unreadable or non-private dispatcher file stops the review before seats start.
+An unreadable, replaced or non-private dispatcher file stops admission before
+seats start. Delivery also checks the selected file before using it.
 Provision the same protected proof directory for the supervisor and the
 service before enabling delivery.
 

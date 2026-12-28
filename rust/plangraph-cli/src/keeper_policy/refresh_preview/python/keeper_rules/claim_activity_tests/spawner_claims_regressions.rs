@@ -57,17 +57,28 @@ fn postgres_spawner_login_disabled_keeps_stored_claim_fenced() {
     );
 }
 
-fn restore_claim(fixture: &Fixture<'_>, login: &Object<'_>) {
+/// Restore a spawner-held lease with or without a run recorded in its acquisition.
+fn restore_claim(fixture: &Fixture<'_>, login: &Object<'_>, run: Option<&str>) {
     let py = fixture.py;
-    fixture.store.method("_append", &[
-        login,
-        &py.text(KEY).unwrap(),
-        &py.text("claimed").unwrap(),
-        &py.json(&json!({
-            "epoch":1,"claimed_by":"fixture-spawner","lease_until":"2030-01-01T00:00:00Z","run_id":FIRST,
-        })).unwrap(),
-        &fixture.store.method("now", &[]).unwrap(),
-    ]).unwrap();
+    let mut payload = json!({
+        "epoch":1,"claimed_by":"fixture-spawner","lease_until":"2030-01-01T00:00:00Z",
+    });
+    if let Some(run) = run {
+        payload["run_id"] = json!(run);
+    }
+    fixture
+        .store
+        .method(
+            "_append",
+            &[
+                login,
+                &py.text(KEY).unwrap(),
+                &py.text("claimed").unwrap(),
+                &py.json(&payload).unwrap(),
+                &fixture.store.method("now", &[]).unwrap(),
+            ],
+        )
+        .unwrap();
     fixture.sql(
         "UPDATE items SET state='claimed', epoch=1, claimed_by='fixture-spawner',
          lease_until='2030-01-01T00:00:00Z' WHERE key='demo:LAMPS'",
@@ -87,7 +98,7 @@ fn disabled_fences(fixture: &Fixture<'_>) {
     super::clock(py, fixture);
     let login = spawner(fixture);
     scoped_worker(fixture);
-    restore_claim(fixture, &login);
+    restore_claim(fixture, &login, Some(FIRST));
     let before = snapshot(fixture);
     let send = |verb, body| write(fixture, &login, verb, body);
     for (verb, body, reason) in [
@@ -338,6 +349,48 @@ fn claim(fixture: &Fixture<'_>, login: &Object<'_>) -> u64 {
         .unwrap()
 }
 
+/// Legacy spawner leases renew without returning a run that Keeper never bound.
+#[test]
+fn spawner_legacy_heartbeat_omits_unbound_run_id() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_legacy_heartbeat_omits_unbound_run_id",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    super::clock(&py, &fixture);
+    let login = spawner(&fixture);
+    restore_claim(&fixture, &login, None);
+
+    for body in [
+        json!({"key":KEY,"epoch":1}),
+        json!({"key":KEY,"epoch":1,"run_id":FIRST}),
+    ] {
+        let renewed = write(&fixture, &login, "heartbeat", body).unwrap();
+        assert_eq!(renewed["epoch"], 1);
+        assert!(renewed.get("run_id").is_none(), "{renewed}");
+    }
+    let batch = write(
+        &fixture,
+        &login,
+        "heartbeat_batch",
+        json!({"claims":[{"key":KEY,"epoch":1}],"run_id":FIRST}),
+    )
+    .unwrap();
+    assert_eq!(batch["results"][0]["error"], "forbidden");
+    assert!(batch["results"][0].get("run_id").is_none());
+    let released = write(
+        &fixture,
+        &login,
+        "release",
+        json!({"key":KEY,"epoch":1,"run_id":FIRST}),
+    )
+    .unwrap();
+    assert_eq!(released, json!({"key":KEY}));
+}
+
 /// Exercise single-lease request validation on the embedded Keeper store.
 #[test]
 fn spawner_login_rejects_noninteger_lease_epochs() {
@@ -584,7 +637,7 @@ fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
     if enabled {
         claim(fixture, &claimant);
     } else {
-        restore_claim(fixture, &claimant);
+        restore_claim(fixture, &claimant, Some(FIRST));
     }
     let epoch = fixture.show(KEY)["epoch"].as_u64().unwrap();
     let request = protected_review(fixture, epoch);

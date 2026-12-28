@@ -327,7 +327,7 @@ leg and canonical family, also after a retry, keeps the slot's original family r
 leaves the other slot's run and outcome unchanged.
 The shared split-review client sends its pinned request to `pg-spawnd review-parts`
 on standard input and passes the supervisor diagnostic to the caller.
-When Keeper refuses the dispatcher login at context capture, the supervisor starts no review seats.
+The supervisor checks measured items for a run-bound holder refusal before allowing seats to start with a credit gap.
 It reads patch entries in one Git diff and keeps each rename with both paths.
 Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.

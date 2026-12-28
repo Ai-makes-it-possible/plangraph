@@ -29,7 +29,7 @@
     {"method": "POST", "path": "/v1/import_items", "roles": ["router"], "request": "CreateItems", "response": "Created", "note": "honours state open|claimed|in_review"},
     {"method": "POST", "path": "/v1/edit_definition", "roles": ["router", "l1"], "request": "EditDefinition", "response": "EditResult", "note": "l1: own projects; open items only"},
     {"method": "POST", "path": "/v1/set_priority", "roles": ["router"], "request": "SetPriority", "response": "Priority"},
-    {"method": "POST", "path": "/v1/claim", "roles": ["l1", "worker", "spawner"], "role_conditions": {"spawner": {"setting": "spawner_claims_enabled", "required": ["run_id"], "project_scoped": true}}, "request": "ClaimBody", "response": "Claim"},
+    {"method": "POST", "path": "/v1/claim", "roles": ["l1", "worker", "phase-worker", "spawner"], "role_conditions": {"spawner": {"setting": "spawner_claims_enabled", "required": ["run_id"], "project_scoped": true}}, "request": "ClaimBody", "response": "Claim"},
     {"method": "POST", "path": "/v1/delegate", "roles": ["claimant"], "request": "DelegateBody", "response": "Delegate"},
     {"method": "POST", "path": "/v1/heartbeat", "roles": ["claimant", "delegate", "run_token_writer", "spawner"], "role_conditions": {"spawner": {"claim_binding": true, "required": ["run_id"]}}, "request": "LeaseBody", "response": "Heartbeat"},
     {"method": "POST", "path": "/v1/release", "roles": ["claimant", "router", "spawner"], "role_conditions": {"spawner": {"claim_binding": true, "required": ["run_id"]}}, "request": "LeaseBody", "response": "KeyOnly"},

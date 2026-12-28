@@ -327,6 +327,12 @@ fn keeper_contract_declares_spawner_lease_routes() {
             "{path}"
         );
         let conditions = &route["role_conditions"]["spawner"];
+        if path == "/v1/claim" {
+            assert_eq!(
+                route["roles"],
+                json!(["l1", "worker", "phase-worker", "spawner"])
+            );
+        }
         assert_eq!(conditions["required"], json!(["run_id"]), "{path}");
         if acquisition {
             assert_eq!(conditions["setting"], "spawner_claims_enabled", "{path}");

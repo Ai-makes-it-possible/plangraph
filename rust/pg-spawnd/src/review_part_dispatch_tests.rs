@@ -22,7 +22,14 @@ const FIXTURE: &str = "PG_SPLIT_DISPATCH_FIXTURE";
 fn split_dispatch_requires_separate_login_before_starting_seats() {
     dispatch_cases(
         "split_dispatch_requires_separate_login_before_starting_seats",
-        &["foreign-project", "unknown", "holder", "mixed"],
+        &[
+            "foreign-project",
+            "unknown",
+            "holder",
+            "mixed",
+            "stale",
+            "malformed",
+        ],
     );
 }
 
@@ -31,7 +38,13 @@ fn split_dispatch_requires_separate_login_before_starting_seats() {
 fn split_dispatch_uses_the_configured_dispatcher_file() {
     dispatch_cases(
         "split_dispatch_uses_the_configured_dispatcher_file",
-        &["dispatcher", "default-dispatcher", "missing", "nonprivate"],
+        &[
+            "dispatcher",
+            "default-dispatcher",
+            "missing",
+            "nonprivate",
+            "changed",
+        ],
     );
 }
 
@@ -80,10 +93,17 @@ test "$1" = keeper-outbox
 case "$2" in
   part-credit-context)
     printf '%s\n' "$4" >> "$PG_SPLIT_DISPATCH_FIXTURE/context-keys"
+    if test "$PG_FIXTURE_CASE" = changed; then
+      test -n "$PG_PART_REVIEW_DISPATCHER_FILE_ID"
+      echo "keeper outbox: invalid part review dispatcher credential" >&2
+      exit 4
+    fi
     cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/context-login"
     case "$PG_FIXTURE_CASE:$4" in
       foreign-project:demo:ONE|mixed:demo:ONE) echo "keeper outbox: keeper HTTP 403: dispatcher is outside the requested project" >&2; exit 4;;
       unknown:demo:ONE) echo "keeper outbox: keeper HTTP 403" >&2; exit 4;;
+      stale:demo:ONE) cat "$PG_SPLIT_DISPATCH_FIXTURE/context.json"; exit 0;;
+      malformed:demo:ONE) echo invalid; exit 0;;
     esac
     if test "$(cat "$PG_TOKEN_FILE")" = claimant; then
       echo "keeper outbox: $PG_FIXTURE_HOLDER_REASON" >&2
@@ -121,7 +141,7 @@ esac
         .env("PG_TOKEN_FILE", path.join("claimant"))
         .env_remove(DISPATCHER_TOKEN_FILE);
     match case {
-        "dispatcher" | "nonprivate" => {
+        "dispatcher" | "nonprivate" | "changed" => {
             child.env(DISPATCHER_TOKEN_FILE, path.join("dispatcher"));
         }
         "default-dispatcher" => {
@@ -147,6 +167,7 @@ esac
 
 /// Pin a real Git range and let the dispatcher publish checked fixture seats.
 fn exercise_dispatch(root: &Path, case: &str) {
+    let has_later_holder = matches!(case, "mixed" | "stale" | "malformed");
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -163,18 +184,20 @@ fn exercise_dispatch(root: &Path, case: &str) {
     fs::write(repo.join("sample.rs"), "// fixture line\n".repeat(401)).unwrap();
     git(&["add", "sample.rs"]);
     git(&["commit", "-qm", "fixture change\n\nPlan-Item: demo:ONE"]);
-    if case == "mixed" {
+    let first_head = git(&["rev-parse", "HEAD"]);
+    if has_later_holder {
         fs::write(repo.join("second.rs"), "// second item\n").unwrap();
         git(&["add", "second.rs"]);
         git(&["commit", "-qm", "second change\n\nPlan-Item: demo:TWO"]);
     }
     let head = git(&["rev-parse", "HEAD"]);
-    let context = json!({"key":"demo:ONE","epoch":7,"round":1,"head":head});
+    let context_head = if case == "stale" { &first_head } else { &head };
+    let context = json!({"key":"demo:ONE","epoch":7,"round":1,"head":context_head});
     fs::write(root.join("context.json"), context.to_string()).unwrap();
     let mut args = json!({"prompt":"Review this item","wait_seconds":10,"no_fallthrough":true,
         "card":{"review_parts":true,"item_key":"demo:ONE","review_checkout":repo,
             "diff_ref":{"repo":repo,"base":base,"head":head}}});
-    if case == "mixed" {
+    if has_later_holder {
         args["card"]["item_keys"] = json!(["demo:ONE", "demo:TWO"]);
     }
     let legs = ["opencode-go-muse-ember", "opencode-go-subq-savant"].map(|id| {
@@ -212,13 +235,13 @@ fn exercise_dispatch(root: &Path, case: &str) {
     };
 
     let result = dispatch();
-    if matches!(case, "holder" | "mixed" | "missing" | "nonprivate") {
+    if has_later_holder || matches!(case, "holder" | "missing" | "nonprivate" | "changed") {
         assert_eq!(started.load(Ordering::Relaxed), 0);
         let error = result
             .expect_err("dispatch should have been refused")
             .into_error_data();
         assert!(error.message.contains(DISPATCHER_TOKEN_FILE), "{error:?}");
-        if matches!(case, "holder" | "mixed") {
+        if has_later_holder || case == "holder" {
             assert!(
                 error.message.contains("separate dispatcher login"),
                 "{error:?}"
@@ -228,7 +251,7 @@ fn exercise_dispatch(root: &Path, case: &str) {
                 "claimant"
             );
             let keys = fs::read_to_string(root.join("context-keys")).unwrap();
-            let expected = if case == "mixed" {
+            let expected = if has_later_holder {
                 "demo:ONE\ndemo:TWO\n"
             } else {
                 "demo:ONE\n"

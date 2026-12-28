@@ -9,6 +9,11 @@ use pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
 
+enum LeaseWrite {
+    OriginalReply,
+    BoundRenewal(String),
+}
+
 /// Refuse claimant writes on a run-bound spawner lease.
 pub(in super::super) fn legacy_item(
     py: &Python,
@@ -92,43 +97,38 @@ fn require_legacy(
 unsafe extern "C" fn lease_write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let principal = args.tuple_at(1)?;
-        if !check(py, &args.tuple_at(0)?, &principal, &args.tuple_at(2)?)? {
+        let Some(write) = check(py, &args.tuple_at(0)?, &principal, &args.tuple_at(2)?)? else {
             return Ok(None);
-        }
+        };
         let reply = original.forward_preserving_error(&args, || Ok(()))?;
-        if let (Some(reply), Some(request)) = (reply.as_ref(), lease(&principal)) {
-            if matches!(request.verb, Verb::Heartbeat | Verb::HeartbeatBatch) {
-                reply.method(
-                    "__setitem__",
-                    &[&py.text("run_id")?, &py.text(&request.run_id)?],
-                )?;
-            }
+        if let (Some(reply), LeaseWrite::BoundRenewal(run_id)) = (reply.as_ref(), write) {
+            reply.method("__setitem__", &[&py.text("run_id")?, &py.text(&run_id)?])?;
         }
         Ok(reply)
     })
 }
 
-/// Confirm the login and run against the current epoch inside the caller's transaction.
+/// Authorize the lease write and return a stored run only for a matching renewal.
 fn check(
     py: &Python,
     store: &Object<'_>,
     principal: &Object<'_>,
     item: &Object<'_>,
-) -> Result<bool> {
+) -> Result<Option<LeaseWrite>> {
     if !is_spawner(py, principal)? {
-        return Ok(true);
+        return Ok(Some(LeaseWrite::OriginalReply));
     }
     let claim: Claim = item.decode_json()?;
     let request = lease(principal);
     let name = py.decode(&principal.attr("name")?)?;
     let Some(binding) = last_claim_binding(py, store, &claim)? else {
-        return Ok(false);
+        return Ok(None);
     };
     let reason = match (binding, request) {
         (None, Some(request)) if request.verb == Verb::HeartbeatBatch => {
             format!("{}: run_id does not own this claim epoch", claim.key)
         }
-        (None, _) => return Ok(true),
+        (None, _) => return Ok(Some(LeaseWrite::OriginalReply)),
         (Some(_), None) => format!("{}: {RUN_REQUIRED}", claim.key),
         (Some(_), Some(request)) if request.run_id.is_empty() => {
             format!("{}: {RUN_REQUIRED}", claim.key)
@@ -138,10 +138,13 @@ fn check(
                 && binding.epoch == Some(claim.epoch)
                 && binding.run_id == request.run_id =>
         {
-            return Ok(true);
+            return Ok(Some(match request.verb {
+                Verb::Heartbeat | Verb::HeartbeatBatch => LeaseWrite::BoundRenewal(binding.run_id),
+                _ => LeaseWrite::OriginalReply,
+            }));
         }
         _ => format!("{}: run_id does not own this claim epoch", claim.key),
     };
     refused(py, "forbidden", &reason)?;
-    Ok(false)
+    Ok(None)
 }

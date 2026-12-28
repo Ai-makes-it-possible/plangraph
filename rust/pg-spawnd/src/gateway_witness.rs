@@ -11,7 +11,6 @@ mod health;
 mod http;
 pub(crate) use health::{health_get, host_key_cause, Answer};
 pub(crate) use http::configured_endpoint;
-pub(crate) use http::open_private_credential;
 #[path = "gateway_witness_rows.rs"]
 mod rows;
 #[cfg(test)]

@@ -281,7 +281,7 @@ Merge locks, landing stage telemetry and other established writes continue
 through their existing authorization checks.
 
 ### `POST /v1/claim`
-l1, worker, or phase-worker scoped to the project. When `spawner_claims_enabled`
+`l1`, `worker`, or `phase-worker` scoped to the project. When `spawner_claims_enabled`
 is on, a scoped spawner can also claim with a valid `run_id`.
 `{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
@@ -304,7 +304,8 @@ Errors: `400 bad_state` (not claimed), `403`.
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
 The spawner claimant must include its stored `run_id` and current `epoch`.
 `200 {key, epoch, lease_until[, idle_hours, run_id]}` [Heartbeat]. The lease
-only grows. Keeper includes `run_id` for a run-bound spawner renewal.
+only grows. Keeper includes `run_id` after matching the stored run binding.
+A renewal of a legacy claim has no `run_id` in its response.
 `400 bad_state` unless `claimed`.
 
 ### `POST /v1/heartbeat_batch`

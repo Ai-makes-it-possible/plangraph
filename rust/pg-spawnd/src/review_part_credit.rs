@@ -122,23 +122,23 @@ pub(crate) fn admit(
     let mut bindings = BTreeMap::new();
     let mut gap = None;
     for key in measured {
-        let output = dispatcher.invoke(&["part-credit-context", &url, key])?;
-        if let Some(message) = dispatcher.holder_refusal(&output) {
-            return Ok(AdmissionAttempt::Forbidden(message));
-        }
-        let stdout = match outbox_stdout(output) {
-            Ok(stdout) => stdout,
+        let result = match dispatcher.invoke(&["part-credit-context", &url, key]) {
+            Ok(output) => {
+                if let Some(message) = dispatcher.admission_refusal(&output) {
+                    return Ok(AdmissionAttempt::Forbidden(message));
+                }
+                parse_binding(output, key, &manifest.head)
+            }
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(binding) => {
+                bindings.insert(key.to_owned(), binding);
+            }
             Err(error) => {
                 gap.get_or_insert(error);
-                continue;
             }
-        };
-        let binding: Binding =
-            serde_json::from_slice(&stdout).map_err(|_| "Keeper part binding is malformed")?;
-        if binding.key != key || binding.head != manifest.head {
-            return Err("Keeper part binding differs from the measured range".into());
         }
-        bindings.insert(key.to_owned(), binding);
     }
     if let Some(error) = gap {
         return Err(error);
@@ -153,6 +153,16 @@ pub(crate) fn admit(
         url,
         dispatcher,
     }))
+}
+
+/// Bind a context only to the item and head used to measure the review.
+fn parse_binding(output: std::process::Output, key: &str, head: &str) -> Result<Binding, String> {
+    let binding: Binding = serde_json::from_slice(&outbox_stdout(output)?)
+        .map_err(|_| "Keeper part binding is malformed")?;
+    if binding.key != key || binding.head != head {
+        return Err("Keeper part binding differs from the measured range".into());
+    }
+    Ok(binding)
 }
 
 /// Publish the full checked pair before enqueueing any Keeper delivery.

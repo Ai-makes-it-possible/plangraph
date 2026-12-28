@@ -2,8 +2,10 @@
 use crate::errors::ToolError;
 use pg_worker_core::{
     host_command,
-    review_split::RUN_BOUND_REVIEW_HOLDER,
-    run::{record::run_dir, record_io::atomic_write_private},
+    review_split::{DISPATCHER_CREDENTIAL_ERROR, DISPATCHER_FILE_ID_ENV, RUN_BOUND_REVIEW_HOLDER},
+    run::{
+        private_credential::PrivateCredential, record::run_dir, record_io::atomic_write_private,
+    },
 };
 use serde_json::{json, Value};
 use std::{
@@ -16,55 +18,62 @@ pub(crate) const DISPATCHER_TOKEN_FILE: &str = "PG_PART_REVIEW_DISPATCHER_TOKEN_
 
 #[derive(Default)]
 pub(crate) struct Dispatcher {
-    token_file: Option<PathBuf>,
+    token_file: Option<Box<(PathBuf, PrivateCredential)>>,
+    explicit_file: bool,
 }
 
 impl Dispatcher {
-    /// Pin the optional dispatcher file for both outbox calls before any seats start.
+    /// Hold the selected file open so its identity cannot be reused between outbox calls.
     pub(crate) fn configured() -> Result<Self, String> {
-        let dispatcher = Self {
-            token_file: std::env::var_os(DISPATCHER_TOKEN_FILE).map(PathBuf::from),
+        let explicit = std::env::var_os(DISPATCHER_TOKEN_FILE);
+        let explicit_file = explicit.is_some();
+        let Some(path) = explicit.or_else(|| std::env::var_os("PG_TOKEN_FILE")) else {
+            return Ok(Self::default());
         };
-        dispatcher.check_file()?;
-        Ok(dispatcher)
-    }
-
-    /// Require a readable private credential without including its path or contents in errors.
-    fn check_file(&self) -> Result<(), String> {
-        if self
-            .token_file
-            .as_deref()
-            .is_some_and(|path| crate::gateway_witness::open_private_credential(path).is_none())
-        {
-            return Err(format!(
-                "{DISPATCHER_TOKEN_FILE} must name a readable private token file"
-            ));
-        }
-        Ok(())
+        let path = PathBuf::from(path);
+        let credential = PrivateCredential::open(&path).ok_or_else(credential_refusal)?;
+        Ok(Self {
+            token_file: Some(Box::new((path, credential))),
+            explicit_file,
+        })
     }
 
     /// Set the file for the outbox child only; leases retain the supervisor's own login.
     pub(crate) fn invoke(&self, args: &[&str]) -> Result<Output, String> {
-        self.check_file()?;
         let mut command = Command::new("plangraph");
-        command.arg("keeper-outbox").args(args);
-        if let Some(path) = &self.token_file {
-            command.env("PG_TOKEN_FILE", path);
+        command
+            .arg("keeper-outbox")
+            .args(args)
+            .env_remove(DISPATCHER_FILE_ID_ENV);
+        if let Some((path, credential)) = self.token_file.as_deref() {
+            command
+                .env("PG_TOKEN_FILE", path)
+                .env(DISPATCHER_FILE_ID_ENV, credential.identity());
         }
         host_command::capture_with_environment(&mut command, Duration::from_secs(60))
             .map_err(|_| "Keeper part outbox unavailable".into())
     }
 
-    /// Only the exact run-bound holder refusal is fatal before seats start.
-    pub(crate) fn holder_refusal(&self, output: &Output) -> Option<String> {
-        if output.status.success()
-            || !String::from_utf8_lossy(&output.stderr)
-                .lines()
-                .any(|line| line.strip_prefix("keeper outbox: ") == Some(RUN_BOUND_REVIEW_HOLDER))
-        {
+    /// Recognize a local credential refusal or Keeper's exact run-bound holder refusal.
+    pub(crate) fn admission_refusal(&self, output: &Output) -> Option<String> {
+        if output.status.success() {
             return None;
         }
-        let instruction = if self.token_file.is_some() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let mut reasons = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("keeper outbox: "));
+        match reasons.find(|reason| {
+            matches!(
+                *reason,
+                DISPATCHER_CREDENTIAL_ERROR | RUN_BOUND_REVIEW_HOLDER
+            )
+        }) {
+            Some(DISPATCHER_CREDENTIAL_ERROR) => return Some(credential_refusal()),
+            Some(RUN_BOUND_REVIEW_HOLDER) => {}
+            _ => return None,
+        }
+        let instruction = if self.explicit_file {
             "selects the holder. Point it at an independent dispatcher's token file."
         } else {
             "is unset. Set it to an independent dispatcher's token file."
@@ -73,6 +82,11 @@ impl Dispatcher {
             "Use a separate dispatcher login to deliver split reviews of this item. {DISPATCHER_TOKEN_FILE} {instruction}"
         ))
     }
+}
+
+/// Describe a selected credential refusal without exposing the path or contents.
+fn credential_refusal() -> String {
+    format!("{DISPATCHER_TOKEN_FILE} must name a readable private token file that stays the same during review")
 }
 
 /// Release only the integration anchor, preserving its original review verdict and witness.

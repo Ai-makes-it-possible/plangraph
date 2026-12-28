@@ -71,6 +71,45 @@ fn part_credit_dry_run_validates_delivery_ids_without_writes() {
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
 }
 
+/// The outbox checks the current descriptor even after the supervisor approved the path.
+#[cfg(unix)]
+#[test]
+fn part_dispatcher_rejects_changed_file() {
+    use pg_worker_core::run::record_io::atomic_write_private;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("identity");
+    atomic_write_private(&path, b"fixture-identity").unwrap();
+    let approved = fs::File::open(&path).unwrap();
+    let metadata = approved.metadata().unwrap();
+    let identity = format!("{}:{}", metadata.dev(), metadata.ino());
+    let run = |message| {
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args([
+                "keeper-outbox",
+                "part-credit-context",
+                "invalid-url",
+                "demo:REVIEW",
+            ])
+            .env("PLANGRAPH_ENV_FILE", root.path().join("no-env"))
+            .env("PG_TOKEN_FILE", &path)
+            .env("PG_PART_REVIEW_DISPATCHER_FILE_ID", &identity)
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(4));
+        assert!(output.stdout.is_empty());
+        assert_eq!(String::from_utf8_lossy(&output.stderr), message);
+    };
+    run("keeper outbox: keeper transport did not return a receipt\n");
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    run("keeper outbox: invalid part review dispatcher credential\n");
+
+    atomic_write_private(&path, b"other-fixture-identity").unwrap();
+    run("keeper outbox: invalid part review dispatcher credential\n");
+}
+
 /// A negative closes the decision window once, despite a concurrent replay or lost acknowledgement.
 #[cfg(unix)]
 #[test]

@@ -5,3 +5,6 @@
 - Split-review admission stops seats on Keeper's run-bound holder refusal and records a credit gap for other context refusals. The supervisor can bind and deliver credit with an independent dispatcher's private token file. Separate authorized spawner logins can still journal completion.
 - Run-bound batch grants and renewals verify the run ID and epoch. A refused replan return stays pending while the saved holder's lease may still exist.
 - D-7879 plans two public scrub `credential-shape` allow-value entries in `tools/split/scrub_ci.toml` for the `context-login` and `delivery-login` fixture paths in `rust/pg-spawnd/src/review_part_dispatch_tests.rs`.
+- D-7880 plans one public scrub `credential-shape` allow-value entry for the documentation path flagged in the new docs map line.
+- Split review checks later items for holder refusals even when an earlier binding fails, and the outbox verifies the selected private credential on the descriptor it reads.
+- Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.

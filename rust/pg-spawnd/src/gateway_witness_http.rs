@@ -68,27 +68,12 @@ fn credential_file() -> Option<File> {
     private_file(&default_credential_path()?)
 }
 
-/// Open a regular owner-only credential without following a symlink.
-#[cfg(unix)]
-pub(crate) fn open_private_credential(path: &Path) -> Option<File> {
-    use std::os::unix::fs::MetadataExt;
-    let file = regular_file(path)?;
-    let metadata = file.metadata().ok()?;
-    (metadata.uid() == unsafe { libc::geteuid() } && metadata.mode() & 0o577 == 0o400)
-        .then_some(file)
-}
-
-/// Refuse credentials where owner-only access cannot be checked.
-#[cfg(not(unix))]
-pub(crate) fn open_private_credential(_path: &Path) -> Option<File> {
-    None
-}
-
 /// Hand curl a descriptor only for a regular, owner-only management credential.
 #[cfg(unix)]
 pub(super) fn private_file(path: &Path) -> Option<File> {
+    use pg_worker_core::run::private_credential::PrivateCredential;
     use std::os::unix::fs::MetadataExt;
-    let file = open_private_credential(path)?;
+    let file = PrivateCredential::open(path)?.into_file();
     let metadata = file.metadata().ok()?;
     (metadata.mode() & 0o777 == 0o600 && (1..=8192).contains(&metadata.len())).then_some(file)
 }

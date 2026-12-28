@@ -22,6 +22,7 @@ pub mod livelog;
 mod monitor;
 #[cfg(target_os = "linux")]
 pub(crate) mod oom;
+pub mod private_credential;
 #[cfg(all(test, unix))]
 mod process_tests;
 pub mod record;
