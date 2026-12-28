@@ -2,6 +2,10 @@
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 
+#[cfg(all(test, unix))]
+#[path = "native_batch_vote_fixture.rs"]
+mod vote_fixture;
+
 use super::{
     batch_services::Services,
     commands,

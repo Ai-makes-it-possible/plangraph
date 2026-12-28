@@ -123,12 +123,13 @@ without writing the report.
 
 ## Stored batch review votes
 
-The review step of `pg-spawnd batch-steps` marks the completed verdict in the
-writer's existing review result. The mark records the admitted repository and
-ordered item keys. The result already names the exact head and the review runs
-that produced the verdict.
+The review step of `pg-spawnd batch-steps` marks the writer's saved review receipt
+with its repository and roster. The receipt names the reviewer run and exact head.
+The queue and Keeper read the owner's record and verify the sealed terminal
+artifact and both digests. A configured owner mirror carries the original
+record and sealed artifact under the owner and run IDs. Origin copies and overflow
+snapshots give no evidence.
 
-The land queue and Keeper merge close check the named run's stored completion,
-serving identity and answer before using the marked vote. A completed eligible
-seat with a HIGH or a refusal blocks the head. Missing, unreadable, foreign or
-contradictory evidence cannot supply a vote.
+A split join or a seat of an earlier head is no evidence here. The first proof
+uses one unsplit review. A structured or prose HIGH in the batch review prevents
+that review from supplying an approval.

@@ -130,6 +130,7 @@ fn step(forge: &mut Forge, home: &Path, act: bool) -> (Vec<Value>, Result<(), St
         home,
         repo: home,
         slug: SLUG,
+        runs: &crate::batch_vote_sources::Sources::configured(home, &Default::default()),
         act,
         now: 1_798_200_000,
         python: &python,

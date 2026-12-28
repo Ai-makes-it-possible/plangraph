@@ -36,4 +36,4 @@ The write and fix steps use the managed staged gates and save outstanding edits 
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
 
-The review step saves the exact-head review receipt under its review run ID in the writer record and adds a batch vote binding with the repository and item keys. The land queue and Keeper merge close read that binding and verify the named review run before using its vote.
+The review step saves the exact-head review receipt under its review run ID in the writer record and adds a batch vote binding with the repository and item keys. The land queue and Keeper merge close use the named owner record as additional exact-head evidence.

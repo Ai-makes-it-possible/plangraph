@@ -262,6 +262,7 @@ impl Fixture {
             home: &home,
             repo: &checkout,
             slug: SLUG,
+            runs: &crate::batch_vote_sources::Sources::configured(&home, &Default::default()),
             act,
             now: self.now,
             python: &python,

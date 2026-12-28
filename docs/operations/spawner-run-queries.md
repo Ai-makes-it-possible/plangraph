@@ -84,3 +84,7 @@ immutable request on retry. See the [checked owner wire](#checked-review-owner-w
 for remote artifact retrieval. Follow the
 [split-review receipt read-back](../keeper-operations.md#split-review-receipt-read-back)
 to verify the stored outcome.
+
+D-7864 uses the same sealed terminal result verifier for a batch review. The
+queue and Keeper recheck the owner record, artifact digest and answer digest
+before the review can contribute an approval.

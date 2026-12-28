@@ -982,9 +982,12 @@ source `keeper-items` ([land queue](land-queue.md)).
 
 ## Stored batch review evidence
 
-A merge close can use a completed batch review vote for the exact merged head
-under D-7864. The close consults `plangraph keeper-policy batch-merge-vote` with
-its trusted runs configuration, merged heads, item key and excluded writer
-families. A counted seat must also pass Keeper's existing spawner seat checks.
-Missing or contradictory cited seats still refuse the close. The vote supplies
-review evidence only. The delivery and item proof checks still apply.
+Under D-7864, merge close can add an independent batch review for a card without
+risk tags. Keeper applies the ordinary family thresholds. The closing key must be in the writer and reviewer
+rosters. Keeper checks the seat against the exact merged head and runs the
+ordinary witnessed-seat checks for the closing item. A missing, ambiguous,
+refused or contradictory batch record supplies no evidence. Explicit seat
+citations keep their ordinary checks. Keeper shares the writer index across
+automatic close candidates and prepares the batch witness within preflight.
+A router close can look up its cited writer runs directly when it lacks a seat.
+The vote supplies review evidence. Delivery and item proof checks still apply.

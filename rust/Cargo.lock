@@ -2570,6 +2570,7 @@ dependencies = [
  "pg-session-resume",
  "pg-worker-core",
  "plangraph-cli",
+ "pyo3",
  "quick-xml",
  "regex",
  "rmcp",

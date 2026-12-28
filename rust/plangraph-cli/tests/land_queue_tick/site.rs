@@ -8,8 +8,7 @@ use std::{
     process::{Command, Output},
 };
 
-#[path = "../../../test_support/python.rs"]
-mod test_python;
+use super::test_python;
 
 pub(super) const ITEM: &str = "plangraph:DEMO-ITEM";
 const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
@@ -113,7 +112,7 @@ impl Site {
         self.root.path()
     }
 
-    fn repo(&self) -> PathBuf {
+    pub(super) fn repo(&self) -> PathBuf {
         self.home().join("repo")
     }
 
@@ -132,7 +131,7 @@ impl Site {
             bin.join("curl"),
             format!("#!/bin/sh\nprintf '{{\"items\":[{{\"key\":\"{ITEM}\"}}]}}\\n200'\n"),
         );
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
+        std::os::unix::fs::symlink(super::fixture_plangraph(), bin.join("plangraph")).unwrap();
         let release = ReleaseStamp::from_repo(&self.repo()).unwrap();
         let state = home.join(".local/state/plangraph");
         fs::create_dir_all(state.join("runs")).unwrap();
@@ -272,8 +271,8 @@ impl Site {
             &json!({"status": "completed", "conclusion": main, "run_started_at": at,
                 "created_at": at, "updated_at": at}),
         );
-        let tiers: BTreeMap<String, BTreeMap<String, String>> = toml::from_str(MATRIX).unwrap();
-        let jobs: Vec<_> = tiers["hosted"]
+        let matrix = plangraph_cli::land::main_gh::matrix_from_toml(MATRIX).unwrap();
+        let jobs: Vec<_> = matrix.tiers["hosted"]
             .keys()
             .map(|name| json!({"name": name, "conclusion": main, "labels": []}))
             .collect();
@@ -301,7 +300,7 @@ impl Site {
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let mut command = Command::new(super::fixture_plangraph());
         command.env_clear();
         git_test_support::configure(&mut command, &self.repo());
         for (key, value) in python.get_envs() {

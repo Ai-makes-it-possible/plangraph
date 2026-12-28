@@ -1,13 +1,15 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentences, Votes};
-use pg_worker_core::{review_split::SeatVerdict, review_text, run::review_signal};
-use regex::Regex;
+use pg_worker_core::{
+    review_split::SeatVerdict,
+    review_text,
+    run::{chain_record::actionable_findings, review_signal},
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::Path,
-    sync::LazyLock,
 };
 
 /// One completed review seat.
@@ -30,7 +32,6 @@ pub(crate) struct Review {
 pub(crate) struct Records {
     pub reviews: BTreeMap<String, Vec<Review>>,
     pub damaged: BTreeSet<String>,
-    pub(super) batch: super::batch_votes::Records,
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -46,17 +47,14 @@ fn review(record: &Value) -> Option<Review> {
     let family = review_text::stated_identity(&record["served_family"])?;
     let answer = review_text::record_answer(record).unwrap_or_default();
     let verdict = review_text::completed_seat_verdict(record, &answer).map(|d| d.verdict());
-    let findings: Vec<_> = crate::review::part_report::findings(record)
-        .into_iter()
-        .filter(|(_, line)| !NO_FINDING.is_match(line))
-        .collect();
+    let findings: Vec<_> = actionable_findings(&answer).collect();
     let passed = verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
         part: record["review_group"].is_object(),
         passed,
         decided: passed || verdict == Some(SeatVerdict::RequestChanges) && !findings.is_empty(),
-        high: findings.iter().any(|(level, _)| level == "HIGH") || names_high(&answer),
+        high: findings.iter().any(|(level, _)| *level == "HIGH") || names_high(&answer),
         answer,
     })
 }
@@ -91,7 +89,6 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
                         .or_default()
                         .push(seat);
                 }
-                records.batch.remember(&run, record);
             }
             _ => records
                 .damaged
@@ -130,17 +127,5 @@ pub(crate) fn count(
             .collect(),
     }
 }
-
-/// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
-/// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
-static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)^(?:HIGH|MED|LOW)[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*",
-        r"(?: (?:findings?|severity|issues?|count))*[\s:=|*_`]*",
-        r"(?:none|zero|n/a|0|no(?: (?:findings?|issues?))?)(?: (?:findings?|found))?)",
-        r"[\s`*_)\]]*(?:$|[.;](?:\s|$)|(?:[,|/]\s*)?(?:HIGH|MED|LOW|NIT)s?\b)",
-    ))
-    .unwrap()
-});
 
 pub(super) use pg_worker_core::run::chain_record::names_high;

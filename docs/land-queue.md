@@ -135,9 +135,9 @@ is named when the runs of the queue cannot be read; only the third entry then wa
 
 ## Stored batch votes
 
-For a pull request with a marked batch vote at its exact head, the tick uses the
-stored result of the batch review. It checks the named completed seats against
-the writer families for the head and takes gate coverage from the seats' saved
-answers. A valid refusal adds `high` even when the review reports only MED
-findings. A head without a marked batch result uses the ordinary review records
-and approvals.
+The tick first reads the ordinary votes, exact-head approvals and HIGH findings.
+If that read finds no approval, veto or damaged record, it can add one
+independent batch approval for the exact head. Batch evidence supplies no
+guarded-path or lost-test coverage. The tick uses Keeper's local runs and
+configured mirror. Set `PG_CONFIG` when the Keeper service uses a custom
+configuration path.

@@ -1,8 +1,9 @@
 //! Read the sources of one tick and the facts of each open pull request.
 use super::{
+    batch_votes,
     checks::{self, Answers, Check},
     git,
-    judge::{Facts, Listed, LostTest, Votes, Work},
+    judge::{Facts, Listed, LostTest, Work},
     pace, parts,
     state::Receipts,
     votes::{self, Records},
@@ -15,6 +16,7 @@ use crate::{
 };
 use pg_worker_core::{ci_docs_only, gate_path_tables, writer_families};
 use std::{
+    cell::OnceCell,
     collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
 };
@@ -30,6 +32,7 @@ pub(super) struct Sources {
     required: ready::Required,
     pub known: Items,
     records: Records,
+    batch: OnceCell<crate::batch_vote_sources::Index>,
     pub main: Answer,
     gate_paths: regex::RegexSet,
 }
@@ -127,6 +130,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 required,
                 known,
                 records,
+                batch: OnceCell::new(),
                 main: answer,
                 gate_paths,
             })
@@ -149,7 +153,6 @@ struct Read {
     head: String,
     range: git::Range,
     approval: BTreeSet<String>,
-    batch: bool,
 }
 
 /// Read the range and the stored approval of one head.
@@ -164,7 +167,6 @@ fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Resul
         head: head.to_owned(),
         range,
         approval,
-        batch: false,
     })
 }
 
@@ -175,16 +177,7 @@ fn read_pull(
     number: u64,
     head: &str,
 ) -> Result<(Read, Vec<Read>), String> {
-    let own = if sources.records.batch.has(ctx.slug, head) {
-        Read {
-            head: head.to_owned(),
-            range: git::range(ctx.repo, number, &sources.main.tip, head)?,
-            approval: BTreeSet::new(),
-            batch: true,
-        }
-    } else {
-        read_head(ctx, sources, number, head)?
-    };
+    let own = read_head(ctx, sources, number, head)?;
     let parts = parts::heads(ctx.repo, &sources.main.tip, head)?
         .iter()
         .map(|part| read_head(ctx, sources, number, part))
@@ -214,12 +207,9 @@ fn work(
     answers: &Answers,
     read: &Read,
     body: &str,
-    batch: Option<Votes>,
 ) -> Result<Work, String> {
     let reviews = sources.records.reviews.get(&read.head);
-    let votes = if let Some(batch) = batch {
-        batch
-    } else if read.reviewed(&sources.records) {
+    let votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
         votes::count(reviews, &read.approval, &writers, canonical)
@@ -256,21 +246,10 @@ fn facts(
     (own, parts): &(Read, Vec<Read>),
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let batch = if own.batch {
-        let writers = answers.get(own.check("writers"))?;
-        Some(
-            sources
-                .records
-                .batch
-                .count(ctx.slug, &own.head, &writers, ctx.python)?,
-        )
-    } else {
-        None
-    };
-    let head = work(sources, canonical, answers, own, body, batch)?;
+    let head = work(sources, canonical, answers, own, body)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, "", None))
+        .map(|part| work(sources, canonical, answers, part, ""))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -280,13 +259,31 @@ fn facts(
         .lines()
         .any(|line| line.trim() == "EXCEPTION:main-red-fix")
         .then_some("EXCEPTION:main-red-fix");
-    Ok(Facts {
+    let mut facts = Facts {
         head,
         parts,
         ci_green,
         main_refused: main_state::admit(&sources.main.state, exception).is_err(),
         spec_only: ci_docs_only::spec_only_paths(&own.range.paths),
-    })
+    };
+    if !facts.counting() && !facts.high() {
+        let index = sources.batch.get_or_init(|| ctx.runs.index(None));
+        if let Some(candidates) = index.get(&own.head) {
+            let writers = if own.reviewed(&sources.records) {
+                answers.get(own.check("writers")).ok()
+            } else {
+                own.check("writers")
+                    .run(ctx)
+                    .ok()
+                    .and_then(|value| serde_json::from_value(value).ok())
+            };
+            if let Some(writers) = writers {
+                facts.head.votes.counting =
+                    batch_votes::approved(ctx, &own.head, candidates, &writers);
+            }
+        }
+    }
+    Ok(facts)
 }
 
 /// Every open pull request, in the order of the sources. An error names a source all of them need.
@@ -317,7 +314,6 @@ pub(super) fn candidates(
         .collect();
     let families: BTreeSet<String> = all
         .iter()
-        .filter(|read| !read.batch)
         .flat_map(|read| {
             let seats = sources
                 .records
@@ -339,8 +335,9 @@ pub(super) fn candidates(
     let wanted = all
         .iter()
         .flat_map(|read| {
-            let writers =
-                (read.batch || read.reviewed(&sources.records)).then(|| read.check("writers"));
+            let writers = read
+                .reviewed(&sources.records)
+                .then(|| read.check("writers"));
             writers.into_iter().chain([read.check("lost")])
         })
         .collect();

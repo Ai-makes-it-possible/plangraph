@@ -451,14 +451,16 @@ class WaiverMixin:
                 if not result.ok:
                     raise Refused("evidence_unverified", result.detail)
                 witnessed.append(result.ref["seat"])
-            records, batch = self._adapter("spawner_records"), {"seats": [], "blocked": False}
+            batch = item.get("_batch_seats", []) if (batch_allowed := item["review_tier"] in ("standard", "high") and not self._card_requires_non_anthropic_seats(item) and ((card := self.conn.execute("SELECT risk_tags FROM cards WHERE key=?", (item["key"],)).fetchone()) is None or card["risk_tags"] == "[]")) else []
             with __import__("contextlib").suppress(OSError, ValueError, TypeError, AttributeError, Refused, __import__("subprocess").SubprocessError):
-                if (getattr(records, "local_runs", None) or getattr(records, "directory", None)) and (policy := __import__("shutil").which(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph")))):
-                    batch = json.loads(__import__("subprocess").run([policy, "keeper-policy", "batch-merge-vote"], input=json.dumps(dict(local_runs=records.local_runs, local_host=records.local_host, mirror=records.directory, uid=records.uid, repo=self._adapter("git").repo_path(self._merge_project(item)), key=item["key"], review_binding=item.get("review_binding"), heads=[h for h in heads if h in ([p["head"] for p in prs] if prs else [head])], writers=sorted(self._merged_writer_families(item, now)), allow_cli_reported=not self._card_requires_non_anthropic_seats(item)), default=str), env=dict(os.environ, PYTHONPATH=os.pathsep.join(__import__("sys").path)), capture_output=True, encoding="utf-8", check=True, timeout=10).stdout)
-            if not (claude or batch["seats"] or batch["blocked"]) or json.loads(item.get("run_ids") or "[]") or re.search(r"\brun-", text):
-                witnessed.extend(records.review_seats(item, heads, text, allow_cli_reported=not self._card_requires_non_anthropic_seats(item), **({"allow_empty": True} if claude or batch["seats"] else {})))
-            if batch["blocked"]: raise Refused("evidence_unverified", f"NO-WITNESS {item['key']}: batch review refused this head")
-            witnessed.extend(seat for seat in batch["seats"] if seat not in witnessed)
+                if batch_allowed and "_batch_seats" not in item and not getattr(self, "_writing", 0) and getattr(self, "_batch", None) is None and (records := self._adapter("spawner_records")) and (cache := item.setdefault("_batch_writers", {})).get("index") != {}:
+                    index, cache["index"] = cache.get("index"), {}
+                    cache["index"], batch = (result := json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "batch-merge-vote"], input=json.dumps(dict(local_runs=records.local_runs, local_host=records.local_host, mirror=records.directory, uid=records.uid, repo=self._adapter("git").repo_path(self._merge_project(item)), key=item["key"], review_binding=item.get("review_binding"), heads=[h for h in heads if h in ([p["head"] for p in prs] if prs else [head])], writers=sorted(self._merged_writer_families(item, now)), index=index, writer_runs=None if decision_id is None else json.loads(item.get("run_ids") or "[]")), default=str), env=dict(os.environ, PYTHONPATH=os.pathsep.join(__import__("sys").path)), capture_output=True, encoding="utf-8", check=True, timeout=timing.io_timeout(10)).stdout))["index"], item.setdefault("_batch_seats", result["seats"])
+            if not (claude := claude or batch) or json.loads(item.get("run_ids") or "[]") or re.search(r"\brun-", text):
+                witnessed.extend(self._adapter("spawner_records").review_seats(
+                    item, heads, text, allow_cli_reported=not self._card_requires_non_anthropic_seats(item),
+                    **({"allow_empty": True} if claude else {})))
+            witnessed.extend(seat for seat in batch if (decision_id is None and seat not in witnessed) or len({model_family(s["model"]) for s in witnessed if s["head"] == seat["head"]}) < (2 if item["review_tier"] == "high" else 1) and seat not in witnessed)
             for bound in heads:
                 group = [s for s in witnessed if s["head"] == bound]
                 families = list(dict.fromkeys(model_family(s["model"]) for s in group))
@@ -535,7 +537,6 @@ class WaiverMixin:
                 changes |= self._merged_go_deploy_changes(item, head)
             pending = self._deploy_pending(item, changes, token)
             item["_no_runtime"] = token is not None and no_runtime_change(changes)
-            # The latest landing of the item's work, not the GO head alone: another landing may be newer.
             floor = self._landing_floor(item, shas=[] if waiver_only else [head])
             if code := self._live_status(item, floor):
                 pending = [*pending, code]
@@ -549,8 +550,6 @@ class WaiverMixin:
             fresh = self._get_or_refuse(key)
             self._merged_review_state(fresh, from_open)
             self._assert_unlocked(fresh)
-            # Lease maintenance changes no close authority. All other fields
-            # (including epoch/round, definition and writer proofs) must agree.
             stable = lambda row: {k: v for k, v in row.items()
                                   if k not in ("updated_at", "lease_until", *self._CLOSE_PINS)}
             if stable(fresh) != stable(item):
@@ -626,7 +625,7 @@ class WaiverMixin:
                                release=release, flags=flags), closed=True)
 
     # Read before the write lock and carried onto the fresh row: repository, default commit, landed diff class.
-    _CLOSE_PINS = ("_merge_project", "_close_head", "_no_runtime")
+    _CLOSE_PINS = ("_merge_project", "_close_head", "_no_runtime", "_batch_writers", "_batch_seats")
 
     def _auto_close_one(self, principal, item, require_seats, apply, now):
         key = item["key"]
@@ -640,7 +639,6 @@ class WaiverMixin:
         token, changes = self._auto_deploy_scan(item)
         pinned = dict(item, _close_head=token[0], _no_runtime=no_runtime_change(changes))
         proofs = self._merged_auto_proofs(pinned)
-        # One floor for the preview and the transaction: the latest landing of the item's work.
         floor = self._landing_floor(pinned, proofs=proofs)
         code = self._live_status(pinned, floor)
         release = None

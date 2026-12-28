@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod capture;
 pub mod chain_record;
+pub mod checked_review;
 pub mod ended_runs;
 pub mod finalize;
 pub mod group;

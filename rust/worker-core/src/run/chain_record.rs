@@ -417,12 +417,27 @@ pub struct BatchVote<'a> {
     writer_id: &'a str,
     result: &'a serde_json::Value,
     pub binding: BatchVoteBinding,
-    pub seats: &'a [serde_json::Value],
+}
+
+impl BatchVote<'_> {
+    pub fn owner(&self) -> Option<&str> {
+        self.result["host"].as_str()
+    }
 }
 
 #[path = "chain_record_vote.rs"]
 mod batch_vote_record;
 pub use batch_vote_record::{
-    batch_review_answer, batch_vote, batch_vote_entries, judge_batch_vote, names_high,
-    BatchVoteDecision,
+    actionable_findings, batch_vote, batch_vote_entries, judge_batch_vote, names_high,
 };
+
+/// Use only an entirely valid batch roster.
+pub fn value_roster(value: &Value) -> Option<BTreeSet<&str>> {
+    let keys = value.as_array()?;
+    if keys.is_empty() || keys.len() > record::MAX_ITEM_KEYS {
+        return None;
+    }
+    keys.iter()
+        .map(|key| key.as_str().filter(|key| record::valid_item_key(key)))
+        .collect()
+}

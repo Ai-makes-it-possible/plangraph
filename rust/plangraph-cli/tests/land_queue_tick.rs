@@ -4,10 +4,16 @@
 #![cfg(unix)]
 #[path = "land_queue_tick/site.rs"]
 mod site;
+#[path = "../../test_support/python.rs"]
+mod test_python;
 use serde_json::{json, Value};
 use site::{write, Site, ITEM};
 use std::fs;
 use std::time::{Duration, Instant};
+
+fn fixture_plangraph() -> &'static str {
+    env!("CARGO_BIN_EXE_plangraph")
+}
 
 fn refusals(record: &Value, number: u64) -> Value {
     record["pulls"]
