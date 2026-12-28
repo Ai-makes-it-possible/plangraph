@@ -482,6 +482,7 @@ fn exercise(fixture: &Fixture<'_>) {
         .unwrap();
         assert_eq!(reply["results"][0]["error"], code);
     }
+    regressions::assert_invalid_lease_epochs(fixture, epoch, |verb, body| send(&token, verb, body));
     for (verb, body) in [
         ("heartbeat", json!({"key":KEY,"epoch":epoch})),
         (

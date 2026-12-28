@@ -23,33 +23,58 @@ fn batch_claim_command_binds_the_run() {
     assert_eq!(result.grants[0].epoch, 7);
 }
 
-/// Recover a committed standalone claim made before the client added the run ID.
+/// Replay standalone claims with the ordinary login's unchanged request format.
 #[test]
-fn standalone_claim_replays_the_preupgrade_body_after_a_fingerprint_conflict() {
+fn standalone_claim_replays_the_ordinary_request_without_a_run_binding() {
     let root = tempfile::tempdir().unwrap();
     let service = fixture(root.path());
     write_private_executable(
         root.path().join("pg"),
         format!(
             r#"#!/bin/sh
-if [ "$1" = whoami ]; then printf '%s\n' '{{"name":"fixture","role":"spawner"}}'; exit 0; fi
+if [ "$1" = whoami ]; then printf '%s\n' '{{"name":"fixture","role":"l1"}}'; exit 0; fi
 test "$1" = claim-batch || exit 97
+test -z "$PG_CLAIM_RUN_ID" || exit 91
 printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> keys
-if [ -n "$PG_CLAIM_RUN_ID" ]; then
-    printf '%s\n' 'conflict: idempotency key already used for a different request' >&2
-    exit 2
-fi
 printf '%s\n' '{{"results":[{{"key":"demo:ONE","epoch":7,"lease_until":"{LEASE}"}}]}}'
 "#,
         ),
     );
-    let grants = service.claim_standalone(&["demo:ONE".into()]).unwrap();
-    assert_eq!(grants[0].epoch, 7);
+    for _ in 0..2 {
+        let grants = service.claim_standalone(&["demo:ONE".into()]).unwrap();
+        assert_eq!(grants[0].epoch, 7);
+        assert!(!grants[0].run_bound);
+    }
     let request = key("run-fixture:claim:1");
     assert_eq!(
         fs::read_to_string(root.path().join("keys")).unwrap(),
         format!("{request}\n{request}\n")
     );
+}
+
+/// A saved standalone grant must not renew a run-bound lease on resume.
+#[test]
+fn standalone_resume_refuses_a_saved_run_bound_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let service = fixture(root.path());
+    let grants = vec![Grant {
+        key: "demo:ONE".into(),
+        epoch: 7,
+        run_bound: true,
+    }];
+    let claim = Services::claim_digest(&grants).unwrap();
+    service.save_claim(&ClaimRecord::Held { grants }).unwrap();
+    write_private_executable(
+        root.path().join("pg"),
+        "#!/bin/sh\ntouch keeper-called\nexit 99\n",
+    );
+
+    let items = ["demo:ONE".into()];
+    let error = service.claim(&items).unwrap_err();
+    assert!(error.contains("fresh start through the spawner"), "{error}");
+    let error = service.renew(&items, &claim).unwrap_err();
+    assert!(error.contains("fresh start through the spawner"), "{error}");
+    assert!(!root.path().join("keeper-called").exists());
 }
 
 fn fixture(path: &Path) -> Services {

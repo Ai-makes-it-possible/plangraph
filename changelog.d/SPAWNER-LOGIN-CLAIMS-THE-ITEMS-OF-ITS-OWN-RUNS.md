@@ -1,4 +1,4 @@
 - Native Keeper can grant spawner logins a run-bound claim, renewal and release right. The new setting defaults to off.
-- Keeper records the acquiring run in the claim event and audits lease requests that lack a valid run ID.
-- The Rust spawner sends the acquiring run ID on lease requests for its native batches and recovers it from saved admissions after restart. Issuance can be disabled while the same batches continue to renew and return existing claims. A resumed batch can take a new epoch after its earlier lease is returned or reaped.
+- Keeper records the acquiring run in the claim event, requires an integer epoch for spawner renewal and release, and audits invalid lease requests.
+- The Rust spawner sends the acquiring run ID on lease requests for its native batches and recovers it from saved admissions after restart. Issuance can be disabled while the same batches continue to renew and return existing claims. A spawner login without a saved admission takes a new epoch through a fresh batch start.
 - Worker and l1 batch claims use the configured `pg` client. A separately authorized dispatcher can deliver protected part review on a spawner-held claim.

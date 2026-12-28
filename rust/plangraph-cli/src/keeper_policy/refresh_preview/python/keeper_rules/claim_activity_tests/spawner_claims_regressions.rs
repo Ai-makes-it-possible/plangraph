@@ -338,6 +338,53 @@ fn claim(fixture: &Fixture<'_>, login: &Object<'_>) -> u64 {
         .unwrap()
 }
 
+/// Exercise single-lease request validation on the embedded Keeper store.
+#[test]
+fn spawner_login_rejects_noninteger_lease_epochs() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_login_rejects_noninteger_lease_epochs",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    let login = spawner(&fixture);
+    let epoch = claim(&fixture, &login);
+    assert_eq!(epoch, 1);
+    assert_invalid_lease_epochs(&fixture, epoch, |verb, body| {
+        write(&fixture, &login, verb, body)
+    });
+}
+
+/// Reject malformed single epochs before any item or event changes.
+pub(super) fn assert_invalid_lease_epochs(
+    fixture: &Fixture<'_>,
+    epoch: u64,
+    send: impl Fn(&str, Value) -> Result<Value, String>,
+) {
+    let before = snapshot(fixture);
+    for verb in ["heartbeat", "release"] {
+        for invalid in [
+            Some(json!(epoch as f64 + 0.5)),
+            Some(json!(true)),
+            Some(json!(epoch.to_string())),
+            None,
+        ] {
+            let mut body = json!({"key":KEY,"run_id":FIRST});
+            if let Some(value) = invalid {
+                body["epoch"] = value;
+            }
+            let result = send(verb, body.clone());
+            assert!(
+                matches!(&result, Err(reason) if reason.contains("validation") && reason.contains("epoch")),
+                "{verb} {body}: {result:?}"
+            );
+            assert_eq!(snapshot(fixture), before, "{verb} {body}");
+        }
+    }
+}
+
 /// Snapshot the exact stored row and the complete event stream for rollback assertions.
 pub(super) fn snapshot(fixture: &Fixture<'_>) -> (Value, Value) {
     let py = fixture.py;

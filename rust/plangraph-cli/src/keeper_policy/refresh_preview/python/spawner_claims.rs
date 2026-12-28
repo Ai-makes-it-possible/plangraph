@@ -138,10 +138,24 @@ unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let builtins = py.module("builtins")?;
         if !is_dict(&builtins, &body)? {
             return if issuing {
-                refuse_write(py, &args, &verb, &principal, RUN_REQUIRED)
+                refuse_write(py, &args, &verb, &principal, "forbidden", RUN_REQUIRED)
             } else {
                 original.forward_keywords(&args, kwargs)
             };
+        }
+        if matches!(kind, Verb::Heartbeat | Verb::Release) {
+            let epoch = body.method("get", &[&py.text("epoch")?])?;
+            // Match batch heartbeat's exact integer check, including the exclusion of bool.
+            if builtins.method("type", &[&epoch])?.value != builtins.attr("int")?.value {
+                return refuse_write(
+                    py,
+                    &args,
+                    &verb,
+                    &principal,
+                    "validation",
+                    "epoch must be an integer",
+                );
+            }
         }
         let raw = body.method("get", &[&py.text("run_id")?])?;
         let run_id = if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
@@ -152,7 +166,7 @@ unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let run_id = if valid_run_id(&run_id) {
             run_id
         } else if issuing {
-            return refuse_write(py, &args, &verb, &principal, RUN_REQUIRED);
+            return refuse_write(py, &args, &verb, &principal, "forbidden", RUN_REQUIRED);
         } else if kind == Verb::HeartbeatBatch {
             return original.forward_keywords(&args, kwargs);
         } else {
@@ -175,6 +189,7 @@ fn refuse_write<'py>(
     args: &Object<'py>,
     verb: &Object<'py>,
     principal: &Object<'py>,
+    code: &str,
     reason: &str,
 ) -> Result<Option<Object<'py>>> {
     let body = args.tuple_at(2)?;
@@ -202,7 +217,7 @@ fn refuse_write<'py>(
     let (code, message) = if malformed {
         ("validation", INVALID_BODY)
     } else {
-        ("forbidden", reason)
+        (code, reason)
     };
     let denial = py.arguments(&[&py.text(code)?, &py.text(message)?])?;
     let callback = py.scoped_callable(&DENY, &denial)?;

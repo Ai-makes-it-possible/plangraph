@@ -18,8 +18,8 @@ use std::{
 const RUN_BOUND_REQUEST: &str = "v2-";
 const SPAWNER_ROLE_REFUSAL: &str = "forbidden: role 'spawner' may not do this";
 const MISSING_SPAWNER_RUN: &str = "forbidden: spawner lease requests require a valid run_id";
-const CLAIM_REPLAY_MISMATCH: &str =
-    "conflict: idempotency key already used for a different request";
+const SPAWNER_RESUME_NEEDS_ADMISSION: &str =
+    "batch resume needs a saved spawner admission. Use a fresh start through the spawner (D-7858).";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -128,7 +128,6 @@ fn decode_response(
             SPAWNER_ROLE_REFUSAL | MISSING_SPAWNER_RUN => {
                 return Ok((code, json!({"error":"forbidden","msg":diagnostic})));
             }
-            CLAIM_REPLAY_MISMATCH => return Err(diagnostic.into()),
             _ => {}
         }
     }
@@ -209,12 +208,18 @@ impl Services {
         self.keeper_command(verb, false)
     }
 
+    /// Read an ordinary standalone checkpoint without reviving an unwatched spawner lease.
     fn read_claim(&self) -> Result<Option<ClaimRecord>, String> {
         use pg_spawnd::record_file::{read_json, ReadError};
         match read_json(&self.claim_path) {
-            Ok(value) => serde_json::from_value(value)
-                .map(Some)
-                .map_err(|error| error.to_string()),
+            Ok(value) => {
+                let claim = serde_json::from_value(value).map_err(|error| error.to_string())?;
+                if matches!(&claim, ClaimRecord::Held { grants } if grants.iter().any(|grant| grant.run_bound))
+                {
+                    return Err(SPAWNER_RESUME_NEEDS_ADMISSION.into());
+                }
+                Ok(Some(claim))
+            }
             Err(ReadError::Missing) => Ok(None),
             Err(ReadError::Invalid) => Err("invalid saved batch claim".into()),
         }
@@ -254,17 +259,14 @@ impl Services {
         Self::claim_digest(&grants)
     }
 
-    /// Preserve the standalone request key and settle any grants from a refused request.
+    /// Acquire a standalone claim through the ordinary login's existing request key.
     fn claim_standalone(&self, items: &[String]) -> Result<Vec<Grant>, String> {
-        let request = key(&format!("{}:claim:1", self.run_id));
         let (_, run_bound) = self.keeper_identity(None)?;
-        let answer = match self.request_claim_body(items, &request, None, run_bound) {
-            // A previous process may have sent the other format before saving its grants.
-            Err(error) if error == CLAIM_REPLAY_MISMATCH => {
-                self.request_claim_body(items, &request, None, !run_bound)?
-            }
-            response => response?,
-        };
+        if run_bound {
+            return Err(SPAWNER_RESUME_NEEDS_ADMISSION.into());
+        }
+        let request = key(&format!("{}:claim:1", self.run_id));
+        let answer = self.request_claim(items, &request, None)?;
         if answer.refusal.is_some() {
             self.release_claims(&answer.grants, None)?;
             self.save_claim(&ClaimRecord::Refused)?;
@@ -308,33 +310,12 @@ impl Services {
         deadline: Option<Instant>,
     ) -> Result<ClaimAnswer, String> {
         // Keeper fingerprints the full body. Replay a pending pre-upgrade request as saved.
-        self.request_claim_body(
-            items,
-            request,
-            deadline,
-            request.starts_with(RUN_BOUND_REQUEST),
-        )
-    }
-
-    /// Send the claim with the selected body format and retain its acknowledged grants.
-    fn request_claim_body(
-        &self,
-        items: &[String],
-        request: &str,
-        deadline: Option<Instant>,
-        run_bound: bool,
-    ) -> Result<ClaimAnswer, String> {
+        let run_bound = request.starts_with(RUN_BOUND_REQUEST);
         let mut command = self.keeper_command("claim-batch", run_bound);
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let timeout = if deadline.is_some() { 45 } else { 120 };
-        let (code, answer) =
-            invoke_keeper(command, timeout, deadline, "claim-batch").map_err(|reason| {
-                if reason == CLAIM_REPLAY_MISMATCH {
-                    reason
-                } else {
-                    format!("{reason}; claim outcome unknown, retaining request key")
-                }
-            })?;
+        let (code, answer) = invoke_keeper(command, timeout, deadline, "claim-batch")
+            .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
         }

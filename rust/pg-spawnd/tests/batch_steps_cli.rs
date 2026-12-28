@@ -13,7 +13,7 @@ mod spawnd_env;
 mod work_root;
 
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 #[test]
@@ -378,29 +378,51 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grant
 
 #[test]
 fn closing_round_standalone_resume_ignores_obsolete_batch_claims_input() {
+    let obsolete_claims = json!([{"key":"demo:ONE","epoch":99}]);
+    let (_, attempted) = standalone_claim_attempt("l1", Some(obsolete_claims));
+    assert!(attempted);
+}
+
+/// A standalone resume cannot start a lease the batch watcher cannot track.
+#[test]
+fn standalone_resume_refuses_a_spawner_login_before_claiming() {
+    let (receipt, attempted) = standalone_claim_attempt("spawner", None);
+    assert!(!attempted);
+    assert!(
+        receipt
+            .to_string()
+            .contains("fresh start through the spawner"),
+        "{receipt}"
+    );
+}
+
+/// Observe whether a standalone resume reaches the Keeper claim endpoint for this login.
+fn standalone_claim_attempt(role: &str, obsolete_claims: Option<Value>) -> (Value, bool) {
     use pg_worker_core::executable_test_support::write_private_executable;
-    use serde_json::Value;
 
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
-    request["batch_claims"] = json!([{"key":"demo:ONE","epoch":99}]);
+    if let Some(claims) = obsolete_claims {
+        request["batch_claims"] = claims;
+    }
     fs::write(fixture.request(), request.to_string()).unwrap();
     write_private_executable(
         fixture.root().join("bin/pg"),
         r#"#!/bin/sh
-if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant","role":"l1"}'; exit 0; fi
+if [ "$1" = whoami ]; then printf '{"name":"fixture-claimant","role":"%s"}\n' "$FIXTURE_KEEPER_ROLE"; exit 0; fi
 test "$1" = claim-batch || exit 99
 touch claim-requested
 printf '%s' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
 exit 2
 "#,
     );
-    let output = command.output().unwrap();
+    let output = command.env("FIXTURE_KEEPER_ROLE", role).output().unwrap();
     let receipt: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     assert_eq!(receipt["outcome"], "failed", "{receipt}");
     assert_eq!(receipt["step"], "claim", "{receipt}");
-    assert!(fixture.root().join("repo/claim-requested").exists());
+    let attempted = fixture.root().join("repo/claim-requested").exists();
+    (receipt, attempted)
 }
 
 /// A pinned live starter owns admission. Its exit leaves the sampled admission resumable.
