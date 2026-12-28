@@ -320,7 +320,7 @@ pub(super) fn maintain(
     if let Some(reason) = failure {
         let cleanup = if let Some(admission) = local_admission(state, run)? {
             let service = services(&admission);
-            release(state, admission, &service, &reason, now, None)
+            release(state, admission, &service, &reason, now, None, false)
         } else if let Some(released) = chain_record::read::<Admission>(state, run)
             .map_err(|error| error.to_string())?
             .filter(|row| row.common.state == "released")
@@ -398,7 +398,7 @@ pub(super) fn maintain(
         .filter(|reason| *reason != crate::lane_admit::ABANDONED)
     {
         // Earlier launchers could leave a failed receipt without the fence or a usable supervisor lock.
-        return release(state, admission, &service, reason, now, None);
+        return release(state, admission, &service, reason, now, None, false);
     }
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
@@ -417,7 +417,7 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
-            release(state, admission, &service, reason, now, None)?;
+            release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
             }
@@ -431,7 +431,7 @@ pub(super) fn maintain(
         for grant in live {
             service.release(grant, None)?;
         }
-        save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
+        save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())
 }
@@ -465,7 +465,7 @@ pub(crate) fn abort(
         return Ok(());
     };
     launch_claim::bind(&admission, card, items)?;
-    abort_admission(state, admission, reason, deadline)
+    abort_admission(state, admission, reason, deadline, false)
 }
 
 /// A fenced start can return its exact saved grants without waiting for any local lock.
@@ -478,7 +478,7 @@ pub(crate) fn abort_failed_start(
     let Some(admission) = local_admission(state, run)? else {
         return Ok(());
     };
-    abort_admission(state, admission, reason, deadline).or_else(|error| {
+    abort_admission(state, admission, reason, deadline, true).or_else(|error| {
         // The released receipt may already be saved while its lifecycle notification is pending.
         if local_admission(state, run)?.is_some() {
             Err(error)
@@ -495,6 +495,7 @@ fn abort_admission(
     admission: Receipt<Admission>,
     reason: &str,
     deadline: Instant,
+    defer_notification: bool,
 ) -> Result<(), String> {
     let service = launch_claim::services(
         admission.common.repository.clone(),
@@ -510,6 +511,7 @@ fn abort_admission(
         reason,
         chrono::Utc::now(),
         Some(deadline),
+        defer_notification,
     )
 }
 
@@ -531,9 +533,10 @@ pub(super) fn release(
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
     deadline: Option<Instant>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     service.release_claims(&admitted_grants(&admission)?, deadline)?;
-    save_release(state, admission, reason, now)
+    save_release(state, admission, reason, now, defer_notification)
 }
 
 /// Retire the local admission after its grants are released.
@@ -542,12 +545,18 @@ fn save_release(
     mut admission: Receipt<Admission>,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     admission.common.state = "released".into();
     admission.common.reason = Some(reason.into());
     admission.common.time = now;
     admission.common.attempt += 1;
-    chain_record::write(state, &admission).map_err(|error| error.to_string())
+    if defer_notification {
+        chain_record::write_deferred(state, &admission)
+    } else {
+        chain_record::write(state, &admission)
+    }
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

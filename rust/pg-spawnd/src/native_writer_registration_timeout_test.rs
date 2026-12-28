@@ -134,6 +134,91 @@ fn explicit_start_rechecks_the_cutoff_after_publication() {
     assert!(!path.with_file_name("batch-brief.md").exists());
 }
 
+/// A cutoff crossed while waiting for the journal must fence the pending start.
+#[test]
+fn explicit_start_fences_after_waiting_for_the_journal() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, "run-handoff", Duration::from_millis(250));
+    let journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
+        .unwrap()
+        .unwrap();
+    let result = crate::native_writer_host::take_supervisor(state, &path, None);
+    assert_eq!(result.unwrap_err(), ADMISSION_TIMEOUT);
+    assert_eq!(
+        start_failure(&path).unwrap().as_deref(),
+        Some(ADMISSION_TIMEOUT)
+    );
+    assert_eq!(read_json(&path).unwrap(), pending);
+    drop(journal);
+    assert_eq!(
+        settle_failed_start(state, &path, ADMISSION_TIMEOUT).unwrap()["status"],
+        "failed"
+    );
+}
+
+/// A late rollback preserves a direct resume that already published its pinned owner.
+#[test]
+fn startup_abort_preserves_a_resumed_owner() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, "run-handoff", Duration::ZERO);
+    let _owner = crate::writer_control::supervisor_guard(&path).unwrap();
+    let mut resumed = pending.clone();
+    resumed["supervisor_pid"] = json!(std::process::id());
+    resumed["supervisor_pid_start"] = json!(pg_worker_core::run::group_unix::proc_start_time(
+        Path::new("/proc"),
+        std::process::id()
+    )
+    .unwrap());
+    lifecycle::publish_recovered(state, &path, &pending, &resumed).unwrap();
+    let returned = abort_start(
+        state,
+        &path,
+        &pending,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_secs(1),
+        || {},
+    );
+    assert_eq!(returned, resumed);
+    assert_eq!(read_json(&path).unwrap(), resumed);
+    assert_eq!(start_failure(&path).unwrap(), None);
+}
+
+/// A detached replay acknowledges a runner that owns the run before base admission.
+#[test]
+fn registration_replays_handoff_during_worktree_preparation() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, mut running) = pending_start(state, "run-handoff", Duration::from_secs(5));
+    running["supervisor_pid"] = json!(std::process::id());
+    running["batch_steps_file"] = json!(path.with_file_name("batch-steps.json"));
+    lifecycle::publish(state, &path, &running).unwrap();
+    let card = json!({"batch_steps":{}});
+    let request = json!({
+        "card":card, "prompt":"Plan item: demo:ONE","start":true,
+        "starter_pid":std::process::id(),"record":{"run_id":"run-handoff"},
+        "admission_until":monotonic_nanos().unwrap() as f64 / 1e9 + 150.0
+    });
+    write(
+        &path.with_file_name("native-request.json"),
+        &json!({
+            "card":{"batch_steps":{},"item_keys":["demo:ONE"]},
+            "record":{"run_id":"run-handoff"},"prompt":"Plan item: demo:ONE"
+        }),
+    )
+    .unwrap();
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let answer = register(state, &request, &args, |_, _, _| {
+        panic!("replay admitted twice")
+    })
+    .unwrap();
+    assert_eq!(answer["registration"][1], false);
+    assert_eq!(answer["registration"][0]["base_admitted"], true);
+    assert_eq!(answer["handed_off"], true);
+    assert!(read_json(&path).unwrap()["base_admitted"].is_null());
+}
+
 /// Publication can cross the cutoff; only a release byte lets the supervisor proceed.
 #[test]
 fn startup_pipe_decides_after_publication() {
@@ -487,12 +572,19 @@ esac
     let journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
         .unwrap()
         .unwrap();
-    let rollback = Instant::now() + Duration::from_secs(15);
+    let rollback = Instant::now() + Duration::from_secs(5);
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let mut held_during_reap = true;
     let failed = abort_start(state, &path, &pending, ADMISSION_TIMEOUT, rollback, || {
+        held_during_reap = state.join("held").exists();
         child.kill().unwrap();
         child.wait().unwrap();
     });
+    assert!(
+        !held_during_reap,
+        "rollback entered child cleanup before returning the epoch"
+    );
+    assert!(Instant::now() < rollback);
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["run_id"], "run-handoff");
     assert!(child.try_wait().unwrap().is_some());

@@ -356,6 +356,10 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         .ends_with("wait run-second"));
     assert!(record["supervisor_pid"].is_u64(), "{record}");
     assert_eq!(answer["handed_off"], true);
+    assert_eq!(
+        read_json(&directory.join("batch-handoff.json")).unwrap(),
+        true
+    );
     assert_ne!(
         record["supervisor_pid"], record["registration_starter_pid"],
         "{record}"

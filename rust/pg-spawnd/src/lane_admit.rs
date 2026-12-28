@@ -13,8 +13,8 @@ pub(crate) use registration::awaiting_supervisor;
 pub(crate) use registration::{
     check_starter, check_supervisor_cutoff, clear_start_failure, fail_supervisor_start,
     failed_record as failed_start_receipt, give_back_supervisor, saved_start_failure,
-    settle_failed_start, start_failure, supervisor_rollback_deadline, ABANDONED, START_READY,
-    START_RELEASE, SUPERVISOR_LOG,
+    settle_failed_start, start_failure, supervisor_rollback_deadline, supervisor_work_deadline,
+    ABANDONED, START_READY, START_RELEASE, SUPERVISOR_LOG,
 };
 use serde_json::Value;
 use std::{

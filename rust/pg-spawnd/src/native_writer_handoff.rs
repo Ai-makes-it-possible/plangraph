@@ -25,6 +25,7 @@ pub(super) const START_FAILED: &str = "native worker launch failed";
 pub(crate) const START_RELEASE: u8 = 1;
 pub(crate) const START_READY: u8 = 2;
 const START_FENCE: &str = "failed-start.json";
+const HANDOFF_RECEIPT: &str = "batch-handoff.json";
 
 /// Open both ends of a local channel accessed through inherited file descriptors.
 pub(super) fn handoff_channel() -> io::Result<(File, File)> {
@@ -90,6 +91,8 @@ pub(super) fn handoff(
             )
         }
     };
+    let child_start =
+        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), child.id());
     let result = await_publication(&mut gate, deadline.work).and_then(|()| {
         if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
             return Err(format!("supervisor exited before handoff ({status})"));
@@ -109,15 +112,31 @@ pub(super) fn handoff(
     });
     drop(gate);
     match result {
-        Ok(owned) => (owned, true),
-        Err(error) => (
-            abort_start(state, path, record, &error, deadline.end, || {
+        Ok(owned) => {
+            // Registration still holds the batch lock, so replay cannot precede this receipt.
+            if let Err(error) = save_start_marker(path, HANDOFF_RECEIPT, &json!(true)) {
+                eprintln!("batch handoff for {}: {error}", owned["run_id"]);
+            }
+            (owned, true)
+        }
+        Err(error) => {
+            let mut prior = record.clone();
+            prior["supervisor_pid"] = json!(child.id());
+            prior["supervisor_pid_start"] = json!(child_start);
+            let failed = abort_start(state, path, &prior, &error, deadline.end, || {
                 let _ = child.kill();
-                let _ = child.wait();
-            }),
-            false,
-        ),
+                let _ = child.try_wait();
+            });
+            (failed, false)
+        }
     }
+}
+
+/// A replay can use the release receipt or an older record already bound to the batch runner.
+pub(super) fn acknowledged_handoff(path: &Path, record: &Value) -> bool {
+    record["status"] == "running"
+        && (record["batch_steps_file"].is_string()
+            || read_json(&path.with_file_name(HANDOFF_RECEIPT)).is_ok_and(|ack| ack == true))
 }
 
 /// Check the cutoff immediately before writing the release byte.
@@ -164,24 +183,63 @@ pub(super) fn await_publication(gate: &mut File, deadline: Instant) -> Result<()
     }
 }
 
-/// Stop and reap a child whose pipe closed without release, then return its claim.
+/// Fence a failed handoff and return its claim before attempting to reap the child.
 pub(super) fn abort_start(
     state: &Path,
     path: &Path,
     prior: &Value,
     error: &str,
     deadline: Instant,
-    stop: impl FnOnce(),
+    reap: impl FnOnce(),
 ) -> Value {
-    stop();
-    fail_supervisor_start(
-        state,
-        path,
-        prior,
-        &format!("{START_FAILED}: {error}"),
-        deadline,
-    )
-    .0
+    let reason = format!("{START_FAILED}: {error}");
+    let fence = |current: &Value| {
+        if failed_owner(current, prior) {
+            save_start_marker(path, START_FENCE, &json!(reason))?;
+        }
+        Ok(())
+    };
+    // A direct takeover also holds the batch lock. If the stopped child owns the
+    // journal, the batch lock still serializes this check and fence against takeover.
+    let current = lifecycle::try_inspect(state, path, fence).or_else(|_| {
+        let current = read_json(path).map_err(|_| io::Error::other("invalid launch run record"))?;
+        fence(&current)?;
+        Ok::<_, io::Error>(current)
+    });
+    let outcome = match current {
+        Ok(current) if failed_owner(&current, prior) => {
+            finish_failed_start(state, path, &current, &reason, deadline).0
+        }
+        Ok(current) => current,
+        Err(error) => {
+            eprintln!("batch start fence for {}: {error}", prior["run_id"]);
+            failed_record(prior, &reason)
+        }
+    };
+    reap();
+    outcome
+}
+
+/// Accept only the original starter or its unreleased child as the failed owner.
+fn failed_owner(current: &Value, prior: &Value) -> bool {
+    current["run_id"] == prior["run_id"]
+        && current["registration_starter_pid"] == prior["registration_starter_pid"]
+        && current["registration_starter_start"] == prior["registration_starter_start"]
+        && current["batch_steps_file"].is_null()
+        && (awaiting_supervisor(current)
+            || (current["pid"].is_null()
+                && current["supervisor_pid"] == prior["supervisor_pid"]
+                && current["supervisor_pid_start"] == prior["supervisor_pid_start"]))
+}
+
+/// Make the private handoff or fence durable before allowing registration to return.
+fn save_start_marker(path: &Path, name: &str, value: &Value) -> io::Result<()> {
+    write(&path.with_file_name(name), value).map_err(io::Error::other)?;
+    File::open(
+        path.parent()
+            .ok_or_else(|| io::Error::other("missing run directory"))?,
+    )?
+    .sync_all()
 }
 
 /// Fence this run before returning its claim and leave a receipt even if publication stalls.
@@ -192,8 +250,9 @@ pub(crate) fn fail_supervisor_start(
     reason: &str,
     deadline: Instant,
 ) -> (Value, bool) {
-    if let Err(error) = write(&path.with_file_name(START_FENCE), &json!(reason)) {
+    if let Err(error) = save_start_marker(path, START_FENCE, &json!(reason)) {
         eprintln!("batch start fence for {}: {error}", prior["run_id"]);
+        return (failed_record(prior, reason), false);
     }
     finish_failed_start(state, path, prior, reason, deadline)
 }
@@ -236,7 +295,7 @@ pub(crate) fn clear_start_failure(path: &Path) -> std::io::Result<()> {
 
 /// Use the same run identity for a failure response while its journal publication is pending.
 fn settled_start_failure(state: &Path, path: &Path, prior: &Value, reason: &str) -> Value {
-    match settle_failed_start(state, path, reason) {
+    match lifecycle::try_update(state, path, |current| Ok(failure_update(current, reason))) {
         Ok(saved) if saved["status"] != "running" => return saved,
         Ok(_) => {}
         Err(error) => eprintln!("batch start publication for {}: {error}", prior["run_id"]),
@@ -262,12 +321,18 @@ pub(crate) fn give_back_supervisor(
     prior: &Value,
     reason: &str,
 ) -> Result<Value, String> {
-    if prior["status"] != "running" && (prior["reason"] != ABANDONED || prior["reason"] == reason) {
+    let Some(failure) = failure_update(prior, reason) else {
         return Ok(prior.clone());
-    }
-    lifecycle::publish_recovered(state, path, prior, &failed_record(prior, reason))
+    };
+    lifecycle::publish_recovered(state, path, prior, &failure)
         .map_err(|error| error.to_string())?;
     read_json(path).map_err(|_| "invalid launch run record".into())
+}
+
+/// Keep terminal outcomes and replace only an active start or its abandonment projection.
+fn failure_update(prior: &Value, reason: &str) -> Option<Value> {
+    (prior["status"] == "running" || (prior["reason"] == ABANDONED && prior["reason"] != reason))
+        .then(|| failed_record(prior, reason))
 }
 
 /// Build the terminal receipt of a supervisor that never entered the runner.

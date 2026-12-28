@@ -323,12 +323,26 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, true)
+}
+
+/// Save a timed rollback receipt without waiting for a journal notification.
+pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, false)
+}
+
+/// Persist the receipt and leave its notification pending when the caller must return promptly.
+fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
     record_io::ensure_private_dir(&dir)?;
-    let _lock = crate::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(3))
-        .map_err(io::Error::other)?;
+    let wait = if notify_now {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    };
+    let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
     let notify = || {
         #[cfg(unix)]
@@ -338,7 +352,7 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     };
     let attempt = if let Some(previous) = read::<T>(state, run)? {
         if &previous == receipt {
-            if pending.try_exists()? {
+            if notify_now && pending.try_exists()? {
                 notify()?;
             }
             return Ok(());
@@ -369,7 +383,13 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     #[cfg(unix)]
     fs::File::open(&dir)?.sync_all()?;
     record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
-    notify()
+    if notify_now {
+        notify()
+    } else {
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    }
 }
 
 #[path = "chain_record_transport.rs"]

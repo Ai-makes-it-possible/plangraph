@@ -22,12 +22,14 @@ const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
 #[path = "native_writer_handoff.rs"]
 mod supervisor_handoff;
 #[cfg(target_os = "linux")]
+use supervisor_handoff::{
+    acknowledged_handoff, finish_failed_start, handoff, spawn_supervisor, START_FAILED,
+};
+#[cfg(target_os = "linux")]
 pub(crate) use supervisor_handoff::{
     clear_start_failure, fail_supervisor_start, failed_record, give_back_supervisor,
     settle_failed_start, start_failure, START_READY, START_RELEASE,
 };
-#[cfg(target_os = "linux")]
-use supervisor_handoff::{finish_failed_start, handoff, spawn_supervisor, START_FAILED};
 
 /// The work cutoff bounds admission locks, claim acquisition and the supervisor publication wait.
 /// The registration deadline bounds claim rollback, with caller time left after Rust returns.
@@ -79,21 +81,24 @@ pub(super) fn register(
     };
     #[cfg(target_os = "linux")]
     if request["start"] == true {
-        response["handed_off"] = json!(false);
-        if response["registration"][1] == true {
-            let record = &response["registration"][0];
-            let id = record["run_id"].as_str().expect("registered run");
-            let directory = run_dir(state, id).expect("validated registered run");
-            let path = directory.join("record.json");
-            let (mut registered, handed_off) = handoff(state, &path, record, deadline, || {
+        let record = &response["registration"][0];
+        let id = record["run_id"].as_str().expect("registered run");
+        let path = run_dir(state, id)
+            .expect("validated registered run")
+            .join("record.json");
+        let handed_off = if response["registration"][1] == true {
+            let (registered, handed_off) = handoff(state, &path, record, deadline, || {
                 spawn_supervisor(&path, || check_supervisor_cutoff(record))
             });
-            if handed_off {
-                registered["base_admitted"] = json!(true);
-            }
             response["registration"][0] = registered;
-            response["handed_off"] = json!(handed_off);
+            handed_off
+        } else {
+            acknowledged_handoff(&path, record)
+        };
+        if handed_off {
+            response["registration"][0]["base_admitted"] = json!(true);
         }
+        response["handed_off"] = json!(handed_off);
     }
     #[cfg(target_os = "linux")]
     drop(_batch);
@@ -415,23 +420,38 @@ pub(crate) fn check_supervisor_cutoff(record: &Value) -> Result<(), String> {
     check_supervisor_cutoff_with(record, monotonic_nanos)
 }
 
+/// Convert the remaining boot-bound work time into a local journal lock deadline.
+#[cfg(target_os = "linux")]
+pub(crate) fn supervisor_work_deadline(record: &Value) -> Result<Instant, String> {
+    let cutoff = supervisor_cutoff(record)?;
+    let remaining = cutoff.saturating_sub(monotonic_nanos()?);
+    Ok(Instant::now() + Duration::from_nanos(remaining))
+}
+
 /// Check the boot before sampling the clock used for the release decision.
 #[cfg(target_os = "linux")]
 fn check_supervisor_cutoff_with(
     record: &Value,
     now: impl FnOnce() -> Result<u64, String>,
 ) -> Result<(), String> {
-    let boot = boot_id()?;
-    if record["registration_work_boot_id"].as_str() != Some(boot.as_str()) {
-        return Err(ADMISSION_TIMEOUT.into());
-    }
-    let cutoff = record["registration_work_deadline_ns"]
-        .as_u64()
-        .ok_or(ADMISSION_TIMEOUT)?;
+    let cutoff = supervisor_cutoff(record)?;
     if now()? >= cutoff {
         return Err(ADMISSION_TIMEOUT.into());
     }
     Ok(())
+}
+
+/// Accept work deadlines only from registrations written on this boot.
+#[cfg(target_os = "linux")]
+fn supervisor_cutoff(record: &Value) -> Result<u64, String> {
+    let boot = boot_id()?;
+    if record["registration_work_boot_id"].as_str() != Some(boot.as_str()) {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    record["registration_work_deadline_ns"]
+        .as_u64()
+        .filter(|cutoff| *cutoff != 0)
+        .ok_or_else(|| ADMISSION_TIMEOUT.into())
 }
 
 /// An explicit supervisor uses the rollback reserve of its original registration.
