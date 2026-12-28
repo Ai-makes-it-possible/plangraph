@@ -7,28 +7,36 @@ pub mod read;
 use crate::private_words::PrivateWords;
 use list::{List, Source};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
 const CATALOGUE: &str = include_str!("../../../configuration/settings-page.toml");
 static SOURCES: LazyLock<Option<List>> = LazyLock::new(|| List::parse(CATALOGUE).ok());
 
-/// One successfully loaded file, named as it is in the settings catalogue.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+/// The bundled catalogue entry used by the feeder to choose its native writer model.
+pub const FEEDER_MODEL_KEY: [&str; 4] = ["providers", "cx", "model_policy", "current"];
+
+/// A local receipt of one successfully loaded file, including its content digest.
+#[derive(Debug, Serialize)]
 pub struct Load {
+    #[serde(flatten)]
+    pub public: PublicLoad,
+    pub digest: String,
+}
+
+/// The allowlist of fields that may leave a receipt in web data.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct PublicLoad {
     pub file: String,
     pub host: String,
     pub at: i64,
     pub interval_seconds: i64,
-    pub digest: String,
     pub values: Vec<Reading>,
 }
 
 /// A public setting from a load. Key segments remain separate even when one contains a dot.
 #[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Reading {
     pub key: Vec<String>,
     pub value: String,
@@ -49,12 +57,11 @@ pub fn capture(
         Some(value) if source.format == list::Format::Json => read::json_values(value),
         _ => read::leaves(source, text, false)?,
     };
-    let mut load = Load {
+    let mut public = PublicLoad {
         file: file.into(),
         host: host.into(),
         at,
         interval_seconds,
-        digest: format!("{:x}", Sha256::digest(text.as_bytes())),
         values: leaves
             .into_iter()
             .map(|leaf| Reading {
@@ -63,21 +70,54 @@ pub fn capture(
             })
             .collect(),
     };
-    load.restrict(source, words).then_some(load)
+    if !public.restrict(source, words) {
+        return None;
+    }
+    Some(Load {
+        digest: format!("{:x}", Sha256::digest(text.as_bytes())),
+        public,
+    })
 }
 
 /// Read receipts from another process, applying the publishing computer's rules again.
-pub fn public_loads(receipts: &Value, words: &PrivateWords) -> Vec<Load> {
+pub fn public_loads(receipts: &Value, words: &PrivateWords) -> Vec<PublicLoad> {
     receipts
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|receipt| {
-            let mut load: Load = serde_json::from_value(receipt.clone()).ok()?;
+            let mut load: PublicLoad = serde_json::from_value(receipt.clone()).ok()?;
             let source = source(&load.file)?;
             load.restrict(source, words).then_some(load)
         })
         .collect()
+}
+
+/// Reapply the receipt allowlist to an agent inventory, withdrawing receipts without a word list.
+pub fn project_inventory(data: &mut Value, words: Option<&PrivateWords>) -> bool {
+    let mut changed = false;
+    for host in data
+        .get_mut("hosts")
+        .and_then(Value::as_array_mut)
+        .into_iter()
+        .flatten()
+    {
+        let Some(fields) = host.as_object_mut() else {
+            continue;
+        };
+        let Some(receipts) = fields.get_mut("settings_loads") else {
+            continue;
+        };
+        if let Some(words) = words {
+            let projected = json!(public_loads(receipts, words));
+            changed |= *receipts != projected;
+            *receipts = projected;
+        } else {
+            fields.remove("settings_loads");
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// The shipped settings catalogue is the allowlist, including its hidden fields.
@@ -98,7 +138,7 @@ pub fn presence(value: Option<&str>) -> &'static str {
     }
 }
 
-impl Load {
+impl PublicLoad {
     /// Omit private keys and values outright. An unusable host name cannot identify a load.
     fn restrict(&mut self, source: &Source, words: &PrivateWords) -> bool {
         let share = |text: &str| !hide::private(text) && words.mask(text) == text;
@@ -106,12 +146,30 @@ impl Load {
             || !share(&self.host)
             || self.at <= 0
             || self.interval_seconds <= 0
-            || self.digest.len() != 64
-            || !self.digest.bytes().all(|byte| byte.is_ascii_hexdigit())
         {
             return false;
         }
+        let ceiling_key = if self
+            .values
+            .iter()
+            .any(|reading| reading.key == ["writer_places"])
+        {
+            "writer_places"
+        } else {
+            "max_writers"
+        };
         self.values.retain_mut(|reading| {
+            let applied = match source.file.as_str() {
+                "hosts.json" | "deploy/feeder/policy.toml" => true,
+                "catalog/ai-registry.json" => reading.key == FEEDER_MODEL_KEY,
+                "configuration/hosts/example-host.toml" => {
+                    reading.key == [ceiling_key] || reading.key == ["pool_slots"]
+                }
+                _ => false,
+            };
+            if !applied {
+                return false;
+            }
             let Some(entry) = source.entry(&reading.key) else {
                 return false;
             };
@@ -156,12 +214,45 @@ mod tests {
         let text = r#"{"hosts":[{"id":"example","aliases":["plain"],"state_dir":"/srv/example","caps":{"max_writers":2}}],"public_repos":["example-private","example"]}"#;
         let parsed = serde_json::from_str(text).unwrap();
         let load = capture("hosts.json", text, Some(&parsed), "example", 1, 300, &words).unwrap();
-        assert_eq!(load.values.len(), 1);
+        assert_eq!(load.public.values.len(), 1);
         assert_eq!(
-            load.values[0].key,
+            load.public.values[0].key,
             ["hosts", "example", "caps", "max_writers"]
         );
-        assert_eq!(load.values[0].value, "2");
+        assert_eq!(load.public.values[0].value, "2");
         assert_eq!(load.digest, format!("{:x}", Sha256::digest(text)));
+    }
+
+    /// Stored receipts written by old readers have the same scope as new captures.
+    #[test]
+    fn settings_loaded_legacy_receipts_keep_only_settings_applied_by_the_reader() {
+        let words = tempfile::NamedTempFile::new().unwrap();
+        let words = PrivateWords::read(words.path()).unwrap();
+        let reports = json!([
+            {"file":"catalog/ai-registry.json","host":"example","at":1,"interval_seconds":300,"values":[
+                {"key":["providers","cx","model_policy","current"],"value":"example-model"},
+                {"key":["routes","l3-implementer","legs"],"value":"example-route"}
+            ]},
+            {"file":"configuration/hosts/example-host.toml","host":"example","at":1,"interval_seconds":300,"values":[
+                {"key":["writer_places"],"value":"2"},
+                {"key":["max_writers"],"value":"3"},
+                {"key":["pool_slots"],"value":"4"},
+                {"key":["traits","cpus"],"value":"5"}
+            ]}
+        ]);
+        let projected = json!(public_loads(&reports, &words));
+        assert_eq!(
+            projected[0]["values"],
+            json!([
+                {"key":["providers","cx","model_policy","current"],"value":"example-model"}
+            ])
+        );
+        assert_eq!(
+            projected[1]["values"],
+            json!([
+                {"key":["writer_places"],"value":"2"},
+                {"key":["pool_slots"],"value":"4"}
+            ])
+        );
     }
 }

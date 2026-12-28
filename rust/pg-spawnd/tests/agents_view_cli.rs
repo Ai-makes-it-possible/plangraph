@@ -51,15 +51,17 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         "host": "far",
         "at": 1_767_225_600,
         "interval_seconds": 300,
-        "digest": "1".repeat(64),
         "values": [{"key":["hosts","far","caps","max_writers"],"value":"3"}]
     }]);
+    let mut stored_loads = remote_loads.clone();
+    stored_loads[0]["digest"] = json!("1".repeat(64));
+    stored_loads[0]["unknown_field"] = json!("example-private-receipt-field");
     put(
         path,
         ".local/state/plangraph/agents-view.json",
         json!({"hosts":[{"host":"far","readable":true,"collected_at":"2026-01-01T00:00:00Z",
             "agents":[{"name":"remote-worker","item":"proj:OTHER","state":"running"}],
-            "settings_loads":remote_loads,
+            "settings_loads":stored_loads,
             "disks":[{"name":"/","used_gb":1.0,"free_gb":2.0,"total_gb":3.0,"watched":true,
                 "reason":null}]}]}),
     );

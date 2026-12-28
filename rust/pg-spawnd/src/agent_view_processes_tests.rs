@@ -10,6 +10,9 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "agent_view_session_args_tests.rs"]
+mod session_args;
+
 const BOOT: f64 = 1_000_000.0;
 pub(super) const NOW: f64 = BOOT + 500.0;
 pub(super) const HERE: &str = "here";

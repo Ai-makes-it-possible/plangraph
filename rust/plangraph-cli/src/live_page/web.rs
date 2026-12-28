@@ -105,13 +105,13 @@ impl Alerts<'_> {
     }
 }
 
-/// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
-pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
-    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+/// Recheck already published settings before any step that can stop a publication.
+pub(super) fn protect_settings(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
+    if !out.join("site").exists() {
         return Ok(());
     }
     let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
-    crate::settings_page::withdraw_unmasked(out, env)
+    crate::settings_page::protect_published(out, env)
 }
 
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
@@ -142,7 +142,7 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
     // First: a release that stops below leaves the served one as it is.
-    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
+    crate::settings_page::protect_published(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -302,7 +302,7 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             }
         }
     }
-    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &mut found) {
         Ok(settings) => found.push(("settings.json", settings)),
         Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
@@ -325,7 +325,12 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
     }
     for (name, bytes) in found {
         let Some(bytes) = bytes else { continue };
-        if serde_json::from_slice::<BTreeMap<String, IgnoredAny>>(&bytes).is_ok() {
+        let object = if name == "agents.json" {
+            serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).is_ok()
+        } else {
+            serde_json::from_slice::<BTreeMap<String, IgnoredAny>>(&bytes).is_ok()
+        };
+        if object {
             files.insert(name.into(), bytes);
         } else {
             faults.push(format!("{name}: left out, it is no JSON object"));

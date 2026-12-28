@@ -35,7 +35,7 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file keeps the last good rows and dated host-registry load reports from silent computers. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
-A host with no load receipt can omit `settings_loads`. A silent host can carry its previous receipt with the original load time. The CLI schema test checks exact host fields in both cases.
+A host with no load receipt can omit `settings_loads`. A silent host can carry its previous receipt with the original load time. Published receipts carry the file, host, time, interval and allowed readings. The CLI schema test checks both host shapes and the retained receipt fields.
 
 ## Call paths
 

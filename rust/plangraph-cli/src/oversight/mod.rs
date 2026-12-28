@@ -47,11 +47,6 @@ pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-/// The scheduled oversight host-load observation available to the local settings publisher.
-pub(crate) fn host_load_observation(home: &Path) -> Option<serde_json::Value> {
-    runner::host_load_observation(&Store::new(&home.join(".local/state/plangraph/oversight")))
-}
-
 const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
 
 /// Runs the oversight command with the CLI's effective environment.

@@ -329,7 +329,15 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
         if asks(&session, &wait) {
             wait = Some(Wait::Code("owner"));
         }
-        let own = session["sessionId"].as_str();
+        let own = session["sessionId"]
+            .as_str()
+            .or(agent.session.as_deref())
+            .or_else(|| {
+                first
+                    .agent
+                    .as_ref()
+                    .and_then(|first| first.session.as_deref())
+            });
         found.push(Running {
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())

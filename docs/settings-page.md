@@ -48,10 +48,10 @@ plangraph settings-export --tree DIR --out FILE [--agents FILE]
 
 Every text of the document passes the mask of `agents.json`: the computer's private word list
 (`PLANGRAPH_SCRUB_WORDS`, else `scrub-words.txt` in the plangraph configuration folder) and the secret
-redactor. When the list is unreadable, the publisher removes `settings.json` from every release
-that still holds one. The data collection step also reports why it left the file out. The publisher checks before
-publication and again if it fails, so a word list lost during a failed render also triggers
-withdrawal. The removal touches only real release folders and follows no link. An empty list is a list.
+redactor. When the list is unreadable, the publisher removes `settings.json` and the settings
+receipts in `agents.json` from every release. It checks before publication and again if it fails,
+so a word list lost during a failed render also triggers withdrawal. The check touches only
+real release folders and follows no link. An empty list is a list.
 
 A project or computer name is masked before it is put into a name or an id, so an anchored word finds it, and
 each name of a list is masked by itself. A computer name that is a host address is shown as `hidden`.
@@ -91,21 +91,22 @@ A running value comes only from a report of a running service:
 | the published agent list | writer places per computer, models writing and reviewing now |
 | `systemctl --user show` | timer spans and service time limits |
 | the publisher's environment | the publication's own settings |
-| a timed configuration load report | the host registry, AI catalogue, feeder policy, host capacity profile, and site file |
+| a timed configuration load report | the host registry, the feeder's model and policy, and local capacity limits |
 
 ### Load reports
 
 The agent inventory carries each reporting computer’s registry load. The feeder's tick
-carries the bundled AI catalogue, repository policy, and the profile used for local capacity. The scheduled oversight
-host-load observation carries the site file. Each report identifies the logical file,
-the SHA-256 digest of the loaded bytes, the computer, the time, and public values by key.
-Reports omit unlisted and hidden settings and drop values caught by the private-word and
-secret rules. The publisher reapplies those rules to incoming reports.
+reports the catalogue entry for its native writer model, its repository policy, and the
+profile's active writer ceiling and build pool limit. A local load receipt includes a digest
+of the loaded bytes. The web projection allows the logical file, reporting computer, load
+time, reporting interval, and public values by key. The publisher reapplies this projection
+and the private-word and secret rules to new and retained inventory receipts.
 
 A report can mark a row **Differs** if the file changed after the service loaded it.
 A report older than its own timer or check period leaves the row **Unknown** and gives
 the age in seconds. When multiple computers report the same source, the page prefers
-a fresh local report, then the freshest report it has. The reporting computer appears
+a fresh report from the affected host for its registry settings, or from the publisher
+for shared settings. Otherwise it uses the freshest report it has. The reporting computer appears
 in `seen_on`. Existing reports for effective limits, places, and environment settings
 retain their dedicated comparison rules.
 

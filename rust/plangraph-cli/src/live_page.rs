@@ -249,18 +249,18 @@ pub fn run(args: &[String]) -> i32 {
         .collect();
     #[cfg(unix)]
     if command == "publish" {
-        let withdraw = || {
+        let protect_settings = || {
             if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
-                if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
-                    eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+                if let Err(error) = web::protect_settings(std::path::Path::new(out), &env) {
+                    eprintln!("live-page: warning: kept settings could not be protected: {error}");
                 }
             }
         };
-        withdraw();
+        protect_settings();
         let code = run_command(command, args, &env);
         if code != 0 {
             // The word list may have disappeared while the failing step was in progress.
-            withdraw();
+            protect_settings();
         }
         return code;
     }

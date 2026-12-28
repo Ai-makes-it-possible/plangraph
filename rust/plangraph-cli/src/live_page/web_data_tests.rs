@@ -1,6 +1,6 @@
 use super::*;
 
-const AGENTS: &str = "home/.local/state/plangraph/agents-view.json";
+pub(super) const AGENTS: &str = "home/.local/state/plangraph/agents-view.json";
 
 #[test]
 fn a_word_added_to_the_scrub_policy_after_the_collection_is_masked() {
@@ -101,7 +101,7 @@ fn the_release_holds_the_settings_of_a_tree_that_lists_them() {
 }
 
 /// The repository's own list, over an installed receivers table that names private projects.
-fn receivers() -> Fixture {
+pub(super) fn receivers() -> Fixture {
     let mut site = Fixture::new();
     // The old page needs no build, so this also runs where no jail starts.
     site.env.insert("PLANGRAPH_WEB_MAIN".into(), "old".into());

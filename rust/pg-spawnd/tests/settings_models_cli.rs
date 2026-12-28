@@ -286,7 +286,7 @@ fn settings_loaded_registry_survives_agent_publication() {
     let agents = receipt.to_string();
     let load = &receipt["hosts"][0]["settings_loads"][0];
     assert_eq!(load["file"], "hosts.json");
-    assert_eq!(load["digest"].as_str().unwrap().len(), 64);
+    assert!(load.get("digest").is_none());
     assert!(!load.to_string().contains("state_dir"));
     registry["hosts"][0]["caps"]["max_writers"] = json!(9);
     put(home, ".config/plangraph/hosts.json", &registry);

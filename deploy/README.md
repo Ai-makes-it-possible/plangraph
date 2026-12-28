@@ -61,7 +61,7 @@ The publisher tries `$HOME/.local/bin/pg-spawnd` after a PATH lookup miss only w
 
 A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 
-The publisher checks for the private word list before publication and again after a failed publication. If it cannot read the list, it removes `settings.json` from the kept releases.
+The publisher rechecks the settings receipts in `agents.json` before publication and after a failed publication. If it cannot read the private word list, it withdraws those receipts and removes `settings.json` from the kept releases.
 
 The publisher can reconcile [settings edit requests](../docs/settings-page.md#edit-a-setting) during a release or on demand with `plangraph live-page publish-settings`.
 Publishing settings proposals stays off, with credential setup deferred to a separate step after the owner approves it.

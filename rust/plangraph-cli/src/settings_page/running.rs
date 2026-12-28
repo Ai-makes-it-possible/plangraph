@@ -121,8 +121,7 @@ impl<'a> Services<'a> {
         let home = env.get("HOME").filter(|home| !home.is_empty());
         let feeder = home.and_then(|home| last_tick(Path::new(home)));
         let agents = agents.and_then(|bytes| serde_json::from_slice(bytes).ok());
-        let site = home.and_then(|home| crate::oversight::host_load_observation(Path::new(home)));
-        let loaded = Loaded::new(agents.as_ref(), [feeder.as_ref(), site.as_ref()], words);
+        let loaded = Loaded::new(agents.as_ref(), feeder.as_ref(), words);
         Self {
             env,
             here,

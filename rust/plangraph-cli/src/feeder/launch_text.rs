@@ -16,7 +16,10 @@ pub(super) fn catalog() -> &'static Value {
 
 /// Read the current model ID from the Codex subscription entry in the shipped route catalog.
 pub(super) fn writer_model() -> &'static str {
-    catalog()["providers"]["cx"]["model_policy"]["current"]
+    let value = pg_worker_core::settings_report::FEEDER_MODEL_KEY
+        .into_iter()
+        .fold(catalog(), |value, key| &value[key]);
+    value
         .as_str()
         .expect("shipped catalog names the current Codex model")
 }

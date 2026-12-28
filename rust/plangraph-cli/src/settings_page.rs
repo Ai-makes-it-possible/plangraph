@@ -28,7 +28,7 @@ mod running;
 use agent_rows::computers;
 pub use command::run;
 use previous::{lost, previous_rows, remember};
-pub(crate) use publication::{published, withdraw_unmasked};
+pub(crate) use publication::{protect_published, published};
 use rows::{public, row, unlisted, Row};
 
 const UNREPORTED: &str = "no running service reports this value";

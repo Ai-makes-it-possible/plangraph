@@ -27,11 +27,6 @@ pub(super) fn feeder_comparison(store: &Store) -> Option<Value> {
     check_data(store, checks::feeder_shadow::ID)
 }
 
-/// Read the last scheduled host-load observation with its site configuration receipt.
-pub(super) fn host_load_observation(store: &Store) -> Option<Value> {
-    check_data(store, checks::HOST_LOAD_ID)
-}
-
 /// Retrieve a scheduled check's saved observation.
 fn check_data(store: &Store, id: &str) -> Option<Value> {
     let path = check_path(store, id);

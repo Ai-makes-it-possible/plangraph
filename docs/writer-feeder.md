@@ -17,7 +17,7 @@ additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision without claiming work, spawning writers,
 writing prompts or appending live events. `--record-shadow` persists the
-shadow decision with public load reports for the AI catalogue, feeder policy, and host capacity profile. Live ticks append one JSON line to
+shadow decision with load reports for its native writer model, feeder policy, and the profile limits it uses for capacity. Live ticks append one JSON line to
 `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
 errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that

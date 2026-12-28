@@ -6,8 +6,8 @@ fn cpu_pressure_refuses_above_the_limit_and_admits_at_the_limit() {
         fs::write(
             live.proc("pressure/cpu"),
             format!(
-            "some avg10=1.0 avg60=30.0 avg300={pressure} total=4\nfull avg300=0.0 total=0\n"
-        ),
+                "some avg10=1.0 avg60=30.0 avg300={pressure} total=4\nfull avg300=0.0 total=0\n"
+            ),
         )
         .unwrap();
         let row = live.decide();
@@ -230,19 +230,26 @@ fn settings_loaded_profile_is_the_one_used_for_feeder_capacity() {
     live.options.record_shadow = true;
     let words = live.dir.path().join("words.txt");
     fs::write(&words, "").unwrap();
-    live.env.insert("PLANGRAPH_SCRUB_WORDS".into(), words.to_string_lossy().into_owned());
+    live.env.insert(
+        "PLANGRAPH_SCRUB_WORDS".into(),
+        words.to_string_lossy().into_owned(),
+    );
     let profiles = live.options.repo.join("configuration/hosts");
     fs::create_dir_all(&profiles).unwrap();
     fs::write(
         profiles.join("fixture-worker.toml"),
         "host = 'fixture-worker'\nwriter_places = 2\n",
-    ).unwrap();
+    )
+    .unwrap();
 
     let row = live.decide();
     let load = &row["settings_loads"][0];
     assert_eq!(load["host"], "fixture-worker");
     assert_eq!(load["file"], "configuration/hosts/example-host.toml");
     assert_eq!(load["at"], TICK);
-    assert_eq!(load["values"], json!([{"key":["writer_places"],"value":"2"}]));
+    assert_eq!(
+        load["values"],
+        json!([{"key":["writer_places"],"value":"2"}])
+    );
     assert_eq!(row["capacity"]["writer_limit"], 2);
 }

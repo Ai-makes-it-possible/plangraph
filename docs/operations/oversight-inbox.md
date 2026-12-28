@@ -105,7 +105,7 @@ the [publisher settings](ci-runners.md#merge-queue-canary-and-pool).
 ## Why a computer is loaded
 
 The scheduled oversight run reads load counters from every work host of the registry each five
-minutes and keeps them per host. Its scheduled observation also carries the public settings from the site file it loaded. On each host `pg-spawnd host-load` prints one reading as JSON.
+minutes and keeps them per host. The check uses the site configuration to locate the host registry. On each host `pg-spawnd host-load` prints one reading as JSON.
 It uses counters every user may read: the kernel's count of created tasks, the CPU time of all
 processors and of each process, and the restart count its service managers keep for the
 configured units. Of a process it keeps the CPU time, the start time, its number and the group

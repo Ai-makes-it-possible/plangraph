@@ -268,14 +268,9 @@ impl SiteConfig {
     }
 
     pub fn load_from(path: &Path) -> Result<Self, String> {
-        Self::load_with_text(path).map(|(config, _)| config)
-    }
-
-    /// Return the source bytes of a valid site file; defaults have no file load to report.
-    pub(crate) fn load_with_text(path: &Path) -> Result<(Self, Option<String>), String> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Ok((Self::parse(&text)?, Some(text))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Self::default(), None)),
+            Ok(text) => Self::parse(&text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(_) => Err("site config unreadable".into()),
         }
     }

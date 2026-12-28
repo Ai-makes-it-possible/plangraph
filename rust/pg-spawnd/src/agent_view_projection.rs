@@ -11,6 +11,7 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
         }
         return;
     };
+    pg_worker_core::settings_report::project_inventory(data, Some(&words));
     let mask = |text: &str| words.mask(text);
     // An item key is withheld whole when the word list or the redactor changes it or its
     // project part, and when it already holds a mask: no part of such a key is kept.
@@ -25,11 +26,6 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
     for host in data["hosts"].as_array_mut().into_iter().flatten() {
         if let Some(name) = host["host"].as_str() {
             host["host"] = json!(mask(name));
-        }
-        if let Some(receipts) = host.get_mut("settings_loads") {
-            *receipts = json!(pg_worker_core::settings_report::public_loads(
-                receipts, &words
-            ));
         }
         for disk in host["disks"].as_array_mut().into_iter().flatten() {
             if let Some(name) = disk["name"].as_str() {
