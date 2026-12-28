@@ -1,15 +1,15 @@
 //! Query budgets, legacy response parity, and an opt-in live-size phase measurement.
-use super::fixture::{run, Fixture};
-use pyo3::{prelude::*, types::PyCFunction};
-use std::{
-    collections::BTreeMap,
-    sync::{Arc, Mutex},
-    time::{Duration, Instant},
+use super::{
+    fixture::{publish, run, Fixture, Reply},
+    read_trace::{observe, Samples, Trace},
 };
+use pyo3::prelude::*;
+use std::{collections::BTreeMap, thread, time::Instant};
 
 const KINDS: usize = 7;
 const STATES: usize = 11;
 
+/// Seed all supported kinds and states with dependency and evidence history.
 fn seed(f: &mut Fixture, size: usize) {
     let decisions = (1..=(size / 12).max(1))
         .map(|id| format!("| D-{id} | fixture | Fixture decision for demo:K{id}. |\n"))
@@ -59,6 +59,7 @@ fn seed(f: &mut Fixture, size: usize) {
     ));
 }
 
+/// Run requests with the original dispatch method in this isolated interpreter.
 fn with_legacy<T>(f: &Fixture, run: impl FnOnce() -> T) -> T {
     let installed = Python::attach(|py| -> PyResult<_> {
         let handler = py
@@ -81,120 +82,29 @@ fn with_legacy<T>(f: &Fixture, run: impl FnOnce() -> T) -> T {
     result
 }
 
-#[derive(Default)]
-struct Samples {
-    phases: BTreeMap<&'static str, Duration>,
-    queries: Vec<String>,
-    dispatch: Option<Duration>,
-}
-
-type Trace = Arc<Mutex<Samples>>;
-
-thread_local! {
-    static REQUEST_START: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
-}
-
-/// Time Python seams, including dispatch after native snapshot resolution.
-fn watch(
-    owner: &Bound<'_, PyAny>,
-    method: &str,
-    phase: &'static str,
-    descriptor: bool,
-    trace: &Trace,
-) -> PyResult<()> {
-    let py = owner.py();
-    let original = owner.getattr(method)?.unbind();
-    let trace = Arc::clone(trace);
-    let wrap = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-        let request_start = REQUEST_START.get();
-        let started = Instant::now();
-        if phase != "request" && request_start.is_none() {
-            return original
-                .bind(args.py())
-                .call(args, kwargs)
-                .map(Bound::unbind);
-        }
-        if phase == "request" {
-            REQUEST_START.set(Some(started));
-        } else if phase == "dispatch" {
-            trace.lock().unwrap().dispatch = request_start.map(|start| started - start);
-        }
-        let query = if phase == "queries" {
-            Some(args.get_item(1)?.extract::<String>()?)
-        } else {
-            None
-        };
-        let result = original.bind(args.py()).call(args, kwargs);
-        if phase == "request" {
-            REQUEST_START.set(None);
-        }
-        let mut samples = trace.lock().unwrap();
-        *samples.phases.entry(phase).or_default() += started.elapsed();
-        if let Some(query) = query {
-            samples.queries.push(query);
-        }
-        result.map(Bound::unbind)
-    })?;
-    if descriptor {
-        let bound = py
-            .import("functools")?
-            .call_method1("partialmethod", (wrap,))?;
-        owner.setattr(method, bound)
-    } else {
-        owner.setattr(method, wrap)
-    }
-}
-
-/// Install the phase probes in this fixture's isolated interpreter.
-fn observe() -> Trace {
-    let trace = Trace::default();
-    Python::attach(|py| -> PyResult<()> {
-        let handler = py
-            .import("plangraph.keeper.api")?
-            .getattr("KeeperHandler")?;
-        watch(&handler, "_request", "request", true, &trace)?;
-        let postgres = py.import("plangraph.keeper.db_pg")?;
-        watch(postgres.as_any(), "_connect", "connection", false, &trace)?;
-        watch(
-            &postgres.getattr("PgConnection")?,
-            "execute",
-            "queries",
-            true,
-            &trace,
-        )?;
-        let auth = py.import("plangraph.keeper.auth")?;
-        watch(
-            auth.as_any(),
-            "authenticate",
-            "authentication",
-            false,
-            &trace,
-        )?;
-        let store = py.import("plangraph.keeper.store")?.getattr("Store")?;
-        for (name, phase) in [
-            ("ready", "dispatch"),
-            ("_check_principal", "authentication"),
-            ("_all_items", "graph_load"),
-            ("_item", "key_load"),
-            ("_ready_items", "compute"),
-            ("_task_context", "context"),
-            ("_show", "compute"),
-            ("_brief", "compute"),
-            ("_audit", "audit_write"),
-        ] {
-            watch(&store, name, phase, true, &trace)?;
-        }
-        let fmt = py.import("plangraph.keeper.fmt")?;
-        for name in ["ready_text", "show_text"] {
-            watch(fmt.as_any(), name, "text", false, &trace)?;
-        }
-        let brief = py.import("plangraph.keeper.brief")?;
-        watch(brief.as_any(), "show", "dispatch", false, &trace)?;
-        watch(brief.as_any(), "brief_text", "text", false, &trace)?;
-        Ok(())
-    })
-    .unwrap();
+/// Count reads apart from audit inserts.
+fn read_count(trace: &Trace) -> usize {
     trace
+        .lock()
+        .unwrap()
+        .queries
+        .iter()
+        .filter(|sql| !sql.starts_with("INSERT"))
+        .count()
+}
+
+/// Check both negotiated formats through the original HTTP representation.
+fn assert_same(route: &str, actual: &Reply, expected: &Reply) {
+    assert_eq!(
+        (actual.status, &actual.mime),
+        (expected.status, &expected.mime),
+        "{route}"
+    );
+    if actual.mime.starts_with("application/json") {
+        assert_eq!(actual.json(), expected.json(), "{route}");
+    } else {
+        assert_eq!(actual.body, expected.body, "{route}");
+    }
 }
 
 case!(keeper_read_queries_on_a_finished_head, |f| {
@@ -210,12 +120,8 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
     for (route, max_read_queries) in [("ready?fmt=json", 6), ("show/demo:K1", 10)] {
         *trace.lock().unwrap() = Samples::default();
         assert_eq!(f.get(route, "reader").status, 200);
+        let reads = read_count(&trace);
         let samples = trace.lock().unwrap();
-        let reads = samples
-            .queries
-            .iter()
-            .filter(|sql| !sql.starts_with("INSERT"))
-            .count();
         assert!(
             reads <= max_read_queries,
             "{route}: {reads} reads: {:?}",
@@ -243,21 +149,51 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
             .call_method1("set_priority", (router, "demo:K2", 3))
             .map(drop)
     });
-    let endpoint = f.endpoint.clone();
-    let token = f.token("reader");
-    std::thread::scope(|threads| {
-        let ready = threads.spawn(|| super::fixture::http(&endpoint, "ready?fmt=json", &token));
-        let show = super::fixture::http(&endpoint, "show/demo:K2?fmt=json", &token);
-        assert_eq!(show.json()["priority"], 3);
-        assert_eq!(ready.join().unwrap().status, 200);
+    f.sql("INSERT INTO keeper_deployment(key,epoch,close_seq,disposition) VALUES ('demo:K29',1,0,'deployed')");
+    thread::scope(|threads| {
+        let gate = f.probes.captures.pause();
+        let server = f.server_ref();
+        let build = threads.spawn(move || publish(&server).unwrap());
+        gate.reached();
+        // The build stays paused until both formats of both verbs have answered.
+        for route in [
+            "ready?fmt=json",
+            "show/demo:K2?fmt=json",
+            "ready",
+            "show/demo:K2",
+        ] {
+            let (expected, legacy_reads) = with_legacy(f, || {
+                // Prime the direct graph cache so both samples have the same inputs.
+                assert_eq!(f.get(route, "reader").status, 200);
+                *trace.lock().unwrap() = Samples::default();
+                let response = f.get(route, "reader");
+                (response, read_count(&trace))
+            });
+            *trace.lock().unwrap() = Samples::default();
+            let actual = f.get(route, "reader");
+            assert_eq!(actual.status, 200, "{route} waited for a snapshot");
+            assert_same(route, &actual, &expected);
+            if route == "ready?fmt=json" {
+                assert_eq!(actual.json()["effective_counts"]["deployed"], 1);
+            } else if route == "show/demo:K2?fmt=json" {
+                assert_eq!(actual.json()["priority"], 3);
+            }
+            let reads = read_count(&trace);
+            assert!(
+                (legacy_reads..=legacy_reads + 3).contains(&reads),
+                "{route}: {reads} reads, legacy {legacy_reads}: {:?}",
+                trace.lock().unwrap().queries
+            );
+        }
+        assert!(!build.is_finished());
+        drop(gate);
+        build.join().unwrap();
     });
     assert_eq!(f.probes.captures.count(), captures + 1);
-    f.sql("INSERT INTO keeper_deployment(key,epoch,close_seq,disposition) VALUES ('demo:K29',1,0,'deployed')");
     assert_eq!(
         f.get("ready?fmt=json", "reader").json()["effective_counts"]["deployed"],
         1
     );
-    assert_eq!(f.probes.captures.count(), captures + 2);
     f.sql(r#"INSERT INTO landing_trains(repo,pr,base,head,manifest)
         VALUES ('fixture',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','{"parts":[{"pr":2,"head":"cccccccccccccccccccccccccccccccccccccccc","review_runs":{"demo:K15":"fixture-review"}}]}')"#);
     let ready = f.get("ready?fmt=json&all=1", "reader").json();
@@ -269,7 +205,10 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
                     && row["base_sha"] == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
             })
         }));
-    assert_eq!(f.probes.captures.count(), captures + 3);
+    assert_eq!(f.probes.captures.count(), captures + 1);
+    f.publish().unwrap();
+    assert_eq!(f.get("ready?fmt=json&all=1", "reader").json(), ready);
+    assert_eq!(f.probes.captures.count(), captures + 2);
 });
 
 case!(keeper_read_answers_match_the_old_path, |f| {
@@ -306,17 +245,7 @@ case!(keeper_read_answers_match_the_old_path, |f| {
             .collect::<Vec<_>>()
     });
     for (route, expected) in routes.iter().zip(baseline) {
-        let actual = f.get(route, "reader");
-        assert_eq!(
-            (actual.status, &actual.mime),
-            (expected.status, &expected.mime),
-            "{route}"
-        );
-        if actual.mime.starts_with("application/json") {
-            assert_eq!(actual.json(), expected.json(), "{route}");
-        } else {
-            assert_eq!(actual.body, expected.body, "{route}");
-        }
+        assert_same(route, &f.get(route, "reader"), &expected);
     }
 });
 
@@ -330,7 +259,7 @@ case!(keeper_read_phase_fixture, |f| {
         let trace = observe();
         let priority = std::cell::Cell::new(2);
         let sample = |path: &str, write: bool| {
-            for route in ["ready", "show/demo:K2"] {
+            ["ready", "show/demo:K2"].map(|route| {
                 let mut rows = BTreeMap::<_, Vec<f64>>::new();
                 for _ in 0..25 {
                     *trace.lock().unwrap() = Samples::default();
@@ -347,9 +276,7 @@ case!(keeper_read_phase_fixture, |f| {
                     let reply = f.get(route, "reader");
                     let elapsed = started.elapsed().as_secs_f64() * 1000.0;
                     assert_eq!(reply.status, 200);
-                    if path == "native-after-write" {
-                        assert_eq!(f.probes.captures.count(), captures + 1, "{route}");
-                    }
+                    assert_eq!(f.probes.captures.count(), captures, "{path} {route}");
                     if write && route.starts_with("show") {
                         assert!(String::from_utf8_lossy(&reply.body)
                             .contains(&format!("prio {} |", priority.get())));
@@ -384,19 +311,27 @@ case!(keeper_read_phase_fixture, |f| {
                         );
                     }
                 }
-                for (phase, mut values) in rows {
+                for (phase, values) in &mut rows {
                     values.sort_by(f64::total_cmp);
                     println!(
                         "KEEPER_READ_PHASE {path} {route} {phase} n=25 p50={:.3} p95={:.3}",
                         values[12], values[23]
                     );
                 }
-            }
+                (route, rows["total"][12])
+            })
         };
         with_legacy(f, || sample("legacy", false));
         assert_eq!(f.get("snapshot", "reader").status, 200);
         sample("native", false);
-        with_legacy(f, || sample("legacy-after-write", true));
-        sample("native-after-write", true);
+        // Direct store commits leave the fixture in control of snapshot publication.
+        let legacy = with_legacy(f, || sample("legacy-after-write", true));
+        let native = sample("native-after-write", true);
+        for ((route, legacy_p50), (_, native_p50)) in legacy.into_iter().zip(native) {
+            assert!(
+                native_p50 <= 1.5 * legacy_p50,
+                "{route} after a write: native p50 {native_p50:.3} ms, legacy p50 {legacy_p50:.3} ms"
+            );
+        }
     }
 });

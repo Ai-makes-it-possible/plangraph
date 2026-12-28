@@ -120,7 +120,6 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             deadline: Some(deadline),
             max_age: filters.max_age,
             required: timing::required(),
-            exact: false,
         };
         let result = if let Some(store) = store {
             let manager = handler.attr("_native_snapshot_reader")?;
@@ -202,11 +201,22 @@ pub(in crate::keeper_policy) struct Ask {
     deadline: Option<Instant>,
     max_age: Option<Duration>,
     required: Option<Required>,
-    exact: bool,
 }
 
-/// Snapshot callers close before encoding or waiting. Keyed reads keep their MVCC view
-/// until they finish reading the fields outside the generation.
+/// Identify the event head and deployment revision in one committed reader.
+fn committed_head<'py>(py: &'py Python, conn: &Object<'py>) -> SnapshotResult<'py, Head> {
+    let anchor = py.module("plangraph.keeper.anchor")?;
+    let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[conn], &[])?.decode_json()?;
+    // Keeps a lost reader session as Keeper's own exception, which answers 503.
+    let mark = super::deployment::mark(|sql| -> SnapshotResult<'py, String> {
+        let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
+        let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
+        Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
+    })?;
+    Ok(Head(seq, hash, mark))
+}
+
+/// Resolve a snapshot request or publication, closing its reader before encoding or waiting.
 fn resolve<'py>(
     py: &'py Python,
     server: &Object<'py>,
@@ -220,15 +230,7 @@ fn resolve<'py>(
     let cache = owner.cache();
     let publication = server.attr("snapshot_publication")?;
     let conn = store.attr("conn")?;
-    let anchor = py.module("plangraph.keeper.anchor")?;
-    let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
-    // Keeps a lost reader session as Keeper's own exception, which answers 503.
-    let mark = super::deployment::mark(|sql| -> SnapshotResult<'py, String> {
-        let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
-        let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
-        Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
-    })?;
-    let head = Head(seq, hash, mark);
+    let head = committed_head(py, &conn)?;
     if cache.regressed(&head, costs.reader_start) {
         close()?;
         server.method("fail", &[&py.text("snapshot committed head regressed")?])?;
@@ -238,6 +240,7 @@ fn resolve<'py>(
         .observed()
         .filter(|prior| prior.0 > 0 && prior.0 < head.0)
     {
+        let anchor = py.module("plangraph.keeper.anchor")?;
         let prior_hash: Option<String> = Exception::call(
             &anchor.attr("_hash_at")?,
             &[&conn, &py.json(&prior.0)?],
@@ -257,8 +260,7 @@ fn resolve<'py>(
     let kept = ask
         .max_age
         .and_then(|age| cache.recent(&head, age))
-        .or_else(|| cache.completed(required))
-        .filter(|value| !ask.exact || value.head == head);
+        .or_else(|| cache.completed(required));
     if let Some(value) = kept {
         close()?;
         costs.cache = "hit";
@@ -288,7 +290,6 @@ fn resolve<'py>(
             Ok(match done {
                 Some(true) => cache
                     .completed(required)
-                    .filter(|value| !ask.exact || value.head == head)
                     .map_or(Resolution::Retry, Resolution::Ready),
                 Some(false) if flight.head != head || cache.observed().as_ref() != Some(&head) => {
                     Resolution::Retry
@@ -311,7 +312,7 @@ fn resolve<'py>(
     }
 }
 
-/// The uncovered fields and the finished facts must come from the same MVCC view.
+/// Use finished facts from this MVCC view or run the direct read in that view.
 fn read_finished<'py>(
     py: &'py Python,
     handler: &Object<'py>,
@@ -327,23 +328,15 @@ fn read_finished<'py>(
     if timing::handler(py).is_none_or(|current| current.value != handler.value) {
         return Ok(forward(original, args, kwargs));
     }
-    let mut costs = timing::Costs::new();
-    costs.reader_start = timing::start().unwrap_or(costs.reader_start);
-    let mut ask = Ask {
-        deadline: timing::deadline(),
-        exact: true,
-        ..Ask::default()
-    };
-    let now = store.method("now", &[])?;
-    let generation = match resolve(py, server, &store, &now, &mut ask, &mut costs, || Ok(())) {
-        Ok(Resolution::Ready(generation)) => generation,
-        Ok(Resolution::Retry) => {
-            timing::retry();
-            return py.json(&((), false)).map(Some);
-        }
-        Ok(Resolution::Unavailable) => return Ok(forward(original, args, kwargs)),
+    let finished = (|| -> SnapshotResult<'_, _> {
+        let owner = cache::owner(py, server)?;
+        let head = committed_head(py, &store.attr("conn")?)?;
+        Ok(owner.cache().finished(&head))
+    })();
+    let generation = match finished {
+        Ok(Some(generation)) => generation,
         Err(error) if error.connection_lost(py)? => return error.raise(),
-        Err(_) => return Ok(forward(original, args, kwargs)),
+        Ok(None) | Err(_) => return Ok(forward(original, args, kwargs)),
     };
     let view = py.module("copy")?.method("copy", &[&store])?;
     let _scope = generation.reads.configure(&view, verb)?;

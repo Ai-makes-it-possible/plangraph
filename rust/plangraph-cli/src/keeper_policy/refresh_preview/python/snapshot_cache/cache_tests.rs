@@ -38,13 +38,18 @@ fn a_generation_overtaken_by_a_commit_is_kept() {
     let started = Instant::now();
     let overtaken = build(&cache, &first);
     let required = Required::new(&first);
+    assert!(cache.finished(&first).is_none());
     assert!(matches!(cache.admit(&second), Admission::Wait(_)));
     overtaken.finish(generation(first.clone(), started));
     assert_eq!(cache.completed(&required).unwrap().head, first);
     assert!(cache.completed(&Required::new(&second)).is_none());
-    // An exact-head hit still compares the whole head.
+    assert!(cache.finished(&second).is_none());
     let next = build(&cache, &second);
     next.finish(generation(second.clone(), Instant::now()));
+    // Direct reads require the event head and deployment revision to match.
+    assert_eq!(cache.finished(&second).unwrap().head, second);
+    assert!(cache.finished(&head(2, "other")).is_none());
+    assert!(cache.finished(&first).is_none());
     let Admission::Hit(kept) = cache.admit(&second) else {
         panic!("the kept head must hit")
     };

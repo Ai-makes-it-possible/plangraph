@@ -136,6 +136,11 @@ impl Cache {
         })
     }
 
+    /// A direct reader can reuse only a finished artifact for its own committed view.
+    pub(super) fn finished(&self, head: &Head) -> Option<Arc<Generation>> {
+        self.kept(head, |value| &value.head == head)
+    }
+
     /// The kept generation, when it is new enough for the request.
     pub(in crate::keeper_policy) fn completed(
         &self,

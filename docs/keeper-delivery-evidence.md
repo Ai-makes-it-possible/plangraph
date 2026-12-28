@@ -13,8 +13,8 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
-On a configured native Keeper, ready and show use the finished snapshot for
-the current committed head and can wait for a new snapshot after a write.
+On a configured native Keeper, ready and show reuse the finished snapshot for
+their committed read view or read delivery data directly on a cache miss.
 Migration 32 tracks deployment, deployed-edge and landing-train changes with a
 revision row. Earlier schemas with deployment support check deployment rows
 directly and read open landing trains on each ready request.

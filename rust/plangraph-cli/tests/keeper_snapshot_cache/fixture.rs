@@ -17,6 +17,7 @@ use std::{
 };
 
 const CHILD: &str = "PG_SNAPSHOT_INTEGRATION_CHILD";
+const MAX_HTTP_BODY: u64 = 64 * 1024 * 1024;
 
 /// Run a real database case in an isolated interpreter, or print a named skip.
 pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
@@ -401,7 +402,12 @@ pub(super) fn http(url: &str, route: &str, token: &str) -> Reply {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .into(),
-        body: response.body_mut().read_to_vec().unwrap(),
+        body: response
+            .body_mut()
+            .with_config()
+            .limit(MAX_HTTP_BODY)
+            .read_to_vec()
+            .unwrap(),
     }
 }
 

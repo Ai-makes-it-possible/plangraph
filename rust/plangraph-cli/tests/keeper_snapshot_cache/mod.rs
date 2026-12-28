@@ -46,6 +46,7 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
+mod read_trace;
 mod reads;
 
 case!(

@@ -39,8 +39,9 @@ from the same test interpreter. The storage-schema runner marks both sets of
 acceptance cases ignored when the authorized test DSN is absent.
 
 The daemon captures fleet, delivery observations, decision text, activity and
-`generated` once per cache generation: a new committed head starts one, and so does
-a changed deployment row. Those values may age indefinitely on an idle
+`generated` once per cache generation. Snapshot requests and the snapshot writer
+start generations for new committed heads and changed deployment rows.
+Those values may age indefinitely on an idle
 Keeper. md-sync reads its decision document independently. Archive uses the
 committed items. Render displays the capture timestamp and its existing stale
 indication after 15 minutes. Before deploying, rehearse md-sync, archive and
@@ -56,12 +57,12 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
-Configured committed `ready` and `show` requests share that generation. The request
-rechecks authorization and reads any remaining fields in the same PostgreSQL read view.
-If a newer generation supersedes that view while the request waits, the request opens
-a fresh view and repeats authorization. The request evaluates work-index freshness and
-decision-book context and records its audit. Migration 32 also versions open landing trains
-with the snapshot. Earlier schemas read the open trains on each ready request.
+Configured committed `ready` and `show` requests reuse a finished generation when
+its head and deployment revision match their PostgreSQL read view. A cache miss
+uses the direct read in the same view, including during a concurrent generation
+build. Both paths check authorization, evaluate work-index freshness and decision-book
+context, and record the audit. Migration 32 also versions open landing trains with
+the snapshot. Earlier schemas read the open trains on each ready request.
 
 ## HTTP compression
 
