@@ -8,7 +8,8 @@ use serde_json::{json, Value};
 use std::{
     fs,
     sync::{mpsc, Mutex},
-    time::Duration,
+    thread,
+    time::{Duration, Instant},
 };
 
 case!(
@@ -39,6 +40,9 @@ case!(
         let (started, entered) = mpsc::channel();
         let (release, paused) = mpsc::channel();
         let pause = Mutex::new(Some(paused));
+        let (failed, published) = mpsc::channel();
+        let (recover, retry_paused) = mpsc::channel();
+        let retry_pause = Mutex::new(Some(retry_paused));
         f.mutate(|store, _| {
             let py = store.py();
             let sources = py.import("plangraph.keeper.context_sources")?;
@@ -54,6 +58,19 @@ case!(
                     if let Some(paused) = paused {
                         started.send(()).unwrap();
                         py.detach(move || paused.recv_timeout(Duration::from_secs(30)))
+                            .map_err(|err| {
+                                pyo3::exceptions::PyRuntimeError::new_err(err.to_string())
+                            })?;
+                        let old = work_index.bind(py).call(args, kwargs)?;
+                        old.set_item("stale", true)?;
+                        old.set_item("origin_stale", true)?;
+                        old.set_item("reason", "origin fetch failed or timed out")?;
+                        failed.send(()).unwrap();
+                        return Ok(old.unbind());
+                    }
+                    let retry_paused = retry_pause.lock().unwrap().take();
+                    if let Some(retry_paused) = retry_paused {
+                        py.detach(move || retry_paused.recv_timeout(Duration::from_secs(30)))
                             .map_err(|err| {
                                 pyo3::exceptions::PyRuntimeError::new_err(err.to_string())
                             })?;
@@ -81,6 +98,28 @@ case!(
             .unwrap()
             .contains("secondary"));
         release.send(()).unwrap();
+        published.recv_timeout(Duration::from_secs(10)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let ready = f.get("ready?fmt=json", "reader").json();
+            assert!(!contains(&ready["items"], "demo:DELIVERED"));
+            let row = ready["unknown"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["key"] == "demo:DELIVERED")
+                .unwrap();
+            let reason = row["work_index"]["reason"].as_str().unwrap();
+            if reason.contains("secondary") && reason.contains("origin fetch failed") {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "first scan failure missing: {reason}"
+            );
+            thread::sleep(Duration::from_millis(20));
+        }
+        recover.send(()).unwrap();
         wait_for_delivery(f, &delivery);
     }
 );

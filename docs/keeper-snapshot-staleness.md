@@ -61,24 +61,25 @@ from the prepared artifact.
 PostgreSQL view. Show looks up the latest close in the item's current epoch.
 JSON ready shares one deployment projection between eligibility and completion
 counts. The live-size PostgreSQL fixture reports phase timings and statement
-plans. A second case measures p95 with a delayed local decision origin and a
-cold work-index collector.
+plans. A second case measures p95 while the cold work-index collector waits on
+the demo repository's origin fetch.
 
 Ready and show may serve Git-backed decision text up to 60 seconds old.
-Their headers identify the pinned commit and its age in seconds since the last
-successful origin check. `current` identifies a successful check for that
+Their headers identify the pinned commit and its age in seconds from the start
+of the check that supplied it. `current` identifies a successful check for that
 request. Reused text reports `checked N seconds ago`. From 15 seconds until
 the text reaches 60 seconds, a read can start a background check while serving
 the last good text. The first read after startup and a read at or beyond 60
 seconds wait for one origin check shared among concurrent readers, within
-the fresh reader's configured budget. Background checks have up to 20 seconds
-within that budget. When a required check fails, the read returns the standard
-unreadable-origin response.
+the fresh reader's configured budget. Background checks have up to 20 seconds.
+If a joined check fails or yields no answer, the reader tries once while its
+budget lasts. Unavailable decision facts give ready rows a typed unknown cause.
 Snapshot builds use the regular decision adapter. Claims, closes, and other
 decision-backed writes always check the fresh authority.
 
 Ready reports rows with potentially delivered work as unknown while any
-scanned repository's first work index is pending. Finished-snapshot
+scanned repository awaits its first complete work index. Ready names the source
+and its latest failure while the collector retries. Finished-snapshot
 integration for show and the hourly figures remain open under
 `KEEPER-SHOW-READS-THE-FINISHED-SNAPSHOT`.
 

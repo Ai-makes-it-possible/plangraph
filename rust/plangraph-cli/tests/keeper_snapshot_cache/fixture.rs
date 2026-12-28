@@ -35,7 +35,7 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
         let timeout = if (name == "keeper_snapshot_cache::reads::keeper_read_phase_fixture"
             && std::env::var_os("PG_KEEPER_READ_PROFILE").is_some())
             || name
-                == "keeper_snapshot_cache::read_origin::keeper_live_reads_do_not_wait_for_origin"
+                == "keeper_snapshot_cache::read_origin::keeper_live_reads_with_a_delayed_work_index_fetch"
         {
             Duration::from_secs(900)
         } else {

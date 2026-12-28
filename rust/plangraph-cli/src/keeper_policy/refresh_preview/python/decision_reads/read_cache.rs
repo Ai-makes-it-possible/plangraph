@@ -46,7 +46,7 @@ struct View {
 }
 
 impl View {
-    /// Measure from the successful origin look that supplied the document.
+    /// Measure from the start of the origin look that supplied the document.
     fn age(&self, now: Instant) -> Option<Duration> {
         self.last_success
             .map(|seen| now.saturating_duration_since(seen))
@@ -82,27 +82,35 @@ struct State {
     inflight: Option<Arc<Look>>,
 }
 
-#[derive(Default)]
 struct Look {
+    deadline: Instant,
     result: Mutex<Option<View>>,
     finished: Condvar,
 }
 
 impl Look {
-    /// Wait for this attempt, even if another attempt starts before the waiter wakes.
-    fn wait(&self, deadline: Instant, last_success: Option<Instant>) -> View {
-        let timeout = deadline.saturating_duration_since(Instant::now());
+    /// Create a pending result for a worker with this deadline.
+    fn new(deadline: Instant) -> Self {
+        Self {
+            deadline,
+            result: Mutex::new(None),
+            finished: Condvar::new(),
+        }
+    }
+
+    /// Wait until this attempt or the waiting reader reaches its deadline.
+    fn wait(&self, deadline: Instant) -> Option<View> {
+        let result = self.result.lock().unwrap();
+        let timeout = deadline
+            .min(self.deadline)
+            .saturating_duration_since(Instant::now());
         let (result, _) = self
             .finished
-            .wait_timeout_while(self.result.lock().unwrap(), timeout, |result| {
-                result.is_none()
-            })
+            .wait_timeout_while(result, timeout, |result| result.is_none())
             .unwrap();
-        result.clone().unwrap_or_else(|| View {
-            last_success,
-            failed: Some(head::UNREAD),
-            ..View::default()
-        })
+        (Instant::now() < deadline)
+            .then(|| result.clone())
+            .flatten()
     }
 }
 
@@ -238,72 +246,103 @@ fn cached(adapter: &Object<'_>) -> Result<View> {
     let mut shared = state.lock().unwrap();
     let now = Instant::now();
     let must_wait = shared.view.age(now).is_none_or(|age| age >= MAX_AGE);
-    if shared.inflight.is_none()
-        && (must_wait || shared.next_attempt.is_none_or(|next| now >= next))
-    {
-        let refresh_deadline = if must_wait {
-            deadline
-        } else {
-            deadline.min(now + BACKGROUND_LIMIT)
-        };
-        start(state, &mut shared, adapter, refresh_deadline);
-    }
     if must_wait {
-        if let Some(look) = shared.inflight.clone() {
-            let last_success = shared.view.last_success;
-            drop(shared);
-            return Ok(pyo3::Python::attach(|py| {
-                py.detach(|| look.wait(deadline, last_success))
-            }));
+        let joined = shared.inflight.is_some();
+        let look = shared
+            .inflight
+            .clone()
+            .unwrap_or_else(|| start(state, &mut shared, adapter, deadline));
+        let last_success = shared.view.last_success;
+        drop(shared);
+        let wait = |look: &Look| pyo3::Python::attach(|py| py.detach(|| look.wait(deadline)));
+        let mut result = wait(&look);
+        if joined && result.as_ref().is_none_or(|view| !view.current) && Instant::now() < deadline {
+            let own = start(state, &mut state.lock().unwrap(), adapter, deadline);
+            result = wait(&own);
         }
+        return Ok(result.unwrap_or(View {
+            last_success,
+            failed: Some(head::UNREAD),
+            ..View::default()
+        }));
+    }
+    if shared.inflight.is_none() && shared.next_attempt.is_none_or(|next| now >= next) {
+        start(
+            state,
+            &mut shared,
+            adapter,
+            deadline.min(now + BACKGROUND_LIMIT),
+        );
     }
     let mut view = shared.view.clone();
     view.refreshing = shared.inflight.is_some();
-    if must_wait {
-        view.commit = None;
-    }
     Ok(view)
 }
 
 /// Run one origin look for the adapter and publish its result to all waiting requests.
-fn start(state: &Arc<Mutex<State>>, shared: &mut State, adapter: &Object<'_>, deadline: Instant) {
+fn start(
+    state: &Arc<Mutex<State>>,
+    shared: &mut State,
+    adapter: &Object<'_>,
+    deadline: Instant,
+) -> Arc<Look> {
     let state = Arc::clone(state);
     let adapter = pyo3::Python::attach(|py| adapter.to_bound(py).unbind());
-    let look = Arc::new(Look::default());
+    let look = Arc::new(Look::new(deadline));
     shared.inflight = Some(Arc::clone(&look));
+    let worker = Arc::clone(&look);
     if thread::Builder::new()
         .name("keeper-decision-refresh".into())
         .spawn(move || {
+            let started = Instant::now();
             let refreshed = refresh(adapter, deadline);
-            let mut state = state.lock().unwrap();
-            finish(&mut state, refreshed);
-            let mut view = state.view.clone();
-            view.current = view.failed.is_none();
-            if !view.current {
-                view.commit = None;
-            }
-            *look.result.lock().unwrap() = Some(view);
-            look.finished.notify_all();
+            finish(&mut state.lock().unwrap(), &worker, started, refreshed);
         })
         .is_err()
     {
-        finish(shared, Err(head::FETCH_FAILED));
+        finish(shared, &look, Instant::now(), Err(head::FETCH_FAILED));
     }
+    look
 }
 
 /// Publish the latest attempt while preserving the last successful look for bounded reuse.
-fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str>) {
-    let now = Instant::now();
-    match refreshed {
-        Ok(commit) => {
-            state.view.commit = Some(Arc::new(commit));
-            state.view.last_success = Some(now);
-            state.view.failed = None;
+fn finish(
+    state: &mut State,
+    look: &Arc<Look>,
+    started: Instant,
+    refreshed: std::result::Result<Commit, &'static str>,
+) {
+    let view = match refreshed {
+        Ok(commit) => View {
+            commit: Some(Arc::new(commit)),
+            last_success: Some(started),
+            current: true,
+            ..View::default()
+        },
+        Err(reason) => View {
+            last_success: state.view.last_success,
+            failed: Some(reason),
+            ..View::default()
+        },
+    };
+    if state
+        .inflight
+        .as_ref()
+        .is_some_and(|active| Arc::ptr_eq(active, look))
+    {
+        if view.current {
+            state.view = View {
+                current: false,
+                ..view.clone()
+            };
+        } else {
+            state.view.failed = view.failed;
         }
-        Err(reason) => state.view.failed = Some(reason),
+        state.inflight = None;
+        state.next_attempt = Some(Instant::now() + REFRESH_INTERVAL);
     }
-    state.inflight = None;
-    state.next_attempt = Some(now + REFRESH_INTERVAL);
+    *look.result.lock().unwrap() = Some(view);
+    look.finished.notify_all();
 }
 
 /// Reuse the fresh reader's isolated credentials, exact fetch result and pinned blob.
@@ -358,41 +397,4 @@ unsafe fn state_at<'a, T>(capsule: &'a Object<'_>, name: &CStr) -> Result<&'a T>
     let raw = unsafe { (capsule.python.0.capsule_pointer)(capsule.value, name.as_ptr()) };
     unsafe { raw.cast::<T>().as_ref() }
         .ok_or_else(|| capsule.python.error("read Keeper refresh state"))
-}
-
-#[cfg(test)]
-#[test]
-/// A failed look preserves the last successful commit and its observed time.
-fn failed_decision_refresh_preserves_the_last_success() {
-    let mut state = State::default();
-    finish(&mut state, Err(head::FETCH_FAILED));
-    assert!(state.view.commit.is_none());
-    assert!(state.view.last_success.is_none());
-    assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
-
-    finish(
-        &mut state,
-        Ok(Commit {
-            sha: "first".into(),
-            text: "first document".into(),
-        }),
-    );
-    let first = Arc::clone(state.view.commit.as_ref().unwrap());
-    let first_success = state.view.last_success.unwrap();
-    state.inflight = Some(Arc::new(Look::default()));
-    finish(&mut state, Err(head::FETCH_FAILED));
-    assert!(Arc::ptr_eq(&first, state.view.commit.as_ref().unwrap()));
-    assert_eq!(state.view.last_success, Some(first_success));
-    assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
-    assert!(state.inflight.is_none());
-
-    finish(
-        &mut state,
-        Ok(Commit {
-            sha: "second".into(),
-            text: "second document".into(),
-        }),
-    );
-    assert_eq!(state.view.commit.as_ref().unwrap().sha, "second");
-    assert_eq!(state.view.failed, None);
 }

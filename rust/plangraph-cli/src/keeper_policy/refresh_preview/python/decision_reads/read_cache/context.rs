@@ -3,7 +3,7 @@ use super::{state_at, storage, Object, Python, Raw, Result, REQUEST};
 use crate::keeper_policy::refresh_preview::python::batch::{invoke, method};
 use pyo3::{prelude::*, types::PyDict};
 use std::{
-    collections::BTreeSet,
+    collections::BTreeMap,
     ptr,
     sync::{mpsc, Arc, Mutex},
     thread,
@@ -12,7 +12,17 @@ use std::{
 const COLLECTOR: &str = "_native_cold_work_index_collector";
 const STATE: &std::ffi::CStr = c"keeper.cold-work-index-collector";
 const PENDING: &str = "work index first refresh pending";
+const FIRST_REFRESH: &str = "first_refresh_pending";
 type Key = (String, String);
+static READY_ITEMS: super::MethodDef =
+    super::head::keywords(c"native_read_ready_items", ready_items);
+
+#[derive(Clone)]
+enum FirstLook {
+    Complete,
+    Queued(String),
+    Failed(String),
+}
 
 struct Job {
     key: Key,
@@ -21,15 +31,16 @@ struct Job {
 }
 
 struct Collector {
-    queued: Arc<Mutex<BTreeSet<Key>>>,
+    looks: Arc<Mutex<BTreeMap<Key, FirstLook>>>,
     send: mpsc::Sender<Job>,
 }
 
 impl Collector {
+    /// Keep each repository pending until an index refresh completes without problems.
     fn start() -> std::io::Result<Self> {
         let (send, jobs) = mpsc::channel::<Job>();
-        let queued = Arc::new(Mutex::new(BTreeSet::new()));
-        let pending = Arc::clone(&queued);
+        let looks = Arc::new(Mutex::new(BTreeMap::new()));
+        let pending = Arc::clone(&looks);
         thread::Builder::new()
             .name("keeper-cold-work-index".into())
             .spawn(move || {
@@ -37,33 +48,81 @@ impl Collector {
                     pyo3::Python::attach(|py| {
                         let git = git.into_bound(py);
                         let project = project.into_bound(py);
-                        let result = (|| -> PyResult<()> {
+                        let result = (|| -> PyResult<FirstLook> {
                             let sources = py.import("plangraph.keeper.context_sources")?;
-                            let options = pyo3::types::PyDict::new(py);
+                            let options = PyDict::new(py);
                             options.set_item("fresh", true)?;
-                            sources
+                            let index = sources
                                 .getattr("work_index")?
                                 .call((git, project), Some(&options))?;
-                            Ok(())
+                            if index.is_none() {
+                                return Ok(FirstLook::Failed(
+                                    "repository index unavailable".into(),
+                                ));
+                            }
+                            if index.get_item("stale")?.is_truthy()? {
+                                return Ok(FirstLook::Failed(index.get_item("reason")?.extract()?));
+                            }
+                            Ok(FirstLook::Complete)
                         })();
-                        pending.lock().unwrap().remove(&key);
-                        if result.is_err() {
+                        let outcome = result.unwrap_or_else(|_| {
                             eprintln!("keeper: cold work index refresh failed");
-                        }
+                            FirstLook::Failed("repository index refresh failed".into())
+                        });
+                        pending.lock().unwrap().insert(key, outcome);
                     });
                 }
             })?;
-        Ok(Self { queued, send })
+        Ok(Self { looks, send })
     }
 
-    fn queue(&self, job: Job) {
-        let mut pending = self.queued.lock().unwrap();
-        if !pending.insert(job.key.clone()) {
-            return;
+    /// Keep the last failure visible while the next refresh is queued.
+    fn queue(&self, job: Job) -> Option<String> {
+        let mut looks = self.looks.lock().unwrap();
+        let mut reason = match looks.get(&job.key) {
+            Some(FirstLook::Complete) => return None,
+            Some(FirstLook::Queued(reason)) => return Some(reason.clone()),
+            Some(FirstLook::Failed(reason)) => reason.clone(),
+            None => "refresh queued".into(),
+        };
+        let key = job.key.clone();
+        let status = if self.send.send(job).is_ok() {
+            FirstLook::Queued(reason.clone())
+        } else {
+            reason = "could not queue repository index refresh".into();
+            FirstLook::Failed(reason.clone())
+        };
+        looks.insert(key, status);
+        Some(reason)
+    }
+
+    /// Honor a queued or failed first scan even if another path populated the cache.
+    fn pending(
+        &self,
+        git: &Object<'_>,
+        project: &Object<'_>,
+        key: Key,
+        cached_complete: bool,
+        has_origin: impl FnOnce() -> Result<bool>,
+    ) -> Result<Option<String>> {
+        let look = self.looks.lock().unwrap().get(&key).cloned();
+        match look {
+            Some(FirstLook::Complete) => return Ok(None),
+            Some(FirstLook::Queued(reason)) => return Ok(Some(reason)),
+            None if cached_complete => {
+                self.looks.lock().unwrap().insert(key, FirstLook::Complete);
+                return Ok(None);
+            }
+            None if !has_origin()? => return Ok(None),
+            _ => {}
         }
-        if let Err(mpsc::SendError(job)) = self.send.send(job) {
-            pending.remove(&job.key);
-        }
+        Ok(pyo3::Python::attach(|attached| {
+            self.queue(Job {
+                key,
+                git: git.to_bound(attached).unbind(),
+                project: project.to_bound(attached).unbind(),
+            })
+        }))
     }
 }
 
@@ -79,7 +138,8 @@ pub(super) fn install(py: &Python) -> Result<()> {
     let context = py
         .module("plangraph.keeper.store_context")?
         .attr("ContextMixin")?;
-    super::wrap(py, &context, "_work_indexes", &INDEXES)
+    super::wrap(py, &context, "_work_indexes", &INDEXES)?;
+    super::wrap(py, &context, "_ready_items", &READY_ITEMS)
 }
 
 /// Schedule the first origin fetch off the diagnostic request thread.
@@ -93,25 +153,50 @@ unsafe extern "C" fn index(original: Raw, args: Raw) -> Raw {
         let sources = py.module("plangraph.keeper.context_sources")?;
         let key = sources.method("_repo_ref", &[&git, &project])?;
         let repo = key.tuple_at(0)?;
+        if !repo.truth()? {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
         let cache = git.attr_or_none("_context_work_index")?;
-        if !repo.truth()? || (cache.truth()? && cache.method("__contains__", &[&key])?.truth()?) {
+        let none = py.module("builtins")?.attr("None")?;
+        let hit = if cache.truth()? {
+            cache.method("get", &[&key])?
+        } else {
+            none.owned()
+        };
+        let cached_complete = hit.value != none.value
+            && !hit
+                .tuple_at(1)?
+                .method("__getitem__", &[&py.text("stale")?])?
+                .truth()?;
+        let capsule = storage(&git, COLLECTOR, STATE, || {
+            Collector::start().map_err(|_| "cannot start work index collector".into())
+        })?;
+        // This capsule name is used only for Collector.
+        let collector = unsafe { state_at::<Collector>(&capsule, STATE)? };
+        let has_origin = || {
+            sources
+                .method(
+                    "_ok",
+                    &[&git, &repo, &py.json(&["remote", "get-url", "origin"])?],
+                )?
+                .truth()
+        };
+        let Some(reason) = collector.pending(
+            &git,
+            &project,
+            key.decode_json()?,
+            cached_complete,
+            has_origin,
+        )?
+        else {
             return original.forward_keywords(&args, ptr::null_mut());
-        }
-        let origin = sources.method(
-            "_ok",
-            &[&git, &repo, &py.json(&["remote", "get-url", "origin"])?],
-        )?;
-        if !origin.truth()? {
-            return original.forward_keywords(&args, ptr::null_mut());
-        }
-        if schedule(&git, &project, key.decode_json()?).is_err() {
-            eprintln!("keeper: could not queue cold work index refresh");
-        }
+        };
         REQUEST.with_borrow_mut(|request| request.as_mut().unwrap().work_index_pending = true);
         py.json(&serde_json::json!({
             "origin_stale": true,
             "stale": true,
-            "reason": PENDING,
+            FIRST_REFRESH: true,
+            "reason": reason,
         }))
         .map(Some)
     })
@@ -140,12 +225,14 @@ fn mark_pending(indexes: &Bound<'_, PyAny>) -> PyResult<()> {
     for (name, index) in indexes.iter() {
         if let Ok(index) = index.cast::<PyDict>() {
             if index
-                .get_item("reason")?
-                .map(|reason| reason.eq(PENDING))
+                .get_item(FIRST_REFRESH)?
+                .map(|pending| pending.is_truthy())
                 .transpose()?
                 .unwrap_or_default()
             {
-                pending.push(name.extract::<String>()?);
+                let name = name.extract::<String>()?;
+                let reason: String = index.get_item("reason")?.unwrap().extract()?;
+                pending.push(format!("{name} ({reason})"));
             }
         }
     }
@@ -169,19 +256,44 @@ fn mark_pending(indexes: &Bound<'_, PyAny>) -> PyResult<()> {
     Ok(())
 }
 
-/// Queue a collector job held by the shared Git adapter.
-fn schedule(git: &Object<'_>, project: &Object<'_>, key: Key) -> Result<()> {
-    let capsule = storage(git, COLLECTOR, STATE, || {
-        Collector::start().map_err(|_| "cannot start work index collector".into())
-    })?;
-    // This capsule name is used only for Collector.
-    let collector = unsafe { state_at::<Collector>(&capsule, STATE)? };
-    pyo3::Python::attach(|attached| {
-        collector.queue(Job {
-            key,
-            git: git.to_bound(attached).unbind(),
-            project: project.to_bound(attached).unbind(),
+/// Surface a failed decision look before ready groups and formats the candidate rows.
+unsafe extern "C" fn ready_items(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let rows = original.forward_keywords(&args, kwargs)?;
+        let cause = REQUEST.with_borrow(|request| {
+            let view = request.as_ref()?.decisions.as_ref()?;
+            view.commit.is_none().then_some(view.failed).flatten()
         });
-    });
+        if let (Some(rows), Some(cause)) = (&rows, cause) {
+            if let Err(err) =
+                pyo3::Python::attach(|py| mark_decisions_unknown(&rows.to_bound(py), cause))
+            {
+                pyo3::Python::attach(|py| err.restore(py));
+                return Err(py.error("mark missing Keeper decisions"));
+            }
+        }
+        Ok(rows)
+    })
+}
+
+/// Keep verified delivery and reconciliation facts while marking the decision facts unknown.
+fn mark_decisions_unknown(rows: &Bound<'_, PyAny>, cause: &str) -> PyResult<()> {
+    let status = PyDict::new(rows.py());
+    status.set_item("status", "unknown")?;
+    status.set_item("cause", cause)?;
+    let reason = format!("decisions unknown: {cause}");
+    for row in rows.try_iter()? {
+        let row = row?;
+        row.set_item("decisions_status", &status)?;
+        if row.get_item("ready_status")?.eq("ready")? {
+            row.set_item("ready_status", "unknown")?;
+        }
+        let context = row.get_item("context")?;
+        let stale = context.get_item("stale")?.extract::<Option<String>>()?;
+        context.set_item(
+            "stale",
+            stale.map_or_else(|| reason.clone(), |stale| format!("{stale} | {reason}")),
+        )?;
+    }
     Ok(())
 }

@@ -95,7 +95,7 @@ fn delay_demo_fetches(repo: PathBuf) -> Arc<AtomicUsize> {
     count
 }
 
-case!(keeper_live_reads_do_not_wait_for_origin, |f| {
+case!(keeper_live_reads_with_a_delayed_work_index_fetch, |f| {
     super::read_profile::seed(f);
     let text = fs::read_to_string(f.root.path().join("decisions.md")).unwrap();
     let remote = Remote::new(f, &text);

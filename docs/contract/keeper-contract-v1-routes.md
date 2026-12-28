@@ -84,17 +84,20 @@ between eligibility and completion counts.
 
 Ready and show may serve Git-backed decision text up to 60 seconds old.
 `Keeper-Decisions-Commit` identifies the pinned commit, and
-`Keeper-Decisions-Status` names its age in `origin_age_seconds` since the last
-successful origin check. `current` means the request received a new origin
+`Keeper-Decisions-Status` gives `origin_age_seconds` from the start of the
+check that supplied the text. `current` means the request received a new origin
 check. Cached reads say `checked N seconds ago`. At 15 seconds, a read can
 start a background check. The first read after startup or once the text
-reaches 60 seconds waits for a shared origin check. A failed check at that
-point uses the standard unreadable-origin response. Claims, closes, and
-other decision-backed writes always check the fresh authority.
+reaches 60 seconds waits for a shared origin check within its own read budget.
+If a joined check produces no text, the reader tries once within the time
+remaining. Ready reports unavailable decision facts on each row. JSON rows
+carry `decisions_status` with `status: unknown` and a typed `cause`. Text rows
+name that cause. Rows otherwise classified as ready move to `unknown`.
+Claims, closes, and other decision-backed writes always check the fresh authority.
 
-`Keeper-Work-Index` indicates a repository's first work index is pending.
+`Keeper-Work-Index` indicates a repository's first complete work index is pending.
 Ready marks potentially delivered rows `unknown` and names the pending
-sources, including sources outside the item's own project. Finished-snapshot
+sources and their refresh failures, including sources outside the item's own project. Finished-snapshot
 integration for show and the hourly figures remain open under
 `KEEPER-SHOW-READS-THE-FINISHED-SNAPSHOT`.
 

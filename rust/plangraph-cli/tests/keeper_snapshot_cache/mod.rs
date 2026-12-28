@@ -28,7 +28,7 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     reads::keeper_read_answers_are_independent_of_snapshot_publication,
     reads::keeper_direct_read_deployment_projections,
     reads::keeper_read_phase_fixture,
-    read_origin::keeper_live_reads_do_not_wait_for_origin,
+    read_origin::keeper_live_reads_with_a_delayed_work_index_fetch,
     read_origin::keeper_close_fetches_past_the_last_read_head,
     read_origin::keeper_close_refuses_a_failed_fresh_fetch,
     read_delivery::keeper_ready_withholds_rows_for_a_cold_second_repository,
