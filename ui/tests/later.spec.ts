@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test"
 import { item, plan, stamp, type FixtureItem } from "./support/fixtures.ts"
 import { Stub } from "./support/owner.ts"
 import { extra } from "./support/questions.ts"
-import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
+import { expect, noSidewaysOverflow, openAgentRows, test, touchTargets } from "./support/test.ts"
 
 const owner = { waits_on_operator: true }
 const option = (id: string, label: string, consequence: string) => ({ id, label, consequence })
@@ -190,7 +190,9 @@ test("after a changed question the red number, the menu, the details and the pag
   await expect(page.getByTestId("answer-status")).toContainText("The question has changed.")
   await expect(count(page)).toHaveText("1")
   await page.evaluate(() => void (location.hash = "#/now"))
-  await expect(page.getByText("w1")).toBeVisible()
+  await expect(page.getByRole("heading", { name: "Now", exact: true })).toBeVisible()
+  await openAgentRows(page)
+  await expect(page.getByTestId("run").getByText(/^w1 · Agent$/).filter({ visible: true })).toBeVisible()
   await expect(marks).toHaveCount(0)
   await page.evaluate(() => void (location.hash = "#/project/harbour?open=other&phase=OPS&item=Q-BARE"))
   await expect(page.getByTestId("details")).toContainText("Which rope do we buy?")

@@ -221,6 +221,11 @@ fn register_before(
         record["lane_admitted"] = card["lane_admitted"].clone();
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
+        if request["start"] == true {
+            // Main's adapter interprets exit 3 from lane-admit as a place wait.
+            // Return the CPU sentence through ordinary refusal and roll back the claim below.
+            crate::native_writer_cpu::check().map_err(|error| error.to_string())?;
+        }
         if Instant::now() >= deadline.work {
             return Err(ADMISSION_TIMEOUT.into());
         }
@@ -565,6 +570,7 @@ fn save_launch(
     mut record: Value,
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
+    crate::records::bind_writer_paths(&mut record, card);
     if let Some(key) = record["item_key"].as_str() {
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }

@@ -1,5 +1,5 @@
 import { stamp } from "./support/fixtures.ts"
-import { expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
+import { chooseSettingsArea, expect, noSidewaysOverflow, test, touchTargets } from "./support/test.ts"
 
 const row = (id: string, over: Record<string, unknown> = {}) => ({
   id,
@@ -37,31 +37,46 @@ test("WEB-NEXT-SETTINGS: settings by subject with source, scope and whether they
   await app.open()
   await page.getByRole("link", { name: "Settings", exact: true }).filter({ visible: true }).click()
   await expect(page).toHaveURL(/#\/settings$/)
-  await expect(page.getByTestId("path")).toHaveText("Settings")
+  await expect(page.getByRole("heading", { level: 1, name: "Settings", exact: true })).toBeVisible()
   const rows = page.getByTestId("setting")
   const beta = rows.filter({ hasText: "Writers on beta" })
+  await expect(beta.locator("summary")).toBeVisible()
+  expect((await beta.boundingBox())!.height).toBeLessThanOrEqual(44)
+  await beta.locator("summary").click()
   await expect(beta).toContainText("Differs: the service runs with 2")
   await expect(beta).toContainText("deploy/feeder/policy.toml line 41")
   await expect(beta).toContainText("Computers: beta")
   await expect(beta).toContainText("Projects: all")
-  await expect(rows.filter({ hasText: "Writers on gamma" })).toContainText("Unknown: the timer is not active. Last answer 2 h 0 min ago.")
   await expect(rows.first()).toContainText("Writers on beta")
   await expect(page.locator("main")).toContainText("hosts.json: could not be read")
-  // Routes are many, so their group waits to be opened.
+  await chooseSettingsArea(page, "Places and limits")
+  const gamma = rows.filter({ hasText: "Writers on gamma" })
+  await gamma.locator("summary").click()
+  await expect(gamma).toContainText("Unknown: the timer is not active. Last answer 2 h 0 min ago.")
   await expect(rows.filter({ hasText: "Models of route auto" })).toBeHidden()
-  await page.getByText("Routes (1)").click()
+  await chooseSettingsArea(page, "Routes")
+  await page.reload()
+  await expect(page).toHaveURL(/area=Routes/)
   await expect(rows.filter({ hasText: "Models of route auto" })).toBeVisible()
   await noSidewaysOverflow(page)
   await touchTargets(page)
 
   const search = page.getByRole("searchbox", { name: "Search settings" })
+  if (page.viewportSize()!.width < 640) {
+    const title = page.getByRole("heading", { level: 1, name: "Settings" })
+    const [inputBox, titleBox] = await Promise.all([search.boundingBox(), title.boundingBox()])
+    expect(inputBox!.x).toBe(titleBox!.x)
+    expect(inputBox!.width).toBe(titleBox!.width)
+  }
+  await search.fill("writers on beta")
+  await expect(page.getByRole("heading", { name: "Places and limits", exact: true })).toBeVisible()
   await search.fill("route auto")
   await expect(rows.filter({ visible: true })).toHaveCount(1)
   await expect(rows.filter({ visible: true })).toBeVisible()
   await search.fill("nothing at all")
   await expect(page.locator("main")).toContainText("No setting matches.")
   await search.fill("")
-  await page.getByRole("button", { name: "Only what differs (1)" }).click()
+  await chooseSettingsArea(page, "Differs")
   await expect(rows.filter({ visible: true })).toHaveCount(1)
   await expect(rows.filter({ visible: true })).toContainText("Writers on beta")
   await noSidewaysOverflow(page)
@@ -74,6 +89,19 @@ test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page 
   await expect(page.locator("main")).toContainText("No data about settings yet.")
 })
 
+test("Differs opens groups of settings with the same name", async ({ app, page }) => {
+  app.files["settings.json"] = { ...settings(), settings: [
+    row("x.toml#first", { name: "Writers", in_force: "no", value: "3", running: "2" }),
+    row("x.toml#second", { name: "Writers", in_force: "no", value: "5", running: "4" }),
+  ] }
+  await app.open("#/settings")
+  await expect(page.getByText("Writers (2)", { exact: true })).toBeVisible()
+  const rows = page.getByTestId("setting").filter({ visible: true })
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0).locator("summary")).toContainText("3")
+  await expect(rows.nth(1).locator("summary")).toContainText("5")
+})
+
 test("WEB-NEXT-SETTINGS: opening the page again reads the file again", async ({ app, page }) => {
   await app.open("#/settings")
   await expect(page.locator("main")).toContainText("No data about settings yet.")
@@ -82,6 +110,7 @@ test("WEB-NEXT-SETTINGS: opening the page again reads the file again", async ({ 
   const nav = (name: string) => page.getByRole("link", { name, exact: true }).filter({ visible: true }).click()
   await nav("Now")
   await nav("Settings")
+  await chooseSettingsArea(page, "Places and limits")
   await expect(page.getByTestId("setting").filter({ hasText: "Writers on alpha" })).toBeVisible()
 })
 
@@ -112,6 +141,7 @@ test("a settings edit waits for the running value and can be undone", async ({ a
   const editable = page.getByTestId("setting").filter({ hasText: "Items for one writer" })
   const readOnly = page.getByTestId("setting").filter({ hasText: "Writers on read-only" })
   await expect(readOnly.getByRole("button")).toHaveCount(0)
+  await editable.locator("summary").click()
   await editable.getByRole("spinbutton").fill("4")
   await editable.getByRole("button", { name: "Save edit" }).click()
   await expect(editable.getByRole("status")).toHaveText("Saved")
@@ -148,6 +178,7 @@ test("a failed refresh and filters preserve the pending settings request", async
   })
   app.files["settings.json"] = { settings: [row(key, { name: "Items for one writer", value: "3" })] }
   await app.open("#/settings")
+  await page.getByTestId("setting").filter({ hasText: "Items for one writer" }).locator("summary").click()
   const input = page.getByRole("spinbutton", { name: "New value for Items for one writer" })
   const retry = page.getByRole("button", { name: "Retry edit" })
   const search = page.getByRole("searchbox")
@@ -169,4 +200,31 @@ test("a failed refresh and filters preserve the pending settings request", async
   await retry.click()
   await expect.poll(() => requests.length).toBe(attempts + 1)
   for (const attempt of requests) expect(attempt).toEqual(requests[0])
+})
+
+test("same-named settings fold together and keep their exact values in details", async ({ app, page }) => {
+  const name = "Writer memory, bytes"
+  app.files["settings.json"] = {
+    settings: [
+      row("hosts.json#hosts.sample.limit", { name, value: "4000000000", in_force: "unknown", running: null }),
+      row("hosts.json#hosts.sample.other", { name, value: "8000000000", in_force: "unknown", running: null }),
+    ],
+    faults: ["Settings publication is switched off. PLANGRAPH_WEB_SETTINGS_WRITE is not set to 1."],
+  }
+  await app.open("#/settings?area=Places+and+limits")
+  await expect(page.getByText("Running value known for 0 of 2")).toBeVisible()
+  await expect(page.getByText("Settings cannot be changed on this page yet.")).toBeVisible()
+  await expect(page.getByText(/PLANGRAPH_WEB_SETTINGS_WRITE/)).toBeHidden()
+  await page.getByLabel("About changing settings").click()
+  await expect(page.getByText(/PLANGRAPH_WEB_SETTINGS_WRITE/)).toBeVisible()
+  const folded = page.getByText(`${name} (2)`, { exact: true })
+  await expect(page.getByTestId("setting").filter({ visible: true })).toHaveCount(0)
+  await folded.click()
+  const four = page.getByTestId("setting").filter({ hasText: "4 GB" })
+  await expect(four.getByRole("img", { name: "Not known" })).toHaveCount(0)
+  await four.locator("summary").click()
+  await expect(four.getByText("4000000000", { exact: true })).toBeVisible()
+  await page.getByRole("searchbox").fill(name)
+  await expect(page.getByTestId("setting").filter({ visible: true })).toHaveCount(2)
+  if (page.viewportSize()!.width < 768) await expect(page.getByRole("combobox", { name: "Area" })).toBeHidden()
 })

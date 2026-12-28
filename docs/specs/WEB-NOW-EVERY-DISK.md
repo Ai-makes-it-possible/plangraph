@@ -8,7 +8,7 @@
 
 ## Objective
 
-One row per real disk of a computer with name, used, free and total space, the number of disks, and a mark on each disk that admission watches.
+Now shows one named history row per real disk. Details holds the disk count, used, free and total space, and the mark on each disk that admission watches.
 
 ## Decision sources
 

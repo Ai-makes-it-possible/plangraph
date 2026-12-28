@@ -235,6 +235,7 @@ fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
     assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
 }
 
+/// Sample CPU before drive selection and publication, with the admission lock held throughout.
 /// An earlier timestamp published after another start's scan still sees its disk reservation.
 #[test]
 fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
@@ -268,6 +269,7 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             }),
         })
     };
+    let cpu_checked = std::cell::Cell::new(false);
     fs::create_dir_all(late_path.parent().unwrap()).unwrap();
     fs::write(&late_path, late.to_string()).unwrap();
     reserve_drives_with(
@@ -278,10 +280,21 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
         state.join("late"),
         |others, pin, host| {
             assert!(others.is_empty());
+            assert!(cpu_checked.get());
             assert!(pg_worker_core::lockfile::try_lock(&lock_path)
                 .unwrap()
                 .is_none());
             choose(others, pin, host)
+        },
+        || {
+            assert!(pg_worker_core::lockfile::try_lock(&lock_path)
+                .unwrap()
+                .is_none());
+            assert!(
+                pg_spawnd::record_file::read_json(&late_path).unwrap()["cargo_build"].is_null()
+            );
+            cpu_checked.set(true);
+            Ok(())
         },
     )
     .unwrap();
@@ -295,11 +308,74 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             &mut early,
             None,
             state.join("early"),
-            choose
+            choose,
+            || Ok(()),
         )
         .unwrap_err(),
         "disk_low: fixture drive"
     );
+}
+
+/// A CPU refusal leaves both round-robin cursors and the project directories alone.
+#[test]
+fn cpu_refusal_leaves_drive_selection_unchanged() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let state = root.join("state");
+    let repo = root.join("fixture-repo");
+    fs::create_dir(&repo).unwrap();
+    let drives = [root.join("a-large"), root.join("b-large")];
+    for drive in &drives {
+        fs::create_dir_all(work_disks::worktree_root(drive)).unwrap();
+    }
+    let list = std::env::join_paths(&drives).unwrap();
+    let lookup = |key: &str| match key {
+        WORKTREE_MOUNTS | BUILD_MOUNTS => Some(list.clone()),
+        "PLANGRAPH_WORKTREE_DRIVE_POLICY" | "PLANGRAPH_BUILD_DRIVE_POLICY" => {
+            Some(OsString::from("round-robin:8:8"))
+        }
+        "PLANGRAPH_SPAWN_STATE" => Some(state.clone().into_os_string()),
+        _ => None,
+    };
+    let choose = |others: &[Unbuilt], pin: Option<&Placement>, host: &str| {
+        let probe = Mounts(drives.to_vec());
+        next_start(
+            &lookup,
+            others,
+            pin,
+            host,
+            Intent::Take,
+            |path| Ok(room(path)),
+            &probe,
+        )
+    };
+    choose(&[], None, "fixture").unwrap();
+    let cursors =
+        ["worktree.cursor", "build.cursor"].map(|name| state.join("drive-selection").join(name));
+    let previous = cursors.each_ref().map(|path| fs::read(path).unwrap());
+    let mut record = json!({"run_id":"run-cpu","host":"fixture","repo":repo});
+    let path = state.join("runs/run-cpu/record.json");
+    let reason = reserve_drives_with(
+        &state,
+        &path,
+        &mut record,
+        None,
+        root.join("default"),
+        choose,
+        || Err("cpu_short: fixture".into()),
+    )
+    .unwrap_err();
+    assert_eq!(reason, "cpu_short: fixture");
+    assert_eq!(
+        cursors.each_ref().map(|path| fs::read(path).unwrap()),
+        previous
+    );
+    for drive in &drives {
+        assert!(!work_disks::worktree_root(drive)
+            .join("fixture-repo")
+            .exists());
+    }
+    assert!(!path.exists());
 }
 
 /// A cancellation during disk selection prevents a stale request from reserving drives.
@@ -331,6 +407,7 @@ fn native_start_preserves_cancellation_during_reservation() {
                 build: Some(Placement::default()),
             })
         },
+        || Ok(()),
     );
     assert_eq!(result.unwrap_err(), "native startup cancelled");
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);

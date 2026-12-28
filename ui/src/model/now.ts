@@ -1,10 +1,13 @@
 import type { Agent, AgentsFile, Amount, Disk, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
-import { basicNumber, bytes, plural } from "@/lib/format"
+import { basicNumber, bytes, compactStorage, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
 
 export interface Run {
   name: string | null
+  provider: string | null
+  role: string | null
+  project: string | null
   /** The role, or else what runs it. */
   kind: string
   model: string | null
@@ -38,18 +41,20 @@ export interface HostCard {
   /** A source of the runs was not read, so they may not be all of them. */
   partial: boolean
   /** The fleet sample of the plan. */
-  load: { cpu: string | null; ram: string | null; disk: string | null }
+  load: { cpu: string | null; ram: string | null; diskFreeBytes: number | null }
   /** What the agent file says about use and allowance. */
   resources: Resources | null
   /** What limits its disk, in words. */
   limit: string | null
   runs: Run[]
-  disks: { name: string; text: string; watched: boolean }[] | null
+  disks: (Disk & { text: string })[] | null
 }
 
 export interface Meter {
   label: string
   text: string
+  compact?: string
+  allowed?: number | null
   /** Used part of what is allowed, 0 to 1; null without both numbers. */
   share: number | null
 }
@@ -60,32 +65,42 @@ const figure = (n: number, number: typeof basicNumber) => number(n, Number.isInt
 const NUMBERS = ["cores", "memory", "disk", "places", "disks"]
 
 /** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
-function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null, cut: boolean, number: typeof basicNumber): Meter {
-  const units = (value: number) => figure(value, number)
+function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null, cut: boolean,
+  number: typeof basicNumber, significant?: (value: number) => string, compactSample = sample): Meter {
   const missing = cut ? "not read" : "not measured"
-  const main =
+  const describe = (amount: (value: number, limit: number | null) => string, older: string | null) =>
     used !== null && allowed !== null
-      ? `${units(used)} of ${units(allowed)} ${unit}`
+      ? amount(used, allowed)
       : used !== null
-        ? `${units(used)} ${unit} used, allowance ${missing}`
-        : sample !== null
-          ? `${cut ? "not read, " : ""}older sample: ${sample}` + (allowed === null ? "" : `, ${units(allowed)} ${unit} allowed`)
+        ? `${amount(used, null)} used, allowance ${missing}`
+        : older !== null
+          ? `${cut ? "not read, " : ""}older sample: ${older}` + (allowed === null ? "" : `, ${amount(allowed, null)} allowed`)
           : allowed !== null
-            ? `use ${missing}, ${units(allowed)} ${unit} allowed`
+            ? `use ${missing}, ${amount(allowed, null)} allowed`
             : missing
-  const size = !machine ? "" : total !== null ? `, machine has ${units(total)}` : main === missing ? "" : `, machine size ${missing}`
-  return { label, text: main + size, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
+  const main = describe((value, limit) => `${figure(value, number)}${limit === null ? "" : ` of ${figure(limit, number)}`} ${unit}`, sample)
+  const storage = label === "Memory" || label === "Disk"
+  const compact = storage
+    ? describe((value, limit) => `${compactStorage(value, limit, significant)} ${label.toLowerCase()}`, compactSample)
+    : main
+  const totalUnit = label === "Disk" ? " GiB" : ""
+  const size = !machine ? "" : total !== null ? `, machine has ${figure(total, number)}${totalUnit}` : main === missing ? "" : `, machine size ${missing}`
+  return { label, text: main + size, compact, allowed, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, disk: null }, failed: HostCard["failed"] = [], byHand = 0, number = basicNumber): Meter[] {
+/** Describe exact machine totals and give storage rows compact readings. */
+export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, diskFreeBytes: null }, failed: HostCard["failed"] = [],
+  byHand = 0, number = basicNumber, significant?: (value: number) => string): Meter[] {
   const places = meter("Places", "places", r.places, false, null, failed.some((f) => f.source === "places"), number)
   // Places count the spawner's runs alone, so the agents beside them are said with them.
   if (byHand) places.text += `, and ${plural(byHand, "agent", "agents", number)} started by hand`
   const cut = (number: string) => failed.some((f) => f.source === number)
+  const disk = load.diskFreeBytes
   return [
     meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`, cut("cores"), number),
-    meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory"), number),
-    meter("Disk", "GB disk", r.diskGb, true, load.disk && `${load.disk} free`, cut("disk"), number),
+    meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory"), number, significant),
+    meter("Disk", "GiB disk", r.diskGb, true, disk === null ? null : `${number(disk / 2 ** 30, 1)} GiB free`,
+      cut("disk"), number, significant, disk === null ? null : `${bytes(disk, number)} free`),
     places,
   ]
 }
@@ -130,6 +145,9 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   const item = agent.item === null ? undefined : (index.byKey.get(agent.item) ?? index.byKey.get(`${agent.project}:${agent.item}`))
   return {
     name: agent.name,
+    provider: agent.runtime,
+    role: agent.role,
+    project: agent.project ?? item?.project ?? null,
     kind: agent.role ?? (agent.runtime === null ? "Agent" : (RUNTIMES[agent.runtime] ?? agent.runtime)),
     model: agent.model,
     item,
@@ -148,10 +166,12 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   }
 }
 
-function disk({ name, usedGb, freeGb, totalGb, watched, reason }: Disk, number: typeof basicNumber) {
+/** Give disk details in the GiB published by the collector. */
+function disk(value: Disk, number: typeof basicNumber) {
+  const { usedGb, freeGb, totalGb, reason } = value
   const known = usedGb !== null && freeGb !== null && totalGb !== null
-  const text = known ? `${figure(usedGb, number)} GB used, ${figure(freeGb, number)} GB free of ${figure(totalGb, number)} GB` : reasonWords(reason)
-  return { name, text, watched }
+  const text = known ? `${figure(usedGb, number)} GiB used, ${figure(freeGb, number)} GiB free of ${figure(totalGb, number)} GiB` : reasonWords(reason)
+  return { ...value, text }
 }
 
 /**
@@ -166,7 +186,7 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
     return {
       cpu: s?.cpuPercent == null ? null : `${number(Math.round(s.cpuPercent))} %`,
       ram: size(s?.ramAvailableBytes),
-      disk: size(s?.diskFreeBytes),
+      diskFreeBytes: s?.diskFreeBytes ?? null,
     }
   }
   const cards: HostCard[] = (file?.hosts ?? []).map((h) => {

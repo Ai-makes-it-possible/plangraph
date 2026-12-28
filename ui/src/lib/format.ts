@@ -35,8 +35,34 @@ export function day(stamp: string | null): string | null {
 /** `day`, named as UTC; a stamp that cannot be read stays as it is. */
 export const stamp = (at: string) => (day(at) ? `${day(at)} UTC` : at)
 
+/** Format related GB amounts in one unit, using the largest to select the unit. */
+export function storage(values: readonly number[], number = basicNumber) {
+  const scale = Math.max(...values) >= 1000 ? 1000 : 1
+  return { unit: scale === 1000 ? "TB" : "GB", amounts: values.map((value) => {
+    const amount = value / scale
+    return number(amount >= 100 ? Math.round(amount) : amount, amount < 100 && !Number.isInteger(amount) ? 1 : undefined)
+  }) }
+}
+
+const threeDigits = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 3 }).format
+
+/** Format compact GB readings separately, sharing the unit only when both amounts use it. */
+export function compactStorage(used: number, total: number | null, significant = threeDigits): string {
+  const amount = (gb: number) => gb >= 1000
+    ? { text: significant(gb / 1000), unit: "TB" }
+    : { text: significant(gb), unit: "GB" }
+  const first = amount(used)
+  if (total === null) return `${first.text} ${first.unit}`
+  const last = amount(total)
+  return `${first.text}${first.unit === last.unit ? "" : ` ${first.unit}`} of ${last.text} ${last.unit}`
+}
+
+/** Display bytes at a human scale while callers retain the exact number. */
 export function bytes(value: number, number = basicNumber): string {
-  if (value >= 1e12) return `${number(value / 1e12, 1)} TB`
+  if (value >= 100e9) {
+    const { unit, amounts } = storage([value / 1e9], number)
+    return `${amounts[0]} ${unit}`
+  }
   if (value >= 1e9) return `${number(value / 1e9, 1)} GB`
   return `${number(Math.round(value / 1e6))} MB`
 }

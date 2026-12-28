@@ -242,12 +242,16 @@ Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 
 The native Keeper reads `spawner_claims_enabled` from `keeper.json` at daemon
 startup. The boolean defaults to `false`. Turning it on requires the owner's
-approval.
+approval. Restart Keeper to apply a change.
 The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
-The spawner uses this right for native batch launches. Fleet sessions and
-standalone writer launches send no run ID when taking a claim.
+The spawner sends the acquiring run ID with lease writes for native batches it
+claims. The batch watcher uses the binding acknowledged by Keeper. Fresh claims
+under ordinary logins use the configured `pg` client. Fleet sessions and
+standalone writer launches send no run ID when taking a claim. The PostgreSQL
+fixture verifies that the watcher extends the saved epoch's lease after a restart
+with issuance disabled and then returns it.
 
 For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
 the spawner sends a top-level `run_id`. Keeper applies the ordinary project,

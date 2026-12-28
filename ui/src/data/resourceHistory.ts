@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react"
+import { loadFile, type Loaded } from "./load"
 import { isRaw, num, raw, str, table } from "./check"
 
 export interface HostHistory {
@@ -16,6 +18,8 @@ export function readResourceHistory(value: unknown) {
   const file = raw(value)
   if (!isRaw(value) || (!Array.isArray(file.hosts) && !str(file.reason))) throw new Error("invalid resource history")
   return {
+    start: num(file.start),
+    step: num(file.step),
     generated: str(file.generated_at),
     reason: str(file.reason),
     hosts: table(file.hosts).flatMap((host): HostHistory[] => {
@@ -25,7 +29,8 @@ export function readResourceHistory(value: unknown) {
       const disks = table(row.disks).flatMap((disk) => {
         const d = raw(disk)
         const at = num(d.index)
-        return at === null ? [] : [{ index: at, values: samples(d.values) }]
+        if (at === null) return []
+        return [{ index: at, values: samples(d.values) }]
       })
       return [{ index, host: str(row.host), cpu: samples(row.cpu), memory: samples(row.memory), disks }]
     }),
@@ -38,4 +43,13 @@ export function observedRange(values: readonly (number | null)[]) {
   if (!sorted.length) return null
   const mid = Math.floor(sorted.length / 2)
   return [sorted[0]!, (sorted[mid]! + sorted[Math.floor((sorted.length - 1) / 2)]!) / 2, sorted.at(-1)!] as const
+}
+
+/** Read the optional resource history when the current route asks for it. */
+export function useResourceHistory(enabled = true) {
+  const [file, setFile] = useState<Loaded<ReturnType<typeof readResourceHistory>>>()
+  useEffect(() => {
+    if (enabled && !file) void loadFile("./resource-history.json", readResourceHistory).then(setFile)
+  }, [enabled, file])
+  return file
 }
