@@ -163,9 +163,11 @@ test("wishes come from the same plan and open inside their project", async ({ ap
   await page.keyboard.press("Escape")
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
   await expect(active).toBeHidden()
+  await expect(toggle).toBeFocused()
   await toggle.click()
   await active.getByRole("link", { name: "Make a flap" }).click()
   await expect(page.getByTestId("details")).toContainText("Make a flap")
+  await expect(page.getByTestId("panel")).toBeFocused()
 
   const added = item("plangraph", "WISH-RIBBON", "open", "BOX", [], { title: "Tie a ribbon" })
   app.files["plan.json"] = plan([...data, added, { ...gate, depends_on: [...gate.depends_on, added.key] }])
@@ -193,6 +195,8 @@ test("wide-screen wishes block keyboard access to the covered panel", async ({ a
     expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(false)
     await coveredClose.evaluate((element) => (element as HTMLButtonElement).focus())
     await expect(coveredClose).not.toBeFocused()
+    await page.getByTestId("unsorted").evaluate((element) => element.focus())
+    await expect(page.getByTestId("unsorted")).not.toBeFocused()
 
     await page.keyboard.press("Escape")
     await expect(page.getByRole("button", { name: "Wishes (1)" })).toBeFocused()

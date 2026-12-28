@@ -28,12 +28,13 @@ import { lazyPart, LoadAgain, Unloaded } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import type { WishRow } from "@/model/wishes"
 import type { ProjectWishes as WishesPanel } from "./ProjectWishes"
+import { useProjectPanelFocus } from "./useProjectPanelFocus"
+import { ItemDetails } from "./ItemDetails"
 
 const ProjectWishes = lazyPart<ComponentProps<typeof WishesPanel>>(
   () => import("./ProjectWishes").then((module) => module.ProjectWishes), <Note>Loading wishes…</Note>,
   ({ close }) => <Button onClick={close}>Close wishes</Button>,
 )
-import { ItemDetails } from "./ItemDetails"
 
 const NOTHING = "There is nothing to show for this project in the plan."
 
@@ -170,12 +171,15 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
     go({ open: [...openList, OTHER], ...noPhase })
   }
   const closeAll = () => go({ open: [], unfolded: [], ...noPhase })
-
   const closeItem = () => go({ item: null })
-
+  const dismissingWishes = useRef(false)
+  const closeWishes = () => {
+    dismissingWishes.current = true
+    go({ wishes: false })
+  }
   const escape = useRef(() => {})
   escape.current = () => {
-    if (wishesOpen) go({ wishes: false })
+    if (wishesOpen) closeWishes()
     else if (marked !== null && !route.graph) closeItem()
     else if (phase || route.phase !== null) closePanel()
     else if (open.size) closeAll()
@@ -255,23 +259,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
       <div className="min-h-0 flex-1 overflow-auto">{details}</div>
     </aside>
   )
-
-  const before = useRef<HTMLElement | null>(null)
-  useEffect(() => {
-    if (!covered && !entering.current) return
-    const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
-    if (!panel || panel.inert) return
-    entering.current = false
-    if (panel.contains(document.activeElement)) return
-    if (covered && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
-    panel.focus({ preventScroll: true })
-  }, [covered, stage, route.phase, route.item, listed])
-  useEffect(() => {
-    if (covered) return
-    const held = before.current
-    before.current = null
-    if (held?.isConnected && (document.activeElement === document.body || document.activeElement === null)) held.focus({ preventScroll: true })
-  }, [covered])
+  useProjectPanelFocus({ covered, stage, phase: route.phase, marked, listed, wishesOpen, entering, dismissingWishes })
 
   if (!tree.groups.length && marked === null && !wishesOpen) return <Note>{NOTHING}</Note>
 
@@ -306,7 +294,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
             </div>
           </>
         )}
-        <div className="ml-auto flex flex-wrap justify-end gap-2">
+        <div inert={wishesOpen} className="ml-auto flex flex-wrap justify-end gap-2">
           {unsorted && (
             <Button ref={line} variant="outline" data-testid="unsorted" className="h-10" aria-expanded={listed} onClick={toggleUnsorted}>
               {listed ? <ChevronDown /> : <ChevronRight />}
@@ -393,7 +381,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
           />
         )}
         {(!phone || !wishesOpen) && alone}
-        {wishesOpen && <ProjectWishes rows={wishes!} groups={groups} close={() => go({ wishes: false })} />}
+        {wishesOpen && <ProjectWishes rows={wishes!} groups={groups} close={closeWishes} />}
       </div>
     </div>
   )

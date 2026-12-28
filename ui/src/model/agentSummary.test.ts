@@ -37,3 +37,20 @@ test("four provider rows persist and every grouping counts each agent once", () 
   expect(rows[1]?.counts.map(({ label }) => label)).toEqual(["writer", "waiting"])
   expect(rows[4]?.counts.map(({ label }) => label)).toEqual(["silent"])
 })
+
+test.each([
+  ["claude-sonnet-5-6", "claude"], ["anthropic/claude-haiku-5-5", "claude"],
+  ["gpt-6.2-sol", "codex"], ["omniroute/cx-gpt-6-luna", "codex"],
+  ["gemini-4-neon", "agy"], ["agy/claude-sonnet-5-5", "agy"],
+  ["glm-5.3-flash-free", "opencode"], ["opencode-go/muse-ember-1.1-free", "opencode"],
+  [undefined, "Not known"], ["unlisted-model", "Not known"],
+])("groups spawner model %s under %s while respecting a known runtime", (model, provider) => {
+  const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [
+    { name: "spawned", runtime: "spawner-run", model },
+    { name: "native", runtime: "codex", model },
+  ] }] })
+  const runs = hostCards(file, [], indexItems([]))[0]!.runs
+  const rows = agentSummary(runs, "provider")
+  expect(rows.find(({ runs }) => runs.some(({ name }) => name === "spawned"))?.name).toBe(provider)
+  expect(rows.find(({ runs }) => runs.some(({ name }) => name === "native"))?.name).toBe("codex")
+})

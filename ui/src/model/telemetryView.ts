@@ -7,7 +7,8 @@ export const ALL_FILTERS: Filters = { project: "", computer: "", model: "" }
 export const SPANS = [["1", "24 h"], ["7", "7 days"], ["30", "30 days"], ["own", "Own"]] as const
 
 export interface Track {
-  id: number
+  id: string
+  series: Series
   label: string
   computer: string | null
   exportLabel?: string
@@ -87,7 +88,7 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
     const within = { from: Math.max(bounds.from, range.from), to: Math.min(bounds.to, range.to) }
     const cards = new Map<string, Track[]>()
     const diskSlots = new Map<string | null, number>()
-    chart.series.forEach((series, id) => {
+    chart.series.forEach((series) => {
       const slot = diskSlots.get(series.computer) ?? 0
       diskSlots.set(series.computer, slot + 1)
       if (unsupported.length || !(within.from < within.to) || !DIMENSIONS.every((key) => !filters[key] || series[key] === filters[key])) return
@@ -105,7 +106,8 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       if (!cards.has(section)) cards.set(section, tracks)
       const exportLabel = chart.id === "disk" && series.computer ? `${series.computer} · ${label}`
         : grouping === "computer" ? seriesName(series, chart, "kind") : label
-      tracks.push({ id, label, exportLabel, computer: series.computer, colour, rows, capacity: disk.capacity })
+      const id = JSON.stringify([series.computer, series.project, series.model, series.label])
+      tracks.push({ id, series, label, exportLabel, computer: series.computer, colour, rows, capacity: disk.capacity })
     })
     if (!cards.size) {
       const explanation = unsupported.length

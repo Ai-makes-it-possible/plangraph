@@ -281,3 +281,35 @@ test("short resource ranges use and export the same five-minute readings", async
   expect(csv).toContain(',"Fixture node · /sample",1380,1')
   expect(reads).toBe(1)
 })
+
+test("a plot reads the selected mouse, touch and keyboard positions", async ({ app, page }, info) => {
+  app.files["telemetry.json"] = { today, charts: [{
+    id: "items", title: "Items done", unit: "items", source: "Keeper",
+    series: [{ values: [{ at: today - DAY, value: 17, samples: 1 }, { at: today, value: 29, samples: 1 }] }],
+  }] }
+  await app.open("#/telemetry")
+  const plot = page.getByRole("img", { name: "Items done", exact: true })
+  const readout = plot.locator("..").locator('[aria-live="polite"]')
+  const { width, height } = (await plot.boundingBox())!
+  const position = { x: Math.floor(width * 0.95), y: Math.floor(height / 2) }
+  if (info.project.name === "phone") {
+    await plot.tap({ position })
+    await expect(readout).toHaveText(/UTC · Items done 29$/)
+    await plot.tap({ position: { ...position, x: 4 } })
+    await expect(readout).toHaveText(/UTC · Items done 17$/)
+  } else {
+    await plot.click({ position })
+    await expect(readout).toHaveText(/UTC · Items done 29$/)
+    await page.mouse.move(0, 0)
+    await expect(readout).toHaveText(/UTC · Items done 29$/)
+  }
+
+  const exportButton = page.getByRole("button", { name: "Export Items done" })
+  await exportButton.focus()
+  await expect(readout).toBeEmpty()
+  await page.keyboard.press("Tab")
+  await expect(plot).toBeFocused()
+  await expect(readout).toHaveText(/UTC · Items done 17$/)
+  await page.keyboard.press("ArrowRight")
+  await expect(readout).toHaveText(/UTC · Items done 29$/)
+})

@@ -89,7 +89,7 @@ function Picture({ tracks, label, axis, chart }: { tracks: Track[]; label: strin
 /** Show each latest value beside its switch, with separate disk scales per computer. */
 export function TelemetryCard({ entry, range, today, publishedAt, now, grouping, shown, toggle }: {
   entry: Measurement; range: TelemetryRange; today: number; publishedAt: number | null; now: number; grouping: TelemetryGroup
-  shown: (id: number) => boolean; toggle: (id: number) => void
+  shown: (id: Track["id"]) => boolean; toggle: (id: Track["id"]) => void
 }) {
   const id = useId()
   const info = useRef<HTMLDetailsElement>(null)

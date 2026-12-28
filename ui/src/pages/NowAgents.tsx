@@ -105,6 +105,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <p className="truncate font-medium" title={firstLine}>{firstLine}</p>
           <p className="truncate text-muted-foreground" title={secondLine}>
             {quiet && <span data-testid="quiet" className="font-medium text-warn">{quiet}</span>}
+            {quiet && old && " · "}
             {old && <span data-testid="old" className="text-warn">{old}</span>}
             {(quiet || old) && " · "}{state && `${state} · `}{time}
           </p>

@@ -6,7 +6,7 @@ import { DAY, readTelemetry } from "@/data/telemetry"
 import { useNow } from "@/lib/useNow"
 import { useFormats } from "@/lib/locale"
 import { usePageOptions } from "@/lib/usePageOptions"
-import { pageRange, SPANS, telemetryView, utcInput } from "@/model/telemetryView"
+import { pageRange, SPANS, telemetryView, utcInput, type Track } from "@/model/telemetryView"
 import { Note } from "@/shell/Note"
 import { PageTitle } from "@/shell/PageTitle"
 import { diskDetails, historyRange, resourceCharts } from "@/model/telemetryResources"
@@ -67,7 +67,7 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
                 const compact = ordered.filter((entry) => !hasPicture(entry))
                 const plotted = ordered.filter(hasPicture)
                 const render = (entry: typeof cards[number]) => {
-                  const key = (id: number) => JSON.stringify([entry.chart.id, id])
+                  const key = (id: Track["id"]) => JSON.stringify([entry.chart.id, id])
                   return <TelemetryCard key={entry.chart.id} {...{ entry, now, grouping }} range={measured.range} today={data.today}
                     publishedAt={data.generatedAt} shown={(id) => !hidden[key(id)]}
                     toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />

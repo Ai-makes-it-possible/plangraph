@@ -1,6 +1,8 @@
 import { expect, test } from "vitest"
-import { DAY, HOUR, readTelemetry } from "@/data/telemetry"
+import { DAY, HOUR, readTelemetry, type Chart } from "@/data/telemetry"
 import { ALL_FILTERS, pageRange, publishedRange, telemetryAxis, telemetryView, type TelemetryGroup } from "./telemetryView"
+import { readResourceHistory } from "@/data/resourceHistory"
+import { resourceCharts } from "./telemetryResources"
 
 test("the plot stops at publication or the selected end, whichever came first", () => {
   const publication = 16 * 3600 + 10 * 60
@@ -29,10 +31,12 @@ const { charts } = readTelemetry({ today, charts: [
 
 test("each series belongs to exactly one card in any grouping", () => {
   const range = pageRange(charts, today, "7")
+  const expected = charts.flatMap(({ id, series }) => series.map(({ computer, project, model, label }) =>
+    `${id}-${JSON.stringify([computer, project, model, label])}`)).sort()
   for (const grouping of ["kind", "computer", "project"] as TelemetryGroup[]) {
     const view = telemetryView(charts, ALL_FILTERS, grouping, range, today)
     expect(view.sections.flatMap(([, cards]) => cards.flatMap(({ chart, tracks }) =>
-      tracks.map(({ id }) => `${chart.id}-${id}`))).sort()).toEqual(["cpu-0", "cpu-1", "cpu-2", "disk-0", "disk-1", "writers-0"])
+      tracks.map(({ id }) => `${chart.id}-${id}`))).sort()).toEqual(expected)
     if (grouping !== "kind") expect(view.sections.at(-1)?.[0]).toBe("")
     expect(view.empty).toMatchObject([{ reason: "Source missing." }])
   }
@@ -73,4 +77,33 @@ test("an intraday own range excludes daily readings beginning before the selecte
   const view = telemetryView([charts[0]!], ALL_FILTERS, "kind", range, today)
   expect(view.sections).toEqual([])
   expect(view.empty).toHaveLength(1)
+})
+
+const history = readResourceHistory({ start: today, step: 300, hosts: [
+  { index: 0, host: "Alder", cpu: [5, 6], memory: [], disks: [{ index: 1, values: [10, 12] }, { index: 0, values: [7, 8] }] },
+] })
+const dayRange = { from: today, to: today + DAY }
+
+test.each([
+  ["stale", "Agent readings: last record of 1970-04-10."],
+  ["missing", "Agent readings: source not set."],
+  ["unreadable", "Agent readings: source unreadable."],
+  ["fresh", null],
+])("five-minute resource charts retain the %s publisher reason", (_, reason) => {
+  const resource = { ...charts[0]!, reason }
+  expect(resourceCharts([resource], history, dayRange, true)[0]).toMatchObject({ step: 300, reason })
+})
+
+test("series keys follow the same disks across daily and reordered five-minute data", () => {
+  const daily = { ...charts[1]!, step: DAY, series: charts[1]!.series.map((series, i) => ({
+    ...series, label: `Alder · Disk ${i + 1}`,
+  })) }
+  const fine = resourceCharts([daily], history, dayRange, true)[0]!
+  const tracks = (chart: Chart) =>
+    telemetryView([chart], ALL_FILTERS, "kind", dayRange, today).sections[0]![1][0]!.tracks
+  const coarse = tracks(daily)
+  const detailed = tracks(fine)
+  expect(detailed.map(({ label }) => label)).toEqual(coarse.map(({ label }) => label).reverse())
+  expect(detailed.find(({ label }) => label === "Disk 1")?.id).toBe(coarse.find(({ label }) => label === "Disk 1")?.id)
+  expect(detailed[0]?.id).not.toBe(detailed[1]?.id)
 })

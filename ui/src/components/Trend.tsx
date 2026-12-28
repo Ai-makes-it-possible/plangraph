@@ -43,6 +43,7 @@ export function Trend({ lines, label, range, positions, height = "h-8", read }: 
 }) {
   const [cursor, setCursor] = useState<number>()
   const count = positions?.length ?? lines[0]?.values.length ?? 0
+  const interactive = !!read && count > 0
   const active = cursor === undefined ? undefined : Math.min(cursor, count - 1)
   const position = (index: number) => positions?.[index] ?? index / Math.max(1, count - 1)
   const move = (event: PointerEvent<SVGSVGElement>) => {
@@ -63,9 +64,17 @@ export function Trend({ lines, label, range, positions, height = "h-8", read }: 
     <div className="min-w-0">
       <svg role="img" aria-label={label} viewBox="0 0 300 48" preserveAspectRatio="none"
         className={`block w-full rounded border bg-muted/25 focus-visible:outline-2 focus-visible:outline-ring ${height}`}
-        tabIndex={read && count ? 0 : undefined} onPointerMove={read && count ? move : undefined}
-        onFocus={() => read && setCursor(0)} onBlur={() => setCursor(undefined)}
-        onPointerLeave={() => setCursor(undefined)} onKeyDown={read && count ? key : undefined}>
+        tabIndex={interactive ? 0 : undefined} onPointerMove={interactive ? move : undefined}
+        onPointerDown={interactive ? (event) => {
+          move(event)
+          if (event.pointerType === "touch") event.currentTarget.focus({ preventScroll: true })
+        } : undefined}
+        onFocus={(event) => {
+          if (interactive && event.currentTarget.matches(":focus-visible")) setCursor((prior) => prior ?? 0)
+        }} onBlur={() => setCursor(undefined)}
+        onPointerLeave={(event) => {
+          if (event.pointerType === "mouse" && !event.currentTarget.matches(":focus")) setCursor(undefined)
+        }} onKeyDown={interactive ? key : undefined}>
         <desc>Time runs from left to right. Missing readings leave breaks.{read && " Use the arrow keys to read values."}</desc>
         {lines.map(({ values, label: name, colour = {}, fill }) => (
           <g key={name} {...metricInk(colour)}>

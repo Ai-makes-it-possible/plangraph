@@ -38,7 +38,8 @@ export function resourceCharts(charts: Chart[], history: History | undefined, ra
     if (!covered) return { ...chart, reason: chart.reason ?? "Five-minute history unavailable for this range. Showing daily readings." }
     const series: Series[] = history.hosts.flatMap(({ host, cpu, memory, disks }) => {
       if (!host) return []
-      const tracks = id === "disk" ? disks.map(({ index, values }) => ({ label: `Disk ${index + 1}`, values }))
+      // Match the daily publisher's label so a disk keeps its identity across ranges.
+      const tracks = id === "disk" ? disks.map(({ index, values }) => ({ label: `${host} · Disk ${index + 1}`, values }))
         : [{ label: null, values: id === "cpu" ? cpu : memory }]
       return tracks.map(({ label, values }) => ({
         label, computer: host, project: null, model: null,
@@ -48,7 +49,7 @@ export function resourceCharts(charts: Chart[], history: History | undefined, ra
     })
     const through = Math.max(...series.flatMap(({ values }) => values.map(({ at }) => at)), -Infinity)
     return { ...chart, bounds, series, step: FIVE_MINUTES, source: "Resource history",
-      through: Number.isFinite(through) ? through : null, reason: null,
+      through: Number.isFinite(through) ? through : null,
       missing: "Five-minute readings. Missing contacts leave gaps." }
   })
 }

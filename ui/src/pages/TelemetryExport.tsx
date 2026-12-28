@@ -19,8 +19,8 @@ export function TelemetryExport({ chart, tracks, pageRange, today }: {
   const { number } = useFormats()
   const bounds = publishedRange(chart, today)
   const range = { from: fromUtcInput(dates.from), to: fromUtcInput(dates.to) }
-  const rows = useMemo(() => open ? tracks.flatMap(({ id, label, exportLabel }) =>
-    trackRows(chart, chart.series[id]!, exportLabel ?? label, publishedRange(chart, today), today)) : [], [chart, tracks, today, open])
+  const rows = useMemo(() => open ? tracks.flatMap(({ series, label, exportLabel }) =>
+    trackRows(chart, series, exportLabel ?? label, publishedRange(chart, today), today)) : [], [chart, tracks, today, open])
   const filtered = exportRows(rows, range)
   const error = !(range.from < range.to) ? "Enter an end after the start."
     : range.from < bounds.from || range.to > bounds.to ? "Choose a range within the publication."

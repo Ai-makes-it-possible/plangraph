@@ -12,7 +12,6 @@ export function ProjectWishes({ rows, groups, close }: {
   const back = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     back.current?.focus({ preventScroll: true })
-    return () => document.getElementById("project-wishes-trigger")?.focus({ preventScroll: true })
   }, [])
   return (
     <aside aria-label="Project wishes" className="absolute inset-y-0 right-0 z-20 w-full overflow-y-auto border-l bg-background p-3 sm:w-[420px]">

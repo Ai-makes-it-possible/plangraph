@@ -225,7 +225,7 @@ test("a phone agent row uses all available text space when there is no item", as
 })
 
 test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is marked, kept ones are old", async ({ app, page }) => {
-  const kept = row("host-two", { name: "kept", role: "implement" })
+  const kept = row("host-two", { name: "kept", role: "implement", quiet: true })
   app.files = {
     "plan.json": plan(items),
     "agents.json": {
@@ -253,6 +253,7 @@ test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is 
   await expect(run("mute")).not.toContainText("sign of life")
   await expect(run("silent").getByTestId("old")).toHaveCount(0)
   await expect(run("kept").getByTestId("old")).toHaveText("Old: last known before the computer stopped answering")
+  await expect(run("kept")).toContainText("Silent · Old: last known before the computer stopped answering")
   await noSidewaysOverflow(page)
 })
 
