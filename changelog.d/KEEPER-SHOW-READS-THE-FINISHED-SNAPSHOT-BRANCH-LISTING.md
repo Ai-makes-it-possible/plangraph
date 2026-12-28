@@ -1,1 +1,1 @@
-- Keeper checks every local and remote-tracking branch in large checkouts and refuses merge closes when the post-fetch listing fails or an unmerged matching branch name is outside its accepted syntax.
+- Keeper refreshes all origin heads for merge-close lane checks and checks every local and remote-tracking branch in large checkouts. These checks reuse the automatic scan or manual proof listing and refuse a close when the listing fails or an unmerged matching branch uses an unaccepted name.

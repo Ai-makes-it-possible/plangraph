@@ -8,7 +8,10 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    },
 };
 
 /// Distinguish empty, open and unknown lanes in a 5,001-branch checkout.
@@ -96,18 +99,33 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
             }
         }
         let merged = item("demo:MERGED-LANE")?;
+        let listing_count = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&listing_count);
+        let run = git.getattr("_run")?.unbind();
+        let count_listings = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+            let command = args.get_item(1)?.extract::<Vec<String>>()?;
+            if command.first().is_some_and(|arg| arg == "for-each-ref") {
+                count.fetch_add(1, Ordering::Relaxed);
+            }
+            run.bind(args.py()).call(args, kwargs).map(Bound::unbind)
+        })?;
+        let original = git.getattr("_run")?;
+        git.setattr("_run", count_listings)?;
         assert_eq!(
             store
                 .call_method1("_merged_work_commits", (&merged,))?
                 .len()?,
             1
         );
-        let result = store.call_method1("_merged_open_prs_checked", (&merged, "D-1", &main, 0));
+        let fresh = merged.copy()?;
+        let result = store.call_method1("_merged_open_prs_checked", (&fresh, "D-1", &main, 0));
         let error = result.unwrap_err();
         assert_eq!(
             error.value(py).getattr("msg")?.extract::<String>()?,
             "merged_pr_head_missing"
         );
+        assert_eq!(listing_count.load(Ordering::Relaxed), 1);
+        git.setattr("_run", original)?;
 
         let run = git.getattr("_run")?.unbind();
         let attempt = AtomicUsize::new(0);
@@ -207,35 +225,43 @@ pub(crate) fn keeper_merge_close_lists_branches_after_fetch() {
         );
         assert!(git(&repo, &["for-each-ref", branch]).is_empty());
         Python::attach(|py| -> PyResult<()> {
-            let (store, adapter) = store_with_git(py, json!({"demo":{"path":repo,"ref":"origin/main"}}))?;
+            let (store, _) = store_with_git(py, json!({"demo":{"path":repo,"ref":"origin/main"}}))?;
             let item = PyDict::new(py);
             item.set_item("key", key)?;
             item.set_item("project", "demo")?;
             let cached = store.call_method1("_work", (&item, false))?;
-            assert_eq!(cached.get_item("lanes")?.extract::<Option<Vec<String>>>()?, Some(vec![]));
-            let run = adapter.getattr("_run")?.unbind();
-            let fetch = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-                let run = run.bind(args.py());
-                let command = args.get_item(1)?.extract::<Vec<String>>()?;
-                if command.first().is_some_and(|arg| arg == "fetch") {
-                    return run.call((args.get_item(0)?, ["fetch", "--no-tags", "origin",
-                        "refs/heads/fetched-lane+unknown:refs/remotes/origin/fetched-lane+unknown"]), kwargs)
-                        .map(Bound::unbind);
-                }
-                run.call(args, kwargs).map(Bound::unbind)
-            })?;
-            adapter.setattr("_run", fetch)?;
+            assert_eq!(
+                cached.get_item("lanes")?.extract::<Option<Vec<String>>>()?,
+                Some(vec![])
+            );
+            let env = PyDict::new(py);
+            env.set_item("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))?;
+            let patch = py
+                .import("unittest.mock")?
+                .getattr("patch")?
+                .call_method1("dict", (py.import("os")?.getattr("environ")?, env))?;
+            patch.call_method0("start")?;
             let result = if proof == "_merged_work_commits" {
                 store.call_method1(proof, (&item,))
             } else {
                 store.call_method1(proof, (&item, "D-1", &main, 0))
             };
+            patch.call_method0("stop")?;
             assert!(!git(&repo, &["for-each-ref", branch]).is_empty());
             let error = result.unwrap_err();
-            assert_eq!(error.value(py).getattr("code")?.extract::<String>()?, "evidence_unverified", "{proof}");
-            assert_eq!(error.value(py).getattr("msg")?.extract::<String>()?, "unmerged_work_or_lanes_unknown", "{proof}");
+            assert_eq!(
+                error.value(py).getattr("code")?.extract::<String>()?,
+                "evidence_unverified",
+                "{proof}"
+            );
+            assert_eq!(
+                error.value(py).getattr("msg")?.extract::<String>()?,
+                "unmerged_work_or_lanes_unknown",
+                "{proof}"
+            );
             Ok(())
-        }).unwrap();
+        })
+        .unwrap();
     }
 }
 

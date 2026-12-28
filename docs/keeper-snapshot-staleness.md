@@ -38,8 +38,9 @@ The embedded snapshot and batch fixtures load PostgreSQL client dependencies
 from the same test interpreter. The storage-schema runner marks both sets of
 acceptance cases ignored when the authorized test DSN is absent.
 The branch listing fixture checks the authenticated show response with 5,001
-branch refs when a test DSN is available. A local fixture checks that a merge
-close sees a matching branch first revealed by its fetch.
+branch refs when a test DSN is available. A local fixture checks that both
+manual merge-close guards refuse a matching branch fetched from a local origin
+even when the checkout is configured to fetch only the default branch.
 
 The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per cache generation: a new committed head starts one, and so does

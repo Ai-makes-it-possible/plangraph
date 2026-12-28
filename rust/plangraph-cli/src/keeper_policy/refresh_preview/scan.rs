@@ -107,6 +107,10 @@ pub(super) fn warm_scan(py: &Python, scan: &Object<'_>, candidates: &Object<'_>)
                 Ok(index) => {
                     // Classification belongs to this generation, not the adapter's shared index.
                     let index = index.method("copy", &[])?;
+                    index.method(
+                        "__setitem__",
+                        &[&py.text("_lane_refs")?, &builtins.attr("None")?],
+                    )?;
                     warmed.method("__setitem__", &[name, &index])?;
                     ready.push((project, name, index));
                 }

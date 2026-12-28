@@ -692,11 +692,11 @@ def _refs(git, repo, fresh=False):
     remotes = _ok(git, repo, ["remote"])
     if out is None or remotes is None:
         return None
-    lines = [line.partition(" ") for line in out.removesuffix("\n").split("\n")] if out else []
+    lines = [line.split(" ", 1) for line in out.removesuffix("\n").split("\n")] if out else []
     names = [line[0] for line in lines]
-    if any(not valid_commit_ref(sha) or not name.startswith(("refs/heads/", "refs/remotes/")) or name.endswith("/") for name, _, sha in lines):
+    if any(len(line) != 2 or not valid_commit_ref(line[1]) or not line[0].startswith(("refs/heads/", "refs/remotes/")) or line[0].endswith("/") for line in lines):
         return None
-    shas = {name: sha for name, _, sha in lines}
+    shas = {line[0]: line[1] for line in lines if len(line) > 1 and valid_commit_ref(line[1]) and len(line[1]) >= 40}
     snapshot = (tuple(names), frozenset(remotes.split()), shas, {})
     with _REFS_LOCK:
         _REFS[repo] = (time.monotonic(), snapshot)
@@ -759,7 +759,7 @@ def _snapshot_sha(git, repo, ref, resolved):
     return resolved[ref]
 
 
-def open_lanes(git, project, key, fresh=True, *, closed=None, cache=None, frozen=False, head=None):
+def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, frozen=False, head=None):
     """Branches whose name carries the item id and that are not on the ref.
 
     ``None`` when unknown (no repo, git failure).  Local and remote copies of
@@ -770,7 +770,7 @@ def open_lanes(git, project, key, fresh=True, *, closed=None, cache=None, frozen
     _, bare = _split(key)
     if repo is None or not bare or (head is not None and not valid_commit_ref(head)):
         return None
-    snapshot = _refs(git, repo, fresh)
+    snapshot = (fresh["_lane_refs"] if "_lane_refs" in fresh else fresh.setdefault("_lane_refs", _refs(git, repo, True))) if isinstance(fresh, dict) else _refs(git, repo, fresh)
     if snapshot is None:
         return None
     names, remotes, shas, resolved = snapshot
@@ -787,7 +787,7 @@ def open_lanes(git, project, key, fresh=True, *, closed=None, cache=None, frozen
         head, _, rest = name.partition("/")
         short = rest if remote_ref and head in remotes and rest else name
         code, _ = _git(git, repo, ["merge-base", "--is-ancestor",
-                                   "--end-of-options", shas[full], target])
+                                   "--end-of-options", shas.get(full, full), target])
         if code == 0:            # already on the ref: finished, not open
             continue
         if code != 1 or not valid_ref(full):
@@ -800,7 +800,10 @@ def open_lanes(git, project, key, fresh=True, *, closed=None, cache=None, frozen
                     return None
             hosted = _github_repo(origin.strip())
             if hosted:
-                identity = (repo, hosted, short, shas[full])  # a cache is shared between checkouts and their origins
+                tip = shas.get(full) or _ok(git, repo, ["rev-parse", "--verify", "--end-of-options", full])
+                if tip is None or not valid_commit_ref(tip.strip()):
+                    return None
+                identity = (repo, hosted, short, tip.strip())  # a cache is shared between checkouts and their origins
                 if identity not in verified:
                     if frozen:        # a warm answer that no longer matches is unknown, never a forge call
                         return None

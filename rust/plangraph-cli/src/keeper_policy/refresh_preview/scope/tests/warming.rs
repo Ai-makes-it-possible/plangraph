@@ -69,15 +69,10 @@ def landings(self, project, commits, **kwargs):
 def refs(git, repo, *_args, **_kwargs):
     lane_reads[repo] += 1
     names = ("refs/heads/lane/item-00", "refs/remotes/origin/lane/item-00")
-    # Native warming supports the legacy partial listing. The close checks get full listings.
-    if repo == repos["demo"] and lane_reads[repo] == 1:
-        return names[:1], {"origin"}, {}, {}
+    # A legacy partial listing still resolves its missing object ID when needed.
     if repo == repos["demo"]:
-        return names[:1], {"origin"}, {names[0]: git.ref_commit(repo, names[0])}, {}
-    shas = {names[1]: git.ref_commit(repo, names[0])}
-    if lane_reads[repo] > 1:
-        shas[names[0]] = shas[names[1]]
-    return names, {"origin"}, shas, {}
+        return names[:1], {"origin"}, {}, {}
+    return names, {"origin"}, {names[1]: git.ref_commit(repo, names[0])}, {}
 def origin(git, repo, args):
     if lane_reads[repo] and args == ["remote", "get-url", "origin"]:
         return "https://github.com/fixture/repo"
@@ -112,7 +107,16 @@ with patch.object(refresh, "_read_release_coverage", receipts), \
     assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
     for project, expected in [("demo", []), ("peer", None)]:
         index = refresh._bundle["_warmed"][project]
-        assert context_sources.open_lanes(git, project, f"{project}:ITEM-00", frozen=True,
+        assert context_sources.open_lanes(git, project, f"{project}:ITEM-00", index, frozen=True,
                 head=index["target"], cache=refresh._bundle["_lanes"]) == expected
+    refresh.expires_at = time.monotonic() + 300
+    refresh._consume()
+    store._frozen_lanes = True
+    for _ in range(2):
+        for item in items:
+            if item["key"] == "peer:ITEM-00":
+                continue  # its hosted lane proof is intentionally unavailable
+            assert store._merged_work_commits(item)
+    assert lane_reads == Counter(dict.fromkeys(repos.values(), 1)), lane_reads
     assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
 "#;

@@ -28,7 +28,7 @@ pub(super) struct Refresh {
 }
 
 impl Refresh {
-    /// Fetch a remote-tracking branch within the caller's remaining I/O budget.
+    /// Refresh the default branch and the origin heads used by merge-close lane checks.
     pub(super) fn run(self) -> i32 {
         let started = Instant::now();
         let Some(repo) = self
@@ -60,6 +60,9 @@ impl Refresh {
                 "+refs/heads/{branch}:refs/remotes/{}",
                 self.reference
             ));
+        if remote == "origin" {
+            git.arg("+refs/heads/*:refs/remotes/origin/*");
+        }
         let git_started = Instant::now();
         let (rc, stderr) = match host_command::capture_with_environment_until(&mut git, deadline) {
             Ok(output) => (
