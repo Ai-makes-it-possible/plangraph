@@ -167,6 +167,7 @@ use pg_worker_core::host_probe::probe;
 
 /// Dispatch the native spawner, its local tools, or the installed compatibility launcher.
 fn main() {
+    review_part_keeper::take_dispatcher_setting();
     pg_worker_core::review_split::take_result_handle();
     let mut native_args = std::env::args_os().skip(1);
     if native_args.next().as_deref() == Some(std::ffi::OsStr::new("genconfig")) {

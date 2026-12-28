@@ -5,14 +5,8 @@ use super::{
 };
 use pg_worker_core::{
     lane_delete::valid_sha,
-    review_split::{
-        part_delivery_id, DISPATCHER_CREDENTIAL_ERROR, DISPATCHER_FILE_ID_ENV, REQUIRED_LEGS,
-        REQUIRED_SEATS,
-    },
-    run::{
-        private_credential::PrivateCredential,
-        record::{normalize_item_key, valid_item_key, valid_run_id},
-    },
+    review_split::{part_delivery_id, REQUIRED_LEGS, REQUIRED_SEATS},
+    run::record::{normalize_item_key, valid_item_key, valid_run_id},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -20,7 +14,7 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{self, Read},
-    path::{Path, PathBuf},
+    path::Path,
 };
 
 pub(crate) const VERB: &str = "part_review_reconcile";
@@ -367,16 +361,23 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
     Ok(binding)
 }
 
-/// Validate privacy and any supervisor-selected identity on the descriptor used to read.
+/// Apply descriptor checks only to the supervisor's explicit dispatcher selection.
 fn dispatcher_credential() -> io::Result<String> {
     let path = std::env::var_os("PG_TOKEN_FILE")
-        .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?;
-    let selected = std::env::var_os(DISPATCHER_FILE_ID_ENV);
-    PrivateCredential::open(&path)
-        .filter(|file| selected.as_ref().is_none_or(|id| id == file.identity()))
-        .and_then(PrivateCredential::read_text)
-        .ok_or_else(|| io::Error::new(io::ErrorKind::PermissionDenied, DISPATCHER_CREDENTIAL_ERROR))
+    #[cfg(unix)]
+    if let Some(selected) = std::env::var_os(pg_worker_core::review_split::DISPATCHER_FILE_ID_ENV) {
+        use pg_worker_core::{
+            review_split::DISPATCHER_CREDENTIAL_ERROR, run::private_credential::PrivateCredential,
+        };
+        return PrivateCredential::open(Path::new(&path))
+            .filter(|file| selected == file.identity())
+            .and_then(PrivateCredential::read_text)
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::PermissionDenied, DISPATCHER_CREDENTIAL_ERROR)
+            });
+    }
+    fs::read_to_string(path)
 }
 
 #[path = "part_credit_generation.rs"]

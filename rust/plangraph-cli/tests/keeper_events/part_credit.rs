@@ -71,6 +71,39 @@ fn part_credit_dry_run_validates_delivery_ids_without_writes() {
     assert_eq!(fs::read_dir(fixture.path()).unwrap().count(), 1);
 }
 
+/// The ordinary command reaches Keeper transport with its existing file reader.
+#[test]
+fn part_context_reads_the_ordinary_login_file() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("ordinary-login");
+    fs::write(&path, "fixture-login").unwrap();
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+        let link = root.path().join("login-link");
+        symlink(path, &link).unwrap();
+        link
+    };
+    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .args([
+            "keeper-outbox",
+            "part-credit-context",
+            "invalid-url",
+            "demo:REVIEW",
+        ])
+        .env("PLANGRAPH_ENV_FILE", root.path().join("no-env"))
+        .env("PG_TOKEN_FILE", path)
+        .env_remove("PG_PART_REVIEW_DISPATCHER_FILE_ID")
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "keeper outbox: keeper transport did not return a receipt\n"
+    );
+}
+
 /// The outbox checks the current descriptor even after the supervisor approved the path.
 #[cfg(unix)]
 #[test]

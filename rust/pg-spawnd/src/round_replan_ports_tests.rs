@@ -401,7 +401,7 @@ fn command_port_settles_a_return_after_reassignment() {
     let bound = Some("run-original");
     for (run, epoch, state, holder, refusal, settled) in [
         (bound, 8, "claimed", "fixture-other", holder_refusal, true),
-        (None, 8, "claimed", "fixture-other", holder_refusal, true),
+        (None, 8, "claimed", "fixture-other", holder_refusal, false),
         (bound, 7, "claimed", "fixture-other", holder_refusal, true),
         (
             bound,
@@ -412,6 +412,7 @@ fn command_port_settles_a_return_after_reassignment() {
             false,
         ),
         (bound, 7, "claimed", "fixture-spawner", run_refusal, false),
+        (bound, 7, "in_review", "fixture-spawner", run_refusal, false),
         (bound, 7, "open", "", holder_refusal, true),
     ] {
         let current = json!({"key":"p:I","state":state,"epoch":epoch,"claimed_by":holder});
@@ -430,10 +431,10 @@ fn command_port_settles_a_return_after_reassignment() {
             ports.release_claim("p:I", 7, run, saved_holder).is_ok(),
             settled
         );
-        let calls = vec![
-            Tool::KeeperRelease(7, run.map(str::to_owned)),
-            Tool::KeeperLiveClaim,
-        ];
+        let mut calls = vec![Tool::KeeperRelease(7, run.map(str::to_owned))];
+        if run.is_some() {
+            calls.push(Tool::KeeperLiveClaim);
+        }
         assert_eq!(*exec.calls.borrow(), calls);
         assert_eq!(exec.current, current);
     }

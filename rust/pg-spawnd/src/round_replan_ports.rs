@@ -152,10 +152,13 @@ impl CommandPorts<'_> {
             return false;
         }
         current > epoch
-            || state != "claimed"
-            || holder
-                .zip(item["claimed_by"].as_str().filter(|name| !name.is_empty()))
-                .is_some_and(|(saved, current)| saved != current)
+            || match item.get("claimed_by") {
+                Some(Value::String(current)) if !current.is_empty() => {
+                    holder.is_some_and(|saved| current != saved)
+                }
+                Some(Value::Null | Value::String(_)) => !matches!(state, "claimed" | "in_review"),
+                _ => false,
+            }
     }
 }
 
@@ -316,7 +319,8 @@ impl Ports for CommandPorts<'_> {
                         .and_then(|current| current.parse::<u64>().ok())
                         .is_some_and(|current| current > epoch)
                         || detail == format!("bad_state: {item} is open, not claimed")
-                        || (detail.starts_with("forbidden: ")
+                        || (run_id.is_some()
+                            && detail.starts_with("forbidden: ")
                             && self.refused_return_settled(item, epoch, holder))
                 }) =>
             {

@@ -71,11 +71,13 @@ fn credential_file() -> Option<File> {
 /// Hand curl a descriptor only for a regular, owner-only management credential.
 #[cfg(unix)]
 pub(super) fn private_file(path: &Path) -> Option<File> {
-    use pg_worker_core::run::private_credential::PrivateCredential;
     use std::os::unix::fs::MetadataExt;
-    let file = PrivateCredential::open(path)?.into_file();
+    let file = regular_file(path)?;
     let metadata = file.metadata().ok()?;
-    (metadata.mode() & 0o777 == 0o600 && (1..=8192).contains(&metadata.len())).then_some(file)
+    (metadata.uid() == unsafe { libc::geteuid() }
+        && metadata.mode() & 0o777 == 0o600
+        && (1..=8192).contains(&metadata.len()))
+    .then_some(file)
 }
 
 /// The management key file of this host when nothing else names one.

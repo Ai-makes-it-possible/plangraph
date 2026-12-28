@@ -418,6 +418,7 @@ impl Services {
         }
     }
 
+    /// A run-bound claim can resume at the same epoch after review.
     fn claim_gone(&self, grant: &Grant, deadline: Option<Instant>) -> Result<bool, String> {
         let mut show = self.keeper("show");
         show.arg(&grant.key);
@@ -426,9 +427,9 @@ impl Services {
             && item["key"] == grant.key
             && item["epoch"].as_u64().is_some_and(|epoch| {
                 epoch != grant.epoch
-                    || item["state"]
-                        .as_str()
-                        .is_some_and(|state| state != "claimed")
+                    || item["state"].as_str().is_some_and(|state| {
+                        state != "claimed" && (!grant.run_bound || state != "in_review")
+                    })
             }))
     }
 

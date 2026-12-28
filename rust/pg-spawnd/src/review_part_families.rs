@@ -87,12 +87,13 @@ fn dispatch_with(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
-    let credit = match (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan)) {
-        Some(Ok(AdmissionAttempt::Forbidden(message))) => {
-            return Err(parameter(format!("review prelaunch: {message}")));
-        }
-        credit => credit,
-    };
+    let credit =
+        match (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan, deadline)) {
+            Some(Ok(AdmissionAttempt::Refused(message))) => {
+                return Err(parameter(format!("review prelaunch: {message}")));
+            }
+            credit => credit,
+        };
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))

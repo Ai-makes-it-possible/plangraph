@@ -48,9 +48,19 @@ fn split_dispatch_uses_the_configured_dispatcher_file() {
     );
 }
 
+/// Context failures do not give later lookups a fresh review budget.
+#[test]
+fn split_dispatch_stops_context_checks_at_the_review_deadline() {
+    dispatch_cases(
+        "split_dispatch_stops_context_checks_at_the_review_deadline",
+        &["deadline"],
+    );
+}
+
 /// Enter one test case in the isolated child or dispatch each case from the parent.
 fn dispatch_cases(test: &str, cases: &[&str]) {
     if let Some(root) = std::env::var_os(FIXTURE) {
+        crate::review_part_keeper::take_dispatcher_setting();
         exercise_dispatch(Path::new(&root), &std::env::var("PG_FIXTURE_CASE").unwrap());
         return;
     }
@@ -70,7 +80,7 @@ fn run_dispatch_fixture(test: &str, case: &str) {
     ensure_private_dir(&path.join("proof")).unwrap();
     atomic_write_private(&path.join("claimant"), b"claimant").unwrap();
     atomic_write_private(&path.join("dispatcher"), b"dispatcher").unwrap();
-    if case == "nonprivate" {
+    if matches!(case, "nonprivate" | "default-dispatcher") {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(path.join("dispatcher"), fs::Permissions::from_mode(0o644)).unwrap();
     }
@@ -90,6 +100,7 @@ fn run_dispatch_fixture(test: &str, case: &str) {
         r#"#!/bin/sh
 set -eu
 test "$1" = keeper-outbox
+test -z "${PG_PART_REVIEW_DISPATCHER_TOKEN_FILE+x}"
 case "$2" in
   part-credit-context)
     printf '%s\n' "$4" >> "$PG_SPLIT_DISPATCH_FIXTURE/context-keys"
@@ -104,6 +115,8 @@ case "$2" in
       unknown:demo:ONE) echo "keeper outbox: keeper HTTP 403" >&2; exit 4;;
       stale:demo:ONE) cat "$PG_SPLIT_DISPATCH_FIXTURE/context.json"; exit 0;;
       malformed:demo:ONE) echo invalid; exit 0;;
+      deadline:demo:ONE) echo invalid; exit 0;;
+      deadline:demo:TWO) exec sleep 4;;
     esac
     if test "$(cat "$PG_TOKEN_FILE")" = claimant; then
       echo "keeper outbox: $PG_FIXTURE_HOLDER_REASON" >&2
@@ -168,6 +181,7 @@ esac
 /// Pin a real Git range and let the dispatcher publish checked fixture seats.
 fn exercise_dispatch(root: &Path, case: &str) {
     let has_later_holder = matches!(case, "mixed" | "stale" | "malformed");
+    let deadline_case = case == "deadline";
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -185,10 +199,15 @@ fn exercise_dispatch(root: &Path, case: &str) {
     git(&["add", "sample.rs"]);
     git(&["commit", "-qm", "fixture change\n\nPlan-Item: demo:ONE"]);
     let first_head = git(&["rev-parse", "HEAD"]);
-    if has_later_holder {
+    if has_later_holder || deadline_case {
         fs::write(repo.join("second.rs"), "// second item\n").unwrap();
         git(&["add", "second.rs"]);
         git(&["commit", "-qm", "second change\n\nPlan-Item: demo:TWO"]);
+    }
+    if deadline_case {
+        fs::write(repo.join("last.rs"), "// last item\n").unwrap();
+        git(&["add", "last.rs"]);
+        git(&["commit", "-qm", "last change\n\nPlan-Item: demo:Z"]);
     }
     let head = git(&["rev-parse", "HEAD"]);
     let context_head = if case == "stale" { &first_head } else { &head };
@@ -199,6 +218,10 @@ fn exercise_dispatch(root: &Path, case: &str) {
             "diff_ref":{"repo":repo,"base":base,"head":head}}});
     if has_later_holder {
         args["card"]["item_keys"] = json!(["demo:ONE", "demo:TWO"]);
+    }
+    if deadline_case {
+        args["wait_seconds"] = json!(2);
+        args["card"]["item_keys"] = json!(["demo:ONE", "demo:TWO", "demo:Z"]);
     }
     let legs = ["opencode-go-muse-ember", "opencode-go-subq-savant"].map(|id| {
         let family = pg_worker_core::review_split::required_review_leg(id)
@@ -234,7 +257,23 @@ fn exercise_dispatch(root: &Path, case: &str) {
         )
     };
 
+    let start = std::time::Instant::now();
     let result = dispatch();
+    if deadline_case {
+        assert!(start.elapsed() < std::time::Duration::from_secs(4));
+        assert_eq!(started.load(Ordering::Relaxed), 0);
+        let error = result.expect_err("unchecked items must stop dispatch");
+        let message = error.into_error_data().message;
+        assert!(
+            message.contains("not checked: demo:TWO, demo:Z"),
+            "{message}"
+        );
+        assert_eq!(
+            fs::read_to_string(root.join("context-keys")).unwrap(),
+            "demo:ONE\ndemo:TWO\n"
+        );
+        return;
+    }
     if has_later_holder || matches!(case, "holder" | "missing" | "nonprivate" | "changed") {
         assert_eq!(started.load(Ordering::Relaxed), 0);
         let error = result

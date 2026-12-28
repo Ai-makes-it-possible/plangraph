@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) struct Admission {
@@ -35,7 +35,7 @@ pub(crate) struct Admission {
 pub(crate) enum AdmissionAttempt {
     Disabled,
     Bound(Admission),
-    Forbidden(String),
+    Refused(String),
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -71,13 +71,14 @@ pub(crate) fn admit(
     args: &Args,
     cwd: &Path,
     plan: &ReviewPlan,
+    deadline: Instant,
 ) -> Result<AdmissionAttempt, String> {
     let Some(proof_root) = std::env::var_os("PG_PART_REVIEW_PROOF_ROOT").map(PathBuf::from) else {
         return Ok(AdmissionAttempt::Disabled);
     };
     let dispatcher = match Dispatcher::configured() {
         Ok(dispatcher) => dispatcher,
-        Err(error) => return Ok(AdmissionAttempt::Forbidden(error)),
+        Err(error) => return Ok(AdmissionAttempt::Refused(error)),
     };
     if !proof_root.is_absolute() {
         return Err("invalid part review proof root".into());
@@ -121,11 +122,19 @@ pub(crate) fn admit(
         .collect();
     let mut bindings = BTreeMap::new();
     let mut gap = None;
-    for key in measured {
-        let result = match dispatcher.invoke(&["part-credit-context", &url, key]) {
+    for key in measured.iter().copied() {
+        let output = dispatcher.invoke(&["part-credit-context", &url, key], Some(deadline));
+        if Instant::now() >= deadline {
+            let unchecked = measured.range(key..).copied().collect::<Vec<_>>();
+            return Ok(AdmissionAttempt::Refused(format!(
+                "Keeper context deadline expired; not checked: {}",
+                unchecked.join(", "),
+            )));
+        }
+        let result = match output {
             Ok(output) => {
                 if let Some(message) = dispatcher.admission_refusal(&output) {
-                    return Ok(AdmissionAttempt::Forbidden(message));
+                    return Ok(AdmissionAttempt::Refused(message));
                 }
                 parse_binding(output, key, &manifest.head)
             }
@@ -249,7 +258,7 @@ pub(crate) fn publish(
         .ok_or("part credit directory must be UTF-8")?;
     let output = admission
         .dispatcher
-        .invoke(&["part-credit", &admission.url, bundle])?;
+        .invoke(&["part-credit", &admission.url, bundle], None)?;
     let receipts: Vec<Value> = serde_json::from_slice(&outbox_stdout(output)?)
         .map_err(|_| "Keeper returned invalid part receipts")?;
     let refused: Vec<_> = receipts

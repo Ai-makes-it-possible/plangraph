@@ -161,11 +161,14 @@ Seats already running finish on their own. A review that is not split starts its
 seats once and does not watch the writer run.
 
 For protected Keeper credit, configure an independent dispatcher's private
-token file with `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`. The outbox checks the
-opened file against the supervisor's selection before reading it for context
-or delivery. A changed or no longer private file stops protected credit.
-The supervisor checks measured items for a run-bound holder refusal before
-falling back to a credit gap. A holder refusal stops seats before launch.
+token file with `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE` on hosts with Unix file
+modes. The supervisor takes the setting at startup so seat and tool processes
+cannot inherit it. The outbox checks the opened file against the supervisor's
+selection before reading it for context or delivery. With the setting absent,
+the outbox reads the ordinary Keeper credential.
+The supervisor checks measured items for a run-bound holder refusal within the
+shared review deadline. A holder refusal or unchecked items at the deadline stop
+seats before launch. Other context refusals leave a credit gap.
 
 Item attribution uses the same pinned Git comparison as the review patches.
 Each commit that changes a path must carry one canonical `Plan-Item` trailer

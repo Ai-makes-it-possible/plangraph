@@ -4,7 +4,8 @@
 - Worker and l1 batch claims use the configured `pg` client. A separately authorized dispatcher can deliver protected part review on a spawner-held claim.
 - Split-review admission stops seats on Keeper's run-bound holder refusal and records a credit gap for other context refusals. The supervisor can bind and deliver credit with an independent dispatcher's private token file. Separate authorized spawner logins can still journal completion.
 - Run-bound batch grants and renewals verify the run ID and epoch. A refused replan return stays pending while the saved holder's lease may still exist.
-- D-7879 plans two public scrub `credential-shape` allow-value entries in `tools/split/scrub_ci.toml` for the `context-login` and `delivery-login` fixture paths in `rust/pg-spawnd/src/review_part_dispatch_tests.rs`.
-- D-7880 plans one public scrub `credential-shape` allow-value entry for the documentation path flagged in the new docs map line.
-- Split review checks later items for holder refusals even when an earlier binding fails, and the outbox verifies the selected private credential on the descriptor it reads.
+- The two fixture scrub exemptions from D-7879 were removed. The single documentation mapping exemption from D-7880 remains.
+- Split review checks later items for holder refusals within the shared review deadline. It reports unchecked items and stops before launching seats when the deadline expires during admission.
+- The supervisor takes the optional dispatcher setting at startup and passes its selection to the outbox. The private-file setting requires Unix file modes. Ordinary part-credit commands keep their existing credential reader.
+- Enabling spawner claims for standalone writers and fleet sessions still requires those callers to send a run ID.
 - Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.

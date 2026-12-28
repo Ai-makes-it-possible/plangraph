@@ -348,6 +348,26 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     services.release(&answer.grants[0], Some(deadline)).unwrap();
 }
 
+/// A run-bound lease may return to the same epoch after review.
+#[test]
+fn refused_run_bound_release_stays_open_during_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = fixture(dir.path());
+    write_private_executable(
+        dir.path().join("pg"),
+        "#!/bin/sh\n         case \"$1\" in\n         release) exit 2;;\n         show) printf '%s\\n' '{\"key\":\"demo:ONE\",\"epoch\":17,\"state\":\"in_review\",\"claimed_by\":\"fixture-holder\"}';;\n         *) exit 99;;\n         esac\n",
+    );
+    let grant = Grant {
+        key: "demo:ONE".into(),
+        epoch: 17,
+        run_bound: true,
+    };
+    assert_eq!(
+        services.release(&grant, None).unwrap_err(),
+        "claim release could not be confirmed"
+    );
+}
+
 #[test]
 fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
     let dir = tempfile::tempdir().unwrap();

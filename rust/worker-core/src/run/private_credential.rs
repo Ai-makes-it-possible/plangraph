@@ -31,11 +31,6 @@ impl PrivateCredential {
         private_identity(&self.file.metadata().ok()?)?;
         Some(text)
     }
-
-    /// Hand the validated descriptor to a reader that needs a file handle.
-    pub fn into_file(self) -> File {
-        self.file
-    }
 }
 
 /// Require the same owner-only mode on every credential descriptor read.
