@@ -33,7 +33,7 @@ export function webDesignFixture() {
     memory: Array.from({ length: 96 }, (_, h) => wave(h + index * 10, 9, 0.5)),
     disks: disks.map((_, d) => ({ index: d, values: Array.from({ length: 96 }, (_, h) => wave(h, 48 + d * 10, 3)) })),
   }))
-  const measurements = [["cpu", "Processor load", "cores"], ["memory", "Memory used", "GB"], ["disk", "Disk used", "GB"], ["writers", "Writers at work", "agents"]] as const
+  const measurements = [["cpu", "Processor load", "cores"], ["memory", "Memory used", "GiB"], ["disk", "Disk used", "GiB"], ["writers", "Writers at work", "agents"]] as const
   const hourly = measurements.map(([id, title, unit], kind) => ({
     id, title, unit, through: today + 12 * 3600, step: 3600, average: true, source: "Resource samples",
     missing: "Missing samples leave gaps.",

@@ -66,7 +66,7 @@ describe("host cards", () => {
   })
 
   test("load, memory and disk only where the plan holds them", () => {
-    expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "8.0 GB", diskFreeBytes: null })
+    expect(cards[0]!.load).toEqual({ cpu: "12 %", ram: "7.45 GiB", diskFreeBytes: null })
     expect(cards[1]!.load).toEqual({ cpu: null, ram: null, diskFreeBytes: null })
   })
 
@@ -122,12 +122,12 @@ describe("host cards", () => {
   test("a number of the fleet sample is named as older, and a timeout stays said beside it", () => {
     const nothing = { used: null, allowed: null, total: null }
     const resources = { cores: nothing, memoryGb: { ...nothing, allowed: 25 }, diskGb: nothing, places: nothing }
-    const load = { cpu: "12 %", ram: "8.0 GB", diskFreeBytes: 2e11 }
+    const load = { cpu: "12 %", ram: "7.45 GiB", diskFreeBytes: 2e11 }
     const texts = meters(resources, load, [{ source: "disk", reason: "" }]).map((m) => m.text)
     expect(texts.slice(0, 3)).toEqual([
       "older sample: 12 % of CPU in use, machine size not measured",
-      "older sample: 8.0 GB free, 25 GB memory allowed, machine size not measured",
-      "not read, older sample: 186.3 GiB free, machine size not read",
+      "older sample: 7.45 GiB free, 25 GiB memory allowed, machine size not measured",
+      "not read, older sample: 186.26 GiB free, machine size not read",
     ])
   })
 

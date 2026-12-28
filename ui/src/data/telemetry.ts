@@ -1,3 +1,4 @@
+import { GIB } from "@/lib/format"
 import { need, num, raw, str, table } from "./check"
 
 export const DAY = 86_400
@@ -146,10 +147,11 @@ export function telemetryRecords(rows: TrendRow[], step = DAY, range?: Telemetry
 }
 
 /** Export the selected table including empty observations and weekly interval ends. */
-export function telemetryCsv(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
+export function telemetryCsv(rows: TrendRow[], step = DAY, range?: TelemetryRange, unit?: string) {
+  const valueColumn = unit === GIB ? "value_gib" : "value"
   const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
   return [
-    `${timeColumn(step)},end_utc_exclusive,series,value,observations`,
+    `${timeColumn(step)},end_utc_exclusive,series,${valueColumn},observations`,
     ...telemetryRecords(rows, step, range).map((row) => [
       row[timeColumn(step)], row.end_utc_exclusive ?? "", quote(row.series), row.value ?? "", row.observations ?? "",
     ].join(",")),

@@ -189,7 +189,8 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   }
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) escape.current()
+      // The browser dismisses the open full-title popover after the keydown handlers.
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("[data-full-title]:popover-open")) escape.current()
     }
     addEventListener("keydown", onKey)
     return () => removeEventListener("keydown", onKey)

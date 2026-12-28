@@ -21,7 +21,7 @@ const { charts } = readTelemetry({ today, charts: [
     { computer: "Alder", project: "ink", model: "press", values: points },
     { computer: "Hazel", values: points },
   ] },
-  { id: "disk", title: "Disks", unit: "GB", source: "fixture", step: HOUR, through: today, series: [
+  { id: "disk", title: "Disks", unit: "GiB", source: "fixture", step: HOUR, through: today, series: [
     { computer: "Alder", label: "First disk", values: points },
     { computer: "Alder", label: "Second disk", values: points },
   ] },
@@ -120,4 +120,18 @@ test("series keys follow the same disks across daily and reordered five-minute d
   expect(detailed.map(({ label }) => label)).toEqual(coarse.map(({ label }) => label).reverse())
   expect(detailed.find(({ label }) => label === "Disk 1")?.id).toBe(coarse.find(({ label }) => label === "Disk 1")?.id)
   expect(detailed[0]?.id).not.toBe(detailed[1]?.id)
+})
+
+test.each(["duration", "rounds"])("%s distinguishes two computers and two models in the same project", (id) => {
+  const chart: Chart = { ...charts[0]!, id, series: ["Maple", "Alder"].flatMap((computer) =>
+    ["draft", "press"].map((model) => ({ project: "paper", computer, model, label: null, values: points }))) }
+  const tracks = (grouping: TelemetryGroup, computer = "", model = "") =>
+    telemetryView([chart], { ...ALL_FILTERS, computer, model }, grouping, pageRange([chart], today, "7"), today, new Map([["paper", 5]]))
+      .sections.flatMap(([, cards]) => cards.flatMap(({ tracks }) => tracks))
+  const all = tracks("kind")
+  expect(new Set(all.map(({ colour }) => colour.computer)).size).toBe(4)
+  expect(all.every(({ colour }) => colour.project === undefined && !colour.dashed)).toBe(true)
+  for (const grouping of ["kind", "computer", "project"] as const) {
+    expect(tracks(grouping, "Maple", "press")[0]?.colour).toEqual(all[1]?.colour)
+  }
 })

@@ -1,6 +1,6 @@
 import type { Agent, AgentsFile, Amount, Disk, Resources } from "@/data/agents"
 import type { Item, HostSample } from "@/data/plan"
-import { basicNumber, bytes, compactStorage, plural } from "@/lib/format"
+import { basicNumber, BYTES_PER_GIB, compactStorage, plural } from "@/lib/format"
 import type { ItemIndex } from "./details"
 
 export interface Run {
@@ -66,7 +66,7 @@ const NUMBERS = ["cores", "memory", "disk", "places", "disks"]
 
 /** `sample` is what the fleet sample says of this number; it stands in where the use is not measured. `cut` says that the measurement did not end: what is missing then was not read. */
 function meter(label: string, unit: string, { used, allowed, total }: Amount, machine: boolean, sample: string | null, cut: boolean,
-  number: typeof basicNumber, significant?: (value: number) => string, compactSample = sample): Meter {
+  number: typeof basicNumber, sizeNumber?: (value: number) => string): Meter {
   const missing = cut ? "not read" : "not measured"
   const describe = (amount: (value: number, limit: number | null) => string, older: string | null) =>
     used !== null && allowed !== null
@@ -78,19 +78,20 @@ function meter(label: string, unit: string, { used, allowed, total }: Amount, ma
           : allowed !== null
             ? `use ${missing}, ${amount(allowed, null)} allowed`
             : missing
-  const main = describe((value, limit) => `${figure(value, number)}${limit === null ? "" : ` of ${figure(limit, number)}`} ${unit}`, sample)
   const storage = label === "Memory" || label === "Disk"
-  const compact = storage
-    ? describe((value, limit) => `${compactStorage(value, limit, significant)} ${label.toLowerCase()}`, compactSample)
-    : main
-  const totalUnit = label === "Disk" ? " GiB" : ""
-  const size = !machine ? "" : total !== null ? `, machine has ${figure(total, number)}${totalUnit}` : main === missing ? "" : `, machine size ${missing}`
+  const sizeText = (value: number, limit: number | null) => compactStorage(value, limit, sizeNumber)
+  const main = describe(storage ? (value, limit) => `${sizeText(value, limit)} ${unit}`
+    : (value, limit) => `${figure(value, number)}${limit === null ? "" : ` of ${figure(limit, number)}`} ${unit}`, sample)
+  const compact = storage ? describe(sizeText, sample) : main
+  const size = !machine ? "" : total !== null
+    ? `, machine has ${storage ? sizeText(total, null) : figure(total, number)}`
+    : main === missing ? "" : `, machine size ${missing}`
   return { label, text: main + size, compact, allowed, share: used !== null && allowed !== null && allowed > 0 ? Math.min(used / allowed, 1) : null }
 }
 
-/** Describe exact machine totals and give storage rows compact readings. */
+/** Describe machine totals and give storage rows compact readings. */
 export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: null, diskFreeBytes: null }, failed: HostCard["failed"] = [],
-  byHand = 0, number = basicNumber, significant?: (value: number) => string): Meter[] {
+  byHand = 0, number = basicNumber, sizeNumber?: (value: number) => string): Meter[] {
   const places = meter("Places", "places", r.places, false, null, failed.some((f) => f.source === "places"), number)
   // Places count the spawner's runs alone, so the agents beside them are said with them.
   if (byHand) places.text += `, and ${plural(byHand, "agent", "agents", number)} started by hand`
@@ -98,9 +99,9 @@ export function meters(r: Resources, load: HostCard["load"] = { cpu: null, ram: 
   const disk = load.diskFreeBytes
   return [
     meter("Cores", "cores", r.cores, true, load.cpu && `${load.cpu} of CPU in use`, cut("cores"), number),
-    meter("Memory", "GB memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory"), number, significant),
-    meter("Disk", "GiB disk", r.diskGb, true, disk === null ? null : `${number(disk / 2 ** 30, 1)} GiB free`,
-      cut("disk"), number, significant, disk === null ? null : `${bytes(disk, number)} free`),
+    meter("Memory", "memory", r.memoryGb, true, load.ram && `${load.ram} free`, cut("memory"), number, sizeNumber),
+    meter("Disk", "disk", r.diskGb, true, disk === null ? null : `${compactStorage(disk / BYTES_PER_GIB, null, sizeNumber)} free`,
+      cut("disk"), number, sizeNumber),
     places,
   ]
 }
@@ -166,11 +167,11 @@ function run(agent: Agent, index: ItemIndex, old: boolean): Run {
   }
 }
 
-/** Give disk details in the GiB published by the collector. */
-function disk(value: Disk, number: typeof basicNumber) {
+/** Format the used, free and total disk readings independently. */
+function disk(value: Disk, sizeNumber?: (value: number) => string) {
   const { usedGb, freeGb, totalGb, reason } = value
   const known = usedGb !== null && freeGb !== null && totalGb !== null
-  const text = known ? `${figure(usedGb, number)} GiB used, ${figure(freeGb, number)} GiB free of ${figure(totalGb, number)} GiB` : reasonWords(reason)
+  const text = known ? `${compactStorage(usedGb, null, sizeNumber)} used, ${compactStorage(freeGb, null, sizeNumber)} free of ${compactStorage(totalGb, null, sizeNumber)}` : reasonWords(reason)
   return { ...value, text }
 }
 
@@ -178,11 +179,11 @@ function disk(value: Disk, number: typeof basicNumber) {
  * One card per host that the agent file names; the fleet part of the plan then only gives their
  * load, by id. Where no agent file names a host, the hosts of the fleet part stand.
  */
-export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: ItemIndex, number = basicNumber): HostCard[] {
+export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: ItemIndex, number = basicNumber, sizeNumber?: (value: number) => string): HostCard[] {
   const samples = new Map(fleet.map((s) => [s.host, s]))
   const load = (id: string): HostCard["load"] => {
     const s = samples.get(id)
-    const size = (value: number | null | undefined) => (value == null ? null : bytes(value, number))
+    const size = (value: number | null | undefined) => (value == null ? null : compactStorage(value / BYTES_PER_GIB, null, sizeNumber))
     return {
       cpu: s?.cpuPercent == null ? null : `${number(Math.round(s.cpuPercent))} %`,
       ram: size(s?.ramAvailableBytes),
@@ -204,7 +205,7 @@ export function hostCards(file: AgentsFile | null, fleet: HostSample[], index: I
       load: load(id),
       resources: h.resources,
       limit: h.limitedByDrive && `Limited by drive ${h.limitedByDrive}`,
-      disks: h.disks?.map((value) => disk(value, number)) ?? null,
+      disks: h.disks?.map((value) => disk(value, sizeNumber)) ?? null,
       runs: (h.agents ?? []).map((a) => run(a, index, !h.readable)).sort((a, b) => (a.ageS ?? Infinity) - (b.ageS ?? Infinity)),
     }
   })

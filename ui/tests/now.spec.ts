@@ -104,8 +104,8 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(run).toContainText("1 h 1 min")
   await expect(run).toContainText("Working")
   await expect(one.getByTestId("load")).toContainText("40 %")
-  await expect(one.getByTestId("load")).toContainText("12.0 GB")
-  await expect(one.getByTestId("load")).toContainText("200 GB")
+  await expect(one.getByTestId("load")).toContainText("11.18 GiB")
+  await expect(one.getByTestId("load")).toContainText("186.26 GiB")
   await expect(one).toContainText("Not read: sessions")
   // The publisher names no last contact, so the card says nothing about one.
   await expect(one).toContainText("Last data 2 min old")
@@ -218,7 +218,7 @@ test("Now keeps each compact storage amount in its own unit", async ({ app, page
   app.files = { "plan.json": plan(items), "agents.json": { hosts: [host("host-one", { disks, resources })] } }
   await app.open("#/now")
   const load = page.getByTestId("load")
-  for (const reading of ["26.6 GB of 2.01 TB", "861 GB of 1.01 TB", "192 of 246 GB"]) {
+  for (const reading of ["26.6 GiB of 1.96 TiB", "861 of 1,007 GiB", "192 of 246 GiB"]) {
     await expect(load.getByText(reading, { exact: true })).toBeVisible()
   }
 })

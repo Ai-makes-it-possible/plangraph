@@ -3,10 +3,12 @@ import { compactStorage, duration, secondsSince } from "./format"
 import { formats } from "./locale"
 
 test("compact storage picks each unit independently and preserves small positive readings", () => {
-  expect(compactStorage(26.6, 2010)).toBe("26.6 GB of 2.01 TB")
-  expect(compactStorage(861, 1007)).toBe("861 GB of 1.01 TB")
-  expect(compactStorage(192, 246)).toBe("192 of 246 GB")
-  expect(compactStorage(0.0000266, 2010)).toBe("0.0000266 GB of 2.01 TB")
+  expect(compactStorage(26.6, 2010)).toBe("26.6 GiB of 1.96 TiB")
+  expect(compactStorage(861, 1007)).toBe("861 of 1,007 GiB")
+  expect(compactStorage(1007, null)).toBe("1,007 GiB")
+  expect(compactStorage(1024, null)).toBe("1 TiB")
+  expect(compactStorage(192, 246)).toBe("192 of 246 GiB")
+  expect(compactStorage(0.0000266, 2010)).toBe("0.0000266 GiB of 1.96 TiB")
 })
 
 test("time spans use the largest sensible unit", () => {

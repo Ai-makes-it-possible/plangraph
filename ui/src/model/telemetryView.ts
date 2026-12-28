@@ -75,6 +75,19 @@ export function trackRows(chart: Chart, series: Series, label: string, bounds: T
     .filter(({ at, until }) => at < bounds.to && (at >= bounds.from || (until ?? 0) > bounds.from))
 }
 
+/** Use the published dimensions and label as a stable track identity. */
+const seriesId = ({ computer, project, model, label }: Series) => JSON.stringify([computer, project, model, label])
+
+/** Assign palette positions to full track identities before filters and ranges hide any tracks. */
+function projectTrackColours(series: Series[]) {
+  const counts = new Map<string, number>()
+  for (const track of series) {
+    if (track.project) counts.set(track.project, (counts.get(track.project) ?? 0) + 1)
+  }
+  return seriesColours(series.filter(({ project, computer, model }) =>
+    project && (computer || model || (counts.get(project) ?? 0) > 1)).map(seriesId))
+}
+
 /** Place every matching original series in one card under the selected grouping. */
 export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number, projects: ReadonlyMap<string, number> = new Map(),
   disks: (series: Series) => { name?: string; capacity?: number; slot?: number } = () => ({}),
@@ -83,6 +96,7 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
   const sections = new Map<string, Measurement[]>()
   const empty: { chart: Chart; reason: string }[] = []
   for (const chart of charts) {
+    const projectTracks = projectTrackColours(chart.series)
     const models = seriesColours(chart.series.flatMap(({ project, computer, model }) => !project && !computer && model ? [model] : []))
     const unsupported = DIMENSIONS.filter((key) => filters[key] && !chart.series.some((series) => series[key] !== null))
     const bounds = publishedRange(chart, today)
@@ -97,17 +111,17 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       const label = seriesName(disk.name ? { ...series, label: disk.name } : series, chart, grouping)
       const rows = trackRows(chart, series, label, within, today)
       if (!rows.some(({ value }) => value !== null)) return
+      const id = seriesId(series)
       const projectColour = projects.get(series.project ?? "")
-      const colour = projectColour !== undefined ? { project: projectColour }
+      const colour = projectTracks.get(id) ?? (projectColour !== undefined ? { project: projectColour }
         : chart.id === "disk" ? diskColour(disk.slot ?? slot)
         : series.computer ? (grouping === "computer" ? { kind: chart.id } : computers.get(series.computer)) ?? { kind: "neutral" }
-        : (!series.project ? models.get(series.model ?? "") : undefined) ?? { kind: "neutral" }
+        : (!series.project ? models.get(series.model ?? "") : undefined) ?? { kind: "neutral" })
       const section = grouping === "kind" ? "" : series[grouping] ?? ""
       const tracks = cards.get(section) ?? []
       if (!cards.has(section)) cards.set(section, tracks)
       const exportLabel = chart.id === "disk" && series.computer ? `${series.computer} · ${label}`
         : grouping === "computer" ? seriesName(series, chart, "kind") : label
-      const id = JSON.stringify([series.computer, series.project, series.model, series.label])
       tracks.push({ id, series, label, exportLabel, computer: series.computer, colour, rows, capacity: disk.capacity })
     })
     if (!cards.size) {
