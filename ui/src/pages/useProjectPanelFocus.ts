@@ -18,14 +18,10 @@ export function useProjectPanelFocus({ covered, stage, phase, marked, listed, wi
   useEffect(() => {
     const leftWishes = hadWishes.current && !wishesOpen
     hadWishes.current = wishesOpen
-    if (leftWishes) {
-      const trigger = document.getElementById("project-wishes-trigger")
-      const dismissed = dismissingWishes.current || !marked || document.activeElement === trigger
+    if (leftWishes && dismissingWishes.current) {
       dismissingWishes.current = false
-      if (dismissed) {
-        trigger?.focus({ preventScroll: true })
-        return
-      }
+      document.getElementById("project-wishes-trigger")?.focus({ preventScroll: true })
+      return
     }
     if (!covered && !entering.current && !leftWishes) return
     const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')

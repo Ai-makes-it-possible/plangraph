@@ -3,14 +3,14 @@ import type { Run } from "./now"
 export const PROVIDERS = ["claude", "codex", "agy", "opencode"] as const
 // Explicit prefixes precede native names because agy and OpenCode also serve Claude models.
 const SPAWNER_MODELS = [
-  ["agy", /^(?:omniroute[/:-])?agy[/:-].+/],
-  ["opencode", /^(?:omniroute[/:-])?opencode(?:-go)?[/:-].+/],
+  ["agy", /^(?:omniroute[/:-])?(?:agy[/:-]|gemini[/:]).+/],
+  ["opencode", /^(?:omniroute[/:-])?(?:opencode(?:-go|-zen)?|mimo)[/:-].+/],
   ["claude", /^(?:anthropic|claude)[/:].+/],
   ["codex", /^(?:omniroute[/:-])?(?:openai|codex|cx)[/:-]gpt-.+/],
-  ["claude", /^claude-(?:haiku|opus|sonnet)(?:-|$)/],
+  ["claude", /^(?:claude-.+|sonnet|opus|haiku|fable)$/],
   ["codex", /^gpt-\d/],
   ["agy", /^gemini-\d/],
-  ["opencode", /^(?:deepseek-v4\.1-flash(?:-free)?|flint-40b-free|glm-5\.3-flash-free|longcat-2\.5-preview-free|mimo-v2\.6-flash-free|muse-(?:ember-1\.1|spark-1\.3)(?:-contributor)?-free|nemotron-3-(?:super|ultra)-free)$/],
+  ["opencode", /^(?:deepseek-v\d|flint-\d|glm-\d|kimi-k\d|longcat-\d|minimax-m\d|mimo-v\d|muse-(?:ember|spark)-\d|nemotron-\d|subq-savant-\d)|^beam-free$/],
 ] as const
 const ROLES = {
   implement: "writer", writer: "writer", fix: "writer",

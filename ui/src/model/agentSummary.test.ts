@@ -39,11 +39,16 @@ test("four provider rows persist and every grouping counts each agent once", () 
 })
 
 test.each([
+  ["sonnet", "claude"], ["opus", "claude"], ["haiku", "claude"], ["fable", "claude"],
+  ["claude-fable-preview", "claude"], ["claude-next", "claude"],
   ["claude-sonnet-5-6", "claude"], ["anthropic/claude-haiku-5-5", "claude"],
-  ["gpt-6.2-sol", "codex"], ["omniroute/cx-gpt-6-luna", "codex"],
-  ["gemini-4-neon", "agy"], ["agy/claude-sonnet-5-5", "agy"],
+  ["gpt-6.2-sol", "codex"], ["cx-gpt-6-luna", "codex"], ["omniroute/cx-gpt-6-luna", "codex"],
+  ["gemini-4-neon", "agy"], ["gemini/gemini-3.8-flash", "agy"], ["agy/claude-sonnet-5-5", "agy"],
   ["glm-5.3-flash-free", "opencode"], ["opencode-go/muse-ember-1.1-free", "opencode"],
-  [undefined, "Not known"], ["unlisted-model", "Not known"],
+  ["mimo-v2.6-flash", "opencode"], ["mimo/mimo-v2.6-pro", "opencode"],
+  ["kimi-k3", "opencode"], ["minimax-m3", "opencode"], ["subq-savant-1.4-free", "opencode"],
+  ["beam-free", "opencode"], ["opencode-zen/deepseek-v4.1-flash", "opencode"],
+  [undefined, "Not known"], ["unlisted-model", "Not known"], ["sonnet-like", "Not known"],
 ])("groups spawner model %s under %s while respecting a known runtime", (model, provider) => {
   const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [
     { name: "spawned", runtime: "spawner-run", model },

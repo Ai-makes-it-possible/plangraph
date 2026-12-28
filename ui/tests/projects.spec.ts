@@ -207,6 +207,29 @@ test("wide-screen wishes block keyboard access to the covered panel", async ({ a
   }
 })
 
+test("leaving wishes by a phase breadcrumb focuses the phone panel", async ({ app, page }) => {
+  test.skip(page.viewportSize()!.width >= 640, "The phase panel covers the page on a phone")
+  const wish = item("alpha", "WISH-LABEL", "open", "SCREENS")
+  const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [wish.key])
+  app.files["plan.json"] = plan([...items, wish, gate])
+  app.files["groups.json"] = {
+    ...groups,
+    groups: [{ id: "design", name: "Design", order: 1 }],
+    phases: [{ project: "alpha", phase: "SCREENS", group: "design" }],
+  }
+  await app.open("#/project/alpha?phase=SCREENS&item=A-1&wishes=1")
+  const close = page.getByRole("button", { name: "Close wishes" })
+  const toggle = page.getByRole("button", { name: "Wishes (1)" })
+  await expect(close).toBeFocused()
+  await page.getByRole("link", { name: "SCREENS" }).click()
+  await expect(close).toBeHidden()
+  await expect(page.getByTestId("details")).toHaveCount(0)
+  await expect(page.getByTestId("panel")).toBeFocused()
+  await toggle.click()
+  await close.click()
+  await expect(toggle).toBeFocused()
+})
+
 test("many short wishes leave projects near the top on a phone", async ({ app, page }) => {
   const wishes = Array.from({ length: 28 }, (_, i) => item("plangraph", `WISH-${i}`, "open", "BOX", [], {
     title: `Fold sample ${i}`,
