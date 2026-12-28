@@ -781,8 +781,10 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
     for full in names:
         remote_ref = full.startswith("refs/remotes/")
         name = full.removeprefix("refs/remotes/" if remote_ref else "refs/heads/")
-        if slug not in name.lower() or ref in (name, full) or not valid_ref(full):
+        if slug not in name.lower() or ref in (name, full):
             continue
+        if not valid_ref(full): return None
+        if len(lanes) >= _LANE_LIMIT: continue
         head, _, rest = name.partition("/")
         short = rest if remote_ref and head in remotes and rest else name
         code, _ = _git(git, repo, ["merge-base", "--is-ancestor",
@@ -814,8 +816,6 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
                     closed_prs.add((short, pr))
                     continue
         lanes.setdefault(short, name)
-        if len(lanes) >= _LANE_LIMIT:
-            break
     if closed is not None:
         closed.extend({"branch": branch, "pr": pr} for branch, pr in sorted(closed_prs)
                       if branch not in lanes)

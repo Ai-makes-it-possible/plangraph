@@ -4,8 +4,6 @@ mod ledger;
 mod read_cache;
 pub(super) use read_cache::install as install_read_cache;
 #[cfg(test)]
-mod read_tests;
-#[cfg(test)]
 mod tests;
 
 use super::{

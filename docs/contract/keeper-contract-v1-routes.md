@@ -84,9 +84,12 @@ between eligibility and completion counts.
 
 When ready or show serves a pinned Git-backed decision log,
 `Keeper-Decisions-Commit` identifies its commit and `Keeper-Decisions-Status`
-reports the refresh state. The first read uses the checkout's fetched log when
-available and otherwise reads from origin. A failed background refresh retains
-the last readable commit. `Keeper-Work-Index` indicates when a repository with
+reports the same `commit` and `origin_age_seconds`, measured since the last
+successful origin refresh, or `unknown` before one succeeds. The status is
+`current` after a successful refresh for less than 15 seconds. A failed
+refresh names the error and warns that the last readable text may be old.
+The first read uses the checkout's fetched log when available and otherwise
+reads from origin. `Keeper-Work-Index` indicates when a repository with
 an origin is still building its first work index. Decision-backed writes keep
 their fresh authority checks.
 

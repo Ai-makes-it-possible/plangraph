@@ -10,7 +10,7 @@ it changes the batch graph, its daemon hook installer, or the storage-schema
 integration test program and its batch and storage modules. The runner lists
 batch graph and snapshot acceptance cases as ignored when the authorized test
 DSN is absent.
-The large branch fixture checks the Store's lane lookup locally and the authenticated show response when a test DSN is present.
+The large branch fixture checks the Store's lane lookup and merge-close refusals locally. With a test DSN it also checks the authenticated show response.
 The same test program checks the committed examples: a pull request that changes
 a file `tools/split/build_examples.py` reads runs the PostgreSQL suite, and that
 run fails when the examples are stale.

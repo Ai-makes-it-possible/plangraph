@@ -69,7 +69,10 @@ and use the last successful background refresh thereafter. When the checkout
 has no readable fetched log, the request reads from origin. A request can start
 a background refresh 15 seconds after the previous attempt ends. Each attempt
 has up to 20 seconds within the configured adapter budget. Responses that use a
-pinned commit report it and the refresh status in HTTP headers. Snapshot builds
+pinned commit report it and the time since the last successful origin refresh
+in seconds. The status is `current` only when the last attempt succeeded and
+its result is younger than 15 seconds. On failure the response keeps the prior
+commit, reports the error, and warns that the text may be old. Snapshot builds
 read decision text through the regular adapter. Decisions used to authorize
 writes are checked against the fresh authority on the write path.
 

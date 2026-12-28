@@ -1,5 +1,8 @@
 //! Give diagnostic GETs a pinned decision log without fetching on the request thread.
 mod context;
+#[cfg(test)]
+#[path = "read_tests.rs"]
+mod read_tests;
 
 use super::{head, ledger, wrap, Object, Python, Raw, Result};
 use crate::keeper_policy::refresh_preview::python::{
@@ -35,8 +38,32 @@ struct Commit {
 #[derive(Clone, Default)]
 struct View {
     commit: Option<Arc<Commit>>,
+    last_success: Option<Instant>,
     failed: Option<&'static str>,
     refreshing: bool,
+}
+
+impl View {
+    /// Report freshness of the pinned commit using the time the response is sent.
+    fn status(&self, now: Instant) -> String {
+        let age = self
+            .last_success
+            .map(|seen| now.saturating_duration_since(seen));
+        let status = match (self.commit.is_some(), self.failed) {
+            (true, Some(reason)) => format!("stale; text may be old; refresh failed: {reason}"),
+            (false, Some(reason)) => format!("unavailable; refresh failed: {reason}"),
+            (true, None) if age.is_some_and(|age| age < REFRESH_INTERVAL) => "current".into(),
+            (true, None) if self.refreshing => "refreshing; text may be old".into(),
+            (true, None) => "stale; text may be old".into(),
+            (false, None) => "unavailable; first refresh pending".into(),
+        };
+        let sha = self
+            .commit
+            .as_ref()
+            .map_or("unknown", |commit| commit.sha.as_str());
+        let age = age.map_or_else(|| "unknown".into(), |age| age.as_secs().to_string());
+        format!("{status}; commit={sha}; origin_age_seconds={age}")
+    }
 }
 
 #[derive(Default)]
@@ -91,6 +118,7 @@ unsafe extern "C" fn handle(original: Raw, args: Raw) -> Raw {
     })
 }
 
+/// Add diagnostics for the same decision document the request used.
 unsafe extern "C" fn headers(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let (decisions, work_index_pending) = REQUEST
@@ -108,14 +136,7 @@ unsafe extern "C" fn headers(original: Raw, args: Raw) -> Raw {
             if let Some(commit) = &view.commit {
                 send("Keeper-Decisions-Commit", &commit.sha)?;
             }
-            let status = match (view.commit.is_some(), view.failed, view.refreshing) {
-                (true, Some(_), _) => "stale; refresh failed",
-                (false, Some(_), _) => "unavailable; refresh failed",
-                (true, None, true) => "refreshing",
-                (true, None, false) => "current",
-                (false, None, _) => "unavailable; first refresh pending",
-            };
-            send("Keeper-Decisions-Status", status)?;
+            send("Keeper-Decisions-Status", &view.status(Instant::now()))?;
         }
         if work_index_pending {
             send("Keeper-Work-Index", "unavailable; first refresh pending")?;
@@ -201,16 +222,19 @@ fn cached(adapter: &Object<'_>) -> Result<Option<View>> {
     Ok(Some(shared.view.clone()))
 }
 
+/// Publish the latest attempt while preserving the commit and its age on error.
 fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str>) {
+    let now = Instant::now();
     match refreshed {
         Ok(commit) => {
             state.view.commit = Some(Arc::new(commit));
+            state.view.last_success = Some(now);
             state.view.failed = None;
         }
         Err(reason) => state.view.failed = Some(reason),
     }
     state.view.refreshing = false;
-    state.next_attempt = Some(Instant::now() + REFRESH_INTERVAL);
+    state.next_attempt = Some(now + REFRESH_INTERVAL);
 }
 
 /// Reuse the fresh reader's isolated credentials, exact fetch result and pinned blob.
@@ -265,10 +289,12 @@ unsafe fn state_at<'a, T>(capsule: &'a Object<'_>, name: &CStr) -> Result<&'a T>
 
 #[cfg(test)]
 #[test]
+/// A failed look preserves the last successful commit and its observed time.
 fn failed_decision_refresh_preserves_the_last_success() {
     let mut state = State::default();
     finish(&mut state, Err(head::FETCH_FAILED));
     assert!(state.view.commit.is_none());
+    assert!(state.view.last_success.is_none());
     assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
 
     finish(
@@ -279,9 +305,11 @@ fn failed_decision_refresh_preserves_the_last_success() {
         }),
     );
     let first = Arc::clone(state.view.commit.as_ref().unwrap());
+    let first_success = state.view.last_success.unwrap();
     state.view.refreshing = true;
     finish(&mut state, Err(head::FETCH_FAILED));
     assert!(Arc::ptr_eq(&first, state.view.commit.as_ref().unwrap()));
+    assert_eq!(state.view.last_success, Some(first_success));
     assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
     assert!(!state.view.refreshing);
 

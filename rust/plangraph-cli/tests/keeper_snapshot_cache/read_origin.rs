@@ -62,10 +62,14 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-/// Keep both empty and matching lane answers available beyond 5,000 local branches.
+/// Distinguish empty, open and unknown lanes in a 5,001-branch checkout.
 pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
-    const CASES: [(&str, &[&str]); 2] =
-        [("demo:NO-LANE", &[]), ("demo:HAS-LANE", &["zz/has-lane"])];
+    const CASES: [(&str, Option<&[&str]>); 4] = [
+        ("demo:NO-LANE", Some(&[])),
+        ("demo:HAS-LANE", Some(&["zz/has-lane"])),
+        ("demo:INVALID-LANE", None),
+        ("demo:CAPPED-LANES", None),
+    ];
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();
     git(repo, &["init", "--initial-branch=main"]);
@@ -74,10 +78,14 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
     git(repo, &["commit", "--allow-empty", "-m", "Lane"]);
     let lane = git(repo, &["rev-parse", "HEAD"]);
     git(repo, &["update-ref", "refs/heads/main", &main]);
-    let mut refs: String = (0..4_999)
+    let mut refs: String = (0..4_993)
         .map(|n| format!("{main} refs/heads/filler/{n:04}\n"))
         .collect();
+    for n in 0..5 {
+        refs.push_str(&format!("{lane} refs/heads/aa/capped-lanes/{n}\n"));
+    }
     refs.push_str(&format!("{lane} refs/heads/zz/has-lane\n"));
+    refs.push_str(&format!("{lane} refs/heads/zz/invalid-lane+capped-lanes\n"));
     fs::write(repo.join(".git/packed-refs"), refs).unwrap();
     assert_eq!(
         git(repo, &["for-each-ref", "refs/heads"]).lines().count(),
@@ -98,26 +106,64 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
             .import("plangraph.keeper.evidence_git")?
             .call_method1("GitAdapter", (repos,))?;
         let ctx = pyo3::types::PyDict::new(py);
-        ctx.set_item("git", git)?;
+        ctx.set_item("git", &git)?;
         let args = pyo3::types::PyDict::new(py);
         args.set_item("ctx", ctx)?;
         let store = py
             .import("plangraph.keeper.store")?
             .getattr("Store")?
             .call((py.None(),), Some(&args))?;
-        let mut answers = Vec::new();
-        for (key, _) in CASES {
+        let item = |key: &str| -> PyResult<_> {
             let item = pyo3::types::PyDict::new(py);
             item.set_item("key", key)?;
             item.set_item("project", "demo")?;
-            let work = store.call_method1("_work", (item, false, true))?;
-            let lanes = work.get_item("lanes")?.extract::<Option<Vec<String>>>()?;
-            answers.push(lanes);
+            item.set_item("_close_head", &main)?;
+            Ok(item)
+        };
+        let lanes = |key: &str| -> PyResult<Option<Vec<String>>> {
+            let work = store.call_method1("_work", (item(key)?, false, true))?;
+            work.get_item("lanes")?.extract()
+        };
+        for (key, expected) in CASES {
+            assert_eq!(
+                lanes(key)?,
+                expected.map(|names| names.iter().map(ToString::to_string).collect()),
+                "{key}"
+            );
         }
-        assert_eq!(
-            answers,
-            CASES.map(|(_, lanes)| Some(lanes.iter().map(ToString::to_string).collect()))
-        );
+        let invalid = item("demo:INVALID-LANE")?;
+        let refusals = [
+            store.call_method1("_merged_work_commits", (&invalid,)),
+            store.call_method1("_merged_open_prs_checked", (&invalid, "D-1", &main, 0)),
+        ];
+        for refusal in refusals {
+            let error = refusal.unwrap_err();
+            assert_eq!(
+                error.value(py).getattr("code")?.extract::<String>()?,
+                "evidence_unverified"
+            );
+            assert_eq!(
+                error.value(py).getattr("msg")?.extract::<String>()?,
+                "unmerged_work_or_lanes_unknown"
+            );
+        }
+
+        let run = git.getattr("_run")?.unbind();
+        let fail_listing = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+            let run = run.bind(args.py());
+            let command = args.get_item(1)?.extract::<Vec<String>>()?;
+            if command.first().is_some_and(|arg| arg == "for-each-ref") {
+                return run
+                    .call1((
+                        args.get_item(0)?,
+                        ["for-each-ref", "--fixture-invalid-option"],
+                    ))
+                    .map(Bound::unbind);
+            }
+            run.call(args, kwargs).map(Bound::unbind)
+        })?;
+        git.setattr("_run", fail_listing)?;
+        assert_eq!(lanes("demo:NO-LANE")?, None, "failed ref listing");
         Ok(())
     })
     .unwrap();
@@ -135,8 +181,13 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
                 let defn = py.import("keeper_util")?.getattr("defn")?;
                 let options = pyo3::types::PyDict::new(py);
                 options.set_item("kind", "goal")?;
-                let goal = defn.call(("GOAL", ["NO-LANE", "HAS-LANE"]), Some(&options))?;
-                let items = [defn.call1(("NO-LANE",))?, defn.call1(("HAS-LANE",))?, goal];
+                let children = CASES.map(|(key, _)| key.split_once(':').unwrap().1);
+                let mut items = children
+                    .into_iter()
+                    .map(|key| defn.call1((key,)))
+                    .collect::<PyResult<Vec<_>>>()?;
+                let goal = defn.call(("GOAL", children), Some(&options))?;
+                items.push(goal);
                 store.call_method1("create_items", (router, items))?;
                 Ok(())
             });
@@ -293,7 +344,10 @@ fn prepare_close(f: &mut Fixture, text: &str) -> Remote {
         let reply = f.get("show/demo:CLOSE?fmt=json", "reader");
         assert_eq!(reply.status, 200);
         if reply.decisions_commit.as_deref() == Some(&head)
-            && reply.decisions_status.as_deref() == Some("current")
+            && reply
+                .decisions_status
+                .as_deref()
+                .is_some_and(|status| status.starts_with("current;"))
         {
             break;
         }
