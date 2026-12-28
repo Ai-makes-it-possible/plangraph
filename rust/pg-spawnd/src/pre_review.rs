@@ -43,16 +43,40 @@ pub(crate) fn finding_lacks_entry_point(line: &str) -> bool {
     let Some((severity, tail)) = finding_head(line) else {
         return false;
     };
-    if !matches!(
-        severity,
-        "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ" | "PROCESS"
-    ) {
+    if severity == "PROCESS" {
+        let remark = tail.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+        if finding_head(remark)
+            .is_some_and(|(token, suffix)| finding_severity(token) && !suffix.starts_with('_'))
+        {
+            return true;
+        }
+        if !remark.split_whitespace().any(|word| {
+            let location =
+                word.trim_matches(['`', '*', '(', ')', '[', ']', ',', '.', ';', '"', ':']);
+            location.rsplit_once(':').is_some_and(|(path, line)| {
+                !path.is_empty()
+                    && !line.is_empty()
+                    && line.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        }) {
+            return false;
+        }
+    } else if !finding_severity(severity) {
         return false;
     }
-    let citation = tail
+    !tail
         .rsplit_once(" - ENTRY POINT ")
-        .and_then(|(_, location)| location.trim().trim_matches('`').rsplit_once(':'));
-    !citation.is_some_and(|(path, line)| {
+        .is_some_and(|(_, location)| valid_location(location.trim().trim_matches('`')))
+}
+
+/// The finding types that always need an entry point.
+fn finding_severity(token: &str) -> bool {
+    matches!(token, "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ")
+}
+
+/// Validate the path and line number in a repository citation.
+fn valid_location(location: &str) -> bool {
+    location.rsplit_once(':').is_some_and(|(path, line)| {
         pg_worker_core::review_split::valid_diff_path(path)
             && !path.chars().any(char::is_whitespace)
             && line.parse::<usize>().is_ok_and(|line| line > 0)

@@ -114,6 +114,34 @@ fn read_records(state: &Path, ids: &[String]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
+/// Rebuild the group's receipt when the launch CLI died before returning its acknowledgement.
+pub(crate) fn recover_group(
+    state: &Path,
+    id: &str,
+    head: &str,
+    python_src: Option<&Path>,
+) -> Result<Value, String> {
+    let mut group = json!({"seat_group":id});
+    group_id(&group)?;
+    let path = state.join("seat-groups").join(format!("{id}.json"));
+    let receipt = crate::records::read_record_file(&path)
+        .map_err(|error| error.into_error_data().message.into_owned())?;
+    if receipt["seat_group"] != id {
+        return Err("review seat group id changed".into());
+    }
+    let ids: Vec<String> = serde_json::from_value(receipt["runs"].clone())
+        .map_err(|_| "review seat group run ids unreadable")?;
+    group["seats"] = json!(read_records(state, &ids)?);
+    group["pending_replacement"] = receipt["pending_replacement"].clone();
+    group["replaced_run"] = receipt["replaced_run"].clone();
+    run_ids(&group)?;
+    if receipt["overflow_remote"] == true && group["pending_replacement"] == true {
+        reload(state, &group, head, python_src)
+    } else {
+        Ok(group)
+    }
+}
+
 pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, String> {
     let fallback = &record["seat_fallback"];
     if fallback.is_null() {

@@ -339,6 +339,9 @@ changes only the production code.
 For a native writer verdict, finish each finding with ` - ENTRY POINT path:line`
 and cite the caller or command that triggers the behavior. A malformed or missing
 entry point causes the verdict to be rejected.
+Use `PROCESS:` for remarks about the reading. A remark with a file and line
+needs the same entry point as a finding. A severity belongs at the start of a
+finding, outside the `PROCESS:` prefix.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
 

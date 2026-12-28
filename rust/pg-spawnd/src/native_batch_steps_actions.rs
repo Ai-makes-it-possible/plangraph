@@ -3,6 +3,7 @@
 mod replay;
 
 use super::{
+    batch_review::BatchReview,
     batch_services::Services,
     commands,
     native_writer::{self, stage, DiskSample, Driver},
@@ -247,27 +248,38 @@ impl Actions {
     /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
     /// `review_base_retry`.
     fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
-        let mut run = self.host.review(head, self.previous_review.as_ref())?;
-        for _ in 1..native_writer::REVIEW_TRIES {
-            if run["status"] != "base_stale" {
+        let mut batch = BatchReview::open(&self.host, head)?;
+        let mut stale = 0;
+        loop {
+            if let Some(run) = batch.outcome()? {
                 return Ok(run);
             }
-            self.record["review_base_retry"] = run.clone();
-            let refreshed = self.fast_checks(head)?.stamp;
-            if refreshed != stamp {
-                return Err("base_stale retry moved the fast-check stamp".into());
+            self.renew()?;
+            let run = self
+                .host
+                .review_batch(head, self.previous_review.as_ref(), &mut batch)?;
+            match run["status"].as_str() {
+                Some("base_stale") => {
+                    stale += 1;
+                    self.record["review_base_retry"] = run.clone();
+                    if stale == native_writer::REVIEW_TRIES {
+                        return Err(run["reason"]
+                            .as_str()
+                            .unwrap_or("base_stale: native review basis changed after fast checks")
+                            .into());
+                    }
+                    let refreshed = self.fast_checks(head)?.stamp;
+                    if refreshed != stamp {
+                        return Err("base_stale retry moved the fast-check stamp".into());
+                    }
+                    self.stamp(head, Some(stamp))?;
+                }
+                Some("review_running" | "batch_review_pending") => batch.pause(false)?,
+                Some("batch_review_no_seat") => batch.pause(true)?,
+                Some("batch_review_next_seat") => batch.check_deadline()?,
+                _ => batch.answer(run)?,
             }
-            self.stamp(head, Some(stamp))?;
-            run = self.host.review(head, self.previous_review.as_ref())?;
         }
-        if run["status"] == "base_stale" {
-            self.record["review_base_retry"] = run.clone();
-            return Err(run["reason"]
-                .as_str()
-                .unwrap_or("base_stale: native review basis changed after fast checks")
-                .to_owned());
-        }
-        Ok(run)
     }
 
     fn activate(&mut self) -> Result<(), String> {
@@ -529,6 +541,10 @@ mod marker_tests;
 mod lifecycle_tests;
 
 #[cfg(test)]
+#[path = "native_batch_review_tests.rs"]
+mod review_tests;
+
+#[cfg(test)]
 pub(in crate::native_writer_host) mod tests {
     use super::*;
     use crate::native_writer_host::{test_seam, Host};
@@ -701,6 +717,14 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, round.to_string()).unwrap();
+        if let Ok(text) = fs::read_to_string(dir.parent().unwrap().join(format!("answer-{round}")))
+        {
+            let mut answer =
+                crate::native_review_verdict::review_verdict(&text, &head, &["fixture.txt".into()]);
+            answer["run_id"] = json!(format!("run-reader{round}"));
+            println!("{answer}");
+            return;
+        }
         let answer = match round {
             1 => json!({"status":"base_stale","head":head,
                 "reason":"base_stale: native review basis changed after fast checks"}),

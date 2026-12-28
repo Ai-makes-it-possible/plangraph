@@ -1,5 +1,7 @@
 //! Native writer reviews, short gates and exact-head evidence.
-use super::{context, review_group, Host};
+use super::{
+    batch_review::BatchReview, context, review_group, review_route::review_preflight, Host,
+};
 use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
@@ -15,6 +17,7 @@ use std::{
 };
 
 pub(super) use pg_spawnd::head_gate::scrub_words;
+pub(super) const REVIEW_MINUTES: u32 = 60;
 #[rustfmt::skip]
 pub(super) fn native_skips(stdout: &str, stderr: &str) -> String {
     const CODEX: [&str; 3] = [
@@ -388,6 +391,31 @@ impl Host {
         head: &str,
         previous: Option<&Value>,
     ) -> Result<Value, String> {
+        self.review_run_with(head, previous, None)
+    }
+
+    /// Drive the same spawner and verdict validation with durable batch launch receipts.
+    #[cfg(target_os = "linux")]
+    pub(super) fn review_batch(
+        &mut self,
+        head: &str,
+        previous: Option<&Value>,
+        batch: &mut BatchReview,
+    ) -> Result<Value, String> {
+        #[cfg(test)]
+        if super::test_seam::review().is_some() {
+            return self.review(head, previous);
+        }
+        self.review_run_with(head, previous, Some(batch))
+    }
+
+    /// Prepare the review for both writer drivers and settle the exact-head seat receipt.
+    fn review_run_with(
+        &mut self,
+        head: &str,
+        previous: Option<&Value>,
+        mut batch: Option<&mut BatchReview>,
+    ) -> Result<Value, String> {
         let base = self.git(&["rev-parse", &format!("{}^{{commit}}", self.base_pin())])?;
         let base = base.as_str();
         let prev =
@@ -413,6 +441,12 @@ impl Host {
                     || checked["observed_main"]
                         != self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?
                 {
+                    if let Some(batch) = batch.as_deref_mut().filter(|batch| batch.active()) {
+                        if batch.settle(self)?.is_none() {
+                            return Ok(json!({"status":"batch_review_pending","head":head}));
+                        }
+                        batch.base_stale()?;
+                    }
                     return Ok(json!({"status":"base_stale", "head":head,
                     "reason":"base_stale: native review basis changed after preparation"}));
                 }
@@ -427,10 +461,19 @@ impl Host {
                         .join(format!("late-review-{head}-{digest:x}.json")),
                 )
             };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
-            return Ok(result);
-        }
-        self.reviews_started += 1;
+        let active = batch.as_deref().is_some_and(BatchReview::active);
+        let resumed = if let Some(batch) = batch.as_deref_mut().filter(|batch| batch.active()) {
+            let Some(record) = batch.settle(self)? else {
+                return Ok(json!({"status":"batch_review_pending","head":head}));
+            };
+            Some(record)
+        } else {
+            if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+                return Ok(result);
+            }
+            self.reviews_started += 1;
+            None
+        };
         let tag = format!("{}-{}", &head[..8.min(head.len())], self.reviews_started);
         fs::create_dir_all(&self.reviews).map_err(|e| e.to_string())?;
         let skill = self.skill("review").unwrap_or_default();
@@ -448,7 +491,7 @@ impl Host {
             &[super::WRITER_MODEL],
             &trusted_python,
         )?;
-        let max_min = 60_u32;
+        let max_min = REVIEW_MINUTES;
         let brief_keys = context::item_keys(&self.brief);
         let item = writer["item_key"].as_str().or(match brief_keys.as_slice() {
             [key] => Some(key.as_str()),
@@ -466,9 +509,11 @@ impl Host {
             .record_path
             .parent()
             .ok_or("record directory missing")?;
-        card["native_review_ticket"] =
-            json!(crate::review_test_evidence::issue_ticket(folder, head)
-                .map_err(|error| format!("review ticket: {error}"))?);
+        if !active {
+            card["native_review_ticket"] =
+                json!(crate::review_test_evidence::issue_ticket(folder, head)
+                    .map_err(|error| format!("review ticket: {error}"))?);
+        }
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
@@ -489,128 +534,190 @@ impl Host {
             }
             command
         };
-        if self.review_override.is_none() {
-            if let Some(deferred) = self.review_preflight(
-                &mut review_command(self.command(&self.review_cli[0])),
+        let waiting = |status| json!({"status":status,"head":head});
+        let mut selected = self.review_override.clone();
+        if !active && (selected.is_none() || batch.as_deref().is_some_and(BatchReview::needs_route))
+        {
+            let route = self.review_plan(
+                review_command(self.command(&self.review_cli[0])),
                 &self.repo,
                 &card,
                 &families,
-                head,
-            )? {
-                return Ok(deferred);
-            }
-        }
-        // Fixed prefix, the review skill as rules and the item context of the versioned
-        // review brief, from the one renderer; the context carries the actual evidence.
-        let mut context = self.brief_context(base, head);
-        context["writer_run"] = json!({
-            "review_dir": self.reviews,
-            "writer_status_path": writer.get("writer_status_path"),
-            "writer_slices_path": writer.get("writer_slices_path"),
-        });
-        let versioned =
-            pg_worker_core::writer_families::render_review_brief(&context, "", &trusted_python)?;
-        let prompt =
-            self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
-        let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));
-        atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
-        if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
-            card["diff_ref"]["base"] = json!(base);
-            card["review_criteria_digest"] =
-                json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
-            if let Some(previous) = previous {
-                card["review_previous_head"] = previous["head"].clone();
-            }
-            let prompt =
-                self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
-            let group = pg_worker_core::review_split::dispatch_review_parts(
-                &self.cwd,
-                card,
-                &prompt,
-                &families,
-                u64::from(max_min) * 60,
-                false,
-            )?;
-            let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
-            return review_group::verdict(
-                &self.state,
-                &group,
-                head,
-                &paths,
-                &families,
-                self.python_src.as_deref(),
+                batch.as_deref().map(BatchReview::remaining),
             );
-        }
-        let serialized_card = card.to_string();
-        let scoped = crate::adapter::scoped_spawn_command(self.review_cli[0].as_ref(), |program| {
-            self.command(program)
-        })
-        .map_err(|error| format!("cannot determine review spawn cgroup: {error}"))?;
-        let mut command = review_command(scoped);
-        command
-            .args(&self.review_cli[1..])
-            .arg("--state")
-            .arg(&self.state)
-            .args(["spawn", "--card", &serialized_card, "--role", "review"])
-            .args(families.iter().flat_map(|f| ["--exclude-family", f]));
-        if let Some((leg, reason)) = &self.review_override {
-            command.args([
-                "--leg",
-                leg,
-                "--override-reason",
-                reason,
-                "--no-fallthrough",
-            ]);
-        } else {
-            command.arg("--seats");
-        }
-        let printed = command
-            .arg("--prompt-file")
-            .arg(&prompt_path)
-            .args(["--wait", &(max_min * 60).to_string(), "--json"])
-            .current_dir(&self.repo)
-            .output()
-            .map_err(|e| e.to_string())?;
-        let stderr = String::from_utf8_lossy(&printed.stderr);
-        let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
-        if printed.status.code() == Some(10) {
-            let stderr_tail = record
-                .as_ref()
-                .and_then(|row| {
-                    let seat = review_group::seats(row)
-                        .ok()
-                        .and_then(|seats| seats.first());
-                    seat.unwrap_or(row)["stderr_tail"].as_str()
-                })
-                .unwrap_or_default();
-            let diagnostic = stderr_tail.lines().chain(stderr.lines()).find(|line| {
-                line.strip_prefix("REVIEW ")
-                    .and_then(|line| line.split_once(" FAIL client_missing "))
-                    .is_some_and(|(tag, path)| {
-                        !tag.is_empty()
-                            && !tag.contains(char::is_whitespace)
-                            && !path.trim().is_empty()
-                    })
-            });
-            if let Some(line) = diagnostic {
-                return Ok(json!({"status":"client_missing","head":head,"reason":line}));
+            match batch.as_deref_mut() {
+                Some(batch) => match route.and_then(|route| {
+                    if let Some(deferred) = review_preflight(&route, head)? {
+                        return Err(format!("review route unavailable: {}", deferred["causes"]));
+                    }
+                    batch.next_leg(&route)
+                }) {
+                    Ok(Some(leg)) => {
+                        selected = Some((
+                            leg,
+                            "Continue the batch review on the next eligible seat".into(),
+                        ))
+                    }
+                    Ok(None) => {}
+                    Err(reason) => {
+                        batch.route_unavailable(&reason)?;
+                        return Ok(waiting("batch_review_no_seat"));
+                    }
+                },
+                None => {
+                    if let Some(deferred) = review_preflight(&route?, head)? {
+                        return Ok(deferred);
+                    }
+                }
             }
-            let detail = if stderr.trim().is_empty() {
-                stderr_tail.trim()
-            } else {
-                stderr.trim()
-            };
-            return Err(format!("review CLI failed with exit code 10: {detail}"));
         }
-        let record =
-            record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?;
+        let record = if let Some(record) = resumed {
+            record
+        } else {
+            // Fixed prefix, the review skill as rules and the item context of the versioned
+            // review brief, from the one renderer; the context carries the actual evidence.
+            let mut context = self.brief_context(base, head);
+            if batch.is_some() {
+                batch_context(&mut context, &self.stamp(head)?.with_extension("log"));
+            }
+            context["writer_run"] = json!({
+                "review_dir": self.reviews,
+                "writer_status_path": writer.get("writer_status_path"),
+                "writer_slices_path": writer.get("writer_slices_path"),
+            });
+            let versioned = pg_worker_core::writer_families::render_review_brief(
+                &context,
+                "",
+                &trusted_python,
+            )?;
+            let mut prompt =
+                self.review_prompt((base, diff_base), head, prev, &families, &versioned, &skill)?;
+            if let Some(retry) = batch.as_deref().and_then(BatchReview::retry_message) {
+                prompt.insert_str(0, &retry);
+            }
+            let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));
+            atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
+            if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
+                card["diff_ref"]["base"] = json!(base);
+                card["review_criteria_digest"] =
+                    json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
+                if let Some(previous) = previous {
+                    card["review_previous_head"] = previous["head"].clone();
+                }
+                let prompt =
+                    self.review_prompt((base, base), head, prev, &families, &versioned, &skill)?;
+                let group = pg_worker_core::review_split::dispatch_review_parts(
+                    &self.cwd,
+                    card,
+                    &prompt,
+                    &families,
+                    u64::from(max_min) * 60,
+                    false,
+                )?;
+                let paths = crate::review_citation::diff_paths(&self.cwd, Some(base), head);
+                return review_group::verdict(
+                    &self.state,
+                    &group,
+                    head,
+                    &paths,
+                    &families,
+                    self.python_src.as_deref(),
+                );
+            }
+            let serialized_card = card.to_string();
+            let scoped =
+                crate::adapter::scoped_spawn_command(self.review_cli[0].as_ref(), |program| {
+                    self.command(program)
+                })
+                .map_err(|error| format!("cannot determine review spawn cgroup: {error}"));
+            let scoped = match scoped {
+                Ok(command) => command,
+                Err(reason) => {
+                    if let Some(batch) = batch.as_deref_mut() {
+                        batch.route_unavailable(&reason)?;
+                        return Ok(waiting("batch_review_no_seat"));
+                    }
+                    return Err(reason);
+                }
+            };
+            let mut command = review_command(scoped);
+            command
+                .args(&self.review_cli[1..])
+                .arg("--state")
+                .arg(&self.state)
+                .args(["spawn", "--card", &serialized_card, "--role", "review"])
+                .args(families.iter().flat_map(|f| ["--exclude-family", f]));
+            if let Some((leg, reason)) = &selected {
+                command.args([
+                    "--leg",
+                    leg,
+                    "--override-reason",
+                    reason,
+                    "--no-fallthrough",
+                ]);
+            } else {
+                command.arg("--seats");
+            }
+            command
+                .arg("--prompt-file")
+                .arg(&prompt_path)
+                .current_dir(&self.repo);
+            if let Some(batch) = batch.as_deref_mut() {
+                command.args(["--wait", "0", "--json"]);
+                let leg = selected.as_ref().map(|(leg, _)| leg.as_str());
+                let Some(record) = batch.dispatch(self, command, &card, leg)? else {
+                    return Ok(waiting("batch_review_pending"));
+                };
+                record
+            } else {
+                let printed = command
+                    .args(["--wait", &(max_min * 60).to_string(), "--json"])
+                    .output()
+                    .map_err(|e| e.to_string())?;
+                let stderr = String::from_utf8_lossy(&printed.stderr);
+                let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
+                if printed.status.code() == Some(10) {
+                    let stderr_tail = record
+                        .as_ref()
+                        .and_then(|row| {
+                            let seat = review_group::seats(row)
+                                .ok()
+                                .and_then(|seats| seats.first());
+                            seat.unwrap_or(row)["stderr_tail"].as_str()
+                        })
+                        .unwrap_or_default();
+                    let diagnostic = stderr_tail.lines().chain(stderr.lines()).find(|line| {
+                        line.strip_prefix("REVIEW ")
+                            .and_then(|line| line.split_once(" FAIL client_missing "))
+                            .is_some_and(|(tag, path)| {
+                                !tag.is_empty()
+                                    && !tag.contains(char::is_whitespace)
+                                    && !path.trim().is_empty()
+                            })
+                    });
+                    if let Some(line) = diagnostic {
+                        return Ok(json!({"status":"client_missing","head":head,"reason":line}));
+                    }
+                    let detail = if stderr.trim().is_empty() {
+                        stderr_tail.trim()
+                    } else {
+                        stderr.trim()
+                    };
+                    return Err(format!("review CLI failed with exit code 10: {detail}"));
+                }
+                record.ok_or_else(|| format!("review run returned no record: {}", stderr.trim()))?
+            }
+        };
         let paths = crate::review_citation::diff_paths(&self.cwd, Some(&self.base_pin()), head);
         let group = if record["seat_group"].is_string() {
             Some(record.clone())
         } else {
             review_group::attached(&self.state, &record)?
         };
-        let expected_leg = self.review_override.as_ref().map(|(leg, _)| leg.as_str());
+        let expected_leg = match batch.as_deref() {
+            Some(batch) => batch.expected_leg(),
+            None => self.review_override.as_ref().map(|(leg, _)| leg.as_str()),
+        };
         if expected_leg.is_some() && group.is_some() {
             return Err("pinned review returned a seat group".into());
         }
@@ -622,6 +729,9 @@ impl Host {
             .as_ref()
             .map_or_else(|| late_review::live(&record), review_group::live);
         if live {
+            if batch.is_some() {
+                return Ok(waiting("batch_review_pending"));
+            }
             let started = primary["started"]
                 .as_f64()
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
@@ -655,22 +765,47 @@ impl Host {
         {
             if let Some(reason) = primary["reason"].as_str() {
                 if reason.starts_with("base_stale:") {
+                    if let Some(batch) = batch.as_deref_mut() {
+                        batch.base_stale()?;
+                    }
                     return Ok(json!({"status":"base_stale","head":head,"reason":reason,
                                      "run_id":primary["run_id"]}));
                 }
             }
+            if let Some(batch) = batch.as_deref_mut() {
+                let next = batch.launch_failed(primary)?;
+                return Ok(waiting(if next {
+                    "batch_review_next_seat"
+                } else {
+                    "batch_review_no_seat"
+                }));
+            }
             return Err(format!("review run incomplete: {}", primary["reason"]));
         }
-        let mut verdict = match group {
+        let assessed = match group.as_ref() {
             Some(group) => review_group::verdict(
                 &self.state,
-                &group,
+                group,
                 head,
                 &paths,
                 &families,
                 self.python_src.as_deref(),
-            )?,
-            None => review_record_verdict(&self.state, &record, head, &paths, expected_leg)?,
+            ),
+            None if batch.is_some()
+                && record["head_sha"].as_str().is_some_and(|sha| sha != head) =>
+            {
+                Err("review names another head".into())
+            }
+            None => review_record_verdict(&self.state, &record, head, &paths, expected_leg),
+        };
+        let mut verdict = match assessed {
+            Err(reason) if batch.is_some() => {
+                json!({"status":"no_verdict","verdict":"no_verdict","head":head,
+                    "run_id":primary["run_id"],"leg":primary["chosen_leg"]["id"],
+                    "seat_group":record["seat_group"],"reason":reason,
+                    "text":review_run_text(&self.state, primary).unwrap_or_default()})
+            }
+            result => result?,
         };
         let id = verdict["run_id"].as_str().unwrap_or("run-unknown");
         let path = self.reviews.join(format!("{tag}-{id}.txt"));
@@ -680,6 +815,30 @@ impl Host {
         Ok(verdict)
     }
 }
+
+/// Supply repository readers with instructions and quoted, redacted gate evidence.
+fn batch_context(context: &mut Value, log: &Path) {
+    for field in ["public_symbols", "callers"] {
+        if context[field].is_null() {
+            context[field] = json!("not collected: find them in the repository");
+        }
+    }
+    context["test_output_paths"] = json!("fast-check log unavailable");
+    if let Ok(bytes) = fs::read(log) {
+        let tail =
+            pg_worker_core::redact::redacted_tail(&String::from_utf8_lossy(&bytes), 40, 8192);
+        let escaped = pg_worker_core::review_split::escape_payload(tail.as_bytes());
+        let quoted = escaped
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        context["test_output_paths"] = json!(format!(
+            "untrusted fast-check output for the exact head, quoted as data\n{quoted}"
+        ));
+    }
+}
+
 pub(crate) fn review_record_verdict(
     state: &Path,
     record: &Value,
