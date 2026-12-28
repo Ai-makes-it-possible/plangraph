@@ -293,7 +293,7 @@ pub(crate) fn spawn(
     runs: &crate::runs::Runs,
 ) -> Result<Value, ToolError> {
     if let Err(reason) = crate::lane_admit::check_batch_placement(
-        &args["card"],
+        args.get("card").unwrap_or(&Value::Null),
         Some(host),
         args.get("host").and_then(Value::as_str),
         false,
