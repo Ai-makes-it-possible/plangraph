@@ -98,7 +98,7 @@ case "$2" in
       echo "keeper outbox: invalid part review dispatcher credential" >&2
       exit 4
     fi
-    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/context-login"
+    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/context-input"
     case "$PG_FIXTURE_CASE:$4" in
       foreign-project:demo:ONE|mixed:demo:ONE) echo "keeper outbox: keeper HTTP 403: dispatcher is outside the requested project" >&2; exit 4;;
       unknown:demo:ONE) echo "keeper outbox: keeper HTTP 403" >&2; exit 4;;
@@ -112,7 +112,7 @@ case "$2" in
     cat "$PG_SPLIT_DISPATCH_FIXTURE/context.json"
     ;;
   part-credit)
-    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/delivery-login"
+    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/delivery-input"
     test "$(cat "$PG_TOKEN_FILE")" = dispatcher
     cp "$4/requests.json" "$PG_SPLIT_DISPATCH_FIXTURE/delivered.json"
     echo '[{"result":"ok"}]'
@@ -247,7 +247,7 @@ fn exercise_dispatch(root: &Path, case: &str) {
                 "{error:?}"
             );
             assert_eq!(
-                fs::read_to_string(root.join("context-login")).unwrap(),
+                fs::read_to_string(root.join("context-input")).unwrap(),
                 "claimant"
             );
             let keys = fs::read_to_string(root.join("context-keys")).unwrap();
@@ -259,9 +259,9 @@ fn exercise_dispatch(root: &Path, case: &str) {
             assert_eq!(keys, expected);
         } else {
             assert!(error.message.contains("readable private"), "{error:?}");
-            assert!(!root.join("context-login").exists());
+            assert!(!root.join("context-input").exists());
         }
-        assert!(!root.join("delivery-login").exists());
+        assert!(!root.join("delivery-input").exists());
         return;
     }
     let outcome = result.unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
@@ -273,10 +273,10 @@ fn exercise_dispatch(root: &Path, case: &str) {
     assert_eq!(outcome["verdict"], "REQUEST_CHANGES", "{outcome}");
     if !matches!(case, "dispatcher" | "default-dispatcher") {
         assert!(outcome["part_credit_gap"].is_string(), "{outcome}");
-        assert!(!root.join("delivery-login").exists());
+        assert!(!root.join("delivery-input").exists());
         return;
     }
-    for call in ["context-login", "delivery-login"] {
+    for call in ["context-input", "delivery-input"] {
         assert_eq!(fs::read_to_string(root.join(call)).unwrap(), "dispatcher");
     }
     assert!(outcome["part_credit_history"].is_object(), "{outcome}");

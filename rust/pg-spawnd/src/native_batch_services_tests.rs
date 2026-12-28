@@ -335,7 +335,7 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
     write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}'; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
+        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\",\"run_id\":\"%s\"}}]}}\\n' \"$PG_CLAIM_RUN_ID\"; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
     ));
     let items = vec!["demo:ONE".into()];
     // The epoch already advanced, so `release` refuses; `show` must confirm the release

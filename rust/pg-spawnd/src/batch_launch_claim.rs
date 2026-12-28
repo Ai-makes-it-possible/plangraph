@@ -858,7 +858,7 @@ pub(super) mod pending {
         test -s runs/run-fixture/pending-batch-claim.json || exit 98
         printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> claims
         touch held
-        printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
+        printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}\n' "$PG_CLAIM_RUN_ID";;
     snapshot) touch snapshot-request; sleep 20;;
     release)
         test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
