@@ -393,7 +393,8 @@ leave a waiting pick in place.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,
-the stop file, and the checks of the computer. The first dispatch requires the
+the stop file, and the checks of the computer. A fresh fleet placement that
+ranks another computer first holds the named start. The first dispatch requires the
 saved Keeper revision even if an edit restored the selected item content.
 The feeder books the dispatch before
 recording that the spawner may be called. If `feeder.off` appears while that
@@ -413,10 +414,11 @@ The spawner enforces the effective feeder writer cap under
 its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
-If the destination CPU is busy at registration, the named launch waits within its admission window with the same run ID, pick and Keeper epoch. A repeat while that command is waiting reports `pick state busy`. The launcher checks for the stop file before releasing the supervisor.
-If the starter exits during this wait, direct `batch-steps` takeover requires a
-passing CPU sample before the original cutoff, with the stop file and pick
-expiry still in force. A busy CPU leaves the run waiting.
+If the destination CPU is busy at registration, the named launch waits within its admission window with the same run ID, pick and Keeper epoch. A repeat while that command is waiting reports `pick state busy`.
+The launcher checks the stop file, pick expiry and original cutoff at supervisor
+release. Those checks also apply to a first direct `batch-steps` takeover after
+the starter exits. A takeover with a saved CPU wait requires a passing sample.
+A busy CPU leaves the run waiting.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
@@ -434,7 +436,12 @@ Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
 It records the launch result once per dispatch before settling the pick.
-After claiming, the launcher reads the item once as its claimant. It checks that
+After claiming, the launcher rereads the fleet's claims as its claimant, then
+takes a fresh snapshot for prerequisites. An overlapping scope or a parked prerequisite returns the
+launcher's exact grant. The placed launcher reserves and dispatches that epoch
+through the same Keeper start budget as a timer start. It journals the attempt
+with the owner run so the claimant can settle refused and ended starts.
+The launcher also checks that
 the first grant is the epoch immediately after the one saved at selection and
 compares the content digest, excluding ownership, timestamps and activity.
 A mismatch returns its own claim. The launcher publishes
@@ -447,9 +454,9 @@ never started a supervisor releases its token estimate, returns a refusal and
 permits one fresh authorization for the same pick when the Keeper status,
 dependencies, and launch inputs still agree with the original selection and the
 next claim epoch follows the epoch returned by that run.
-Document headings delimit the spec's open questions section. The check also
-reads apparent headings inside HTML and unclosed code fences. A question above a
-line of dashes still holds the item. A trial pick requires the Markdown and card
+The ordinary check reads ATX headings line by line. A question above a line
+of dashes still holds the item. The trial also reads indented headings and
+apparent questions inside HTML and unclosed code fences. A trial pick requires the Markdown and card
 files to match the trial's pinned `origin/main` commit. The same commit supplies
 the house rules and becomes the pick's launch base. The card supplies the write
 set and declared work on secrets still holds the pick. The named-start origin check

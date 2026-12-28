@@ -349,6 +349,7 @@ fault is listed and is no failure: a daemon whose only fault is that it runs a
 replaced program, under that program's own version. A spawner whose
 installed unit is not enabled is asked for readiness only while it runs on a host
 with the setting; a hand-started transient unit of that name is no enablement.
+The spawner's Keeper start budget journals use private same-directory file replacement.
 The host profile still restarts services whose environment changed.
 
 After every timer run, including one that installs nothing, `host-sync run`

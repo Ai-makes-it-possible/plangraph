@@ -43,8 +43,12 @@ fn install_keeper(home: &Path, item: &str) {
         "curl",
         r#"#!/bin/sh
 fields=
+body=
+body_next=
 for last do
+  if [ "$body_next" = yes ]; then body=$last; body_next=; fi
   case "$last" in fields=*) fields=${last#fields=} ;; esac
+  if [ "$last" = --data-raw ]; then body_next=yes; fi
 done
 case "$last" in
   */v1/show)
@@ -55,10 +59,29 @@ case "$last" in
     ;;
   */v1/snapshot)
     snapshot="$FIXTURE_STATE/before"
-    if [ -f "$FIXTURE_STATE/held" ]; then snapshot="$FIXTURE_STATE/after"; fi
+    if [ -f "$FIXTURE_STATE/held" ]; then
+      snapshot="$FIXTURE_STATE/after"
+      if [ -f "$FIXTURE_STATE/after-prerequisite-edit" ]; then
+        if [ -f "$FIXTURE_STATE/rival-read" ]; then
+          snapshot="$FIXTURE_STATE/after-prerequisite-edit"
+        fi
+        touch "$FIXTURE_STATE/rival-read"
+      fi
+    fi
     PICK_SNAPSHOT="$snapshot" PICK_SNAPSHOT_FIELDS="$fields" \
       "$PICK_SNAPSHOT_TEST" --exact "$PICK_SNAPSHOT_CASE" --nocapture | tail -n 1
     ;;
+  */v1/feeder_backoff\?fmt=json)
+    printf '%s\n' "$body" >> "$FIXTURE_STATE/budget-writes"
+    case "$body" in
+      *'"op":"reserve"'*)
+        if [ -f "$FIXTURE_STATE/budget-refusal" ]; then
+          printf '{"granted":false,"refusals":[{"item_key":"%s","reason":"fixture_budget_exhausted"}]}' "$FIXTURE_ITEM"
+        else printf '{"granted":true}'; fi ;;
+      *'"op":"dispatch"'*) printf '{"dispatch":true}' ;;
+      *'"op":"settle"'*) printf '{"settled":true}' ;;
+      *) exit 98 ;;
+    esac ;;
   *) exit 93 ;;
 esac
 "#,
@@ -165,9 +188,24 @@ impl LocalPick {
             .output()
             .unwrap();
         let base = std::str::from_utf8(&rev.stdout).unwrap().trim();
+        fs::create_dir_all(repo.path().join("docs/specs")).unwrap();
+        fs::write(
+            repo.path().join("docs/specs/ONE.card.yaml"),
+            "cards:\n  ONE:\n    write_set: [src/fixture.rs]\n",
+        )
+        .unwrap();
         install_keeper(home, ITEM);
-        let snapshot: Value =
+        let mut snapshot: Value =
             serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
+        snapshot["items"][0]["depends_on"] = json!(["demo:INPUT"]);
+        fs::write(home.join("before"), snapshot.to_string()).unwrap();
+        let after = home.join("after");
+        let mut claimed: Value = serde_json::from_slice(&fs::read(&after).unwrap()).unwrap();
+        claimed["items"][0]["depends_on"] = snapshot["items"][0]["depends_on"].clone();
+        claimed["items"].as_array_mut().unwrap().push(json!({
+            "key":"demo:INPUT","state":"done","owner":"fixture-owner"
+        }));
+        fs::write(after, claimed.to_string()).unwrap();
         let mut pick: chain_record::Receipt<chain_record::Pick> = serde_json::from_value(json!({
             "schema":1,"batch_id":BATCH,"writer_run_id":BATCH,"repository":"fixture/repo",
             "items":[{"key":ITEM,"revision":EDITED}],"time":"2026-12-26T11:20:45Z",
@@ -183,7 +221,8 @@ impl LocalPick {
         let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
             "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
-            "run_kind":"native-codex","writer_cap":1,"batch_steps":steps});
+            "writer_status_path":home.join("fixture-status.txt"),
+            "run_kind":"native-codex","writer_cap":1,"batch_steps":steps,"files":["src/fixture.rs"]});
         let launch = Self { state, repo, card };
         launch.store(&launch.card);
         launch
@@ -221,6 +260,81 @@ impl LocalPick {
             cmd.env("HOME", home);
         })
     }
+}
+
+/// Another writer's overlapping claim becomes visible only after this pick acquires its epoch.
+#[test]
+fn named_pick_returns_its_grant_on_a_post_claim_rival() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    let path = home.join("after");
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    snapshot["items"].as_array_mut().unwrap().push(json!({
+        "key":"demo:RIVAL","state":"claimed","epoch":29,"claimed_by":"another-writer",
+        "lease_until":"2099-01-01T00:00:00Z","note":"files: [\"src\"]"
+    }));
+    fs::write(path, snapshot.to_string()).unwrap();
+    let refusal = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(
+        refusal.contains("files_reserved_by:demo:RIVAL"),
+        "{refusal}"
+    );
+    assert!(home.join("released").is_file());
+    assert!(!home.join("held").exists());
+    assert!(!home.join("runs").join(RUN).join("record.json").exists());
+}
+
+/// A dependency can reopen after the rival read while the claimed item stays the same.
+#[test]
+fn named_pick_rechecks_prerequisites_after_claim() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    let path = home.join("after");
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    snapshot["items"][1]["state"] = json!("open");
+    fs::write(home.join("after-prerequisite-edit"), snapshot.to_string()).unwrap();
+    let refusal = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(refusal.contains("dependency_open"), "{refusal}");
+    assert!(home.join("released").is_file());
+    assert!(!home.join("held").exists());
+}
+
+/// A Keeper refusal of the post-claim budget prevents registration and returns the epoch.
+#[test]
+fn named_pick_requires_a_keeper_budget_reservation() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    fs::write(home.join("budget-refusal"), []).unwrap();
+    let refusal = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(refusal.contains("fixture_budget_exhausted"), "{refusal}");
+    assert!(home.join("released").is_file());
+    assert!(!home.join("runs").join(RUN).join("record.json").exists());
+}
+
+/// A registration fault after dispatch spends the named start on its exact epoch.
+#[test]
+fn a_named_registration_fault_settles_a_failed_start() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    let run = home.join("runs").join(RUN);
+    fs::create_dir_all(run.join("native-request.json")).unwrap();
+    let refusal = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(refusal.contains("native-request.json"), "{refusal}");
+    assert!(home.join("released").is_file());
+    assert!(!run.join("record.json").exists());
+    let writes = fs::read_to_string(home.join("budget-writes")).unwrap();
+    let operations: Vec<Value> = writes
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(operations.len(), 3, "{writes}");
+    assert_eq!(operations[0]["op"], "reserve");
+    assert_eq!(operations[0]["members"], json!([{"key":ITEM,"epoch":7}]));
+    assert_eq!(operations[1]["op"], "dispatch");
+    assert_eq!(operations[2]["op"], "settle");
+    assert_eq!(operations[2]["outcome"], "failure");
+    assert_eq!(operations[2]["attempt"], operations[1]["attempt"]);
+    assert_eq!(operations[1]["attempt"], operations[0]["attempt"]);
 }
 
 /// A carried authorization cannot substitute for the local store.

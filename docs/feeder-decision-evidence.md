@@ -10,7 +10,8 @@ observation.
 
 A hand-started [trial pick](writer-feeder.md#starting-a-trial-pick) requires an
 explicit off setting and records it on the dispatch row. The stop file still
-refuses the launch.
+refuses the launch. The owner keeps a Keeper budget attempt beside the run
+record, bound to the claimed epoch and settled from the owner outcome.
 
 The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
 these observations with the writers that run. It matches a named pick's owner

@@ -5,7 +5,7 @@ use super::{
 };
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
 use pg_worker_core::run::{
-    chain_record::SUPERVISOR_START_FAILED as START_FAILED,
+    chain_record::{Pick, Receipt, SUPERVISOR_START_FAILED as START_FAILED},
     lifecycle,
     record_file::{read_json, ReadError},
 };
@@ -79,6 +79,7 @@ pub(super) fn handoff(
     path: &Path,
     record: &Value,
     deadline: crate::lane_admit::AdmissionDeadline,
+    pick: Option<&Receipt<Pick>>,
     spawn: impl FnOnce() -> Result<(std::process::Child, File), String>,
 ) -> (Value, bool) {
     let (mut child, mut gate) = match check_starter(record).and_then(|()| spawn()) {
@@ -106,6 +107,9 @@ pub(super) fn handoff(
             return Err("writer ownership changed before handoff".into());
         }
         check_starter(record)?;
+        if let Some(pick) = pick {
+            crate::feeder_pick::check_start(pick)?;
+        }
         release_supervisor(&mut gate, record, monotonic_nanos)?;
         Ok(owned)
     });

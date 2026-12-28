@@ -1,7 +1,7 @@
 //! The reads that only choose or count work take a snapshot of bounded age.
-use super::{saved, Dispatch};
 use crate::feeder::adapters::Transport;
 use crate::feeder::{pool, Run};
+use pg_worker_core::feeder::budget::may_release_without_run;
 use std::path::Path;
 use std::time::Instant;
 
@@ -10,10 +10,7 @@ const DISCOVERY_SNAPSHOT: &str = "snapshot?fmt=json&max_age=60";
 /// The query of the inventory read. A reconcile releases the claim of a granted start without a
 /// run record once the graph shows it no longer held, so it then needs the newest graph.
 pub(in crate::feeder) fn inventory_query(state: &Path, read_only: bool) -> &'static str {
-    let may_release = !read_only
-        && saved(state)
-            .iter()
-            .any(|record| record.outcome.is_none() && record.dispatch == Dispatch::Granted);
+    let may_release = !read_only && may_release_without_run(state);
     if may_release {
         "snapshot?fmt=json"
     } else {

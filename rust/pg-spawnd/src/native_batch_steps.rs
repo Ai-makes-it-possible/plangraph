@@ -7,7 +7,7 @@ use super::{
 use crate::feeder_pick;
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Step},
+    chain_record::{self, Admission, Pick, Receipt, Step},
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
@@ -145,6 +145,12 @@ pub(crate) fn take_supervisor_with(
         .is_none()
         .then(|| crate::lane_admit::supervisor_work_deadline(&record))
         .transpose()?;
+    let pick = if gate.is_none() {
+        let run = record["run_id"].as_str().ok_or("missing writer run ID")?;
+        chain_record::read::<Pick>(state, run).map_err(|error| error.to_string())?
+    } else {
+        None
+    };
     let mut owned = record.clone();
     pin_supervisor(&mut owned)?;
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
@@ -161,6 +167,9 @@ pub(crate) fn take_supervisor_with(
             if gate.is_none() {
                 crate::lane_admit::check_supervisor_cutoff(&record)
                     .map_err(std::io::Error::other)?;
+                if let Some(pick) = &pick {
+                    feeder_pick::check_start(pick).map_err(std::io::Error::other)?;
+                }
             }
             before_append()
         },
@@ -594,6 +603,25 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
                 record,
                 feeder_pick::CpuWait::Takeover,
             )?;
+        } else if Receipt::<Pick>::check_batch_route(card)? {
+            let pick = chain_record::read::<Pick>(&state, id)
+                .map_err(|error| error.to_string())?
+                .ok_or("missing saved pick for first takeover")?;
+            crate::lane_admit::check_supervisor_cutoff(&previous)?;
+            let cutoff = crate::lane_admit::supervisor_work_deadline(&previous)?;
+            pg_worker_core::run::lifecycle::publish_recovered_checked(
+                &state,
+                &path,
+                &previous,
+                &record,
+                Some(cutoff),
+                || {
+                    crate::lane_admit::check_supervisor_cutoff(&previous)
+                        .and_then(|()| feeder_pick::check_start(&pick))
+                        .map_err(std::io::Error::other)
+                },
+            )
+            .map_err(|error| error.to_string())?;
         } else {
             pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
                 .map_err(|error| error.to_string())?;

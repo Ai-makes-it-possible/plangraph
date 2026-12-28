@@ -101,6 +101,76 @@ fn refuses_pick(feeder: &Feeder, id: &str, reason: &str) {
     assert!(!feeder.at("claims").exists(), "{row}");
 }
 
+/// A stored authorization still yields to a later placement decision for another host.
+#[test]
+fn named_pick_respects_the_current_shared_placement_winner() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let peer = "fixture-peer";
+    let registry_host = |id| {
+        json!({
+            "id":id,"class":"worker","roles":["implement"],"aliases":[],"transport":"local","os":"linux",
+            "state_dir":feeder.at(".local/state/plangraph"),
+            "caps":{"max_runs":1,"max_writers":1,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":1,"repos":{}
+        })
+    };
+    feeder.write(
+        ".config/plangraph/hosts.json",
+        json!({"version":1,"self":HOST,"hosts":[registry_host(HOST),registry_host(peer)]})
+            .to_string(),
+    );
+    fs::create_dir_all(feeder.at(".local/state/plangraph/placement-shadow")).unwrap();
+    let now = chrono::Utc::now().timestamp();
+    feeder.write(
+        ".local/state/plangraph/placement-shadow/implement.json",
+        json!({"now":now,"class":"writer","demand":{"mem_mb":4096,"cores":1.0},"hosts":[{
+            "host":peer,"ts":now,"reachable":true,"placement_open":true,
+            "mem_total_mb":65536,"mem_available_mb":64000,"mem_floor_mb":1024,
+            "cpus":8,"load1":0,"psi_cpu_avg10":0,"psi_mem_avg10":0,"swap_in_pages_per_s":0,
+            "work_free_bytes":200_u64<<30,"cargo_free_bytes":190_u64<<30,"cargo_slots_free":1,
+            "capabilities":{"checked_at":now,"sandbox_ok":true,"tools_ok":true,
+                "tokens_ok":true,"trust_ok":true,"keeper_ok":true,"run_root_ok":true}
+        }]})
+        .to_string(),
+    );
+    let build = feeder.at("build-mount");
+    fs::create_dir_all(build.join("plangraph/cargo-target")).unwrap();
+    let ordinary = feeder
+        .command()
+        .args(["feed", "--once", "--dry-run", "--live-facts"])
+        .env("PG_TEST_BUILD_MOUNT", &build)
+        .env("PLANGRAPH_BUILD_MOUNTS", &build)
+        .output()
+        .unwrap();
+    let row: Value = serde_json::from_slice(&ordinary.stdout).unwrap();
+    assert_eq!(row["placement"]["winner"], peer, "{row}");
+    assert_eq!(row["reason"], "another_host_ranked_first", "{row}");
+    let named = start_pick_command(&feeder, &id)
+        .env("PG_TEST_BUILD_MOUNT", &build)
+        .env("PLANGRAPH_BUILD_MOUNTS", &build)
+        .output()
+        .unwrap();
+    let row: Value = serde_json::from_slice(&named.stdout).unwrap();
+    assert_eq!(named.status.code(), Some(2), "{row}");
+    assert_eq!(row["reason"], "another_host_ranked_first", "{row}");
+    assert!(!feeder.at("spawns").exists(), "{row}");
+}
+
+/// A named start requires the existing start bookings to be readable.
+#[test]
+fn named_pick_refuses_an_unreadable_start_journal() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let journal = format!("{STATE}/starts.jsonl");
+    feeder.write(&journal, "damaged journal row\n");
+    refuses_pick(&feeder, &id, "start_record_unreadable");
+    assert_eq!(
+        fs::read_to_string(feeder.at(&journal)).unwrap(),
+        "damaged journal row\n"
+    );
+}
+
 #[test]
 fn a_pick_missing_from_this_computer_is_refused() {
     let feeder = trial_feeder();

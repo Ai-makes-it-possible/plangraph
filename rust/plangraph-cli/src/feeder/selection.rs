@@ -2,73 +2,11 @@ use super::*;
 use std::collections::BTreeSet;
 
 mod choice;
-mod prerequisites;
 pub(super) use choice::{bound_open_pulls, drop_never_taken, started};
+mod prerequisites;
+pub use pg_worker_core::feeder::task::decode_task;
 pub(super) use prerequisites::Prerequisites;
 
-/// Current keeper folds unknown create fields into `note` as `name: JSON/value`.
-/// Decode only explicit metadata labels; never infer scope or PRs from prose.
-pub fn decode_task(v: &Value) -> Result<Task, String> {
-    let mut v = v.clone();
-    if !v.is_object() {
-        return Err("invalid keeper item".into());
-    }
-    if v.get("note")
-        .is_some_and(|n| !n.is_null() && !n.is_string())
-    {
-        return Err("invalid keeper note".into());
-    }
-    if v.get("context")
-        .is_some_and(|c| !c.is_null() && !c.is_object())
-    {
-        return Err("invalid keeper context".into());
-    }
-    let explicit: BTreeSet<String> = v
-        .as_object()
-        .expect("checked object")
-        .iter()
-        .filter(|(_, v)| !v.is_null())
-        .map(|(k, _)| k.clone())
-        .collect();
-    let note = v["note"].as_str().unwrap_or("").to_string();
-    for line in note.lines() {
-        let Some((name, value)) = line.split_once(": ") else {
-            continue;
-        };
-        if !matches!(
-            name,
-            "files"
-                | "pr_state"
-                | "pr"
-                | "pr_url"
-                | "pr_number"
-                | "pull_request"
-                | "open_pr"
-                | "ci_fix"
-                | "in_merge_batch"
-                | "merge_batch"
-                | "category"
-        ) {
-            continue;
-        }
-        if explicit.contains(name) {
-            continue;
-        }
-        v[name] = serde_json::from_str(value).unwrap_or_else(|_| json!(value));
-    }
-    if let Some(path) = v["files"].as_str() {
-        v["files"] = if path.is_empty() {
-            json!([])
-        } else {
-            json!([path])
-        };
-    }
-    let task: Task = serde_json::from_value(v).map_err(|_| "invalid keeper item metadata")?;
-    if task.key.is_empty() || !task.key.contains(':') {
-        return Err("invalid keeper item key".into());
-    }
-    Ok(task)
-}
 pub fn validate_ready(ready: &Value) -> Result<(), String> {
     ready["items"].as_array().ok_or("ready missing items")?;
     for group in ["needs_reconcile", "in_progress"] {

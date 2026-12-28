@@ -4,7 +4,7 @@ For a Linux writer card with `batch_steps` and no supplied epochs, the placed la
 
 A repeated batch ID replays its registration after any in-progress handoff or rollback. The replay reports a saved handoff or a run already bound to the runner while the worktree is still being prepared. Without a batch ID, the original card and prompt identify the retry. The launcher saves a private receipt with the Keeper request key before sending it and saves the returned epochs before reading the revision snapshot. Registration allows up to 155 seconds in all and reserves 45 seconds for rollback. Rollback closes the release channel, checks ownership, fences the failed start and returns the saved epochs without waiting for the child or journal. A failed launch retains its run ID. Maintenance or a retry settles deferred publication and retries any unconfirmed release. A replacement starts only after release is confirmed. An unreadable receipt names the run and refuses the launch.
 
-For a trial pick the local spawner uses its Keeper login for the claim and cleanup. The authorization records who gave the start. After the release byte the supervisor logs a failed start publication, enters the runner and retries publication at the next saved step. If the supervisor ends before that step, the owner journal still uses the launcher's release receipt as evidence of the start.
+For a trial pick the local spawner uses its Keeper login for the claim, start budget and cleanup. It checks live rival scopes and prerequisites after acquiring the epoch, then saves the budget reservation and dispatch before publishing admission. The authorization records who gave the start. After the release byte the supervisor logs a failed start publication, enters the runner and retries publication at the next saved step. If the supervisor ends before that step, the owner journal still uses the launcher's release receipt as evidence of the start.
 
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs through Keeper's epoch-fenced operations with an l1 or worker login. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. The daemon maintains these successful claims through landing for up to 48 hours without a landing receipt. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 
@@ -17,6 +17,8 @@ admission with a passing CPU sample can resume under pressure, including before
 its first saved step. A named pick with a saved `writer-start` wait needs a
 passing sample before its supervisor can run any step. Direct takeover samples
 once within the original cutoff and refuses if CPU remains busy.
+Every first named takeover checks the original cutoff, stop file and pick expiry,
+including a takeover after the CPU wait has been cleared.
 An explicit supervisor checks the cutoff while waiting for the journal and after
 publishing ownership. Expiry fences the start and returns its saved grants.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.

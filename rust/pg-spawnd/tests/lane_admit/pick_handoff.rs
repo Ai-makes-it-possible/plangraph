@@ -70,6 +70,12 @@ fn local_feeder() -> Feeder {
 for arg do
     case "$arg" in --write-out) exec "$HOME/bin/feeder-curl" "$@" ;; esac
 done
+case "$arg" in
+    */v1/snapshot)
+        if [ -f "$HOME/stop-during-admission" ] && [ -f "$FIXTURE_STATE/held" ]; then
+            touch "$HOME/.config/plangraph/feeder.off"
+        fi ;;
+esac
 exec "$FIXTURE_STATE/curl" "$@"
 "#,
     );
@@ -129,6 +135,43 @@ code=$?
 exit "$code"
 "#);
     feeder.with_spawner_login(owner_input.to_str().unwrap())
+}
+
+/// A pick that passed the first CPU sample still rechecks the stop file at handoff.
+#[test]
+fn a_named_pick_stops_when_the_feeder_stops_during_admission() {
+    let feeder = local_feeder();
+    let build = tempfile::tempdir().unwrap();
+    let (code, trial) = feed(
+        &feeder,
+        build.path(),
+        &["--dry-run", "--record-shadow", "--live-facts"],
+    );
+    assert_eq!(code, 0, "{trial}");
+    let id = trial["waiting_pick"]["id"].as_str().unwrap();
+    feeder.write("stop-during-admission", []);
+    let (code, refusal) = feed(&feeder, build.path(), &["--start-pick", id]);
+    assert_eq!(code, 2, "{refusal}; {}", spawn_diagnostic(&feeder));
+    assert!(feeder.at(".local/state/plangraph/released").is_file());
+    assert!(!feeder.at(".local/state/plangraph/held").exists());
+    let operations = budget_operations(&feeder);
+    assert_eq!(operations.len(), 3, "{operations:?}");
+    assert_eq!(operations[0]["op"], "reserve");
+    assert_eq!(operations[1]["op"], "dispatch");
+    assert_eq!(operations[2]["op"], "settle");
+    assert_eq!(operations[2]["outcome"], "capacity");
+    assert_eq!(operations[0]["members"], json!([{"key":KEY,"epoch":7}]));
+    assert_eq!(operations[1]["attempt"], operations[0]["attempt"]);
+    assert_eq!(operations[2]["attempt"], operations[0]["attempt"]);
+}
+
+/// Read the Keeper budget operations received for the owner's exact claim.
+fn budget_operations(feeder: &Feeder) -> Vec<Value> {
+    fs::read_to_string(feeder.at(".local/state/plangraph/budget-writes"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
 }
 
 /// Use the real feeder command with the integration-test build mount probe.
@@ -563,6 +606,17 @@ fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
 /// Recover the real admission left by a launcher killed during its CPU wait.
 #[test]
 fn a_waiting_pick_takeover_requires_cpu_before_starting() {
+    check_waiting_pick_takeover(false);
+}
+
+/// Once CPU clearance is durable, the original cutoff and expiry still govern first takeover.
+#[test]
+fn a_cleared_pick_takeover_rechecks_cutoff_and_expiry() {
+    check_waiting_pick_takeover(true);
+}
+
+/// Interrupt a real admission and exercise the saved first-start entry point.
+fn check_waiting_pick_takeover(cleared: bool) {
     let feeder = local_feeder();
     let build = tempfile::tempdir().unwrap();
     let (code, trial) = feed(
@@ -653,6 +707,35 @@ exec "$HOME/bin/pg-spawnd-real" "$@"
         takeover.args([flag, value]);
     }
 
+    if cleared {
+        let mut prior = read_json(&record).unwrap();
+        prior["capacity_wait"] = Value::Null;
+        fs::write(&record, prior.to_string()).unwrap();
+        let pick_path = directory.join("chain/pick.json");
+        let mut pick = read_json(&pick_path).unwrap();
+        pick["created"] = json!("2026-01-01T00:00:00Z");
+        pick["expires"] = json!("2026-01-01T00:01:00Z");
+        fs::write(&pick_path, pick.to_string()).unwrap();
+        let refused = takeover.output().unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("pick_expired"),
+            "{refused:?}"
+        );
+        assert!(!steps.exists());
+        assert_eq!(read_json(&record).unwrap(), prior);
+        prior["registration_work_deadline_ns"] = json!(1);
+        fs::write(&record, prior.to_string()).unwrap();
+        let refused = takeover.output().unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("writer admission timed out"),
+            "{refused:?}"
+        );
+        assert!(!steps.exists());
+        assert_eq!(read_json(&record).unwrap(), prior);
+        return;
+    }
     let refused = takeover.output().unwrap();
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(

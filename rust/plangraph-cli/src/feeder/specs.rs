@@ -1,7 +1,9 @@
 //! Spec admission: a feeder writer gets the write set of the item's spec card as its files.
 use super::Task;
 use crate::spec::prerequisite_git::{Inventory, Source};
-use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
+pub(super) use pg_worker_core::feeder::spec::write_set;
+use pg_worker_core::feeder::spec::{card_entry, card_write_set, spec_stem};
+use pg_worker_core::run::record::normalize_item_key;
 use pg_worker_core::test_postgres::{parse_card, Requirements};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -62,16 +64,6 @@ fn read_spec(repo: &Path, bare: &str) -> std::io::Result<String> {
     std::fs::read_to_string(repo.join("docs/specs").join(format!("{bare}.md")))
 }
 
-/// Use the normalized bare item ID as a file stem only after validating the qualified key.
-fn spec_stem(key: &str) -> Option<String> {
-    if !valid_item_key(key) {
-        return None;
-    }
-    normalize_item_key(key)
-        .split_once(':')
-        .map(|(_, bare)| bare.to_owned())
-}
-
 /// Whether a whole answer is `none`, with at most list marks, emphasis and a final period.
 fn says_none(answer: &str) -> bool {
     let answer = answer.trim_matches(|c: char| c.is_whitespace() || "-*_.".contains(c));
@@ -81,6 +73,39 @@ fn says_none(answer: &str) -> bool {
 /// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
 /// under its own heading or under one of its subsections.
 fn has_open_question(spec: &str) -> bool {
+    // The heading depth of the open section being read.
+    let mut section = None;
+    // The text under the last heading of that section.
+    let mut answer = Vec::new();
+    // The added heading closes the last answer.
+    for line in spec.lines().chain(["#"]) {
+        let title = line.trim_start_matches('#');
+        let depth = line.len() - title.len();
+        if depth == 0 || !(title.is_empty() || title.starts_with(char::is_whitespace)) {
+            let text = line.trim_start_matches(['-', '*', ' ']).trim();
+            if section.is_some() && !text.is_empty() {
+                answer.push(text);
+            }
+            continue;
+        }
+        if !answer.is_empty() && !says_none(&answer.join(" ")) {
+            return true;
+        }
+        answer.clear();
+        // A deeper heading belongs to the open section, whatever its title says.
+        if section.is_none_or(|open| depth <= open) {
+            let title = title.trim_start().to_ascii_lowercase();
+            section = ["open question", "open point", "question"]
+                .iter()
+                .any(|heading| title.starts_with(heading))
+                .then_some(depth);
+        }
+    }
+    false
+}
+
+/// Apply the additional Markdown heading rules of a stored trial pick.
+fn pick_has_open_question(spec: &str) -> bool {
     let Ok(headings) = pg_ctx::nav::document_headings(spec) else {
         return true;
     };
@@ -88,10 +113,11 @@ fn has_open_question(spec: &str) -> bool {
     let mut body = 0;
     let open_answer = |answer: &str| !answer.trim().is_empty() && !says_none(answer);
     for heading in headings {
-        if section.is_some()
-            && (open_answer(&spec[body..heading.bytes.start])
-                || heading.setext && heading.title.contains('?'))
-        {
+        // A dashed line inside an answer cannot close the question section.
+        if section.is_some() && heading.setext {
+            continue;
+        }
+        if section.is_some() && open_answer(&spec[body..heading.bytes.start]) {
             return true;
         }
         body = heading.bytes.end;
@@ -131,46 +157,6 @@ fn open_approvals(card: &saphyr::Yaml) -> bool {
                     .any(|row| row.as_str().is_none_or(|row| !says_none(row)))
             })
     })
-}
-
-/// Read the write set of the YAML spec card for this qualified key.
-pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, String> {
-    let bare = spec_stem(key).ok_or("no_spec: item key cannot name a spec card")?;
-    let path = repo.join("docs/specs").join(format!("{bare}.card.yaml"));
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("no_spec: spec card unreadable: {e}")),
-    };
-    let card = parse_card(&text).map_err(|reason| format!("no_spec: {reason}"))?;
-    let entry = card_entry(&card, &bare).ok_or("no_spec: spec card names no write_set")?;
-    card_write_set(entry).map(Some)
-}
-
-/// Select the card for the requested item.
-fn card_entry<'a, 'text>(
-    card: &'a saphyr::Yaml<'text>,
-    bare: &str,
-) -> Option<&'a saphyr::Yaml<'text>> {
-    card.as_mapping_get("cards")?.as_mapping_get(bare)
-}
-
-/// Normalize every entry in the requested item's write set.
-fn card_write_set(entry: &saphyr::Yaml<'_>) -> Result<Vec<String>, String> {
-    let entries = entry
-        .as_mapping_get("write_set")
-        .and_then(saphyr::Yaml::as_sequence)
-        .filter(|files| !files.is_empty())
-        .ok_or("no_spec: spec card names no write_set")?;
-    entries
-        .iter()
-        .map(|file| {
-            file.as_str()
-                .and_then(super::scope::normalized)
-                .map(std::borrow::Cow::into_owned)
-                .ok_or_else(|| "no_spec: write_set has an invalid file".to_owned())
-        })
-        .collect()
 }
 
 /// A card without a text is no specification; an open question holds only a tier high item.
@@ -235,6 +221,7 @@ fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {
         ),
         ("### Open questions\nShould it retry?\n", true),
         ("## Open questions\n\nWhich host should run?\n---\n", true),
+        ("## Open questions\n\nThe owner still needs to choose a host\n---\n", true),
         (
             "## Questions\n\nProposals for the owner to confirm.\n",
             true,
@@ -340,7 +327,7 @@ pub(super) fn pick_refusal(
             return Err("spec_not_on_main");
         }
     }
-    if has_open_question(&spec) {
+    if pick_has_open_question(&spec) || (row["review_tier"] == "high" && has_open_question(&spec)) {
         return Err("waits_for_owner");
     }
     let card = parse_card(&text).map_err(|_| "item_changed")?;

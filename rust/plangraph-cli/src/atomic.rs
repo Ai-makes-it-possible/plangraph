@@ -1,4 +1,6 @@
 //! Same-directory atomic replacement. The caller holds a per-target lock.
+pub use pg_worker_core::atomic_replace::{regular, write};
+pub(crate) use pg_worker_core::atomic_replace::{replace_with, stage_replacement};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -12,17 +14,6 @@ pub fn private_options() -> OpenOptions {
         options.mode(0o600);
     }
     options
-}
-
-pub fn regular(path: &Path) -> io::Result<()> {
-    match fs::symlink_metadata(path) {
-        Ok(m) if !m.is_file() || m.file_type().is_symlink() => {
-            Err(io::Error::other("target must be a regular file"))
-        }
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e),
-    }
 }
 
 pub fn lock(path: &Path) -> io::Result<File> {
@@ -141,10 +132,6 @@ fn lock_within(
     Ok(file)
 }
 
-pub fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    write_with(path, bytes, |_| Ok(()))
-}
-
 /// Replace a file that other readers share (a tracked file): the replacement keeps the
 /// existing file's permissions instead of the private temp file's 0600.
 pub fn write_keeping_permissions(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -210,34 +197,6 @@ pub(crate) fn copy(from: &Path, to: &Path) -> io::Result<()> {
         io::copy(&mut source, file)?;
         file.set_permissions(permissions)
     })
-}
-
-/// Stage file contents next to their destination before replacing the name.
-fn replace_with(path: &Path, prepare: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
-    regular(path)?;
-    stage_replacement(path, prepare)
-}
-
-/// Atomically publish a staged file after the caller validates the destination type.
-pub(crate) fn stage_replacement(
-    path: &Path,
-    prepare: impl FnOnce(&mut File) -> io::Result<()>,
-) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::other("missing parent"))?;
-    let parent = if parent.as_os_str().is_empty() {
-        Path::new(".")
-    } else {
-        parent
-    };
-    let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    prepare(file.as_file_mut())?;
-    file.as_file().sync_all()?;
-    file.persist(path).map_err(|e| e.error)?;
-    #[cfg(unix)]
-    File::open(parent)?.sync_all()?;
-    Ok(())
 }
 
 pub fn backup(path: &Path, bytes: &[u8]) -> io::Result<()> {

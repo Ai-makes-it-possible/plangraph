@@ -128,43 +128,8 @@ fn snapshot_rows(env: &Env, repo: &Path, latest: &str) -> Command {
     cmd.args(["-c", "import json, sys; from plangraph.routing_support.quota_snapshots import fetch_snapshot_rows; print(json.dumps(fetch_snapshot_rows(latest=sys.argv[1])))", latest]);
     cmd
 }
-pub trait Transport {
-    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String>;
-    fn call_before(
-        &self,
-        verb: &str,
-        body: Option<Value>,
-        _end: Option<Instant>,
-    ) -> Result<Value, String> {
-        self.call(verb, body)
-    }
-    /// `call_before`, saying also whether a failed request had left this host. A transport
-    /// that cannot tell reports it as sent.
-    fn send(
-        &self,
-        verb: &str,
-        body: Option<Value>,
-        end: Option<Instant>,
-    ) -> Result<Value, CallError> {
-        self.call_before(verb, body, end)
-            .map_err(|error| CallError {
-                sent: true,
-                fault: false,
-                error,
-            })
-    }
-    /// The login that claims, when it is not the one that reads.
-    fn claimant(&self) -> Option<&dyn Transport> {
-        None
-    }
-}
-/// A request that got no usable reply.
-pub struct CallError {
-    pub sent: bool,
-    /// An unsent request that a definite local fault stopped, not a deadline or the network.
-    pub fault: bool,
-    pub error: String,
-}
+pub use pg_worker_core::feeder::budget::{CallError, Transport};
+
 pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
     release_before(keeper, key, epoch, source_deadline())
 }

@@ -40,9 +40,10 @@ the error. The compatibility adapter reserves registration exit 3 for place wait
 An authorized named feeder pick can wait inside registration when CPU pressure
 or load blocks its start. The launcher publishes the pick and admission and
 retains the writer place and Keeper epoch. The saved CPU wait must clear in the
-owner record before any start. Takeover after a starter exits rechecks CPU
-within the same cutoff and honors the stop file and the pick's expiry. A CPU
-refusal leaves the run available for another takeover or abandoned-claim cleanup.
+owner record before any start. A takeover with a pending wait rechecks CPU.
+Every first takeover and supervisor release honors the original cutoff, stop file
+and pick expiry. A CPU refusal leaves the run available for another takeover
+or abandoned-claim cleanup.
 
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal

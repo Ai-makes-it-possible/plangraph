@@ -2,7 +2,13 @@
 use pg_worker_core::run::chain_record::{self, Admission, Pick, Receipt};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+#[cfg(target_os = "linux")]
+use std::collections::BTreeMap;
 use std::path::Path;
+
+#[cfg(target_os = "linux")]
+#[path = "feeder_pick_budget.rs"]
+pub(crate) mod budget;
 
 /// Check the original pick and brief as values before its named registration can claim or replay.
 pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>>, String> {
@@ -73,6 +79,19 @@ pub(crate) fn waiting_for_writer_cpu(record: &Value) -> bool {
     record["capacity_wait"]["phase"] == WRITER_START_PHASE
 }
 
+/// Recheck the stop file and expiry of a named start at its final authorization boundary.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_start(pick: &Receipt<Pick>) -> Result<(), String> {
+    let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
+    if pg_worker_core::host_launch::feeder_off(Path::new(&home)) {
+        return Err("kill_switch".into());
+    }
+    if chrono::Utc::now() >= pick.detail.expires {
+        return Err("pick_expired".into());
+    }
+    Ok(())
+}
+
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy)]
 pub(crate) enum CpuWait {
@@ -90,13 +109,9 @@ pub(crate) fn wait_for_cpu(
     mut next: Value,
     mode: CpuWait,
 ) -> Result<Value, String> {
-    use pg_worker_core::{
-        host_launch::feeder_off,
-        run::{lifecycle, record_file::read_json},
-    };
+    use pg_worker_core::run::{lifecycle, record_file::read_json};
     use std::time::{Duration, Instant};
 
-    let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
     let run = record["run_id"].as_str().ok_or("missing pick run ID")?;
     let pick = chain_record::read::<Pick>(state, run)
         .map_err(|error| error.to_string())?
@@ -107,13 +122,7 @@ pub(crate) fn wait_for_cpu(
         if matches!(mode, CpuWait::Starter) {
             crate::lane_admit::check_starter(record)?;
         }
-        if feeder_off(Path::new(&home)) {
-            return Err("kill_switch".into());
-        }
-        if chrono::Utc::now() >= pick.detail.expires {
-            return Err("pick_expired".into());
-        }
-        Ok::<(), String>(())
+        check_start(&pick)
     };
     loop {
         eligible()?;
@@ -208,4 +217,37 @@ pub(crate) fn revision(
         return Err(changed());
     }
     Ok(vec![item.revision.clone()])
+}
+
+/// Recheck the placed claim against the ordinary feeder's fleet scope and prerequisite rules.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_claim(
+    repo: &Path,
+    card: &Value,
+    snapshot: &Value,
+    claims: &BTreeMap<String, u64>,
+    items: &[String],
+    deadline: std::time::Instant,
+) -> Result<(), String> {
+    use pg_worker_core::feeder::{prerequisites::Prerequisites, spec};
+
+    let [item] = items else {
+        return Err("pick must name one item".into());
+    };
+    let files = spec::write_set(repo, item)?.ok_or("pick spec write set missing")?;
+    if card["files"] != serde_json::json!(files) {
+        return Err("pick spec write set changed".into());
+    }
+    if let Some(rival) = spec::rival(repo, snapshot, item, &files, items)? {
+        return Err(format!("files_reserved_by:{rival}"));
+    }
+    let prerequisites = pg_spawnd::lane_keeper::claim_snapshot(deadline, true)?;
+    let parked = Prerequisites::read(&prerequisites)?.parked_claims(claims);
+    if let Some(row) = parked.first() {
+        let reason = row["reason"]
+            .as_str()
+            .unwrap_or("prerequisite_authority_missing");
+        return Err(reason.into());
+    }
+    Ok(())
 }

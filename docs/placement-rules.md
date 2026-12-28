@@ -89,6 +89,7 @@ writer in 24 hours. Named feeder picks carry that cap into native batch registra
 the target spawner enforces it under the admission lock. The spawner counts every
 run record of the computer that holds a writer place against that cap: native
 writers, hand runs, fleet sessions and controllers. The fleet sampler uses the same record rule.
+The named start also checks rival file scopes after acquiring its Keeper claim.
 Review, research, queued, unknown, stopped, ended, released and remote records
 are excluded from the count. A hand registration takes the same lock, so it lands before
 the count or after the saved record. At the cap the start takes the full-place

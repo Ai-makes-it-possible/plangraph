@@ -307,16 +307,39 @@ fn start(
     }
     git(&["check-ref-format", &branch])?;
     let host = crate::lane_admit::local_batch_host();
-    let service = services(repo.clone(), batch, base.clone(), run, repository);
+    let service = services(repo.clone(), batch, base.clone(), run, repository.clone());
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
     let pick = Receipt::<chain_record::Pick>::from_batch_card(card)?;
     let finish = |grants: &[Grant]| {
+        let epochs = grants
+            .iter()
+            .map(|grant| (grant.key.clone(), grant.epoch))
+            .collect();
         let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work, pick.is_some())?;
         let revisions = Services::admission_revisions(items, &claimant, grants, &snapshot)?;
         let revisions = match pick {
-            Some(pick) => crate::feeder_pick::revision(state, pick, &snapshot)?,
+            Some(pick) => {
+                let revisions = crate::feeder_pick::revision(state, pick, &snapshot)?;
+                crate::feeder_pick::check_claim(
+                    &repository,
+                    card,
+                    &snapshot,
+                    &epochs,
+                    items,
+                    deadline.work,
+                )?;
+                crate::feeder_pick::budget::dispatch(
+                    state,
+                    run,
+                    &host,
+                    card,
+                    &epochs,
+                    deadline.work,
+                )?;
+                revisions
+            }
             None => revisions,
         };
         if Instant::now() >= deadline.work {
@@ -344,10 +367,7 @@ fn start(
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
                 launch_claimed: Some(items.iter().cloned().collect()),
-                epochs: grants
-                    .iter()
-                    .map(|grant| (grant.key.clone(), grant.epoch))
-                    .collect(),
+                epochs,
                 branch,
                 base_commit: base.clone(),
                 computer: host,
@@ -645,7 +665,7 @@ pub(super) mod pending {
                         .admission_published(state, run)
                         .is_ok_and(|published| !published)
                     {
-                        self.release(state, run, service, deadline.end)
+                        self.release(state, run, service, error, deadline.end)
                             .map_err(|cleanup| {
                                 format!("{error}; claim release failed: {cleanup}")
                             })?;
@@ -698,6 +718,7 @@ pub(super) mod pending {
             state: &Path,
             run: &str,
             service: &Services,
+            reason: &str,
             deadline: Instant,
         ) -> Result<(), String> {
             if self.grants.as_ref().is_some_and(Vec::is_empty) {
@@ -716,6 +737,14 @@ pub(super) mod pending {
             for grant in self.grants.as_ref().expect("acknowledged grants") {
                 service.release(grant, Some(deadline))?;
             }
+            let epochs = self
+                .grants
+                .as_deref()
+                .unwrap_or_default()
+                .iter()
+                .map(|grant| (grant.key.clone(), grant.epoch))
+                .collect();
+            crate::feeder_pick::budget::unpublished(state, run, &epochs, reason, deadline);
             Self::remove(state, run)
         }
 
@@ -802,7 +831,13 @@ pub(super) mod pending {
             return PendingClaim::remove(state, run);
         }
         let service = service(&pending);
-        pending.release(state, run, &service, deadline)
+        pending.release(
+            state,
+            run,
+            &service,
+            "writer registration did not finish",
+            deadline,
+        )
     }
 
     #[cfg(test)]

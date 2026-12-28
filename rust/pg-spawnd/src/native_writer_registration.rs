@@ -89,18 +89,19 @@ pub(super) fn register(
             .expect("validated registered run")
             .join("record.json");
         let handed_off = if response["registration"][1] == true {
-            let (registered, handed_off) = handoff(state, &path, record, deadline, || {
-                if feeder_pick::waiting_for_writer_cpu(record) {
-                    feeder_pick::wait_for_cpu(
-                        state,
-                        &path,
-                        record,
-                        record.clone(),
-                        feeder_pick::CpuWait::Starter,
-                    )?;
-                }
-                spawn_supervisor(&path, || check_supervisor_cutoff(record))
-            });
+            let (registered, handed_off) =
+                handoff(state, &path, record, deadline, pick.as_ref(), || {
+                    if feeder_pick::waiting_for_writer_cpu(record) {
+                        feeder_pick::wait_for_cpu(
+                            state,
+                            &path,
+                            record,
+                            record.clone(),
+                            feeder_pick::CpuWait::Starter,
+                        )?;
+                    }
+                    spawn_supervisor(&path, || check_supervisor_cutoff(record))
+                });
             response["registration"][0] = registered;
             handed_off
         } else {
@@ -254,6 +255,10 @@ fn register_before(
             .map(|record| response(record, true))
     })();
     if let Err(error) = &saved {
+        #[cfg(target_os = "linux")]
+        if pick.is_some() {
+            feeder_pick::budget::refuse_admission(state, run, error, deadline.end);
+        }
         release(
             state,
             run,

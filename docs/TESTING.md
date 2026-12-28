@@ -35,6 +35,7 @@ the whole PostgreSQL partition runs when the queue selects that suite.
 The workflow tests cover push, merge queue, schedule and manual dispatch triggers.
 Writer admission tests set `PLANGRAPH_PROC_ROOT` to a shared idle sample and
 use private busy samples to test refusals, claim return and resume.
+The B15 priority fixtures use the same normalized scope rules as feeder claim admission.
 The shared replay uses real Git commits to check queue selection and the full
 fallback. Gate tests reject a narrower suite or package list and cover the
 first landing with a comparison base that still requires full coverage. These jobs install the pinned

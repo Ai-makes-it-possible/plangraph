@@ -221,16 +221,16 @@ pub fn claim_snapshot(deadline: Instant, pick_inputs: bool) -> Result<Value, Str
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
-    let mut args = vec![
-        "--fail",
-        "--get",
-        "--data-urlencode",
-        "open=1",
+    let mut args = vec!["--fail", "--get"];
+    if !pick_inputs {
+        args.extend(["--data-urlencode", "open=1"]);
+    }
+    args.extend([
         "--data-urlencode",
         "blocks=items",
         "--data-urlencode",
         "fmt=json",
-    ];
+    ]);
     if !pick_inputs {
         args.extend([
             "--data-urlencode",
@@ -248,6 +248,53 @@ pub fn claim_snapshot(deadline: Instant, pick_inputs: bool) -> Result<Value, Str
             .min(Duration::from_secs(15)),
         true,
     )
+}
+
+/// Send a budget operation with the same Keeper login used for the placed claim.
+#[cfg(target_os = "linux")]
+pub struct StartBudget;
+
+#[cfg(target_os = "linux")]
+impl pg_worker_core::feeder::budget::Transport for StartBudget {
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call_before(verb, body, None)
+    }
+
+    fn call_before(
+        &self,
+        verb: &str,
+        body: Option<Value>,
+        end: Option<Instant>,
+    ) -> Result<Value, String> {
+        let login = Login::from_env().ok_or("PG_URL is required for start budget")?;
+        let (url, token_file) = login.parts()?;
+        let body = body.ok_or("missing start budget operation")?.to_string();
+        let target = format!("{}/v1/{verb}", url.trim_end_matches('/'));
+        let args = [
+            "--header",
+            "Content-Type: application/json",
+            "--data-raw",
+            &body,
+            "--",
+            &target,
+        ];
+        let limit = Duration::from_secs(15);
+        let timeout = end.map_or(limit, |end| {
+            limit.min(end.saturating_duration_since(Instant::now()))
+        });
+        let reply = request(
+            Command::new("curl"),
+            token_file,
+            &args,
+            "the start budget",
+            timeout,
+            true,
+        )?;
+        if let Some(reason) = reply["error"].as_str() {
+            return Err(format!("item_refused:{reason}"));
+        }
+        Ok(reply)
+    }
 }
 
 /// Read the existing show endpoint.

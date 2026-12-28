@@ -10,6 +10,7 @@ mod test_python;
 
 pub mod activity;
 pub mod admission;
+pub mod atomic_replace;
 pub mod batch_steps;
 pub mod budget;
 pub mod bus_receipt;
@@ -41,6 +42,7 @@ pub mod events;
 pub mod executable_test_support;
 pub mod exit_class;
 pub mod exports;
+pub mod feeder;
 pub mod finalize;
 pub mod finalize_promote;
 pub mod finalize_publish;

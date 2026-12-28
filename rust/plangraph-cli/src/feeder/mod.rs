@@ -57,6 +57,8 @@ pub use launch::Launch;
 pub use launch_text::card;
 pub use writer_order::WriterBudget;
 mod policy;
+use pg_worker_core::feeder::task::null_default;
+pub use pg_worker_core::feeder::task::Task;
 pub use policy::{admit, refusals, writer_limit, Admission, HostFacts, Policy};
 pub use quota::run_status as quota_status;
 #[cfg(unix)]
@@ -72,40 +74,11 @@ pub use start_disk::{builds_to_come, may_start, next_drives, NoStart};
 use std::collections::BTreeMap;
 pub use workflow::{tick, ClaimError, SpawnError};
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct Task {
-    pub key: String,
-    #[serde(default, deserialize_with = "null_default")]
-    pub title: String,
-    #[serde(default)]
-    pub description: Option<String>,
-    #[serde(default)]
-    pub done_criteria: Value,
-    #[serde(default, deserialize_with = "null_default")]
-    pub files: Vec<String>,
-    #[serde(default)]
-    pub priority: i64,
-    #[serde(default)]
-    pub created_at: Option<String>,
-    #[serde(default)]
-    pub state: Option<String>,
-    #[serde(flatten)]
-    pub fields: BTreeMap<String, Value>,
-}
-
 /// Maximum explicit writer roster accepted by spawn admission.
 pub const MAX_BATCH_ITEMS: usize = batch_admission::MAX_ITEMS;
 pub const TICK_WORK_SECS: u64 = 60;
 pub const TICK_LAUNCH_SECS: u64 = 80;
 pub const TICK_DEADLINE_SECS: u64 = 100;
-fn null_default<'de, D, T>(de: D) -> Result<T, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de> + Default,
-{
-    Ok(Option::<T>::deserialize(de)?.unwrap_or_default())
-}
-
 const BRIEF_METADATA: [&str; 6] = [
     "pr",
     "pr_url",

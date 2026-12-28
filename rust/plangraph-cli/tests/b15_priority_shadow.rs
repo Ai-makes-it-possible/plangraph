@@ -1,12 +1,7 @@
 mod b15_priority_support;
 use b15_priority_support as priority;
+use pg_worker_core::feeder::scope;
 use serde_json::{json, Value};
-
-#[path = "../src/paths.rs"]
-#[allow(dead_code)] // The standalone replay uses the path helpers through scope.rs.
-mod paths;
-#[path = "../src/feeder/scope.rs"]
-mod scope;
 
 const SAVED_PASS: &str = include_str!("fixtures/b15-priority-pass.json");
 

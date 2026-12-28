@@ -95,7 +95,8 @@ pub(crate) fn maintain_batch_claim(state: &Path, run: &str, path: &Path) -> Resu
             run,
             state.into(),
         )
-    })
+    })?;
+    crate::feeder_pick::budget::reconcile(state, run, path)
 }
 
 /// Reserve maintenance ownership once a launcher or explicit recovery creates state.
@@ -497,6 +498,15 @@ fn abort_admission(
     deadline: Instant,
     defer_notification: bool,
 ) -> Result<(), String> {
+    if defer_notification {
+        crate::feeder_pick::budget::refused(
+            state,
+            &admission.common.writer_run_id,
+            &admission.detail.epochs,
+            reason,
+            Some(deadline),
+        );
+    }
     let service = launch_claim::services(
         admission.common.repository.clone(),
         &admission.common.batch_id,

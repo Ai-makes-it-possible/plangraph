@@ -8,3 +8,7 @@ A first named dispatch requires the Keeper revision saved at selection, includin
 When destination CPU is busy at registration, a named start holds its pick,
 writer place and Keeper epoch while waiting. Takeover checks CPU on that same
 run and clears the saved wait durably before starting the writer.
+Named starts recheck rival scopes and prerequisites after claiming, use the
+ordinary Keeper start budget, and enforce the cutoff, expiry and stop file at
+handoff and first takeover. Ordinary open-question admission reads headings
+line by line as on main.

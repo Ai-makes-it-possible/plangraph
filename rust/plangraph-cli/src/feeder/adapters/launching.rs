@@ -99,22 +99,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         let snapshot =
             self.keeper
                 .call_before("snapshot?fmt=json", None, Some(batch_call_deadline()))?;
-        let prerequisites = selection::Prerequisites::read(&snapshot)?;
-        Ok(claims
-            .iter()
-            .flat_map(|(key, epoch)| {
-                prerequisites
-                    .member(key)
-                    .filter(|row| row["state"] == "claimed" && row["epoch"] == *epoch)
-                    .map_or_else(
-                        || {
-                            vec![json!({"item_key":key,"input_id":key,"owner":null,
-                    "reason":"prerequisite_authority_missing"})]
-                        },
-                        |row| prerequisites.parked(row),
-                    )
-            })
-            .collect())
+        selection::Prerequisites::read(&snapshot).map(|rows| rows.parked_claims(claims))
     }
     fn reserve(&mut self, claims: &BTreeMap<String, u64>) -> Result<Vec<Value>, String> {
         let end = Some(batch_call_deadline());
@@ -193,45 +178,7 @@ impl<T: Transport> Launch for Adapters<'_, T> {
         let snapshot =
             self.keeper
                 .call_before("snapshot?fmt=json", None, Some(batch_call_deadline()))?;
-        let now = chrono::Utc::now();
-        let others = snapshot["items"]
-            .as_array()
-            .ok_or("snapshot missing items")?;
-        for other in others {
-            let Some(name) = other["key"].as_str() else {
-                continue;
-            };
-            let lapsed = other["lease_until"]
-                .as_str()
-                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
-                .is_some_and(|at| at < now);
-            let project = |k: &str| k.split_once(':').map(|(p, _)| p.to_owned());
-            if project(name) != project(key)
-                || name == key
-                || batch.iter().any(|k| k == name)
-                || other["state"] != "claimed"
-                || lapsed
-            {
-                continue;
-            }
-            // A claim whose scope cannot be read is a rival: unknown files may overlap.
-            let overlap = |paths: &[String]| {
-                paths
-                    .iter()
-                    .any(|a| files.iter().any(|b| super::scope::overlaps(a, b)))
-            };
-            let note_conflict = decode_task(other).map_or(true, |task| overlap(&task.files));
-            // A writer launched from a spec holds its entire write set, even if the keeper note predates it.
-            let spec_conflict = match super::specs::write_set(&self.repo, name) {
-                Ok(Some(paths)) => overlap(&paths),
-                Ok(None) => false,
-                Err(_) => true,
-            };
-            if note_conflict || spec_conflict {
-                return Ok(Some(name.to_owned()));
-            }
-        }
-        Ok(None)
+        pg_worker_core::feeder::spec::rival(&self.repo, &snapshot, key, files, batch)
     }
     fn start(
         &mut self,
