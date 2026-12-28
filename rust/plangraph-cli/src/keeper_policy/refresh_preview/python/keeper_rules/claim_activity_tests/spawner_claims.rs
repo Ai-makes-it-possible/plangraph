@@ -59,6 +59,16 @@ fn spawner<'py>(fixture: &Fixture<'py>) -> Object<'py> {
 
 /// Authenticate a spawner principal by fixture name.
 fn spawner_named<'py>(fixture: &Fixture<'py>, name: &str) -> Object<'py> {
+    authenticated_login(fixture, name, "spawner", None)
+}
+
+/// Authenticate a fixture principal scoped to the test project.
+fn authenticated_login<'py>(
+    fixture: &Fixture<'py>,
+    name: &str,
+    role: &str,
+    family: Option<&str>,
+) -> Object<'py> {
     let py = fixture.py;
     let auth = py.module("plangraph.keeper.auth").unwrap();
     let token = auth
@@ -67,8 +77,9 @@ fn spawner_named<'py>(fixture: &Fixture<'py>, name: &str) -> Object<'py> {
             &[
                 &fixture.conn,
                 &py.text(name).unwrap(),
-                &py.text("spawner").unwrap(),
+                &py.text(role).unwrap(),
                 &py.json(&["demo"]).unwrap(),
+                &py.json(&family).unwrap(),
             ],
         )
         .unwrap();
@@ -255,133 +266,8 @@ fn spawner_login_native_client_serializes_the_run_id() {
     }
 }
 
-/// Compare actual reads and enforce the spawner policy across every registered write.
-#[test]
-fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
-    with_postgres(
-        module_path!(),
-        "spawner_login_dispatch_checks_every_registered_write_and_real_reads",
-        |fixture| {
-            let py = fixture.py;
-            clock(py, fixture);
-            let principal = spawner(fixture);
-            let read = |verb| {
-                dispatch(
-                    fixture,
-                    &principal,
-                    "_read",
-                    &[
-                        &py.text(verb).unwrap(),
-                        &py.text("").unwrap(),
-                        &py.json(&json!({"key":[KEY], "fmt":["json"]})).unwrap(),
-                    ],
-                )
-                .unwrap()
-            };
-            let read_verbs = ["whoami", "show", "snapshot"];
-            let before = read_verbs.map(read);
-            assert_eq!(before[0][0]["role"], "spawner");
-            assert_eq!(before[1][0]["key"], KEY);
-
-            let send = |name: &str, epoch: &Value| {
-                dispatch(
-                    fixture,
-                    &principal,
-                    "_request_write",
-                    &[
-                        &py.text(name).unwrap(),
-                        &py.json(
-                            &json!({"key":KEY,"card":KEY,"epoch":epoch,"exit_class":"check_fail",
-            "run":{"run_id":SECOND,"phase":"finished","rc":0}}),
-                        )
-                        .unwrap(),
-                    ],
-                )
-            };
-            let legacy = [
-                "ack_message",
-                "admit_seat_verdict",
-                "governor_override",
-                "post_message",
-                "record_spawn_attempt",
-            ];
-            let legacy_before = legacy.map(|verb| send(verb, &json!(1)));
-            start_spawner_claims(py);
-            ready_routes(py, fixture);
-            assert_eq!(read_verbs.map(read), before);
-            let old = fixture.call("claim", "lead", &[json!(KEY)]).unwrap();
-            dispatch(
-                fixture,
-                &principal,
-                "_request_write",
-                &[
-                    &py.text("record_run").unwrap(),
-                    &py.json(
-                        &json!({"key":KEY,"run":{"run_id":"run-legacy","phase":"finished","rc":0}}),
-                    )
-                    .unwrap(),
-                ],
-            )
-            .unwrap();
-            fixture
-                .call("release", "lead", &[json!(KEY), old["epoch"].clone()])
-                .unwrap();
-            let granted = dispatch(
-                fixture,
-                &principal,
-                "_request_write",
-                &[
-                    &py.text("claim").unwrap(),
-                    &py.json(&json!({"key":KEY, "run_id":FIRST})).unwrap(),
-                ],
-            )
-            .unwrap();
-            let epoch = granted[0]["epoch"].clone();
-            assert!(epoch.as_u64().unwrap() > old["epoch"].as_u64().unwrap());
-
-            let routes = py.module("plangraph.keeper.api_routes").unwrap();
-            let writes = routes.attr("WRITE_VERBS").unwrap();
-            writes
-                .method("add", &[&py.text("fixture_future_write").unwrap()])
-                .unwrap();
-            let sorted = py.module("builtins").unwrap().attr("sorted").unwrap();
-            let table: Vec<String> = sorted.call(&[&writes], &[]).unwrap().decode_json().unwrap();
-            for verb in table {
-                let after = if matches!(verb.as_str(), "heartbeat" | "release") {
-                    send(&verb, &epoch)
-                } else {
-                    send(&verb, &json!(1))
-                };
-                if let Some(index) = legacy.iter().position(|name| *name == verb) {
-                    assert_eq!(after, legacy_before[index], "{verb}");
-                } else if verb == "record_run" {
-                    assert!(
-                        matches!(&after, Err(error) if error.contains("conflict") && error.contains("run-bound")),
-                        "{verb}: {after:?}"
-                    );
-                } else if verb == "heartbeat_batch" {
-                    assert!(
-                        matches!(&after, Err(error) if error.contains("role 'spawner' may not")),
-                        "{verb}: {after:?}"
-                    );
-                } else if matches!(
-                    verb.as_str(),
-                    "claim" | "claim_batch" | "heartbeat" | "release"
-                ) {
-                    assert!(
-                        matches!(&after, Err(error) if error.contains("forbidden") && error.contains("require a valid run_id")),
-                        "{verb}: {after:?}"
-                    );
-                } else {
-                    assert!(
-                        after.is_err(),
-                        "{verb} succeeded with the incomplete fixture body: {after:?}"
-                    );
-                }
-            }
-        },
-    );
-}
+#[path = "spawner_claims_dispatch.rs"]
+mod dispatch_tests;
 
 /// Run the same production dispatch against the disposable PostgreSQL Keeper fixture.
 #[test]
@@ -499,7 +385,7 @@ fn exercise(fixture: &Fixture<'_>) {
     }
     let old = fixture.call("claim", "lead", &[json!(KEY)]).unwrap();
     let old_epoch = &old["epoch"];
-    assert_foreign_claim_refused(|verb, body| send(&token, verb, body), old_epoch);
+    assert_foreign_claim_refused(fixture, |verb, body| send(&token, verb, body), old_epoch);
     fixture
         .call("release", "lead", &[json!(KEY), old["epoch"].clone()])
         .unwrap();
@@ -698,19 +584,55 @@ fn exercise(fixture: &Fixture<'_>) {
 
 /// Prove that an existing claim cannot be renewed or returned by the spawner login.
 fn assert_foreign_claim_refused(
+    fixture: &Fixture<'_>,
     send: impl Fn(&str, Value) -> Result<Value, String>,
     epoch: &Value,
 ) {
-    for verb in ["heartbeat", "release"] {
-        let error = send(verb, json!({"key":KEY,"epoch":epoch,"run_id":FIRST})).unwrap_err();
-        assert!(error.contains("forbidden"), "{verb}: {error}");
+    let before = regressions::snapshot(fixture);
+    let owner = &fixture.show(KEY)["claimed_by"];
+    for run_id in [None, Some(FIRST)] {
+        for (verb, mut body, refusal) in [
+            (
+                "heartbeat",
+                json!({"key":KEY,"epoch":epoch}),
+                "forbidden: only the claimant or delegate may do this",
+            ),
+            (
+                "release",
+                json!({"key":KEY,"epoch":epoch}),
+                "forbidden: only the claimant or router may release",
+            ),
+            (
+                "heartbeat_batch",
+                json!({"claims":[{"key":KEY,"epoch":epoch}]}),
+                "forbidden: role 'spawner' may not do this",
+            ),
+        ] {
+            if let Some(run_id) = run_id {
+                body["run_id"] = json!(run_id);
+            }
+            let result = send(verb, body);
+            if verb == "heartbeat_batch" && run_id.is_some() {
+                assert_eq!(
+                    result,
+                    Ok(json!({"results":[{"key":KEY,"error":"forbidden",
+                        "msg":"only the claimant or delegate may do this"}]})),
+                    "{verb}, owner {owner}, run {run_id:?}"
+                );
+            } else {
+                assert_eq!(
+                    result,
+                    Err(refusal.to_owned()),
+                    "{verb}, owner {owner}, run {run_id:?}"
+                );
+            }
+            assert_eq!(
+                regressions::snapshot(fixture),
+                before,
+                "{verb}, owner {owner}, run {run_id:?}"
+            );
+        }
     }
-    let batch = send(
-        "heartbeat_batch",
-        json!({"claims":[{"key":KEY,"epoch":epoch}],"run_id":FIRST}),
-    )
-    .unwrap();
-    assert_eq!(batch["results"][0]["error"], "forbidden");
 }
 
 /// Exercise the real review return and reaper transactions after a fixture submission.

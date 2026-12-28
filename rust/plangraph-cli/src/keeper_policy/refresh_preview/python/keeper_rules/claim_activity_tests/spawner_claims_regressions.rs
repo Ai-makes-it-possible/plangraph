@@ -256,39 +256,81 @@ fn postgres_spawner_login_audits_invalid_run_ids() {
     );
 }
 
-/// A worker's claim cannot be renewed or returned even with its correct epoch.
+/// Refuse renewal and release of other logins' claims on PostgreSQL.
 #[test]
 fn postgres_spawner_login_cannot_manage_a_workers_claim() {
     with_postgres(
         module_path!(),
         "postgres_spawner_login_cannot_manage_a_workers_claim",
-        |fixture| {
-            let py = fixture.py;
-            super::start_spawner_claims(py);
-            let auth = py.module("plangraph.keeper.auth").unwrap();
-            let worker_token = auth
-                .method(
-                    "add_principal",
-                    &[
-                        &fixture.conn,
-                        &py.text("fixture-worker").unwrap(),
-                        &py.text("worker").unwrap(),
-                        &py.json(&["demo"]).unwrap(),
-                        &py.text("codex").unwrap(),
-                    ],
-                )
-                .unwrap();
-            let worker = auth
-                .method("authenticate", &[&fixture.conn, &worker_token])
-                .unwrap();
-            let epoch = write(fixture, &worker, "claim", json!({"key":KEY})).unwrap();
-            let login = spawner(fixture);
-            super::assert_foreign_claim_refused(
-                |verb, body| write(fixture, &login, verb, body),
-                &epoch["epoch"],
-            );
-        },
+        foreign_claims,
     );
+}
+
+/// Refuse renewal and release of other logins' claims on SQLite.
+#[test]
+fn sqlite_spawner_login_cannot_manage_other_logins_claims() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "sqlite_spawner_login_cannot_manage_other_logins_claims",
+    ) else {
+        return;
+    };
+    foreign_claims(&Fixture::unbound(&py));
+}
+
+/// A live spawner run has no lease rights over an item held by another login.
+fn foreign_claims(fixture: &Fixture<'_>) {
+    let py = fixture.py;
+    super::start_spawner_claims(py);
+    let clock = super::clock(py, fixture);
+    let spawner = spawner(fixture);
+    fixture
+        .call(
+            "create_items",
+            "router",
+            &[json!([{
+                "project":"demo","id":"SPAWNER-RUN","title":"Spawner run",
+                "done_criteria":"The spawner owns this claim.",
+                "description":"Why: test claim ownership.\nHow: claim separately."
+            }, {
+                "project":"demo","id":"SPAWNER-RUN-GOAL","kind":"goal",
+                "title":"Verify spawner claim ownership","depends_on":["SPAWNER-RUN"]
+            }])],
+        )
+        .unwrap();
+    let own = write(
+        fixture,
+        &spawner,
+        "claim",
+        json!({"key":"demo:SPAWNER-RUN","run_id":FIRST}),
+    )
+    .unwrap();
+    assert_eq!(own["run_id"], FIRST);
+
+    for ((name, role), elapsed) in [
+        ("fixture-worker", "worker"),
+        ("fixture-lead", "l1"),
+        ("fixture-attended", "l1"),
+        ("fixture-second-worker", "worker"),
+    ]
+    .into_iter()
+    .zip(1..)
+    {
+        let owner = super::authenticated_login(fixture, name, role, Some("codex"));
+        let grant = write(fixture, &owner, "claim", json!({"key":KEY})).unwrap();
+        let epoch = &grant["epoch"];
+        assert!(epoch.as_u64().unwrap() > 0, "{name}");
+        assert_eq!(fixture.show(KEY)["claimed_by"], name);
+        clock
+            .set("return_value", &py.json(&(super::START + elapsed)).unwrap())
+            .unwrap();
+        super::assert_foreign_claim_refused(
+            fixture,
+            |verb, body| write(fixture, &spawner, verb, body),
+            epoch,
+        );
+        write(fixture, &owner, "release", json!({"key":KEY,"epoch":epoch})).unwrap();
+    }
 }
 
 /// Send an authenticated write through Keeper's ordinary request dispatcher.
@@ -316,7 +358,7 @@ fn claim(fixture: &Fixture<'_>, login: &Object<'_>) -> u64 {
 }
 
 /// Snapshot the exact stored row and the complete event stream for rollback assertions.
-fn snapshot(fixture: &Fixture<'_>) -> (Value, Value) {
+pub(super) fn snapshot(fixture: &Fixture<'_>) -> (Value, Value) {
     let py = fixture.py;
     let builtins = py.module("builtins").unwrap();
     let dict = builtins.attr("dict").unwrap();
@@ -429,7 +471,7 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
 }
 
 /// Build a valid dissent with independently identified source runs for the two families.
-fn dissent(epoch: u64, head: &str) -> Value {
+pub(super) fn dissent(epoch: u64, head: &str) -> Value {
     let findings =
         br#"[{"severity":"HIGH","path":"fixture.rs","line":1,"description":"Fixture dissent"}]"#;
     let families: Vec<_> = [("anthropic", "run-reviewone"), ("muse", "run-reviewtwo")]
