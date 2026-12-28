@@ -114,7 +114,7 @@ case "$verb" in
         else
             case "${verb##*key=}" in *BBB-1) epoch=33 ;; *AAA-2) epoch=22 ;; *) epoch=11 ;; esac
             if [ -f "$HOME/held-$epoch" ]; then state=claimed; else state=open; fi
-            printf '{"state":"%s","epoch":%s,"evidence":[],"work_exists":{"commits":[],"lanes":[]}}' "$state" "$epoch"
+            printf '{"key":"%s","state":"%s","epoch":%s,"evidence":[],"work_exists":{"commits":[],"lanes":[]}}' "${verb##*key=}" "$state" "$epoch"
         fi ;;
     whoami\?*)
         if [ "$login" = claim ]; then

@@ -367,7 +367,7 @@ RAM is usable. An eligible tick prints `would_spawn`. See [feeder decision evide
 
 The trial timer checks item eligibility before assigning a proposal slot and
 keeps one waiting pick for one eligible item. The pick binds
-its Keeper revision and wish to the exact card and brief. The feeder's private
+the complete Keeper item content and wish to the exact card and brief. The feeder's private
 state keeps the inputs. The timer logs the decision summary. It replaces the
 waiting pick after one hour, when Keeper shows that the item changed or was
 claimed, or when the current proposal for the item no longer matches the pick.
@@ -376,45 +376,55 @@ claimed, or when the current proposal for the item no longer matches the pick.
 reason and age. Give the start for that ID with
 `plangraph feed --once --start-pick ID`. A new named start requires a valid
 setting with `live = false` and records `live_setting_hold: setting_off` in the
-start journal. The recorded trial shows the normal batch roster and reports a
-reason for each item it leaves out of its separate one-item authorization.
+start journal. The shadow records the normal batch proposal. The trial routes its
+one item by its own files using the same readings and reports the items it leaves out.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,
 the stop file, and the checks of the computer. It books the dispatch before
 recording that the spawner may be called. If `feeder.off` appears while that
 receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
-An interrupted preparation can give back its own booking and retry. Once the
-spawner may have been called, the feeder requires an owner receipt. A repeat
-also completes an interrupted withdrawal of a dispatch known to be unsent. The
-local Linux native spawner acquires the batch claim using the same login the
-feeder validated and checks the carried feeder writer cap under its admission
-lock. Its native batch card uses the absolute provider paths from
+An interrupted preparation known to be unsent gives back its own booking and
+ends as `not started`. Once the spawner may have been called, the feeder checks
+the owner's receipts. The local Linux native spawner uses its configured Keeper
+login to claim, renew and return the item. The feeder's separate login is used for
+reads. Before dispatch the feeder checks with Keeper that the spawner login may
+claim the project. The spawner enforces the effective feeder writer cap under
+its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
-The same command returns the saved run ID while that run holds its Keeper claim.
-The timer waits for that claim to be returned before storing another pick.
+The same command returns the saved run ID while the exact epoch is claimed with
+a live lease or held in review. The timer waits for the claim to be returned.
+An expired dispatch with a complete owner read showing neither a run nor a claim
+ends once as `not started`. The timer can then store a new pick. An incomplete
+read or unresolved owner claim keeps the dispatch pending, even after a launcher refusal.
 Recovery uses the remaining feeder deadline.
 Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
 It records the launch result once per dispatch before settling the pick.
-The local launcher checks the saved Keeper inputs before and after claiming and publishes
+After claiming, the launcher reads the item once as its claimant and compares the
+content digest, excluding ownership, timestamps and activity. A change returns
+its own claim. The launcher publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and durable evidence that the launcher released the supervisor. Oversight
-matches the owned pick receipt to the feeder's start booking even when the
-writer reports inside its own run directory. A terminal owner run that
+matches the owned pick receipt to the feeder's start booking and actual roster.
+A terminal owner run that
 never started a supervisor releases its token estimate, returns a refusal and
 permits one fresh authorization for the same pick when the Keeper status,
 dependencies, and launch inputs still agree with the original selection and the
-current revision comes from that run's own claim and return.
+next claim epoch follows the epoch returned by that run.
 Document headings delimit the spec's open questions section. The check also
-reads apparent headings inside HTML and unclosed code fences. Credentials in
-either the Markdown or YAML hold a trial pick.
+reads apparent headings inside HTML and unclosed code fences. A question above a
+line of dashes still holds the item. A trial pick requires the Markdown and card
+files to match the pinned `origin/main` tree. The card supplies the write set
+and declared work on secrets still holds the pick. Keeper assignment fields go
+through the shared record redactor. The pick refuses text the redactor would
+mask, while commit IDs and digests remain readable.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

@@ -103,14 +103,7 @@ impl<'a> LaunchKey<'a> {
     }
 }
 
-/// Name the lock used before claiming a batch and by maintenance of an unpublished admission.
-pub(super) fn lock_path(state: &Path, batch: &str, implicit: Option<&str>) -> PathBuf {
-    let name = match implicit {
-        Some(key) => format!("implicit-{:x}.lock", Sha256::digest(key.as_bytes())),
-        None => format!("{:x}.lock", Sha256::digest(batch.as_bytes())),
-    };
-    state.join("run-lifecycle/batch-admission-locks").join(name)
-}
+pub(super) use chain_record::batch_admission_lock_path as lock_path;
 
 /// Fence one batch across its claim transaction, including registration or rollback.
 pub(crate) fn lock_launch(
@@ -318,12 +311,14 @@ fn start(
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
-    let pick = crate::feeder_pick::RevisionCheck::capture(state, card, deadline.work)?;
+    let pick = Receipt::<chain_record::Pick>::from_batch_card(card)?;
     let finish = |grants: &[Grant]| {
         let snapshot = pg_spawnd::lane_keeper::claim_snapshot(deadline.work, pick.is_some())?;
         let revisions = Services::admission_revisions(items, &claimant, grants, &snapshot)?;
-        let (revisions, pick_claim_seq) =
-            crate::feeder_pick::revisions(pick, &snapshot, &claimant, revisions, deadline.work)?;
+        let revisions = match pick {
+            Some(pick) => crate::feeder_pick::revision(state, pick, &snapshot)?,
+            None => revisions,
+        };
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }
@@ -349,7 +344,6 @@ fn start(
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
                 launch_claimed: Some(items.iter().cloned().collect()),
-                pick_claim_seq,
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -463,7 +457,6 @@ mod tests {
                                 reason: None,
                             },
                             detail: Admission {
-                                pick_claim_seq: None,
                                 launch_claimed: Some(["demo:ONE".into()].into()),
                                 implicit_launch: None,
                                 claimant: "fixture-principal".into(),

@@ -63,7 +63,8 @@ on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
-The lifecycle records a named feeder start only after the supervisor is released.
+The lifecycle records batch starts after the supervisor is released. A publication
+failure after release is logged and retried at the first saved step while the batch runs.
 If the launch is abandoned before release, it runs no writer turn and rolls back
 its own Keeper claim, with daemon recovery if Keeper cannot confirm the return.
 

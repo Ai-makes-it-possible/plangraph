@@ -541,15 +541,14 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
         )
         .env("FIXTURE_DIRECT_WAIT", "1")
         .current_dir(repo.path());
-    let mut command = if direct {
+    let command = if direct {
         &mut direct_command
     } else {
         &mut spawn
     }
     .stdout(std::fs::File::create(&stdout).unwrap())
-    .stderr(std::fs::File::create(&stderr).unwrap())
-    .spawn()
-    .unwrap();
+    .stderr(std::fs::File::create(&stderr).unwrap());
+    let mut command = pg_worker_core::executable_test_support::spawn(command).unwrap();
     let mut latest = std::time::Instant::now() + Duration::from_secs(15);
     let mut handoff_limit = None;
     let caller_status = loop {

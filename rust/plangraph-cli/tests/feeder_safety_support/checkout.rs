@@ -1,6 +1,6 @@
 use pg_worker_core::{git_test_support, test_process::executable};
 use serde_json::json;
-use std::{env, fs, os::unix::fs::symlink};
+use std::{env, fs, os::unix::fs::symlink, path::Path};
 
 /// Provide the committed cards and Git executable needed by the isolated feeder CLI.
 pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
@@ -21,6 +21,12 @@ pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
         fs::write(specs.join(format!("{key}.card.yaml")), card.to_string()).unwrap();
         fs::write(specs.join(format!("{key}.md")), format!("# {key}\n")).unwrap();
     }
+    land_specs(root);
+    checkout
+}
+
+/// Publish fixture spec files to the checkout's landed tree.
+pub(crate) fn land_specs(root: &Path) {
     for args in [
         &["add", "--", "docs/specs"][..],
         &["commit", "-qm", "fixture spec cards"][..],
@@ -29,5 +35,4 @@ pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
         let output = git_test_support::command(root).args(args).output().unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
-    checkout
 }

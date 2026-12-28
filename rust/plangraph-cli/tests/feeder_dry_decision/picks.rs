@@ -1,4 +1,5 @@
 use super::*;
+use feeder_safety_support::checkout::land_specs;
 
 const REVISION: &str = "2026-01-01T00:00:00Z";
 const WISH: &str = "WISH-TRIAL-WRITER";
@@ -74,6 +75,8 @@ fn start_pick_command(feeder: &Feeder, id: &str) -> Command {
     let mut command = feeder.command();
     command
         .args(["feed", "--once", "--start-pick", id])
+        .env("PG_TOKEN_FILE", feeder.at("claim-token"))
+        .env("PG_FEEDER_TOKEN_FILE", feeder.at("token"))
         .env(
             "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
             feeder.at("bin/ci-provider"),
@@ -171,6 +174,45 @@ fn a_second_tick_keeps_the_waiting_pick() {
     assert!(!feeder.at("claims").exists());
 }
 
+/// The shipped timer can record two disjoint batches while selecting one trial item.
+#[test]
+fn the_timer_keeps_two_shadow_batches_and_one_pick() {
+    let feeder = trial_feeder();
+    let policy = fs::read_to_string(feeder.at("deploy/feeder/policy.toml")).unwrap();
+    feeder.write(
+        "deploy/feeder/policy.toml",
+        policy.replace("fixture-writer = 1", "fixture-writer = 2"),
+    );
+    let at = chrono::Utc::now().to_rfc3339();
+    feeder.write(
+        "attempts.json",
+        json!([{"role":"implement","host":HOST,"started_at":at,
+        "ended_at":at,"exit_class":"ok","tokens_in":1,"tokens_out":1}])
+        .to_string(),
+    );
+    let mut other = item();
+    other["key"] = json!("plangraph:BBB-1");
+    other["priority"] = json!(10);
+    let packet = json!({"items":[item(),other]}).to_string();
+    feeder.write("ready.json", &packet);
+    feeder.write("snapshot.json", packet);
+    let row = trial(&feeder);
+    assert_eq!(row["would_start"].as_array().unwrap().len(), 2, "{row}");
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-1"]),
+        "{row}"
+    );
+    let shadow: Value =
+        serde_json::from_slice(&fs::read(feeder.at(&format!("{STATE}/shadow.json"))).unwrap())
+            .unwrap();
+    assert_eq!(
+        shadow[0]["batches"].as_array().unwrap().len(),
+        2,
+        "{shadow}"
+    );
+}
+
 /// A selected alternate writer supersedes that item's waiting native pick in the same tick.
 #[test]
 fn a_route_to_another_writer_kind_supersedes_the_waiting_pick() {
@@ -221,6 +263,20 @@ fn an_ineligible_item_leaves_the_only_pick_slot_available() {
     let inventory = json!({"items":[first, second]}).to_string();
     feeder.write("ready.json", &inventory);
     feeder.write("snapshot.json", inventory);
+    let policy = fs::read_to_string(feeder.at("deploy/feeder/policy.toml")).unwrap();
+    feeder.write("deploy/feeder/policy.toml", format!("{policy}\n[[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n"));
+    fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
+    feeder.script(
+        "python3",
+        r#"
+case "$*" in
+    *'cli route'*'--role review'*)
+        for arg; do case "$arg" in '{'*) printf '%s\n' "$arg" >> "$HOME/routes" ;; esac; done
+        printf '{"legs":[{"family":"independent"}]}' ;;
+    *) exec "$HOME/bin/base-python3" "$@" ;;
+esac
+"#,
+    );
     let row = trial(&feeder);
     assert_eq!(
         row["waiting_pick"]["items"],
@@ -228,6 +284,14 @@ fn an_ineligible_item_leaves_the_only_pick_slot_available() {
         "{row}"
     );
     assert_eq!(row["would_start"].as_array().unwrap().len(), 1, "{row}");
+    let routes: Vec<Value> = fs::read_to_string(feeder.at("routes"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(routes.len(), 2, "{routes:?}");
+    assert_eq!(routes[0]["files"], json!(["src/one.rs", "src/two.rs"]));
+    assert_eq!(routes[1]["files"], json!(["src/two.rs"]));
     assert!(
         row["skipped"].as_array().unwrap().iter().any(|skip| {
             skip["item_key"] == "plangraph:AAA-1" && skip["reason"] == "pick_wish_missing"
@@ -254,7 +318,7 @@ fn a_changed_item_refuses_the_start() {
     let feeder = trial_feeder();
     let id = pending(&feeder);
     let mut row = item();
-    row["updated_at"] = json!("2026-01-02T00:00:00Z");
+    row["title"] = json!("Fixture item changed.");
     inventory(&feeder, row);
     refuses_pick(&feeder, &id, "item_changed");
     assert_ne!(pending(&feeder), id);
@@ -275,13 +339,42 @@ fn a_claimed_item_refuses_the_start() {
 #[test]
 fn a_secret_item_is_never_picked() {
     let feeder = trial_feeder();
-    let mut row = item();
-    row["description"] = json!(format!("Bearer {}", ["fixture", "sensitive"].join("-")));
-    inventory(&feeder, row);
-    let row = trial(&feeder);
-    assert!(row["waiting_pick"].is_null(), "{row}");
-    assert!(!row.to_string().contains("fixture-sensitive"), "{row}");
-    assert!(!feeder.at(&format!("{STATE}/runs")).exists());
+    let token = ["fixture", "sensitive"].join("-");
+    let bearer = json!(format!("Bearer {token}"));
+    for (field, value) in [
+        ("title", bearer.clone()),
+        ("description", bearer),
+        (
+            "note",
+            json!(format!(r#"ci_fix: {{"detail":"Bearer\u0020{token}"}}"#)),
+        ),
+        (
+            "done_criteria",
+            json!([{"detail":format!("PASSWORD={token}")}]),
+        ),
+        ("ci_fix", json!({"token":token})),
+    ] {
+        let mut row = item();
+        row[field] = value;
+        feeder.write("ready.json", json!({"items":[row]}).to_string());
+        let decision = trial(&feeder);
+        assert!(decision["waiting_pick"].is_null(), "{decision}");
+        assert!(
+            decision["skipped"].as_array().unwrap().iter().any(|row| {
+                row["item_key"] == "plangraph:AAA-1" && row["reason"] == "touches_secrets"
+            }),
+            "{decision}"
+        );
+        assert!(!decision.to_string().contains(&token));
+        assert!(!feeder.at(&format!("{STATE}/runs")).exists());
+    }
+    inventory(&feeder, item());
+    let id = pending(&feeder);
+    let mut changed = item();
+    changed["description"] = json!(format!("Bearer {token}"));
+    feeder.write("ready.json", json!({"items":[changed]}).to_string());
+    refuses_pick(&feeder, &id, "touches_secrets");
+    assert!(trial(&feeder)["waiting_pick"].is_null());
 }
 
 #[test]
@@ -293,7 +386,9 @@ fn explicit_pick_refusals_name_the_gate() {
         "This pick is not stored on this computer.",
     );
     for (tag, reason) in [
+        ("secret", "touches_secrets"),
         ("secrets", "touches_secrets"),
+        ("credentials", "touches_secrets"),
         ("auth", "touches_access"),
         ("network", "touches_network"),
         ("permissions", "touches_permissions"),
@@ -305,6 +400,7 @@ fn explicit_pick_refusals_name_the_gate() {
             "docs/specs/AAA-1.card.yaml",
             json!({"cards":{"AAA-1":{"write_set":["src/one.rs"],"risk_tags":[tag]}}}).to_string(),
         );
+        land_specs(&feeder.at(""));
         refuses_pick(&feeder, &id, reason);
     }
     let feeder = trial_feeder();
@@ -361,6 +457,7 @@ fn indented_open_questions_hold_a_trial_pick() {
                 "# Fixture\n{indent}## Open questions\n\nWhich option does the owner choose?\n"
             ),
         );
+        land_specs(&feeder.at(""));
         refuses_pick(&feeder, &id, "waits_for_owner");
         let row = trial(&feeder);
         assert!(row["waiting_pick"].is_null(), "{row}");
@@ -376,6 +473,7 @@ fn a_list_heading_does_not_close_open_questions() {
         "docs/specs/AAA-1.md",
         "# Fixture\n\n## Open questions\n\n- None.\n\n  ## Rollout\n\n  Which option does the owner choose?\n",
     );
+    land_specs(&feeder.at(""));
     refuses_pick(&feeder, &id, "waits_for_owner");
     let row = trial(&feeder);
     assert!(row["waiting_pick"].is_null(), "{row}");
@@ -392,6 +490,7 @@ fn concealed_question_headings_hold_the_pick() {
         let feeder = trial_feeder();
         let id = pending(&feeder);
         feeder.write("docs/specs/AAA-1.md", text);
+        land_specs(&feeder.at(""));
         refuses_pick(&feeder, &id, "waits_for_owner");
     }
     let feeder = trial_feeder();
@@ -399,56 +498,59 @@ fn concealed_question_headings_hold_the_pick() {
         "docs/specs/AAA-1.md",
         "# Fixture\n\n```markdown\n## Open questions\nWhich option?\n```\n",
     );
+    land_specs(&feeder.at(""));
     assert!(!pending(&feeder).is_empty());
 }
 
-/// The Markdown contains the only credential in this trial.
+/// A working-tree change to either half of the spec packet cannot authorize a pick.
 #[test]
-fn a_secret_in_the_spec_holds_a_trial_pick() {
-    let feeder = trial_feeder();
-    let id = pending(&feeder);
-    let planted = ["fixture", "private", "value"].join("-");
-    feeder.write(
-        "docs/specs/AAA-1.md",
-        format!("# Fixture\n\nBearer {planted}\n"),
-    );
-    refuses_pick(&feeder, &id, "touches_secrets");
-    let row = trial(&feeder);
-    assert!(row["waiting_pick"].is_null(), "{row}");
-    assert!(!row.to_string().contains(&planted), "{row}");
+fn unlanded_spec_changes_refuse_a_pick() {
+    for (path, text) in [
+        ("docs/specs/AAA-1.md", "# Fixture\n\nNew work.\n"),
+        (
+            "docs/specs/AAA-1.card.yaml",
+            "cards:\n  AAA-1:\n    write_set: [src/new.rs]\n",
+        ),
+    ] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        feeder.write(path, text);
+        refuses_pick(&feeder, &id, "spec_not_on_main");
+        let row = trial(&feeder);
+        assert!(row["waiting_pick"].is_null(), "{row}");
+    }
 }
 
-/// Only the YAML contains this credential, so the other scans cannot catch it.
+/// The Keeper brief can name a commit and a digest as evidence.
 #[test]
-fn a_secret_in_the_spec_card_holds_a_trial_pick() {
+fn keeper_commit_and_digest_leave_the_item_eligible() {
     let feeder = trial_feeder();
+    let commit = "ab".repeat(20);
+    let digest = "cd".repeat(32);
+    let mut row = item();
+    row["description"] = json!(format!("Compare commit {commit} to digest {digest}."));
+    inventory(&feeder, row);
     let id = pending(&feeder);
-    let planted = ["fixture", "private", "value"].join("-");
-    feeder.write(
-        "docs/specs/AAA-1.card.yaml",
-        format!("cards:\n  AAA-1:\n    write_set: [src/one.rs]\n    note: Bearer {planted}\n"),
-    );
-    refuses_pick(&feeder, &id, "touches_secrets");
-    let row = trial(&feeder);
-    assert!(row["waiting_pick"].is_null(), "{row}");
-    assert!(!row.to_string().contains(&planted), "{row}");
+    let input =
+        fs::read_to_string(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
+    assert!(input.contains(&commit) && input.contains(&digest));
 }
 
-/// Spec generator fingerprints are public metadata, including in the YAML half.
+/// A landed card's estimate and generated map paths are valid pick inputs.
 #[test]
-fn generated_spec_headers_leave_the_item_eligible() {
+fn a_real_landed_spec_with_an_estimate_and_map_paths_can_be_picked() {
     let feeder = trial_feeder();
-    let sha = "a".repeat(64);
-    let commit = "b".repeat(40);
-    feeder.write("docs/specs/AAA-1.md", format!(
-        "# AAA-1\n\nOutcome. Fixture\n\n- plan_source. fixture SHA-256 {sha}\n- base commit. {commit}\n- card SHA-256. {sha}\n- tree SHA-256. {sha}\n"
-    ));
+    let card = include_str!("../../../../docs/specs/FEEDER-TICK-DEADLINE-ONE-CLOCK.card.yaml");
+    assert!(card.contains("estimate_tokens") && card.contains("docs-map.d/"));
+    feeder.write("docs/specs/FEEDER-TICK-DEADLINE-ONE-CLOCK.card.yaml", card);
     feeder.write(
-        "docs/specs/AAA-1.card.yaml",
-        format!(
-        "base_commit: {commit}\ncard_sha256: {sha}\ncards:\n  AAA-1:\n    write_set: [src/one.rs]\n"
-    ),
+        "docs/specs/FEEDER-TICK-DEADLINE-ONE-CLOCK.md",
+        include_str!("../../../../docs/specs/FEEDER-TICK-DEADLINE-ONE-CLOCK.md"),
     );
+    land_specs(&feeder.at(""));
+    let mut row = item();
+    row["key"] = json!("plangraph:FEEDER-TICK-DEADLINE-ONE-CLOCK");
+    inventory(&feeder, row);
     assert!(!pending(&feeder).is_empty());
 }
 

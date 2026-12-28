@@ -80,7 +80,8 @@ A writer place does not raise a run's priority: a placed run starts below the
 host's own work ([priority of fleet work](operations/run-priority.md)).
 
 A spawn card may carry `writer_cap`; the feeder sets it to the limit it admitted
-against. Named feeder picks carry that cap into native batch registration, where
+against, including the one-writer ceiling before the host sees a successful
+writer in 24 hours. Named feeder picks carry that cap into native batch registration, where
 the target spawner enforces it under the admission lock. The spawner counts every
 run record of the computer that holds a writer place against that cap: native
 writers, hand runs, fleet sessions and controllers. The fleet sampler uses the same record rule.
@@ -480,6 +481,7 @@ use this native admission path. A fixture refusal uses the configured host
 label or the local machine name when available.
 
 The requirements lookup resolves checkout subdirectories to their Git root.
+The same pinned tree supplies regular Markdown and card files for named feeder picks.
 Linux batch registration applies its remaining launch budget to each Git read in that lookup.
 An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.

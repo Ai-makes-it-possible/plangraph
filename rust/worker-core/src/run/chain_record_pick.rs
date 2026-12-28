@@ -1,6 +1,6 @@
 //! Stable feeder pick identity and local start authorization.
 
-use super::{nonblank, validate, Item, Pick, Receipt};
+use super::{nonblank, validate, Pick, Receipt};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,51 +16,60 @@ pub fn feeder_pick_state(home: &Path) -> PathBuf {
     home.join(".local/state/plangraph/feeder")
 }
 
+/// Name the owner lock shared by batch registration, recovery and pick retirement.
+pub fn batch_admission_lock_path(state: &Path, batch: &str, implicit: Option<&str>) -> PathBuf {
+    let name = match implicit {
+        Some(key) => format!("implicit-{:x}.lock", Sha256::digest(key.as_bytes())),
+        None => format!("{:x}.lock", Sha256::digest(batch.as_bytes())),
+    };
+    state.join("run-lifecycle/batch-admission-locks").join(name)
+}
+
 impl Pick {
-    /// Fingerprint the Keeper inputs to selection and the brief across claim and return.
+    /// Fingerprint all item content, omitting only live ownership, times and activity.
     pub fn item_start_digest(row: &Value) -> String {
-        let fields = [
-            "depends_on",
-            "prerequisites_reviewed",
-            "prerequisites",
-            "operator",
-            "waits_on_operator",
-            "wish",
-            "serves",
-            "title",
-            "description",
-            "note",
-            "done_criteria",
-            "files",
-            "priority",
-            "review_tier",
-            "risk_tags",
-            "pr_state",
-            "pr",
-            "pr_url",
-            "pr_number",
-            "pull_request",
-            "open_pr",
-            "ci_fix",
-            "in_merge_batch",
-            "merge_batch",
-            "category",
-        ];
-        // Keep the old open-item fingerprint layout. Check the actual state at admission.
-        let mut inputs = json!(std::iter::once(Value::String("open".into()))
-            .chain(fields.map(|field| row[field].clone()))
-            .collect::<Vec<_>>());
+        let mut inputs = row.clone();
+        if let Some(fields) = inputs.as_object_mut() {
+            for field in [
+                "state",
+                "epoch",
+                "claimed_by",
+                "delegate",
+                "lease_until",
+                "reviewer",
+                "review_waiver",
+                "round",
+                "created_at",
+                "updated_at",
+                "done_at",
+                "claimed_at",
+                "heartbeat_at",
+                "last_activity",
+                "activity",
+                "evidence",
+                "incidents",
+                "reviews",
+                "attempts",
+                "attempt_cost",
+                "worker_run",
+                "reviewer_run",
+                "run_ids",
+                "reviewed",
+                "merged",
+                "merged_on_default",
+            ] {
+                fields.remove(field);
+            }
+        }
         inputs.sort_all_objects();
         format!("{:x}", Sha256::digest(inputs.to_string()))
     }
 
-    /// Require the selected inputs and the original revision on a first dispatch.
-    pub fn matches_item(&self, item: &Item, row: &Value) -> bool {
+    /// Require a complete content digest from selection, including on replay.
+    pub fn matches_item(&self, row: &Value) -> bool {
         self.item_start_digest
             .as_ref()
-            .is_none_or(|expected| Self::item_start_digest(row) == *expected)
-            && ((self.previous_unstarted_run.is_some() && self.item_start_digest.is_some())
-                || row["updated_at"] == item.revision)
+            .is_some_and(|expected| Self::item_start_digest(row) == *expected)
     }
 }
 

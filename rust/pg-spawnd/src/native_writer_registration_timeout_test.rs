@@ -223,7 +223,7 @@ fn registration_replays_handoff_during_worktree_preparation() {
 /// Publication can cross the cutoff; only a release byte lets the supervisor proceed.
 #[test]
 fn startup_pipe_decides_after_publication() {
-    for outcome in ["eof", "late", "released"] {
+    for outcome in ["eof", "late", "released", "locked", "write_error"] {
         let state = tempfile::tempdir().unwrap();
         let (path, pending) = pending_start(state.path(), "run-handoff", Duration::from_secs(5));
         exercise_start_pipe(state.path(), &path, &pending, outcome);
@@ -262,6 +262,9 @@ fn exercise_start_pipe(state: &Path, path: &Path, pending: &Value, outcome: &str
     std::thread::scope(|scope| {
         let (started, runner) = std::sync::mpsc::channel();
         let child = scope.spawn(move || {
+            if outcome == "write_error" {
+                crate::native_writer_host::fail_next_start_publication();
+            }
             let result = crate::native_writer_host::take_supervisor(state, path, Some(&mut reader));
             if result.is_ok() {
                 started.send(()).unwrap();
@@ -308,19 +311,26 @@ fn exercise_start_pipe(state: &Path, path: &Path, pending: &Value, outcome: &str
             !started(),
             "publishing a PID started the run before release"
         );
+        let released_ok = matches!(outcome, "released" | "locked" | "write_error");
+        let lock = (outcome == "locked").then(|| {
+            pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
+                .unwrap()
+                .unwrap()
+        });
         if outcome != "eof" {
             let released = release_supervisor(&mut writer, pending, || Ok(now));
-            assert_eq!(released.is_ok(), outcome == "released");
+            assert_eq!(released.is_ok(), released_ok);
         }
         drop(writer);
-        assert_eq!(child.join().unwrap().is_ok(), outcome == "released");
-        assert_eq!(
-            runner.try_iter().count(),
-            usize::from(outcome == "released")
-        );
+        if released_ok {
+            runner.recv_timeout(Duration::from_secs(2)).unwrap();
+        }
+        assert_eq!(child.join().unwrap().is_ok(), released_ok);
+        drop(lock);
+        assert_eq!(runner.try_iter().count(), 0);
         let row = read_json(path).unwrap();
         assert_eq!(started(), outcome == "released");
-        if outcome != "released" {
+        if !released_ok {
             assert_eq!(row["reason"], ABANDONED);
             assert!(awaiting_supervisor(&row));
         }

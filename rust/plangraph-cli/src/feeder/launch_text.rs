@@ -106,9 +106,11 @@ pub(super) fn batch_card(
 
 /// The spawn card and write set shared by feeder launches and batch proposals.
 pub(super) fn spawn_card(items: &[Task], repo: &str, reviews: &str, policy: &Policy) -> Value {
+    // Named picks already passed the landed spec's open-point gate.
+    let spec_repo = (!policy.pick_input).then_some(Path::new(repo));
     let effort = if items
         .iter()
-        .any(|item| specs::needs_high_effort(Path::new(repo), item))
+        .any(|item| specs::needs_high_effort(spec_repo, item))
     {
         "high"
     } else {

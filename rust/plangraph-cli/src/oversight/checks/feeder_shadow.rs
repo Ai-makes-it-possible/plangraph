@@ -363,8 +363,9 @@ fn comparison(
     };
     let origin = |row: &Value| picked(row).map(|_| true).or_else(|| feeder_origin(row));
     let real = || {
-        runs.iter()
-            .filter(|row| placed_writer(row) && started_in_window(row, &window) && released(row))
+        runs.iter().filter(|row| {
+            placed_writer(row) && started_in_window(row, &window) && picked(row).is_none()
+        })
     };
     let pair = |row| {
         let row: &Value = row;
@@ -381,7 +382,7 @@ fn comparison(
     let placements_seen: BTreeSet<_> = real().filter_map(pair).collect();
     let waiting: BTreeSet<_> = runs
         .iter()
-        .filter(|row| waiting_writer(row) || (row["status"] == "running" && !released(row)))
+        .filter(|row| picked(row).is_none() && waiting_writer(row))
         .filter_map(pair)
         .collect();
     for queued in waiting.difference(&placements_seen) {
@@ -414,7 +415,9 @@ fn comparison(
             .collect::<Vec<_>>(),
         "live_feeder_runs": origins().filter(|row| origin(row) == Some(true))
             .filter(|row| match picked(row) {
-                Some((pick, _)) => !picked_start(pick, permitted),
+                Some((pick, _)) => !picked_start(pick, permitted) || pair(row).is_none_or(|(_, keys)| {
+                    !keys.iter().eq(pick.common.items.iter().map(|item| &item.key))
+                }),
                 None => status_path(row).is_none_or(|path| !permitted.paths.contains(path)),
             })
             .map(|row| {
@@ -526,7 +529,7 @@ mod tests {
             "writer_status_path":"/run-writer/reviews/status.txt"}),
         ];
         let samples: Vec<Shadow> = serde_json::from_value(json!([
-            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A"]],
+            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A","demo:B"]],
              "idle_slots":0,"reason":"eligible","refusals":[]}
         ]))
         .unwrap();
@@ -554,9 +557,10 @@ mod tests {
         );
         assert_eq!(unstarted["matched"], 0, "{unstarted}");
         assert_eq!(unstarted["live_feeder_runs"], json!([]), "{unstarted}");
-        assert_eq!(unstarted["not_compared"], 1, "{unstarted}");
+        assert_eq!(unstarted["not_compared"], 0, "{unstarted}");
         let row = inspect(&permitted);
-        assert_eq!(row["matched"], 1, "{row}");
+        assert_eq!(row["matched"], 0, "{row}");
+        assert_eq!(row["placed_only"], json!([]), "{row}");
         assert_eq!(row["unattributed_runs"], json!([]), "{row}");
         assert_eq!(row["live_feeder_runs"][0]["run_id"], "run-writer", "{row}");
         permitted.named.push(json!({

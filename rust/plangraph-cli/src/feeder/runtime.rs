@@ -20,7 +20,7 @@ mod placement_record;
 mod reads;
 use reads::{decision, decision_for_pick};
 mod pick_command;
-mod state;
+pub(super) mod state;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -160,49 +160,50 @@ fn decide(
     let ready = &filtered;
     let candidate = pick_batch(ready, running, &policy);
     let eligible = !candidate.is_empty();
-    let selection = (!policy.writer_models.is_empty() && eligible).then(|| {
-        let selected = writer_order::select(
-            &policy.writer_models,
-            |budget| {
-                if budget.model == writer_order::native_model() {
-                    native_quota
-                } else {
-                    let accounts =
-                        observed
-                            .writer_quota_rows
-                            .as_ref()
-                            .map_or_else(BTreeMap::new, |rows| {
-                                quota::account_quota(
-                                    rows,
-                                    &budget.quota_provider,
-                                    now,
-                                    policy.quota_max_age_seconds,
-                                )
-                            });
-                    writer_order::headroom(accounts.values())
-                }
-            },
-            |family| (o.writer_route)(env, &o.repo, &candidate, policy.estimate_tokens, family),
-        );
-        if selected.writer.is_some() {
-            reasons.retain(|reason| reason != "provider_quota");
-        } else if !reasons.iter().any(|reason| reason == "provider_quota") {
-            reasons.push("provider_quota".into());
-        }
-        resources["writer_selection"] = selected.report();
-        selected
-    });
-    let writer_report = selection.as_ref().map(writer_order::Selection::report);
-    // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
-    policy.one_start = o.setting.is_some() || o.trial_pick;
+    // A tick with a live setting proposes what that setting permits it to start.
+    policy.one_start = o.setting.is_some();
     policy.pick_input = o.start_pick.is_some();
-    // A dry decision proposes no more than a real one may still start this hour.
     policy.dry_starts = o
         .setting
         .as_ref()
         .zip(starts.as_ref())
         .filter(|_| o.dry)
         .map(|(setting, rows)| setting.room(rows, now));
+    let route = |candidate: &[Task]| {
+        (!policy.writer_models.is_empty() && !candidate.is_empty()).then(|| {
+            writer_order::select(
+                &policy.writer_models,
+                |budget| {
+                    if budget.model == writer_order::native_model() {
+                        native_quota
+                    } else {
+                        let accounts = observed.writer_quota_rows.as_ref().map_or_else(
+                            BTreeMap::new,
+                            |rows| {
+                                quota::account_quota(
+                                    rows,
+                                    &budget.quota_provider,
+                                    now,
+                                    policy.quota_max_age_seconds,
+                                )
+                            },
+                        );
+                        writer_order::headroom(accounts.values())
+                    }
+                },
+                |family| (o.writer_route)(env, &o.repo, candidate, policy.estimate_tokens, family),
+            )
+        })
+    };
+    let selection = route(&candidate);
+    let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
+    let claiming = claim_env(env);
+    let trial_reasons = reasons.clone();
+    apply_writer_route(&mut reasons, selection.as_ref());
+    if let Some(selected) = &selection {
+        resources["writer_selection"] = selected.report();
+    }
+    let writer_report = selection.as_ref().map(writer_order::Selection::report);
     let mut notices = BTreeMap::new();
     if let Some(error) = &observed.windows_error {
         notices.insert(
@@ -235,7 +236,7 @@ fn decide(
         );
     }
     let windows = &observed.windows;
-    let decorate = |mut row: Value| {
+    let decorate = |mut row: Value| -> Result<Value, String> {
         if let Some(report) = &writer_report {
             row["writer_selection"] = report.clone();
             if row["first_refused"].is_object() {
@@ -301,7 +302,30 @@ fn decide(
                 Err(error) => row["codex_pool_sample_error"] = json!(error.kind().to_string()),
             }
         }
-        row
+        if let Some(eligible) = trial_eligible {
+            let mut dry = Adapters {
+                keeper: Logins::new(env, &claiming),
+                env,
+                repo: o.repo.clone(),
+                state: state.into(),
+                host: facts.host.clone(),
+                gate: None,
+            };
+            row["trial"] = reads::trial_proposal(
+                eligible,
+                ready,
+                running,
+                &facts,
+                &policy,
+                &o.rules,
+                &o.repo,
+                &reviews,
+                &mut dry,
+                route,
+                trial_reasons,
+            )?;
+        }
+        Ok(row)
     };
     if !eligible || !reasons.is_empty() {
         let reason = reasons.first().map_or("no_eligible_item", String::as_str);
@@ -314,10 +338,9 @@ fn decide(
         if o.dry && eligible {
             row["first_refused"] = dry_decision::refused(&candidate, &facts.host, reason);
         }
-        return Ok(decorate(row));
+        return decorate(row);
     }
     let rules = fs::read_to_string(&o.rules).map_err(|_| "house rules unreadable")?;
-    let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
     let unreadable = std::rc::Rc::default();
     let gate = o
         .setting
@@ -343,7 +366,6 @@ fn decide(
     if writer.is_some() {
         launch_facts.quota_remaining_percent = None;
     }
-    let claiming = claim_env(env);
     let mut adapter = Adapters {
         keeper: Logins::new(env, &claiming),
         env,
@@ -352,7 +374,7 @@ fn decide(
         host: facts.host.clone(),
         gate,
     };
-    let mut row = workflow::tick_with_writer(
+    let row = workflow::tick_with_writer(
         ready,
         running,
         &launch_facts,
@@ -364,25 +386,22 @@ fn decide(
         &mut adapter,
         writer,
     );
-    if let Some(eligible) = trial_eligible {
-        row["trial"] = reads::trial_proposal(
-            eligible,
-            ready,
-            running,
-            &launch_facts,
-            &policy,
-            &rules,
-            &o.repo,
-            &reviews,
-            &mut adapter,
-            writer,
-        );
-    }
-    let mut row = decorate(row);
+    let mut row = decorate(row)?;
     if let Some(source) = unreadable.take() {
         row["unreadable_source"] = json!(source);
     }
     Ok(row)
+}
+
+/// Apply the selected writer's quota verdict to this proposal's own route.
+fn apply_writer_route(reasons: &mut Vec<String>, selection: Option<&writer_order::Selection>) {
+    if let Some(selection) = selection {
+        if selection.writer.is_some() {
+            reasons.retain(|reason| reason != "provider_quota");
+        } else if !reasons.iter().any(|reason| reason == "provider_quota") {
+            reasons.push("provider_quota".into());
+        }
+    }
 }
 
 #[cfg(all(test, unix))]

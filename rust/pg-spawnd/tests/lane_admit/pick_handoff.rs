@@ -40,7 +40,7 @@ fn local_feeder() -> Feeder {
         "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
     );
 
-    let inventory = json!({"head_seq":10,"items":[{
+    let inventory = json!({"items":[{
         "key":KEY,"state":"open","updated_at":EDITED,"epoch":6,"priority":20,
         "note":"wish: WISH-FIXTURE"
     }]});
@@ -49,6 +49,11 @@ fn local_feeder() -> Feeder {
     }
     let state = feeder.at(".local/state/plangraph");
     install_keeper(&state, KEY);
+    feeder.write(".local/state/plangraph/token", "fixture-claim-token");
+    feeder.write(
+        "whoami-claim.json",
+        r#"{"name":"fixture-holder","role":"worker","projects":["plangraph"]}"#,
+    );
     feeder.write(".local/state/plangraph/before", inventory.to_string());
     fs::rename(feeder.at("bin/curl"), feeder.at("bin/feeder-curl")).unwrap();
     feeder.script(
@@ -91,7 +96,13 @@ case "$*" in
     *fetch_snapshot_rows*)
         printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
     *'cli spawn'*)
-        [ "$PG_TOKEN_FILE" = "$PG_FEEDER_TOKEN_FILE" ] || exit 1
+        [ "$PG_TOKEN_FILE" = "$FIXTURE_STATE/token" ] || exit 1
+        for arg; do case "$arg" in @*) cp "${arg#@}" "$HOME/card-at-spawn" ;; esac; done
+        if [ -f "$HOME/compete-at-spawn" ]; then
+            competitor="$FIXTURE_STATE/runs/run-competitor"
+            mkdir -p "$competitor"
+            printf '{"run_id":"run-competitor","role":"implement","status":"running","host":"fixture-owner","pid":%s,"item_keys":["plangraph:BUSY"]}' "$$" > "$competitor/record.json"
+        fi
         printf 'spawn\n' >> "$HOME/spawns"
         printf '%s\n' "$@" > "$HOME/spawn.args"
         "$PICK_TEST_BIN" --exact "$PICK_PYTHON_CASE" --nocapture > "$HOME/spawn.stdout" 2> "$HOME/spawn.stderr"
@@ -223,6 +234,12 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
     test_python::copy_command_env(&python, &mut command);
     let state = feeder.at(".local/state/plangraph");
     configure_owner(&mut command, &state, KEY);
+    let reading_token = if args.contains(&"--start-pick") {
+        feeder.at("token")
+    } else {
+        command.env("PG_TOKEN_FILE", feeder.at("token"));
+        feeder.at("claim-token")
+    };
     let path = std::env::join_paths([feeder.at("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let output = command
         .args([
@@ -232,7 +249,7 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
         ])
         .env("PICK_FEED_ARGS", json!(args).to_string())
         .env("PATH", path)
-        .env("PG_FEEDER_TOKEN_FILE", feeder.at("claim-token"))
+        .env("PG_FEEDER_TOKEN_FILE", reading_token)
         .env("FIXTURE_PYTHON", python.get_program())
         .env("PICK_TEST_BIN", test_bin)
         .env(
@@ -380,4 +397,44 @@ fn a_named_local_start_runs_the_stored_batch_steps_once() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
     assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
     assert!(!feeder.at("ssh-called").exists());
+}
+
+/// A hand writer that appears after feeder judgment consumes the spawner's canary place.
+#[test]
+fn a_named_pick_enforces_the_canary_cap_against_an_interleaved_writer() {
+    let feeder = local_feeder();
+    let policy = fs::read_to_string(feeder.at("deploy/feeder/policy.toml")).unwrap();
+    feeder.write(
+        "deploy/feeder/policy.toml",
+        policy.replace("fixture-owner = 1", "fixture-owner = 2"),
+    );
+    let registry_path = "spawn-config/plangraph/hosts.json";
+    let mut registry = read_json(&feeder.at(registry_path)).unwrap();
+    registry["hosts"][0]["writer_places"] = json!(2);
+    feeder.write(registry_path, registry.to_string());
+    let build = tempfile::tempdir().unwrap();
+    let (_, trial) = feed(
+        &feeder,
+        build.path(),
+        &["--dry-run", "--record-shadow", "--live-facts"],
+    );
+    assert_eq!(trial["capacity"]["writer_limit"], 2, "{trial}");
+    let id = trial["waiting_pick"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{trial}"));
+    let input = read_json(&feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
+    assert_eq!(input["card"]["writer_cap"], 1);
+    feeder.write("compete-at-spawn", []);
+    let (code, refused) = feed(&feeder, build.path(), &["--start-pick", id]);
+    assert_eq!(code, 2, "{refused}; {}", spawn_diagnostic(&feeder));
+    assert!(
+        refused["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("no_writer_place")),
+        "{refused}; {}",
+        spawn_diagnostic(&feeder)
+    );
+    let sent = read_json(&feeder.at("card-at-spawn")).unwrap();
+    assert_eq!(sent["batch_steps"]["writer_cap"], 1);
+    assert!(!feeder.at(".local/state/plangraph/held").exists());
 }

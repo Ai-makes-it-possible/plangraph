@@ -56,7 +56,8 @@ When a direct spawn's positive wait expires, it returns the latest record of the
 The local feeder puts `chain_pick` and `pick_digest` on a named batch card.
 The launcher checks the sealed local dispatch, one-item roster, exact step configuration
 and brief before taking a claim. It refuses supplied claim epochs. The local launcher
-matches the pinned commit and selected revision to the Keeper admission and writes
+matches the pinned commit and the claimant's item content digest to the saved
+pick and writes
 `chain/pick.json` under the run ID before publishing the run.
 The supervisor renders instructions with the local run's status file. The feeder
 settles a lost start reply from the local run journal. The starter's PID records
@@ -66,6 +67,7 @@ paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
 the native supervisor publishes ownership. EOF before release ends the start.
+A start publication failure after release is logged and retried at the next saved step.
 The launcher closes the release channel, rechecks ownership and fences a failed
 start before returning the saved admission's epochs. Child exit and journal
 recovery can follow the response. The failure receipt uses the

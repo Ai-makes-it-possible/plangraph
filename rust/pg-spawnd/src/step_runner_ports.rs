@@ -10,6 +10,9 @@ pub trait StepActions {
         Ok(())
     }
 
+    /// Observe a step after its checkpoint has been saved.
+    fn after_saved_step(&mut self) {}
+
     /// Record the disposition while the admitted supervisor lock is still held.
     fn finish(&mut self, _code: i32, _reason: Option<&str>) -> Result<(), String> {
         Ok(())

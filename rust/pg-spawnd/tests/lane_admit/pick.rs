@@ -24,15 +24,14 @@ fn install_keeper(home: &Path, item: &str) {
     fs::write(home.join("token"), "fixture-token").unwrap();
     fs::write(
         home.join("before"),
-        json!({"head_seq":10,
-        "items":[{"key":item,"state":"open","epoch":6,"updated_at":EDITED,"priority":20,
+        json!({"items":[{"key":item,"state":"open","epoch":6,"updated_at":EDITED,"priority":20,
                   "note":"wish: WISH-FIXTURE"}]})
         .to_string(),
     )
     .unwrap();
     fs::write(
         home.join("after"),
-        json!({"head_seq":11, "items":[{"key":item,
+        json!({"items":[{"key":item,
         "state":"claimed","epoch":7,"claimed_by":"fixture-holder",
         "lease_until":"2099-01-01T00:00:00Z","updated_at":CLAIMED,"priority":20,
         "note":"wish: WISH-FIXTURE"}]})
@@ -60,7 +59,6 @@ case "$last" in
     PICK_SNAPSHOT="$snapshot" PICK_SNAPSHOT_FIELDS="$fields" \
       "$PICK_SNAPSHOT_TEST" --exact "$PICK_SNAPSHOT_CASE" --nocapture | tail -n 1
     ;;
-  */v1/events) cat "$FIXTURE_STATE/events" ;;
   *) exit 93 ;;
 esac
 "#,
@@ -69,8 +67,10 @@ esac
         home,
         "pg",
         r#"#!/bin/sh
+test "$PG_TOKEN_FILE" = "$FIXTURE_STATE/token" || exit 97
 epoch=7
 if [ -f "$FIXTURE_STATE/released" ]; then epoch=8; fi
+if [ -f "$FIXTURE_STATE/epoch" ]; then epoch=$(cat "$FIXTURE_STATE/epoch"); fi
 case "$1" in
   whoami) printf '%s' '{"name":"fixture-holder"}' ;;
   claim-batch)
@@ -117,11 +117,6 @@ fn keeper_snapshot_projection() {
     if fields == "show" {
         snapshot = snapshot["items"][0].clone();
         snapshot["work_exists"] = json!({"lanes":[]});
-        if snapshot["last_activity"].is_null() && snapshot["state"] == "claimed" {
-            snapshot["last_activity"] = json!({
-                "type":"claimed","actor":snapshot["claimed_by"],"at":snapshot["updated_at"]
-            });
-        }
         snapshot.as_object_mut().unwrap().remove("updated_at");
     } else if !fields.is_empty() {
         for item in snapshot["items"].as_array_mut().unwrap() {
@@ -347,18 +342,13 @@ fn a_pick_uses_the_local_keeper_login() {
     );
 }
 
-/// An edit inside the claim window releases just the epoch obtained by that registration.
-#[test]
-fn changed_revision_after_claim_prevents_registration() {
+/// Check content changes at the real claim admission boundary.
+fn refused_content_edit(field: &str, value: Value) {
     let launch = LocalPick::new();
     let home = launch.state.path();
     let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
-    after["head_seq"] = json!(12);
-    after["items"][0]["updated_at"] = json!("2026-12-26T11:22:00Z");
+    after["items"][0][field] = value;
     fs::write(home.join("after"), after.to_string()).unwrap();
-    fs::write(home.join("events"), json!({"rows":[
-        {"seq":11,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED},
-        {"seq":12,"key":ITEM,"type":"item_updated"}],"next_cursor":12,"more":false}).to_string()).unwrap();
     let error = launch.register(RUN, &launch.card).unwrap_err();
     assert!(error.contains(ITEM), "{error}");
     assert!(home.join("released").exists());
@@ -366,42 +356,48 @@ fn changed_revision_after_claim_prevents_registration() {
     assert!(!home.join("runs/run-writer/record.json").exists());
 }
 
-/// A different item's event can share the claim window without invalidating the pick.
 #[test]
-fn unrelated_keeper_events_preserve_the_pick() {
-    let launch = LocalPick::new();
-    let home = launch.state.path();
-    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
-    after["head_seq"] = json!(12);
-    fs::write(home.join("after"), after.to_string()).unwrap();
-    fs::write(home.join("events"), json!({"rows":[
-        {"seq":11,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED}
-    ],"next_cursor":12,"more":false}).to_string()).unwrap();
-    let registration = launch.register(RUN, &launch.card).unwrap();
-    assert_eq!(registration["registration"][1], true);
-    let receipt = chain_record::read::<chain_record::Admission>(home, RUN)
-        .unwrap()
-        .unwrap();
-    assert_eq!(receipt.common.items[0].revision, EDITED);
+fn a_changed_host_returns_the_claim() {
+    refused_content_edit("host", json!("fixture-other"));
 }
 
-/// The selected item's latest event is authoritative even when the page omits it.
 #[test]
-fn an_item_scoped_read_refuses_a_hidden_event_on_the_picked_item() {
-    let launch = LocalPick::new();
-    let home = launch.state.path();
-    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
-    after["head_seq"] = json!(12);
-    after["items"][0]["last_activity"] = json!({
-        "type":"evidence_added","actor":"another-principal","at":CLAIMED
-    });
-    fs::write(home.join("after"), after.to_string()).unwrap();
-    fs::write(home.join("events"), json!({"rows":[
-        {"seq":11,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED}
-    ],"next_cursor":12,"more":false}).to_string()).unwrap();
-    let error = launch.register(RUN, &launch.card).unwrap_err();
-    assert!(error.contains("pick revision changed"), "{error}");
-    assert!(home.join("released").exists());
+fn a_changed_description_returns_the_claim() {
+    refused_content_edit("description", json!("New instructions"));
+}
+
+#[test]
+fn a_changed_dependency_returns_the_claim() {
+    refused_content_edit("depends_on", json!(["demo:DEPENDENCY"]));
+}
+
+#[test]
+fn a_changed_card_returns_the_claim() {
+    refused_content_edit("card", json!({"title":"Changed card"}));
+}
+
+/// A lease heartbeat or evidence from another principal leaves the selected content intact.
+#[test]
+fn claim_heartbeat_and_evidence_preserve_the_pick() {
+    for (field, value) in [
+        ("epoch", json!(7)),
+        ("lease_until", json!("2099-02-01T00:00:00Z")),
+        ("evidence", json!([{"actor":"fixture-other","kind":"test"}])),
+    ] {
+        let launch = LocalPick::new();
+        let home = launch.state.path();
+        let mut after: Value =
+            serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
+        after["items"][0][field] = value;
+        after["items"][0]["updated_at"] = json!("2026-12-26T11:22:00Z");
+        fs::write(home.join("after"), after.to_string()).unwrap();
+        let registration = launch.register(RUN, &launch.card).unwrap();
+        assert_eq!(registration["registration"][1], true, "{field}");
+        let receipt = chain_record::read::<chain_record::Admission>(home, RUN)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.common.items[0].revision, EDITED, "{field}");
+    }
 }
 
 /// A pick with a wish source can start once and retry after the unchanged claim is returned.
@@ -423,29 +419,16 @@ fn a_retried_pick_keeps_its_wish_source_through_the_local_snapshot() {
     let mut card = launch.card.clone();
     card["chain_pick"]["previous_unstarted_run"] = json!(RUN);
     card["chain_pick"]["time"] = json!("2026-12-26T11:22:00Z");
-    let mut before: Value =
-        serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
-    before["head_seq"] = json!(12);
-    before["items"][0]["epoch"] = json!(7);
-    before["items"][0]["updated_at"] = json!("2026-12-26T11:21:30Z");
-    before["items"][0]["last_activity"] = json!({
-        "type":"released","actor":"fixture-holder","at":before["items"][0]["updated_at"]
-    });
-    fs::write(home.join("events"), json!({"rows":[
-        {"seq":12,"key":ITEM,"type":"released","actor":"fixture-holder","ts":before["items"][0]["updated_at"]}
-    ],"next_cursor":12,"more":false}).to_string()).unwrap();
-    let mut other_session = before.clone();
-    other_session["items"][0]["epoch"] = json!(8);
-    fs::write(home.join("before"), other_session.to_string()).unwrap();
+    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
+    after["items"][0]["epoch"] = json!(9);
+    fs::write(home.join("after"), after.to_string()).unwrap();
+    fs::write(home.join("epoch"), "9").unwrap();
     launch.store(&card);
     let error = launch.register("run-foreignepoch", &card).unwrap_err();
-    assert!(error.contains("previous claim and return"), "{error}");
-    assert_eq!(fs::read_to_string(home.join("claims")).unwrap(), "claim\n");
-    fs::write(home.join("before"), before.to_string()).unwrap();
-    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
-    after["head_seq"] = json!(13);
+    assert!(error.contains("pick revision changed"), "{error}");
+    assert!(!home.join("held").exists());
+    fs::remove_file(home.join("epoch")).unwrap();
     after["items"][0]["epoch"] = json!(8);
-    after["items"][0]["updated_at"] = json!("2026-12-26T11:22:01Z");
     fs::write(home.join("after"), after.to_string()).unwrap();
 
     launch.store(&card);
@@ -461,29 +444,8 @@ fn a_retried_pick_keeps_its_wish_source_through_the_local_snapshot() {
     assert_eq!(receipt.detail.epochs[ITEM], 8);
     assert_eq!(
         fs::read_to_string(home.join("claims")).unwrap(),
-        "claim\nclaim\n"
+        "claim\nclaim\nclaim\n"
     );
-}
-
-/// A Keeper edit that is visible before the claim must result in no claim request.
-#[test]
-fn an_item_edited_before_the_claim_is_never_claimed() {
-    for retry in [false, true] {
-        let mut launch = LocalPick::new();
-        let home = launch.state.path();
-        let mut before: Value =
-            serde_json::from_slice(&fs::read(home.join("before")).unwrap()).unwrap();
-        before["items"][0]["updated_at"] = json!("2026-12-26T11:20:50Z");
-        before["items"][0]["note"] = json!("wish: WISH-EDITED");
-        fs::write(home.join("before"), before.to_string()).unwrap();
-        if retry {
-            launch.card["chain_pick"]["previous_unstarted_run"] = json!("run-unstarted");
-            launch.store(&launch.card);
-        }
-        let error = launch.register(RUN, &launch.card).unwrap_err();
-        assert!(error.contains(ITEM), "{error}");
-        assert!(!home.join("claims").exists());
-    }
 }
 
 /// Every pick field is bound to the digest before a claim or replay can be accepted.

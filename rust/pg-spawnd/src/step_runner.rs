@@ -368,6 +368,7 @@ impl Runner {
                     reason,
                 };
             }
+            actions.after_saved_step();
             self.last_end = ended;
             let step = &self.steps.rows.last().expect("row just pushed").step;
             let reason = failure(step).unwrap_or_default().to_owned();

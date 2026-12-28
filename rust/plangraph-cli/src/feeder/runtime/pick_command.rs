@@ -5,8 +5,8 @@ use crate::feeder::{
     deadline::{check_source, work_deadline, Deadlines},
     live,
     picks::{
-        self, PickAdmission, PickFailure, Saved, PREPARING_DISPATCH, REFUSAL_PENDING_OWNER,
-        WITHDRAWING_DISPATCH,
+        self, OwnerPick, PickAdmission, PickFailure, Saved, NOT_STARTED, PREPARING_DISPATCH,
+        REFUSAL_PENDING_OWNER, WITHDRAWING_DISPATCH,
     },
     places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
@@ -45,7 +45,10 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     let _guard = picks::lock(state)?;
     let mut pick = Saved::read(state, id)?.ok_or(PICK_NOT_STORED)?;
-    if matches!(pick.receipt.common.state.as_str(), "expired" | "refused") {
+    if matches!(
+        pick.receipt.common.state.as_str(),
+        "expired" | "refused" | NOT_STARTED
+    ) {
         return Err(pick
             .receipt
             .common
@@ -54,8 +57,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     let _tick = super::state::lock(state)?;
     let spawner = places::spawner_state(env, home);
-    let claiming = claim_env(env);
-    let keeper = Keeper { env: &claiming };
+    let keeper = Keeper { env };
     let adapter = Adapters {
         keeper,
         env,
@@ -76,15 +78,27 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         PREPARING_DISPATCH | WITHDRAWING_DISPATCH | "withdrawing"
     ) {
         pick.withdraw_unsent(state, (o.clock)())?;
+        pick.not_started(state, (o.clock)())?;
+        return Err(NOT_STARTED.into());
     }
     if pick.receipt.common.state == REFUSAL_PENDING_OWNER {
         return settle_refusal(state, &spawner, &adapter, &mut pick, o.clock);
     }
     if pick.receipt.common.state == "dispatching" {
         // A missing reply cannot authorize a second dispatch.
+        let expired = (o.clock)() >= pick.receipt.detail.expires.timestamp();
+        let owner = if expired {
+            pick.lock_owner(&spawner)?
+        } else {
+            None
+        };
         return match adapter.recover_pick(&spawner, &pick)? {
-            Some(found) => settle(state, &mut pick, found, (o.clock)()),
-            None => Err("pick_launch_outcome_unknown".into()),
+            OwnerPick::Found(found) => settle(state, &mut pick, found, (o.clock)()),
+            OwnerPick::Missing if owner.is_some() => {
+                pick.not_started(state, (o.clock)())?;
+                Err(NOT_STARTED.into())
+            }
+            _ => Err("pick_launch_outcome_unknown".into()),
         };
     }
     if pick.receipt.common.state != "picked" {
@@ -107,6 +121,13 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     .install();
 
+    let project = pick
+        .keys()
+        .next()
+        .and_then(|key| key.split_once(':'))
+        .ok_or("pick_state_invalid")?
+        .0;
+    check_claim_login(&adapter.keeper, project)?;
     let judged = decision_for_pick(home, env, o, state, Some(&pick))?;
     let first = &judged["would_start"][0];
     if judged["error"] == true || first.is_null() {
@@ -119,7 +140,8 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         return Err("pick_digest_changed".into());
     }
 
-    let giver = (Keeper { env })
+    let reading = claim_env(env);
+    let giver = (Keeper { env: &reading })
         .call_before("whoami?fmt=json", None, work_deadline())
         .map_err(|_| "start_giver_unavailable")?;
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
@@ -148,6 +170,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         Ok(row) => row,
         Err(PickFailure::Unsent(reason)) => {
             pick.withdraw_unsent(state, (o.clock)())?;
+            pick.defer(state, true, pg_worker_core::run::chain_record::PICK_REASON)?;
             return Err(reason);
         }
         Err(PickFailure::Refused(reason)) => {
@@ -169,14 +192,31 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     };
     let found = match found {
         Some(found) => found,
-        None => adapter
-            .recover_pick(&spawner, &pick)?
-            .ok_or("pick_admission_pending")?,
+        None => match adapter.recover_pick(&spawner, &pick)? {
+            OwnerPick::Found(found) => found,
+            _ => return Err("pick_admission_pending".into()),
+        },
     };
     if run.is_some_and(|run| found.run != run) {
         return Err("pick_admission_conflict".into());
     }
     settle(state, &mut pick, found, (o.clock)())
+}
+
+/// Ask Keeper about the same login that the local launcher and daemon use.
+fn check_claim_login(keeper: &impl Transport, project: &str) -> Result<(), String> {
+    let principal = keeper
+        .call_before("whoami?fmt=json", None, work_deadline())
+        .map_err(|_| "Keeper could not verify the local spawner login.")?;
+    if matches!(principal["role"].as_str(), Some("l1" | "worker"))
+        && principal["projects"]
+            .as_array()
+            .is_some_and(|projects| projects.iter().any(|name| name == project))
+    {
+        Ok(())
+    } else {
+        Err("The local spawner login does not have permission to claim this item.".into())
+    }
 }
 
 /// Reconcile a saved refusal, recording the result before moving the receipt out of recovery.
@@ -193,12 +233,21 @@ fn settle_refusal(
         .reason
         .clone()
         .ok_or("pick_state_invalid")?;
+    let Ok(Some(_owner)) = pick.lock_owner(spawner) else {
+        return Err(reason);
+    };
     match adapter.recover_pick(spawner, pick) {
-        Ok(Some(found)) => return settle(state, pick, found, clock()),
-        Ok(None) => {
-            start_record::result(state, clock(), pick.status_path()?, Err(&reason))?;
+        Ok(OwnerPick::Found(found)) => return settle(state, pick, found, clock()),
+        Ok(OwnerPick::Missing) => {
+            let at = clock();
+            start_record::result(state, at, pick.status_path()?, Err(&reason))?;
+            if at >= pick.receipt.detail.expires.timestamp() {
+                pick.not_started(state, at)?;
+                return Err(NOT_STARTED.into());
+            }
             pick.defer(state, false, &reason)?;
         }
+        Ok(OwnerPick::Pending) => (),
         Err(error) if error == "pick_admission_unavailable" => (),
         Err(error) => return Err(error),
     }

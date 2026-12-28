@@ -145,7 +145,7 @@ pub(super) fn tick_with_writer(
         }
         let (items, mut row) = if dry {
             let status = status_path(&batch, 0, reviews);
-            let (card, brief) = launch_text(
+            let (mut card, brief) = launch_text(
                 &batch,
                 &Place {
                     repo,
@@ -157,6 +157,14 @@ pub(super) fn tick_with_writer(
                 rules,
                 writer,
             );
+            if policy.pick_input
+                && facts.fleet.known
+                && facts.fleet.error.is_none()
+                && facts.fleet.host_ok_24h == 0
+                && card["writer_cap"].as_u64().is_some_and(|cap| cap > 1)
+            {
+                card["writer_cap"] = json!(1);
+            }
             let row = json!({"decision":"would_spawn","host":facts.host,"leg":writer.leg,
                 "reason":"eligible","card":card,"brief":brief});
             if policy.trial_pick && super::picks::Input::eligible(&row).is_none() {

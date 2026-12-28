@@ -6,6 +6,7 @@ pub struct DocumentHeading<'a> {
     pub bytes: Range<usize>,
     pub level: usize,
     pub title: &'a str,
+    pub setext: bool,
 }
 
 /// Read document headings and apparent headings in HTML or an unfinished fence.
@@ -63,6 +64,7 @@ fn document_heading<'a>(node: Node<'_>, source: &'a str) -> DocumentHeading<'a> 
     DocumentHeading {
         bytes: node.byte_range(),
         level,
+        setext: node.kind() == "setext_heading",
         title: node
             .child_by_field_name("heading_content")
             .map_or("", |title| syntax::text(title, source).trim()),
@@ -82,6 +84,7 @@ fn apparent_headings<'a>(node: Node<'_>, source: &'a str, headings: &mut Vec<Doc
                 bytes: start..start + line.len(),
                 level,
                 title: title.trim(),
+                setext: false,
             });
         }
         start += line.len();

@@ -262,7 +262,7 @@ fn a_terminal_run_without_a_supervisor_allows_one_retry() {
         r#"
         [ -f "$HOME/return-reply" ] && exit 1
         keeper() {
-            printf 'Authorization: Bearer %s\n' "$(/bin/cat "$PG_FEEDER_TOKEN_FILE")" |
+            printf 'Authorization: Bearer %s\n' "$(/bin/cat "$PG_TOKEN_FILE")" |
                 curl --write-out "$(printf '\n%%{http_code}\n%%{content_type}\n%%{size_download}')" \
                     --data "$2" "http://fixture.invalid/v1/$1?fmt=json"
         }
@@ -347,9 +347,9 @@ fn a_named_pick_records_automatic_starts_off_and_respects_the_stop_file() {
     assert_eq!(start["live_setting_hold"], "setting_off", "{start}");
 }
 
-/// An interrupted preparation is safe to retry both before and after booking the start.
+/// An interrupted preparation ends without sending the old pick.
 #[test]
-fn an_interrupted_preparation_dispatches_once() {
+fn an_interrupted_preparation_ends_without_dispatch() {
     for (state, booked, prior) in [
         ("preparing_dispatch", false, false),
         ("preparing_dispatch", true, false),
@@ -381,9 +381,9 @@ fn an_interrupted_preparation_dispatches_once() {
         owner_page(&feeder, &[]);
         for _ in 0..2 {
             let (_, row) = start_pick(&feeder, &id);
-            assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
+            assert_eq!(row["reason"], "not started", "{row}");
         }
-        let records = fs::read_to_string(feeder.at(&journal)).unwrap();
+        let records = fs::read_to_string(feeder.at(&journal)).unwrap_or_default();
         let events: Vec<Value> = records
             .lines()
             .map(|row| serde_json::from_str(row).unwrap())
@@ -393,15 +393,13 @@ fn an_interrupted_preparation_dispatches_once() {
             .map(|row| row["event"].as_str().unwrap())
             .collect();
         let expected = match (booked, prior) {
-            (true, _) => vec!["start", "withdrawn", "start"],
-            (false, true) => vec!["start", "start"],
-            (false, false) => vec!["start"],
+            (true, _) => vec!["start", "withdrawn"],
+            (false, true) => vec!["start"],
+            (false, false) => vec![],
         };
         assert_eq!(events, expected);
-        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
-        let card: Value =
-            serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
-        assert_eq!(card["chain_pick"]["start_given_by"], "fixture");
+        assert!(!feeder.at("spawns").exists());
+        assert_ne!(pending(&feeder), id);
     }
 }
 
@@ -457,9 +455,9 @@ fn conflicting_admissions_on_different_pages_do_not_settle_the_pick() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
-/// A repeat completes an unsent withdrawal before booking the next start.
+/// A repeat completes an unsent withdrawal and leaves the old pick final.
 #[test]
-fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
+fn an_interrupted_pick_withdrawal_is_completed_once() {
     for withdrew in [false, true] {
         let feeder = trial_feeder();
         let id = pending(&feeder);
@@ -485,10 +483,7 @@ fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
                 .collect::<String>(),
         );
         fake_launcher(&feeder, "exit 1");
-        assert_eq!(
-            start_pick(&feeder, &id).1["reason"],
-            "pick_launch_outcome_unknown"
-        );
+        assert_eq!(start_pick(&feeder, &id).1["reason"], "not started");
         let records = fs::read_to_string(feeder.at(&journal)).unwrap();
         let events: Vec<Value> = records
             .lines()
@@ -499,9 +494,9 @@ fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
                 .iter()
                 .map(|row| row["event"].as_str().unwrap())
                 .collect::<Vec<_>>(),
-            ["start", "withdrawn", "start"]
+            ["start", "withdrawn"]
         );
-        assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+        assert!(!feeder.at("spawns").exists());
     }
 }
 
@@ -576,6 +571,16 @@ fn a_lost_start_answer_is_replayed_for_the_held_claim() {
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
     assert_eq!(row["run"]["run_id"], run);
+    live["state"] = json!("in_review");
+    live.as_object_mut().unwrap().remove("lease_until");
+    feeder.write(show, live.to_string());
+    let mut admission = owner["chain"]["admission.json"].clone();
+    admission["state"] = json!("released");
+    admission["reason"] = json!("Keeper no longer renews this lease");
+    feeder.write(&format!("{chain}/admission.json"), admission.to_string());
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 0, "{row}");
+    assert_eq!(row["run"]["run_id"], run);
     let mut other = item();
     other["key"] = json!("plangraph:AAA-2");
     inventory(&feeder, other);
@@ -587,4 +592,106 @@ fn a_lost_start_answer_is_replayed_for_the_held_claim() {
         "This pick has already started."
     );
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// Move a previously sent pick past its hour without changing the input files.
+fn age_dispatch(feeder: &Feeder, id: &str) {
+    let path = pick_path(id);
+    let mut pick: Value = serde_json::from_slice(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+    pick["created"] = json!("2026-01-01T00:00:00Z");
+    pick["expires"] = json!("2026-01-01T01:00:00Z");
+    feeder.write(&path, pick.to_string());
+}
+
+#[test]
+fn a_complete_empty_owner_read_finalizes_an_expired_dispatch_once() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    owner_page(&feeder, &[]);
+    age_dispatch(&feeder, &id);
+
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+    assert_ne!(pending(&feeder), id);
+    let path = pick_path(&id);
+    let final_receipt = fs::read(feeder.at(&path)).unwrap();
+    assert_eq!(
+        serde_json::from_slice::<Value>(&final_receipt).unwrap()["state"],
+        "not started"
+    );
+    assert_eq!(start_pick(&feeder, &id).1["reason"], "not started");
+    assert_eq!(fs::read(feeder.at(&path)).unwrap(), final_receipt);
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+#[test]
+fn an_incomplete_owner_read_keeps_an_expired_dispatch_waiting() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    age_dispatch(&feeder, &id);
+    feeder.write(
+        "owner-pages.json",
+        r#"{"rows":[],"more":true,"next_cursor":1}"#,
+    );
+    let row = trial(&feeder);
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    let receipt: Value =
+        serde_json::from_slice(&fs::read(feeder.at(&pick_path(&id))).unwrap()).unwrap();
+    assert_eq!(receipt["state"], "dispatching");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+#[test]
+fn a_definitive_refusal_stays_pending_while_the_owner_holds_an_unresolved_claim() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(
+        &feeder,
+        r#"printf '{"run_id":"run-refused","status":"refused","reason":"fixture refusal"}'; exit 2"#,
+    );
+    owner_page(&feeder, &[]);
+    let show = "show-plangraph:AAA-1";
+    feeder.write(
+        show,
+        r#"{"key":"plangraph:AAA-1","state":"claimed","claimed_by":"fixture","epoch":11}"#,
+    );
+    assert_eq!(start_pick(&feeder, &id).1["reason"], "fixture refusal");
+    let path = pick_path(&id);
+    let receipt = || serde_json::from_slice::<Value>(&fs::read(feeder.at(&path)).unwrap()).unwrap();
+    assert_eq!(receipt()["state"], "refused_pending_owner");
+    feeder.write(
+        show,
+        r#"{"key":"plangraph:AAA-1","state":"open","epoch":11}"#,
+    );
+    assert_eq!(start_pick(&feeder, &id).1["reason"], "fixture refusal");
+    assert_eq!(receipt()["state"], "refused");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+#[test]
+fn the_named_start_checks_the_spawner_login_even_when_the_feeder_login_can_claim() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write(
+        "whoami.json",
+        r#"{"name":"fixture-feeder","role":"worker","projects":["plangraph"]}"#,
+    );
+    feeder.write(
+        "whoami-claim.json",
+        r#"{"name":"fixture-spawner","role":"spawner","projects":["plangraph"]}"#,
+    );
+    refuses_pick(
+        &feeder,
+        &id,
+        "The local spawner login does not have permission to claim this item.",
+    );
 }

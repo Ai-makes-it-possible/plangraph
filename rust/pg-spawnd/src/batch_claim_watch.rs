@@ -667,7 +667,6 @@ mod tests {
                     reason: None,
                 },
                 detail: Admission {
-                    pick_claim_seq: None,
                     implicit_launch: None,
                     launch_claimed: Some(["demo:ONE".into()].into()),
                     claimant: "fixture".into(),

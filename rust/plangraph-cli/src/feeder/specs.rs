@@ -1,6 +1,7 @@
 //! Spec admission: a feeder writer gets the write set of the item's spec card as its files.
 use super::Task;
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
+use pg_worker_core::test_postgres::{parse_card, Requirements};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -40,10 +41,12 @@ fn admission(repo: &Path, item: &Value) -> Result<Vec<String>, String> {
 }
 
 /// Whether the Keeper tier or the item's specification calls for high writer effort.
-pub(super) fn needs_high_effort(repo: &Path, item: &Task) -> bool {
+pub(super) fn needs_high_effort(repo: Option<&Path>, item: &Task) -> bool {
     item.fields.get("review_tier").and_then(Value::as_str) == Some("high")
-        || spec_stem(&item.key).is_some_and(|bare| {
-            read_spec(repo, &bare).is_ok_and(|text| has_open_points(repo, &bare, &text))
+        || repo.is_some_and(|repo| {
+            spec_stem(&item.key).is_some_and(|bare| {
+                read_spec(repo, &bare).is_ok_and(|text| has_open_points(repo, &bare, &text))
+            })
         })
 }
 
@@ -83,7 +86,10 @@ fn has_open_question(spec: &str) -> bool {
     let mut body = 0;
     let open_answer = |answer: &str| !answer.trim().is_empty() && !says_none(answer);
     for heading in headings {
-        if section.is_some() && open_answer(&spec[body..heading.bytes.start]) {
+        if section.is_some()
+            && (open_answer(&spec[body..heading.bytes.start])
+                || heading.setext && heading.title.contains('?'))
+        {
             return true;
         }
         body = heading.bytes.end;
@@ -106,7 +112,7 @@ fn has_open_approval(repo: &Path, bare: &str) -> bool {
     let Ok(text) = std::fs::read_to_string(path) else {
         return true;
     };
-    let Ok(card) = pg_worker_core::test_postgres::parse_card(&text) else {
+    let Ok(card) = parse_card(&text) else {
         return true;
     };
     open_approvals(&card)
@@ -134,12 +140,23 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(format!("no_spec: spec card unreadable: {e}")),
     };
-    let card = pg_worker_core::test_postgres::parse_card(&text)
-        .map_err(|reason| format!("no_spec: {reason}"))?;
-    let entries = card
-        .as_mapping_get("cards")
-        .and_then(|cards| cards.as_mapping_get(bare.as_str()))
-        .and_then(|item| item.as_mapping_get("write_set"))
+    let card = parse_card(&text).map_err(|reason| format!("no_spec: {reason}"))?;
+    let entry = card_entry(&card, &bare).ok_or("no_spec: spec card names no write_set")?;
+    card_write_set(entry).map(Some)
+}
+
+/// Select the card for the requested item.
+fn card_entry<'a, 'text>(
+    card: &'a saphyr::Yaml<'text>,
+    bare: &str,
+) -> Option<&'a saphyr::Yaml<'text>> {
+    card.as_mapping_get("cards")?.as_mapping_get(bare)
+}
+
+/// Normalize every entry in the requested item's write set.
+fn card_write_set(entry: &saphyr::Yaml<'_>) -> Result<Vec<String>, String> {
+    let entries = entry
+        .as_mapping_get("write_set")
         .and_then(saphyr::Yaml::as_sequence)
         .filter(|files| !files.is_empty())
         .ok_or("no_spec: spec card names no write_set")?;
@@ -151,8 +168,7 @@ pub(super) fn write_set(repo: &Path, key: &str) -> Result<Option<Vec<String>>, S
                 .map(std::borrow::Cow::into_owned)
                 .ok_or_else(|| "no_spec: write_set has an invalid file".to_owned())
         })
-        .collect::<Result<Vec<_>, _>>()
-        .map(Some)
+        .collect()
 }
 
 /// A card without a text is no specification; an open question holds only a tier high item.
@@ -163,7 +179,7 @@ pub(super) fn filter_postgres(
     repo: &Path,
     host: &str,
 ) {
-    use pg_worker_core::test_postgres::{local_status, Requirements, Status, UNAVAILABLE};
+    use pg_worker_core::test_postgres::{local_status, Status, UNAVAILABLE};
     if items.is_empty() {
         return;
     }
@@ -216,6 +232,7 @@ fn a_missing_text_and_an_open_tier_high_question_hold_an_item() {
             true,
         ),
         ("### Open questions\nShould it retry?\n", true),
+        ("## Open questions\n\nWhich host should run?\n---\n", true),
         (
             "## Questions\n\nProposals for the owner to confirm.\n",
             true,
@@ -288,32 +305,35 @@ fn an_open_approval_in_the_card_holds_a_tier_high_item() {
     }
 }
 
-/// A trial pick can authorize only work that already has its inputs and approvals.
-pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str> {
+/// Use landed spec content and refuse a checkout with a missing or changed copy.
+fn landed_spec(specs: &Requirements, name: &str) -> Result<String, &'static str> {
+    let text = specs.spec_file(name)?.ok_or("spec_not_on_main")?;
+    let path = specs.repo().join("docs/specs").join(name);
+    if !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+        || !std::fs::read_to_string(path).is_ok_and(|local| local == text)
+    {
+        return Err("spec_not_on_main");
+    }
+    Ok(text)
+}
+
+/// A trial pick can authorize only landed work that already has its inputs and approvals.
+pub(super) fn pick_refusal(repo: &Path, row: &Value, files: &Value) -> Result<(), &'static str> {
     let key = row["key"]
         .as_str()
         .and_then(spec_stem)
         .ok_or("item_changed")?;
-    let text = read_spec(repo, &key).map_err(|_| "item_changed")?;
-    if pg_worker_core::redact::contains_credential(&text) {
-        return Err("touches_secrets");
-    }
+    let specs = Requirements::new_before(repo, super::deadline::work_deadline())?;
+    let text = landed_spec(&specs, &format!("{key}.md"))?;
     if has_open_question(&text) {
         return Err("waits_for_owner");
     }
-    let path = repo.join("docs/specs").join(format!("{key}.card.yaml"));
-    let text = std::fs::read_to_string(path).map_err(|_| "item_changed")?;
-    if pg_worker_core::redact::contains_credential(&text) {
-        return Err("touches_secrets");
-    }
-    let card = pg_worker_core::test_postgres::parse_card(&text).map_err(|_| "item_changed")?;
+    let text = landed_spec(&specs, &format!("{key}.card.yaml"))?;
+    let card = parse_card(&text).map_err(|_| "item_changed")?;
     if open_approvals(&card) {
         return Err("waits_for_owner");
     }
-    let entry = card
-        .as_mapping_get("cards")
-        .and_then(|cards| cards.as_mapping_get(key.as_str()))
-        .ok_or("item_changed")?;
+    let entry = card_entry(&card, &key).ok_or("item_changed")?;
     let card_tags = entry
         .as_mapping_get("risk_tags")
         .map(|tags| tags.as_sequence().ok_or("item_risk_unreadable"))
@@ -326,7 +346,7 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str>
         .map(Value::as_str);
     for tag in tags.chain(keeper_tags) {
         match tag.ok_or("item_risk_unreadable")? {
-            "secrets" => return Err("touches_secrets"),
+            "secret" | "secrets" | "credentials" => return Err("touches_secrets"),
             "auth" | "access" | "public-contract" => return Err("touches_access"),
             "network" => return Err("touches_network"),
             "permissions" => return Err("touches_permissions"),
@@ -349,6 +369,10 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str>
             "permission" | "permissions" | "sudoers" => return Err("touches_permissions"),
             _ => {}
         }
+    }
+    let landed = card_write_set(entry).map_err(|_| "item_changed")?;
+    if *files != json!(landed) {
+        return Err("item_changed");
     }
     Ok(())
 }

@@ -187,7 +187,8 @@ pub(crate) fn take_supervisor_with(
             }
             return Err(error);
         }
-        return publish_supervisor_start(state, path, &owned);
+        publish_supervisor_start(state, path);
+        return Ok(());
     }
     decision?;
     if let Some(gate) = gate {
@@ -205,15 +206,47 @@ pub(crate) fn take_supervisor_with(
             return Err(crate::lane_admit::ABANDONED.into());
         }
     }
-    publish_supervisor_start(state, path, &owned)
+    publish_supervisor_start(state, path);
+    Ok(())
 }
 
-/// Publish start only after the release byte or the explicit-start cutoff check.
-fn publish_supervisor_start(state: &Path, path: &Path, owned: &Value) -> Result<(), String> {
-    let mut started = owned.clone();
-    started["supervisor_started"] = json!(true);
-    pg_worker_core::run::lifecycle::publish_recovered(state, path, owned, &started)
-        .map_err(|error| error.to_string())
+#[cfg(test)]
+thread_local! {
+    static FAIL_START_PUBLICATION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Simulate one start publication write failure in this test's supervisor thread.
+#[cfg(test)]
+pub(crate) fn fail_next_start_publication() {
+    FAIL_START_PUBLICATION.set(true);
+}
+
+/// Publish the released supervisor without waiting for the journal or stopping the runner.
+pub(super) fn publish_supervisor_start(state: &Path, path: &Path) -> bool {
+    match pg_worker_core::run::lifecycle::try_update(state, path, |current| {
+        if current["supervisor_pid"] != std::process::id() || current["status"] != "running" {
+            return Err(std::io::Error::other("supervisor no longer owns the run"));
+        }
+        if current["supervisor_started"] == true {
+            return Ok(None);
+        }
+        #[cfg(test)]
+        if FAIL_START_PUBLICATION.take() {
+            return Err(std::io::ErrorKind::WriteZero.into());
+        }
+        let mut started = current.clone();
+        started["supervisor_started"] = json!(true);
+        Ok(Some(started))
+    }) {
+        Ok(_) => true,
+        Err(error) => {
+            eprintln!(
+                "batch supervisor start publication for {}: {error}",
+                path.display()
+            );
+            false
+        }
+    }
 }
 
 /// Refuse a launch that has been fenced even while its projection still shows a live starter.

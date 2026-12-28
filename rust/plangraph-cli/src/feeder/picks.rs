@@ -1,5 +1,5 @@
 //! The feeder's single waiting pick and its immutable launch inputs.
-use super::{receipts, selection::Prerequisites, specs};
+use super::{adapters::Adapters, receipts, selection::Prerequisites, specs, Transport};
 use chrono::{DateTime, Duration, Utc};
 use pg_worker_core::run::{
     chain_record::{self, Common, Item, Pick, Receipt, PICK_NOT_STORED, PICK_REASON as REASON},
@@ -19,6 +19,7 @@ pub(super) const INELIGIBLE_PROPOSAL: &str = "trial_pick_ineligible";
 pub(super) const PREPARING_DISPATCH: &str = "preparing_dispatch";
 pub(super) const REFUSAL_PENDING_OWNER: &str = "refused_pending_owner";
 pub(super) const WITHDRAWING_DISPATCH: &str = "withdrawing_dispatch";
+pub(super) const NOT_STARTED: &str = "not started";
 
 pub(super) enum PickFailure {
     Unsent(String),
@@ -33,12 +34,20 @@ pub(super) struct PickAdmission {
     pub started: bool,
 }
 
+pub(super) enum OwnerPick {
+    Missing,
+    Pending,
+    Found(PickAdmission),
+}
+
 #[derive(Deserialize, Serialize)]
 pub(super) struct OwnerScan {
     attempt: u64,
-    release_projection: bool,
+    #[serde(default)]
+    tracks_registration: bool,
     pub cursor: u64,
     pub found: Option<PickAdmission>,
+    pub registered: bool,
 }
 
 pub(super) struct Saved {
@@ -86,21 +95,6 @@ fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
-fn safe(text: &str) -> bool {
-    !pg_worker_core::redact::contains_credential(text)
-}
-
-fn safe_value(value: &Value, text_is_safe: &impl Fn(&str) -> bool) -> bool {
-    match value {
-        Value::String(text) => text_is_safe(text),
-        Value::Array(rows) => rows.iter().all(|value| safe_value(value, text_is_safe)),
-        Value::Object(fields) => fields
-            .iter()
-            .all(|(key, value)| safe(key) && safe_value(value, text_is_safe)),
-        _ => true,
-    }
-}
-
 fn wish(row: &Value) -> Option<&str> {
     fn labeled(text: &str) -> Option<&str> {
         let (name, value) = text.split_once(": ")?;
@@ -125,7 +119,6 @@ fn wish(row: &Value) -> Option<&str> {
                 && key
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b":-_.".contains(&b))
-                && safe(key)
         })
 }
 
@@ -135,7 +128,56 @@ fn revision(row: &Value) -> Option<&str> {
         .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
 }
 
-fn item_hold(repo: &Path, snapshot: &Prerequisites<'_>, item: &Value) -> Result<(), &'static str> {
+/// Check Keeper strings in their original form and structured assignments as rendered JSON.
+fn has_credential(value: &Value) -> bool {
+    use pg_worker_core::redact::redact_record_field;
+    let masked = |text: &str| redact_record_field(text) != text;
+    match value {
+        Value::String(text) => masked(text),
+        Value::Array(rows) => rows.iter().any(has_credential),
+        Value::Object(fields) => {
+            masked(&value.to_string())
+                || fields
+                    .iter()
+                    .any(|(key, value)| masked(key) || has_credential(value))
+        }
+        _ => false,
+    }
+}
+
+/// Refuse Keeper text that would be masked in the brief or the pick's wish.
+fn check_item_text(item: &Value) -> Result<(), &'static str> {
+    if [
+        "key",
+        "title",
+        "description",
+        "note",
+        "done_criteria",
+        "wish",
+        "serves",
+    ]
+    .into_iter()
+    .any(|field| has_credential(&item[field]))
+    {
+        return Err("touches_secrets");
+    }
+    let task = super::decode_task(item).map_err(|_| "item_changed")?;
+    if super::BRIEF_METADATA
+        .iter()
+        .any(|field| task.fields.get(*field).is_some_and(has_credential))
+    {
+        return Err("touches_secrets");
+    }
+    Ok(())
+}
+
+/// Apply the trial gates to the authoritative Keeper item and its selected write set.
+fn item_hold(
+    repo: &Path,
+    snapshot: &Prerequisites<'_>,
+    item: &Value,
+    files: &Value,
+) -> Result<(), &'static str> {
     let claimed = matches!(
         item["state"].as_str(),
         Some("claimed" | "running" | "in_review")
@@ -157,15 +199,8 @@ fn item_hold(repo: &Path, snapshot: &Prerequisites<'_>, item: &Value) -> Result<
     if !matches!(item["state"].as_str(), Some("open" | "ready")) {
         return Err("item_changed");
     }
-    // These are the item's assignment fields. Epochs, evidence and other items'
-    // context are neither launch instructions nor material to copy into the pick.
-    if ["key", "title", "description", "note", "done_criteria"]
-        .iter()
-        .any(|name| !safe_value(&item[name], &safe))
-    {
-        return Err("touches_secrets");
-    }
-    specs::pick_refusal(repo, item)
+    check_item_text(item)?;
+    specs::pick_refusal(repo, item, files)
 }
 
 impl Input {
@@ -178,17 +213,12 @@ impl Input {
         })
     }
 
-    fn is_safe(&self) -> bool {
-        safe_value(&self.card, &safe) && safe(&self.brief)
-    }
-
-    /// Only a safe native batch can use a trial proposal slot.
+    /// Only a native batch with a writer cap can use a trial proposal slot.
     pub(super) fn eligible(row: &Value) -> Option<Self> {
         Self::from_decision(row).filter(|input| {
             cfg!(target_os = "linux")
                 && input.card["run_kind"] == "native-codex"
                 && input.card["writer_cap"].as_u64().is_some_and(|cap| cap > 0)
-                && input.is_safe()
         })
     }
 
@@ -284,6 +314,16 @@ impl Saved {
             })
     }
 
+    /// Check the ready view as well as the authoritative copy of the stored roster.
+    pub(super) fn check_ready_text(&self, ready: &Value) -> Result<(), &'static str> {
+        ready["items"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| self.keys().any(|key| row["key"] == key))
+            .try_for_each(check_item_text)
+    }
+
     fn matches_input(&self, input: &Input) -> bool {
         let (card, brief) = input.digests();
         self.receipt.detail.card_digest == card && self.receipt.detail.brief_digest == brief
@@ -305,9 +345,9 @@ impl Saved {
         }
         for item in &self.receipt.common.items {
             let row = snapshot.member(&item.key).ok_or("item_changed")?;
-            item_hold(repo, snapshot, row)?;
+            item_hold(repo, snapshot, row, &self.input.card["files"])?;
             if revision(row).is_none()
-                || !self.receipt.detail.matches_item(item, row)
+                || !self.receipt.detail.matches_item(row)
                 || json!(wish(row)) != self.receipt.detail.wish
             {
                 return Err("item_changed");
@@ -345,7 +385,10 @@ impl Saved {
         if self.expired(at) {
             return Err("pick_expired".into());
         }
-        if giver.is_empty() || giver.chars().any(char::is_control) || !safe(giver) {
+        if giver.is_empty()
+            || giver.chars().any(char::is_control)
+            || pg_worker_core::redact::redact(giver) != giver
+        {
             return Err("start_giver_unavailable".into());
         }
         self.receipt.pin_batch_steps(steps)?;
@@ -394,7 +437,29 @@ impl Saved {
             "withdrawing" => super::start_record::withdraw(state, at, self.status_path()?)?,
             _ => return Err("pick_state_invalid".into()),
         }
-        self.defer(state, true, REASON)
+        Ok(())
+    }
+
+    /// Finalize a pick whose launch is known to be absent, once under the pick lock.
+    pub(super) fn not_started(&mut self, state: &Path, at: i64) -> Result<(), String> {
+        self.receipt.common.state = NOT_STARTED.into();
+        self.receipt.common.reason = Some(NOT_STARTED.into());
+        self.receipt.common.time = now(at)?;
+        self.receipt.common.attempt += 1;
+        write_receipt(state, &self.receipt)
+    }
+
+    /// Hold the local owner's registration lock while proving the absence of a launch.
+    pub(super) fn lock_owner(
+        &self,
+        spawner: &Path,
+    ) -> Result<Option<pg_worker_core::lockfile::LockGuard>, String> {
+        let path = chain_record::batch_admission_lock_path(spawner, self.id(), None);
+        pg_worker_core::run::record_io::ensure_private_dir(
+            path.parent().expect("batch lock directory"),
+        )
+        .and_then(|()| pg_worker_core::lockfile::try_lock(&path).map_err(std::io::Error::other))
+        .map_err(|_| "pick_admission_unavailable".into())
     }
 
     /// Replace a verified unstarted run once, with a fresh authorization on the next request.
@@ -480,9 +545,9 @@ impl Saved {
     /// Resume only a scan that saved evidence and cursor together for this attempt.
     pub(super) fn owner_scan(&self, state: &Path) -> Result<OwnerScan, String> {
         let attempt = self.receipt.common.attempt;
-        // Older projections could count a published PID as evidence of release.
+        // Older scans did not preserve evidence of incomplete registration.
         match record_file::read_json(&file(state, self.id(), CURSOR)?) {
-            Ok(row) if row["attempt"] == attempt && row["release_projection"] == true => {
+            Ok(row) if row["attempt"] == attempt && row["tracks_registration"] == true => {
                 if row.get("found").is_none() {
                     return Err("pick admission cursor unreadable".into());
                 }
@@ -492,9 +557,10 @@ impl Saved {
             }
             Ok(_) | Err(ReadError::Missing) => Ok(OwnerScan {
                 attempt,
-                release_projection: true,
+                tracks_registration: true,
                 cursor: 0,
                 found: None,
+                registered: false,
             }),
             Err(ReadError::Invalid) => Err("pick admission cursor unreadable".into()),
         }
@@ -530,10 +596,12 @@ pub(super) fn eligible_item<'a>(
     repo: &Path,
     snapshot: &Prerequisites<'a>,
     ready: &Value,
+    files: &Value,
 ) -> Result<(Item, &'a str), &'static str> {
     let key = ready["key"].as_str().ok_or("item_changed")?;
     let row = snapshot.member(key).ok_or("item_changed")?;
-    item_hold(repo, snapshot, row)?;
+    item_hold(repo, snapshot, row, files)?;
+    check_item_text(ready)?;
     let rev = revision(row).ok_or("item_changed")?;
     if revision(ready) != Some(rev) {
         return Err("item_changed");
@@ -567,11 +635,12 @@ fn proposal(
         .as_array()?
         .iter()
         .find(|row| row["key"] == key)?;
-    let (item, wish) = eligible_item(repo, snapshot, ready).ok()?;
+    let (item, wish) = eligible_item(repo, snapshot, ready, &input.card["files"]).ok()?;
     Some((input, vec![item], wish.into()))
 }
 
 /// Publish an eligible waiting pick under the lock shared with explicit dispatch.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     state: &Path,
     spawner: &Path,
@@ -580,6 +649,7 @@ pub(super) fn record(
     ready: &Value,
     snapshot: &Prerequisites<'_>,
     decision: &Value,
+    owner: &Adapters<'_, impl Transport>,
 ) -> Result<Value, String> {
     fs::create_dir_all(state).map_err(|_| "pick state unavailable")?;
     let pointer = state.join(CURRENT);
@@ -587,16 +657,32 @@ pub(super) fn record(
     if let Some(mut saved) = current(state)? {
         if matches!(
             saved.receipt.common.state.as_str(),
-            PREPARING_DISPATCH
-                | "dispatching"
-                | WITHDRAWING_DISPATCH
-                | "withdrawing"
-                | REFUSAL_PENDING_OWNER
+            PREPARING_DISPATCH | WITHDRAWING_DISPATCH | "withdrawing"
+        ) {
+            let _tick = super::runtime::state::lock(state)?;
+            saved.withdraw_unsent(state, at)?;
+            saved.not_started(state, at)?;
+            return Ok(Value::Null);
+        }
+        if matches!(
+            saved.receipt.common.state.as_str(),
+            "dispatching" | REFUSAL_PENDING_OWNER
         ) {
             let returned = match saved.answer(state)? {
-                Some(answer) => saved
-                    .answered_admission(spawner, &answer)?
-                    .is_some_and(|admission| admission.common.state == "released"),
+                Some(answer) => match saved.answered_admission(spawner, &answer)? {
+                    Some(admission) if admission.common.state == "released" => {
+                        matches!(owner.admission_holds_claim(spawner, &admission), Ok(false))
+                    }
+                    _ => false,
+                },
+                None if at >= saved.receipt.detail.expires.timestamp() => {
+                    if let Ok(Some(_owner)) = saved.lock_owner(spawner) {
+                        if matches!(owner.recover_pick(spawner, &saved), Ok(OwnerPick::Missing)) {
+                            saved.not_started(state, at)?;
+                        }
+                    }
+                    return Ok(Value::Null);
+                }
                 None => false,
             };
             if !returned {
@@ -607,11 +693,15 @@ pub(super) fn record(
             let expired = if saved.expired(at) {
                 Some("pick_expired")
             } else {
-                saved.validate(repo, snapshot).err().or_else(|| {
-                    saved
-                        .proposal_changed(decision)
-                        .then_some("pick_digest_changed")
-                })
+                saved
+                    .validate(repo, snapshot)
+                    .and_then(|()| saved.check_ready_text(ready))
+                    .err()
+                    .or_else(|| {
+                        saved
+                            .proposal_changed(decision)
+                            .then_some("pick_digest_changed")
+                    })
             };
             match expired {
                 None => return Ok(saved.summary(at)),

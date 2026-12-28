@@ -204,9 +204,9 @@ any grants the launcher already took. Any other refusal or an unreadable answer
 refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
 
-For a named feeder retry after an unstarted run, the placed host checks the
-selected inputs on the open item and verifies that the previous run's own claim
-and return account for its current revision.
+For a named feeder start, the claimant compares the complete item content digest
+after claiming. A retry after an unstarted run also requires the previous run's
+released admission and the next epoch on the same item.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.

@@ -106,7 +106,6 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
                     reason: None,
                 },
                 detail: Admission {
-                    pick_claim_seq: None,
                     claimant: "fixture-holder".into(),
                     epochs: [(items[0].clone(), 7)].into(),
                     launch_claimed: Some(items.iter().cloned().collect()),

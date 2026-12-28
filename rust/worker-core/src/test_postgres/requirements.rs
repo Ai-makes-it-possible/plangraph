@@ -173,26 +173,29 @@ impl Requirements {
         &self.repo
     }
 
-    /// Read only the card named by the canonical item key, from the pinned Git tree.
-    pub fn required(&self, key: &str) -> Result<bool, &'static str> {
-        if !valid_item_key(key) {
-            return Err("invalid fixture requirement item key");
+    /// Read a regular file directly under docs/specs from the pinned main tree.
+    pub fn spec_file(&self, name: &str) -> Result<Option<String>, &'static str> {
+        if name.is_empty() || name.contains(['/', '\\']) || matches!(name, "." | "..") {
+            return Err("invalid trusted spec filename");
         }
-        let key = normalize_item_key(key);
-        let (project, id) = key
-            .split_once(':')
-            .ok_or("invalid fixture requirement item key")?;
         let repo = &self.repo;
         let tree = &self.tree;
-        let path = format!("docs/specs/{id}.card.yaml");
+        let path = format!("docs/specs/{name}");
         let entry = git(
             repo,
-            &["ls-tree", "--full-tree", tree, "--", &path],
+            &[
+                "--literal-pathspecs",
+                "ls-tree",
+                "--full-tree",
+                tree,
+                "--",
+                &path,
+            ],
             self.deadline,
-            "trusted spec card unavailable",
+            "trusted spec unavailable",
         )?;
         if entry.is_empty() {
-            return Ok(false);
+            return Ok(None);
         }
         let blob = entry
             .split_once('\t')
@@ -204,13 +207,28 @@ impl Requirements {
                 .then(|| fields.next())
                 .flatten()
             })
-            .ok_or("invalid trusted spec card entry")?;
-        let text = git(
+            .ok_or("invalid trusted spec entry")?;
+        git(
             repo,
             &["cat-file", "blob", blob],
             self.deadline,
-            "trusted spec card unavailable",
-        )?;
+            "trusted spec unavailable",
+        )
+        .map(Some)
+    }
+
+    /// Read only the card named by the canonical item key, from the pinned Git tree.
+    pub fn required(&self, key: &str) -> Result<bool, &'static str> {
+        if !valid_item_key(key) {
+            return Err("invalid fixture requirement item key");
+        }
+        let key = normalize_item_key(key);
+        let (project, id) = key
+            .split_once(':')
+            .ok_or("invalid fixture requirement item key")?;
+        let Some(text) = self.spec_file(&format!("{id}.card.yaml"))? else {
+            return Ok(false);
+        };
         let value = parse_card(&text)?;
         if let Some(card_project) = value.as_mapping_get("project") {
             if card_project

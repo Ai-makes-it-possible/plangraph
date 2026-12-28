@@ -65,7 +65,6 @@ pub(super) fn register(
     };
     let card = &args["card"];
     let prompt = args["prompt"].as_str().ok_or("missing launch prompt")?;
-    let pick = feeder_pick::request(card, prompt)?;
     let mut request = request.clone();
     if request["start"] == true {
         let pid = request["starter_pid"]
@@ -76,6 +75,7 @@ pub(super) fn register(
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
     let _batch = crate::native_writer_host::lock_batch_launch(state, card, prompt, deadline.work)?;
+    let pick = feeder_pick::request(card, prompt)?;
     let mut response = match register_before(state, &request, args, admit, deadline, pick.as_ref())
     {
         Ok(response) => response,

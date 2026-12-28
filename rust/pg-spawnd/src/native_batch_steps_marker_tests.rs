@@ -87,3 +87,19 @@ fn a_batch_whose_check_was_never_launched_stays_unbuilt() {
     assert!(failure.contains("os error 20"), "{failure}");
     assert!(actions.record["first_check_ended"].is_null(), "{failure}");
 }
+
+/// A saved step retries a missed start marker once and keeps it in the runner record.
+#[test]
+fn a_saved_step_retries_supervisor_start_publication() {
+    let (_root, mut actions, _) = red_batch();
+    actions.record["supervisor_pid"] = json!(std::process::id());
+    actions.record["registration_starter_pid"] = json!(1);
+    actions.record["supervisor_started"] = json!(false);
+    actions.host.save(&actions.record).unwrap();
+    actions.publish_start_at_step = true;
+    actions.after_saved_step();
+    let saved = commands::read_record(&actions.host.record_path).unwrap();
+    assert_eq!(saved["supervisor_started"], true);
+    assert_eq!(actions.record["supervisor_started"], true);
+    assert!(!actions.publish_start_at_step);
+}

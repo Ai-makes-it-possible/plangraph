@@ -7,7 +7,7 @@ use std::path::Path;
 pub(super) use crate::feeder::no_progress::raise_no_progress;
 
 #[cfg(unix)]
-pub(super) fn lock(state: &Path) -> Result<File, String> {
+pub(in crate::feeder) fn lock(state: &Path) -> Result<File, String> {
     use std::os::fd::AsRawFd;
     let file = OpenOptions::new()
         .create(true)
@@ -22,7 +22,7 @@ pub(super) fn lock(state: &Path) -> Result<File, String> {
     Ok(file)
 }
 #[cfg(not(unix))]
-pub(super) fn lock(_: &Path) -> Result<File, String> {
+pub(in crate::feeder) fn lock(_: &Path) -> Result<File, String> {
     Err("feeder requires Unix locking".into())
 }
 

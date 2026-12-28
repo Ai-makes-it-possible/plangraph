@@ -84,6 +84,7 @@ fn assert_sealing_is_retryable(hook: PublicationHook, expected: &str) {
         "dispatching"
     );
     pick.withdraw_unsent(state, at).unwrap();
+    pick.defer(state, true, REASON).unwrap();
     assert_eq!(
         start_record::starts_last_hour(&start_record::records(state).unwrap(), at),
         0
@@ -205,11 +206,22 @@ printf '{"rows":[],"more":false}'
 /// Timer publication respects the same waiting-pick lock as an explicit start.
 #[test]
 fn waiting_pick_publication_reports_the_shared_lock_error() {
+    use super::super::adapters::{Adapters, Env, Keeper};
+
     let root = tempfile::tempdir().unwrap();
     let state = root.path();
     fs::create_dir(state.join("waiting-pick.plangraph-lock")).unwrap();
     let inventory = json!({"items":[]});
     let snapshot = Prerequisites::read(&inventory).unwrap();
+    let env = Env::new();
+    let owner = Adapters {
+        keeper: Keeper { env: &env },
+        env: &env,
+        repo: state.into(),
+        state: state.into(),
+        host: String::new(),
+        gate: None,
+    };
     assert_eq!(
         record(
             state,
@@ -218,7 +230,8 @@ fn waiting_pick_publication_reports_the_shared_lock_error() {
             1_800_000_000,
             &inventory,
             &snapshot,
-            &json!({})
+            &json!({}),
+            &owner,
         )
         .unwrap_err(),
         lock(state).unwrap_err(),

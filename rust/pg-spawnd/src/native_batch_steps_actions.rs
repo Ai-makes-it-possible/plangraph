@@ -61,6 +61,7 @@ pub(super) struct Actions {
     counts: Vec<u64>,
     green: Option<(String, u64, CiClass)>,
     terminal_replay: bool,
+    publish_start_at_step: bool,
 }
 
 impl Actions {
@@ -91,6 +92,9 @@ impl Actions {
             },
             runner: AdmittedTools(host.tool_path.clone()),
         };
+        let publish_start_at_step = record["registration_starter_pid"].is_u64()
+            && record["supervisor_pid"] == std::process::id()
+            && record["supervisor_started"] != true;
         Self {
             host,
             record,
@@ -103,6 +107,7 @@ impl Actions {
             counts: Vec::new(),
             green: None,
             terminal_replay: false,
+            publish_start_at_step,
         }
     }
 
@@ -297,6 +302,18 @@ pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>
 impl StepActions for Actions {
     fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
         self.restore_checkpoint(steps)
+    }
+
+    /// Retry a missed release publication at the first saved checkpoint.
+    fn after_saved_step(&mut self) {
+        if std::mem::take(&mut self.publish_start_at_step)
+            && super::batch_steps::publish_supervisor_start(
+                &self.host.state,
+                &self.host.record_path,
+            )
+        {
+            self.record["supervisor_started"] = json!(true);
+        }
     }
 
     /// Save the terminal outcome and the last head observed in the writer checkout.

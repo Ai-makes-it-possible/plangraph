@@ -1,14 +1,14 @@
 //! Recover a pick's admission from the local spawner lifecycle journal.
 use super::*;
 use crate::feeder::{
-    picks::{PickAdmission, Saved},
+    picks::{OwnerPick, PickAdmission, Saved},
     receipts,
 };
 use pg_worker_core::run::{
     chain_record::{self, Admission, Pick, Receipt, Step},
     lifecycle::{native_handoff_released, native_supervisor_started},
     record::{is_terminal_status, run_dir, valid_run_id},
-    record_file::read_json,
+    record_file::{read_json, ReadError},
     review_signal::is_origin_copy,
 };
 
@@ -20,12 +20,18 @@ impl<T: Transport> Adapters<'_, T> {
         pick: &Saved,
         answer: &Value,
     ) -> Result<bool, String> {
-        let Some(admission) = pick
-            .answered_admission(state, answer)?
-            .filter(|admission| admission.common.state == "admitted")
-        else {
+        let Some(admission) = pick.answered_admission(state, answer)? else {
             return Ok(false);
         };
+        self.admission_holds_claim(state, &admission)
+    }
+
+    /// Read the exact Keeper epoch even if maintenance stopped renewing it in review.
+    pub(in crate::feeder) fn admission_holds_claim(
+        &self,
+        state: &Path,
+        admission: &Receipt<Admission>,
+    ) -> Result<bool, String> {
         let path = run_dir(state, &admission.common.writer_run_id)
             .map_err(|_| "pick admission unreadable")?
             .join("record.json");
@@ -44,10 +50,11 @@ impl<T: Transport> Adapters<'_, T> {
             .as_str()
             .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok());
         Ok(current["key"] == *key
-            && matches!(current["state"].as_str(), Some("claimed" | "in_review"))
             && current["claimed_by"] == admission.detail.claimant
             && current["epoch"].as_u64() == admission.detail.epochs.get(key).copied()
-            && until.is_some_and(|until| until > chrono::Utc::now()))
+            && (current["state"] == "in_review"
+                || current["state"] == "claimed"
+                    && until.is_some_and(|until| until > chrono::Utc::now())))
     }
 
     /// Confirm a local reply against the local owner receipts.
@@ -81,7 +88,7 @@ impl<T: Transport> Adapters<'_, T> {
         &self,
         state: &Path,
         pick: &Saved,
-    ) -> Result<Option<PickAdmission>, String> {
+    ) -> Result<OwnerPick, String> {
         let cap = Instant::now() + Duration::from_secs(30);
         let end = source_deadline().map_or(cap, |hard| hard.min(cap));
         let mut scan = pick.owner_scan(&self.state)?;
@@ -97,6 +104,13 @@ impl<T: Transport> Adapters<'_, T> {
                 .as_array()
                 .ok_or("pick_admission_unavailable")?;
             for row in rows {
+                if row["chain"][Admission::FILE]["batch_id"] == pick.id()
+                    && !is_origin_copy(row)
+                    && row["run_id"].as_str()
+                        != pick.receipt.detail.previous_unstarted_run.as_deref()
+                {
+                    scan.registered = true;
+                }
                 if let Some(result) = admission(row, pick)? {
                     if scan.found.as_ref().is_some_and(|old| old != &result) {
                         return Err("pick_admission_conflict".into());
@@ -108,7 +122,16 @@ impl<T: Transport> Adapters<'_, T> {
                 return Err("pick_admission_unavailable".into());
             }
             if page["more"] == false {
-                return Ok(scan.found);
+                return if let Some(found) = scan.found {
+                    Ok(OwnerPick::Found(found))
+                } else if scan.registered
+                    || unpublished_claim(state, pick, end)?
+                    || self.claim_unresolved(pick, end)?
+                {
+                    Ok(OwnerPick::Pending)
+                } else {
+                    Ok(OwnerPick::Missing)
+                };
             }
             scan.cursor = page["next_cursor"]
                 .as_u64()
@@ -117,6 +140,67 @@ impl<T: Transport> Adapters<'_, T> {
             pick.save_owner_scan(&self.state, &scan)?;
         }
     }
+
+    /// Check the owner's live item when the journal has no registration for this attempt.
+    fn claim_unresolved(&self, pick: &Saved, end: Instant) -> Result<bool, String> {
+        let key = pick.keys().next().ok_or("pick_admission_unavailable")?;
+        let current = self
+            .keeper
+            .call_before(&format!("show?fmt=json&key={key}"), None, Some(end))
+            .map_err(|_| "pick_admission_unavailable")?;
+        if current["key"] != key || !current["state"].is_string() {
+            return Err("pick_admission_unavailable".into());
+        }
+        if !matches!(current["state"].as_str(), Some("claimed" | "in_review")) {
+            return Ok(false);
+        }
+        let holder = current["claimed_by"]
+            .as_str()
+            .ok_or("pick_admission_unavailable")?;
+        let owner = self
+            .keeper
+            .call_before("whoami?fmt=json", None, Some(end))
+            .map_err(|_| "pick_admission_unavailable")?;
+        Ok(owner["name"].as_str().ok_or("pick_admission_unavailable")? == holder)
+    }
+}
+
+/// A live admission or unresolved request can predate the first lifecycle row.
+fn unpublished_claim(state: &Path, pick: &Saved, end: Instant) -> Result<bool, String> {
+    let unavailable = "pick_admission_unavailable";
+    let dirs = match fs::read_dir(state.join("runs")) {
+        Ok(dirs) => dirs,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(_) => return Err(unavailable.into()),
+    };
+    for dir in dirs {
+        if Instant::now() >= end {
+            return Err(unavailable.into());
+        }
+        let dir = dir.map_err(|_| unavailable)?;
+        let name = dir.file_name();
+        let Some(run) = name.to_str().filter(|run| valid_run_id(run)) else {
+            continue;
+        };
+        match read_json(&dir.path().join("pending-batch-claim.json")) {
+            Ok(row) if row["batch_id"] == pick.id() => return Ok(true),
+            Ok(row) if row["batch_id"].is_string() => (),
+            Err(ReadError::Missing) => (),
+            _ => return Err(unavailable.into()),
+        }
+        if chain_record::read::<Admission>(state, run)
+            .map_err(|_| unavailable)?
+            .is_some_and(|row| {
+                row.common.batch_id == pick.id()
+                    && (row.common.state == "admitted"
+                        || (Some(run) != pick.receipt.detail.previous_unstarted_run.as_deref()
+                            && dir.path().join("record.json").exists()))
+            })
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Bind both receipts and distinguish registration from a supervisor start.

@@ -250,52 +250,6 @@ pub fn claim_snapshot(deadline: Instant, pick_inputs: bool) -> Result<Value, Str
     )
 }
 
-/// Read a bounded page of committed Keeper events for a claim's revision window.
-#[cfg(target_os = "linux")]
-pub fn claim_events(since: u64, deadline: Instant) -> Result<Value, String> {
-    let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
-    let (url, token_file) = login.parts()?;
-    let target = format!("{}/v1/events", url.trim_end_matches('/'));
-    let since = format!("since={since}");
-    request(
-        Command::new("curl"),
-        token_file,
-        &[
-            "--fail",
-            "--get",
-            "--data-urlencode",
-            &since,
-            "--data-urlencode",
-            "limit=100",
-            "--data-urlencode",
-            "fmt=json",
-            "--",
-            &target,
-        ],
-        "the claim revision events",
-        deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(15)),
-        true,
-    )
-}
-
-/// Read the item's latest event directly, independent of the login's event-feed audience.
-#[cfg(target_os = "linux")]
-pub fn claim_item(key: &str, deadline: Instant) -> Result<Value, String> {
-    let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
-    let (url, token_file) = login.parts()?;
-    show(
-        url,
-        token_file,
-        key,
-        deadline
-            .saturating_duration_since(Instant::now())
-            .min(Duration::from_secs(15)),
-        true,
-    )
-}
-
 /// Read the existing show endpoint.
 fn show(
     url: &str,

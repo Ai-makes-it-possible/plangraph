@@ -335,8 +335,7 @@ impl<T: Transport> Adapters<'_, T> {
         fs::write(&card_path, sent.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
-        let claimant = matches!(start, Start::Pick(..)).then(|| super::claim_env(self.env));
-        let mut cmd = python(claimant.as_ref().unwrap_or(self.env), &self.repo);
+        let mut cmd = python(self.env, &self.repo);
         if matches!(start, Start::Live(_)) {
             pin_local(&mut cmd, dir.path())?;
         }

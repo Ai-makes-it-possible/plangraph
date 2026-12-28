@@ -577,8 +577,9 @@ once two hourly runs see it.
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl` and the status files kept from aged-out rows in
 `feeder/permitted-starts.txt`. For a named pick, the check attributes the run to its
-owned `chain/pick.json` receipt and matches its pick ID, authorization time and item
-keys to a live start booking, or its pick ID to a retained booking. A live feeder
+owned `chain/pick.json` receipt and matches its roster to that receipt. It matches the
+pick ID, authorization time and item keys to a live start booking, or its pick ID to a
+retained booking. The shadow batch comparison covers ordinary placements. A live feeder
 writer without a matching booking is an urgent finding. A `pg-feeder.timer`
 active for ten minutes without a shadow record in the last ten is a warning.
 A shadow history that cannot be read does not show that the unit writes none.

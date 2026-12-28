@@ -81,7 +81,7 @@ pub(in crate::feeder) fn principal_refusal(
     keeper: &dyn Transport,
     end: Option<Instant>,
 ) -> Result<Option<String>, String> {
-    if !o.readback && !o.record_shadow && o.start_pick.is_none() {
+    if !o.readback && !o.record_shadow {
         return Ok(None);
     }
     // The login that would claim, which a live computer keeps apart from the reading one.

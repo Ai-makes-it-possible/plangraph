@@ -106,23 +106,26 @@ where
     Ok(Option::<T>::deserialize(de)?.unwrap_or_default())
 }
 
+const BRIEF_METADATA: [&str; 6] = [
+    "pr",
+    "pr_url",
+    "pr_number",
+    "pull_request",
+    "open_pr",
+    "ci_fix",
+];
+
+/// Render the Keeper assignment, its spec write set and the writer's house rules.
 pub fn brief(item: &Task, house_rules: &str) -> String {
     let done = item
         .done_criteria
         .as_str()
         .map(str::to_string)
         .unwrap_or_else(|| item.done_criteria.to_string());
-    let metadata: BTreeMap<_, _> = [
-        "pr",
-        "pr_url",
-        "pr_number",
-        "pull_request",
-        "open_pr",
-        "ci_fix",
-    ]
-    .into_iter()
-    .filter_map(|k| item.fields.get(k).map(|v| (k, v)))
-    .collect();
+    let metadata: BTreeMap<_, _> = BRIEF_METADATA
+        .into_iter()
+        .filter_map(|k| item.fields.get(k).map(|v| (k, v)))
+        .collect();
     format!("Plan item: {}\nTitle: {}\n\n{}\n\nDone criteria:\n{}\n\nFiles:\n{}\n\nNotes:\n{}\n\nTask metadata:\n{}\n\n{}\n",
         item.key,item.title,item.description.as_deref().unwrap_or(""),done,item.files.join("\n"),
         item.fields.get("note").and_then(Value::as_str).unwrap_or(""),serde_json::to_string(&metadata).expect("JSON values"),
