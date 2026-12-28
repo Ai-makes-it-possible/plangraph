@@ -101,7 +101,7 @@ fn space_separated_guard_entries_must_name_the_actual_changes() {
 #[test]
 fn contradictory_answer_forms_supply_no_queue_vote() {
     let mut fixture = Fixture::new();
-    for (number, tail) in [(1, "VERDICT: FIX"), (2, PASS)] {
+    for (number, tail) in [(1, "VERDICT: REJECT"), (2, PASS), (3, "VERDICT: FIX")] {
         let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "fixture\n")]);
         let mut record = seat(&head, "openai", tail);
         record["rendered_review_answer"] = json!(PASS);
@@ -114,6 +114,7 @@ fn contradictory_answer_forms_supply_no_queue_vote() {
         .unwrap()
         .contains("run-1"));
     assert!(refusals(&record, 2).is_empty(), "{record}");
+    assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
     assert_eq!(fixture.asked(), [2]);
 }
 
@@ -132,7 +133,11 @@ fn a_clean_vote_cannot_erase_a_completed_reviews_dissent() {
             let mut dissent = seat(&head, "google", PASS);
             dissent["run_id"] = json!(run);
             dissent["attempts"] = json!([{"status":"completed","stdout_tail":bad}]);
-            dissent["rendered_review_answer"] = json!(PASS);
+            dissent["rendered_review_answer"] = if number == 3 {
+                json!("HIGH: missing fixture evidence\nVERDICT: PASS")
+            } else {
+                json!(PASS)
+            };
             if batch {
                 dissent["native_writer_run"] = json!("run-writer");
                 dissent["item_keys"] = json!([ITEM]);
@@ -151,14 +156,15 @@ fn a_clean_vote_cannot_erase_a_completed_reviews_dissent() {
                     .contains(&run),
                 "{tick}"
             );
-            let result = pg_worker_core::landing_vote::independent_high(
+            let result = pg_worker_core::landing_vote::independent_dissent(
                 &fixture.home().join(".local/state/plangraph/runs"),
                 &head,
                 &["anthropic".into()],
                 &crate::test_python::command,
             );
+            let expected = format!("completed independent review {run} ");
             assert!(
-                matches!(&result, Ok(Some(id)) if id == &run)
+                matches!(&result, Ok(Some(id)) if id.starts_with(&expected))
                     || matches!(&result, Err(error) if error.to_string().contains(&run)),
                 "{result:?}"
             );
@@ -557,4 +563,27 @@ fn a_range_with_long_messages_is_still_read() {
     fixture.review(&head, "openai", PASS);
     let record = fixture.run(true).unwrap();
     assert!(refusals(&record, 1).is_empty(), "{record}");
+}
+
+/// A later answer can land after abstention. Unselected dissent still blocks its head.
+#[test]
+fn stored_review_rule_queue_retries_an_unanswered_head() {
+    let mut fixture = Fixture::new();
+    for (number, family, answer) in [
+        (1, "google", "FILES READ: src/1.txt"),
+        (2, "google", "HIGH: missing test"),
+        (3, "anthropic", "VERDICT: FAIL"),
+    ] {
+        let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "text\n")]);
+        let mut row = seat(&head, family, answer);
+        row["native_writer_run"] = json!("run-other");
+        row["item_keys"] = json!([ITEM]);
+        fixture.record(row);
+        fixture.review(&head, "openai", PASS);
+    }
+    let tick = fixture.run(true).unwrap();
+    assert!(refusals(&tick, 1).is_empty(), "{tick}");
+    assert!(!refusals(&tick, 2).is_empty(), "{tick}");
+    assert!(refusals(&tick, 3).is_empty(), "{tick}");
+    assert_eq!(fixture.asked(), [1, 3]);
 }

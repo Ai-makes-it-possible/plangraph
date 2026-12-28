@@ -69,7 +69,7 @@ holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.s
 `ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
 row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
-The review citation filter skips implementation runs and origin receipts. Keeper binds each batch review citation to the named seat in the writer-owned exact-head vote and requires an eligible witness, including for seats read from an origin copy or host mirror and when transcript evidence is supplied.
+The review citation filter skips implementation runs and origin receipts. Keeper binds each batch review citation to the named seat in the writer-owned exact-head vote and requires an eligible witness, including when transcript evidence is supplied. A rerouted run needs the serving attempt's own saved answer. Independent HIGH findings or explicit refusals block the head even in a different seat. An unanswered run can be followed by a new vote.
 A citation with review records on more than one candidate host is refused before any seat is credited, even when one candidate has a local chain directory.
 Each accepted seat carries serving provenance. Cards that require a witnessed seat reject CLI-reported identities, and votes without serving provenance supply no Keeper evidence.
 Keeper reports when the adapter cannot read an accepted writer vote for the batch.

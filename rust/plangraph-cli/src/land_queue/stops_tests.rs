@@ -138,6 +138,7 @@ fn step_with_modes(
     let ctx = Ctx {
         home,
         run_state: &home.join(".local/state/plangraph"),
+        review_mirror: None,
         repo: home,
         slug: SLUG,
         act,
@@ -402,6 +403,7 @@ fn the_stop_switch_is_separate() {
     let ctx = Ctx {
         home: home.path(),
         run_state: home.path(),
+        review_mirror: None,
         repo: home.path(),
         slug: SLUG,
         act: true,

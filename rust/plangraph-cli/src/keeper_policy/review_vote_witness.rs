@@ -2,10 +2,9 @@
 use super::Request;
 use pg_worker_core::{
     changelog_docs::text_lines,
+    landing_vote::{has_coverage, stored_review, StoredReview},
     review_split::{has_files_read, python_whitespace, SeatVerdict},
-    review_text::{
-        answer_verdict, consistent_record_answers, names_high, record_answers, serving_attempt,
-    },
+    review_text::{answer_verdict, serving_attempt},
     run::chain_record::{Seat, Witness},
     writer_families::resolve_families,
 };
@@ -53,9 +52,13 @@ impl Request {
             .map(Vec::as_slice)
             .unwrap_or_default();
         let serving = serving_attempt(review).unwrap_or(&Value::Null);
-        let copies = record_answers(review);
-        let answers =
-            consistent_record_answers(review, &copies, &seat.through, &seat.served_family);
+        let StoredReview::Counts {
+            answer,
+            verdict: SeatVerdict::Pass,
+        } = stored_review(review, &seat.through, &seat.served_family)
+        else {
+            return Err(io::Error::other(NOT_PASSING));
+        };
         let model = &review["served_model"];
         let replay = self.replay_finish(review, serving, attempts, seat)?;
         let finish = review
@@ -103,13 +106,9 @@ impl Request {
                 .filter_map(|row| row.get("finish_reason"))
                 .any(|finish| !valid_finish(finish))
             || !one_attempt
-            || !answers.is_some_and(|answers| {
-                answers.into_iter().all(|answer| {
-                    passing_answer(review, answer, self.seat_only)
-                        && (!required || has_files_read(answer))
-                        && !names_high(answer)
-                })
-            })
+            || !passing_answer(review, &answer, self.seat_only)
+            || !has_coverage(&answer, &seat.guarded_paths)
+            || (required && !has_files_read(&answer))
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
             || leg.is_none_or(|leg| leg_fields.into_iter().any(|field| !optional_eq(field, leg)))
             || !agrees_with_completion(review, completion, serving, seat, finish)

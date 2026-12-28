@@ -67,7 +67,7 @@ impl Actions {
         }
         Ok(lines.join("\n"))
     }
-
+    /// Recheck independent dissent before using the accepted receipt for publication or handover.
     fn accepted_vote(&self, head: &str) -> Result<Receipt<Vote>, String> {
         let vote = chain_record::review_vote(&self.host.state, &self.record)
             .map_err(|error| error.to_string())?
@@ -86,7 +86,7 @@ impl Actions {
                 "ready pull request requires vote.json for the exact admitted head and roster"
                     .to_owned()
             })?;
-        if let Some(run) = pg_worker_core::landing_vote::independent_high(
+        if let Some(reason) = pg_worker_core::landing_vote::independent_dissent(
             &self.host.state.join("runs"),
             head,
             &vote.detail.writer_families,
@@ -94,9 +94,36 @@ impl Actions {
         )
         .map_err(|error| error.to_string())?
         {
-            return Err(format!(
-                "completed independent review {run} names a HIGH on this head"
-            ));
+            return Err(reason);
+        }
+        for seat in &vote.detail.seats {
+            let witness = vote
+                .detail
+                .counting_witness(seat, true)
+                .ok_or_else(|| format!("accepted review {} has no serving witness", seat.run_id))?;
+            let path = self
+                .host
+                .state
+                .join("runs")
+                .join(&seat.run_id)
+                .join("record.json");
+            let valid = pg_worker_core::run::record_file::read_json(&path)
+                .ok()
+                .and_then(|row| {
+                    pg_worker_core::landing_vote::accepted_seat_answer(
+                        &row,
+                        &vote.common.writer_run_id,
+                        seat,
+                        witness,
+                    )
+                })
+                .is_some();
+            if !valid {
+                return Err(format!(
+                    "accepted review {} has no matching stored answer",
+                    seat.run_id
+                ));
+            }
         }
         Ok(vote)
     }
@@ -513,6 +540,19 @@ pub(super) fn write_fixture_vote(root: &std::path::Path, base: &str, head: &str)
     }))
     .unwrap();
     chain_record::write(root, &vote).unwrap();
+    write_fixture_seat(root, head);
+}
+
+/// Save the actual completed seat referenced by publication fixtures.
+#[cfg(test)]
+fn write_fixture_seat(root: &std::path::Path, head: &str) {
+    crate::late_review::save_pending(
+        &root.join("runs/run-review/record.json"),
+        &serde_json::json!({"run_id":"run-review","role":"review","head_sha":head,
+            "native_writer_run":"run-fixture","host":"fixture","status":"completed","exit_code":0,
+            "served_family":"anthropic","served_model":"claude-sonnet-5-6","witness_kind":"native_harness",
+            "stdout_tail":"VERDICT: ACCEPT"}),
+    ).unwrap();
 }
 
 #[cfg(test)]
@@ -577,7 +617,7 @@ mod fixture_tests {
     };
     use pg_spawnd::step_runner::StepActions;
     use serde_json::json;
-    use std::{fs, path::Path};
+    use std::fs;
 
     pub(super) fn setup() -> (tempfile::TempDir, Actions, String) {
         let (root, run, tools) = fixture();
@@ -649,6 +689,7 @@ mod fixture_tests {
             vote.detail.basis["head"] = json!(refreshed);
             vote.detail.seats[0].through.clone_from(&refreshed);
             chain_record::write(&actions.host.state, &vote).unwrap();
+            write_fixture_seat(&actions.host.state, &refreshed);
             actions.record["final_head"] = json!(refreshed);
             let body = actions.pull_request_body(&refreshed);
             if allowed {
@@ -741,30 +782,6 @@ mod fixture_tests {
             fs::read_to_string(tools.join("fixture-pr-created")).unwrap(),
             created
         );
-    }
-
-    #[test]
-    fn readiness_refuses_damaged_exact_head_evidence_and_resolves_family_aliases() {
-        let (root, mut actions, head) = setup();
-        actions.host.python_src = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        let review = root.path().join("runs/run-high/record.json");
-        let row = json!({"run_id":"run-high","role":"review","head_sha":head,
-            "status":"completed","served_family":"gpt","exit_code":0,
-            "stdout_tail":"HIGH src/lib.rs:1 missing check\nVERDICT: REQUEST_CHANGES"});
-        crate::late_review::save_pending(&review, &row).unwrap();
-        actions.accepted_vote(&head).unwrap();
-        let mut row = row;
-        row["served_family"] = json!("anthropic");
-        crate::late_review::save_pending(&review, &row).unwrap();
-        assert!(actions
-            .accepted_vote(&head)
-            .unwrap_err()
-            .contains("names a HIGH"));
-        fs::write(&review, format!("{{\"head_sha\":\"{head}\",\"role\":")).unwrap();
-        assert!(actions
-            .accepted_vote(&head)
-            .unwrap_err()
-            .contains("unreadable"));
     }
 
     #[test]
@@ -977,3 +994,7 @@ mod fixture_tests {
         assert_eq!(saved.detail.ci, Some(result.evidence));
     }
 }
+
+#[cfg(test)]
+#[path = "native_batch_landing_vote_tests.rs"]
+mod vote_tests;

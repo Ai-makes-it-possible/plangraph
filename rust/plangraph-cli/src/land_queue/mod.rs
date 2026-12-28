@@ -53,6 +53,7 @@ pub(crate) type Admit<'a> = dyn FnMut(&[String], &mut dyn FnMut() -> Result<(), 
 pub(crate) struct Ctx<'a> {
     pub home: &'a Path,
     pub run_state: &'a Path,
+    pub review_mirror: Option<std::path::PathBuf>,
     pub repo: &'a Path,
     pub slug: &'a str,
     pub act: bool,
@@ -341,6 +342,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     let ctx = Ctx {
         home,
         run_state: &run_state,
+        review_mirror: votes::configured_mirror(&home.join(".local/share/plangraph")),
         repo: &repo,
         slug: &slug,
         act: env

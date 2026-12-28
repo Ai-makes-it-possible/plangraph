@@ -5,7 +5,7 @@ use serde_json::json;
 
 /// Read queue votes using the test checkout's model-family table.
 fn read(state: &Path, repository: &str) -> Result<Records, String> {
-    super::read(state, repository, &crate::test_python::command)
+    super::read(state, None, repository, &crate::test_python::command)
 }
 
 fn gate_reason_does_not_vote(reason: &str) {
@@ -16,7 +16,9 @@ fn gate_reason_does_not_vote(reason: &str) {
     let record = json!({"role":"review","status":"completed","exit_code":0,
         "head_sha":head,"served_family":"anthropic","stdout_tail":answer});
     let votes = count(
-        &review(&record).unwrap().into_iter().collect::<Vec<_>>(),
+        &review(&record, "run-fixture")
+            .into_iter()
+            .collect::<Vec<_>>(),
         &BTreeSet::new(),
         &BTreeSet::from(["openai".into()]),
         &HashMap::new(),
@@ -85,16 +87,18 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     let vote: Receipt<Vote> = serde_json::from_value(receipt.clone()).unwrap();
     write(&state, &vote).unwrap();
     fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
-    save_record(
-        &state,
-        &completed_seat(
-            "run-review",
-            "anthropic",
-            "claude-sonnet-5-6",
-            &head,
-            "native_harness",
-        ),
+    let mut matching = completed_seat(
+        "run-review",
+        "anthropic",
+        "claude-sonnet-5-6",
+        &head,
+        "native_harness",
     );
+    matching["stdout_tail"] = json!(format!(
+        "NO-CHECK-WEAKENED: deploy/unit.service\n{}",
+        matching["stdout_tail"].as_str().unwrap()
+    ));
+    save_record(&state, &matching);
     let writers = BTreeSet::from(["openai".into()]);
     let keeper = |head: &str| {
         serde_json::from_value::<Request>(json!({
@@ -117,18 +121,30 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     assert!(!votes.high);
     assert_eq!(keeper(&head).unwrap()[0]["run_id"], "run-review");
     assert_eq!(keeper(&head).unwrap()[0]["witness_kind"], "witnessed");
-    let mut matching = completed_seat(
-        "run-review",
-        "anthropic",
-        "claude-sonnet-5-6",
-        &head,
-        "native_harness",
-    );
+    let mut unanswered = matching.clone();
+    unanswered["run_id"] = json!("run-unanswered");
+    unanswered["stdout_tail"] = json!("FILES READ: deploy/unit.service");
+    save_record(&state, &unanswered);
+    let on_retry = || {
+        serde_json::from_value::<Request>(json!({
+            "state":state,"runs":["run-unanswered","run-review"],"key":"demo:ONE","head":head
+        }))
+        .unwrap()
+        .read()
+    };
+    assert_eq!(on_retry().unwrap()[0]["run_id"], "run-review");
+    unanswered["stdout_tail"] = json!("HIGH: missed guard");
+    save_record(&state, &unanswered);
+    assert!(on_retry()
+        .unwrap_err()
+        .to_string()
+        .contains("run-unanswered"));
+    fs::remove_dir_all(state.join("runs/run-unanswered")).unwrap();
     matching["rendered_review_answer"] = matching["stdout_tail"].clone();
     matching["attempts"][0]["stdout_tail"] = matching["stdout_tail"].clone();
     for field in ["/rendered_review_answer", "/attempts/0/stdout_tail"] {
         let mut contradictory = matching.clone();
-        *contradictory.pointer_mut(field).unwrap() = json!("TEST-GAMING: no\nVERDICT: FIX");
+        *contradictory.pointer_mut(field).unwrap() = json!("TEST-GAMING: no\nVERDICT: REJECT");
         save_record(&state, &contradictory);
         assert!(
             read(&state, "demo/repo")
@@ -276,7 +292,13 @@ fn chain_vote_keeps_standalone_findings_and_requires_the_writer_owner() {
     raw["stdout_tail"] = json!("HIGH: fixture.txt:1 - skips the gate\nVERDICT: REQUEST_CHANGES");
     save_record(&state, &raw);
     assert!(tally().high);
-    raw["stdout_tail"] = json!("VERDICT: PASS");
+    raw = completed_seat(
+        "run-review",
+        "anthropic",
+        "claude-sonnet-5-6",
+        &head,
+        "native_harness",
+    );
     save_record(&state, &raw);
     save_record(
         &state,
@@ -399,4 +421,56 @@ fn completed_seat(id: &str, family: &str, model: &str, head: &str, source: &str)
         "test_gaming":false,"completion":{"head_sha":head,"finish_reason":"stop"},
         "attempts":[{"status":"completed","served_model":model,"witness_kind":source}],
         "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"})
+}
+
+/// A handover can credit only coverage witnessed in its cited answer.
+#[test]
+fn stored_review_rule_queue_requires_its_cited_seat_and_coverage() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path();
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    save_record(
+        state,
+        &json!({"run_id":"run-writer","role":"implement","host":"fixture","final_head":head}),
+    );
+    let mut cited = seat("run-review", "anthropic", "claude-sonnet-5-6", &base, &head);
+    let coverage = "NO-CHECK-WEAKENED: deploy/unit.service";
+    cited["guarded_paths"] = json!(coverage);
+    let receipt: Receipt<Vote> = serde_json::from_value(json!({
+        "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer","repository":"demo/repo",
+        "items":[{"key":"demo:ONE","revision":"r1"}],"attempt":1,"time":"2026-12-26T12:00:00Z",
+        "state":"accepted","head":head,"basis":{"head":head,"base":base},"writer_families":["openai"],
+        "seats":[cited],"waiting":[],"witnesses":{"run-review":"witnessed"}
+    })).unwrap();
+    write(state, &receipt).unwrap();
+    let tally = || {
+        read(state, "demo/repo")
+            .unwrap()
+            .for_head(
+                &head,
+                Some("run-writer"),
+                &BTreeSet::new(),
+                &BTreeSet::from(["openai".into()]),
+                &HashMap::new(),
+            )
+            .unwrap()
+    };
+    assert!(!tally().counting, "missing cited record");
+    let mut row = completed_seat(
+        "run-review",
+        "anthropic",
+        "claude-sonnet-5-6",
+        &head,
+        "native_harness",
+    );
+    save_record(state, &row);
+    assert!(!tally().counting, "receipt-only coverage");
+    row["stdout_tail"] = json!(format!(
+        "{coverage}\n{}",
+        row["stdout_tail"].as_str().unwrap()
+    ));
+    save_record(state, &row);
+    assert!(tally().counting);
+    assert_eq!(tally().sentences, sentences(coverage));
 }

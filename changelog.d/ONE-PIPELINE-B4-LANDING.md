@@ -15,3 +15,5 @@
 - Keeper applies the ordinary witness quota checks to chain reviews and skips writer citations. Ready pull request bodies retain partial item attribution.
 - Batch votes require the same writer, head and PR in the saved handover and a recognized served model. Shadow ticks report without writing queue state or stopping runs.
 - Standalone resumes require a verified checkpoint and matching saved epochs. Version 1 checkpoints are refused with a restart instruction.
+- Landing and Keeper credit the saved serving answer, preserve independent dissent, and let a later review vote after an unanswered run. A handover needs a cited answer that backs its guarded-path coverage.
+- D-7873 covers the planned addition of exactly one entry in `tools/split/scrub_ci.toml`, the one that decision names.

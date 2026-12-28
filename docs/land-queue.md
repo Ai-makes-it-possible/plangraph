@@ -83,6 +83,11 @@ joined approval of the whole review does. The gate sentence of a part counts onl
 approval and a `PASS` of the part. An ordinary approval records only the declared legs and
 does not vote by itself.
 
+Every saved answer copy must agree for a review to count. A rerouted run needs the serving
+attempt's own saved answer. An outside family's HIGH or explicit refusal blocks the exact
+head even if that review is uncited. An unanswered or contradictory record without either
+supplies no vote, and a later valid review can still be counted.
+
 ## Joined pull requests
 
 A pull request whose commits since `main` are only merges that Git makes by itself joins the
@@ -170,8 +175,11 @@ A saved handover without a qualifying feeder pick stays in shadow with the
 `missing-pick` refusal. The controller keeps the worker's handover for later ticks.
 With the selector unset, act mode queues every eligible pull request. In every
 act scope, a head carrying a batch vote needs the exact handover from the
-voting writer's run. An
-invalid selector prevents queue writes and is recorded in `last.json`.
+voting writer's run. The handover counts only with the cited completed review record.
+Any guarded-path coverage in the receipt must appear in that record's answer.
+For another host's cited seat, the tick can use the Keeper's protected
+`spawner_records_dir` mirror from `~/.local/share/plangraph/keeper.json`.
+An invalid selector prevents queue writes and is recorded in `last.json`.
 
 An unreadable handover pauses queue writes for an unrestricted tick or a
 batch-selected tick. A numbered trial can still queue its selected PR when

@@ -82,7 +82,12 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         &mut unread,
         ctx.home,
         "run-records",
-        votes::read(ctx.run_state, ctx.slug, ctx.python),
+        votes::read(
+            ctx.run_state,
+            ctx.review_mirror.as_deref(),
+            ctx.slug,
+            ctx.python,
+        ),
     );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();

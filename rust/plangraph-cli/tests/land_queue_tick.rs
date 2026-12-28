@@ -295,6 +295,33 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
     .unwrap();
 
     site.publish("success", 1);
+    let missing_seat = site.tick();
+    assert_eq!(
+        refusals(&missing_seat, 1),
+        json!(["no-vote"]),
+        "{missing_seat}"
+    );
+    assert!(site.enqueued().is_empty(), "{missing_seat}");
+
+    let review = json!({
+        "run_id":"run-reader","host":"fixture-reader","role":"review","status":"completed","exit_code":0,
+        "native_writer_run":run,"item_keys":[ITEM],"head_sha":head,"completion":{"head_sha":head,"finish_reason":"stop"},
+        "chosen_leg":{"id":"fixture-leg"},
+        "witness_kind":"native_harness","served_model":"gpt-6.2-sol","served_family":"openai",
+        "attempts":[{"status":"completed","served_model":"gpt-6.2-sol","witness_kind":"native_harness"}],
+        "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"
+    });
+    let mirror = site.home().join("review-mirror");
+    write(
+        &mirror,
+        "fixture-reader/run-reader/record.json",
+        &review.to_string(),
+    );
+    pg_worker_core::run::record_io::atomic_write_private(
+        &site.home().join(".local/share/plangraph/keeper.json"),
+        json!({"spawner_records_dir":mirror}).to_string().as_bytes(),
+    )
+    .unwrap();
     let before = site.tick();
     assert!(
         refusals(&before, 1)
@@ -330,14 +357,11 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
     assert_eq!(result["pulls"][0]["in_queue"], true, "{result}");
     assert!(site.enqueued().contains(&format!("head={head}")));
 
-    write(site.home(), ".local/state/plangraph/runs/run-reader/record.json", &json!({
-        "run_id":"run-reader","host":"fixture-reader","role":"review","status":"completed","exit_code":0,
-        "native_writer_run":run,"item_keys":[ITEM],"head_sha":head,"completion":{"head_sha":head,"finish_reason":"stop"},
-        "chosen_leg":{"id":"fixture-leg"},
-        "witness_kind":"native_harness","served_model":"gpt-6.2-sol","served_family":"openai",
-        "attempts":[{"status":"completed","served_model":"gpt-6.2-sol","witness_kind":"native_harness"}],
-        "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"
-    }).to_string());
+    write(
+        site.home(),
+        ".local/state/plangraph/runs/run-reader/record.json",
+        &review.to_string(),
+    );
 
     let python = site::test_python::command();
     let mut keeper = Command::new(site::test_python::cargo_binary("plangraph").unwrap());

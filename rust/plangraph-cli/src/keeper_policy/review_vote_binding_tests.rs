@@ -301,3 +301,25 @@ fn keeper_reads_only_the_configured_runs_directory() {
     let seats = read(&configured, &review, &vote, &request).unwrap();
     assert_eq!(seats[0]["run_id"], RUN);
 }
+
+/// A quota fallback needs the actual serving attempt's answer.
+#[test]
+fn stored_review_rule_keeper_requires_the_serving_answer() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut review, vote, request) = evidence(root.path());
+    let serving = review["attempts"][0].clone();
+    review["attempts"] = json!([
+        {"status":"limited","served_model":"another-model","stderr_tail":"HTTP 429"},
+        serving
+    ]);
+    let runs = root.path().join("runs");
+    assert_eq!(
+        read(&runs, &review, &vote, &request).unwrap()[0]["run_id"],
+        RUN
+    );
+    review["attempts"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("stdout_tail");
+    assert!(read(&runs, &review, &vote, &request).is_err());
+}

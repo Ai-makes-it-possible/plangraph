@@ -1,8 +1,8 @@
 //! The landing rule (D-7658) over the facts of one head. No I/O: every refusal of one pull
 //! request is listed, and a head without any may be queued.
 use super::Items;
-use pg_worker_core::changelog_docs::text_lines;
 use pg_worker_core::landing_vote::{coverage, Coverage};
+use pg_worker_core::review_split::unquoted_lines;
 use std::collections::BTreeSet;
 
 /// The most code pull requests the merge queue may hold (D-7449).
@@ -147,7 +147,7 @@ pub(crate) struct Place {
 pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
     let mut planned = Vec::new();
     let mut lines = Vec::new();
-    for field in text_lines(answer).filter_map(coverage) {
+    for field in unquoted_lines(answer).filter_map(coverage) {
         match field {
             Coverage::Unweakened(paths) => {
                 lines.push(paths.into_iter().map(str::to_owned).collect())

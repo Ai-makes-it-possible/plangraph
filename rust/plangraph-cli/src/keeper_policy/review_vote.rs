@@ -1,4 +1,5 @@
 //! Read a cited exact-head chain vote for the Keeper's spawner evidence adapter.
+use pg_worker_core::landing_vote::{self, StoredReview};
 use pg_worker_core::run::{chain_record, record, record_file};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -72,6 +73,7 @@ impl Request {
             };
         };
         let (mut seats, mut seen) = (Vec::new(), BTreeSet::new());
+        let mut abstained = false;
         for id in &self.runs {
             let local_chain = chain_record::present_in_runs(runs_dir, id)?;
             let cited = match (local_chain, candidates) {
@@ -102,23 +104,42 @@ impl Request {
             if writer["run_id"] != parent {
                 return Err(io::Error::other("writer run id mismatch"));
             }
-            let Some(row) = chain_record::trusted_review_vote(runs_dir, &writer)? else {
+            let row = chain_record::trusted_review_vote(runs_dir, &writer)?;
+            let chosen = row
+                .as_ref()
+                .is_some_and(|row| row.detail.seats.iter().any(|seat| seat.run_id == *id));
+            if !chosen && cited["run_id"] == *id && self.names_item(&cited) {
+                if let Some(head) = cited["head_sha"]
+                    .as_str()
+                    .filter(|head| self.names_head(head))
+                {
+                    if let Some(family) = landing_vote::completed_family(&cited, head) {
+                        if landing_vote::stored_review(&cited, head, family)
+                            == StoredReview::NoEvidence
+                        {
+                            abstained = true;
+                            continue;
+                        }
+                    }
+                }
+            }
+            let Some(row) = row else {
                 return Err(io::Error::other("no bound vote for the cited batch seat"));
             };
             let head = &row.detail.head;
-            if self.names_head(head)
-                && (row.detail.seats.iter().any(|seat| seat.high > 0)
-                    || pg_worker_core::landing_vote::independent_high(
-                        runs_dir,
-                        head,
-                        &row.detail.writer_families,
-                        &|| pg_worker_core::writer_families::python_command(None),
-                    )?
-                    .is_some())
-            {
-                return Err(io::Error::other(
-                    "a completed independent review names a HIGH on this head",
-                ));
+            if self.names_head(head) {
+                #[cfg(test)]
+                let python = crate::test_python::command;
+                #[cfg(not(test))]
+                let python = || pg_worker_core::writer_families::python_command(None);
+                if let Some(reason) = landing_vote::independent_dissent(
+                    runs_dir,
+                    head,
+                    &row.detail.writer_families,
+                    &python,
+                )? {
+                    return Err(io::Error::other(reason));
+                }
             }
             let applicable = self.names_head(head)
                 && row.common.state == "accepted"
@@ -157,7 +178,7 @@ impl Request {
                     "run_id":seat.run_id,"head":head,"witness_kind":kind}));
             }
         }
-        Ok(if seats.is_empty() {
+        Ok(if seats.is_empty() && !abstained {
             Value::Null
         } else {
             json!(seats)

@@ -3,7 +3,10 @@ use crate::{
     changelog_docs::text_lines,
     review_split::{block_quoted, key_tail, unquoted_lines, SeatVerdict},
     review_text::{self, finding_head},
-    run::{record, record_file, review_signal},
+    run::{
+        chain_record::{Seat, Witness},
+        record, record_file, review_signal,
+    },
 };
 use serde_json::Value;
 use std::{fs, io, path::Path, process::Command};
@@ -170,53 +173,158 @@ fn no_findings(line: &str) -> bool {
 
 /// A local completed review's served identity for this exact head.
 pub fn completed_family<'a>(row: &'a Value, head: &str) -> Option<&'a str> {
-    if row["role"] != "review"
-        || row["head_sha"] != head
-        || !review_text::completed_seat(row)
-        || row["review_shadow_for"].is_string()
-        || review_signal::is_origin_copy(row)
-    {
-        return None;
-    }
-    review_text::stated_identity(&row["served_family"])
+    eligible_review(row, head)
+        .then(|| review_text::stated_identity(&row["served_family"]))
+        .flatten()
 }
 
-/// Read a completed review's vote while preserving dissent from every stored answer.
-/// A consistent HIGH is returned separately so callers can apply the family rule.
-pub fn completed_answer(
-    row: &Value,
-    head: &str,
-    family: &str,
-) -> Result<(String, bool), &'static str> {
-    let copies = review_text::record_answers(row);
+/// Identify a local completed review before assigning it to a witnessed family.
+fn eligible_review(row: &Value, head: &str) -> bool {
+    row["role"] == "review"
+        && row["head_sha"] == head
+        && review_text::completed_seat(row)
+        && !row["review_shadow_for"].is_string()
+        && !review_signal::is_origin_copy(row)
+}
+
+/// The evidence supplied by a completed stored review before applying writer exclusions.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StoredReview {
+    Counts {
+        answer: String,
+        verdict: SeatVerdict,
+    },
+    Blocks {
+        answer: Option<String>,
+        high: bool,
+    },
+    NoEvidence,
+}
+
+/// Credit only the agreeing serving answer. A HIGH or explicit refusal survives every
+/// disagreement, including the absence of a serving answer or a readable verdict.
+pub fn stored_review(row: &Value, head: &str, family: &str) -> StoredReview {
+    // Keeper can bind a legacy seat's family from its separately witnessed model.
+    if !eligible_review(row, head)
+        || !review_text::known_identity(family)
+        || row
+            .get("served_family")
+            .is_some_and(|stored| stored != family)
+    {
+        return StoredReview::NoEvidence;
+    }
+    let attempts = row["attempts"].as_array().map_or(&[][..], Vec::as_slice);
+    let serving = review_text::serving_attempt(row);
+    let serving_tail = serving.map_or(&Value::Null, |attempt| &attempt["stdout_tail"]);
+    let saved = &row["rendered_review_answer"];
+    let tail = &row["stdout_tail"];
+    let render_tail = |raw: &str| {
+        (!raw.trim().is_empty())
+            .then(|| review_text::stored_tail_answer(row, raw))
+            .flatten()
+    };
+    let served = serving_tail.as_str().and_then(render_tail);
+    let rendered = saved.as_str().filter(|text| !text.trim().is_empty());
+    let run_tail = tail.as_str().and_then(|raw| {
+        // The routed runner appends each attempt's stdout verbatim to the run tail.
+        let previous: String = attempts
+            .iter()
+            .take_while(|attempt| serving.is_some_and(|serving| !std::ptr::eq(*attempt, serving)))
+            .filter_map(|attempt| attempt["stdout_tail"].as_str())
+            .collect();
+        render_tail(raw.strip_prefix(&previous).unwrap_or(raw))
+    });
+    let copies: Vec<_> = [
+        (saved, rendered),
+        (tail, run_tail.as_deref()),
+        (serving_tail, served.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(field, answer)| (!field.is_null()).then_some(answer))
+    .collect();
+    let primary = if attempts.len() > 1 {
+        serving
+            .filter(|attempt| {
+                attempt["status"] == "completed"
+                    && review_text::stated_identity(&row["served_model"]).is_some()
+                    && attempt["served_model"] == row["served_model"]
+            })
+            .and(served.as_deref())
+    } else {
+        rendered.or(run_tail.as_deref())
+    };
+    let answer = review_text::agreed_record_answer(row, primary, &copies, head, family);
     let high = copies
         .iter()
         .flatten()
-        .any(|answer| review_text::names_high(answer));
-    let refuses = copies.iter().flatten().any(|answer| {
-        review_text::answer_verdict(row, answer) == Some(SeatVerdict::Fail)
-            || unquoted_lines(answer).any(|line| {
-                key_tail(line, "VERDICT")
-                    .is_some_and(|value| field(value).eq_ignore_ascii_case("REJECT"))
-            })
+        .any(|text| review_text::names_high(text));
+    let refuses = copies.iter().flatten().any(|text| {
+        !review_text::is_diagnostic_review(text) && unquoted_lines(text).any(explicit_refusal)
     });
-    let Some(answers) = review_text::consistent_record_answers(row, &copies, head, family) else {
-        return Err(if high {
-            "unreadable or contradictory answers contain a HIGH"
-        } else if refuses {
-            "unreadable or contradictory answers include a refusal"
-        } else {
-            "answers are unreadable or contradictory"
-        });
+    if high || refuses {
+        StoredReview::Blocks {
+            answer: answer.map(str::to_owned),
+            high,
+        }
+    } else if let Some((answer, verdict)) = answer.and_then(|answer| {
+        review_text::answer_verdict(row, answer)
+            .filter(|verdict| *verdict != SeatVerdict::Fail)
+            .map(|verdict| (answer, verdict))
+    }) {
+        StoredReview::Counts {
+            answer: answer.to_owned(),
+            verdict,
+        }
+    } else {
+        StoredReview::NoEvidence
+    }
+}
+
+/// Read an explicit refusal independently of later verdicts or structured run guards.
+fn explicit_refusal(line: &str) -> bool {
+    let tail = key_tail(line, "VERDICT").or_else(|| {
+        let (label, tail) = line.trim_start().split_once(char::is_whitespace)?;
+        label.eq_ignore_ascii_case("VERDICT").then_some(tail)
+    });
+    tail.map(|value| value.trim().trim_start_matches(['*', '`', '_']))
+        .and_then(|value| value.split(|c: char| !c.is_ascii_alphabetic()).next())
+        .is_some_and(|word| {
+            word.eq_ignore_ascii_case("FAIL") || word.eq_ignore_ascii_case("REJECT")
+        })
+}
+
+/// Bind the receipt's decision and coverage to the cited owner's actual answer.
+pub fn accepted_seat_answer(
+    row: &Value,
+    writer: &str,
+    seat: &Seat,
+    witness: Witness,
+) -> Option<String> {
+    if row["run_id"] != seat.run_id
+        || row["host"] != seat.computer
+        || row["served_model"] != seat.served_model
+        || completed_family(row, &seat.through) != Some(seat.served_family.as_str())
+        || row["native_writer_run"] != writer
+        || seat.verdict != "ACCEPT"
+        || Witness::from_source(&row["witness_kind"]) != Some(witness)
+    {
+        return None;
+    }
+    let StoredReview::Counts {
+        answer,
+        verdict: SeatVerdict::Pass,
+    } = stored_review(row, &seat.through, &seat.served_family)
+    else {
+        return None;
     };
-    if refuses {
-        return Err("review refused this head");
-    }
-    let answer = answers[0];
-    if review_text::answer_verdict(row, answer).is_none() {
-        return Err("no readable review decision");
-    }
-    Ok((answer.to_owned(), high))
+    (valid_answer(&answer, &seat.through) && has_coverage(&answer, &seat.guarded_paths))
+        .then_some(answer)
+}
+
+/// Each guard claim must appear as an unquoted line of the serving answer.
+pub fn has_coverage(answer: &str, guarded_paths: &str) -> bool {
+    text_lines(guarded_paths)
+        .all(|claim| unquoted_lines(answer).any(|line| line.trim() == claim.trim()))
 }
 
 /// A request for changes must name at least one finding to supply evidence.
@@ -226,8 +334,8 @@ pub fn has_findings(answer: &str) -> bool {
     })
 }
 
-/// Find an independent HIGH or report an unreadable, contradictory or refused review.
-pub fn independent_high(
+/// Find exact-head dissent from another family or report a damaged run record.
+pub fn independent_dissent(
     runs_dir: &Path,
     head: &str,
     writers: &[String],
@@ -249,17 +357,17 @@ pub fn independent_high(
         };
         let row = match serde_json::from_slice::<Value>(&bytes) {
             Ok(row) if row.is_object() => row,
-            _ if record_file::head_sha(&bytes).is_some_and(|named| named != head) => continue,
-            _ => return Err(unreadable()),
+            _ if record_file::head_sha(&bytes).as_deref() == Some(head) => return Err(unreadable()),
+            _ => continue,
         };
         if let Some(family) = completed_family(&row, head) {
-            let (_, high) = completed_answer(&row, head, family)
-                .map_err(|reason| io::Error::other(format!("completed review {run}: {reason}")))?;
-            if high {
-                if row["run_id"] != run {
-                    return Err(unreadable());
-                }
-                findings.push((run.to_owned(), family.to_owned()));
+            if let StoredReview::Blocks { high, .. } = stored_review(&row, head, family) {
+                findings.push((
+                    run.to_owned(),
+                    family.to_owned(),
+                    high,
+                    row["run_id"] == run,
+                ));
             }
         }
     }
@@ -268,14 +376,29 @@ pub fn independent_high(
     }
     let names = findings
         .iter()
-        .map(|(_, family)| family.clone())
+        .map(|(_, family, ..)| family.clone())
         .collect::<Vec<_>>();
     let canonical =
         crate::writer_families::keeper_families(&names, python).map_err(io::Error::other)?;
-    Ok(findings.into_iter().find_map(|(run, family)| {
-        let family = canonical.get(&family).unwrap_or(&family);
-        (!writers.contains(family)).then_some(run)
-    }))
+    let dissent = findings.into_iter().find(|(_, family, ..)| {
+        let family = canonical.get(family).unwrap_or(family);
+        !writers.contains(family)
+    });
+    dissent
+        .map(|(run, _, high, bound)| {
+            if !bound {
+                return Err(io::Error::other(format!("run record unreadable: {run}")));
+            }
+            Ok(format!(
+                "completed independent review {run} {}",
+                if high {
+                    "names a HIGH on this head"
+                } else {
+                    "refused this head"
+                }
+            ))
+        })
+        .transpose()
 }
 
 #[cfg(test)]
@@ -332,3 +455,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "landing_vote_record_tests.rs"]
+mod record_tests;

@@ -430,6 +430,7 @@ exec {binary} "$@"
 #[test]
 fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
+    site.write("retry-review", "");
     site.write("proc/loadavg", "0.00 0.00 0.00 1/1 1\n");
     site.write("proc/pressure/cpu", "some avg60=0.00 total=1\n");
     let daemon = site.daemon();
@@ -487,6 +488,10 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let journal = read_json(&site.home().join("push-journal"));
     assert_eq!(vote["state"], "accepted");
     assert_eq!(vote["seats"][0]["run_id"], "run-review");
+    assert_eq!(
+        read_json(&site.state.join("runs/run-unanswered/record.json"))["head_sha"],
+        vote["head"]
+    );
     assert_eq!(journal["head"], vote["head"]);
     assert_eq!(journal["repo"], vote["repository"]);
     assert_eq!(journal["batch_key"], ITEM);
@@ -534,6 +539,7 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     assert_eq!(merged["state"], "merged");
     assert_eq!(merged["reviewed_head"], head);
     assert_eq!(merged["merge_commit"], "f".repeat(40));
+    site.close_evidence(head);
     site.tick(&controller, "batches");
     assert_eq!(read_json(&queue), merged);
     for file in ["writer-starts", "claims", "prs", "enqueued"] {
@@ -696,21 +702,7 @@ fn fixture_port() {
                 writeln!(output, "{}", json!({"legs":["fixture-seat"]})).unwrap();
                 std::process::exit(0);
             }
-            let card: Value = serde_json::from_str(arg(&args, "--card")).unwrap();
-            let head = &card["diff_ref"]["head"];
-            let now = pg_worker_core::run::finalize::now();
-            let record = json!({"run_id":"run-review","role":"review","status":"completed","exit_code":0,
-                "ended":now,"expected_end":now + 60.0,"native_review_ticket":card["native_review_ticket"],
-                "head_sha":head,"host":"fixture","native_writer_run":card["native_writer_run"],"item_keys":card["item_keys"],
-                "chosen_leg":{"id":"fixture-seat","tool_mode":"tools"},
-                "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",
-                "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6","served_family":"anthropic",
-                    "witness_kind":"native_harness","finish_reason":"stop"}],
-                "rendered_review_answer":format!("HEAD: {}\nFILES READ: writer.txt:1\nVERDICT: ACCEPT", head.as_str().unwrap())});
-            let run = Path::new(arg(&args, "--state")).join("runs/run-review");
-            fs::create_dir_all(&run).unwrap();
-            fs::write(run.join("record.json"), record.to_string()).unwrap();
-            record
+            controller::review_record(&home, &args)
         }
         "deploy-status" => {
             assert_eq!(args, ["--json"]);

@@ -274,6 +274,7 @@ impl Fixture {
         let ctx = Ctx {
             home: &home,
             run_state: &home.join(".local/state/plangraph"),
+            review_mirror: None,
             repo: &checkout,
             slug: SLUG,
             act,

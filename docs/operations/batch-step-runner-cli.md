@@ -54,6 +54,7 @@ slot. A part review waits until it can produce a batch vote.
 The dispatcher emits one JSON receipt with `batch_key`, `steps`, and `outcome`.
 The `queued` outcome names the PR handed to land-queue. The controller's
 `landing-queue.json` reports when GitHub accepts that PR into its merge queue.
+The controller must be able to read the completed seat cited by the handover.
 
 | Exit | Outcome |
 |---|---|

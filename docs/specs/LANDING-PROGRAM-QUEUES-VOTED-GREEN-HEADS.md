@@ -37,6 +37,7 @@ The tick never removes a queue entry and never cancels or reruns a run.
 
 - D-7658 is the rule. The item text states it; the writer does not need the three scripts to build. The day in shadow compares the result with them.
 - D-7449: at most 3 code pull requests in the queue; never cancel or rerun a merge-group run.
+- D-7873 authorizes a planned addition of exactly one entry in `tools/split/scrub_ci.toml`, the one that decision names.
 - Decided: the command is `plangraph land-queue tick`. `plangraph landing` stays as it is.
 - Decided: the mode comes from `PG_LAND_QUEUE_MODE`. Only the value `act` enqueues. Every other value, and no value, is the shadow. The switch after the shadow day is one line in the env file, no code change.
 - Decided: votes are read where `pull_requests_reviews::Store` reads them on the computer that runs the tick: run records and stored approvals. A vote that exists only on another computer does not count. A record of one part of a split review does not count; the stored approval of the whole review does. A family that is not recorded is no vote.

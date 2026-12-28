@@ -182,12 +182,26 @@ fn run_record(path: &std::path::Path) -> Value {
 /// Save a witnessed batch vote from the fixture writer's host.
 fn batch_vote(fixture: &Fixture, run: &str, head: &str) {
     let state = fixture.home().join(".local/state/plangraph");
+    let review = format!("{run}review");
+    let directory = state.join("runs").join(&review);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(
+        directory.join("record.json"),
+        json!({
+            "run_id":review,"role":"review","native_writer_run":run,"item_keys":[ITEM],
+            "host":"fixture-origin","status":"completed","exit_code":0,"head_sha":head,
+            "served_family":"openai","served_model":"gpt-6.2-sol","witness_kind":"native_harness",
+            "stdout_tail":"VERDICT: ACCEPT",
+        })
+        .to_string(),
+    )
+    .unwrap();
     let vote = json!({
         "schema":1,"batch_id":"pick-fixture","writer_run_id":run,"repository":SLUG,
         "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
         "state":"accepted","head":head,"basis":{"head":head,"base":fixture.tip},
-        "writer_families":["anthropic"],"waiting":[],"witnesses":{"run-review":"witnessed"},
-        "seats":[{"computer":"fixture-origin","run_id":"run-review","served_family":"openai",
+        "writer_families":["anthropic"],"waiting":[],"witnesses":{(review.as_str()):"witnessed"},
+        "seats":[{"computer":"fixture-origin","run_id":review,"served_family":"openai",
             "served_model":"gpt-6.2-sol","from":fixture.tip,"through":head,"verdict":"ACCEPT",
             "high":0,"med":0,"low":0,"guarded_paths":""}]
     });

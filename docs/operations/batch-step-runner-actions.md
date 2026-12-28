@@ -77,11 +77,14 @@ which lets claim maintenance return its epochs.
 The review card includes the admitted risk tags and changed paths. When
 routing calls for two independent readers, the runner sets the requirement
 on the card and previews it again. It uses the same dispatch and vote rules
-as a batch with an explicit pair, or stops if two families are unavailable. Stale
-review bases spend the native writer's three-attempt budget, across restarts.
+as a batch with an explicit pair. When two families are unavailable, the runner
+saves a waiting decision and retries. Stale review bases spend the native
+writer's three-attempt budget, across restarts.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.
+An independent HIGH or explicit refusal on that head blocks publication.
+A completed seat without a usable answer can be followed by a new vote.
 Replay finds that same ready pull request and verifies its repository, base,
 branch, head and body. The body carries the writer's admitted `Plan-Item` and
 `Plan-Item-Part` trailers and one `Review-Run: KEY RUN HEAD` line per voted item.

@@ -4,7 +4,6 @@ use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
 use crate::{late_review, native_writer::Driver};
-use pg_worker_core::changelog_docs::text_lines;
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
@@ -954,47 +953,42 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
-    use pg_worker_core::review_text::{consistent_record_answers, record_answers};
-    let rendered = match record_answers(record).as_slice() {
-        [] | [Some(_)] if record["rendered_review_answer"].is_null() => None,
-        copies => {
-            let head = record["head_sha"].as_str().unwrap_or_default();
-            let family = record["served_family"].as_str().unwrap_or_default();
-            let answers = consistent_record_answers(record, copies, head, family)
-                .ok_or("stored review answers disagree or are unreadable")?;
-            Some(answers[0].to_owned())
-        }
-    };
-    if crate::checked_run_result::requires_checked(record) {
-        return crate::result_owner::review_answer(state, record)
-            .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
+    use pg_worker_core::landing_vote::{stored_review, StoredReview};
+    let stored_required = pg_worker_core::run::chain_record::is_batch_seat(record)
+        || record["attempts"]
+            .as_array()
+            .is_some_and(|rows| rows.len() > 1);
+    let head = record["head_sha"].as_str().unwrap_or_default();
+    let family = record["served_family"].as_str().unwrap_or_default();
+    let stored = stored_review(record, head, family);
+    if matches!(stored, StoredReview::Blocks { answer: None, .. }) {
+        return Err("stored review answers disagree and contain dissent".into());
     }
-    if let Some(tail) = rendered.or_else(|| {
-        (record["overflow_remote"] == true).then(|| {
-            record["stdout_tail"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned()
-        })
-    }) {
+    if crate::checked_run_result::requires_checked(record) {
+        let answer = crate::result_owner::review_answer(state, record)?;
+        if stored_required
+            && !matches!(&stored,
+            StoredReview::Counts { answer: saved, .. } | StoredReview::Blocks { answer: Some(saved), .. }
+                if saved.trim() == answer.trim())
+        {
+            return Ok(String::new());
+        }
         return Ok(crate::review_artifacts::with_sandbox_test_status(
-            record, tail,
+            record, answer,
         ));
     }
-    let rendered = crate::review_artifacts::review_text(state, record)
-        .map_err(|_| "review run record unreadable".to_owned())?;
-    let canonical = |text: &str| {
-        text_lines(text).any(|line| {
-            matches!(
-                line.trim(),
-                "VERDICT: ACCEPT" | "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT"
-            )
-        })
-    };
-    match record["stdout_tail"].as_str() {
-        Some(tail) if !canonical(&rendered) && canonical(tail) => Ok(
-            crate::review_artifacts::with_sandbox_test_status(record, tail.to_owned()),
-        ),
-        _ => Ok(rendered),
+    match stored {
+        StoredReview::Counts { answer, .. }
+        | StoredReview::Blocks {
+            answer: Some(answer),
+            ..
+        } => {
+            return Ok(crate::review_artifacts::with_sandbox_test_status(
+                record, answer,
+            ));
+        }
+        StoredReview::NoEvidence if stored_required => return Ok(String::new()),
+        _ => {}
     }
+    crate::review_artifacts::legacy_native_answer(state, record)
 }
