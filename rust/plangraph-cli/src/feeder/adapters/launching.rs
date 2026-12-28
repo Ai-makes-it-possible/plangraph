@@ -16,13 +16,17 @@ enum Start<'a> {
     Pick(&'a Path, &'a mut Receipt<Pick>),
 }
 
-/// Check explicit Git URL authorities for a username or password.
-fn origin_has_userinfo(origin: &str) -> bool {
-    origin.contains("://")
-        && url::Url::parse(origin).is_ok_and(|url| {
-            // Git treats a single-letter prefix followed by a slash as a drive path.
-            url.scheme().len() > 1 && (!url.username().is_empty() || url.password().is_some())
-        })
+/// Refuse malformed Git origin URLs and URLs with user information.
+fn validate_origin_address(origin: &str) -> Result<(), &'static str> {
+    if !origin.contains("://") {
+        return Ok(());
+    }
+    let url = url::Url::parse(origin).map_err(|_| "pick origin address is unreadable")?;
+    // Git treats a single-letter prefix followed by a slash as a drive path.
+    if url.scheme().len() > 1 && (!url.username().is_empty() || url.password().is_some()) {
+        return Err("touches_secrets");
+    }
+    Ok(())
 }
 
 pub(super) fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
@@ -478,9 +482,7 @@ impl<T: Transport> Adapters<'_, T> {
             return Err("pick_digest_changed".into());
         }
         let origin = git(&["remote", "get-url", "origin"])?;
-        if origin_has_userinfo(&origin) {
-            return Err("touches_secrets".into());
-        }
+        validate_origin_address(&origin)?;
         let provider = |name| {
             self.env
                 .get(name)
@@ -513,7 +515,7 @@ impl<T: Transport> Adapters<'_, T> {
 
 #[cfg(test)]
 mod tests {
-    use super::origin_has_userinfo;
+    use super::validate_origin_address;
 
     /// A local Git path can contain an at sign, including after a drive prefix.
     #[test]
@@ -523,7 +525,21 @@ mod tests {
             "./fixture@local/demo/project",
             "C://fixture@local/demo/project",
         ] {
-            assert!(!origin_has_userinfo(origin), "{origin}");
+            assert_eq!(validate_origin_address(origin), Ok(()), "{origin}");
+        }
+    }
+
+    /// A URL-shaped origin with an invalid port is refused with or without a login.
+    #[test]
+    fn malformed_git_origin_urls_are_refused() {
+        for origin in [
+            "https://sample@example.invalid:65536/demo/project",
+            "https://example.invalid:65536/demo/project",
+        ] {
+            assert_eq!(
+                validate_origin_address(origin),
+                Err("pick origin address is unreadable")
+            );
         }
     }
 }
