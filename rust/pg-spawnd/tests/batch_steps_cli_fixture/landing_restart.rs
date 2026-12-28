@@ -96,7 +96,7 @@ impl Site {
         fs::create_dir(site.home().join("build")).unwrap();
         fs::create_dir_all(site.home().join("work/plangraph/worktrees")).unwrap();
         std::os::unix::fs::symlink(
-            env!("CARGO_BIN_EXE_pg-spawnd"),
+            crate::spawnd_env::spawnd_binary(),
             site.tools.join("pg-spawnd"),
         )
         .unwrap();
@@ -348,7 +348,8 @@ fn placed_launch_refusals_reach_requeue() {
         let site = Site::new();
         let spawnd = site.tools.join("pg-spawnd");
         fs::remove_file(&spawnd).unwrap();
-        let binary = shlex::try_quote(env!("CARGO_BIN_EXE_pg-spawnd")).unwrap();
+        let program = crate::spawnd_env::spawnd_binary();
+        let binary = shlex::try_quote(program.to_str().unwrap()).unwrap();
         write_private_executable(
             &spawnd,
             format!(
@@ -427,7 +428,7 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
     let daemon = site.daemon();
     let card = site.card();
-    let mut spawn = site.command(env!("CARGO_BIN_EXE_plangraph-spawn"));
+    let mut spawn = site.command(crate::spawnd_env::spawn_binary());
     let spawn = Process(
         spawn
             .arg("--state")

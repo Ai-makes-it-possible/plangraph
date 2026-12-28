@@ -8,7 +8,7 @@ impl Site {
 
     /// Start the ordinary daemon on the writer or controller state directory.
     fn daemon_at(&self, state: &Path, socket: &Path) -> Process {
-        let mut command = self.command(env!("CARGO_BIN_EXE_pg-spawnd"));
+        let mut command = self.command(crate::spawnd_env::spawnd_binary());
         if state != self.state {
             command.env("PG_SPAWND_ADAPTER", self.tools.join("owner-pages"));
         }

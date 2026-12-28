@@ -20,7 +20,7 @@ use admission_cutoff::local_cutoff;
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
 use checkpoints::standalone_resume;
 use serde_json::json;
-use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
+use std::{fs, os::unix::fs::symlink, process::Command};
 
 #[test]
 #[ignore = "invoked by the launcher fixture"]
