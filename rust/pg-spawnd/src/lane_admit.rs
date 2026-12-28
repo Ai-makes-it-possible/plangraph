@@ -125,10 +125,12 @@ const REASONS: [&str; 5] = [
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
 pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
-    REASONS.into_iter().find(|reason| {
-        message
-            .strip_prefix(reason)
-            .is_some_and(|rest| rest.starts_with(':'))
+    crate::native_writer_cpu::reason(message).or_else(|| {
+        REASONS.into_iter().find(|reason| {
+            message
+                .strip_prefix(reason)
+                .is_some_and(|rest| rest.starts_with(':'))
+        })
     })
 }
 

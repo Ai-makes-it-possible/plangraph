@@ -171,7 +171,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         crate::native_writer_scope::read_request(Path::new(request_path))?;
     #[cfg(target_os = "linux")]
     if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
-        return super::batch_steps::start_registered(&request, Path::new(request_path));
+        return match super::batch_steps::start_registered(&request, Path::new(request_path)) {
+            Err(reason) if crate::native_writer_cpu::reason(&reason).is_some() => {
+                eprintln!("{reason}");
+                std::process::exit(crate::native_writer_cpu::BATCH_EXIT_CODE);
+            }
+            result => result,
+        };
     }
     let record_path = PathBuf::from(
         request["record_path"]
@@ -182,6 +188,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    crate::records::bind_writer_paths(&mut record, &request["card"]);
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;
     if let Err(reason) = crate::card_sandbox::refuse(&request["card"]) {
@@ -199,8 +206,17 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ok_or("record_path has no state root")?;
     let pin = request.get("cargo_build");
     if let Err(reason) =
-        super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default)
+        super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
     {
+        if crate::native_writer_cpu::reason(&reason).is_some() {
+            refuse_start(
+                record,
+                &record_path,
+                crate::native_writer_cpu::EXIT_CODE,
+                reason.clone(),
+            )?;
+            return Err(reason);
+        }
         return refuse_start(record, &record_path, 8, reason);
     }
     execute_request(&request, record)
@@ -242,6 +258,7 @@ pub(super) fn refuse_start(
         .map_err(|error| error.to_string())
 }
 
+/// Resume an ordinary writer from its verified request and saved placement.
 pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let [record] = args.as_slice() else {
         return Err("usage: pg-spawnd writer-resume RECORD".into());
@@ -279,9 +296,11 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
+    crate::records::bind_writer_paths(&mut resumed, &request["card"]);
     execute_request(&request, resumed)
 }
 
+/// Claim the writer's items and run the prepared activation.
 fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     let record_path = PathBuf::from(
         request["record_path"]
@@ -321,11 +340,6 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     record["review_dir"] = json!(host.reviews);
     if let Some(reference) = request["card"]["push_ref"].as_str() {
         record["push_ref"] = json!(reference);
-    }
-    for field in ["writer_status_path", "writer_slices_path"] {
-        if let Some(path) = request["card"][field].as_str() {
-            record[field] = json!(path);
-        }
     }
     host.bind_writer_artifact_paths(&mut record);
     match writer_base(&record, &request["card"]) {

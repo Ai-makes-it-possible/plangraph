@@ -334,7 +334,13 @@ pub(crate) fn execute(
         return crate::test_inventory::execute(&rest, std::io::stdin(), out);
     }
     if verb.as_deref() == Some("native-writer") {
-        return crate::native_writer_host::execute(rest);
+        return match crate::native_writer_host::execute(rest) {
+            Err(error) if crate::native_writer_cpu::reason(&error).is_some() => {
+                eprintln!("{error}");
+                std::process::exit(crate::native_writer_cpu::EXIT_CODE);
+            }
+            result => result,
+        };
     }
     if verb.as_deref() == Some("writer-stop") {
         return crate::writer_control::stop_cli(rest);

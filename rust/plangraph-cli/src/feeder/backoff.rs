@@ -1,6 +1,7 @@
 //! The feeder side of the Keeper's per-item start budget: preview, reserve, dispatch and settle.
 use super::adapters::CallError;
 use super::Transport;
+use pg_worker_core::admission::writer_capacity_reason;
 use pg_worker_core::run::ended_runs::Wanted;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -15,7 +16,7 @@ pub(super) mod discovery;
 const PREFIX: &str = "attempt-";
 const VERB: &str = "feeder_backoff?fmt=json";
 /// Reasons the spawner gives when the host or provider has no room for a start.
-const CAPACITY: [&str; 9] = [
+const CAPACITY: [&str; 8] = [
     "host_memory_floor",
     "memory:",
     "host_load",
@@ -23,7 +24,6 @@ const CAPACITY: [&str; 9] = [
     "cargo_target_cap",
     "quota",
     "queue",
-    "no_writer_place",
     "seat_leg_limited",
 ];
 
@@ -151,11 +151,20 @@ pub(super) fn classify(run: &Value) -> (&'static str, String) {
     let capacity = !ran_out
         && (status == "limited"
             || fields.into_iter().flatten().any(|text| {
-                CAPACITY
-                    .iter()
-                    .any(|marker| text.starts_with(marker) || refused && text.contains(marker))
+                writer_capacity_reason(text).is_some()
+                    || refused
+                        && text
+                            .split_whitespace()
+                            .any(|part| writer_capacity_reason(part).is_some())
+                    || CAPACITY
+                        .iter()
+                        .any(|marker| text.starts_with(marker) || refused && text.contains(marker))
             }));
-    let reason = fields.into_iter().flatten().next().unwrap_or(status);
+    let first = fields.into_iter().flatten().next().unwrap_or(status);
+    let reason = run["error"]
+        .as_str()
+        .filter(|text| capacity && writer_capacity_reason(text).is_some())
+        .unwrap_or(first);
     (
         if capacity { "capacity" } else { "failure" },
         redacted(reason),
