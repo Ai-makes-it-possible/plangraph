@@ -38,6 +38,8 @@ live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily open
 The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
 The release test checks that this timestamp falls within the publication run.
 
+For series measured by model alone, the line and legend share a palette position assigned before filtering. Model colours repeat with dashes after the first six. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
+
 The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 
 ## Reuse

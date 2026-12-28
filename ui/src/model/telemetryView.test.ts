@@ -50,6 +50,20 @@ test("filters preserve colour positions and identify unsupported dimensions", ()
   expect(view.empty.find(({ chart }) => chart.id === "disk")?.reason).toMatch(/No model breakdown/)
 })
 
+test("model-only tracks keep their palette position through filtering", () => {
+  const models = ["a", "b", "c", "d", "e", "f", "g", "b"]
+  const chart: Chart = { ...charts[0]!, id: "tokens", series: models.map((model, i) => ({
+    model, label: String(i), project: null, computer: null, values: points,
+  })) }
+  const tracks = (model: string) => telemetryView([chart], { ...ALL_FILTERS, model }, "kind",
+    pageRange([chart], today, "7"), today).sections[0]![1][0]!.tracks
+  const colours = tracks("").map(({ colour }) => colour)
+  expect(new Set(colours.slice(0, 6).map(({ computer }) => computer)).size).toBe(6)
+  expect(colours.slice(0, 6).some(({ dashed }) => dashed)).toBe(false)
+  expect(colours[6]).toEqual({ ...colours[0], dashed: true })
+  expect(tracks("b").map(({ colour }) => colour)).toEqual([colours[1], colours[1]])
+})
+
 test("published and selected ranges bound daily and hourly data independently", () => {
   expect(publishedRange(charts[0]!, today)).toEqual({ from: today - 29 * DAY, to: today + DAY })
   expect(publishedRange(charts[1]!, today)).toEqual({ from: today - 7 * DAY + HOUR, to: today + HOUR })

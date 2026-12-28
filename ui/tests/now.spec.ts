@@ -1,7 +1,16 @@
+import type { Locator, Page } from "@playwright/test"
 import { item, plan, stamp } from "./support/fixtures.ts"
 import { expect, noSidewaysOverflow, openAgentRows, test, touchTargets } from "./support/test.ts"
 
 const items = [item("alpha", "BUILD-1", "claimed", "BUILD", [], { title: "Build the frame" })]
+
+/** Match a run name in its first-line title, independently of its status and details. */
+function runNamed(page: Page, name: string, scope: Page | Locator = page) {
+  const titles = `[title=${JSON.stringify(name)}], [title^=${JSON.stringify(name + " · ")}]`
+  return scope.getByTestId("run").filter({
+    has: page.locator(`:scope > div:first-child > div:first-child > p:first-child:is(${titles})`),
+  })
+}
 
 test("Now renders standstills from the granted data file", async ({ app, page }) => {
   if (page.viewportSize()?.width === 1440) await page.setViewportSize({ width: 1400, height: 900 })
@@ -105,6 +114,7 @@ test("WEB-NEXT-NOW: one card per host with its runs, load and failed sources", a
   await expect(two).toContainText("Its agents have not been collected.")
   await expect(two).toContainText("Last data 3 h 1 min old")
   await expect(two.getByTestId("load")).toContainText("not measured")
+  await expect(two.locator('[aria-label="Agents"]')).toHaveCount(0)
   await expect(cards.filter({ hasText: "host-three" }).locator('[aria-label="Agents"] > p')).toHaveText(["claude", "codex", "agy", "opencode"])
   await expect(cards.filter({ hasText: "host-three" }).getByText("0 agents", { exact: true })).toBeVisible()
   await noSidewaysOverflow(page)
@@ -124,7 +134,7 @@ test("WEB-NEXT-NOW: a host with a source that was not read is not said to run no
   await expect(card.getByText("0 agents", { exact: true })).toBeVisible()
   await expect(card.getByText("Agent list incomplete.", { exact: false })).toBeVisible()
   await expect(card.locator('[aria-label="Agents"] > p')).toHaveText(["claude", "codex", "agy", "opencode"])
-  await expect(card).not.toContainText("No runs in the spawner's records.")
+  await expect(card.getByTestId("run")).toHaveCount(0)
 })
 
 test("WEB-NEXT-NOW: an older list in the plan that cannot be read is named, not called absent", async ({ app, page }) => {
@@ -169,11 +179,11 @@ test("WEB-NOW-EVERY-AGENT-KIND: an agent started by hand says so and its place i
   await app.open("#/now")
   const card = page.getByTestId("host-card")
   await openAgentRows(page)
-  const hand = card.getByTestId("run").filter({ hasText: "codex-41" })
+  const hand = runNamed(page, "codex-41", card)
   await expect(hand).toContainText("Codex")
   await expect(hand).toContainText("Started by hand")
   await expect(hand).toContainText("Folder build")
-  await expect(card.getByTestId("run").filter({ hasText: "w1" })).not.toContainText("by hand")
+  await expect(runNamed(page, "w1", card)).not.toContainText("by hand")
   await card.getByTestId("host-details").locator("summary").click()
   await expect(card.getByTestId("host-details")).toContainText("2 of 5 places, and 1 agent started by hand")
   await noSidewaysOverflow(page)
@@ -244,7 +254,9 @@ test("WEB-NEXT-NOW: a run gives its role and last sign of life, a silent one is 
   }
   await app.open("#/now")
   await openAgentRows(page)
-  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  const run = (name: string) => runNamed(page, name)
+  const unread = page.getByTestId("host-card").filter({ has: page.getByRole("heading", { name: "host-two" }) })
+  await expect(unread.locator('[aria-label="Agents"]')).toHaveCount(0)
   await expect(run("silent")).toContainText("implement")
   await expect(run("silent").getByTestId("quiet")).toHaveText("No sign of life for 30 min")
   await expect(run("lively")).toContainText("review")
@@ -289,7 +301,7 @@ test("WEB-NOW-TREE-AND-WAIT-REASON: the page draws who started whom across compu
   await expect(ended.getByTestId("node").nth(0)).toContainText("no longer running")
   await expect(ended.getByTestId("node").nth(1)).toContainText("Waits for an answer of the owner")
   await openAgentRows(page)
-  const run = (name: string) => page.getByTestId("run").filter({ hasText: name })
+  const run = (name: string) => runNamed(page, name)
   await expect(run("lane-writer")).toContainText("Parent: lane-lead")
   await expect(run("lane-writer")).toContainText("Waits for tests")
   await expect(run("lane-alone")).not.toContainText("Parent:")

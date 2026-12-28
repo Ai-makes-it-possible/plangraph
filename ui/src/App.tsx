@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button"
 import { PageTitle } from "@/shell/PageTitle"
-import { wishesByProject, type WishRow } from "@/model/wishes"
+import { openWishCount, wishesByProject, type WishRow } from "@/model/wishes"
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
@@ -45,11 +45,7 @@ const SettingsPage = lazyPage(() => import("@/pages/SettingsPage").then((m) => m
 
 /** The current page or its breadcrumb trail, with links to parent views. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
-  if (route.page === "decisions") return route.id === null
-    ? []
-    : [{ label: "Decisions", route: { ...route, id: null } }, { label: route.id }]
   if (route.page === "questions") {
-    if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
     if (route.key === null) return []
     return [{ label: "Questions", route: { page: "questions", key: null } }, { label: route.key.slice(route.key.indexOf(":") + 1) }]
   }
@@ -145,7 +141,7 @@ export function App() {
     const item = plan.items.find((i) => i.key === oldKey)
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
-  const projectWishes = route.page === "project" ? wishes.get(route.project)?.length ?? 0 : 0
+  const projectWishes = route.page === "project" ? wishes.get(route.project) : undefined
   const wishesExit = useRef<WishesExit | null>(null)
   return (
     <Locale value={locale}>
@@ -154,14 +150,14 @@ export function App() {
       route={route}
       waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
-      pathControls={route.page === "project" && projectWishes > 0 && (
+      pathControls={route.page === "project" && !!projectWishes?.length && (
         <Button id="project-wishes-trigger" size="lg" variant="ghost" className="ml-auto shrink-0 px-2"
           aria-expanded={!!route.wishes} onClick={() => {
             const next = { ...route, wishes: !route.wishes }
             wishesExit.current = route.wishes ? { address: hrefOf(next), reason: "switch" } : null
             navigate(next)
           }}>
-          Wishes ({locale.number(projectWishes)})
+          Wishes ({locale.number(openWishCount(projectWishes))})
         </Button>
       )}
       generated={plan?.generated ?? null}

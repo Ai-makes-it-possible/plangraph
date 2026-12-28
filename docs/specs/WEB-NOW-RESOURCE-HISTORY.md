@@ -25,6 +25,8 @@ The connection audit reads `last_observed_at`, the newest included frame's Unix 
 Now draws each track beside its current reading and shows a bar when history is absent. Used and total storage each use TB from 1,000 GB and GB below it, as in “861 GB of 1.01 TB”. A reading at or above 90 percent of allowance uses the warning colour. Details formats each track's lowest, median and highest values using the signed-in reader's profile language, with up to two fractional digits. If the profile has no supported language, the browser's default locale supplies the number format.
 
 ## Reuse
+
+Details includes the unit on all three readings of each track. Processor use is in cores, while memory and disk readings are in GiB.
 Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same palette of metric kinds and gap-aware trend component as Telemetry.
 
 ## Tests

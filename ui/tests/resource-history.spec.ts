@@ -24,7 +24,8 @@ test("Now fetches one resource history with a gap and summaries", async ({ app, 
   await expect(host.getByRole("img", { name: "Processor load" }).locator("path")).toHaveCount(2)
   await expect(host.getByTestId("host-details")).not.toHaveAttribute("open", "")
   await host.getByTestId("host-details").locator("summary").click()
-  await expect(host.getByText(/Lowest 1 · Median 3 · Highest 5/)).toBeVisible()
+  await expect(host.getByText(/Lowest 1 cores · Median 3 cores · Highest 5 cores/)).toBeVisible()
+  await expect(host.getByText(/Lowest 10 GiB · Median 11.5 GiB · Highest 13 GiB/)).toBeVisible()
   await expect(host.getByRole("img", { name: "Work disk" })).toBeVisible()
   expect(reads).toHaveLength(1)
   await noSidewaysOverflow(page)
@@ -43,7 +44,7 @@ test("Now matches host-less resource history from older releases by index", asyn
   const cards = page.getByTestId("host-card")
   await expect(cards).toHaveCount(2)
   await cards.filter({ hasText: "Workshop" }).getByTestId("host-details").locator("summary").click()
-  await expect(cards.filter({ hasText: "Workshop" }).getByText(/Lowest 2 · Median 4 · Highest 6/)).toBeVisible()
+  await expect(cards.filter({ hasText: "Workshop" }).getByText(/Lowest 2 cores · Median 4 cores · Highest 6 cores/)).toBeVisible()
   await expect(cards.filter({ hasText: "Yard" }).getByRole("img", { name: "Processor load" })).toHaveCount(0)
 })
 

@@ -5,27 +5,27 @@ import { useFormats } from "@/lib/locale"
 import { diskColour, metricInk, type MetricColour } from "@/model/metricColours"
 import { meters, type HostCard, type Meter } from "@/model/now"
 
-type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; disk?: boolean }
+type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; unit: "cores" | "GiB"; disk?: boolean }
 
 /** Use the published host disk order to join each disk to its history and allowance. */
 export function hostMetrics(card: HostCard, history: HostHistory | undefined, { number, significant }: ReturnType<typeof useFormats>) {
   const summary = card.resources ? meters(card.resources, card.load, card.failed, card.runs.filter((run) => run.byHand).length, number, significant) : []
   const [cpu, memory, disk] = summary
   const metrics: Metric[] = [
-    { label: "Processor load", text: card.load.cpu ?? "not measured", share: null, ...cpu, colour: { kind: "cpu" }, values: history?.cpu ?? [] },
-    { label: "Memory used", text: card.load.ram ? `${card.load.ram} free` : "not measured", share: null, ...memory, colour: { kind: "memory" }, values: history?.memory ?? [] },
+    { label: "Processor load", text: card.load.cpu ?? "not measured", share: null, ...cpu, colour: { kind: "cpu" }, values: history?.cpu ?? [], unit: "cores" },
+    { label: "Memory used", text: card.load.ram ? `${card.load.ram} free` : "not measured", share: null, ...memory, colour: { kind: "memory" }, values: history?.memory ?? [], unit: "GiB" },
   ]
   metrics[0]!.label = "Processor load"
   metrics[1]!.label = "Memory used"
   if (!card.disks?.length) {
-    metrics.push({ label: "Disk", text: card.load.disk ? `${card.load.disk} free` : "not measured", share: null, ...disk, colour: diskColour(0), values: [] })
+    metrics.push({ label: "Disk", text: card.load.disk ? `${card.load.disk} free` : "not measured", share: null, ...disk, colour: diskColour(0), values: [], unit: "GiB" })
   } else {
     const values = new Map(history?.disks.map(({ index, values }) => [index, values]))
     card.disks.forEach((drive, index) => {
       const { usedGb, totalGb, name } = drive
       const text = usedGb === null ? "not read" : compactStorage(usedGb, totalGb, significant) + (totalGb === null ? " used" : "")
       metrics.push({ label: name, text, disk: true, allowed: totalGb, share: usedGb !== null && totalGb ? Math.min(1, usedGb / totalGb) : null,
-        colour: diskColour(drive.index ?? index), values: values.get(drive.index ?? index) ?? [] })
+        colour: diskColour(drive.index ?? index), values: values.get(drive.index ?? index) ?? [], unit: "GiB" })
     })
   }
   return { metrics, summary }
@@ -70,10 +70,10 @@ export function ResourceHistory({ metrics }: { metrics: Metric[] }) {
 /** Report the observed extent separately from the chart's capacity scale. */
 export function ResourceExtents({ metrics }: { metrics: Metric[] }) {
   const { measure } = useFormats()
-  return <ul className="grid gap-1">{metrics.map(({ label, values }) => {
+  return <ul className="grid gap-1">{metrics.map(({ label, unit, values }) => {
     const range = observedRange(values)
     return values.length ? <li key={label}>{label} · {range
-      ? `Lowest ${measure(range[0])} · Median ${measure(range[1])} · Highest ${measure(range[2])}`
+      ? `Lowest ${measure(range[0])} ${unit} · Median ${measure(range[1])} ${unit} · Highest ${measure(range[2])} ${unit}`
       : "No readings"}</li> : null
   })}</ul>
 }

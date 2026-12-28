@@ -123,7 +123,7 @@ test("wishes come from the same plan and open inside their project", async ({ ap
   await expect(page.getByRole("table", { name: "Open wishes" })).toHaveCount(0)
   await expect(page.getByRole("heading", { name: "Wishes", exact: true })).toHaveCount(0)
   await page.locator('[data-project="plangraph"]').getByRole("link", { name: "3 wishes" }).click()
-  const toggle = page.getByRole("button", { name: "Wishes (5)" })
+  const toggle = page.getByRole("button", { name: "Wishes (3)", exact: true })
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
   await page.reload()
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
@@ -173,7 +173,7 @@ test("wishes come from the same plan and open inside their project", async ({ ap
   app.files["plan.json"] = plan([...data, added, { ...gate, depends_on: [...gate.depends_on, added.key] }])
   await app.open("#/project/plangraph?wishes=1")
   await page.reload()
-  await expect(page.getByRole("button", { name: "Wishes (6)" })).toHaveAttribute("aria-expanded", "true")
+  await expect(page.getByRole("button", { name: "Wishes (4)", exact: true })).toHaveAttribute("aria-expanded", "true")
   await expect(active.getByRole("link", { name: "Tie a ribbon" })).toBeVisible()
 })
 

@@ -1,5 +1,5 @@
 import { isDay, type Item } from "@/data/plan"
-import { count, noCounts, type Counts } from "./counts"
+import { count, isClosed, noCounts, type Counts } from "./counts"
 
 export interface WishRow {
   item: Item
@@ -11,6 +11,9 @@ export interface WishRow {
   oldest: string | null
   unknownProject?: string
 }
+
+/** Count wishes whose items are still open. */
+export const openWishCount = (rows: readonly WishRow[] = []) => rows.filter(({ item }) => !isClosed(item)).length
 
 const GATE = "plangraph:OWNER-WISHES"
 const QUOTE = /"[^"]+" \((\d{2}-\d{2})\)/g

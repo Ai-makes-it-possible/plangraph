@@ -8,7 +8,7 @@ test.each([
   ["phase breadcrumb", "navigate", true, false, "other", "panel"],
   ["Back without a panel", "navigate", false, false, "other", "trigger"],
   ["Back with a panel", "navigate", true, false, "trigger", "panel"],
-  ["wishes were closed", null, true, true, "other", null],
+  ["focus is already inside the selected item", "navigate", true, true, "inside-panel", null],
 ] as const)("%s", (_label, reason, panelShown, marked, focus, target) => {
   expect(wishesExitFocus(reason, panelShown, marked, focus)).toBe(target)
 })

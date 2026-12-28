@@ -5,6 +5,8 @@ the data loads or when `settings.json` is unavailable. The wide layout has an ar
 
 Sections group IDs by computer, provider, model, policy part or source program. An area with more than five sections initially opens the first section. Areas with five or fewer initially open every section. Within a section, repeated names share a disclosure and keep their individual settings. The area reports how many running values are known. Rows mark in-force and differing values, and mark settings changed from their defaults. Byte counts use readable units in the summary. Open the setting for exact values, its status, scope, source and edit. When publication is off, a muted notice has an info button with the switch name. The profile language field is under Your profile and formats dates and numbers for the signed-in login.
 
+In Differs, a repeated-name group starts open so its setting values and states are visible.
+
 ## Edit a setting
 
 Save a new integer for batch size, the landing backlog, the open pull request bound or an existing

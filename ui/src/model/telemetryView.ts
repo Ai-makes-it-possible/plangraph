@@ -1,5 +1,5 @@
 import { chartRows, DAY, DIMENSIONS, HOUR, options, type Chart, type Filters, type Series, type TelemetryRange, type TrendRow } from "@/data/telemetry"
-import { computerColours, diskColour, type MetricColour } from "./metricColours"
+import { seriesColours, diskColour, type MetricColour } from "./metricColours"
 
 export type TelemetryGroup = "kind" | "computer" | "project"
 export const FILTER_NAMES = { project: "Project", computer: "Computer", model: "Model" }
@@ -79,10 +79,11 @@ export function trackRows(chart: Chart, series: Series, label: string, bounds: T
 export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number, projects: ReadonlyMap<string, number> = new Map(),
   disks: (series: Series) => { name?: string; capacity?: number; slot?: number } = () => ({}),
 ) {
-  const computers = computerColours(options(charts, "computer"))
+  const computers = seriesColours(options(charts, "computer"))
   const sections = new Map<string, Measurement[]>()
   const empty: { chart: Chart; reason: string }[] = []
   for (const chart of charts) {
+    const models = seriesColours(chart.series.flatMap(({ project, computer, model }) => !project && !computer && model ? [model] : []))
     const unsupported = DIMENSIONS.filter((key) => filters[key] && !chart.series.some((series) => series[key] !== null))
     const bounds = publishedRange(chart, today)
     const within = { from: Math.max(bounds.from, range.from), to: Math.min(bounds.to, range.to) }
@@ -100,7 +101,7 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       const colour = projectColour !== undefined ? { project: projectColour }
         : chart.id === "disk" ? diskColour(disk.slot ?? slot)
         : series.computer ? (grouping === "computer" ? { kind: chart.id } : computers.get(series.computer)) ?? { kind: "neutral" }
-        : { kind: "neutral" }
+        : (!series.project ? models.get(series.model ?? "") : undefined) ?? { kind: "neutral" }
       const section = grouping === "kind" ? "" : series[grouping] ?? ""
       const tracks = cards.get(section) ?? []
       if (!cards.has(section)) cards.set(section, tracks)

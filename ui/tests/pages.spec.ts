@@ -20,7 +20,7 @@ test("a table given as null is a file that could not be read; null agents are sa
   await app.open("#/now")
   const card = page.getByTestId("host-card")
   await expect(card).toContainText("Its agents could not be read.")
-  await expect(card).not.toContainText("No runs in the spawner's records.")
+  await expect(card.locator('[aria-label="Agents"]')).toHaveCount(0)
   await expect(card).not.toContainText("0 agents")
   await expect(page.locator("main")).toContainText("The hosts named in plan.json could not be read.")
 })

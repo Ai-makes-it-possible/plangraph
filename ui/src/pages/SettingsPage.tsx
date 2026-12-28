@@ -153,7 +153,7 @@ export function SettingsPage({ owner }: { owner: Owner }) {
                                   update={(change) => setEdits((prior) => ({ ...prior, [setting.id]: { ...prior[setting.id], ...change } }))} />
                                 if (sameName.length === 1) return render(sameName[0]!)
                                 return <li key={label}>
-                                  <details open={searching || undefined}>
+                                  <details open={searching || area === DIFFERS || undefined}>
                                     <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm">
                                       {label} ({number(sameName.length)})
                                     </summary>

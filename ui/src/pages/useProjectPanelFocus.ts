@@ -5,12 +5,11 @@ type ProjectFocus = "trigger" | "panel" | "inside-panel" | "other"
 
 /** Choose the next focus target after wishes close, or keep the current focus. */
 export function wishesExitFocus(
-  reason: WishesExit["reason"] | "navigate" | null,
+  reason: WishesExit["reason"] | "navigate",
   panelShown: boolean,
   marked: boolean,
   focus: ProjectFocus,
 ): "trigger" | "panel" | null {
-  if (reason === null) return null
   if (reason === "dismiss" || reason === "switch" || !panelShown) return focus === "trigger" ? null : "trigger"
   if (focus === "panel" || (marked && focus === "inside-panel")) return null
   return "panel"

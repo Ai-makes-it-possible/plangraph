@@ -33,7 +33,8 @@ export function NowHost({ card, age, contact, groups, history, grouping }: {
             unreadDisks.length > 0 && `${plural(unreadDisks.length, "disk")} not read`].filter(Boolean).join(" · ")}
         </p>
       )}
-      <div className="border-t"><NowAgents runs={card.runs} {...{ grouping, groups }} /></div>
+      {(card.readable || card.runs.length > 0) &&
+        <NowAgents runs={card.runs} readable={card.readable} {...{ grouping, groups }} />}
       <details className="border-t" data-testid="host-details">
         <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-ring">
           Details {warnings > 0 && <span className="ml-1 text-xs text-warn">{plural(warnings, "warning")}</span>}

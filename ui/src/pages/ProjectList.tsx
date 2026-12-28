@@ -15,8 +15,7 @@ import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
-import type { WishRow } from "@/model/wishes"
-import { isClosed } from "@/model/counts"
+import { openWishCount, type WishRow } from "@/model/wishes"
 import { PageTitle } from "@/shell/PageTitle"
 
 const DASH = "–"
@@ -82,7 +81,7 @@ export function ProjectList({ items, groups, owner, deployment, wishes }: {
         </TableHeader>
         <TableBody className="max-md:flex max-md:flex-col max-md:gap-3">
           {list.map((row, i) => (
-            <Row key={row.name} row={row} wishes={wishes.get(row.name)?.filter(({ item }) => !isClosed(item)).length ?? 0} deployment={deployment.get(row.name)} move={moves ? controls(row, i) : null} />
+            <Row key={row.name} row={row} wishes={openWishCount(wishes.get(row.name))} deployment={deployment.get(row.name)} move={moves ? controls(row, i) : null} />
           ))}
         </TableBody>
       </Table>

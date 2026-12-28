@@ -122,9 +122,11 @@ test("UI-FLOW-TESTS: a missing or broken plan gives a plain sentence", async ({ 
 test("each page has one visible title", async ({ app, page }) => {
   const { width, height } = page.viewportSize()!
   if (width === 1440) await page.setViewportSize({ width: 1400, height })
-  app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
+  const decision = { id: "D-1", text: "Build the pier", attribute: "human" }
+  app.files = { "plan.json": plan(harbourItems(), { decisions: [decision] }), "groups.json": harbourGroups }
   for (const [address, title] of [
     ["#/", "Projects"], ["#/questions", "Questions"], ["#/decisions", "Decisions"],
+    ["#/questions/history", "Questions"], ["#/decisions/D-1", "Decisions"],
     ["#/now", "Now"], ["#/pulls", "Pull requests"], ["#/telemetry", "Telemetry"],
     ["#/settings", "Settings"], ["#/project/harbour", "harbour"],
     ["#/project/harbour?item=SCREEN-1", "SCREEN-1"],
@@ -144,7 +146,10 @@ test("each page has one visible title", async ({ app, page }) => {
 test("long current breadcrumbs fit and can show their full text", async ({ app, page }, info) => {
   const name = "LONG-BREADCRUMB-".repeat(12) + "END"
   app.files = { "plan.json": plan(harbourItems()), "groups.json": harbourGroups }
-  for (const address of [`#/decisions/${name}`, `#/questions/harbour%3A${name}`, `#/project/harbour?item=${name}`]) {
+  await app.open(`#/decisions/${name}`)
+  await expect(page.getByText(`Decision ${name} is not in this plan.`, { exact: true })).toBeVisible()
+  await noSidewaysOverflow(page)
+  for (const address of [`#/questions/harbour%3A${name}`, `#/project/harbour?item=${name}`]) {
     await app.open(address)
     const path = page.getByRole("navigation", { name: "Path", exact: true })
     const current = path.locator('[aria-current="location"]')

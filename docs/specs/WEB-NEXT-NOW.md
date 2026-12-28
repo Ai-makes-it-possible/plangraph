@@ -20,6 +20,8 @@ The owner's choice of React and TypeScript below `ui/` (D-7467), the item text o
 
 ## Call paths
 
+On an unread computer the card shows any retained runs with their old status. On readable computers, empty provider rows name providers with no runs. The linked work in each compact run row shows the project name next to its mark and offers the full name on hover.
+
 `ui/src/App.tsx::App` shows `ui/src/pages/NowPage.tsx::NowPage`, which draws `ui/src/model/now.ts::hostCards` of `ui/src/data/agents.ts::readAgents`.
 
 ## Reuse

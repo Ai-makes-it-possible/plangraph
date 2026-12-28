@@ -60,10 +60,11 @@ export function AgentGrouping({ grouping, select }: { grouping: AgentGroup; sele
   )
 }
 
-/** Keep each group closed until an agent or its exact state is needed. */
-export function NowAgents({ runs, grouping, groups }: { runs: Run[]; grouping: AgentGroup; groups: GroupsFile }) {
+/** Group current agents and show retained runs as a flat list when the host is unread. */
+export function NowAgents({ runs, grouping, groups, readable }: { runs: Run[]; grouping: AgentGroup; groups: GroupsFile; readable: boolean }) {
+  if (!readable) return <RunList runs={runs} groups={groups} />
   return (
-    <div aria-label="Agents" className="divide-y">
+    <div aria-label="Agents" className="divide-y border-t">
       {agentSummary(runs, grouping).map(({ name, counts, runs }) => {
         const nameText = grouping === "project" ? projectName(groups, name) : name
         return !runs.length ? <p key={name} className="flex h-7 items-center px-3 text-xs text-muted-foreground">{nameText}</p> : (
@@ -74,14 +75,19 @@ export function NowAgents({ runs, grouping, groups }: { runs: Run[]; grouping: A
                 <Hand className="size-4 shrink-0 text-destructive" role="img" aria-label="An agent waits for the owner" />}
               {counts.map(({ label, count }) => <Mark key={label} {...{ label, count }} />)}
             </summary>
-            <ul className="divide-y border-t bg-muted/25">
-              {runs.map((run, index) => <RunRow key={run.id ?? index} {...{ run, groups }} />)}
-            </ul>
+            <RunList runs={runs} groups={groups} />
           </details>
         )
       })}
     </div>
   )
+}
+
+/** Render the compact run rows for a group or an unread computer. */
+function RunList({ runs, groups }: { runs: Run[]; groups: GroupsFile }) {
+  return <ul className="divide-y border-t bg-muted/25">
+    {runs.map((run, index) => <RunRow key={run.id ?? index} {...{ run, groups }} />)}
+  </ul>
 }
 
 /** Keep the agent and its linked work together and expose reported failure details. */
@@ -98,6 +104,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
     run.byHand && "Started by hand", run.parent && `Parent: ${run.parent}`, run.folder && `Folder ${run.folder}`,
   ].filter(Boolean)
   const hasItem = run.item || run.itemText
+  const project = run.item && projectName(groups, run.item.project)
   return (
     <li data-testid="run" className="relative min-w-0">
       <div className={`grid min-h-10 items-center gap-1 py-1 pr-12 pl-3 text-xs ${hasItem ? "grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)]" : "grid-cols-1"}`}>
@@ -115,6 +122,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <a href={hrefOf(jumpTo(run.item, groups, { page: "now" }))}
             className="inline-flex min-h-10 min-w-10 flex-1 items-center gap-1 rounded px-1 underline focus-visible:outline-2 focus-visible:outline-ring">
             <ProjectMark project={run.item.project} />
+            <span className="max-w-1/2 shrink-0 truncate" title={project ?? undefined}>{project}</span>
             <span className="min-w-0 truncate" title={run.item.title}>{run.item.id} · {run.item.title}</span>
           </a>
         ) : run.itemText ? <p className="truncate text-muted-foreground" title={`Item ${run.itemText} (not in the plan)`}>Item {run.itemText} (not in the plan)</p> : null}
@@ -129,7 +137,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
           <p>{firstLine}</p>
           <p>{secondLine}</p>
           {facts.length > 0 && <p>{facts.join(" · ")}</p>}
-          {run.item && <p>{projectName(groups, run.item.project)} · {run.item.id} · {run.item.title}</p>}
+          {run.item && <p>{project} · {run.item.id} · {run.item.title}</p>}
           {!run.item && !run.itemText && <p>No item named.</p>}
         </div>
       </details>

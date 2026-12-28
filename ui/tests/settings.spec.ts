@@ -89,6 +89,18 @@ test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page 
   await expect(page.locator("main")).toContainText("No data about settings yet.")
 })
 
+test("Differs opens groups of settings with the same name", async ({ app, page }) => {
+  app.files["settings.json"] = { ...settings(), settings: [
+    row("first", { name: "Writers", in_force: "no", value: "3", running: "2" }),
+    row("second", { name: "Writers", in_force: "no", value: "5", running: "4" }),
+  ] }
+  await app.open("#/settings")
+  const rows = page.getByTestId("setting").filter({ visible: true })
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0).locator("summary")).toContainText("3")
+  await expect(rows.nth(1).locator("summary")).toContainText("5")
+})
+
 test("WEB-NEXT-SETTINGS: opening the page again reads the file again", async ({ app, page }) => {
   await app.open("#/settings")
   await expect(page.locator("main")).toContainText("No data about settings yet.")

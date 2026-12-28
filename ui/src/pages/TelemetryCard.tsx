@@ -26,7 +26,7 @@ function latestText(track: Track, chart: Chart, today: number, formats: Formats)
   if (row?.value == null) return null
   const value = reading(row.value, chart, formats.significant, track.capacity)
   const size = track.capacity && compactStorage(row.value, track.capacity, formats.significant)
-  const partial = !chart.average && (chart.id === "items" || chart.id === "merged") && row.at >= today
+  const partial = chart.step === DAY && !chart.average && row.until === null && row.at === today
   return `${value}${size ? ` · ${size}` : ""}${partial ? " · today so far" : ""}`
 }
 
@@ -50,12 +50,14 @@ function pictureGroups({ chart, tracks }: Measurement) {
 export const hasPicture = ({ tracks }: Measurement) => canPlot(tracks)
 
 /** Compare selected lines on a zero-based scale and expose readings with pointer or keys. */
-function Picture({ tracks, label, axis, chart }: { tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart }) {
+function Picture({ tracks, label, axis, chart, suggestWeek }: {
+  tracks: Track[]; label: string; axis: TelemetryRange & { shortened: boolean }; chart: Chart; suggestWeek: boolean
+}) {
   const { axisDate, axisTime, significant } = useFormats()
   if (!tracks.length) return null
   if (!canPlot(tracks) || axis.from >= axis.to) {
     return <p className="text-xs text-muted-foreground">{chart.step === DAY
-      ? "One value per day. Choose 7 days for a line." : "Only one reading per series in this range."}</p>
+      ? `One reading so far.${suggestWeek ? " Choose 7 days for a line." : ""}` : "Only one reading per series in this range."}</p>
   }
   const measured = tracks.flatMap(({ rows }) => rows.filter(({ value }) => value !== null))
   const { from, to, shortened } = axis
@@ -144,7 +146,7 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
               </button>)}
             </div>}
             <Picture tracks={single ? lines : lines.filter(({ id }) => shown(id))} label={[chart.title, computer].filter(Boolean).join(" · ")}
-              axis={axis} chart={chart} />
+              axis={axis} chart={chart} suggestWeek={range.to - range.from < 7 * DAY} />
           </div>
         })}
       </div>

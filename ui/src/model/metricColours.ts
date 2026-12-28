@@ -3,8 +3,8 @@ export type MetricColour = { kind?: string; project?: number; computer?: number;
 /** Use the same disk palette across pages and distinguish repeats by a dashed line. */
 export const diskColour = (index: number): MetricColour => ({ kind: `disk-${index % 6}`, dashed: index >= 6 })
 
-/** Colour positions come from the whole data set, before filtering. */
-export function computerColours(names: readonly string[]) {
+/** Assign palette positions from the whole set of series names before filtering. */
+export function seriesColours(names: readonly string[]) {
   return new Map([...new Set(names)].sort().map((name, index) => [name, { computer: index % 6, dashed: index >= 6 }]))
 }
 

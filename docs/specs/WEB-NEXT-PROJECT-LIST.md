@@ -28,6 +28,8 @@ The project panel reads the direct dependencies of `plangraph:OWNER-WISHES` in t
 
 Each row links to the item and shows its recorded state and a count of done work among its direct predecessors. Only done work fills the bar, and work in progress is counted beside it. It says “no work items yet” when the count has no work. The details button reveals the quoted words with their dates, the visible result, the check and the state date. A missing or malformed field reads “not recorded”.
 
+The project’s Wishes button uses the same open count as the Projects list. A project with only finished wishes still opens its panel from the button.
+
 The parser reads these forms from the published fields.
 
 - `description` has a line such as `His words: "Use paper" (01-03); "Make a flap" (12-31).` It accepts one or more dated quotes separated by commas, semicolons, slashes, whitespace or a space-delimited “and”. The final period is optional.
