@@ -6,6 +6,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+pub(crate) const DEFAULT_CAPTURE_LIMIT: usize = 1024 * 1024;
+
 /// Bind a finite input source or give the child immediate EOF.
 pub fn child_stdin(command: &mut Command, input: Option<Stdio>) -> &mut Command {
     command.stdin(input.unwrap_or_else(Stdio::null))
@@ -165,7 +167,7 @@ pub fn capture_with_environment(command: &mut Command, timeout: Duration) -> io:
         command,
         Some(timeout),
         None,
-        CaptureLimit::Exact(1024 * 1024),
+        CaptureLimit::Exact(DEFAULT_CAPTURE_LIMIT),
     )
 }
 
@@ -224,7 +226,7 @@ pub fn capture_with_environment_until(
     command: &mut Command,
     deadline: Instant,
 ) -> io::Result<Output> {
-    capture_with_environment_limit_until(command, deadline, 1024 * 1024)
+    capture_with_environment_limit_until(command, deadline, DEFAULT_CAPTURE_LIMIT)
 }
 
 /// Capture a prepared command with an absolute deadline and a caller-specific stdout limit.
@@ -267,7 +269,7 @@ fn capture_output(
             stderr: read_output(
                 stderr,
                 match stdout_limit {
-                    CaptureLimit::Exact(_) => CaptureLimit::Exact(1024 * 1024),
+                    CaptureLimit::Exact(_) => CaptureLimit::Exact(DEFAULT_CAPTURE_LIMIT),
                     other => other,
                 },
             )?,
@@ -409,7 +411,7 @@ fn poll_child(
 }
 
 fn read_bounded(file: File) -> io::Result<Vec<u8>> {
-    read_output(file, CaptureLimit::Exact(1024 * 1024))
+    read_output(file, CaptureLimit::Exact(DEFAULT_CAPTURE_LIMIT))
 }
 
 #[cfg(test)]

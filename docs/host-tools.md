@@ -154,12 +154,12 @@ blocks its account-wide check. It accepts missing fields from recognized
 session helpers and still uses any readable references they supply.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
-`--hygiene-references` reply preserves absolute paths as byte arrays in the
-version 1 JSON object. Scheduled Cargo cleanup requests a version 2 reply with
-`PG_HYGIENE_ABSOLUTE_ARGUMENTS=1` to include general absolute arguments.
-The legacy cwd and `--references` modes provide paths,
-the build flag and the count of unreadable processes. Each unreadable PID
-leaves the observations from other PIDs usable. A failure to read the proc
+`--hygiene-references` reply encodes absolute paths as byte arrays. Scheduled
+Cargo cleanup puts its colon-separated roots in `PG_HYGIENE_ABSOLUTE_ARGUMENTS`.
+Version 2 carries the distinct absolute argument paths within those roots,
+including mount aliases. Overflow returns version 1 with `argument_overflow`.
+The legacy cwd and `--references` modes provide paths, the build flag and the
+unreadable process count. Readable observations remain usable. A failure to read the proc
 filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.

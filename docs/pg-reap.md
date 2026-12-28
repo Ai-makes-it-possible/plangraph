@@ -250,22 +250,28 @@ approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The scheduled Cargo
 check requires a nonempty inventory read to completion. A working directory,
 open file, or absolute argument from any readable process protects the output
-it names. Arguments containing `..` protect both their lexical and filesystem
-destinations. An unresolved `..` argument keeps the output. The report's
+it names. The reader translates arguments through the process's mount table and
+reports distinct paths within the configured writer roots. Arguments containing
+`..` protect both their lexical and filesystem destinations. An unresolved
+`..` argument keeps the output. If the argument reply would exceed 1 MiB, an
+overflow flag keeps build output and the timer still writes its report. The report's
 `unreadable_own_processes` counts unreadable tasks excluding those known to
 belong to another account. Other cleanup in the pass uses the checkout-wide
 process rules, including the existing exemptions for session helpers.
 
 Pins, referring user units, protected projects, and local origins keep Cargo
 output. The reaper holds existing Plangraph and Cargo build locks through
-removal. It moves output atomically into private checkout-local recovery state
-and refreshes the process, Git, and ownership checks against the parked output
-and its vacant former name. A live reference or incomplete process read restores
-intact output when the old name is free.
+removal. The reaper refreshes pin, run, and unit ownership before it atomically
+moves output into private checkout-local recovery state. It refreshes process,
+Git, and ownership checks again against the parked output and its vacant former
+name. A denied removal restores intact output when the old name is free. On
+restart, an applied pass first restores intact parked Cargo output to its free
+original name.
 If that name is occupied, the pass keeps the parked directory and reports its
 location. The receipt records the start of deletion before contents are
 unlinked. That receipt can resume Cargo deletion even after the marker is gone.
 An unreadable Cargo candidate fails the pass after other clones are considered.
+A regular file at an intermediate Cargo path leaves that candidate absent.
 Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.
 The same identity-checked rename and descriptor-relative deletion primitives

@@ -13,17 +13,62 @@ use crate::{
     main_target::{git_status, git_until, ignored_target, standalone_checkout},
 };
 use std::{
-    cell::OnceCell,
+    cell::Cell,
     fs::OpenOptions,
     io::{self, Read as _},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
 };
 
-#[derive(Default)]
-pub(super) struct Scan(OnceCell<io::Result<HygieneInventory>>);
+pub(super) struct Scan<'a> {
+    roots: &'a [PathBuf],
+    rows: io::Result<HygieneInventory>,
+    stopped: Cell<bool>,
+}
 
-impl Scan {
+impl<'a> Scan<'a> {
+    /// Read the initial inventory before any scheduled removal can proceed.
+    pub(super) fn new(pass: &Pass<'_>, roots: &'a [PathBuf], report: &mut Report) -> Self {
+        let scan = Self {
+            roots,
+            rows: disk_runtime::scheduled_cargo_references(pass.cleanup.end, roots),
+            stopped: Cell::new(false),
+        };
+        if let Ok(rows) = &scan.rows {
+            note_unreadable(rows, report);
+            if let Err(error) = scan.check_overflow(rows) {
+                super::keep(report, &roots[0], error);
+            }
+        }
+        scan
+    }
+
+    /// Read the cached reply through the timer's standard process-inventory error.
+    fn initial(&self) -> io::Result<&HygieneInventory> {
+        self.rows.as_ref().map_err(|error| {
+            super::unavailable(
+                "process inventory unavailable",
+                io::Error::other(error.to_string()),
+            )
+        })
+    }
+
+    /// Stop subsequent removals when a complete argument inventory cannot be carried.
+    pub(super) fn stopped(&self) -> bool {
+        self.stopped.get()
+    }
+
+    /// Preserve the version 1 reply's ownership accounting when arguments overflow.
+    fn check_overflow(&self, rows: &HygieneInventory) -> io::Result<()> {
+        if rows.argument_overflow {
+            self.stopped.set(true);
+            return Err(io::Error::other(
+                "absolute process arguments exceed inventory limit",
+            ));
+        }
+        Ok(())
+    }
+
     /// Use the legacy policy for a version 1 reader and leave other output with that policy.
     pub(super) fn inspect(
         &self,
@@ -36,17 +81,7 @@ impl Scan {
         if pending.is_some_and(|(original, _)| original.ends_with("node_modules")) {
             return Ok(false);
         }
-        let rows = self
-            .0
-            .get_or_init(|| disk_runtime::scheduled_cargo_references(pass.cleanup.end));
-        let rows = rows.as_ref().map_err(|error| {
-            super::unavailable(
-                "process inventory unavailable",
-                io::Error::other(error.to_string()),
-            )
-        })?;
-        note_unreadable(rows, report);
-        if !rows.has_argument_scan() {
+        if !self.initial()?.has_argument_scan() {
             return Ok(false);
         }
         for (original, path) in pending
@@ -58,8 +93,11 @@ impl Scan {
                     .map(|(_, path)| (path.clone(), path)),
             )
         {
-            if let Err(error) = reclaim(pass, root, clone, &original, &path, rows, report) {
+            if let Err(error) = reclaim(pass, root, clone, &original, &path, self, report) {
                 super::keep(report, &original, error);
+            }
+            if self.stopped() {
+                break;
             }
         }
         Ok(true)
@@ -265,14 +303,16 @@ fn reclaim(
     clone: &Path,
     original: &Path,
     path: &Path,
-    rows: &HygieneInventory,
+    scan: &Scan<'_>,
     report: &mut Report,
 ) -> io::Result<()> {
     let cleanup = pass.cleanup;
     let recovery = path != original;
-    cleanup
-        .directory_metadata(root, path)
-        .map_err(filesystem_error)?;
+    match cleanup.directory_metadata(root, path) {
+        // A regular file at an intermediate component leaves no candidate to inspect.
+        Err(error) if !recovery && error.kind() == io::ErrorKind::NotADirectory => return Ok(()),
+        result => result.map_err(filesystem_error)?,
+    };
     cleanup.check_ownership(clone)?;
     let policy = project_policy(pass)?;
     let end = Some(cleanup.end);
@@ -294,7 +334,7 @@ fn reclaim(
         return Err(io::Error::other("missing or invalid Cargo cache tag"));
     }
     check_git(pass, clone, original, recovery)?;
-    check_processes(rows, original, path)?;
+    check_processes(scan.initial()?, original, path)?;
 
     let mut proof = if deleting {
         FinalProof::begin_pressure(item)
@@ -321,9 +361,10 @@ fn reclaim(
     }
     let locks = build_locks(&proof)?;
     let mut refresh = |location: &Path| {
-        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end)
+        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end, scan.roots)
             .map_err(|error| super::unavailable("process inventory unavailable", error))?;
         note_unreadable(&fresh, report);
+        scan.check_overflow(&fresh)?;
         check_processes(&fresh, original, location)
     };
     disk_runtime::with_cleanup_fds(locks.iter().map(CacheLease::file), || {
@@ -350,7 +391,10 @@ fn reclaim(
                         identity,
                         recovery,
                         end,
-                        || check_git(pass, clone, original, recovery),
+                        || {
+                            check_git(pass, clone, original, false)?;
+                            cleanup.refresh_ownership(clone)
+                        },
                         |parked| {
                             cleanup.refresh_ownership(clone)?;
                             check_git(pass, clone, original, true)?;

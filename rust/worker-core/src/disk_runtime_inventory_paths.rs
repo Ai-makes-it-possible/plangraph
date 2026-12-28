@@ -2,8 +2,8 @@
 use crate::{
     disk_hygiene::{file_identity, invalid_inventory, HygieneInventory},
     disk_runtime::vanished,
-    private_targets::{process_cargo_path, resolve_deleted_path},
-    proc_mounts::Mount,
+    private_targets::{resolve_deleted_path, resolve_process_path},
+    proc_mounts::{host_paths, mount_for_path, Mount},
 };
 use std::{
     collections::BTreeSet,
@@ -80,7 +80,12 @@ pub(super) fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
 }
 
 /// Keep lexical and filesystem spellings: a symlink can change what `..` names.
-pub(super) fn record_absolute_argument(pid: &Path, value: &[u8], row: &mut HygieneInventory) {
+pub(super) fn record_absolute_argument(
+    pid: &Path,
+    value: &[u8],
+    row: &mut HygieneInventory,
+    foreign: Option<&Foreign>,
+) {
     let value = if value.starts_with(b"/") {
         value
     } else {
@@ -103,15 +108,42 @@ pub(super) fn record_absolute_argument(pid: &Path, value: &[u8], row: &mut Hygie
             lexical.push(part);
         }
     }
+    // An argument may name a future artifact, so its lexical mount mapping needs no inode.
+    let translated = foreign.and_then(|(theirs, ours)| {
+        let mount = mount_for_path(theirs, &lexical)?;
+        host_paths(&lexical, mount.dev, theirs, ours)
+    });
+    if let Some(hosts) = translated {
+        row.absolute_arguments.extend(
+            hosts
+                .into_iter()
+                .map(|host| host.into_os_string().into_encoded_bytes()),
+        );
+    }
     row.absolute_arguments
         .insert(lexical.into_os_string().into_encoded_bytes());
-    match process_cargo_path(pid, path) {
-        Ok(path) if !has_parent || path.try_exists().is_ok_and(|exists| exists) => {
-            row.absolute_arguments
-                .insert(path.into_os_string().into_encoded_bytes());
+    let resolved = resolve_process_path(pid, path, |name, meta| {
+        match place(name, Some(meta), foreign) {
+            Ok(paths) if !paths.is_empty() => Ok(paths),
+            _ if foreign.is_some() => place(name, Some(meta), None),
+            result => result,
         }
-        _ => row.unresolved_argument |= has_parent,
+    });
+    let mut found = false;
+    if let Ok((prefixes, suffix)) = resolved {
+        for prefix in prefixes {
+            let mut host = PathBuf::from(OsStr::from_bytes(&prefix));
+            if !suffix.as_os_str().is_empty() {
+                host.push(&suffix);
+            }
+            if !has_parent || host.try_exists().is_ok_and(|exists| exists) {
+                row.absolute_arguments
+                    .insert(host.into_os_string().into_encoded_bytes());
+                found = true;
+            }
+        }
     }
+    row.unresolved_argument |= has_parent && !found;
 }
 
 /// The paths in this namespace that a process reference `name` (target metadata `meta`)
@@ -200,6 +232,7 @@ mod tests {
                 Path::new("/proc/self"),
                 path.as_os_str().as_bytes(),
                 &mut row,
+                None,
             );
             assert!(row.argument_scan_blocks(&target));
             assert!(row.argument_scan_blocks(&other));
@@ -211,9 +244,49 @@ mod tests {
             Path::new("/proc/self"),
             missing.as_os_str().as_bytes(),
             &mut row,
+            None,
         );
         assert!(row.unresolved_argument);
         assert!(row.argument_scan_blocks(&target));
+    }
+
+    /// An artifact named only in a container argument protects its host-side output.
+    #[test]
+    fn hand_writer_argument_maps_a_foreign_bind_mount() {
+        let temp = tempfile::tempdir().unwrap();
+        let host = temp.path().canonicalize().unwrap();
+        let target = host.join("target");
+        fs::create_dir(&target).unwrap();
+        let artifact = target.join("artifact");
+        fs::write(&artifact, b"keep").unwrap();
+        let dev = file_identity(&fs::metadata(&artifact).unwrap()).0;
+        let mounts = (
+            vec![Mount {
+                dev,
+                root: "/build/target".into(),
+                point: "/container-output".into(),
+            }],
+            vec![Mount {
+                dev,
+                root: "/build".into(),
+                point: host,
+            }],
+        );
+        let mut row = HygieneInventory::default();
+        for name in [
+            b"/container-output/artifact".as_slice(),
+            b"/container-output/future",
+        ] {
+            record_absolute_argument(Path::new("/proc/self"), name, &mut row, Some(&mounts));
+        }
+        assert!(row.references().next().is_none());
+        assert!(row.argument_scan_blocks(&target));
+        assert!(row
+            .absolute_arguments
+            .contains(artifact.as_os_str().as_bytes()));
+        assert!(row
+            .absolute_arguments
+            .contains(target.join("future").as_os_str().as_bytes()));
     }
 
     struct RestorePermissions<'a> {

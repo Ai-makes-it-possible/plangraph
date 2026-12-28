@@ -9,6 +9,7 @@ use std::{
         fd::{AsRawFd, RawFd},
         unix::ffi::OsStrExt,
     },
+    path::PathBuf,
     time::{Duration, Instant},
 };
 
@@ -24,6 +25,7 @@ use observable::{observable_owner, observe, record_unreadable, scan_maps};
 // The optional helper receives the exact descriptor numbers held by its parent.
 const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
 const ARGUMENTS_ENV: &str = "PG_HYGIENE_ABSOLUTE_ARGUMENTS";
+const OVERFLOW_FIELD_BYTES: usize = b",\"argument_overflow\":true".len();
 thread_local! {
     static CLEANUP_FDS: RefCell<Vec<RawFd>> = const { RefCell::new(Vec::new()) };
 }
@@ -104,41 +106,54 @@ pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
     });
     // SAFETY: getppid takes no arguments.
     let ignored = parent_fds.map(|fds| IgnoredFds::new(unsafe { libc::getppid() } as u32, &fds));
+    let roots = std::env::var_os(ARGUMENTS_ENV)
+        .map(|value| {
+            std::env::split_paths(&value)
+                .filter(|path| path.is_absolute())
+                .collect::<Vec<_>>()
+        })
+        .filter(|roots| !roots.is_empty());
     scan_processes(
         Path::new("/proc"),
         Instant::now() + Duration::from_secs(30),
         ignored.as_ref(),
-        std::env::var_os(ARGUMENTS_ENV).is_some_and(|value| value == "1"),
+        roots.as_deref(),
     )
 }
 
-/// Request general absolute arguments for scheduled writer output cleanup only.
-pub(crate) fn scheduled_cargo_references(deadline: Instant) -> io::Result<HygieneInventory> {
+/// Request absolute arguments scoped to the configured scheduled writer roots.
+pub(crate) fn scheduled_cargo_references(
+    deadline: Instant,
+    roots: &[PathBuf],
+) -> io::Result<HygieneInventory> {
     if reader_only() {
-        return read_hygiene_reply(&process_reader(), deadline, true);
+        return read_hygiene_reply(&process_reader(), deadline, Some(roots));
     }
     let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
-    scan_processes(Path::new("/proc"), deadline, Some(&ignored), true)
+    scan_processes(Path::new("/proc"), deadline, Some(&ignored), Some(roots))
 }
 
 /// Read and validate a versioned hygiene reply from an absolute user binary path.
 pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
-    read_hygiene_reply(reader, deadline, false)
+    read_hygiene_reply(reader, deadline, None)
 }
 
 /// Keep existing helper calls on version 1 and allow an older helper to ignore the request.
 fn read_hygiene_reply(
     reader: &Path,
     deadline: Instant,
-    arguments: bool,
+    roots: Option<&[PathBuf]>,
 ) -> io::Result<HygieneInventory> {
     let mut command = process_reader_command(reader)?;
     command
         .arg("--hygiene-references")
         .env_remove(CLEANUP_FD_ENV)
         .env_remove(ARGUMENTS_ENV);
-    if arguments {
-        command.env(ARGUMENTS_ENV, "1");
+    if let Some(roots) = roots {
+        command.env(
+            ARGUMENTS_ENV,
+            std::env::join_paths(roots).map_err(io::Error::other)?,
+        );
     }
     CLEANUP_FDS.with_borrow(|fds| {
         if !fds.is_empty() {
@@ -146,8 +161,17 @@ fn read_hygiene_reply(
             command.env(CLEANUP_FD_ENV, numbers.join(","));
         }
     });
-    let output =
-        crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?;
+    let limit = crate::host_command::DEFAULT_CAPTURE_LIMIT;
+    let output = if roots.is_some() {
+        crate::host_command::isolate_git(&mut command);
+        crate::host_command::capture_with_environment_limit_until(
+            &mut command,
+            deadline.min(Instant::now() + Duration::from_secs(30)),
+            limit + OVERFLOW_FIELD_BYTES,
+        )?
+    } else {
+        crate::host_command::capture_before(&mut command, Duration::from_secs(30), Some(deadline))?
+    };
     if !output.status.success() {
         return Err(hygiene_reader_exit(&output));
     }
@@ -157,6 +181,9 @@ fn read_hygiene_reply(
             format!("process reader incompatible: invalid --hygiene-references reply ({error})"),
         )
     })?;
+    if output.stdout.len() > limit && !rows.argument_overflow {
+        return Err(io::Error::other("command output too large"));
+    }
     remaining(deadline)?;
     Ok(rows)
 }
@@ -267,7 +294,7 @@ pub(super) fn scan_hygiene_processes(
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
     let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
-    scan_processes(root, deadline, Some(&ignored), false)
+    scan_processes(root, deadline, Some(&ignored), None)
 }
 
 /// Inspect processes while ignoring only the designated descriptor held by the cleaner.
@@ -275,24 +302,23 @@ fn scan_processes(
     root: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
-    arguments: bool,
+    roots: Option<&[PathBuf]>,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, ignored, arguments)? {
+        if let Some(row) = scan_pid(&pid?, deadline, ignored, roots.is_some())? {
             rows.merge(row);
         }
     }
     remaining(deadline)?;
-    if arguments {
-        rows.finish_argument_scan();
+    if let Some(roots) = roots {
+        rows.finish_argument_scan(roots)?;
     }
     Ok(rows)
 }
 
-/// One process's cwd, open files, root, executable and Cargo target settings; `None` when
-/// the process vanished or its pid was reused during the read.
+/// Collect one process's references, skipping it if it vanished or its PID was reused.
 fn scan_pid(
     pid: &Path,
     deadline: Instant,
@@ -359,7 +385,7 @@ fn scan_pid(
                 .split(|&byte| byte == 0)
             {
                 remaining(deadline)?;
-                paths::record_absolute_argument(pid, value, &mut row);
+                paths::record_absolute_argument(pid, value, &mut row, foreign);
             }
         }
         let mut add_target = |value: &[u8]| {

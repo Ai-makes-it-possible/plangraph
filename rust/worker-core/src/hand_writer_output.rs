@@ -141,6 +141,97 @@ pub(crate) fn rename(from: &File, source: &Path, to: &File, destination: &Path) 
     }
 }
 
+struct Location {
+    checkout: File,
+    git: File,
+    state: File,
+    parent: File,
+    lock: lockfile::LockGuard,
+}
+
+/// Lock the recovery state and hold both sides of the output rename.
+fn location(clone: &Path, original: &Path, relative: &Path, create: bool) -> io::Result<Location> {
+    crate::automatic_reap::reject_protected(original)?;
+    let parent_name = relative
+        .parent()
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let checkout = open_owned_directory(clone)?;
+    let git = directory_at(&checkout, Path::new(".git"))?;
+    if create {
+        record_io::ensure_private_dir(&descriptor_path(&git).join(STATE))?;
+    }
+    let state = directory_at(&git, Path::new(STATE))?;
+    if state.metadata()?.mode() & 0o077 != 0 {
+        return Err(io::Error::other(
+            "hand-writer recovery state is not private",
+        ));
+    }
+    let state_fd_path = descriptor_path(&state);
+    let lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
+        .map_err(io::Error::other)?;
+    let parent = directory_at(&checkout, parent_name)?;
+    require_location(&parent, original.parent().unwrap())?;
+    require_location(&state, &state_path(clone))?;
+    Ok(Location {
+        checkout,
+        git,
+        state,
+        parent,
+        lock,
+    })
+}
+
+/// Restore the receipt's intact output to its original, unoccupied name.
+pub(crate) fn restore_intact(
+    clone: &Path,
+    original: &Path,
+    end: Option<Instant>,
+) -> io::Result<bool> {
+    in_time(end)?;
+    let relative = relative_output(clone, original)?;
+    let location = location(clone, original, relative, false)?;
+    let record = load(&location.state)?;
+    if record.original != relative {
+        return Err(io::Error::other("parked output receipt changed"));
+    }
+    if record.deleting != Some(false) {
+        return Ok(false);
+    }
+    in_time(end)?;
+    match restore(
+        clone,
+        original,
+        &location.state,
+        &location.parent,
+        record.identity,
+    ) {
+        Ok(()) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Verify the parked inode and both directory names before returning it to the checkout.
+fn restore(
+    clone: &Path,
+    original: &Path,
+    state: &File,
+    parent: &File,
+    id: Identity,
+) -> io::Result<()> {
+    let parked = Path::new(PARKED);
+    checked_directory(state, parked, id)?;
+    require_location(state, &state_path(clone))?;
+    require_location(parent, original.parent().unwrap())?;
+    rename(
+        state,
+        parked,
+        parent,
+        Path::new(original.file_name().unwrap()),
+    )
+}
+
 /// Reclaim parked output after rechecking process evidence and protection at its original path.
 pub(crate) fn reclaim(
     clone: &Path,
@@ -151,33 +242,18 @@ pub(crate) fn reclaim(
     before_rename: impl FnOnce() -> io::Result<()>,
     check_processes: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    before_rename()?;
     in_time(end)?;
-    crate::automatic_reap::reject_protected(original)?;
     let relative = relative_output(clone, original)?;
-    let parent_name = relative
-        .parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
     let leaf = Path::new(relative.file_name().unwrap());
-    let checkout = open_owned_directory(clone)?;
-    let git = directory_at(&checkout, Path::new(".git"))?;
-    if !recovery {
-        record_io::ensure_private_dir(&descriptor_path(&git).join(STATE))?;
-    }
-    let state = directory_at(&git, Path::new(STATE))?;
-    if state.metadata()?.mode() & 0o077 != 0 {
-        return Err(io::Error::other(
-            "hand-writer recovery state is not private",
-        ));
-    }
+    let Location {
+        checkout,
+        git,
+        state,
+        parent,
+        lock,
+    } = location(clone, original, relative, !recovery)?;
     let state_path = state_path(clone);
     let state_fd_path = descriptor_path(&state);
-    let lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
-        .map_err(io::Error::other)?;
-    let parent = directory_at(&checkout, parent_name)?;
-    require_location(&parent, original.parent().unwrap())?;
-    require_location(&state, &state_path)?;
     let parked = Path::new(PARKED);
     let (output, mut record) = if recovery {
         let record = load(&state)?;
@@ -197,6 +273,7 @@ pub(crate) fn reclaim(
             deleting: Some(false),
         };
         save(&state, &record, end)?;
+        before_rename()?;
         let output = checked_directory(&parent, leaf, id)?;
         require_location(&parent, original.parent().unwrap())?;
         require_location(&state, &state_path)?;
@@ -231,11 +308,7 @@ pub(crate) fn reclaim(
                 path: parked_path,
             }));
         }
-        checked_directory(&state, parked, id)?;
-        require_location(&state, &state_path)?;
-        if let Err(error) = require_location(&parent, original.parent().unwrap())
-            .and_then(|()| rename(&state, parked, &parent, leaf))
-        {
+        if let Err(error) = restore(clone, original, &state, &parent, id) {
             let detail = if error.kind() == io::ErrorKind::AlreadyExists {
                 " (original name occupied)"
             } else {

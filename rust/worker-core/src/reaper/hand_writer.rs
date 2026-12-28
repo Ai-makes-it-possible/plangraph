@@ -171,8 +171,9 @@ impl Cleanup<'_> {
             allow_local_origins: false,
             now: SystemTime::now(),
         };
-        if mode == Mode::ClonesAndTargets {
-            pass.inspect_with(roots, mode, Some(&cargo::Scan::default()), report);
+        if mode == Mode::ClonesAndTargets && !roots.is_empty() {
+            let scan = cargo::Scan::new(&pass, roots, report);
+            pass.inspect_with(roots, mode, Some(&scan), report);
         } else {
             pass.inspect(roots, mode, report);
         }
@@ -210,7 +211,7 @@ impl Pass<'_> {
         &self,
         roots: &[PathBuf],
         mode: Mode,
-        cargo: Option<&cargo::Scan>,
+        cargo: Option<&cargo::Scan<'_>>,
         report: &mut Report,
     ) {
         for root in roots {
@@ -225,7 +226,7 @@ impl Pass<'_> {
         &self,
         root: &Path,
         mode: Mode,
-        cargo: Option<&cargo::Scan>,
+        cargo: Option<&cargo::Scan<'_>>,
         report: &mut Report,
     ) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
@@ -253,7 +254,7 @@ impl Pass<'_> {
         root: &Path,
         clone: &Path,
         mode: Mode,
-        cargo: Option<&cargo::Scan>,
+        cargo: Option<&cargo::Scan<'_>>,
         report: &mut Report,
     ) -> io::Result<()> {
         reject_protected(clone)?;
@@ -289,6 +290,23 @@ impl Pass<'_> {
                 error
             }
         })?;
+        if self.apply && cargo.is_some() {
+            let original = pending.as_ref().map(|(original, _)| original);
+            if let Some(original) = original.filter(|path| !path.ends_with("node_modules")) {
+                if crate::hand_writer_output::restore_intact(
+                    clone,
+                    original,
+                    Some(self.cleanup.end),
+                )
+                .map_err(root_io)?
+                {
+                    return Ok(());
+                }
+            }
+        }
+        if cargo.is_some_and(cargo::Scan::stopped) {
+            return Ok(());
+        }
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }
@@ -302,7 +320,7 @@ impl Pass<'_> {
             },
             None => false,
         };
-        if cargo_handled && pending.is_some() {
+        if cargo.is_some_and(cargo::Scan::stopped) || (cargo_handled && pending.is_some()) {
             return Ok(());
         }
         let proof = CloneProof::new(self, root, clone)?;

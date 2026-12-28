@@ -460,6 +460,92 @@ mod idle_cargo {
         assert_eq!(report["kept_counts"]["live_process"], 1, "{report}");
     }
 
+    /// A pin published during the last process scan still resolves before the rename.
+    #[test]
+    fn scheduled_cargo_keeps_a_late_symlink_pin() {
+        let fixture = Fixture::new();
+        let target = fixture.target("writer");
+        let alias = fixture.state.join("pin-alias");
+        std::os::unix::fs::symlink(target.join("debug"), &alias).unwrap();
+        let pin = json!([alias]);
+        let rows = inventory(&fixture.state);
+        let reader = write_ready_script(
+            &fixture.tools,
+            "pin-reader",
+            &format!(
+                "#!/bin/sh\nif [ -f \"$HOME/first-scan\" ]; then\n  printf '%s' '{pin}' > \"$HOME/pins.json\"\nelse\n  touch \"$HOME/first-scan\"\nfi\nprintf '%s' '{rows}'\n"
+            ),
+        );
+        let (status, report) = fixture.run_with_reader(&reader, true);
+        assert!(status.success(), "{report}");
+        assert!(alias.join("artifact").is_file(), "{report}");
+        assert_eq!(report["kept_counts"]["pinned_run_or_unit"], 1, "{report}");
+    }
+
+    /// A regular file at an intermediate Cargo path does not hide valid sibling output.
+    #[test]
+    fn scheduled_cargo_skips_non_directory_target_parent() {
+        let fixture = Fixture::new();
+        let target = fixture.target("writer");
+        let rust = target.with_file_name("rust");
+        fs::write(&rust, "keep").unwrap();
+        let (status, report) = fixture.run(&inventory(&fixture.state), true);
+        assert!(status.success(), "{report}");
+        assert_eq!(fs::read_to_string(rust).unwrap(), "keep");
+        assert!(!target.exists(), "{report}");
+    }
+
+    /// Overflow keeps all output and still publishes the timer report.
+    #[test]
+    fn scheduled_cargo_reports_argument_overflow() {
+        let fixture = Fixture::new();
+        let target = fixture.target("writer");
+        let mut rows = inventory(&fixture.state);
+        rows["version"] = json!(1);
+        rows["argument_overflow"] = json!(true);
+        let reader = write_ready_script(
+            &fixture.tools,
+            "overflow-reader",
+            &format!(
+                "#!/bin/sh\n[ \"$PG_HYGIENE_ABSOLUTE_ARGUMENTS\" = \"$HOME/writers\" ] || exit 1\nprintf '%s' '{rows}'\n"
+            ),
+        );
+        let (status, report) = fixture.run_with_reader(&reader, true);
+        assert!(status.success(), "{report}");
+        assert_eq!(report["kept_counts"]["argument_overflow"], 1, "{report}");
+        assert_eq!(report["unreadable_own_processes"], 1, "{report}");
+        assert_eq!(report["removal_count"], 0, "{report}");
+        assert!(fixture.state.join("hand-writer-reap.json").is_file());
+        assert!(target.join("debug/artifact").is_file());
+    }
+
+    /// An intact interrupted rename is undone even when the initial scan is busy.
+    #[test]
+    fn scheduled_cargo_restores_intact_output_with_an_initial_reference() {
+        let fixture = Fixture::new();
+        let target = fixture.target("interrupted");
+        let state = target.with_file_name(".git/plangraph-output-reclaim");
+        pg_worker_core::run::record_io::create_private_dir(&state).unwrap();
+        let parked = state.join("output");
+        let meta = fs::metadata(&target).unwrap();
+        fs::rename(&target, &parked).unwrap();
+        fs::write(
+            state.join("receipt.json"),
+            json!({"original":"target","identity":[meta.dev(),meta.ino()],"deleting":false})
+                .to_string(),
+        )
+        .unwrap();
+        let mut rows = inventory(&fixture.state);
+        rows["absolute_arguments"] =
+            json!([target.join("debug/artifact").as_os_str().as_encoded_bytes()]);
+        let (status, report) = fixture.run(&rows, true);
+        assert!(status.success(), "{report}");
+        assert_eq!(fs::metadata(&target).unwrap().ino(), meta.ino());
+        assert!(target.join("debug/artifact").is_file());
+        assert!(!parked.exists(), "{report}");
+        assert_eq!(report["removal_count"], 0, "{report}");
+    }
+
     /// An unreadable candidate fails the service while an eligible sibling is still removed.
     #[test]
     fn scheduled_cargo_fails_for_unreadable_candidate_and_handles_siblings() {

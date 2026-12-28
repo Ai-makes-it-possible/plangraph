@@ -20,6 +20,9 @@ pub struct HygieneInventory {
     /// At least one readable argument with parent components could not be resolved.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) unresolved_argument: bool,
+    /// The ordinary inventory fit, but its scoped argument data exceeded the reply budget.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) argument_overflow: bool,
     /// Whether a readable process name identified a live build.
     #[serde(default)]
     pub(crate) building: bool,
@@ -52,6 +55,7 @@ impl Default for HygieneInventory {
             cargo_targets: BTreeSet::new(),
             absolute_arguments: BTreeSet::new(),
             unresolved_argument: false,
+            argument_overflow: false,
             building: false,
             unreadable_processes: BTreeMap::new(),
             foreign_unreadable_processes: BTreeSet::new(),
@@ -85,6 +89,10 @@ impl HygieneInventory {
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
         if !matches!(rows.version, 1 | 2)
+            || (rows.argument_overflow
+                && (rows.version != 1
+                    || !rows.absolute_arguments.is_empty()
+                    || rows.unresolved_argument))
             || rows
                 .references()
                 .chain(paths(&rows.absolute_arguments))
@@ -101,9 +109,21 @@ impl HygieneInventory {
         Ok(rows)
     }
 
-    /// Advertise argument support only after reading the process list to its end.
-    pub(crate) fn finish_argument_scan(&mut self) {
+    /// Advertise argument support only after a complete and bounded scan of configured roots.
+    pub(crate) fn finish_argument_scan(&mut self, roots: &[PathBuf]) -> io::Result<()> {
+        self.absolute_arguments.retain(|bytes| {
+            let path = Path::new(OsStr::from_bytes(bytes));
+            roots.iter().any(|root| path.starts_with(root))
+        });
         self.version = 2;
+        // The process reader prints a trailing newline inside the capture limit.
+        if serde_json::to_vec(self)?.len() >= crate::host_command::DEFAULT_CAPTURE_LIMIT {
+            self.version = 1;
+            self.absolute_arguments.clear();
+            self.unresolved_argument = false;
+            self.argument_overflow = true;
+        }
+        Ok(())
     }
 
     /// Version 1 preserves the legacy scheduled cleanup policy.
@@ -215,5 +235,63 @@ impl HygieneInventory {
             .chain(paths(&self.open_paths).filter(|path| *path != lease))
             .any(|path| path.starts_with(scope) && !nested.iter().any(|n| path.starts_with(n)));
         referenced.then_some("busy")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Large argument lists keep only distinct, component-wise matches for the configured roots.
+    #[test]
+    fn scheduled_argument_reply_keeps_distinct_paths_in_scope() {
+        let mut rows = HygieneInventory::default();
+        let matching = [
+            b"/writers".as_slice(),
+            b"/writers/clone/target/object",
+            b"/second/target",
+        ];
+        for index in 0..350 {
+            rows.absolute_arguments
+                .insert(format!("/writers-unrelated/{index}/{}", "x".repeat(1024)).into_bytes());
+            rows.absolute_arguments
+                .extend(matching.iter().map(|path| path.to_vec()));
+        }
+        rows.finish_argument_scan(&["/writers".into(), "/second".into()])
+            .unwrap();
+        let decoded = HygieneInventory::decode(&serde_json::to_vec(&rows).unwrap()).unwrap();
+        assert!(decoded.has_argument_scan());
+        assert!(!decoded.argument_overflow);
+        assert_eq!(
+            decoded.absolute_arguments,
+            matching.iter().map(|path| path.to_vec()).collect()
+        );
+    }
+
+    /// A sized-down reply carries every version 1 field and exactly one overflow field.
+    #[test]
+    fn scheduled_argument_reply_keeps_version_one_inventory_on_overflow() {
+        let mut rows = HygieneInventory::default();
+        rows.cwds.insert(b"/work".to_vec());
+        rows.open_paths.insert(b"/lib/file".to_vec());
+        rows.cargo_targets.insert(b"/other/cache".to_vec());
+        rows.unreadable_processes.insert("20".into(), "task".into());
+        rows.own_processes_complete = Some(false);
+        let mut expected = serde_json::to_value(&rows).unwrap();
+        expected["argument_overflow"] = serde_json::json!(true);
+        for index in 0..350 {
+            rows.absolute_arguments
+                .insert(format!("/writers/clone/target/{index}/{}", "x".repeat(1024)).into_bytes());
+        }
+        rows.unresolved_argument = true;
+        rows.finish_argument_scan(&["/writers".into()]).unwrap();
+        let reply = serde_json::to_vec(&rows).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&reply).unwrap(),
+            expected
+        );
+        let decoded = HygieneInventory::decode(&reply).unwrap();
+        assert!(decoded.argument_overflow);
+        assert!(!decoded.usable_argument_scan());
     }
 }
