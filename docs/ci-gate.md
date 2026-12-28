@@ -481,6 +481,9 @@ The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#en
 lists the accepted forms. Cargo help and version flags before the child delimiter
 use the ordinary caller deadline, including after the verb.
 
+For Cargo started from a hand-writer checkout, [`plangraph rust-build env`](setup.md#cargo-from-a-hand-writer-clone)
+uses the host's writer placement and exports the admitted shared target.
+
 `plangraph ci data preflight-policy-command` plans the policy build for a
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
@@ -635,6 +638,9 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
+
+Worker-core covers Cargo's mounted admission floor and the hygiene cleanup limits
+read from the same host profile.
 
 
 ## Catalog limits

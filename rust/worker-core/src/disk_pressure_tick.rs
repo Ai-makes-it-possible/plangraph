@@ -1,7 +1,7 @@
 //! Lightweight systemd tick, separate from the potentially long reclamation pass.
-use pg_worker_core::{
-    automatic_reap, cargo_build_target, cleanup_policy, disk_pressure, disk_runtime, host_command,
-    work_disks,
+use crate::{
+    automatic_reap, cargo_build_target, cleanup_policy, disk_hygiene_drive, disk_pressure,
+    disk_runtime, host_command, work_disks,
 };
 use std::{
     collections::BTreeMap,
@@ -9,13 +9,20 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Command,
-    time::{Duration, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
-/// Measure each configured work filesystem once and request the existing cleanup service.
-pub(super) fn tick() -> io::Result<()> {
+/// Measure known work filesystems and request hygiene whenever they need space.
+pub fn tick() -> io::Result<()> {
     let state = cleanup_policy::site_state()?;
-    let roots = [PathBuf::from("/"), state.clone()];
+    tick_with_limits(&state, disk_pressure::Limits::configured()?)
+}
+
+/// Sample and reconcile pressure using thresholds measured in bytes.
+pub fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Result<()> {
+    let outer = outer_pressure();
+    let requested = std::cell::Cell::new(false);
+    let roots = [PathBuf::from("/"), state.to_path_buf()];
     let env_roots = ["HOME", "PG_REPO", "PG_WORKTREES"]
         .into_iter()
         .filter_map(env::var_os)
@@ -36,20 +43,54 @@ pub(super) fn tick() -> io::Result<()> {
         .into_iter()
         .map(|row| (row.mount, row.device))
         .collect();
-    tick_with(
-        &state,
+    let (writer_roots, settings_error) = automatic_reap::hand_writer_roots_for_sampling();
+    let result = tick_with(
+        state,
         roots.into_iter().chain(env_roots),
         verified,
         work_mounts,
-        automatic_reap::hand_writer_roots(),
-        complete,
-        disk_pressure::Limits::configured()?,
-        request_cleanup,
+        writer_roots,
+        complete && settings_error.is_none(),
+        limits,
+        || {
+            requested.set(true);
+            request_cleanup()
+        },
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
-            disk_pressure::control_builds(&state, &roots, enabled)
+            disk_pressure::control_builds(state, &roots, enabled)
         },
-    )
+    );
+    let outer_request = if !requested.get() && !matches!(outer, Ok(false)) {
+        request_cleanup()
+    } else {
+        Ok(())
+    };
+    if let Some(error) = settings_error {
+        if let Err(tick_error) = result {
+            eprintln!("disk pressure: {tick_error}");
+        }
+        return Err(error);
+    }
+    result.and(outer.map(drop)).and(outer_request)
+}
+
+/// Request the report-producing hygiene pass on outer pressure or an unreadable configured drive.
+fn outer_pressure() -> io::Result<bool> {
+    let mut needed = false;
+    let mut failure = None;
+    let end = Instant::now() + Duration::from_secs(10);
+    for drive in disk_hygiene_drive::configured()? {
+        match drive.needs_pass(end) {
+            Ok(low) => needed |= low,
+            Err(error) => {
+                let error = drive.sample_error(error);
+                eprintln!("disk pressure: {error}");
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    failure.map_or(Ok(needed), Err)
 }
 
 #[derive(Clone, Copy)]
@@ -125,9 +166,7 @@ fn tick_with(
         }
     }
     let at = UNIX_EPOCH.elapsed().map_err(io::Error::other)?.as_secs();
-    let snapshot = disk_pressure::record_with(state, at, free, limits, complete, |snapshot| {
-        snapshot.publish(state)
-    })?;
+    let snapshot = disk_pressure::record_tick(state, at, free, limits, complete)?;
     println!(
         "disk pressure at={at} cleanup_needed={}",
         snapshot.cleanup_needed()
@@ -170,11 +209,11 @@ fn sample(
     }
     if matches!(kind, Filesystem::Mountpoint) {
         validate_mount(path)?;
-        let space = disk_runtime::disk_space(path)?;
+        let space = disk_runtime::disk_space(path)?.validate()?;
         require_device(path, device)?;
         free.entry(device).or_insert(space.free);
     } else if let std::collections::btree_map::Entry::Vacant(entry) = free.entry(device) {
-        let space = disk_runtime::disk_space(path)?;
+        let space = disk_runtime::disk_space(path)?.validate()?;
         require_device(path, device)?;
         entry.insert(space.free);
     }
@@ -196,6 +235,89 @@ fn require_device(path: &Path, device: u64) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    /// Even with healthy inner devices, each outer limit or a missing outer reading starts hygiene.
+    #[test]
+    fn outer_pressure_requests_cleanup_from_tick() {
+        const CASE: &str = "PG_TEST_OUTER_PRESSURE_TICK";
+        if let Some(case) = env::var_os(CASE) {
+            let state = crate::cleanup_policy::site_state().unwrap();
+            let mount = state.parent().unwrap().join("drive");
+            if case == "missing" {
+                fs::remove_dir(&mount).unwrap();
+            }
+            let result = crate::reap_journal::with_inventory(Some(vec![mount]), || {
+                tick_with_limits(&state, disk_pressure::Limits::new(1, 2, 3).unwrap())
+            });
+            if case == "missing" {
+                assert!(result
+                    .unwrap_err()
+                    .to_string()
+                    .contains("outer free space unavailable"));
+            } else {
+                result.unwrap();
+            }
+            assert!(disk_pressure::require_capacity(&state).is_ok());
+            return;
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fixture.path().canonicalize().unwrap();
+        let mount = home.join("drive");
+        fs::create_dir(&mount).unwrap();
+        let high = (disk_runtime::disk_space(&mount).unwrap().total >> 30) + 1;
+        let config = home.join(".config/plangraph");
+        let profiles = home.join("configuration/hosts");
+        fs::create_dir_all(&config).unwrap();
+        fs::create_dir_all(&profiles).unwrap();
+        fs::write(
+            config.join("hosts.json"),
+            serde_json::json!({"self":"fixture","hosts":[{"id":"fixture","repos":{"plangraph":{"root":home}}}]}).to_string(),
+        )
+        .unwrap();
+        crate::executable_test_support::write_script(
+            &home,
+            "systemctl",
+            "#!/bin/sh\n[ \"$*\" = '--user start --no-block pg-disk-hygiene.service' ] || exit 1\nprintf 'cleanup\\n' >> \"$PLANGRAPH_SPAWN_STATE/requests\"\n",
+        );
+        for (case, setting) in [
+            ("healthy", "cleanup_free_gb = 0".to_owned()),
+            ("alarm", format!("alarm_free_gb = {high}")),
+            ("cleanup", format!("cleanup_free_gb = {high}")),
+            ("missing", "cleanup_free_gb = 0".to_owned()),
+        ] {
+            let state = home.join(case);
+            fs::write(
+                profiles.join("fixture.toml"),
+                format!("host = \"fixture\"\n[[drives]]\npath = {:?}\nroles = [\"cache\"]\norder = 1\n{setting}\n", mount.to_str().unwrap()),
+            )
+            .unwrap();
+            let requests = state.join("requests");
+            let output = Command::new(env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "disk_pressure_tick::tests::outer_pressure_requests_cleanup_from_tick",
+                    "--nocapture",
+                ])
+                .env_clear()
+                .env(CASE, case)
+                .env("HOME", &home)
+                .env("XDG_CONFIG_HOME", home.join(".config"))
+                .env("PATH", &home)
+                .env("PLANGRAPH_SPAWN_STATE", state)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{case}: {output:?}");
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(stdout.contains("test result: ok. 1 passed"), "{stdout}");
+            assert!(stdout.contains("cleanup_needed=false"), "{case}: {stdout}");
+            if case == "healthy" {
+                assert!(!requests.exists());
+            } else {
+                assert_eq!(fs::read_to_string(requests).unwrap(), "cleanup\n", "{case}");
+            }
+        }
+    }
 
     /// A mounted filesystem can be sampled without creating a worktree container on it.
     #[test]
@@ -271,3 +393,7 @@ mod tests {
         assert!(disk_pressure::require_capacity(fixture.path()).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "disk_pressure_tick_stopped_tests.rs"]
+mod stopped_tests;

@@ -57,6 +57,7 @@ impl Layout<'_> {
             self.shared.first().map(PathBuf::as_path),
             None,
             &[],
+            None,
         )
     }
 
@@ -76,6 +77,7 @@ impl Layout<'_> {
         legacy_primary: Option<&Path>,
         state: Option<&Path>,
         hand_writer_roots: &[PathBuf],
+        pressure_targets: Option<&mut crate::disk_hygiene_drive::Targets>,
     ) -> io::Result<Vec<Candidate>> {
         let clock = budget.clock;
         let tick = clock();
@@ -110,8 +112,8 @@ impl Layout<'_> {
             &mut found,
             &mut permit,
             now,
+            end,
         );
-        sweep.extend(0..found.len());
         // Listed first: the identity read may use up what is left of the stage.
         let trees = match super::super::fast_worktrees::registered(self.repo, end) {
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -137,6 +139,9 @@ impl Layout<'_> {
             if !permit() {
                 report.keep_boundary(tree, repo_kept.unwrap_or("discovery_budget"));
                 break;
+            }
+            if crate::automatic_reap::overlaps_hand_writer_root(&tree, hand_writer_roots) {
+                continue;
             }
             let main = tree == self.repo;
             let root = self
@@ -213,6 +218,12 @@ impl Layout<'_> {
             .chain(historical.iter().cloned())
             .collect();
         let mut excluded = crate::cargo_pool::hygiene_exclusions(&all_shared, self.home);
+        excluded.extend(
+            hand_writer_roots
+                .iter()
+                .filter(|root| root.is_absolute() && root.parent().is_some())
+                .cloned(),
+        );
         let unavailable = skipped.iter().map(|row| &row.mount).chain(
             builds
                 .iter()
@@ -384,6 +395,7 @@ impl Layout<'_> {
             &mut permit,
             mounted.clone().chain(historical.iter()),
             legacy_primary,
+            pressure_targets,
         )?;
         self.nested_targets(
             review_targets.iter().chain(mounted),
@@ -406,6 +418,24 @@ impl Layout<'_> {
             thresholds.into(),
             sample,
         );
+        let limits = crate::disk_pressure::Limits::configured();
+        for item in found
+            .iter_mut()
+            .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
+        {
+            let Some(device) = report.devices.get(&item.identity.0) else {
+                continue;
+            };
+            let Some(free) = device.start_free_bytes else {
+                continue;
+            };
+            if free >= device.cleanup_floor_bytes {
+                item.cutoff = now - crate::disk_hygiene::HYGIENE_IDLE;
+            } else if limits.as_ref().is_ok_and(|limits| limits.holds(free)) {
+                item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;
+                item.hand_writer_short_age = true;
+            }
+        }
         sweep_idle(&mut found, &sweep, &report.devices, now);
         report
             .stage_durations
@@ -509,6 +539,8 @@ impl Layout<'_> {
         Ok(None)
     }
 
+    /// Discover the same approved target roots for cap maintenance and drive pressure.
+    #[allow(clippy::too_many_arguments)]
     fn pool_candidates<'a>(
         &self,
         found: &mut Vec<Candidate>,
@@ -517,6 +549,7 @@ impl Layout<'_> {
         permit: &mut impl FnMut() -> bool,
         mounted: impl Iterator<Item = &'a PathBuf>,
         legacy_primary: Option<&Path>,
+        mut pressure_targets: Option<&mut crate::disk_hygiene_drive::Targets>,
     ) -> io::Result<()> {
         use crate::{
             cargo_pool::{pool_slot_sets, DEFAULT_POOL_SLOTS},
@@ -539,7 +572,14 @@ impl Layout<'_> {
         let sources = shared.chain(review).chain(mounted.map(|path| (path, 2)));
         let mut pools: Vec<(PathBuf, u8)> = Vec::new();
         for (path, role) in sources {
-            let path = crate::workspace_launch::resolved(path).unwrap_or(path.to_path_buf());
+            let path = crate::workspace_launch::resolved(path)
+                .ok()
+                .or_else(|| {
+                    pressure_targets
+                        .as_deref()?
+                        .pending_shared_destination(path)
+                })
+                .unwrap_or_else(|| path.to_path_buf());
             if let Some((_, stored)) = pools.iter_mut().find(|(known, _)| known == &path) {
                 *stored = (*stored).max(role);
             } else {
@@ -547,6 +587,9 @@ impl Layout<'_> {
             }
         }
         for (primary, role) in &pools {
+            if let Some(targets) = pressure_targets.as_deref_mut() {
+                targets.recover_from_pool(primary, *role != 0, *role == 1, summary);
+            }
             let (mut ordinary, review) = if *role != 0 {
                 pool_slot_sets(primary, summary)
             } else {
@@ -564,8 +607,14 @@ impl Layout<'_> {
                         return Ok(());
                     }
                     let Some(root) = trusted_slot(primary, slot)? else {
+                        if let Some(targets) = pressure_targets.as_deref_mut() {
+                            targets.recover_target(slot, summary);
+                        }
                         continue;
                     };
+                    if let Some(targets) = pressure_targets.as_deref_mut() {
+                        targets.add(root.clone());
+                    }
                     let cap = PoolCap(self.cap, total_limit, group.clone());
                     // A build in a target nested in this root does not use the root's own
                     // profiles.
@@ -718,8 +767,9 @@ fn sweep_idle(
 pub struct FinalProof {
     pub(super) item: Candidate,
     uid: u32,
-    _lease: Option<ExclusiveLease>,
+    lease: Option<ExclusiveLease>,
     walk: ArtifactWalk,
+    check_age: bool,
 }
 
 impl FinalProof {
@@ -734,9 +784,38 @@ impl FinalProof {
         Ok(Self {
             item,
             uid,
-            _lease: lease,
+            lease,
             walk: ArtifactWalk::default(),
+            check_age: true,
         })
+    }
+
+    /// Hold the existing target lease and validate all ordinary safety rules except age.
+    pub(crate) fn begin_pressure(item: Candidate) -> Result<Self, &'static str> {
+        let mut proof = Self::begin(item)?;
+        proof.check_age = false;
+        Ok(proof)
+    }
+
+    /// Return the allocated size and the bytes credited if all measured names are removed.
+    pub(crate) fn measured_output(&self) -> (u64, u64) {
+        (self.walk.bytes, self.walk.credit)
+    }
+
+    /// The measured paths below the held target, including build lock files.
+    pub(crate) fn measured_paths(&self) -> impl Iterator<Item = &Path> {
+        self.walk.paths()
+    }
+
+    /// Check for replacements since the locked ownership walk.
+    pub(crate) fn unchanged(&self, end: Instant) -> bool {
+        self.walk.unchanged(|| Instant::now() < end) == Some(true)
+    }
+
+    /// Prove that the renamed directory still contains the output that was measured.
+    pub(crate) fn unchanged_after_rename(&self, parked: &Path, end: Instant) -> bool {
+        self.walk
+            .unchanged_after_rename(&self.item.path, parked, || Instant::now() < end)
     }
 
     /// Continue until EOF or the current deadline, restarting stale observations under the lease.
@@ -750,13 +829,89 @@ impl FinalProof {
         while room() && !self.walk.complete {
             self.walk.step(
                 &self.item.path,
-                self.item.cutoff,
+                self.check_age.then_some(self.item.cutoff),
                 self.item.identity.0,
                 self.uid,
                 self.item.fixtures,
+                self.item.hand_writer,
             )?;
         }
         Ok(self.walk.complete)
+    }
+
+    /// Recheck that the measured candidate still identifies the same safe removal unit.
+    fn confirm_identity(&self) -> io::Result<()> {
+        if !self.walk.complete {
+            return Err(io::Error::other("candidate proof incomplete"));
+        }
+        self.item.safe(self.uid).map_err(io::Error::other)
+    }
+
+    /// Park hand-writer output and refresh process evidence against its held directory.
+    pub(super) fn remove_hand_writer(
+        &self,
+        apply: bool,
+        state: Option<&Path>,
+        end: Option<Instant>,
+        allowed: impl FnOnce() -> io::Result<bool>,
+        before_unlink: impl FnOnce() -> bool,
+        check_parked: impl FnOnce(&Path) -> io::Result<()>,
+    ) -> io::Result<Option<u64>> {
+        self.confirm_identity()?;
+        if !allowed()?
+            || fs::symlink_metadata(&self.item.path)
+                .ok()
+                .map(|meta| stamp(&meta))
+                != self.walk.root_stamp()
+            || self
+                .walk
+                .unchanged(|| end.is_none_or(|end| Instant::now() < end))
+                != Some(true)
+        {
+            return Ok(None);
+        }
+        let original = self
+            .item
+            .hand_writer_original
+            .as_deref()
+            .unwrap_or(&self.item.path);
+        let repo = Some(self.item.scope.as_path());
+        if apply {
+            crate::cleanup_policy::remove_until(
+                original,
+                repo,
+                state,
+                "disk-hygiene",
+                end,
+                || {
+                    crate::cleanup_policy::last_step(end, before_unlink, || {
+                        crate::disk_runtime::with_cleanup_fds(
+                            self.lease.iter().map(ExclusiveLease::file),
+                            || {
+                                crate::hand_writer_output::reclaim(
+                                    &self.item.scope,
+                                    original,
+                                    self.item.identity,
+                                    self.item.hand_writer_original.is_some(),
+                                    end,
+                                    || Ok(()),
+                                    check_parked,
+                                )
+                            },
+                        )
+                    })
+                },
+            )?;
+        } else {
+            let policy = crate::cleanup_policy::Policy::load()?;
+            if self.item.hand_writer_original.is_some() {
+                check_parked(&self.item.path)?;
+                policy.check_relocated(original, &self.item.path, Some(&self.item.scope), end)?;
+            } else {
+                policy.check_until(original, repo, end)?;
+            }
+        }
+        Ok(Some(self.walk.credit))
     }
 
     /// Apply a completed proof after refreshing protection. Return bytes only for an allowed action.
@@ -768,10 +923,12 @@ impl FinalProof {
         allowed: impl FnOnce() -> io::Result<bool>,
         before_unlink: impl FnOnce() -> bool,
     ) -> io::Result<Option<u64>> {
-        if !self.walk.complete {
-            return Err(io::Error::other("candidate proof incomplete"));
+        if self.item.hand_writer {
+            return Err(io::Error::other(
+                "hand-writer output requires a post-rename process check",
+            ));
         }
-        self.item.safe(self.uid).map_err(io::Error::other)?;
+        self.confirm_identity()?;
         let mut authorized = Ok(false);
         let repo = crate::cleanup_policy::enclosing_repo(&self.item.path)?;
         let recorded;

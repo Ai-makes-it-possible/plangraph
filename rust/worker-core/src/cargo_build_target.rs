@@ -29,9 +29,9 @@ mod probe;
 #[path = "cargo_build_profile.rs"]
 mod profile;
 pub(crate) use probe::BuildMountProbe;
-#[cfg(target_os = "linux")]
-pub(crate) use profile::resolve_writer;
 pub(crate) use profile::start_build;
+#[cfg(target_os = "linux")]
+pub(crate) use profile::{hand_writer_target, resolve_writer};
 pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -76,6 +76,12 @@ pub fn inventory() -> (Vec<BuildRoot>, Vec<Sample>) {
         .map(|config| config.mounts)
         .unwrap_or_else(|_| env::var_os(BUILD_MOUNTS));
     disks::build_inventory_with(mounts.as_deref(), &BuildMountProbe)
+}
+
+/// Read drive settings from the same local profile as Cargo admission.
+#[cfg(target_os = "linux")]
+pub(crate) fn hygiene_drives() -> io::Result<Vec<crate::host_profile::Drive>> {
+    Ok(profile::BuildConfig::local()?.drives)
 }
 pub trait MountProbe {
     fn mount_points(&self) -> io::Result<Vec<PathBuf>>;

@@ -132,6 +132,7 @@ A pool slot's lease record names the holder's process id and, on Linux, its proc
 A process id from another namespace, for example that of a sandboxed caller, says nothing here,
 so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
 and once it is free the record is removed and hygiene treats the slot as idle.
+Linux hygiene reads the lease from a bounded regular-file descriptor and keeps the target if that fails.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -144,8 +145,13 @@ same observable process inventory. Any readable cwd, executable, descriptor, map
 allocation keeps its tree. The report records unreadable tasks by PID and
 process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
-and run ownership at removal. Kernel threads and exited tasks have no live
-references.
+and run ownership at removal. The scanner skips kernel threads and exited
+tasks, including those that become zombies during the scan.
+Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
+foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
+Hand-writer cleanup reports the PID and name of an unreadable process that
+blocks its account-wide check. It accepts missing fields from recognized
+session helpers and still uses any readable references they supply.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the
@@ -155,6 +161,9 @@ leaves the observations from other PIDs usable. A failure to read the proc
 filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
+
+The inventory reports explicit target arguments on running Cargo and rustc processes alongside both Cargo target
+environment variables. Drive pressure still requires readable evidence from the account's live session helpers.
 
 ### Temporary filesystem quota cleanup
 
@@ -259,6 +268,7 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 The hand-writer reaper requires the site list and at least one observed process
 working directory for both clones and Cargo caches.
 See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Disk hygiene also reports and reclaims idle hand-writer caches per pressured device, in preview and apply mode.
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
@@ -854,6 +864,9 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
+An unreadable or malformed hand-writer settings file stops disk hygiene and skips hand-writer cleanup in host-sync.
+Host-sync checks verified inactive run caches and publishes the settings fault in its cache receipt.
+The pressure sampler measures explicitly configured roots and reports the settings error.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces

@@ -1,5 +1,5 @@
 //! Candidates from standalone writer roots and legacy temporary files.
-use super::{Candidate, HygieneReport, IDLE_SCRATCH};
+use super::{Candidate, HygieneReport};
 use crate::disk_hygiene::HYGIENE_IDLE;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
 use std::{
@@ -9,7 +9,8 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-/// Discover only a standard Cargo cache within each direct standalone checkout.
+/// Validate and sample writer roots and inspect their rebuildable output.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn hand_writer_targets(
     roots: &[PathBuf],
     unavailable_mounts: &[PathBuf],
@@ -18,9 +19,14 @@ pub(super) fn hand_writer_targets(
     found: &mut Vec<Candidate>,
     permit: &mut impl FnMut() -> bool,
     now: SystemTime,
+    end: Instant,
 ) -> Vec<PathBuf> {
     let mut sampled = Vec::new();
     for root in roots {
+        if policy.protects_path(root) {
+            report.keep_boundary(root.clone(), "protected_project");
+            continue;
+        }
         if unavailable_mounts
             .iter()
             .any(|mount| root.starts_with(mount))
@@ -30,10 +36,6 @@ pub(super) fn hand_writer_targets(
             continue;
         }
         sampled.push(root.clone());
-        if policy.protects_path(root) {
-            report.keep_boundary(root.clone(), "protected_project");
-            continue;
-        }
         let Ok(entries) = fs::read_dir(root) else {
             report.keep_boundary(root.clone(), "root_unavailable");
             continue;
@@ -48,46 +50,139 @@ pub(super) fn hand_writer_targets(
                 continue;
             };
             let tree = entry.path();
+            if automatic_reap::reject_protected(&tree).is_err() || policy.protects_path(&tree) {
+                report.keep_boundary(tree, "protected_project");
+                continue;
+            }
             match entry.file_type() {
                 Ok(kind) if kind.is_dir() => {}
-                Ok(_) => continue,
+                Ok(kind) => {
+                    if kind.is_symlink() {
+                        report.keep_boundary(tree, "symlink");
+                    }
+                    continue;
+                }
                 Err(_) => {
                     report.keep_boundary(tree, "probe_unavailable");
                     continue;
                 }
             }
+            if crate::cargo_pool_trim::mount_guard(root, &tree).is_err() {
+                report.keep_boundary(tree, "mount_boundary");
+                continue;
+            }
+            if !crate::private_targets::owned(&tree).unwrap_or(false) {
+                report.keep_boundary(tree, "ownership_unavailable");
+                continue;
+            }
             let target = tree.join("rust/target");
-            match Candidate::new(target.clone(), root.clone(), now - IDLE_SCRATCH) {
-                Ok(mut item) => {
-                    item.scope = tree;
-                    item.hand_writer = true;
-                    found.push(item);
+            let standalone = tree
+                .join(".git")
+                .symlink_metadata()
+                .is_ok_and(|meta| meta.is_dir());
+            let pending = if standalone {
+                crate::hand_writer_output::pending(&tree)
+            } else {
+                Ok(None)
+            };
+            match pending {
+                Ok(Some((original, parked))) => {
+                    match Candidate::new(parked.clone(), root.clone(), now) {
+                        Ok(mut item) => {
+                            item.scope = tree.clone();
+                            item.lease_root = target;
+                            item.hand_writer = true;
+                            item.hand_writer_original = Some(original);
+                            found.push(item);
+                        }
+                        Err(_) => report.keep_boundary(parked, "parked_output_unavailable"),
+                    }
+                    continue;
                 }
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    ) => {}
-                Err(_) => report.keep_boundary(target, "probe_unavailable"),
+                Err(_) => {
+                    report.keep_boundary(tree, "parked_output_unavailable");
+                    continue;
+                }
+                Ok(None) => (),
+            }
+            let modules = if standalone {
+                match crate::disk_hygiene::fast_worktrees::ignored_node_modules(&tree, end) {
+                    Ok(paths) => paths,
+                    Err(error) => {
+                        report.keep_boundary(tree.clone(), git_failure(&error));
+                        Vec::new()
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            for path in std::iter::once(target.clone()).chain(modules) {
+                if !permit() {
+                    report.keep_boundary(path, "discovery_budget");
+                    break;
+                }
+                match Candidate::new(path.clone(), root.clone(), now - automatic_reap::OUTPUT) {
+                    Ok(mut item) => {
+                        item.scope = tree.clone();
+                        item.lease_root = target.clone();
+                        item.hand_writer = true;
+                        found.push(item);
+                    }
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        ) => {}
+                    Err(_) => report.keep_boundary(path, "probe_unavailable"),
+                }
             }
         }
     }
     sampled
 }
 
-/// Require a standalone clone and a tagged, entirely ignored standard Cargo directory.
+/// Classify an unavailable Git proof without treating an exhausted step as a bad reader.
+fn git_failure(error: &io::Error) -> &'static str {
+    if error.kind() == io::ErrorKind::TimedOut {
+        "run_budget"
+    } else {
+        "probe_unavailable"
+    }
+}
+
+/// Require a standalone clone and entirely ignored output. A Cargo target must be tagged.
 pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&'static str> {
     let git = item.scope.join(".git");
     if !git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
         return Some("unrecognized");
     }
-    if !crate::private_targets::has_cache_tag(&item.path) {
+    if let Some(original) = &item.hand_writer_original {
+        if automatic_reap::reject_protected(original).is_err() {
+            return Some("parked_output_protected");
+        }
+        return match crate::cleanup_policy::Policy::load().and_then(|policy| {
+            policy.check_relocated(original, &item.path, Some(&item.scope), Some(end))
+        }) {
+            Ok(()) => None,
+            Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
+            Err(_) => Some("parked_output_protected"),
+        };
+    }
+    let Some(relative) = item
+        .path
+        .strip_prefix(&item.scope)
+        .ok()
+        .and_then(Path::to_str)
+    else {
+        return Some("unsafe");
+    };
+    if relative == "rust/target" && !crate::private_targets::has_cache_tag(&item.path) {
         return Some("unrecognized");
     }
     let eligible =
         crate::main_target::standalone_checkout(&item.scope, end).and_then(|standalone| {
             if standalone {
-                crate::main_target::ignored_rust_target(&item.scope, end)
+                crate::main_target::ignored_target(&item.scope, relative, end)
             } else {
                 Ok(false)
             }
@@ -95,8 +190,7 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     match eligible {
         Ok(true) => None,
         Ok(false) => Some("unsafe"),
-        Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
-        Err(_) => Some("probe_unavailable"),
+        Err(error) => Some(git_failure(&error)),
     }
 }
 

@@ -22,12 +22,12 @@ pub struct Policy {
 }
 
 struct ProtectedGlob {
-    roots: [PathBuf; 2],
+    roots: BTreeSet<PathBuf>,
     suffix: GlobMatcher,
 }
 
 impl ProtectedGlob {
-    /// Match the glob relative to either spelling of its literal prefix.
+    /// Match the glob relative to any spelling of its literal prefix.
     fn matches(&self, path: &Path) -> bool {
         self.roots.iter().any(|root| {
             path.strip_prefix(root)
@@ -97,14 +97,18 @@ impl Policy {
                     .build()
                     .map_err(|_| io::Error::other("invalid protected project glob"))?
                     .compile_matcher();
-                let resolved = prefix
-                    .canonicalize()
-                    .map(|path| git_worktree_path(&path))
-                    .unwrap_or_else(|_| prefix.clone());
-                policy.globs.push(ProtectedGlob {
-                    roots: [prefix, resolved],
-                    suffix,
-                });
+                // Resolve checkout aliases while retaining the path before each lower
+                // symlink. A parked output's old name may be absent or redirected.
+                let mut roots: BTreeSet<_> = prefix
+                    .ancestors()
+                    .filter_map(|ancestor| {
+                        let resolved = ancestor.canonicalize().ok()?;
+                        let tail = prefix.strip_prefix(ancestor).ok()?;
+                        Some(git_worktree_path(&resolved.join(tail)))
+                    })
+                    .collect();
+                roots.insert(prefix);
+                policy.globs.push(ProtectedGlob { roots, suffix });
             } else if !entry.is_empty()
                 && entry
                     .bytes()
@@ -233,29 +237,44 @@ impl Policy {
             }
         }
         let resolved = git_worktree_path(&resolved);
-        if self.globs.iter().any(|glob| glob.intersects(&resolved)) {
-            self.check_subtree(&resolved)?;
-        }
-        Ok(())
+        self.check_subtree(&resolved, &resolved, end)
     }
 
-    /// Check only the configured path-glob subtrees that can intersect this removal.
-    fn check_subtree(&self, root: &Path) -> io::Result<()> {
-        let mut pending = vec![root.to_path_buf()];
-        while let Some(path) = pending.pop() {
-            if self.globs.iter().any(|glob| glob.matches(&path)) {
+    /// Check a parked tree using each descendant's original checkout path.
+    pub(crate) fn check_relocated(
+        &self,
+        original: &Path,
+        parked: &Path,
+        repo: Option<&Path>,
+        end: Option<Instant>,
+    ) -> io::Result<()> {
+        self.check_until(original, repo, end)?;
+        self.check_subtree(original, parked, end)
+    }
+
+    /// Walk only subtrees whose policy paths can intersect a configured glob.
+    fn check_subtree(&self, original: &Path, root: &Path, end: Option<Instant>) -> io::Result<()> {
+        if !self.globs.iter().any(|glob| glob.intersects(original)) {
+            return Ok(());
+        }
+        let mut pending = vec![(original.to_path_buf(), root.to_path_buf())];
+        while let Some((logical, physical)) = pending.pop() {
+            in_time(end)?;
+            if self.globs.iter().any(|glob| glob.matches(&logical)) {
                 return Err(protected());
             }
-            match fs::symlink_metadata(&path) {
+            match fs::symlink_metadata(&physical) {
                 Ok(meta) if meta.is_dir() => (),
                 Ok(_) => continue,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             }
-            for entry in fs::read_dir(path)? {
-                let path = entry?.path();
+            for entry in fs::read_dir(physical)? {
+                in_time(end)?;
+                let entry = entry?;
+                let path = logical.join(entry.file_name());
                 if self.globs.iter().any(|glob| glob.intersects(&path)) {
-                    pending.push(path);
+                    pending.push((path, entry.path()));
                 }
             }
         }

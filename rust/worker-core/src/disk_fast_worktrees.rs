@@ -131,3 +131,38 @@ pub(super) fn ignored_caches(
         })
         .collect())
 }
+
+/// List only ignored dependency directories for the hand-writer pressure provider.
+#[cfg(target_os = "linux")]
+pub(super) fn ignored_node_modules(
+    tree: &Path,
+    end: std::time::Instant,
+) -> io::Result<Vec<std::path::PathBuf>> {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let args = [
+        "ls-files",
+        "--others",
+        "--ignored",
+        "--exclude-standard",
+        "--directory",
+        "-z",
+        "--",
+        "node_modules",
+        ":(glob)**/node_modules",
+        ":(exclude,icase,glob)**/*basic-analysis*/**",
+        ":(exclude,icase,glob)**/*basic_analysis*/**",
+    ];
+    let raw = crate::main_target::git_until(tree, &args, end)?;
+    Ok(raw
+        .split(|&byte| byte == 0)
+        .filter_map(|name| name.strip_suffix(b"/"))
+        .map(|name| Path::new(OsStr::from_bytes(name)))
+        .filter(|path| path.file_name() == Some(OsStr::new("node_modules")))
+        .filter(|path| {
+            !path
+                .ancestors()
+                .any(crate::disk_hygiene::reserved_component)
+        })
+        .map(|path| tree.join(path))
+        .collect())
+}

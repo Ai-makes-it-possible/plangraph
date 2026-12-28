@@ -56,16 +56,41 @@ pub fn fixture_stopped_guard(state: &Path, checkout: &Path) -> io::Result<Guards
 #[cfg(target_os = "linux")]
 pub(crate) use process_paths::{process_cargo_path, resolve_deleted_path};
 
+/// Open a Linux path under the caller's descriptor and resolution restrictions.
+#[cfg(target_os = "linux")]
+pub(crate) fn open_at(dir: i32, path: &Path, flags: i32, resolve: u64) -> io::Result<fs::File> {
+    use std::{
+        ffi::CString,
+        os::{fd::FromRawFd, unix::ffi::OsStrExt},
+    };
+    let name = CString::new(path.as_os_str().as_bytes())?;
+    // SAFETY: zero initializes the reserved fields of open_how.
+    let mut how: libc::open_how = unsafe { std::mem::zeroed() };
+    how.flags = (flags | libc::O_CLOEXEC) as u64;
+    how.resolve = resolve;
+    // SAFETY: both pointers remain valid for the syscall; a returned fd is owned here.
+    let fd = unsafe {
+        libc::syscall(
+            libc::SYS_openat2,
+            dir,
+            name.as_ptr(),
+            &how,
+            std::mem::size_of_val(&how),
+        )
+    };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: a successful open returned a new owned descriptor.
+    Ok(unsafe { fs::File::from_raw_fd(fd as i32) })
+}
+
 #[cfg(target_os = "linux")]
 mod process_paths {
     use super::*;
     use crate::disk_hygiene::{file_identity, invalid_inventory};
     use std::{
-        ffi::CString,
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::{ffi::OsStrExt, fs::OpenOptionsExt},
-        },
+        os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
         path::PathBuf,
     };
 
@@ -110,25 +135,12 @@ mod process_paths {
     }
 
     fn open_rooted(root: &fs::File, path: &Path, flags: i32) -> io::Result<fs::File> {
-        let name = CString::new(path.as_os_str().as_bytes())?;
-        // SAFETY: zero is a valid open_how, the zero-extension of its flags.
-        let mut how: libc::open_how = unsafe { std::mem::zeroed() };
-        how.flags = (libc::O_PATH | libc::O_CLOEXEC | flags) as u64;
-        how.resolve = libc::RESOLVE_IN_ROOT | libc::RESOLVE_NO_MAGICLINKS;
-        // SAFETY: both pointers remain valid for the syscall; a returned fd is owned here.
-        let fd = unsafe {
-            libc::syscall(
-                libc::SYS_openat2,
-                root.as_raw_fd(),
-                name.as_ptr(),
-                &how,
-                std::mem::size_of_val(&how),
-            )
-        };
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(unsafe { fs::File::from_raw_fd(fd as i32) })
+        super::open_at(
+            root.as_raw_fd(),
+            path,
+            libc::O_PATH | flags,
+            libc::RESOLVE_IN_ROOT | libc::RESOLVE_NO_MAGICLINKS,
+        )
     }
 
     pub(crate) fn process_cargo_path(pid: &Path, value: &Path) -> io::Result<PathBuf> {

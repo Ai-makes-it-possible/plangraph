@@ -50,6 +50,10 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 ### Native writer places
 
+A hand-writer shell can use `plangraph rust-build env` to request the same
+admitted shared Cargo target as a native writer when it runs under a configured
+hand-writer root.
+
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 [Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.
@@ -424,6 +428,7 @@ After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
 Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
+Hosts can configure independent disk hygiene limits for their build output in the drive profile.
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout

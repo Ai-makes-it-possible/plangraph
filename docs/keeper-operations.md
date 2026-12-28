@@ -50,6 +50,9 @@ Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
 rollout itself writes one.
 
+The worker disk sampler sends a prolonged build-stop alarm to the `routing`
+and `attended-impl` inboxes through host-link. See [the sampler](operations/worker-disks.md#build-pressure-sampler).
+
 ## Router retier of an in-review item (D-950 rule)
 
 The router may `edit` `review_tier` / `evidence_kinds` of a `claimed` or `in_review` item (the keeper allows it; an L1
