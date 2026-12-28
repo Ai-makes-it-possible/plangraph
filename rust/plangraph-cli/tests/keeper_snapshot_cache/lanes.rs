@@ -8,10 +8,7 @@ use serde_json::{json, Value};
 use std::{
     fs,
     path::Path,
-    sync::{
-        atomic::{AtomicUsize, Ordering},
-        Arc,
-    },
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 /// Distinguish empty, open and unknown lanes in a 5,001-branch checkout.
@@ -98,35 +95,6 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
                 );
             }
         }
-        let merged = item("demo:MERGED-LANE")?;
-        let listing_count = Arc::new(AtomicUsize::new(0));
-        let count = Arc::clone(&listing_count);
-        let run = git.getattr("_run")?.unbind();
-        let count_listings = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-            let command = args.get_item(1)?.extract::<Vec<String>>()?;
-            if command.first().is_some_and(|arg| arg == "for-each-ref") {
-                count.fetch_add(1, Ordering::Relaxed);
-            }
-            run.bind(args.py()).call(args, kwargs).map(Bound::unbind)
-        })?;
-        let original = git.getattr("_run")?;
-        git.setattr("_run", count_listings)?;
-        assert_eq!(
-            store
-                .call_method1("_merged_work_commits", (&merged,))?
-                .len()?,
-            1
-        );
-        let fresh = merged.copy()?;
-        let result = store.call_method1("_merged_open_prs_checked", (&fresh, "D-1", &main, 0));
-        let error = result.unwrap_err();
-        assert_eq!(
-            error.value(py).getattr("msg")?.extract::<String>()?,
-            "merged_pr_head_missing"
-        );
-        assert_eq!(listing_count.load(Ordering::Relaxed), 1);
-        git.setattr("_run", original)?;
-
         let run = git.getattr("_run")?.unbind();
         let attempt = AtomicUsize::new(0);
         let fail_listing = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
@@ -263,6 +231,110 @@ pub(crate) fn keeper_merge_close_lists_branches_after_fetch() {
         })
         .unwrap();
     }
+}
+
+/// A branch created after complete-history proof preparation invalidates the manual write.
+pub(crate) fn keeper_manual_close_rechecks_lanes_during_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "--initial-branch=main"]);
+    git(repo, &["commit", "--allow-empty", "-m", "Main"]);
+    let main = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["commit", "--allow-empty", "-m", "Unmerged work"]);
+    let lane = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["update-ref", "refs/heads/main", &main]);
+    let branch = "refs/heads/lane/late-lane";
+
+    Python::attach(|py| -> PyResult<()> {
+        let (store, _) = store_with_git(py, json!({"demo":{"path":repo,"ref":"main"}}))?;
+        let item = PyDict::new(py);
+        item.set_item("key", "demo:LATE-LANE")?;
+        item.set_item("project", "demo")?;
+        item.set_item("state", "open")?;
+        item.set_item("review_tier", "standard")?;
+        let pinned = item.copy()?;
+        pinned.set_item("_close_head", &main)?;
+        let proof = PyDict::new(py);
+        proof.set_item("head", &main)?;
+        proof.set_item("pr", 1)?;
+        let nullcontext = py.import("contextlib")?.getattr("nullcontext")?;
+        let mock = py.import("unittest.mock")?.getattr("Mock")?;
+        let returns = |name: &str, value: Bound<'_, PyAny>| -> PyResult<()> {
+            let kwargs = PyDict::new(py);
+            kwargs.set_item("return_value", value)?;
+            store.setattr(name, mock.call((), Some(&kwargs))?)
+        };
+        for name in [
+            "_require_role",
+            "_assert_unlocked",
+            "_ctx",
+            "_merged_scan_go_rows",
+            "_landing_floor",
+            "_live_status",
+        ] {
+            returns(name, py.None().into_bound(py))?;
+        }
+        returns("_decisions_snapshot", nullcontext.call0()?)?;
+        returns("_get_or_refuse", item.into_any())?;
+        returns(
+            "_manual_deploy_scan",
+            (pinned, py.None(), Vec::<String>::new())
+                .into_pyobject(py)?
+                .into_any(),
+        )?;
+        returns(
+            "_merged_go_proof",
+            (&main, py.None()).into_pyobject(py)?.into_any(),
+        )?;
+        returns("_named_merge_proof", proof.into_any())?;
+        returns(
+            "_merged_go_scope_matches",
+            true.into_pyobject(py)?.to_owned().into_any(),
+        )?;
+        returns(
+            "_deploy_pending",
+            Vec::<String>::new().into_pyobject(py)?.into_any(),
+        )?;
+        returns(
+            "_seats_or_flag",
+            (Vec::<String>::new(), Vec::<String>::new(), py.None())
+                .into_pyobject(py)?
+                .into_any(),
+        )?;
+        returns(
+            "_merged_go_scope",
+            (py.None(), py.None()).into_pyobject(py)?.into_any(),
+        )?;
+        returns("_land_merged", py.None().into_bound(py))?;
+        let path = repo.to_owned();
+        store.setattr(
+            "_write",
+            PyCFunction::new_closure(py, None, None, move |args, _| {
+                git(&path, &["update-ref", branch, &lane]);
+                args.py()
+                    .import("contextlib")?
+                    .call_method0("nullcontext")
+                    .map(Bound::unbind)
+            })?,
+        )?;
+        let caller = py.import("types")?.call_method0("SimpleNamespace")?;
+        caller.setattr("name", "router")?;
+        let result = store.call_method1(
+            "_close_merged",
+            (caller, "demo:LATE-LANE", "D-1", py.None(), 0, true, true),
+        );
+        assert!(!git(repo, &["for-each-ref", branch]).is_empty());
+        let error = result.unwrap_err();
+        assert_eq!(
+            error.value(py).getattr("msg")?.extract::<String>()?,
+            "unmerged_work_or_lanes_unknown"
+        );
+        store
+            .getattr("_land_merged")?
+            .call_method0("assert_not_called")?;
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// Construct the production Store and Git adapter without database dependencies.

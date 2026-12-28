@@ -29,7 +29,6 @@ pub(super) fn warm<'py>(
     let reference = py.decode(&reference)?;
     let fresh = py.module("builtins")?.attr("True")?;
     let refs = sources.method("_refs", &[git, &repo, &fresh])?;
-    index.method("__setitem__", &[&py.text("_lane_refs")?, &refs])?;
     if !refs.truth()? {
         return Ok(());
     }

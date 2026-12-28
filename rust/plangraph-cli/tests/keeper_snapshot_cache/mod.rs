@@ -29,6 +29,7 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
 pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_snapshot_cache::";
     lanes::keeper_show_lists_lanes_in_a_large_checkout,
     lanes::keeper_merge_close_lists_branches_after_fetch,
+    lanes::keeper_manual_close_rechecks_lanes_during_write,
 ];
 
 /// Register exact selectors through the shared database-aware daemon runner.

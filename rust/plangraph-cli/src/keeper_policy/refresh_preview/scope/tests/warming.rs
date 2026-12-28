@@ -56,7 +56,7 @@ from unittest.mock import Mock, patch
 from plangraph.keeper import context_sources
 from plangraph.keeper.api_routes import MergeRefresh
 from plangraph.keeper.evidence_git import GitAdapter
-from plangraph.keeper.store import Store
+from plangraph.keeper.store import Refused, Store
 
 items = [dict(key=f"{project}:ITEM-{i:02}", project=project, state="open", kind="lane")
          for project in repos for i in range(12)]
@@ -69,7 +69,7 @@ def landings(self, project, commits, **kwargs):
 def refs(git, repo, *_args, **_kwargs):
     lane_reads[repo] += 1
     names = ("refs/heads/lane/item-00", "refs/remotes/origin/lane/item-00")
-    # A legacy partial listing still resolves its missing object ID when needed.
+    # The legacy reader resolves a branch lacking an object ID in the listing.
     if repo == repos["demo"]:
         return names[:1], {"origin"}, {}, {}
     return names, {"origin"}, {names[1]: git.ref_commit(repo, names[0])}, {}
@@ -107,16 +107,18 @@ with patch.object(refresh, "_read_release_coverage", receipts), \
     assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
     for project, expected in [("demo", []), ("peer", None)]:
         index = refresh._bundle["_warmed"][project]
-        assert context_sources.open_lanes(git, project, f"{project}:ITEM-00", index, frozen=True,
+        assert context_sources.open_lanes(git, project, f"{project}:ITEM-00", frozen=True,
                 head=index["target"], cache=refresh._bundle["_lanes"]) == expected
+    assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
     refresh.expires_at = time.monotonic() + 300
     refresh._consume()
     store._frozen_lanes = True
-    for _ in range(2):
-        for item in items:
-            if item["key"] == "peer:ITEM-00":
-                continue  # its hosted lane proof is intentionally unavailable
-            assert store._merged_work_commits(item)
-    assert lane_reads == Counter(dict.fromkeys(repos.values(), 1)), lane_reads
-    assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
+item = next(row for row in items if row["key"] == "demo:ITEM-01")
+assert git._run(repos["demo"], ["branch", "lane/item-01", "lane/item-00"]).returncode == 0
+try:
+    store._merged_auto_proofs(dict(item, _close_head=store._warmed["demo"]["target"]))
+except Refused as error:
+    assert error.msg == "unmerged_work_or_lanes_unknown", error.msg
+else:
+    raise AssertionError("automatic close accepted a lane created after warming")
 "#;

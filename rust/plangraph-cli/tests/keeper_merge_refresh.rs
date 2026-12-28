@@ -150,6 +150,58 @@ fn keeper_merge_scope_reads_seven_merges_including_side_commits() {
     assert!(!run("rewritten").status.success());
 }
 
+/// Prune the old origin tracking ref before fetching a branch below its name.
+#[test]
+fn merge_refresh_prunes_a_replaced_origin_branch() {
+    let root = tempfile::tempdir().unwrap();
+    let (source, mirror) = remote_and_mirror(root.path());
+    let main = git(&source, &["rev-parse", "main"]);
+    git(&source, &["branch", "topic"]);
+    git(&mirror, &["fetch", "origin"]);
+    git(&mirror, &["config", "remote.origin.prune", "false"]);
+    git(&mirror, &["config", "fetch.pruneTags", "true"]);
+    git(
+        &mirror,
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "+refs/heads/*:refs/remotes/peer/*",
+        ],
+    );
+    let retained = [
+        "refs/heads/topic",
+        "refs/remotes/peer/topic",
+        "refs/tags/topic",
+    ];
+    for reference in retained {
+        git(&mirror, &["update-ref", reference, &main]);
+    }
+    git(&source, &["branch", "-D", "topic"]);
+    git(&source, &["branch", "topic/fix"]);
+
+    let output = policy(
+        "refresh-merged-default-ref",
+        json!({"projects": ["demo"], "repo": mirror, "reference": "origin/main",
+               "git": "git", "timeout": 5}),
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        git(
+            &mirror,
+            &[
+                "for-each-ref",
+                "--format=%(refname)",
+                "refs/remotes/origin/topic"
+            ]
+        ),
+        "refs/remotes/origin/topic/fix"
+    );
+    for reference in retained {
+        assert_eq!(git(&mirror, &["rev-parse", reference]), main);
+    }
+}
+
 /// An unreadable remote has its own diagnostic, and a healthy one still advances.
 #[test]
 fn merge_refresh_records_the_failed_fetch_and_advances_a_healthy_ref() {

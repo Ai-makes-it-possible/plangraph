@@ -55,11 +55,15 @@ impl Refresh {
         let mut git = Command::new(&self.git);
         git.current_dir(repo)
             .stdin(Stdio::null())
-            .args(["fetch", "--quiet", "--", remote])
-            .arg(format!(
-                "+refs/heads/{branch}:refs/remotes/{}",
-                self.reference
-            ));
+            .args(["fetch", "--quiet"]);
+        if remote == "origin" {
+            // Scope pruning to the explicit origin refspecs even with custom fetch mappings.
+            git.args(["--prune", "--no-prune-tags", "--refmap="]);
+        }
+        git.args(["--", remote]).arg(format!(
+            "+refs/heads/{branch}:refs/remotes/{}",
+            self.reference
+        ));
         if remote == "origin" {
             git.arg("+refs/heads/*:refs/remotes/origin/*");
         }

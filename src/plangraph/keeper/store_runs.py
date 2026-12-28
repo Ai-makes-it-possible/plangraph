@@ -538,7 +538,7 @@ class RunsMixin:
         if default_head is None and not self._refresh_merged_default_ref(git, project):
             raise Refused("evidence_unverified", "merged_default_ref_refresh_failed")
         lanes = {"head": default_head} if default_head is not None else {}
-        if context_sources.open_lanes(git, project, item["key"], item if default_head is not None else True, **lanes) != []:
+        if context_sources.open_lanes(git, project, item["key"], True, **lanes) != []:
             raise Refused("evidence_unverified", "unmerged_work_or_lanes_unknown")
         commits = context_sources.plan_item_commits(
             git, project, item["key"], fetch=False, limit=None, head=default_head)

@@ -41,6 +41,8 @@ The branch listing fixture checks the authenticated show response with 5,001
 branch refs when a test DSN is available. A local fixture checks that both
 manual merge-close guards refuse a matching branch fetched from a local origin
 even when the checkout is configured to fetch only the default branch.
+The manual close fixture also creates an unmerged matching branch between proof
+preparation and the write, and checks that the transaction refuses the close.
 
 The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per cache generation: a new committed head starts one, and so does

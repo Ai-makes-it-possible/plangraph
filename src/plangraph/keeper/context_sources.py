@@ -770,7 +770,7 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
     _, bare = _split(key)
     if repo is None or not bare or (head is not None and not valid_commit_ref(head)):
         return None
-    snapshot = (fresh["_lane_refs"] if "_lane_refs" in fresh else fresh.setdefault("_lane_refs", _refs(git, repo, True))) if isinstance(fresh, dict) else _refs(git, repo, fresh)
+    snapshot = _refs(git, repo, fresh)
     if snapshot is None:
         return None
     names, remotes, shas, resolved = snapshot

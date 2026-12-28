@@ -14,11 +14,11 @@ commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
 Automatic closes and manual closes that check all work or use a seat waiver use
-lane evidence. A merge-close refresh of `origin` fetches all branch heads.
-Automatic closes reuse the scan's post-fetch branch listing. A manual close's
-write check reuses the listing from its pinned proof. The listing covers local
-and remote-tracking branches. A malformed or failed listing, or an unmerged
-matching branch outside Keeper's accepted ref syntax, leaves lane evidence unknown.
+lane evidence. A merge-close refresh of `origin` fetches all branch heads and
+prunes stale origin tracking branches. Each lane check lists local and
+remote-tracking branches afresh, including the proof rechecked in the write
+transaction. A malformed or failed listing, or an unmerged matching branch
+outside Keeper's accepted ref syntax, leaves lane evidence unknown.
 
 ## Plain merges without a pull request
 
