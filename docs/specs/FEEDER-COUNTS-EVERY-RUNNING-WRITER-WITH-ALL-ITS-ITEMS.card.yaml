@@ -1,0 +1,55 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-COUNTS-EVERY-RUNNING-WRITER-WITH-ALL-ITS-ITEMS": {
+      "outcome": "Count each admitted live writer once with all the items and file scopes held by its admission.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/scope.rs",
+        "rust/pg-spawnd/src/run_owner_client.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/lanes.rs",
+        "rust/plangraph-cli/src/feeder/sources.rs",
+        "rust/plangraph-cli/src/feeder/places.rs",
+        "rust/plangraph-cli/src/feeder/claim_heartbeat.rs",
+        "rust/plangraph-cli/src/feeder/sources/tests.rs",
+        "rust/plangraph-cli/src/feeder/lanes/tests.rs",
+        "rust/plangraph-cli/src/feeder/launch.rs",
+        "rust/plangraph-cli/tests/feeder_safety.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "rust/worker-core/src/run/lifecycle_page.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/session/external_run.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/run_owner_poll.rs",
+        "rust/pg-spawnd/src/run_owner_poll_tests.rs",
+        "rust/pg-spawnd/src/placement_admission.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
+        "docs/writer-feeder.md",
+        "docs/keeper-snapshot-staleness.md",
+        "docs/keeper-operations.md",
+        "docs/feeder-decision-evidence.md",
+        "docs/spawner-ps.md",
+        "changelog.d/FEEDER-COUNTS-EVERY-RUNNING-WRITER-WITH-ALL-ITS-ITEMS.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 42000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

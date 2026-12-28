@@ -1,0 +1,16 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/placement.rs	write	yes	E1	changed
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed
+rust/pg-spawnd/src/attempt_outcome.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/native_tools.rs	write	yes	E1	changed
+rust/worker-core/src/lib.rs	write	yes	E1	changed
+rust/worker-core/src/route_candidate_metrics.rs	write	yes	E1	new
+rust/plangraph-cli/src/route_shadow/input.rs	write	yes	E1	changed
+rust/plangraph-cli/src/route_shadow/mod.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/route_shadow.rs	write	yes	E1	changed
+docs/SPAWNER.md	write	yes	E1	changed
+docs/placement-rules.md	write	yes	E1	changed
+docs-map.d/fc35c9cb4377cf156a16e40d6755b82f9eb28bb8f4a38c409219d3fd22e50ccd.map	write	yes	E1	new
+changelog.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.md	write	yes	E1	new
+src/plangraph/spawner/service.py	read	yes	E1	base
+rust/pg-spawnd/src/review_route.rs	read	yes	E1	base

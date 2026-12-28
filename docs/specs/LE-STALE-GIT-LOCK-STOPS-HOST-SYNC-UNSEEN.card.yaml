@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "LE-STALE-GIT-LOCK-STOPS-HOST-SYNC-UNSEEN": {
+      "outcome": "Quarantine an abandoned host-sync index lock and surface a host that is over one release behind for an hour.",
+      "read_set": [
+        "rust/plangraph-cli/src/host_sync_release/readback.rs",
+        "rust/plangraph-cli/src/host_sync_release/process_reader.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/host_sync_release.rs",
+        "rust/plangraph-cli/src/host_sync_release/index_lock.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs",
+        "rust/plangraph-cli/src/host_sync_release/refresh_main.rs",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
+        "rust/plangraph-cli/src/host_sync_release/fleet.rs",
+        "rust/plangraph-cli/src/oversight/release.rs",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/host_checks.toml",
+        "rust/plangraph-cli/tests/host_sync_rollout.rs",
+        "docs/host-tools.md",
+        "deploy/systemd/README.md",
+        "docs/KEEPER.md",
+        "docs/operations/oversight-inbox.md",
+        "docs-map.d/e6a5929083cc283551cc9f50330b7654494ade8f280865b35fa1be0b25bf40fe.map",
+        "changelog.d/LE-STALE-GIT-LOCK-STOPS-HOST-SYNC-UNSEEN.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test host_sync_rollout",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 29000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

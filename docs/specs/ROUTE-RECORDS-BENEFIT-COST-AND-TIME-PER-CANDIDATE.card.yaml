@@ -1,0 +1,44 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE": {
+      "outcome": "Record benefit, cost and time for every eligible route candidate beside the shadow choice and observed outcome.",
+      "read_set": [
+        "src/plangraph/spawner/service.py",
+        "rust/pg-spawnd/src/review_route.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/placement.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/tests/native_tools.rs",
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/route_candidate_metrics.rs",
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/route_shadow/mod.rs",
+        "rust/plangraph-cli/tests/route_shadow.rs",
+        "docs/SPAWNER.md",
+        "docs/placement-rules.md",
+        "docs-map.d/fc35c9cb4377cf156a16e40d6755b82f9eb28bb8f4a38c409219d3fd22e50ccd.map",
+        "changelog.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 33000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

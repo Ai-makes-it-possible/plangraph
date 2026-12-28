@@ -1,0 +1,19 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/index_lock.rs	write	yes	E1	new
+rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/refresh_main.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/release.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/host_checks.toml	write	yes	E1	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E1	changed
+docs/host-tools.md	write	yes	E1	changed
+deploy/systemd/README.md	write	yes	E1	changed
+docs/KEEPER.md	write	yes	E1	changed
+docs/operations/oversight-inbox.md	write	yes	E1	changed
+docs-map.d/e6a5929083cc283551cc9f50330b7654494ade8f280865b35fa1be0b25bf40fe.map	write	yes	E1	new
+changelog.d/LE-STALE-GIT-LOCK-STOPS-HOST-SYNC-UNSEEN.md	write	yes	E1	new
+rust/plangraph-cli/src/host_sync_release/readback.rs	read	yes	E1	base
+rust/plangraph-cli/src/host_sync_release/process_reader.rs	read	yes	E1	base

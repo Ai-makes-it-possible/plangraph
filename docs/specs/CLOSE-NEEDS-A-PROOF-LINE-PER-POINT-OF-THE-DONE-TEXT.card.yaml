@@ -1,0 +1,51 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CLOSE-NEEDS-A-PROOF-LINE-PER-POINT-OF-THE-DONE-TEXT": {
+      "outcome": "Keep an item open until the closing gate binds a proof line to every point of its current done text.",
+      "read_set": [
+        "docs/specs/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.md",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs",
+        "src/plangraph/keeper/store_close.py",
+        "src/plangraph/keeper/store_decision_close.py",
+        "src/plangraph/keeper/store_runs.py"
+      ],
+      "write_set": [
+        "rust/worker-core/src/lib.rs",
+        "rust/worker-core/src/done_proofs.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/done_proof_close.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs",
+        "rust/plangraph-cli/src/merge_close.rs",
+        "rust/plangraph-cli/tests/merge_close.rs",
+        "docs/keeper/merged-close.md",
+        "docs/placement-rules.md",
+        "docs/keeper-delivery-evidence.md",
+        "docs/KEEPER.md",
+        "docs-map.d/99881b551c9649f470f786105826bee4924746270ef9b2e4e536afb656a28ece.map",
+        "changelog.d/CLOSE-NEEDS-A-PROOF-LINE-PER-POINT-OF-THE-DONE-TEXT.md"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "PLANGRAPH_REQUIRE_TEST_PG=1 cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test merge_close",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 42000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

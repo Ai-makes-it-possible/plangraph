@@ -1,0 +1,20 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/changelog_docs.rs	write	yes	E1	changed
+rust/pg-policy/src/rule_text.rs	write	yes	E1	new
+rust/pg-policy/src/main.rs	write	yes	E1	changed
+rust/pg-policy/tests/changelog_docs.rs	write	yes	E1	changed
+configuration/rule-text-baseline.tsv	write	yes	E1	new
+rust/plangraph-cli/src/oversight/checks.toml	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/checks/operational.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/checks/operational_tests.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/config.rs	write	yes	E1	changed
+skills/plangraph-oversight/references/detection.md	write	yes	E1	changed
+docs/ci-gate.md	write	yes	E1	changed
+docs/host-tools.md	write	yes	E1	changed
+docs/operations/oversight-inbox.md	write	yes	E1	changed
+docs-map.d/5756dc60116a98d77bb3b41bb0740156c8639b42f67fe86b2093534bcf380853.map	write	yes	E1	new
+changelog.d/RULES-AS-TEXT-BECOME-CHECKS-AND-THEIR-TEXT-GOES.md	write	yes	E1	new
+AGENTS.md	read	yes	E1	base
+docs/skills/rule-disposition.md	read	yes	E1	base
+skills/coding-principles/SKILL.md	read	yes	E1	base

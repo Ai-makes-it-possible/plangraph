@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/run_owner_poll.rs	write	yes	E1	changed
+rust/pg-spawnd/src/run_owner_wait.rs	write	yes	E1	changed
+rust/pg-spawnd/src/records_ps.rs	write	yes	E1	changed
+rust/pg-spawnd/src/records_inventory.rs	write	yes	E1	changed
+rust/pg-spawnd/src/runs.rs	write	yes	E1	changed
+rust/pg-spawnd/src/result_owner.rs	write	yes	E1	changed
+rust/pg-spawnd/src/run_owner_poll_tests.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/run_lifecycle.rs	write	yes	E1	changed
+rust/pg-spawnd/src/session/round_cli.rs	write	yes	E1	changed
+docs/operations/spawner-run-queries.md	write	yes	E1	changed
+docs/spawner-ps.md	write	yes	E1	changed
+changelog.d/REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER.md	write	yes	E1	new
+rust/pg-spawnd/src/run_owner_client.rs	read	yes	E1	base
+rust/pg-spawnd/src/checked_run_result.rs	read	yes	E1	base
+rust/worker-core/src/run/lifecycle.rs	read	yes	E1	base
+docs/specs/NATIVE-LAUNCH-PARENT-HANDOFF.md	read	yes	E1	base
+rust/pg-spawnd/tests/fleet_launch/parent.rs	read	yes	E1	base

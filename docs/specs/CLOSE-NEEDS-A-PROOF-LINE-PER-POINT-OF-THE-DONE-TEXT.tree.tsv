@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/lib.rs	write	yes	E1	changed
+rust/worker-core/src/done_proofs.rs	write	yes	E1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/done_proof_close.rs	write	yes	E1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/frozen_apply.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs	write	yes	E1	changed
+rust/plangraph-cli/src/merge_close.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/merge_close.rs	write	yes	E1	changed
+docs/keeper/merged-close.md	write	yes	E1	changed
+docs/placement-rules.md	write	yes	E1	changed
+docs/keeper-delivery-evidence.md	write	yes	E1	changed
+docs/KEEPER.md	write	yes	E1	changed
+docs-map.d/99881b551c9649f470f786105826bee4924746270ef9b2e4e536afb656a28ece.map	write	yes	E1	new
+changelog.d/CLOSE-NEEDS-A-PROOF-LINE-PER-POINT-OF-THE-DONE-TEXT.md	write	yes	E1	new
+docs/specs/MERGE-NAMES-THE-PROOF-OF-EVERY-DONE-POINT.md	read	yes	E1	base
+rust/plangraph-cli/src/keeper_policy/refresh_preview/decision_row.rs	read	yes	E1	base
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/named_close.rs	read	yes	E1	base
+src/plangraph/keeper/store_close.py	read	yes	E1	base
+src/plangraph/keeper/store_decision_close.py	read	yes	E1	base
+src/plangraph/keeper/store_runs.py	read	yes	E1	base

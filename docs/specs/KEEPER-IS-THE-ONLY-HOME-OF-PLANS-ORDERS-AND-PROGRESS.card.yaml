@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS": {
+      "outcome": "Record and list item notes, orders and open points through Keeper commands and the same page view.",
+      "read_set": [
+        "src/plangraph/keeper/store_messages.py",
+        "src/plangraph/keeper/api_routes.py",
+        "src/plangraph/keeper/messages_poll.py",
+        "ui/src/pages/ProjectProgress.tsx"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/main.rs",
+        "rust/plangraph-cli/src/lib.rs",
+        "rust/plangraph-cli/src/keeper_item_messages.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/item_messages.rs",
+        "rust/plangraph-cli/src/owner_web/progress.rs",
+        "rust/plangraph-cli/tests/keeper_item_messages.rs",
+        "rust/plangraph-cli/src/owner_web/serve.rs",
+        "docs/keeper-operations.md",
+        "docs/owner-web.md",
+        "docs-map.d/0091020c40e6e0bdddae0baa25abf81660c1b0c3afe705698e0dd1805c9fe281.map",
+        "docs-map.d/046ecade172a4408424a64cf728bf02f0cd7f23ae1876dbf7b082ec72c905a2a.map",
+        "changelog.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.md",
+        "capabilities.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.toml"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "PLANGRAPH_REQUIRE_TEST_PG=1 cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_item_messages",
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 34000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}
