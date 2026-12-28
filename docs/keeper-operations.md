@@ -917,10 +917,14 @@ or unreadable decision holds the writer. See [live starts](writer-feeder.md#live
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner
 principal and a private absolute proof directory owned by the service account.
-With `spawner_claims_enabled` on, configure a dispatcher login separate from the spawner login that claims the items it reviews.
+Where split reviews run, provision an independent dispatcher login before
+turning on `spawner_claims_enabled` and set its private credential file in the
+supervisor with `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`.
 The service registers the part-credit endpoints when this configuration is present.
 The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
-`PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
+`PG_URL` and the dispatcher credential to bind the round and deliver requests.
+When the dispatcher file setting is unset, both calls use `PG_TOKEN_FILE`.
+An unreadable or non-private dispatcher file stops the review before seats start.
 Provision the same protected proof directory for the supervisor and the
 service before enabling delivery.
 

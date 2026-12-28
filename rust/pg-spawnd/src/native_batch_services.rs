@@ -330,9 +330,12 @@ impl Services {
         let rows = ordered_rows(&answer, items)?;
         let mut grants = Vec::new();
         let mut refused = code != 0;
+        let mut wrong_run = false;
         for (row, item) in rows.iter().zip(items) {
             match (row["epoch"].as_u64(), row["error"].as_str()) {
                 (Some(epoch), None) if epoch > 0 => {
+                    let matches_run = row["run_id"] == self.run_id;
+                    wrong_run |= run_bound && !matches_run;
                     if !current_lease(row)
                         || row["base_sha"].as_str().is_some_and(|sha| sha != self.base)
                     {
@@ -341,12 +344,22 @@ impl Services {
                     grants.push(Grant {
                         key: item.clone(),
                         epoch,
-                        run_bound: row["run_id"] == self.run_id,
+                        // Rollback uses the run that made the request, even if the reply
+                        // omitted or misreported it.
+                        run_bound: run_bound || matches_run,
                     });
                 }
                 (None, Some(_)) => refused = true,
                 _ => return Err("claim-batch: malformed reply, retain the same request key".into()),
             }
+        }
+        if wrong_run {
+            return Ok(ClaimAnswer {
+                grants,
+                refusal: Some(ClaimRefusal::Denied(
+                    "Keeper claim grant did not confirm the requested run_id".into(),
+                )),
+            });
         }
         let refusal = refused.then(|| {
             if let Some(item) = rows
@@ -478,7 +491,12 @@ impl Services {
         let mut live = Vec::new();
         for (row, grant) in ordered_rows(&answer, items)?.iter().zip(grants) {
             match row["error"].as_str() {
-                None if row["epoch"] == grant.epoch && current_lease(row) => live.push(grant),
+                None if row["epoch"] == grant.epoch
+                    && (!run_bound || row["run_id"] == self.run_id)
+                    && current_lease(row) =>
+                {
+                    live.push(grant);
+                }
                 Some("bad_state" | "epoch_stale" | "not_found" | "locked") if code == 2 => {}
                 Some("forbidden") if code == 2 && self.claim_gone(grant, None)? => {}
                 _ => {

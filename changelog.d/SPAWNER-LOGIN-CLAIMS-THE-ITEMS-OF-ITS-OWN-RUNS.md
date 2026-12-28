@@ -2,5 +2,6 @@
 - Keeper records the acquiring run in the claim event, requires an integer epoch for spawner renewal and release, and audits invalid lease requests.
 - The Rust spawner sends the acquiring run ID on lease requests for its native batches and recovers it from saved admissions after restart. Issuance can be disabled while the same batches continue to renew and return existing claims. A spawner login without a saved admission takes a new epoch through a fresh batch start.
 - Worker and l1 batch claims use the configured `pg` client. A separately authorized dispatcher can deliver protected part review on a spawner-held claim.
-- Split-review admission refuses a dispatcher that holds the run-bound claim before launching seats. Separate authorized spawner logins can still journal completion.
-- A refused replan return checks whether the saved lease has already ended and leaves a replacement claim alone.
+- Split-review admission stops seats on Keeper's run-bound holder refusal and records a credit gap for other context refusals. The supervisor can bind and deliver credit with an independent dispatcher's private token file. Separate authorized spawner logins can still journal completion.
+- Run-bound batch grants and renewals verify the run ID and epoch. A refused replan return stays pending while the saved holder's lease may still exist.
+- D-7879 plans two public scrub `credential-shape` allow-value entries in `tools/split/scrub_ci.toml` for the `context-login` and `delivery-login` fixture paths in `rust/pg-spawnd/src/review_part_dispatch_tests.rs`.

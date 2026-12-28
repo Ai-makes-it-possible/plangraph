@@ -72,6 +72,7 @@ fn scopes_keep_rescued_positive_and_exact_negative_independent() {
         unmatched: Default::default(),
         repository: "demo".into(),
         url: String::new(),
+        dispatcher: Dispatcher::default(),
         proof_root: PathBuf::new(),
         bindings: [
             ("demo:A".into(), binding("demo:A")),

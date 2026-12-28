@@ -370,7 +370,7 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
             exec: &exec,
             state: Path::new("unused"),
         };
-        assert_eq!(ports.release_claim("p:I", 7, None).is_ok(), settles);
+        assert_eq!(ports.release_claim("p:I", 7, None, None).is_ok(), settles);
     }
 }
 
@@ -392,9 +392,6 @@ fn command_port_settles_a_return_after_reassignment() {
                     Err(parameter(format!("{RELEASE_REFUSED}{}", self.refusal)))
                 }
                 Tool::KeeperLiveClaim if args == ["p:I"] => Ok(self.current.to_string()),
-                Tool::Keeper if args == ["--json", "whoami"] => {
-                    Ok(r#"{"name":"fixture-spawner","role":"spawner"}"#.into())
-                }
                 _ => panic!("unexpected command {tool:?} {args:?}"),
             }
         }
@@ -402,34 +399,10 @@ fn command_port_settles_a_return_after_reassignment() {
     let holder_refusal = "forbidden: only the claimant or router may release";
     let run_refusal = "forbidden: p:I: run_id does not own this claim epoch";
     let bound = Some("run-original");
-    for (run, epoch, state, holder, refusal, settled, read_login) in [
-        (
-            bound,
-            8,
-            "claimed",
-            "fixture-other",
-            holder_refusal,
-            true,
-            false,
-        ),
-        (
-            None,
-            8,
-            "claimed",
-            "fixture-other",
-            holder_refusal,
-            true,
-            false,
-        ),
-        (
-            bound,
-            7,
-            "claimed",
-            "fixture-other",
-            holder_refusal,
-            true,
-            true,
-        ),
+    for (run, epoch, state, holder, refusal, settled) in [
+        (bound, 8, "claimed", "fixture-other", holder_refusal, true),
+        (None, 8, "claimed", "fixture-other", holder_refusal, true),
+        (bound, 7, "claimed", "fixture-other", holder_refusal, true),
         (
             bound,
             7,
@@ -437,18 +410,9 @@ fn command_port_settles_a_return_after_reassignment() {
             "fixture-spawner",
             holder_refusal,
             false,
-            true,
         ),
-        (
-            bound,
-            7,
-            "claimed",
-            "fixture-spawner",
-            run_refusal,
-            true,
-            false,
-        ),
-        (bound, 7, "open", "", holder_refusal, true, false),
+        (bound, 7, "claimed", "fixture-spawner", run_refusal, false),
+        (bound, 7, "open", "", holder_refusal, true),
     ] {
         let current = json!({"key":"p:I","state":state,"epoch":epoch,"claimed_by":holder});
         let exec = Reassigned {
@@ -461,16 +425,50 @@ fn command_port_settles_a_return_after_reassignment() {
             exec: &exec,
             state: Path::new("unused"),
         };
-        assert_eq!(ports.release_claim("p:I", 7, run).is_ok(), settled);
-        let mut calls = vec![
+        let saved_holder = run.map(|_| "fixture-spawner");
+        assert_eq!(
+            ports.release_claim("p:I", 7, run, saved_holder).is_ok(),
+            settled
+        );
+        let calls = vec![
             Tool::KeeperRelease(7, run.map(str::to_owned)),
             Tool::KeeperLiveClaim,
         ];
-        if read_login {
-            calls.push(Tool::Keeper);
-        }
         assert_eq!(*exec.calls.borrow(), calls);
         assert_eq!(exec.current, current);
+    }
+}
+
+/// Changing the serving login leaves a refused return pending while the old lease may exist.
+#[test]
+fn command_port_keeps_a_refused_return_pending_after_login_change() {
+    struct Rotated(bool);
+    impl Exec for Rotated {
+        fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
+            match tool {
+                Tool::KeeperRelease(7, _) => Err(parameter(format!(
+                    "{RELEASE_REFUSED}forbidden: only the claimant or router may release"
+                ))),
+                Tool::KeeperLiveClaim if self.0 => Ok(json!({
+                    "key":"p:I","state":"claimed","epoch":7,"claimed_by":"fixture-original"
+                })
+                .to_string()),
+                Tool::KeeperLiveClaim => Err(parameter("Keeper read failed")),
+                Tool::Keeper if args == ["--json", "whoami"] => {
+                    Ok(r#"{"name":"fixture-rotated","role":"spawner"}"#.into())
+                }
+                _ => panic!("unexpected command {tool:?} {args:?}"),
+            }
+        }
+    }
+    for live_read in [false, true] {
+        let ports = CommandPorts {
+            exec: &Rotated(live_read),
+            state: Path::new("unused"),
+        };
+        assert!(ports
+            .release_claim("p:I", 7, Some("run-original"), Some("fixture-original"))
+            .is_err());
     }
 }
 

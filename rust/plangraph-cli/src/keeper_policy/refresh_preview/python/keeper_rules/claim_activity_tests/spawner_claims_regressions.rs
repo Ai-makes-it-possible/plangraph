@@ -127,16 +127,16 @@ fn disabled_fences(fixture: &Fixture<'_>) {
         assert!(error.contains(reason), "{verb}: {error}");
         assert_eq!(snapshot(fixture), before, "{verb}");
     }
-    assert_eq!(
-        send("heartbeat", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap()["epoch"],
-        1
-    );
+    let renewed = send("heartbeat", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap();
+    assert_eq!(renewed["epoch"], 1);
+    assert_eq!(renewed["run_id"], FIRST);
     let batch = send(
         "heartbeat_batch",
         json!({"claims":[{"key":KEY,"epoch":1}],"run_id":FIRST}),
     )
     .unwrap();
     assert_eq!(batch["results"][0]["epoch"], 1);
+    assert_eq!(batch["results"][0]["run_id"], FIRST);
     assert_eq!(
         send("release", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap()["key"],
         KEY
@@ -554,7 +554,9 @@ fn postgres_spawner_login_cannot_reconcile_its_own_run_bound_item() {
             let before = snapshot(fixture);
             let error = write(fixture, &claimant, VERB, request).unwrap_err();
             assert!(
-                error.contains("forbidden") && error.contains("separate dispatcher login"),
+                error.contains("forbidden")
+                    && error.contains(pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER)
+                    && error.contains("separate dispatcher login"),
                 "{error}"
             );
             assert_eq!(snapshot(fixture), before);

@@ -243,6 +243,8 @@ Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 The native Keeper reads `spawner_claims_enabled` from `keeper.json` at daemon
 startup. The boolean defaults to `false`. Turning it on requires the owner's
 approval. Restart Keeper to apply a change.
+Where split reviews run, first provision an independent dispatcher login and
+configure its token file through `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`.
 The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
@@ -256,7 +258,8 @@ returns it.
 For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
 the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
 spec, predecessor and staleness checks on acquisition. It records the run
-in the acquisition event and echoes `run_id` in each successful grant.
+in the acquisition event and echoes `run_id` with the epoch in each successful
+spawner grant and renewal.
 The run ID prevents accidental mix-ups between runs. Anyone with the spawner
 login can present another run's ID.
 A review return at the same epoch preserves the binding. A router reopen
@@ -300,8 +303,9 @@ Errors: `400 bad_state` (not claimed), `403`.
 ### `POST /v1/heartbeat`
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
 The spawner claimant must include its stored `run_id` and current `epoch`.
-`200 {key, epoch, lease_until[, idle_hours]}` [Heartbeat]. The lease only grows. `400 bad_state`
-unless `claimed`.
+`200 {key, epoch, lease_until[, idle_hours, run_id]}` [Heartbeat]. The lease
+only grows. Keeper includes `run_id` for a run-bound spawner renewal.
+`400 bad_state` unless `claimed`.
 
 ### `POST /v1/heartbeat_batch`
 l1 or worker, subject to the existing holder checks on each item. The spawner
@@ -517,7 +521,10 @@ their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
 The configured split-review dispatcher submits `{key}` for its own project.
 The route returns `{key, epoch, round, head}` for the item's current review
 round and verified submitted head. Keeper returns `403 forbidden` if the
-dispatcher holds the run-bound claim. Capture the binding before assigning seats.
+dispatcher holds the run-bound claim, with the stable `run_bound_review_holder`
+reason at the start of `msg` followed by `: ` and a diagnostic. Capture the
+binding before assigning seats. A holder refusal stops dispatch before seats
+start. Other context refusals leave a credit gap.
 
 ### `POST /v1/part_review_reconcile`
 

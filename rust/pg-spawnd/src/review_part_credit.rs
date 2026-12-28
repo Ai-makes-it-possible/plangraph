@@ -2,9 +2,9 @@
 use crate::{
     checked_run_result::{sha256, REFERENCE},
     placement::Args,
+    review_part_keeper::Dispatcher,
 };
 use pg_worker_core::{
-    host_command,
     lockfile::lock_private,
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
@@ -18,7 +18,6 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    process::Command,
     time::Duration,
 };
 
@@ -30,6 +29,7 @@ pub(crate) struct Admission {
     integration: BTreeMap<usize, Vec<ReviewReaderEdge>>,
     proof_root: PathBuf,
     url: String,
+    dispatcher: Dispatcher,
 }
 
 pub(crate) enum AdmissionAttempt {
@@ -75,6 +75,10 @@ pub(crate) fn admit(
     let Some(proof_root) = std::env::var_os("PG_PART_REVIEW_PROOF_ROOT").map(PathBuf::from) else {
         return Ok(AdmissionAttempt::Disabled);
     };
+    let dispatcher = match Dispatcher::configured() {
+        Ok(dispatcher) => dispatcher,
+        Err(error) => return Ok(AdmissionAttempt::Forbidden(error)),
+    };
     if !proof_root.is_absolute() {
         return Err("invalid part review proof root".into());
     }
@@ -116,26 +120,28 @@ pub(crate) fn admit(
         .map(|key| (*key).to_owned())
         .collect();
     let mut bindings = BTreeMap::new();
+    let mut gap = None;
     for key in measured {
-        let output = installed(&["part-credit-context", &url, key])?;
-        if !output.status.success() {
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            if let Some(message) = stderr.lines().find_map(|line| {
-                let tail = line.strip_prefix("keeper outbox: keeper HTTP 403")?;
-                tail.strip_prefix(": ").or_else(|| {
-                    tail.is_empty()
-                        .then_some("split review dispatcher is forbidden")
-                })
-            }) {
-                return Ok(AdmissionAttempt::Forbidden(message.to_owned()));
-            }
+        let output = dispatcher.invoke(&["part-credit-context", &url, key])?;
+        if let Some(message) = dispatcher.holder_refusal(&output) {
+            return Ok(AdmissionAttempt::Forbidden(message));
         }
-        let binding: Binding = serde_json::from_slice(&outbox_stdout(output)?)
-            .map_err(|_| "Keeper part binding is malformed")?;
+        let stdout = match outbox_stdout(output) {
+            Ok(stdout) => stdout,
+            Err(error) => {
+                gap.get_or_insert(error);
+                continue;
+            }
+        };
+        let binding: Binding =
+            serde_json::from_slice(&stdout).map_err(|_| "Keeper part binding is malformed")?;
         if binding.key != key || binding.head != manifest.head {
             return Err("Keeper part binding differs from the measured range".into());
         }
         bindings.insert(key.to_owned(), binding);
+    }
+    if let Some(error) = gap {
+        return Err(error);
     }
     Ok(AdmissionAttempt::Bound(Admission {
         repository,
@@ -145,6 +151,7 @@ pub(crate) fn admit(
         integration: plan.integration.clone(),
         proof_root,
         url,
+        dispatcher,
     }))
 }
 
@@ -230,7 +237,9 @@ pub(crate) fn publish(
     let bundle = directory
         .to_str()
         .ok_or("part credit directory must be UTF-8")?;
-    let output = installed(&["part-credit", &admission.url, bundle])?;
+    let output = admission
+        .dispatcher
+        .invoke(&["part-credit", &admission.url, bundle])?;
     let receipts: Vec<Value> = serde_json::from_slice(&outbox_stdout(output)?)
         .map_err(|_| "Keeper returned invalid part receipts")?;
     let refused: Vec<_> = receipts
@@ -351,15 +360,6 @@ fn immutable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Invoke the installed outbox with the supervisor's Keeper credentials.
-fn installed(args: &[&str]) -> Result<std::process::Output, String> {
-    host_command::capture_with_environment(
-        Command::new("plangraph").arg("keeper-outbox").args(args),
-        Duration::from_secs(60),
-    )
-    .map_err(|_| "Keeper part outbox unavailable".into())
-}
-
 /// Require a successful response before decoding a binding or delivery receipt.
 fn outbox_stdout(output: std::process::Output) -> Result<Vec<u8>, String> {
     if !output.status.success() {
@@ -389,6 +389,7 @@ mod tests {
             integration: Default::default(),
             proof_root: root.path().join("unavailable"),
             url: String::new(),
+            dispatcher: Dispatcher::default(),
         };
         assert_eq!(
             publish(root.path(), admission, &mut group, &BTreeMap::new()).unwrap_err(),

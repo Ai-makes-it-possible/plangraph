@@ -11,6 +11,8 @@ const VERDICT_REMINDER: &str = "Finish with the verdict required by the review b
 pub const DEFAULT_DIFF_CAP: usize = 262_144;
 pub const MAX_PART_FINDINGS: usize = 256;
 pub const MAX_PART_FINDING_DESCRIPTION: usize = 8192;
+/// Stable reason within Keeper's forbidden response for a run-bound review holder.
+pub const RUN_BOUND_REVIEW_HOLDER: &str = "run_bound_review_holder";
 
 /// Identify retired Antigravity Argon review legs by model name or route ID.
 pub fn retired_argon_review(name: &str) -> bool {

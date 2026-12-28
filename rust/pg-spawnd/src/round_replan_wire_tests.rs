@@ -214,6 +214,7 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
     assert_eq!(saved["claims"]["p:I"]["epoch"], 7);
     assert!(saved["claims"]["p:I"]["run_id"].is_null());
     assert_eq!(saved["claims"]["p:OTHER"]["run_id"], original);
+    assert_eq!(saved["claims"]["p:OTHER"]["holder"], "fixture-spawner");
     assert!(saved["claims"].get("p:UNBOUND").is_none());
     assert_eq!(saved["origin_run_id"], original);
     assert_eq!(ports.claim_epochs.borrow()["p:I"], 99);
@@ -221,6 +222,7 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
     assert_eq!(ports.count("release p:I 7"), 1);
     assert_eq!(ports.count("release p:OTHER 8"), 1);
     assert_eq!(ports.count("claim run run-original"), 1);
+    assert_eq!(ports.count("claim holder fixture-spawner"), 1);
     assert_eq!(ports.count("route "), 1);
 }
 

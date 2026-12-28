@@ -131,9 +131,10 @@ It uses a saved origin run ID when present, or a single eligible run that
 ended by the queue time. A run with surviving processes still holds its lane
 and cannot supply a return receipt. Missing or ambiguous receipts leave the
 job pending. The settlement port passes the recorded epoch to Keeper's release
-command and uses its existing authorization. A confirmed newer epoch or
-an item already returned to open settles the original receipt. Other errors leave the return
-pending.
+command and uses its existing authorization. On a forbidden release it reads
+the live claim to check whether the original epoch or saved holder has changed,
+or the claim has ended. A matching live claim or a failed read leaves the
+return pending.
 
 Reports preserve the full text in the job and bound the delivery line by both
 its character count and ASCII-escaped JSON byte size, leaving room under the

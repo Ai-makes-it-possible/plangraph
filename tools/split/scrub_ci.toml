@@ -1411,3 +1411,15 @@ path = "setup/proxy.Dockerfile"
 rule = "ipv4"
 value_sha256 = "ef1930c7065c8ac80b2cfae931b057d079e032dc9847731abb8155bcf2d8210c"
 why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "rust/pg-spawnd/src/review_part_dispatch_tests.rs"
+rule = "credential-shape"
+value_sha256 = "cb850f9339fd16914f84868020da5beaac9db21e151b0b0fc5aec2be6cef30dd"
+why = "Path of a fixture file in a review dispatch test, no secret"
+
+[[scrub.allow_value]]
+path = "rust/pg-spawnd/src/review_part_dispatch_tests.rs"
+rule = "credential-shape"
+value_sha256 = "4014de946fce62245b2f161044aff1f48066cdef4db6f67249bb886220b9178b"
+why = "Path of a fixture file in a review dispatch test, no secret"

@@ -137,8 +137,8 @@ impl CommandPorts<'_> {
         )
     }
 
-    /// Confirm that a refused return no longer refers to the login's current lease.
-    fn refused_return_settled(&self, key: &str, epoch: u64, detail: &str) -> bool {
+    /// Confirm that the live item no longer carries the original holder's saved epoch.
+    fn refused_return_settled(&self, key: &str, epoch: u64, holder: Option<&str>) -> bool {
         let Ok(item) = self.exec.run(Tool::KeeperLiveClaim, &[key.into()]) else {
             return false;
         };
@@ -148,30 +148,14 @@ impl CommandPorts<'_> {
         let (Some(current), Some(state)) = (item["epoch"].as_u64(), item["state"].as_str()) else {
             return false;
         };
-        if item["key"] != key {
+        if item["key"] != key || current < epoch {
             return false;
         }
-        if current > epoch || state != "claimed" {
-            return true;
-        }
-        // Keeper emits this only after checking the saved epoch and the login against
-        // the holder, then finding no acquisition bound to the saved run and epoch.
-        if current == epoch
-            && detail == format!("forbidden: {key}: run_id does not own this claim epoch")
-        {
-            return true;
-        }
-        let Ok(login) = self.exec.run(Tool::Keeper, &strings(&["--json", "whoami"])) else {
-            return false;
-        };
-        let Ok(login) = parse(&login, "keeper_login") else {
-            return false;
-        };
-        login["name"]
-            .as_str()
-            .filter(|name| !name.is_empty())
-            .zip(item["claimed_by"].as_str())
-            .is_some_and(|(login, holder)| login != holder)
+        current > epoch
+            || state != "claimed"
+            || holder
+                .zip(item["claimed_by"].as_str().filter(|name| !name.is_empty()))
+                .is_some_and(|(saved, current)| saved != current)
     }
 }
 
@@ -310,7 +294,13 @@ impl Ports for CommandPorts<'_> {
     }
 
     /// Return the saved claim or verify that Keeper has already moved on.
-    fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError> {
+    fn release_claim(
+        &self,
+        item: &str,
+        epoch: u64,
+        run_id: Option<&str>,
+        holder: Option<&str>,
+    ) -> Result<(), ToolError> {
         let args = strings(&["--json", "release", "--", item]);
         let tool = Tool::KeeperRelease(epoch, run_id.map(str::to_owned));
         match self.exec.run(tool, &args) {
@@ -327,7 +317,7 @@ impl Ports for CommandPorts<'_> {
                         .is_some_and(|current| current > epoch)
                         || detail == format!("bad_state: {item} is open, not claimed")
                         || (detail.starts_with("forbidden: ")
-                            && self.refused_return_settled(item, epoch, detail))
+                            && self.refused_return_settled(item, epoch, holder))
                 }) =>
             {
                 Ok(())

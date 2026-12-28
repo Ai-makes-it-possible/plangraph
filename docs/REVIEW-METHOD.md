@@ -160,6 +160,11 @@ starts no later part and no spare, never passes, and stays stopped when resumed.
 Seats already running finish on their own. A review that is not split starts its
 seats once and does not watch the writer run.
 
+For protected Keeper credit, configure an independent dispatcher's private
+token file with `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`. A run-bound holder's
+context refusal stops seats before launch. An unrelated Keeper context refusal
+allows the seats to run and records a credit gap.
+
 Item attribution uses the same pinned Git comparison as the review patches.
 Each commit that changes a path must carry one canonical `Plan-Item` trailer
 for that path to have an owner. Both names of a rename share one binding.

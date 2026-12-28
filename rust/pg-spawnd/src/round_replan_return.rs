@@ -94,7 +94,7 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         .as_object()
         .cloned()
         .unwrap_or_default();
-    let mut bound = std::collections::BTreeSet::new();
+    let mut launch_claims = std::collections::BTreeMap::new();
     if let Some(admission) =
         chain_record::read::<Admission>(state, run_id).map_err(|_| missing())?
     {
@@ -105,9 +105,13 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
                 .get(&key)
                 .copied()
                 .ok_or_else(missing)?;
-            if admission.detail.run_bound {
-                bound.insert(key.clone());
-            }
+            launch_claims.insert(
+                key.clone(),
+                (
+                    admission.detail.run_bound.then_some(run_id),
+                    admission.detail.claimant.clone(),
+                ),
+            );
             receipts.insert(key, json!(epoch));
         }
     }
@@ -119,11 +123,15 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         if !crate::records::valid_item(&key) || !epoch.as_u64().is_some_and(|e| e > 0) {
             return Err(missing());
         }
-        let owner = bound.contains(&key).then_some(run_id);
+        let (owner, holder) = launch_claims
+            .get(&key)
+            .map_or((None, None), |(owner, holder)| {
+                (*owner, Some(holder.as_str()))
+            });
         let previous = &job["claims"][&key];
         claims.insert(
             key,
-            json!({"epoch":epoch,"run_id":owner,
+            json!({"epoch":epoch,"run_id":owner,"holder":holder,
             "released":job["origin_run_id"] == original["run_id"]
                 && previous["epoch"] == epoch && previous["released"] == true}),
         );
@@ -149,6 +157,7 @@ pub(super) fn drive(
                 key,
                 receipt["epoch"].as_u64().unwrap(),
                 receipt["run_id"].as_str(),
+                receipt["holder"].as_str(),
             )?;
             job["claims"][key]["released"] = json!(true);
             save(path, job)?;

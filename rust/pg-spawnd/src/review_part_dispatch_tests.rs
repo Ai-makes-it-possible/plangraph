@@ -1,7 +1,9 @@
 //! Drive the production dispatcher across the installed outbox and family executor boundaries.
 use super::*;
+use crate::review_part_keeper::DISPATCHER_TOKEN_FILE;
 use pg_worker_core::{
     executable_test_support::write_private_executable,
+    review_split::RUN_BOUND_REVIEW_HOLDER,
     run::{
         record::RunRecord,
         record_io::{atomic_write_private, ensure_private_dir},
@@ -15,13 +17,37 @@ use std::{
 
 const FIXTURE: &str = "PG_SPLIT_DISPATCH_FIXTURE";
 
-/// A claimant's refused context starts no seat. A separate dispatcher delivers the result.
+/// A claimant's refused context starts no seat, while generic 403s leave a credit gap.
 #[test]
 fn split_dispatch_requires_separate_login_before_starting_seats() {
+    dispatch_cases(
+        "split_dispatch_requires_separate_login_before_starting_seats",
+        &["foreign-project", "unknown", "holder", "mixed"],
+    );
+}
+
+/// Both outbox commands use the selected credential; an unusable one stops dispatch.
+#[test]
+fn split_dispatch_uses_the_configured_dispatcher_file() {
+    dispatch_cases(
+        "split_dispatch_uses_the_configured_dispatcher_file",
+        &["dispatcher", "default-dispatcher", "missing", "nonprivate"],
+    );
+}
+
+/// Enter one test case in the isolated child or dispatch each case from the parent.
+fn dispatch_cases(test: &str, cases: &[&str]) {
     if let Some(root) = std::env::var_os(FIXTURE) {
-        exercise_dispatch(Path::new(&root));
+        exercise_dispatch(Path::new(&root), &std::env::var("PG_FIXTURE_CASE").unwrap());
         return;
     }
+    for case in cases {
+        run_dispatch_fixture(test, case);
+    }
+}
+
+/// Run each case with its own environment, proof directory and outbox.
+fn run_dispatch_fixture(test: &str, case: &str) {
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
     let bin = path.join("bin");
@@ -29,6 +55,12 @@ fn split_dispatch_requires_separate_login_before_starting_seats() {
     fs::create_dir(&bin).unwrap();
     fs::create_dir_all(config.join("plangraph")).unwrap();
     ensure_private_dir(&path.join("proof")).unwrap();
+    atomic_write_private(&path.join("claimant"), b"claimant").unwrap();
+    atomic_write_private(&path.join("dispatcher"), b"dispatcher").unwrap();
+    if case == "nonprivate" {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path.join("dispatcher"), fs::Permissions::from_mode(0o644)).unwrap();
+    }
     fs::write(
         config.join("plangraph/hosts.json"),
         json!({"version":1,"self":"fixture","hosts":[{
@@ -47,16 +79,21 @@ set -eu
 test "$1" = keeper-outbox
 case "$2" in
   part-credit-context)
-    test "$4" = demo:ONE
-    touch "$PG_SPLIT_DISPATCH_FIXTURE/context-requested"
-    if test "$PG_FIXTURE_LOGIN" = claimant; then
-      echo 'keeper outbox: keeper HTTP 403: use a separate dispatcher login to deliver split reviews of this item' >&2
+    printf '%s\n' "$4" >> "$PG_SPLIT_DISPATCH_FIXTURE/context-keys"
+    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/context-login"
+    case "$PG_FIXTURE_CASE:$4" in
+      foreign-project:demo:ONE|mixed:demo:ONE) echo "keeper outbox: keeper HTTP 403: dispatcher is outside the requested project" >&2; exit 4;;
+      unknown:demo:ONE) echo "keeper outbox: keeper HTTP 403" >&2; exit 4;;
+    esac
+    if test "$(cat "$PG_TOKEN_FILE")" = claimant; then
+      echo "keeper outbox: $PG_FIXTURE_HOLDER_REASON" >&2
       exit 4
     fi
     cat "$PG_SPLIT_DISPATCH_FIXTURE/context.json"
     ;;
   part-credit)
-    test "$PG_FIXTURE_LOGIN" = dispatcher
+    cat "$PG_TOKEN_FILE" > "$PG_SPLIT_DISPATCH_FIXTURE/delivery-login"
+    test "$(cat "$PG_TOKEN_FILE")" = dispatcher
     cp "$4/requests.json" "$PG_SPLIT_DISPATCH_FIXTURE/delivered.json"
     echo '[{"result":"ok"}]'
     ;;
@@ -71,30 +108,45 @@ esac
     )
     .unwrap();
     let name = module_path!().split_once("::").unwrap().1;
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            &format!("{name}::split_dispatch_requires_separate_login_before_starting_seats"),
-            "--nocapture",
-        ])
+    let mut child = Command::new(std::env::current_exe().unwrap());
+    child
+        .args(["--exact", &format!("{name}::{test}"), "--nocapture"])
         .env(FIXTURE, path)
         .env("PATH", paths)
         .env("XDG_CONFIG_HOME", config)
         .env("PG_PART_REVIEW_PROOF_ROOT", path.join("proof"))
         .env("PG_URL", "http://127.0.0.1")
-        .output()
-        .unwrap();
+        .env("PG_FIXTURE_CASE", case)
+        .env("PG_FIXTURE_HOLDER_REASON", RUN_BOUND_REVIEW_HOLDER)
+        .env("PG_TOKEN_FILE", path.join("claimant"))
+        .env_remove(DISPATCHER_TOKEN_FILE);
+    match case {
+        "dispatcher" | "nonprivate" => {
+            child.env(DISPATCHER_TOKEN_FILE, path.join("dispatcher"));
+        }
+        "default-dispatcher" => {
+            child.env("PG_TOKEN_FILE", path.join("dispatcher"));
+        }
+        "missing" => {
+            child.env(DISPATCHER_TOKEN_FILE, path.join("missing"));
+        }
+        _ => {}
+    }
+    let output = child.output().unwrap();
     assert!(
         output.status.success(),
-        "{}\n{}",
+        "{case}: {}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
-    assert!(path.join("delivered.json").is_file());
+    assert_eq!(
+        path.join("delivered.json").is_file(),
+        matches!(case, "dispatcher" | "default-dispatcher")
+    );
 }
 
 /// Pin a real Git range and let the dispatcher publish checked fixture seats.
-fn exercise_dispatch(root: &Path) {
+fn exercise_dispatch(root: &Path, case: &str) {
     let repo = root.join("repo");
     fs::create_dir(&repo).unwrap();
     let git = |args: &[&str]| {
@@ -111,12 +163,20 @@ fn exercise_dispatch(root: &Path) {
     fs::write(repo.join("sample.rs"), "// fixture line\n".repeat(401)).unwrap();
     git(&["add", "sample.rs"]);
     git(&["commit", "-qm", "fixture change\n\nPlan-Item: demo:ONE"]);
+    if case == "mixed" {
+        fs::write(repo.join("second.rs"), "// second item\n").unwrap();
+        git(&["add", "second.rs"]);
+        git(&["commit", "-qm", "second change\n\nPlan-Item: demo:TWO"]);
+    }
     let head = git(&["rev-parse", "HEAD"]);
     let context = json!({"key":"demo:ONE","epoch":7,"round":1,"head":head});
     fs::write(root.join("context.json"), context.to_string()).unwrap();
-    let args = json!({"prompt":"Review this item","wait_seconds":10,"no_fallthrough":true,
+    let mut args = json!({"prompt":"Review this item","wait_seconds":10,"no_fallthrough":true,
         "card":{"review_parts":true,"item_key":"demo:ONE","review_checkout":repo,
             "diff_ref":{"repo":repo,"base":base,"head":head}}});
+    if case == "mixed" {
+        args["card"]["item_keys"] = json!(["demo:ONE", "demo:TWO"]);
+    }
     let legs = ["opencode-go-muse-ember", "opencode-go-subq-savant"].map(|id| {
         let family = pg_worker_core::review_split::required_review_leg(id)
             .unwrap()
@@ -151,35 +211,51 @@ fn exercise_dispatch(root: &Path) {
         )
     };
 
-    // Only this isolated child changes the fixture credential, between complete dispatches.
-    std::env::set_var("PG_FIXTURE_LOGIN", "claimant");
-    let refused = dispatch();
-    assert!(
-        root.join("context-requested").is_file(),
-        "dispatch did not reach Keeper context: {:?}",
-        refused
-            .as_ref()
-            .map(|result| &result["part_credit_gap"])
-            .map_err(|error| error.clone().into_error_data())
-    );
-    assert_eq!(started.load(Ordering::Relaxed), 0, "claimant started seats");
-    let error = refused
-        .expect_err("claimant context was accepted")
-        .into_error_data();
-    assert!(
-        error.message.contains("separate dispatcher login"),
-        "{error:?}"
-    );
-    assert!(!root.join("delivered.json").exists());
-
-    std::env::set_var("PG_FIXTURE_LOGIN", "dispatcher");
-    let outcome = dispatch().unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let result = dispatch();
+    if matches!(case, "holder" | "mixed" | "missing" | "nonprivate") {
+        assert_eq!(started.load(Ordering::Relaxed), 0);
+        let error = result
+            .expect_err("dispatch should have been refused")
+            .into_error_data();
+        assert!(error.message.contains(DISPATCHER_TOKEN_FILE), "{error:?}");
+        if matches!(case, "holder" | "mixed") {
+            assert!(
+                error.message.contains("separate dispatcher login"),
+                "{error:?}"
+            );
+            assert_eq!(
+                fs::read_to_string(root.join("context-login")).unwrap(),
+                "claimant"
+            );
+            let keys = fs::read_to_string(root.join("context-keys")).unwrap();
+            let expected = if case == "mixed" {
+                "demo:ONE\ndemo:TWO\n"
+            } else {
+                "demo:ONE\n"
+            };
+            assert_eq!(keys, expected);
+        } else {
+            assert!(error.message.contains("readable private"), "{error:?}");
+            assert!(!root.join("context-login").exists());
+        }
+        assert!(!root.join("delivery-login").exists());
+        return;
+    }
+    let outcome = result.unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
     let parts = outcome["manifest"]["parts"].as_array().unwrap();
     assert_eq!(
         started.load(Ordering::Relaxed),
         REQUIRED_SEATS * parts.len()
     );
     assert_eq!(outcome["verdict"], "REQUEST_CHANGES", "{outcome}");
+    if !matches!(case, "dispatcher" | "default-dispatcher") {
+        assert!(outcome["part_credit_gap"].is_string(), "{outcome}");
+        assert!(!root.join("delivery-login").exists());
+        return;
+    }
+    for call in ["context-login", "delivery-login"] {
+        assert_eq!(fs::read_to_string(root.join(call)).unwrap(), "dispatcher");
+    }
     assert!(outcome["part_credit_history"].is_object(), "{outcome}");
     assert!(outcome.get("part_credit_gap").is_none(), "{outcome}");
     let requests: Value =

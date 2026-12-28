@@ -76,12 +76,24 @@ impl Ports for Fixture {
         self.calls.borrow_mut().push(format!("close {pr}"));
         Ok(())
     }
-    fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError> {
+    /// Record the release and remove only the matching fixture claim.
+    fn release_claim(
+        &self,
+        item: &str,
+        epoch: u64,
+        run_id: Option<&str>,
+        holder: Option<&str>,
+    ) -> Result<(), ToolError> {
         self.calls
             .borrow_mut()
             .push(format!("release {item} {epoch}"));
         if let Some(run_id) = run_id {
             self.calls.borrow_mut().push(format!("claim run {run_id}"));
+        }
+        if let Some(holder) = holder {
+            self.calls
+                .borrow_mut()
+                .push(format!("claim holder {holder}"));
         }
         let mut claims = self.claim_epochs.borrow_mut();
         if claims.get(item) == Some(&epoch) {

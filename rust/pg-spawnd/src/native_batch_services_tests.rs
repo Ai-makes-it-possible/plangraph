@@ -13,7 +13,7 @@ fn batch_claim_command_binds_the_run() {
     write_private_executable(
         root.path().join("pg"),
         format!(
-            "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\nprintf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"{LEASE}\"}}]}}'\n"
+            "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\nprintf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}}]}}'\n"
         ),
     );
     let request = Services::new_claim_request(true);
@@ -21,6 +21,84 @@ fn batch_claim_command_binds_the_run() {
         .request_claim(&["demo:ONE".into()], &request, None)
         .unwrap();
     assert_eq!(result.grants[0].epoch, 7);
+    assert!(result.grants[0].run_bound);
+    assert!(result.refusal.is_none());
+}
+
+/// Keep the acknowledged epoch for a fenced rollback even when its run echo is invalid.
+#[test]
+fn batch_claim_refuses_a_missing_or_wrong_run_echo() {
+    for run in [Value::Null, json!("run-other")] {
+        let root = tempfile::tempdir().unwrap();
+        let service = fixture(root.path());
+        let mut row = json!({"key":"demo:ONE","epoch":7,"lease_until":LEASE});
+        if !run.is_null() {
+            row["run_id"] = run;
+        }
+        let answer = json!({"results":[row]});
+        write_private_executable(
+            root.path().join("pg"),
+            format!(
+                "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\n\
+                 case \"$1\" in\nclaim-batch) printf '%s\\n' '{answer}';;\n\
+                 release) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" > released; printf '{{}}';;\n\
+                 *) exit 92;;\nesac\n"
+            ),
+        );
+        let reply = service
+            .request_claim(
+                &["demo:ONE".into()],
+                &Services::new_claim_request(true),
+                None,
+            )
+            .unwrap();
+        assert!(matches!(reply.refusal, Some(ClaimRefusal::Denied(_))));
+        assert_eq!(reply.grants.len(), 1);
+        service.release(&reply.grants[0], None).unwrap();
+        assert_eq!(
+            fs::read_to_string(root.path().join("released")).unwrap(),
+            "demo:ONE 7\n"
+        );
+    }
+}
+
+/// Match both the run and the epoch before accepting a run-bound renewal response.
+#[test]
+fn batch_renewal_requires_the_saved_run_and_epoch() {
+    let root = tempfile::tempdir().unwrap();
+    let service = fixture(root.path());
+    let items = ["demo:ONE".to_owned()];
+    let grants = [Grant {
+        key: items[0].clone(),
+        epoch: 7,
+        run_bound: true,
+    }];
+    write_private_executable(
+        root.path().join("pg"),
+        "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\n\
+         test \"$1\" = heartbeat-batch || exit 92\ncat reply\n",
+    );
+    for (epoch, run, accepted) in [
+        (7, None, false),
+        (7, Some("run-other"), false),
+        (8, Some("run-fixture"), false),
+        (7, Some("run-fixture"), true),
+    ] {
+        let mut row = json!({"key":"demo:ONE","epoch":epoch,"lease_until":LEASE});
+        if let Some(run) = run {
+            row["run_id"] = json!(run);
+        }
+        fs::write(
+            root.path().join("reply"),
+            json!({"results":[row]}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            service.renewed_grants(&items, &grants).is_ok(),
+            accepted,
+            "{epoch} {run:?}"
+        );
+    }
 }
 
 /// Replay standalone claims with the ordinary login's unchanged request format.
@@ -189,7 +267,7 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
     write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
     ));
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
     let request = Services::new_claim_request(true);

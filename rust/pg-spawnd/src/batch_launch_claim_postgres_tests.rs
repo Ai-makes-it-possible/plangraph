@@ -631,12 +631,11 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             "show" => json!({"work_exists":{"lanes":[]}}),
             "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
             "snapshot" => json!({"items":[grant]}),
-            "claim_batch" => {
+            "claim_batch" | "heartbeat_batch" => {
                 let mut claim = grant.clone();
                 claim["run_id"] = json!(RUN);
                 json!({"results":[claim]})
             }
-            "heartbeat_batch" => json!({"results":[grant]}),
             "release" => json!({"key":ITEM,"state":"open"}),
             _ => panic!("unexpected fixture request {verb}"),
         }

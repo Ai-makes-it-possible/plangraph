@@ -5,6 +5,7 @@ use super::{
     LEASE_ONLY, RUN_REQUIRED,
 };
 use crate::keeper_policy::claim_activity::Claim;
+use pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
 
@@ -47,7 +48,9 @@ pub(in super::super) fn separate_dispatcher(
         principal,
         item,
         "forbidden",
-        "use a separate dispatcher login to deliver split reviews of this item",
+        &format!(
+            "{RUN_BOUND_REVIEW_HOLDER}: use a separate dispatcher login to deliver split reviews of this item"
+        ),
     )
 }
 
@@ -88,15 +91,20 @@ fn require_legacy(
 /// Check the run and epoch before the existing renewal or release mutation.
 unsafe extern "C" fn lease_write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        if !check(
-            py,
-            &args.tuple_at(0)?,
-            &args.tuple_at(1)?,
-            &args.tuple_at(2)?,
-        )? {
+        let principal = args.tuple_at(1)?;
+        if !check(py, &args.tuple_at(0)?, &principal, &args.tuple_at(2)?)? {
             return Ok(None);
         }
-        original.forward_preserving_error(&args, || Ok(()))
+        let reply = original.forward_preserving_error(&args, || Ok(()))?;
+        if let (Some(reply), Some(request)) = (reply.as_ref(), lease(&principal)) {
+            if matches!(request.verb, Verb::Heartbeat | Verb::HeartbeatBatch) {
+                reply.method(
+                    "__setitem__",
+                    &[&py.text("run_id")?, &py.text(&request.run_id)?],
+                )?;
+            }
+        }
+        Ok(reply)
     })
 }
 

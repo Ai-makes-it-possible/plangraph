@@ -89,8 +89,14 @@ pub(crate) trait Ports {
     fn plan(&self, leg: &Leg, input: &PlanInput) -> Result<Vec<Vec<String>>, ToolError>;
     fn define_slice(&self, slice: &Slice) -> Result<(), ToolError>;
     fn close_pr_unmerged(&self, pr: &str) -> Result<(), ToolError>;
-    /// Settle the given epoch with its acquiring run ID when the spawner took it.
-    fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError>;
+    /// Settle an epoch using the saved holder and run ID when recorded at admission.
+    fn release_claim(
+        &self,
+        item: &str,
+        epoch: u64,
+        run_id: Option<&str>,
+        holder: Option<&str>,
+    ) -> Result<(), ToolError>;
     /// Deliver `line`; `key` is the same on every retry of this job's report, so a receiver can
     /// drop a repeat. Return Ok only after the receiver or its durable spool took the line.
     fn send_routing(&self, key: &str, line: &str) -> Result<(), ToolError>;

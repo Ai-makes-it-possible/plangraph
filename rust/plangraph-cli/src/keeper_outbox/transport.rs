@@ -1,4 +1,5 @@
 use super::{Entry, Queue};
+use pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::io;
@@ -217,15 +218,7 @@ impl<'a> Transport<'a> {
             200 => response.body_mut().read_json().map_err(http_error),
             403 => {
                 let refusal: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-                let message = refusal["msg"]
-                    .as_str()
-                    .and_then(|message| message.lines().next())
-                    .filter(|message| !message.is_empty())
-                    .unwrap_or("split review dispatcher is forbidden");
-                Err(io::Error::new(
-                    io::ErrorKind::PermissionDenied,
-                    format!("keeper HTTP 403: {message}"),
-                ))
+                Err(part_context_forbidden(&refusal))
             }
             status => Err(io::Error::other(format!("keeper HTTP {status}"))),
         }
@@ -247,6 +240,20 @@ impl<'a> Transport<'a> {
         }
         response.body_mut().read_json().map_err(http_error)
     }
+}
+
+/// Forward only Keeper's stable holder reason across the outbox subprocess boundary.
+fn part_context_forbidden(refusal: &Value) -> io::Error {
+    let reason = refusal["msg"]
+        .as_str()
+        .and_then(|message| message.split_once(": "))
+        .map(|(reason, _)| reason);
+    let detail = if refusal["error"] == "forbidden" && reason == Some(RUN_BOUND_REVIEW_HOLDER) {
+        RUN_BOUND_REVIEW_HOLDER
+    } else {
+        "keeper HTTP 403"
+    };
+    io::Error::new(io::ErrorKind::PermissionDenied, detail)
 }
 
 /// A route missing during deployment is retryable, while an absent item is terminal.
@@ -271,6 +278,28 @@ fn http_error(error: ureq::Error) -> io::Error {
 #[cfg(test)]
 mod part_refusal_tests {
     use super::*;
+
+    /// Preserve only the exact holder reason on the context command boundary.
+    #[test]
+    fn part_context_distinguishes_the_run_bound_holder() {
+        for (refusal, expected) in [
+            (
+                json!({"error":"forbidden","msg":format!("{RUN_BOUND_REVIEW_HOLDER}: any diagnostic")}),
+                RUN_BOUND_REVIEW_HOLDER,
+            ),
+            (
+                json!({"error":"forbidden","msg":"dispatcher is outside the requested project"}),
+                "keeper HTTP 403",
+            ),
+            (
+                json!({"error":"unknown","msg":format!("{RUN_BOUND_REVIEW_HOLDER}: anything")}),
+                "keeper HTTP 403",
+            ),
+            (Value::Null, "keeper HTTP 403"),
+        ] {
+            assert_eq!(part_context_forbidden(&refusal).to_string(), expected);
+        }
+    }
 
     /// An endpoint rollout must not settle an otherwise deliverable queue entry.
     #[test]

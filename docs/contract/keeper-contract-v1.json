@@ -145,7 +145,7 @@
     "EditResult": {"type": "object", "properties": {"key": {"type": "string"}, "spec_notices": {"type": "array", "items": {"$ref": "#/$defs/SpecNotice"}}}, "required": ["key"]},
     "KeyOnly": {"type": "object", "properties": {"key": {"type": "string"}}, "required": ["key"]},
     "Claim": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "run_id": {"$ref": "#/$defs/LeaseRunId"}}, "required": ["key", "epoch", "lease_until"]},
-    "Heartbeat": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "idle_hours": {"type": "number", "minimum": 2}}, "required": ["key", "epoch", "lease_until"]},
+    "Heartbeat": {"type": "object", "properties": {"key": {"type": "string"}, "epoch": {"type": "integer"}, "lease_until": {"type": "string"}, "idle_hours": {"type": "number", "minimum": 2}, "run_id": {"$ref": "#/$defs/LeaseRunId"}}, "required": ["key", "epoch", "lease_until"]},
     "LeaseBatchRefusal": {"type": "object", "properties": {"key": {"type": "string"}, "error": {"type": "string"}, "msg": {"type": "string"}}, "required": ["key", "error", "msg"]},
     "ClaimBatch": {"type": "object", "properties": {"results": {"type": "array", "items": {"oneOf": [{"$ref": "#/$defs/Claim"}, {"$ref": "#/$defs/LeaseBatchRefusal"}]}}}, "required": ["results"]},
     "HeartbeatBatch": {"type": "object", "properties": {"results": {"type": "array", "items": {"oneOf": [{"$ref": "#/$defs/Heartbeat"}, {"$ref": "#/$defs/LeaseBatchRefusal"}]}}}, "required": ["results"]},
