@@ -18,6 +18,25 @@ line endings. A missing or ambiguous ID, a partial document or an unavailable
 source fails with a diagnostic and empty stdout. Use the relevant GO or waiver
 gate to check whether a row still authorizes an action.
 
+## Check a spawn-base waiver
+
+```
+plangraph decision check-spawn-base D-ID BASE ORIGIN
+```
+
+Spawner admission calls this check for a card's `base_decision` when the
+checkout is known to lag origin. With the `log` source, set
+`PLANGRAPH_BASE_DECISIONS_FILE` to the path of the log in its Git checkout.
+The check fetches protected main and reads the configured blob at the fetched
+commit. With the `keeper` source, it reads the complete Keeper document using
+the configured profile.
+
+The decision number must occur once outside quoted blocks. Its decision cell
+must carry `Source: operator`, `Waives: spawn-base:BASE` and `Origin: ORIGIN`
+with the exact commit IDs. A withdrawal, duplicate or missing row, incomplete
+document, unreadable source or scope mismatch exits nonzero with a reason on
+stderr. The command writes no decision text to stdout.
+
 ## Decision record
 
 ```
@@ -90,12 +109,10 @@ use a credential with full decision visibility for a landing authority check.
    `decision_source = "keeper"` under `[keeper]` in every client's `site.toml`.
    The Keeper checks each row on origin's main against the ledger before serving.
    The Keeper document supplies decision evidence and rule 3.37.
-   Feeder grants, owner incidents, oversight's operator-order check and OmniRoute use the Keeper even when
+   Feeder grants, owner incidents, oversight's operator-order check, the spawn-base waiver and OmniRoute use the Keeper even when
    `PLANGRAPH_BASE_DECISIONS_FILE`, `PG_OVERSIGHT_DECISIONS_LOG` or `AUTOOS_DECISIONS_LOG`
-   is set. The Python spawn-base waiver gate still reads the protected Git log.
-   After cutover it can use an existing waiver for the exact base and origin commits
-   it names. A new Keeper waiver cannot authorize a spawn through that gate.
-   Keeper withdrawals of an existing spawn-base waiver are also invisible there.
+   is set. The review-seat override uses the operator-order index and the
+   local oversight mint uses the separate typed `decisions` table.
 5. Record a decision and publish a GO. Save the IDs and check that the log has no
    decision commits for 24 hours while the Keeper records at least one row.
 

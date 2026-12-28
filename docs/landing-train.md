@@ -214,6 +214,8 @@ arguments, `--pr`, `--ci-run`, `--attempt`, `--data-repo`, `--accept-dir`,
 the open item keys, the accepted delta, and the exact full CI attempt from
 live sources. With the log source, reads of protected main and of pending or stale row
 branches use the caller's noninteractive Git login and a 60-second deadline per call.
+The spawn-base waiver uses the same protected-main snapshot reader with its
+configured log path.
 By default it prints the proposed row. With `--apply yes`, it opens a row-only PR,
 rechecks evidence before merging, and confirms the exact row on decisions main.
 A retry reuses an active row. The Keeper source refuses retired receipts even on replay.

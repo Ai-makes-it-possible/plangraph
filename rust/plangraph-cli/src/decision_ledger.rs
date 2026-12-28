@@ -8,11 +8,12 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+mod spawn_base;
 mod text;
 pub(crate) mod transfer;
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
-const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial]";
+const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial] | decision check-spawn-base D-ID BASE ORIGIN";
 
 /// A physical row, with its identifier and project cell exactly where the log puts them.
 pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {
@@ -70,6 +71,7 @@ pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
         Some((verb, rest)) if verb == "import" => transfer::import(env, rest),
         Some((verb, rest)) if verb == "export" => transfer::export(env, rest),
         Some((verb, rest)) if verb == "text" => text::run(env, rest),
+        Some((verb, rest)) if verb == "check-spawn-base" => spawn_base::run(env, rest),
         _ => Err(USAGE.into()),
     };
     match result {

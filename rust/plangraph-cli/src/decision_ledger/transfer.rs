@@ -3,7 +3,13 @@ use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIM
 use crate::land::finish_row;
 use pg_worker_core::{host_command, remote_auth};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, io::Write, path::Path, time::Duration};
+use std::{
+    collections::BTreeMap,
+    io::Write,
+    path::Path,
+    process::Command,
+    time::{Duration, Instant},
+};
 
 pub(super) const PART_LIMIT: usize = 900 * 1024;
 
@@ -88,6 +94,16 @@ pub(crate) fn data_origin_bytes(
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
     let mut git = remote_auth::git_command(repo, None);
+    host_command::isolate_git(&mut git);
+    capture_origin(&mut git, args, timeout)
+}
+
+/// Run a prepared Git command with bounded output and private transport diagnostics.
+pub(crate) fn capture_origin(
+    git: &mut Command,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     git.env("LC_ALL", "C")
         .env_remove("SSH_ASKPASS")
         .args([
@@ -100,17 +116,16 @@ pub(crate) fn data_origin_bytes(
             "fetch.recurseSubmodules=false",
         ])
         .args(args);
-    // The bounded runner removes inherited GIT_* overrides, including repository paths,
-    // and turns off terminal prompts. HOME and the credential configuration stay available.
-    let output =
-        host_command::capture_with_stdout_limit(&mut git, timeout, DOCUMENT_LIMIT as usize)
-            .map_err(|error| match error.kind() {
-                std::io::ErrorKind::TimedOut => "data origin timed out",
-                _ if error.to_string() == "command output too large" => {
-                    "data origin answer is too large"
-                }
-                _ => "could not run Git for the data origin",
-            })?;
+    let output = host_command::capture_with_environment_limit_until(
+        git,
+        Instant::now() + timeout,
+        DOCUMENT_LIMIT as usize,
+    )
+    .map_err(|error| match error.kind() {
+        std::io::ErrorKind::TimedOut => "data origin timed out",
+        _ if error.to_string() == "command output too large" => "data origin answer is too large",
+        _ => "could not run Git for the data origin",
+    })?;
     if !output.status.success() {
         return Err(origin_failure(output.status.code(), &output.stderr).into());
     }

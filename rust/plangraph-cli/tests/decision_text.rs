@@ -22,12 +22,17 @@ const DOCUMENT: &str = concat!(
 
 /// Run the real CLI with isolated site and login settings.
 fn cli(home: &Path, settings: &[(&str, &str)], args: &[&str]) -> Output {
+    decision_cli(home, settings, &[&["text"][..], args].concat())
+}
+
+/// Exercise any decision verb through the installed entry point.
+fn decision_cli(home: &Path, settings: &[(&str, &str)], args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", home)
         .envs(settings.iter().copied())
-        .args(["decision", "text"])
+        .arg("decision")
         .args(args)
         .output()
         .unwrap()
@@ -35,6 +40,15 @@ fn cli(home: &Path, settings: &[(&str, &str)], args: &[&str]) -> Output {
 
 /// Create a local protected remote whose clone has stale tracking and worktree bytes.
 fn data_repo(root: &Path, document: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    data_repo_with_log(root, LOG, document)
+}
+
+/// Publish the given document at the path configured for this reader.
+fn data_repo_with_log(
+    root: &Path,
+    log: &str,
+    document: &str,
+) -> (std::path::PathBuf, std::path::PathBuf) {
     let git = |dir: &Path, args: &[&str]| {
         let output = Command::new("git")
             .current_dir(dir)
@@ -54,9 +68,9 @@ fn data_repo(root: &Path, document: &str) -> (std::path::PathBuf, std::path::Pat
     git(root, &["init", "--bare", "origin.git"]);
     git(root, &["init", "-b", "main", "data"]);
     let repo = root.join("data");
-    fs::create_dir_all(repo.join(LOG).parent().unwrap()).unwrap();
-    fs::write(repo.join(LOG), "stale\n").unwrap();
-    git(&repo, &["add", LOG]);
+    fs::create_dir_all(repo.join(log).parent().unwrap()).unwrap();
+    fs::write(repo.join(log), "stale\n").unwrap();
+    git(&repo, &["add", log]);
     git(&repo, &["commit", "-m", "stale"]);
     git(&repo, &["remote", "add", "origin", "../origin.git"]);
     git(&repo, &["push", "origin", "main"]);
@@ -64,7 +78,7 @@ fn data_repo(root: &Path, document: &str) -> (std::path::PathBuf, std::path::Pat
         &repo,
         &["clone", "-b", "main", "../origin.git", "../reader"],
     );
-    fs::write(repo.join(LOG), document).unwrap();
+    fs::write(repo.join(log), document).unwrap();
     git(&repo, &["commit", "-am", "protected bytes"]);
     git(&repo, &["push", "origin", "main"]);
     (root.join("reader"), root.join("origin.git"))
@@ -72,11 +86,16 @@ fn data_repo(root: &Path, document: &str) -> (std::path::PathBuf, std::path::Pat
 
 /// Run the CLI against the selected Keeper endpoint.
 fn keeper_cli(root: &Path, url: &str, args: &[&str]) -> Output {
+    keeper_decision_cli(root, url, &[&["text"][..], args].concat())
+}
+
+/// Run any decision verb with a disposable Keeper configuration.
+fn keeper_decision_cli(root: &Path, url: &str, args: &[&str]) -> Output {
     let token = root.join("token");
     let site = root.join("site.toml");
     fs::write(&token, "fixture-token").unwrap();
     fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
-    cli(
+    decision_cli(
         root,
         &[
             ("PG_URL", url),
@@ -89,6 +108,11 @@ fn keeper_cli(root: &Path, url: &str, args: &[&str]) -> Output {
 
 /// Serve one isolated response to the real client's document route.
 fn keeper(root: &Path, response: Value, args: &[&str]) -> Output {
+    keeper_reply(root, response, &[&["text"][..], args].concat())
+}
+
+/// Respond to a decision command's one read of the Keeper document.
+fn keeper_reply(root: &Path, response: Value, args: &[&str]) -> Output {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -122,7 +146,7 @@ fn keeper(root: &Path, response: Value, args: &[&str]) -> Output {
         let body = response.to_string();
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
-    let output = keeper_cli(root, &url, args);
+    let output = keeper_decision_cli(root, &url, args);
     server.join().unwrap();
     output
 }
@@ -241,3 +265,6 @@ fn unreachable_sources_refuse_without_output() {
         "Keeper decision source",
     );
 }
+
+#[path = "decision_text/spawn_base.rs"]
+mod spawn_base;

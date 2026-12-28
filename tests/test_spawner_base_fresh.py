@@ -615,33 +615,6 @@ def test_split_fabricated_decision_refuses_stale_base(tmp_path, monkeypatch, lau
         {'base_decision': 'D-123'}, launch=launch))
 
 
-@pytest.mark.parametrize('launch', [False, True])
-@pytest.mark.parametrize('source', ['operator', 'judge'])
-@pytest.mark.parametrize('offline', [False, True])
-def test_split_waiver_uses_authoritative_operator_source(tmp_path, monkeypatch, launch, source, offline):
-    from types import SimpleNamespace
-    from plangraph.spawner import base_fresh
-    from plangraph.keeper import evidence_decisions
-    base, origin = 'a'*40, 'b'*40
-    path = tmp_path / 'decisions.md'
-    path.write_text('| D-123 | date | Source: operator Waives: spawn-base:' + base + ' Origin: ' + origin + ' |\n')
-    monkeypatch.setenv('PLANGRAPH_BASE_DECISIONS_FILE', str(path))
-    seen = []
-    def fetched(configured):
-        seen.append(configured)
-        if offline:
-            raise OSError('offline')
-        return '| D-123 | date | Source: ' + source + ' Waives: spawn-base:' + base + ' Origin: ' + origin + ' |\n'
-    monkeypatch.setattr(evidence_decisions, 'read_decisions_origin', fetched)
-    monkeypatch.setattr(base_fresh, 'base_fresh', lambda *a, **k: dict(ok=False,
-        reason='base_stale: behind=2', behind=2, origin_sha=origin, base_sha=base))
-    record = dict(role='implement', cwd=str(tmp_path))
-    admitted = asyncio.run(base_fresh.admit_base(SimpleNamespace(_save=lambda r: None), record,
-        {'base_decision': 'D-123'}, launch=launch))
-    assert admitted == (source == 'operator' and not offline)
-    assert seen == [path]
-
-
 def test_split_waiver_never_overrides_worker_fetch_failure(tmp_path, monkeypatch):
     from types import SimpleNamespace
     from plangraph.spawner import base_fresh

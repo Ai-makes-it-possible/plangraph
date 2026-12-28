@@ -1,0 +1,1 @@
+- Check spawn-base waivers against the configured decision source and refuse withdrawn rows with a diagnostic.
