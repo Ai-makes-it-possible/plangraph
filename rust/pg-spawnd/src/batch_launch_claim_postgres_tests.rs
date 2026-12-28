@@ -77,9 +77,7 @@ fn batch_lease_commands_keep_the_run_after_restart() {
 /// Capture the actual HTTP bodies across independent registration and maintenance processes.
 #[test]
 fn batch_lease_requests_keep_the_run_after_restart() {
-    let Some(listener) = loopback() else {
-        return;
-    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind batch lease HTTP fixture");
     let url = format!("http://{}", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
     let keeper = std::thread::spawn(move || capture_requests(listener));
@@ -602,18 +600,6 @@ fn execute(command: &mut Command) -> std::process::Output {
         String::from_utf8_lossy(&output.stderr)
     );
     output
-}
-
-/// Report the sandbox's socket refusal without masking unexpected network errors.
-fn loopback() -> Option<TcpListener> {
-    match TcpListener::bind("127.0.0.1:0") {
-        Ok(listener) => Some(listener),
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
-            eprintln!("SKIP batch lease HTTP fixture: {error}");
-            None
-        }
-        Err(error) => panic!("bind batch lease HTTP fixture: {error}"),
-    }
 }
 
 /// Record lease writes and answer the production client's registration and watcher requests.

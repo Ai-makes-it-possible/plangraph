@@ -917,6 +917,7 @@ or unreadable decision holds the writer. See [live starts](writer-feeder.md#live
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner
 principal and a private absolute proof directory owned by the service account.
+With `spawner_claims_enabled` on, configure a dispatcher login separate from the spawner login that claims the items it reviews.
 The service registers the part-credit endpoints when this configuration is present.
 The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
 `PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.

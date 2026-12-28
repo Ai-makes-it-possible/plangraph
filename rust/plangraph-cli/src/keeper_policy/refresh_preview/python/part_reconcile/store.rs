@@ -149,9 +149,7 @@ fn decision<'py>(
         return Ok(None);
     };
     let item_model: Value = item.decode_json()?;
-    let dispatcher = py.decode(&principal.attr("name")?)?;
-    let dispatcher_holds_claim = item_model["claimed_by"] == dispatcher;
-    if (dispatcher_holds_claim && !super::super::spawner_claims::legacy_item(py, store, &item)?)
+    if !super::super::spawner_claims::separate_dispatcher(py, store, principal, &item)?
         || !check_binding(py, store, &item, request)?
     {
         return Ok(None);
@@ -215,6 +213,7 @@ fn decision<'py>(
     let reply = json!({"version":1,"key":request.key,"epoch":request.epoch,"round":request.round,
         "head":request.head,"head_acceptance":accepted,"families":families});
     let context = py.json(&json!([id, 0, VERB, fingerprint, request.key]))?;
+    let dispatcher = py.decode(&principal.attr("name")?)?;
     let saved = py.json(&json!({"request":request,"receipt":reply,"dispatcher":dispatcher}))?;
     if call(store, "_insert_receipt", &[&context, &saved])?.is_none() {
         return Ok(None);

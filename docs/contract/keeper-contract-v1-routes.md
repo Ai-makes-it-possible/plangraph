@@ -403,9 +403,9 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. A new entry on a claim with a stored spawner run returns an audited
-`409 conflict`. The completion sink treats that
-response as final. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
+item. A new entry from the holder of a run-bound claim returns an audited
+`409 conflict`, which the completion sink treats as final. A separate authorized
+spawner can still journal the run. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
 [RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.
 
@@ -516,8 +516,8 @@ their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
 
 The configured split-review dispatcher submits `{key}` for its own project.
 The route returns `{key, epoch, round, head}` for the item's current review
-round and verified submitted head. Capture this binding before assigning the
-review seats.
+round and verified submitted head. Keeper returns `403 forbidden` if the
+dispatcher holds the run-bound claim. Capture the binding before assigning seats.
 
 ### `POST /v1/part_review_reconcile`
 

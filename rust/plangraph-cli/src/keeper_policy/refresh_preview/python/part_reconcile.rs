@@ -153,7 +153,7 @@ unsafe extern "C" fn reconcile(config: Raw, args: Raw) -> Raw {
     })
 }
 
-/// Pin the current Keeper head, epoch and round using the canonical binding check.
+/// Authorize the dispatcher before pinning the current Keeper head, epoch and round.
 unsafe extern "C" fn context(config: Raw, args: Raw) -> Raw {
     invoke(config, args, |py, config, args| {
         let rule: Value = config.decode_json()?;
@@ -184,6 +184,9 @@ unsafe extern "C" fn context(config: Raw, args: Raw) -> Raw {
         let Some(item) = store::call(&store, "_get_or_refuse", &[&key_object])? else {
             return Ok(None);
         };
+        if !super::spawner_claims::separate_dispatcher(py, &store, &principal, &item)? {
+            return Ok(None);
+        }
         let Some(evidence) = store::call(&store, "_evidence", &[&key_object])? else {
             return Ok(None);
         };

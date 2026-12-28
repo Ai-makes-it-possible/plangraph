@@ -7,7 +7,7 @@ use super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-pub(super) use items::legacy_item;
+pub(super) use items::{legacy_item, separate_dispatcher};
 use pg_worker_core::run::record::{valid_item_key, valid_run_id};
 use std::cell::RefCell;
 
@@ -419,7 +419,7 @@ unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                     return Ok(None);
                 };
                 let allowed = if kind == "run_recorded" {
-                    items::legacy_journal(py, &store, &item)?
+                    items::legacy_journal(py, &store, &principal, &item)?
                 } else {
                     legacy_item(py, &store, &item)?
                 };

@@ -205,7 +205,7 @@ impl<'a> Transport<'a> {
         Ok(json!({"id":entry.id,"result":"ok","reply":receipt}))
     }
 
-    /// Read the exact admission binding through the scoped service credential.
+    /// Read the admission binding or carry Keeper's authorization refusal to the supervisor.
     pub(super) fn part_context(&self, key: &str) -> io::Result<Value> {
         let mut response = self
             .agent
@@ -213,13 +213,22 @@ impl<'a> Transport<'a> {
             .header("Authorization", &self.authorization)
             .send_json(json!({"key":key}))
             .map_err(http_error)?;
-        if response.status().as_u16() != 200 {
-            return Err(io::Error::other(format!(
-                "keeper HTTP {}",
-                response.status().as_u16()
-            )));
+        match response.status().as_u16() {
+            200 => response.body_mut().read_json().map_err(http_error),
+            403 => {
+                let refusal: Value = response.body_mut().read_json().unwrap_or(Value::Null);
+                let message = refusal["msg"]
+                    .as_str()
+                    .and_then(|message| message.lines().next())
+                    .filter(|message| !message.is_empty())
+                    .unwrap_or("split review dispatcher is forbidden");
+                Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("keeper HTTP 403: {message}"),
+                ))
+            }
+            status => Err(io::Error::other(format!("keeper HTTP {status}"))),
         }
-        response.body_mut().read_json().map_err(http_error)
     }
 
     fn context(&self, key: &str) -> io::Result<Value> {

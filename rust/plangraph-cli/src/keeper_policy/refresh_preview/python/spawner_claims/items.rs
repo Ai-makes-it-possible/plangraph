@@ -14,30 +14,69 @@ pub(in super::super) fn legacy_item(
     store: &Object<'_>,
     item: &Object<'_>,
 ) -> Result<bool> {
-    require_legacy(py, store, item, "forbidden", LEASE_ONLY)
+    require_legacy(py, store, &item.decode_json()?, "forbidden", LEASE_ONLY)
 }
 
-/// Return a final conflict to the completion sink and retain the reason in Keeper's audit.
-pub(super) fn legacy_journal(py: &Python, store: &Object<'_>, item: &Object<'_>) -> Result<bool> {
-    require_legacy(
+/// Fence the claimant's journal with the sink's final conflict status.
+pub(super) fn legacy_journal(
+    py: &Python,
+    store: &Object<'_>,
+    principal: &Object<'_>,
+    item: &Object<'_>,
+) -> Result<bool> {
+    require_legacy_for_holder(
         py,
         store,
+        principal,
         item,
         "conflict",
         "a run-bound claim bars completion journal entries",
     )
 }
 
-/// A holder's recorded run survives an epoch advance for the purpose of fencing writes.
-fn require_legacy(
+/// Check split-review admission and delivery against the same run-bound holder restriction.
+pub(in super::super) fn separate_dispatcher(
     py: &Python,
     store: &Object<'_>,
+    principal: &Object<'_>,
+    item: &Object<'_>,
+) -> Result<bool> {
+    require_legacy_for_holder(
+        py,
+        store,
+        principal,
+        item,
+        "forbidden",
+        "use a separate dispatcher login to deliver split reviews of this item",
+    )
+}
+
+/// Apply the run-bound restriction to actions which already authorize an independent principal.
+fn require_legacy_for_holder(
+    py: &Python,
+    store: &Object<'_>,
+    principal: &Object<'_>,
     item: &Object<'_>,
     code: &str,
     message: &str,
 ) -> Result<bool> {
     let claim: Claim = item.decode_json()?;
-    match last_claim_binding(py, store, &claim)? {
+    let login: String = py.decode(&principal.attr("name")?)?;
+    if claim.claimed_by.as_deref() != Some(login.as_str()) {
+        return Ok(true);
+    }
+    require_legacy(py, store, &claim, code, message)
+}
+
+/// A holder's recorded run survives an epoch advance for the purpose of fencing writes.
+fn require_legacy(
+    py: &Python,
+    store: &Object<'_>,
+    claim: &Claim,
+    code: &str,
+    message: &str,
+) -> Result<bool> {
+    match last_claim_binding(py, store, claim)? {
         Some(None) => return Ok(true),
         None => return Ok(false),
         Some(Some(_)) => {}

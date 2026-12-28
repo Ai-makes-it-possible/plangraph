@@ -284,8 +284,7 @@ fn show(
 }
 
 /// Read a claim from Keeper itself, without the CLI's offline snapshot fallback.
-#[cfg(target_os = "linux")]
-pub fn live_claim(key: &str, tools: &str) -> Result<Value, String> {
+pub fn live_claim(key: &str, tools: impl AsRef<OsStr>) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required to confirm a claim")?;
     let (url, token_file) = login.parts()?;
     let mut curl = Command::new("curl");

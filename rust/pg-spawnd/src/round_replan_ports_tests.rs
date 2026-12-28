@@ -325,6 +325,10 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
     }
     impl Exec for Release {
         fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
+            if tool == Tool::KeeperLiveClaim {
+                assert_eq!(args, ["p:I"]);
+                return Err(parameter("Keeper read unavailable"));
+            }
             assert_eq!(tool, Tool::KeeperRelease(7, None));
             assert_eq!(args, ["--json", "release", "--", "p:I"]);
             self.reply.clone().map_err(parameter)
@@ -367,6 +371,106 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
             state: Path::new("unused"),
         };
         assert_eq!(ports.release_claim("p:I", 7, None).is_ok(), settles);
+    }
+}
+
+/// A refused return reads the replacement claim without writing to it.
+#[test]
+fn command_port_settles_a_return_after_reassignment() {
+    struct Reassigned {
+        current: Value,
+        refusal: &'static str,
+        run: Option<&'static str>,
+        calls: std::cell::RefCell<Vec<Tool>>,
+    }
+    impl Exec for Reassigned {
+        fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
+            self.calls.borrow_mut().push(tool.clone());
+            match tool {
+                Tool::KeeperRelease(7, ref run) if run.as_deref() == self.run => {
+                    assert_eq!(args, ["--json", "release", "--", "p:I"]);
+                    Err(parameter(format!("{RELEASE_REFUSED}{}", self.refusal)))
+                }
+                Tool::KeeperLiveClaim if args == ["p:I"] => Ok(self.current.to_string()),
+                Tool::Keeper if args == ["--json", "whoami"] => {
+                    Ok(r#"{"name":"fixture-spawner","role":"spawner"}"#.into())
+                }
+                _ => panic!("unexpected command {tool:?} {args:?}"),
+            }
+        }
+    }
+    let holder_refusal = "forbidden: only the claimant or router may release";
+    let run_refusal = "forbidden: p:I: run_id does not own this claim epoch";
+    let bound = Some("run-original");
+    for (run, epoch, state, holder, refusal, settled, read_login) in [
+        (
+            bound,
+            8,
+            "claimed",
+            "fixture-other",
+            holder_refusal,
+            true,
+            false,
+        ),
+        (
+            None,
+            8,
+            "claimed",
+            "fixture-other",
+            holder_refusal,
+            true,
+            false,
+        ),
+        (
+            bound,
+            7,
+            "claimed",
+            "fixture-other",
+            holder_refusal,
+            true,
+            true,
+        ),
+        (
+            bound,
+            7,
+            "claimed",
+            "fixture-spawner",
+            holder_refusal,
+            false,
+            true,
+        ),
+        (
+            bound,
+            7,
+            "claimed",
+            "fixture-spawner",
+            run_refusal,
+            true,
+            false,
+        ),
+        (bound, 7, "open", "", holder_refusal, true, false),
+    ] {
+        let current = json!({"key":"p:I","state":state,"epoch":epoch,"claimed_by":holder});
+        let exec = Reassigned {
+            current: current.clone(),
+            refusal,
+            run,
+            calls: Default::default(),
+        };
+        let ports = CommandPorts {
+            exec: &exec,
+            state: Path::new("unused"),
+        };
+        assert_eq!(ports.release_claim("p:I", 7, run).is_ok(), settled);
+        let mut calls = vec![
+            Tool::KeeperRelease(7, run.map(str::to_owned)),
+            Tool::KeeperLiveClaim,
+        ];
+        if read_login {
+            calls.push(Tool::Keeper);
+        }
+        assert_eq!(*exec.calls.borrow(), calls);
+        assert_eq!(exec.current, current);
     }
 }
 

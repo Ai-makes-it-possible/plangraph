@@ -37,6 +37,7 @@ pub(crate) enum Tool {
     Spawner,
     Gh,
     Keeper,
+    KeeperLiveClaim,
     KeeperRelease(u64, Option<String>),
     Bus,
 }
@@ -79,6 +80,12 @@ impl Exec for SystemExec<'_> {
                 run_command(cmd, COMMAND_TIMEOUT)?
             }
             Tool::Keeper => run_command(module("plangraph.keeper.cli"), COMMAND_TIMEOUT)?,
+            Tool::KeeperLiveClaim => {
+                let tools = std::env::var_os("PATH").unwrap_or_default();
+                return pg_spawnd::lane_keeper::live_claim(&args[0], tools)
+                    .map(|item| item.to_string())
+                    .map_err(parameter);
+            }
             Tool::KeeperRelease(epoch, ref run_id) => {
                 let mut command = if let Some(run_id) = run_id {
                     let mut command = pg_spawnd::lane_keeper::lease_cli(run_id);
@@ -128,6 +135,43 @@ impl CommandPorts<'_> {
                 .run(Tool::Keeper, &strings(&["--json", "show", key]))?,
             "keeper",
         )
+    }
+
+    /// Confirm that a refused return no longer refers to the login's current lease.
+    fn refused_return_settled(&self, key: &str, epoch: u64, detail: &str) -> bool {
+        let Ok(item) = self.exec.run(Tool::KeeperLiveClaim, &[key.into()]) else {
+            return false;
+        };
+        let Ok(item) = parse(&item, "keeper_claim") else {
+            return false;
+        };
+        let (Some(current), Some(state)) = (item["epoch"].as_u64(), item["state"].as_str()) else {
+            return false;
+        };
+        if item["key"] != key {
+            return false;
+        }
+        if current > epoch || state != "claimed" {
+            return true;
+        }
+        // Keeper emits this only after checking the saved epoch and the login against
+        // the holder, then finding no acquisition bound to the saved run and epoch.
+        if current == epoch
+            && detail == format!("forbidden: {key}: run_id does not own this claim epoch")
+        {
+            return true;
+        }
+        let Ok(login) = self.exec.run(Tool::Keeper, &strings(&["--json", "whoami"])) else {
+            return false;
+        };
+        let Ok(login) = parse(&login, "keeper_login") else {
+            return false;
+        };
+        login["name"]
+            .as_str()
+            .filter(|name| !name.is_empty())
+            .zip(item["claimed_by"].as_str())
+            .is_some_and(|(login, holder)| login != holder)
     }
 }
 
@@ -265,7 +309,7 @@ impl Ports for CommandPorts<'_> {
             .map(|_| ())
     }
 
-    /// Send the epoch from the original receipt and retain the existing settled outcomes.
+    /// Return the saved claim or verify that Keeper has already moved on.
     fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError> {
         let args = strings(&["--json", "release", "--", item]);
         let tool = Tool::KeeperRelease(epoch, run_id.map(str::to_owned));
@@ -282,6 +326,8 @@ impl Ports for CommandPorts<'_> {
                         .and_then(|current| current.parse::<u64>().ok())
                         .is_some_and(|current| current > epoch)
                         || detail == format!("bad_state: {item} is open, not claimed")
+                        || (detail.starts_with("forbidden: ")
+                            && self.refused_return_settled(item, epoch, detail))
                 }) =>
             {
                 Ok(())

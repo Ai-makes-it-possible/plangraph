@@ -554,11 +554,20 @@ fn postgres_spawner_login_cannot_reconcile_its_own_run_bound_item() {
             let before = snapshot(fixture);
             let error = write(fixture, &claimant, VERB, request).unwrap_err();
             assert!(
-                error.contains("forbidden") && error.contains("spawner leases authorize"),
+                error.contains("forbidden") && error.contains("separate dispatcher login"),
                 "{error}"
             );
             assert_eq!(snapshot(fixture), before);
             assert_eq!(review_receipts(fixture), "0");
+            let context_error = write(
+                fixture,
+                &claimant,
+                "part_review_context",
+                json!({"key":KEY}),
+            )
+            .unwrap_err();
+            assert_eq!(context_error, error);
+            assert_eq!(snapshot(fixture), before);
         },
     );
 }
@@ -670,7 +679,7 @@ fn postgres_spawner_login_completion_is_audited_as_a_final_conflict() {
             let py = fixture.py;
             super::start_spawner_claims(py);
             let login = spawner(fixture);
-            claim(fixture, &login);
+            let epoch = claim(fixture, &login);
             let before = snapshot(fixture);
             let error = write(fixture, &login, "record_run", journal_body()).unwrap_err();
             let (code, _) = error.split_once(':').unwrap();
@@ -697,6 +706,18 @@ fn postgres_spawner_login_completion_is_audited_as_a_final_conflict() {
                 ),
                 "1"
             );
+            let dispatcher = spawner_named(fixture, "fixture-dispatcher");
+            let receipt = write(fixture, &dispatcher, "record_run", journal_body()).unwrap();
+            assert_eq!(receipt["run_id"], "run-finished");
+            assert_eq!(receipt["phase"], "finished");
+            assert_eq!(
+                fixture.text_of("SELECT run_ids FROM items WHERE key='demo:LAMPS'"),
+                r#"["run-finished"]"#
+            );
+            let item = fixture.show(KEY);
+            assert_eq!(item["claimed_by"], "fixture-spawner");
+            assert_eq!(item["epoch"], epoch);
+            assert_eq!(item["state"], "claimed");
         },
     );
 }
