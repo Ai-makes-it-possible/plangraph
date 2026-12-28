@@ -104,62 +104,52 @@ fn standalone_checkpoint_without_its_claim_refuses_before_keeper() {
     assert!(!fixture.root().join("repo/keeper-requested").exists());
 }
 
-/// A bound version 1 resume keeps writer work and asks again only for unbound acceptance.
+/// Version 1 is refused without interpreting rows, migrating files or touching Keeper.
 #[test]
-fn version_one_resumes_after_checks_and_repeats_only_the_acceptance() {
-    for mode in ["after-checks", "after-accept"] {
+fn version_one_is_refused_without_releasing_claims() {
+    for bound in [false, true] {
         let fixture = Fixture::new();
-        fixture.interrupt(mode);
-        let calls = fixture.calls();
-        let mut saved: serde_json::Value =
-            serde_json::from_slice(&fs::read(fixture.steps()).unwrap()).unwrap();
-        saved["version"] = json!(1);
-        // A retired suffix need not be understood in order to resume the checked head.
-        if mode == "after-accept" {
-            saved["rows"].as_array_mut().unwrap().push(json!({
-                "step": {"type":"train_join"}, "stage": {}
-            }));
+        let (mut command, _) = standalone_resume(&fixture);
+        save_checkpoint(&fixture, 1, true);
+        let path = fixture.steps();
+        let binding = path.with_file_name("batch-steps-inputs.json");
+        let intent = path.with_file_name("batch-steps-intent.json");
+        let claim = path.with_file_name("batch-steps-claim.json");
+        bind_steps(&fixture, &json!({"version":1,"rows":[{"type":"retired"}]}));
+        fs::write(&intent, b"retired intent").unwrap();
+        if !bound {
+            fs::remove_file(&binding).unwrap();
         }
-        bind_steps(&fixture, &saved);
-        let receipt = fixture.run("accept");
-        assert_eq!(receipt.json()["outcome"], "queued");
-        let expected = if mode == "after-checks" {
-            &[
-                "review",
-                "fix",
-                "fast_checks",
-                "review",
-                "push",
-                "ci_class",
-                "handover",
-            ][..]
-        } else {
-            &["review", "push", "ci_class", "handover"][..]
-        };
-        assert_eq!(&fixture.calls()[calls.len()..], expected);
-        let resumed = fixture.rows();
-        let retained = if mode == "after-checks" { 4 } else { 7 };
+        let files = [&path, &binding, &intent, &claim];
+        let before = files.map(|file| fs::read(file).ok());
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert_eq!(
-            &resumed[..retained],
-            &saved["rows"].as_array().unwrap()[..retained]
+            String::from_utf8_lossy(&output.stderr).trim(),
+            format!(
+                "The run in {} was started by an older program and must be started new.",
+                path.display()
+            ),
         );
+        assert_eq!(files.map(|file| fs::read(file).ok()), before);
+        assert!(fixture.calls().is_empty());
     }
 }
 
-/// Foreign, damaged, unbound and unreadable-prefix checkpoints leave all grants alone.
+/// Foreign, damaged, unbound and unreadable checkpoints leave all grants alone.
 #[test]
-fn an_untrusted_version_one_checkpoint_refuses_without_releasing_claims() {
+fn an_untrusted_checkpoint_refuses_without_releasing_claims() {
     use pg_worker_core::executable_test_support::write_private_executable;
 
     for (fault, reason) in [
         ("foreign", "saved batch inputs differ"),
         ("damaged", "steps file digest differs"),
-        ("unbound", "unbound steps file or intent"),
-        ("prefix", "version 1 checkpoint prefix"),
+        ("unbound", "unbound batch checkpoint"),
+        ("prefix", "steps file"),
     ] {
         let fixture = Fixture::new();
         let (mut command, _) = standalone_resume(&fixture);
-        save_checkpoint(&fixture, 1, true);
+        save_checkpoint(&fixture, 2, true);
         let root = fixture.root();
         let binding_path = fixture.steps().with_file_name("batch-steps-inputs.json");
         let claim_path = fixture.steps().with_file_name("batch-steps-claim.json");

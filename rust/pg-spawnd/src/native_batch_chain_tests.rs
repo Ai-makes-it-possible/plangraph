@@ -144,62 +144,14 @@ fn native_batch_checked_head_reaches_review_and_vote() {
                 actions.review_attempt(&head, &stamp).unwrap(),
                 ReviewAttempt::Waiting(_)
             ));
+            assert!(!write.exists());
             write_private_executable(&pg, available);
             let accepted = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
             check_vote(actions, &head, 2);
-            assert_eq!(
+            assert_ne!(
                 fs::metadata(stamp).unwrap().ino(),
                 original_stamp.metadata().unwrap().ino()
-            );
-        },
-    );
-}
-
-/// The exact draft from an earlier push becomes ready with the current vote.
-#[test]
-fn batch_recovers_the_exact_draft_without_creating_another_pull_request() {
-    isolated(
-        "batch_recovers_the_exact_draft_without_creating_another_pull_request",
-        "accept",
-        |actions| {
-            let (head, _, stamp) = first_head(actions);
-            decided(actions.review_attempt(&head, &stamp).unwrap());
-            stage::reached(&mut actions.record, stage::Reached::Pushed, &head);
-            let body = actions.pull_request_body(&head).unwrap();
-            let root = &actions.host.state;
-            let mut pull = json!({"number":7,"state":"open","draft":true,"body":"legacy draft",
-                "head":{"sha":head,"ref":"lane/fixture","repo":{"full_name":"demo/repo"}},
-                "base":{"ref":"main","repo":{"full_name":"demo/repo"}}});
-            fs::write(root.join("draft"), pull.to_string()).unwrap();
-            pull["body"] = json!(body);
-            fs::write(root.join("edited-draft"), pull.to_string()).unwrap();
-            pull["draft"] = json!(false);
-            fs::write(root.join("ready"), pull.to_string()).unwrap();
-            fs::write(root.join("expected-body"), &body).unwrap();
-            write_private_executable(
-                root.join("tools/gh"),
-                r#"#!/bin/sh
-cd "$PG_BATCH_CHAIN_FIXTURE" || exit 98
-case "$*" in
-  'api --method GET --paginate repos/demo/repo/pulls '*)
-    printf '['; cat draft; printf ']';;
-  'api repos/demo/repo/pulls/7')
-    if [ -f promoted ]; then cat ready
-    elif [ -f edited ]; then cat edited-draft
-    else cat draft; fi;;
-  'pr edit 7 --repo demo/repo --body '*)
-    [ "$7" = "$(cat expected-body)" ] && touch edited;;
-  'pr ready 7 --repo demo/repo')
-    [ -f edited ] && touch promoted;;
-  *) exit 99;;
-esac
-"#,
-            );
-            assert_eq!(actions.ready_pull_request(&head, &body).unwrap().pr, 7);
-            assert_eq!(
-                actions.verify_pull_request(&head, 7).unwrap()["draft"],
-                false
             );
         },
     );
@@ -329,7 +281,7 @@ fn run_command(actions: Actions, args: &pg_spawnd::batch_steps_cli::Args) -> Val
     run_command_with_clock(actions, args, &mut || chrono::Utc::now().timestamp_millis())
 }
 
-fn run_command_with_clock(
+pub(super) fn run_command_with_clock(
     actions: Actions,
     args: &pg_spawnd::batch_steps_cli::Args,
     clock: &mut dyn FnMut() -> i64,
@@ -425,10 +377,14 @@ fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
         |mut actions, args| {
             let (head, session, stamp) = first_head(&mut actions);
             actions.bind_review_attempt(4, 1);
+            let moved = recovery_tests::move_main(&actions);
+            assert!(matches!(
+                actions.review_attempt(&head, &stamp).unwrap(),
+                ReviewAttempt::Waiting(reason) if reason.starts_with("base_stale:")
+            ));
             let rejected = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(rejected.verdict, Verdict::RequestChanges));
-            actions.record["batch_turn_intent"] = json!({"step":"fix","from":head,"session":session,"log_offset":0,"launch_marker":true});
-            actions.host.save(&actions.record).unwrap();
+            assert_eq!(actions.record["review_base"]["observed_main"], moved);
             let fixed = actions.fix(&head, &session, &rejected.review).unwrap().head;
             assert!(fs::read_to_string(actions.host.state.join("turn-prompt"))
                 .unwrap()
@@ -491,7 +447,8 @@ fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
                 fs::read_to_string(resumed.host.state.join("turn-count")).unwrap(),
                 "2"
             );
-            check_vote(&resumed, &fixed, 2);
+            assert_eq!(resumed.record["review_base"]["observed_main"], moved);
+            check_vote(&resumed, &fixed, 3);
         },
     );
 }
@@ -614,7 +571,7 @@ fn isolated(name: &str, case: &str, check: impl FnOnce(&mut Actions)) {
 }
 
 /// Give the tests real native Actions and optionally restart the same admitted run.
-fn isolated_actions(
+pub(super) fn isolated_actions(
     name: &str,
     case: &str,
     check: impl FnOnce(Actions, pg_spawnd::batch_steps_cli::Args),
@@ -663,7 +620,7 @@ fn isolated_actions(
     let repo = root.join("repo");
     if matches!(
         case,
-        "pending" | "pending-resume" | "pending-dead" | "invalid-command"
+        "pending" | "pending-resume" | "pending-dead" | "invalid-command" | "push-restart"
     ) {
         git(&repo, &["checkout", "--detach", "--quiet"]);
     }
@@ -681,7 +638,7 @@ fn isolated_actions(
     .unwrap();
     write_private_executable(
         tools.join("git-ssh"),
-        "#!/bin/sh\ncase \"$2\" in git-upload-pack*) exec git-upload-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\";; *) exit 1;; esac\n",
+        "#!/bin/sh\ncase \"$2\" in git-upload-pack*) exec git-upload-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\";; git-receive-pack*) exec git-receive-pack \"$PG_BATCH_CHAIN_FIXTURE/origin.git\";; *) exit 1;; esac\n",
     );
     write_private_executable(
         tools.join("reviewer"),
@@ -718,6 +675,11 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
     );
     let current = std::env::current_exe().unwrap();
     let module = module_path!().split_once("::").unwrap().1;
+    let node = if name.starts_with("native_writer_host::") {
+        name.to_owned()
+    } else {
+        format!("{module}::{name}")
+    };
     let mut command = Command::new(&current);
     command
         .env(FIXTURE, root)
@@ -731,7 +693,7 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
             "PG_BATCH_REVIEW_NODE",
             format!("{module}::reviewer_program"),
         )
-        .args(["--exact", &format!("{module}::{name}"), "--nocapture"]);
+        .args(["--exact", &node, "--nocapture"]);
     if case == "pending-resume" {
         use std::os::unix::process::ExitStatusExt;
         let mut child = command.spawn().unwrap();
@@ -779,6 +741,19 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
         let intent = commands::read_record(&run.join("batch-steps-intent.json")).unwrap();
         assert_eq!(intent["step"], "review");
         assert_eq!(intent["attempt"], 1);
+        command.env("PG_BATCH_CHAIN_RESUME", "1");
+    }
+    if case == "push-restart" {
+        use std::os::unix::process::ExitStatusExt;
+        let output = command.output().unwrap();
+        assert_eq!(output.status.signal(), Some(libc::SIGKILL), "{output:?}");
+        let run = root.join("runs/run-fixture");
+        let record = commands::read_record(&run.join("record.json")).unwrap();
+        assert!(record["pull_request"].is_null());
+        assert_eq!(
+            commands::read_record(&run.join("batch-steps-intent.json")).unwrap()["step"],
+            "push"
+        );
         command.env("PG_BATCH_CHAIN_RESUME", "1");
     }
     let output = command.output().unwrap();

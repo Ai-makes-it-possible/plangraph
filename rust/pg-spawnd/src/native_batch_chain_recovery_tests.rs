@@ -186,7 +186,7 @@ fn native_batch_persistently_stale_basis_ends_the_run() {
     );
 }
 
-fn move_main(actions: &Actions) -> String {
+pub(super) fn move_main(actions: &Actions) -> String {
     let repo = &actions.host.cwd;
     let base = &actions.services.base;
     let tree = git(repo, &["rev-parse", &format!("{base}^{{tree}}")]);

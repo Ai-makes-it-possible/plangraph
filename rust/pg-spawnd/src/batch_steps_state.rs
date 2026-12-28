@@ -6,7 +6,7 @@ use crate::{
     step_runner_log::StepLog,
 };
 use pg_worker_core::{
-    batch_steps::{BatchSteps, ResultOf, Step, StepAttempt, Verdict, VERSION},
+    batch_steps::{BatchSteps, ResultOf, Step, StepAttempt},
     run::{
         chain_record::{Admission, Receipt},
         record_io::atomic_write_private,
@@ -57,18 +57,12 @@ struct Checkpoint<I> {
 }
 
 impl Checkpoint<Binding> {
-    /// Bind the exact bytes to all saved launch inputs before trusting any row.
-    fn verify(&self, expected: &Binding, bytes: &[u8]) -> Result<(), String> {
+    /// Require the checkpoint to belong to the current launch.
+    fn verify(&self, expected: &Binding) -> Result<(), String> {
         if self.inputs != *expected {
             return Err(format!(
                 "saved batch inputs differ from this invocation ({})",
                 expected.files.steps.with_file_name(INPUTS).display()
-            ));
-        }
-        if self.steps_sha256 != digest(bytes) {
-            return Err(format!(
-                "steps file digest differs from the saved batch inputs: {}",
-                expected.files.steps.display()
             ));
         }
         Ok(())
@@ -231,23 +225,7 @@ impl Files {
             item_keys: inputs.items.clone(),
             base: inputs.base.clone(),
         };
-        let mut saved = read_optional(&log.path, "steps file")?;
-        let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;
-        let mut restored_staged = false;
-        if let Some(checkpoint) = &previous {
-            let durable = saved
-                .as_deref()
-                .is_some_and(|bytes| digest(bytes) == checkpoint.steps_sha256);
-            if !durable {
-                let next = binding_path.with_file_name(NEXT);
-                if let Some(bytes) = read_optional(&next, "staged steps file")?
-                    .filter(|bytes| digest(bytes) == checkpoint.steps_sha256)
-                {
-                    restored_staged = true;
-                    saved = Some(bytes);
-                }
-            }
-        }
+        let saved = read_checkpoint(&log.path)?;
         let intent = read_json::<Intent>(&intent_path, "step intent")?;
         let mut sink = BatchSink {
             log,
@@ -255,44 +233,26 @@ impl Files {
             intent_path,
             binding,
         };
-        let runner = match (previous, saved) {
-            (None, None) if intent.is_none() && !admitted.standalone_resume => {
+        let runner = match saved {
+            None if intent.is_none() && !admitted.standalone_resume => {
                 let runner = Runner::new(inputs, limits);
                 sink.record_checkpoint(runner.steps())?;
                 runner
             }
-            (Some(previous), Some(saved)) => {
-                previous.verify(&sink.binding, &saved)?;
+            Some(SavedCheckpoint {
+                checkpoint,
+                steps,
+                staged,
+            }) => {
+                checkpoint.verify(&sink.binding)?;
                 let path = &sink.log.path;
-                let (steps, legacy_review) = compatible_steps(&saved, path)?;
-                let migrated = steps.version == 1;
-                let steps = if migrated {
-                    BatchSteps {
-                        version: VERSION,
-                        ..steps
-                    }
-                } else {
-                    steps
-                };
                 let runner = Runner::resume(inputs, limits, steps)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
-                if let (Some(intent), Some(review)) = (&intent, &legacy_review) {
-                    if intent.matches(review)
-                        || (intent.step == "push"
-                            && review.stage.step_index.checked_add(1) == Some(intent.step_index))
-                    {
-                        // V1 could have pushed the draft here. The exact-head push and PR
-                        // lookup will recover it after the new review.
-                        remove_intent(&sink.intent_path)?;
-                    } else {
-                        settle_intent(&sink.intent_path, intent, &runner, actions)?;
-                    }
-                } else if let Some(intent) = &intent {
+                if let Some(intent) = &intent {
                     settle_intent(&sink.intent_path, intent, &runner, actions)?;
                 }
-                if migrated || restored_staged {
-                    // Keep the staged bytes available through journal delivery and cleanup.
+                if staged {
                     sink.record_checkpoint(runner.steps())?;
                 } else if sink.binding_path.with_file_name(NEXT).is_file() {
                     sink.log
@@ -300,13 +260,7 @@ impl Files {
                 }
                 runner
             }
-            (Some(_), None) => {
-                return Err(format!(
-                    "bound steps file is missing: {}",
-                    sink.log.path.display()
-                ))
-            }
-            (None, None) if admitted.standalone_resume => {
+            None if intent.is_none() && admitted.standalone_resume => {
                 return Err("saved batch checkpoint missing for standalone resume".into());
             }
             _ => {
@@ -320,22 +274,84 @@ impl Files {
     }
 }
 
-/// Verify the published checkpoint before claim maintenance uses it as evidence.
+struct SavedCheckpoint {
+    checkpoint: Checkpoint<Binding>,
+    steps: BatchSteps,
+    staged: bool,
+}
+
+/// Read the published or staged bytes that match the durable checkpoint digest.
+fn read_checkpoint(path: &Path) -> Result<Option<SavedCheckpoint>, String> {
+    let published = read_optional(path, "steps file")?;
+    if let Some(bytes) = published.as_deref() {
+        refuse_old_version(bytes, path)?;
+    }
+    let checkpoint =
+        match read_json::<Checkpoint<Binding>>(&path.with_file_name(INPUTS), "saved batch inputs")?
+        {
+            Some(checkpoint) => checkpoint,
+            None if published.is_none() => return Ok(None),
+            None => {
+                return Err(format!(
+                    "missing or unbound batch checkpoint for {}",
+                    path.display()
+                ))
+            }
+        };
+    let matches = |bytes: &[u8]| digest(bytes) == checkpoint.steps_sha256;
+    let had_published = published.is_some();
+    let (bytes, staged) = if let Some(bytes) = published.filter(|bytes| matches(bytes)) {
+        (bytes, false)
+    } else {
+        let bytes = read_optional(&path.with_file_name(NEXT), "staged steps file")?
+            .filter(|bytes| matches(bytes))
+            .ok_or_else(|| {
+                let reason = if had_published {
+                    "steps file digest differs from the saved batch inputs"
+                } else {
+                    "bound steps file is missing"
+                };
+                format!("{reason}: {}", path.display())
+            })?;
+        refuse_old_version(&bytes, path)?;
+        (bytes, true)
+    };
+    let steps = decode(&bytes, path, "steps file")?;
+    Ok(Some(SavedCheckpoint {
+        checkpoint,
+        steps,
+        staged,
+    }))
+}
+
+/// Recognize version 1 without reading its retired step rows.
+fn refuse_old_version(bytes: &[u8], path: &Path) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    if serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == 1) {
+        return Err(format!(
+            "The run in {} was started by an older program and must be started new.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Verify the same checkpoint bytes the runner would resume before acting on the claim.
 pub fn claim_checkpoint(
     record_path: &Path,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
 ) -> Result<Option<BatchSteps>, String> {
     let steps = record_path.with_file_name("batch-steps.json");
-    let saved = read_optional(&steps, "steps file")?;
-    let previous =
-        read_json::<Checkpoint<Binding>>(&steps.with_file_name(INPUTS), "saved batch inputs")?;
-    let (bytes, previous) = match (saved, previous) {
-        (Some(bytes), Some(previous)) => (bytes, previous),
-        (None, None) if owner.is_none_or(|row| row["batch_steps_file"].is_null()) => {
-            return Ok(None)
-        }
-        _ => return Err("missing or unbound batch checkpoint".into()),
+    let Some(saved) = read_checkpoint(&steps)? else {
+        return if owner.is_none_or(|row| row["batch_steps_file"].is_null()) {
+            Ok(None)
+        } else {
+            Err("missing or unbound batch checkpoint".into())
+        };
     };
     let run_id = &admission.common.writer_run_id;
     let owner = owner
@@ -391,56 +407,10 @@ pub fn claim_checkpoint(
         base: args.base,
         worktree: text(owner, "cwd")?.into(),
     };
-    previous.verify(&binding, &bytes)?;
-    let (mut steps, _) = compatible_steps(&bytes, &binding.files.steps)?;
-    if steps.version == 1 {
-        steps.version = VERSION;
-    }
-    steps.validate()?;
-    verify_worktree(&steps, &binding.worktree)?;
-    Ok(Some(steps))
-}
-
-/// Keep the version 1 steps that precede an acceptance from before chain votes.
-fn compatible_steps(
-    bytes: &[u8],
-    path: &Path,
-) -> Result<(BatchSteps, Option<StepAttempt>), String> {
-    #[derive(Deserialize)]
-    struct Header {
-        version: u32,
-    }
-    let header: Header = decode(bytes, path, "steps file")?;
-    if header.version != 1 {
-        return Ok((decode(bytes, path, "steps file")?, None));
-    }
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Legacy {
-        version: u32,
-        repo: String,
-        batch_key: String,
-        rows: Vec<Box<serde_json::value::RawValue>>,
-    }
-    let legacy: Legacy = decode(bytes, path, "version 1 checkpoint")?;
-    let mut steps = BatchSteps {
-        version: legacy.version,
-        repo: legacy.repo,
-        batch_key: legacy.batch_key,
-        rows: Vec::new(),
-    };
-    for raw in legacy.rows {
-        let row: StepAttempt = decode(raw.get().as_bytes(), path, "version 1 checkpoint prefix")?;
-        if matches!(
-            row.step,
-            Step::Review { result: ResultOf::Completed { ref output }, .. }
-                if matches!(output.verdict, Verdict::Accept)
-        ) {
-            return Ok((steps, Some(row)));
-        }
-        steps.rows.push(row);
-    }
-    Ok((steps, None))
+    saved.checkpoint.verify(&binding)?;
+    saved.steps.validate()?;
+    verify_worktree(&saved.steps, &binding.worktree)?;
+    Ok(Some(saved.steps))
 }
 
 fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {

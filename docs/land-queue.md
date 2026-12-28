@@ -128,10 +128,10 @@ runs, branches, the queue or the pull request cannot be read, nothing is stopped
 once more right before each cancel; a cancel is written to `cancelled-queue-runs.json` before it
 is sent. The token must be allowed to cancel runs.
 
-Both modes report cancellation candidates. Live ticks write the head, reason and outcome to
-`stops.jsonl` and log a preview once per run. Shadow ticks include cancellation previews
-in `shadow.jsonl`. Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable
-cancellation independently of queue selection.
+Both modes log each cancellation preview once per run in `stops.jsonl`, with its
+mode, head, reason and outcome. Shadow ticks include new previews in `shadow.jsonl`.
+Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable cancellation independently of
+queue selection.
 
 ## State
 
@@ -152,8 +152,9 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 `merge-queue`, `required-checks`, `keeper-items`, `run-records`, `main-state`, `main-not-fetched`,
 `queued-json`, `order-file`, `gate-paths`, `writer-families`, `token` or `enqueue`. `merge-runs`
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
-`landing.queue` raises one alarm while the last live tick names one or `last.json` is older than
-10 minutes, and clears it by itself.
+`landing.queue` reads `last.json` in act mode and the last timer tick in
+`shadow.jsonl` in shadow mode. It raises one alarm for an unreadable source or
+a missing or stale tick. Live ticks own the refusal history.
 
 ## Native batch handovers
 
@@ -175,10 +176,9 @@ every unreadable handover identifies a different PR.
 The tick reads GitHub for each selected handover and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
-and merge run when it observes a merge. If the head moves, the controller records
-the move with the reviewed and replacement heads. The replacement is judged
-using its own votes and the configured selector. If GitHub reports the reviewed
-head again, its existing handover applies.
+and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
+live observations of a move end the handover and let claim maintenance release the
+claim. A head needs a new handover after that, even if the reviewed head returns.
 A saved merge also settles duplicate
 handovers if a fresh pull request read is unavailable. A failed merge group keeps
 its PR out of the queue and reports the available check or workflow evidence.

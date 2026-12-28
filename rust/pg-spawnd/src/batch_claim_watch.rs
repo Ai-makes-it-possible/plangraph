@@ -641,6 +641,7 @@ mod tests {
                 true,
             ),
             ("interrupted", "orphaned", false, false, None, true, false),
+            ("staged", "orphaned", false, false, None, true, false),
             ("resume-owner", "running", false, false, None, false, true),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
@@ -737,6 +738,14 @@ mod tests {
                 save_steps_fixture(state, &dir, &base, step.timestamp_millis());
                 if case == "unbound" {
                     fs::remove_file(dir.join("batch-steps-inputs.json")).unwrap();
+                }
+                if case == "staged" {
+                    let published = dir.join("batch-steps.json");
+                    let mut previous: Value =
+                        serde_json::from_slice(&fs::read(&published).unwrap()).unwrap();
+                    fs::rename(&published, dir.join("batch-steps-next.json")).unwrap();
+                    previous["rows"] = json!([]);
+                    fs::write(published, previous.to_string()).unwrap();
                 }
                 fs::create_dir(dir.join("worktree")).unwrap();
                 fs::write(dir.join("worktree/uncommitted"), "writer edit").unwrap();
@@ -870,6 +879,12 @@ esac
                 }
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
+                }
+                if case == "moved" {
+                    assert_eq!(
+                        saved.common.reason.as_deref(),
+                        Some("landing handover ended")
+                    );
                 }
             } else if case == "unbound" {
                 assert_eq!(saved, admission);

@@ -168,10 +168,12 @@ pub(super) fn step(
         if let Stop::Failed(error) = stop {
             row["error"] = json!(crate::pull_requests::public(&error, ctx.home));
         }
-        if ctx.act && !(row["outcome"] == "would-stop" && named.contains(&id)) {
-            if let Err(error) = state::append(&log, &format!("{row}\n")) {
-                unwritten = Some(format!("stops.jsonl: {}", error.kind()));
+        if row["outcome"] == "would-stop" && named.contains(&id) {
+            if !ctx.act {
+                return;
             }
+        } else if let Err(error) = state::append(&log, &format!("{row}\n")) {
+            unwritten = Some(format!("stops.jsonl: {}", error.kind()));
         }
         rows.push(row);
     };

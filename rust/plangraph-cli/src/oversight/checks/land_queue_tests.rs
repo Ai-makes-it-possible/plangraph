@@ -5,20 +5,34 @@ use crate::oversight::{
     probe_fake::FakeProbe,
 };
 
-/// What the check observes `now` with `record` as the last tick.
-fn observe(record: Option<&str>, now: i64) -> Observation {
+/// Read the configured mode even when the other mode has a healthy record.
+fn observe(mode: &str, record: Option<&str>, now: i64) -> Observation {
     let home = tempfile::tempdir().unwrap();
-    if let Some(record) = record {
-        let dir = crate::land_queue::state::dir(home.path());
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("last.json"), record).unwrap();
-    }
     let dir = crate::land_queue::state::dir(home.path());
     std::fs::create_dir_all(&dir).unwrap();
-    let shadow = json!({"at":now,"mode":"shadow","unreadable":[],"pulls":[]});
-    crate::land_queue::state::publish(&dir, &shadow, Some(&shadow)).unwrap();
+    for (source, path) in [("act", "last.json"), ("shadow", "shadow.jsonl")] {
+        let healthy = json!({"mode":source,"at":now,"unreadable":[]}).to_string();
+        if let Some(contents) = if source == mode {
+            record
+        } else {
+            Some(healthy.as_str())
+        } {
+            let suffix = if source == "shadow" {
+                "\n{\"mode\":\"preview\"}\n"
+            } else {
+                ""
+            };
+            std::fs::write(dir.join(path), format!("{contents}{suffix}")).unwrap();
+        }
+    }
     let config = Config::parse(BUILTIN).unwrap();
-    let probe = FakeProbe::default();
+    let mut probe = FakeProbe::default();
+    probe.file(
+        home.path().join(".config/plangraph/land-queue.env"),
+        1,
+        now,
+        format!("PG_LAND_QUEUE_MODE={mode}\n"),
+    );
     let ctx = Context {
         check: config.check.iter().find(|check| check.id == ID).unwrap(),
         config: &config,
@@ -36,25 +50,31 @@ fn observe(record: Option<&str>, now: i64) -> Observation {
 
 #[test]
 fn one_alarm_for_an_unreadable_source_or_a_silent_tick() {
-    let good = r#"{"at":1000,"mode":"act","unreadable":[],"pulls":[]}"#;
-    let blind =
-        r#"{"at":1000,"mode":"act","unreadable":["merge-queue","keeper-items"],"pulls":[]}"#;
-    let legacy_shadow = r#"{"at":1000,"mode":"shadow","unreadable":[],"pulls":[]}"#;
-    let cleared = observe(Some(good), 1600);
-    assert!(cleared.signals.is_empty() && cleared.complete);
+    for mode in ["act", "shadow"] {
+        let good = json!({"at":1000,"mode":mode,"unreadable":[]}).to_string();
+        let blind =
+            json!({"at":1000,"mode":mode,"unreadable":["merge-queue","keeper-items"]}).to_string();
+        let cleared = observe(mode, Some(&good), 1600);
+        assert!(cleared.signals.is_empty() && cleared.complete, "{mode}");
 
-    for (record, now, expected) in [
-        (Some(blind), 1000, "cannot read merge-queue, keeper-items"),
-        (Some(good), 1601, "last ran 601s ago"),
-        (Some("{"), 1000, "no readable record"),
-        (Some(legacy_shadow), 1000, "no readable record"),
-        (None, 1000, "no readable record"),
-    ] {
-        let observed = observe(record, now);
-        assert_eq!(observed.signals.len(), 1, "{expected}");
-        assert!(observed.signals[0].summary.contains(expected), "{expected}");
-        // One subject for every cause, so the inbox keeps one finding and can clear it.
-        assert_eq!(observed.signals[0].subject, "");
-        assert!(observed.complete);
+        for (record, now, expected) in [
+            (
+                Some(blind.as_str()),
+                1000,
+                "cannot read merge-queue, keeper-items",
+            ),
+            (Some(good.as_str()), 1601, "last ran 601s ago"),
+            (Some("{"), 1000, "no readable record"),
+            (None, 1000, "no readable record"),
+        ] {
+            let observed = observe(mode, record, now);
+            assert_eq!(observed.signals.len(), 1, "{mode}: {expected}");
+            assert!(
+                observed.signals[0].summary.contains(expected),
+                "{mode}: {expected}"
+            );
+            assert_eq!(observed.signals[0].subject, "");
+            assert!(observed.complete);
+        }
     }
 }

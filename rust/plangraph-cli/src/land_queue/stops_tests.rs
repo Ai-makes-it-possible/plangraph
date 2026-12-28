@@ -326,21 +326,28 @@ fn a_refused_stop_is_no_success() {
 }
 
 #[test]
-fn the_shadow_reports_stops_without_writing_the_live_stop_log() {
+fn the_shadow_stops_nothing_and_writes_each_run_once() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();
-    for _ in 0..2 {
+    for expected in [3, 0] {
         let (rows, read, waited) = step(&mut forge, home.path(), false);
         read.unwrap();
         let outcomes: Vec<_> = said(&rows).iter().map(|row| row.2).collect();
-        assert_eq!(outcomes, ["would-stop"; 3], "{rows:?}");
+        assert_eq!(outcomes, vec!["would-stop"; expected], "{rows:?}");
         assert_eq!(waited, 0);
     }
+    let shadow = fs::read_to_string(super::state::dir(home.path()).join("stops.jsonl")).unwrap();
+    let ids = shadow.lines().map(|line| {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["mode"], "shadow");
+        row["run"].as_u64().unwrap()
+    });
+    assert!(ids.eq([1, 2, 3]));
     assert!(forge.cancelled.is_empty());
-    assert_eq!(log(home.path()), 0);
+    assert_eq!(log(home.path()), 3);
     let (_, read, _) = step_with_modes(&mut forge, home.path(), true, false);
     read.unwrap();
-    assert_eq!(log(home.path()), 3);
+    assert_eq!(log(home.path()), 6);
 }
 
 #[test]

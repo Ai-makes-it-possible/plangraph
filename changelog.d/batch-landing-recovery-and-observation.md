@@ -1,6 +1,7 @@
-Batch resumes take over bound version 1 checkpoints at their compatible prefix
-and recover pushed drafts after a fresh chain vote. Keeper outages leave saved
-epochs available for retry, and routes short of a required pair leave the batch
-waiting. The Keeper witness reader honors Python review line boundaries. The
-land queue preserves live refusal times across shadow ticks and reuses saved
-handovers when their reviewed heads return.
+Batch resumes and claim maintenance use the same digest-bound checkpoint bytes,
+including a staged save. Version 1 checkpoints are refused and their claims are
+preserved. Keeper outages leave saved epochs available for retry, and routes
+short of a required pair leave the batch waiting. The Keeper witness reader
+honors Python review line boundaries. Two consecutive head moves end the handover
+permanently. Oversight reads the configured tick mode, and shadow cancellation
+previews are recorded once per run.

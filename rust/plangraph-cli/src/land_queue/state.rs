@@ -132,11 +132,11 @@ impl Receipts {
 pub(crate) fn publish(dir: &Path, tick: &Value, shadow: Option<&Value>) -> Result<(), String> {
     if tick["mode"] == "act" {
         let line = format!("{tick}\n");
-        crate::atomic::write(&dir.join("last.json"), line.as_bytes())
+        crate::atomic::write(&dir.join(LIVE_TICK), line.as_bytes())
             .map_err(|error| format!("last.json: {}", error.kind()))?;
     }
     if let Some(report) = shadow {
-        append(&dir.join("shadow.jsonl"), &format!("{report}\n"))
+        append(&dir.join(SHADOW_TICKS), &format!("{report}\n"))
             .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
     }
     Ok(())
@@ -221,8 +221,23 @@ pub(super) fn refusal_times(
 
 /// Read the last live tick, ignoring a shadow observation left by an older version.
 pub(crate) fn live_observation(dir: &Path) -> Option<Value> {
-    fs::read(dir.join("last.json"))
+    fs::read(dir.join(LIVE_TICK))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
         .filter(|last| last["mode"] == "act")
+}
+
+pub(crate) const LIVE_TICK: &str = "last.json";
+pub(crate) const SHADOW_TICKS: &str = "shadow.jsonl";
+
+/// Read the latest shadow timer tick, skipping previews from live ticks.
+pub(crate) fn shadow_observation(dir: &Path) -> Option<Value> {
+    let log = fs::read_to_string(dir.join(SHADOW_TICKS)).ok()?;
+    for line in log.lines().rev() {
+        let tick = serde_json::from_str::<Value>(line).ok()?;
+        if tick["mode"] != "preview" {
+            return (tick["mode"] == "shadow").then_some(tick);
+        }
+    }
+    None
 }

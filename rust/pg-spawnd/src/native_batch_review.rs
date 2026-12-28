@@ -71,26 +71,7 @@ impl Actions {
             || write
                 .as_ref()
                 .is_none_or(|row| row.common.state == "check_failed");
-        let legacy_checked = write.is_none()
-            && self.record["fast_checks"]["status"] == "passed"
-            && self.record["fast_checks"]["head"] == head
-            && self.record["review_base"]["head"] == head
-            && self.record["review_base"]["base"] == self.services.base;
-        let refreshed = if renew.is_ok() && legacy_checked && !stale {
-            // Version 1 saved the green stamp and basis in the writer record.
-            self.stamp(head, Some(stamp))?;
-            let old_basis = self.record["review_base"].clone();
-            self.record["review_base"]["diff_base"] = json!(self.services.base);
-            self.record["fast_checks"]["review_base"] = self.record["review_base"].clone();
-            if self.record["review_ready"]["review_base"] == old_basis {
-                self.record["review_ready"]["review_base"] = self.record["review_base"].clone();
-            }
-            self.host.save(&self.record)?;
-            let result = self.save_checked_head(head, self.record["review_base"].clone(), stamp);
-            write = chain_record::read_bound::<Write>(&state, &run, None)
-                .map_err(|error| error.to_string())?;
-            result
-        } else if renew.is_ok() && refresh {
+        let refreshed = if renew.is_ok() && refresh {
             let result = self.fast_checks(head);
             write = chain_record::read_bound::<Write>(&state, &run, None)
                 .map_err(|error| error.to_string())?;

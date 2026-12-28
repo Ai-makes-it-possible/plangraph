@@ -146,7 +146,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
             .collect::<Vec<_>>();
         (!shadow.is_empty()).then(|| {
             let mut report = record.clone();
-            report["mode"] = json!("shadow");
+            report["mode"] = json!("preview");
             report["pulls"] = json!(shadow);
             report
         })

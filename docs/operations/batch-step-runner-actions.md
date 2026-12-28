@@ -74,10 +74,9 @@ review bases spend the native writer's three-attempt budget, across restarts.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.
-It reads the number, repository, base branch, topic branch, head, and draft
-status back from GitHub. The pull request body carries `Plan-Item` and
-`Plan-Item-Part` trailers from writer-owned commits for keys in the admitted
-roster, plus one `Review-Run: KEY RUN HEAD` line per item covered by the batch vote.
+Replay finds that same ready pull request and verifies its repository, base,
+branch, head and body. The body carries the writer's admitted `Plan-Item` and
+`Plan-Item-Part` trailers and one `Review-Run: KEY RUN HEAD` line per voted item.
 
 The CI step reads the exact head through the same required-check classifier as
 land-queue. Pending checks and temporary read failures keep the step polling within its deadline. A failed

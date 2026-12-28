@@ -151,6 +151,7 @@ pub(super) fn read(
                         named.saved_merge().is_some(),
                         pull.as_ref()
                             .is_some_and(|pull| pull["head"]["sha"] == named.head()),
+                        named.settled().is_none(),
                         named.read_error.is_none(),
                         named.picked,
                         named.receipt.common.time,
@@ -180,9 +181,7 @@ pub(super) fn read(
                     Selection::Batches => older.picked,
                     selection => selection.allows(number, older.head(), &rows),
                 })
-                && !older.prior.as_ref().is_some_and(|prior| {
-                    matches!(prior.common.state.as_str(), "merged" | "refused")
-                })
+                && older.settled().is_none()
             {
                 if let Err(error) = older.refused(ctx, "superseded") {
                     let _ = older.unreadable(ctx, &error, unread);
@@ -260,20 +259,31 @@ fn read_run(
 impl Named {
     /// This receipt belongs to one writer run and covers one reviewed head of its PR.
     pub(super) fn run_for_head(&self, head: &str) -> Option<&str> {
-        (self.head() == head).then_some(self.receipt.common.writer_run_id.as_str())
+        (self.head() == head && self.settled().is_none())
+            .then_some(self.receipt.common.writer_run_id.as_str())
     }
 
+    /// Use controller evidence only for this batch, pull request and reviewed head.
+    fn prior_for_head(&self, head: &str) -> Option<&Receipt<LandingQueue>> {
+        self.prior.as_ref().filter(|row| {
+            row.common.repository == self.receipt.common.repository
+                && row.common.batch_id == self.receipt.common.batch_id
+                && row.common.items == self.receipt.common.items
+                && row.detail.landing.reviewed_head == head
+                && row.detail.landing.number == self.receipt.detail.number
+        })
+    }
+
+    /// A settled handover cannot supply authority for another enqueue.
+    fn settled(&self) -> Option<&Receipt<LandingQueue>> {
+        self.prior_for_head(self.head())
+            .filter(|row| matches!(row.common.state.as_str(), "merged" | "refused" | "ended"))
+    }
+
+    /// Recover the original enqueue time for the exact head.
     pub(super) fn queued_at(&self, head: &str) -> Option<i64> {
-        self.prior
-            .as_ref()
-            .filter(|row| {
-                row.common.state == "queued"
-                    && row.common.repository == self.receipt.common.repository
-                    && row.common.batch_id == self.receipt.common.batch_id
-                    && row.common.items == self.receipt.common.items
-                    && row.detail.landing.reviewed_head == head
-                    && row.detail.landing.number == self.receipt.detail.number
-            })
+        self.prior_for_head(head)
+            .filter(|row| row.common.state == "queued")
             .map(|row| row.common.time.timestamp())
     }
 
@@ -281,17 +291,10 @@ impl Named {
         &self.receipt.detail.reviewed_head
     }
 
+    /// Reuse a merge observed for this exact handover.
     fn saved_merge(&self) -> Option<&Landing> {
-        self.prior
-            .as_ref()
-            .filter(|row| {
-                row.common.state == "merged"
-                    && row.common.repository == self.receipt.common.repository
-                    && row.common.batch_id == self.receipt.common.batch_id
-                    && row.common.items == self.receipt.common.items
-                    && row.detail.landing.reviewed_head == self.head()
-                    && row.detail.landing.number == self.receipt.detail.number
-            })
+        self.prior_for_head(self.head())
+            .filter(|row| row.common.state == "merged")
             .map(|row| &row.detail.landing)
     }
 
@@ -367,6 +370,13 @@ impl Named {
             "queued":queued,"in_queue":queued,"refusals":refusal.into_iter().collect::<Vec<_>>()})
     }
 
+    /// Leave a move in the tick so the next live tick can confirm it.
+    fn moved_row(&self) -> Value {
+        let mut row = self.row(Some("head-moved"), false);
+        row["moved_handover"] = json!(self.receipt.common.writer_run_id);
+        row
+    }
+
     fn unreadable(&self, ctx: &Ctx<'_>, error: &str, unread: &mut Vec<String>) -> Value {
         unread.push(format!("handover-pr-{}", self.receipt.detail.number));
         let mut row = self.row(Some("unreadable"), false);
@@ -399,7 +409,9 @@ impl Named {
                 .as_str()
                 .is_some_and(|base| !base.is_empty())
             || !repo(&pull["head"]["repo"]["full_name"])
-            || pull["head"]["sha"].as_str().is_none()
+            || !pull["head"]["sha"]
+                .as_str()
+                .is_some_and(pg_worker_core::lane_delete::valid_sha)
             || !matches!(pull["state"].as_str(), Some("open" | "closed"))
             || !pull["merged"].is_boolean()
         {
@@ -474,15 +486,6 @@ impl Named {
             .as_str()
             .ok_or("missing pull request head")?;
         if head != self.head() {
-            self.publish_queue(
-                ctx,
-                "ended",
-                Some("head-moved"),
-                LandingQueue {
-                    landing: self.receipt.detail.clone(),
-                    replacement_head: Some(head.into()),
-                },
-            )?;
             return Ok(Observation::Moved(head.into()));
         }
         let number = self.receipt.detail.number;
@@ -677,6 +680,10 @@ pub(super) fn observe(
     unread: &mut Vec<String>,
 ) -> BTreeSet<u64> {
     let mut observed: BTreeSet<_> = rows.iter().filter_map(|row| row["pr"].as_u64()).collect();
+    let last = ctx
+        .act
+        .then(|| super::state::live_observation(&super::state::dir(ctx.home)))
+        .flatten();
     for (&number, handover) in handed {
         if let Some(error) = handover
             .read_error
@@ -693,20 +700,56 @@ pub(super) fn observe(
         if !handover.enabled(ctx, handed) {
             continue;
         }
-        let answer = handover.forge_state(ctx, world, sources);
-        let row = match answer {
-            Ok(Observation::Pending) => continue,
-            Ok(Observation::Report(row)) => row,
-            Ok(Observation::Moved(head)) => {
-                if candidates
-                    .iter()
-                    .any(|candidate| candidate.number == number && candidate.head == head)
-                {
-                    continue;
+        let settled = handover.settled();
+        let row = if settled.is_some_and(|prior| prior.common.state == "ended") {
+            handover.row(Some("head-moved"), false)
+        } else {
+            match handover.forge_state(ctx, world, sources) {
+                Ok(Observation::Pending) => {
+                    let refusal = settled
+                        .and_then(|prior| prior.common.reason.as_deref())
+                        .or_else(|| {
+                            candidates
+                                .iter()
+                                .any(|row| row.number == number && row.head != handover.head())
+                                .then_some("head-moved")
+                        });
+                    let Some(refusal) = refusal else { continue };
+                    handover.row(Some(refusal), false)
                 }
-                handover.row(Some("head-moved"), false)
+                Ok(Observation::Report(row)) => row,
+                Ok(Observation::Moved(head)) => {
+                    let run = &handover.receipt.common.writer_run_id;
+                    let repeated = last
+                        .as_ref()
+                        .and_then(|last| last["pulls"].as_array())
+                        .into_iter()
+                        .flatten()
+                        .any(|row| {
+                            row["pr"] == number
+                                && row["head"] == handover.head()
+                                && row["moved_handover"] == run.as_str()
+                        });
+                    let ended = repeated
+                        .then(|| {
+                            handover.publish_queue(
+                                ctx,
+                                "ended",
+                                Some("head-moved"),
+                                LandingQueue {
+                                    landing: handover.receipt.detail.clone(),
+                                    replacement_head: Some(head),
+                                },
+                            )
+                        })
+                        .transpose();
+                    match ended {
+                        Ok(_) => handover.moved_row(),
+                        Err(error) => handover.unreadable(ctx, &error, unread),
+                    }
+                }
+                Err(error) => handover.unreadable(ctx, &error, unread),
             }
-            Err(error) => handover.unreadable(ctx, &error, unread),
         };
         rows.push(row);
         observed.insert(number);
@@ -747,7 +790,7 @@ pub(super) fn read_back(
                     continue;
                 }
                 Ok(Observation::Moved(_)) => {
-                    *row = handover.row(Some("head-moved"), false);
+                    *row = handover.moved_row();
                     continue;
                 }
                 Ok(Observation::Pending) => {}

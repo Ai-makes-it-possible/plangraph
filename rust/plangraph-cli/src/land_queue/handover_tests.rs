@@ -1,5 +1,7 @@
 use super::*;
-use crate::land_queue::tests::fixture::{forge::MergeRun, refusals, Fixture, ITEM, SLUG};
+use crate::land_queue::tests::fixture::{
+    forge::MergeRun, refusals, Admission, Fixture, ITEM, SLUG,
+};
 use std::path::PathBuf;
 
 fn fit(fixture: &mut Fixture, number: u64) -> String {
@@ -257,78 +259,73 @@ fn handover_without_a_pick_stays_in_shadow() {
         .iter()
         .all(|args| !args.iter().any(|arg| arg == "--apply")));
     assert!(!out.exists());
+
+    for draft in [true, false] {
+        unpicked.forge.details.get_mut(&1).unwrap()["draft"] = json!(draft);
+        let tick = unpicked
+            .run_selected(true, Selection::Pull(1), false)
+            .unwrap();
+        assert_eq!(refusals(&tick, 1), ["draft"]);
+    }
+    assert!(applied(&unpicked).is_empty());
 }
 
-/// A new head cannot use the review of a finished handover.
+/// A stale answer pauses admission, while two consecutive moves end the handover permanently.
 #[test]
-fn moved_handover_without_a_new_vote_is_not_queued() {
-    exercise_moved_handover(false);
-}
-
-/// A fresh vote on a green replacement is judged as an ordinary pull request.
-#[test]
-fn moved_handover_with_a_new_vote_is_queued_normally() {
-    exercise_moved_handover(true);
-}
-
-/// Move both the forge listing and its exact detail without changing the writer's old head.
-fn exercise_moved_handover(fresh_vote: bool) {
-    let mut fixture = Fixture::new();
-    let old = fit(&mut fixture, 1);
-    let path = hand_over(&fixture, 1, &old, true);
-    fixture.forge.pulls.clear();
-    let new = fixture.pull(1, &[("src/new.txt", "new fixture\n")]);
-    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
-    if fresh_vote {
+fn a_moved_handover_ends_after_two_ticks_and_needs_a_new_handover() {
+    for selection in [Selection::None, Selection::Pull(1), Selection::Batches] {
+        let mut fixture = Fixture::new();
+        let old = fit(&mut fixture, 1);
+        let path = hand_over(&fixture, 1, &old, true);
+        let original = std::mem::take(&mut fixture.forge.pulls);
+        let new = fixture.pull(1, &[("src/new.txt", "new fixture\n")]);
         fixture.review(&new, "openai", "VERDICT: PASS");
-    }
-    let tick = fixture.run(true).unwrap();
-    assert_eq!(tick["pulls"][0]["head"], new);
-    if fresh_vote {
-        assert_eq!(refusals(&tick, 1), Vec::<String>::new(), "{tick}");
-        assert_eq!(tick["pulls"][0]["queued"], true);
-        assert_eq!(fixture.asked(), [1]);
-        assert!(fixture.calls[0].iter().any(|arg| arg == "--apply"));
-    } else {
-        assert_eq!(refusals(&tick, 1), ["no-vote"], "{tick}");
-        assert!(fixture.asked().is_empty());
-    }
-    let ended = run_record(&path);
-    assert_eq!(ended["state"], "ended");
-    assert_eq!(ended["reason"], "head-moved");
-    assert_eq!(ended["reviewed_head"], old);
-    assert_eq!(ended["replacement_head"], new);
-    fixture.now += 60;
-    let tick = fixture.run(true).unwrap();
-    assert_eq!(tick["pulls"][0]["head"], new);
-    assert_eq!(run_record(&path), ended);
-}
+        let replacement = fixture.forge.pulls.clone();
+        let tick = |fixture: &mut Fixture, head: &str, pulls: &[Value]| {
+            fixture.now += 60;
+            fixture.forge.pulls = pulls.to_vec();
+            fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(head);
+            fixture.run_selected(true, selection, false).unwrap()
+        };
 
-/// A temporarily moved head can use its own saved batch vote again when it returns.
-#[test]
-fn a_returning_reviewed_head_can_use_its_handover_again() {
-    let mut fixture = Fixture::new();
-    let old = fit(&mut fixture, 1);
-    let path = hand_over(&fixture, 1, &old, true);
-    let original = fixture.forge.pulls.clone();
-    fixture.forge.pulls.clear();
-    let new = fixture.pull(1, &[("src/new.txt", "new fixture\n")]);
-    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
-    let tick = fixture
-        .run_selected(true, Selection::Batches, false)
-        .unwrap();
-    assert_eq!(tick["pulls"][0]["head"], new);
-    assert_eq!(run_record(&path)["state"], "ended");
-    assert!(applied(&fixture).is_empty());
+        let moved = tick(&mut fixture, &new, &original);
+        assert_eq!(refusals(&moved, 1), ["head-moved"]);
+        assert!(!path.exists());
+        assert!(applied(&fixture).is_empty());
 
-    fixture.forge.pulls = original;
-    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(old);
-    let tick = fixture
-        .run_selected(true, Selection::Batches, false)
-        .unwrap();
-    assert_eq!(tick["pulls"][0]["head"], old);
-    assert_eq!(tick["pulls"][0]["act"], true);
-    assert_eq!(applied(&fixture), [1]);
+        // A good tick breaks the streak. Keep it out of the queue while the next move is tested.
+        fixture.admission = Admission::Refuses;
+        let returned = tick(&mut fixture, &old, &original);
+        assert_eq!(refusals(&returned, 1), ["deploy"]);
+        assert_eq!(applied(&fixture), [1]);
+        fixture.calls.clear();
+        assert!(!path.exists());
+
+        fixture.admission = Admission::Queues;
+        let moved = tick(&mut fixture, &new, &replacement);
+        assert_eq!(refusals(&moved, 1), ["head-moved"]);
+        assert!(!path.exists());
+        assert!(applied(&fixture).is_empty());
+        assert_eq!(
+            refusals(&tick(&mut fixture, &new, &replacement), 1),
+            ["head-moved"]
+        );
+        let ended = run_record(&path);
+        assert_eq!(ended["state"], "ended");
+        assert_eq!(ended["reviewed_head"], old);
+        assert_eq!(ended["replacement_head"], new);
+        assert_eq!(
+            refusals(&tick(&mut fixture, &old, &original), 1),
+            ["head-moved"]
+        );
+        assert_eq!(run_record(&path), ended);
+        assert!(applied(&fixture).is_empty());
+
+        receipt(&fixture, "run-new", 1, &old, true, "2026-12-26T13:00:00Z");
+        tick(&mut fixture, &old, &original);
+        assert_eq!(applied(&fixture), [1]);
+        assert_eq!(run_record(&path), ended);
+    }
 }
 
 /// Unset selection preserves ordinary queueing and invalid selection sends nothing.

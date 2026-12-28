@@ -7,10 +7,52 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
-/// The positive path publishes the accepted head and its receipt together.
+/// Publish the real native review's acceptance and recover the exact PR after a crash.
+#[cfg(unix)]
 #[test]
 fn accepted_review_reaches_the_lane_push() {
-    try_publication(false, None);
+    use pg_worker_core::run::chain_record::{self, Vote};
+    let node = concat!(module_path!(), "::accepted_review_reaches_the_lane_push");
+    super::chain_tests::isolated_actions(
+        node.split_once("::").unwrap().1,
+        "push-restart",
+        |actions, args| {
+            let state = actions.host.state.clone();
+            let tools = state.join("tools");
+            let record_path = actions.host.record_path.clone();
+            let outcome = super::chain_tests::run_command_with_clock(actions, &args, &mut || {
+                let stop = tools.join("fixture-stop-supervisor");
+                let vote = chain_record::read::<Vote>(&state, "run-fixture").unwrap();
+                if let Some(vote) =
+                    vote.filter(|vote| vote.common.state == "accepted" && !stop.exists())
+                {
+                    let head = &vote.detail.head;
+                    let body =
+                        format!("Plan-Item: demo:ONE\nReview-Run: demo:ONE run-accepted {head}");
+                    super::landing::fixture_github(&tools, head, &body);
+                    fs::write(stop, std::process::id().to_string()).unwrap();
+                }
+                chrono::Utc::now().timestamp_millis()
+            });
+            assert_eq!(outcome["outcome"], "queued");
+            let record = commands::read_record(&record_path).unwrap();
+            let head = record["final_head"].as_str().unwrap();
+            assert_eq!(record["pull_request"]["number"], 7);
+            assert_eq!(record["pull_request"]["reviewed_head"], head);
+            assert_eq!(record["review"]["run_id"], "run-accepted");
+            assert_eq!(record["reviews"][0]["head_acceptance"]["head"], head);
+            let created = fs::read_to_string(tools.join("fixture-pr-created")).unwrap();
+            let review_starts = fs::read_to_string(state.join("review-starts")).unwrap();
+            let pushed_head = git(
+                &state.join("origin.git"),
+                &["rev-parse", "refs/heads/lane/fixture"],
+            );
+            assert_eq!(created.matches("pr create ").count(), 1);
+            assert_eq!(review_starts, "start\n");
+            assert_eq!(fs::read_to_string(state.join("turn-count")).unwrap(), "1");
+            assert_eq!(pushed_head, head);
+        },
+    );
 }
 
 /// Protected policy refusal happens before both Git transport and draft PR creation.
@@ -222,20 +264,19 @@ printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch
     if !refuse {
         super::landing::write_fixture_vote(root.path(), &base, &head);
     }
-    if refuse || lose_claim.is_some() {
-        match lose_claim {
-            Some("ls-remote") => {
-                write_private_executable(
-                    tools.join("git"),
-                    r#"#!/bin/sh
+    match lose_claim {
+        Some("ls-remote") => {
+            write_private_executable(
+                tools.join("git"),
+                r#"#!/bin/sh
 if [ "$1" = ls-remote ]; then touch "${0%/*}/pg.ended"; fi
 PATH=/usr/bin:/bin exec git "$@"
 "#,
-                );
-            }
-            Some("pr-view") => write_private_executable(
-                tools.join("gh"),
-                r#"#!/bin/sh
+            );
+        }
+        Some("pr-view") => write_private_executable(
+            tools.join("gh"),
+            r#"#!/bin/sh
 case "$*" in
 *"GET --paginate repos/demo/repo/pulls"*)
     touch "${0%/*}/pg.ended"
@@ -246,115 +287,71 @@ case "$*" in
 *) exit 99;;
 esac
 "#,
-            ),
-            _ => {}
-        }
-        use pg_spawnd::{
-            step_runner::{Inputs, Limits, Outcome, Runner},
-            step_runner_log::StepLog,
-        };
-        let worktree = repo.to_str().unwrap();
-        let brief = brief.to_str().unwrap();
-        let inputs = Inputs {
-            repo: "demo/repo".into(),
-            batch_key: "fixture".into(),
-            items: items.clone(),
-            base: base.clone(),
-            brief: brief.into(),
-        };
-        let steps = [
-            json!({"type":"claim","items":items,"result":{"status":"completed","output":claim}}),
-            json!({"type":"worktree","base":base,"claim":claim.claim,"result":{"status":"completed","output":{"worktree":worktree}}}),
-            json!({"type":"write","worktree":worktree,"brief":brief,"result":{"status":"completed","output":{"head":head,"session":"fixture-session"}}}),
-            json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":checks}}),
-            json!({"type":"review","head":head,"stamp":checks.stamp,"result":{"status":"completed","output":accepted}}),
-        ];
-        let rows: Vec<_> = steps.into_iter().enumerate().map(|(index, step)| {
+        ),
+        _ => {}
+    }
+    use pg_spawnd::{
+        step_runner::{Inputs, Limits, Outcome, Runner},
+        step_runner_log::StepLog,
+    };
+    let worktree = repo.to_str().unwrap();
+    let brief = brief.to_str().unwrap();
+    let inputs = Inputs {
+        repo: "demo/repo".into(),
+        batch_key: "fixture".into(),
+        items: items.clone(),
+        base: base.clone(),
+        brief: brief.into(),
+    };
+    let steps = [
+        json!({"type":"claim","items":items,"result":{"status":"completed","output":claim}}),
+        json!({"type":"worktree","base":base,"claim":claim.claim,"result":{"status":"completed","output":{"worktree":worktree}}}),
+        json!({"type":"write","worktree":worktree,"brief":brief,"result":{"status":"completed","output":{"head":head,"session":"fixture-session"}}}),
+        json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":checks}}),
+        json!({"type":"review","head":head,"stamp":checks.stamp,"result":{"status":"completed","output":accepted}}),
+    ];
+    let rows: Vec<_> = steps.into_iter().enumerate().map(|(index, step)| {
             json!({"step":step,"stage":{"step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})
         }).collect();
-        let saved = serde_json::from_value(
-            json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
-        )
-        .unwrap();
-        let mut runner = Runner::resume(
-            inputs,
-            Limits {
-                attempts: 1,
-                ..Limits::default()
-            },
-            saved,
-        )
-        .unwrap();
-        let mut sink = StepLog {
-            path: run.join("push-outcome.json"),
-            journal_repo: None,
-            item_keys: vec![],
-            base,
-        };
-        let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
-        let reason = if refuse {
-            "missing Writer trailer"
-        } else {
-            "claim on demo:ONE"
-        };
-        assert!(
-            matches!(outcome, Outcome::Failed { step: "push", reason: ref error, .. }
-            if error.contains(reason)),
-            "{outcome:?}"
-        );
-        let recorded = fs::read_to_string(sink.path).unwrap();
-        assert!(recorded.contains(reason), "{recorded}");
-        let refs = git(
-            &root.path().join("origin.git"),
-            &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"],
-        );
-        assert_eq!(refs.is_empty(), lose_claim != Some("pr-view"), "{refs}");
-        assert!(!tools.join("gh.called").exists());
-        assert_progress(&run, "reviewed", &head);
-        return;
-    }
-    let body = actions.pull_request_body(&head).unwrap();
-    super::landing::fixture_github(&tools, &head, &body);
-    let pushed = actions
-        .push(&head, &checks.stamp, &accepted.review)
-        .unwrap();
-    assert_eq!(pushed.pr, 7);
-    assert_progress(&run, "pushed", &head);
-    assert_eq!(
-        git(
-            &root.path().join("origin.git"),
-            &["rev-parse", "refs/heads/lane/fixture"]
-        ),
-        head
-    );
-    assert_eq!(actions.record["review"]["verdict"], "ACCEPT");
-    assert_eq!(
-        actions.record["reviews"][0]["head_acceptance"]["head"],
-        head
-    );
-    assert!(tools.join("gh.called").is_file());
-
-    let ci = actions.ci_class(&head, pushed.pr).unwrap();
-    assert!(matches!(
-        ci.classification,
-        pg_worker_core::batch_steps::Classification::Green
-    ));
-    assert_eq!(
-        ci.evidence,
-        LandingCi::Workflow {
-            run: 19,
-            attempt: 2
-        }
-    );
-    actions.handover(&head, pushed.pr, &ci.evidence).unwrap();
-    let receipt = pg_worker_core::run::chain_record::read::<
-        pg_worker_core::run::chain_record::Landing,
-    >(root.path(), "run-fixture")
-    .unwrap()
+    let saved = serde_json::from_value(
+        json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
+    )
     .unwrap();
-    assert_eq!(receipt.common.state, "handed over");
-    assert_eq!(receipt.detail.reviewed_head, head);
-    assert_eq!(receipt.detail.number, pushed.pr);
+    let mut runner = Runner::resume(
+        inputs,
+        Limits {
+            attempts: 1,
+            ..Limits::default()
+        },
+        saved,
+    )
+    .unwrap();
+    let mut sink = StepLog {
+        path: run.join("push-outcome.json"),
+        journal_repo: None,
+        item_keys: vec![],
+        base,
+    };
+    let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
+    let reason = if refuse {
+        "missing Writer trailer"
+    } else {
+        "claim on demo:ONE"
+    };
+    assert!(
+        matches!(outcome, Outcome::Failed { step: "push", reason: ref error, .. }
+            if error.contains(reason)),
+        "{outcome:?}"
+    );
+    let recorded = fs::read_to_string(sink.path).unwrap();
+    assert!(recorded.contains(reason), "{recorded}");
+    let refs = git(
+        &root.path().join("origin.git"),
+        &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"],
+    );
+    assert_eq!(refs.is_empty(), lose_claim != Some("pr-view"), "{refs}");
+    assert!(!tools.join("gh.called").exists());
+    assert_progress(&run, "reviewed", &head);
 }
 
 /// Check the evidence available to a reader before the next batch step can run.

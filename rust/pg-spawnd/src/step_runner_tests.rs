@@ -638,24 +638,21 @@ fn shell_steps_create_the_worktree_and_publish_its_exact_green_receipt() {
             "{receipt}"
         );
     }
-    let mut created = false;
-    let pr = draft_pr(
-        "lane/x",
-        Some("main"),
-        "fixture",
-        "checked",
-        |argv| match &argv[2..] {
-            [verb, ..] if verb == "view" && created => Ok("42\n".into()),
+    let mut forge = Vec::new();
+    let pr = draft_pr("lane/x", Some("main"), "fixture", "checked", |argv| {
+        forge.push(argv.join(" "));
+        match &argv[2..] {
+            [verb, ..] if verb == "view" && forge.len() == 3 => Ok("42\n".into()),
             [verb, ..] if verb == "view" => Err("no pull request".into()),
-            [verb, draft, ..] if verb == "create" && draft == "--draft" => {
-                created = true;
-                Ok(String::new())
-            }
+            [verb, ..] if verb == "create" => Ok(String::new()),
             _ => panic!("{argv:?}"),
-        },
-    )
+        }
+    })
     .unwrap();
-    assert!(created);
+    assert!(
+        forge[1].contains("pr create --draft --head lane/x"),
+        "{forge:?}"
+    );
     assert_eq!(pr, 42);
 }
 
