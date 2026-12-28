@@ -55,6 +55,13 @@ impl Host for RowHost {
 /// Start a row on old main, then merge the newer protected decisions main into the row branch.
 #[test]
 fn computed_publication_handles_row_branches_updated_from_main() {
+    row_branches_updated_from_main(|root| {
+        g(root, &["remote", "add", "origin", "."]);
+    });
+}
+
+/// Check both the stale close and the pending merge against the selected origin.
+fn row_branches_updated_from_main(install_origin: impl FnOnce(&Path)) {
     let fx = Fx::new();
     let root = fx.path();
     let mut evidence = crate::land::go_verify_tests::green();
@@ -80,7 +87,7 @@ fn computed_publication_handles_row_branches_updated_from_main() {
     g(root, &["switch", "-qc", &current, "main"]);
     g(root, &["merge", "-q", "--no-edit", &introduced]);
     let head = g(root, &["rev-parse", "HEAD"]);
-    g(root, &["remote", "add", "origin", "."]);
+    install_origin(root);
     let f = Finish {
         pr: evidence.pr,
         repo: root.into(),
@@ -184,3 +191,7 @@ fn computed_publication_branch_changes_with_its_bound_snapshot() {
     assert_ne!(first, row_branch(42, 7, &"b".repeat(40), &row));
     assert_ne!(first, row_branch(42, 7, &"a".repeat(40), "another row"));
 }
+
+#[cfg(unix)]
+#[path = "go_publish_https_tests.rs"]
+mod https;

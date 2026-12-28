@@ -1,6 +1,7 @@
 //! Split, transfer and export immutable decision log bytes.
 use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIMIT};
 use crate::land::finish_row;
+use pg_worker_core::{host_command, remote_auth};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io::Write, path::Path, time::Duration};
 
@@ -64,20 +65,95 @@ pub(super) fn parts(log: &str, blob: &str) -> Result<Vec<Part>, String> {
 
 /// Read the next unreserved ID within the caller's Git time budget.
 pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String> {
-    let mut git = crate::land::git::command(repo, None);
-    git.args(["ls-remote", "--refs", "origin", "refs/decision-ids/*"]);
-    let refusal = "cannot read remote decision reservations";
-    let output = pg_worker_core::host_command::capture_with_stdout_limit(
-        &mut git,
+    let refs = data_origin(
+        repo,
+        &["ls-remote", "--refs", "origin", "refs/decision-ids/*"],
         timeout,
-        DOCUMENT_LIMIT as usize,
     )
-    .map_err(|_| refusal)?;
+    .map_err(|reason| format!("cannot read remote decision reservations: {reason}"))?;
+    reservation_floor(&refs)
+}
+
+/// Read the data origin with the caller's credential helpers and bounded, private diagnostics.
+pub(crate) fn data_origin(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    let mut git = remote_auth::git_command(repo, None);
+    git.env("LC_ALL", "C")
+        .env_remove("SSH_ASKPASS")
+        .args([
+            "--no-replace-objects",
+            "-c",
+            "core.hooksPath=/dev/null",
+            "-c",
+            "core.askPass=",
+            "-c",
+            "fetch.recurseSubmodules=false",
+        ])
+        .args(args);
+    // The bounded runner removes inherited GIT_* overrides, including repository paths,
+    // and turns off terminal prompts. HOME and the credential configuration stay available.
+    let output =
+        host_command::capture_with_stdout_limit(&mut git, timeout, DOCUMENT_LIMIT as usize)
+            .map_err(|error| match error.kind() {
+                std::io::ErrorKind::TimedOut => "data origin timed out",
+                _ if error.to_string() == "command output too large" => {
+                    "data origin answer is too large"
+                }
+                _ => "could not run Git for the data origin",
+            })?;
     if !output.status.success() {
-        return Err(refusal.into());
+        return Err(origin_failure(output.status.code(), &output.stderr).into());
     }
-    let refs = std::str::from_utf8(&output.stdout).map_err(|_| refusal)?;
-    reservation_floor(refs)
+    String::from_utf8(output.stdout)
+        .map(|stdout| stdout.trim().to_owned())
+        .map_err(|_| "data origin returned an unreadable answer".into())
+}
+
+/// Translate Git's transport diagnostics without returning server text, URLs or credentials.
+fn origin_failure(status: Option<i32>, stderr: &[u8]) -> &'static str {
+    let diagnostic = String::from_utf8_lossy(stderr).to_ascii_lowercase();
+    let says = |markers: &[&str]| markers.iter().any(|marker| diagnostic.contains(marker));
+    if says(&[
+        "could not read username",
+        "could not read password",
+        "terminal prompts disabled",
+    ]) {
+        "data origin needs a Git login"
+    } else if says(&[
+        "authentication failed",
+        "invalid username or password",
+        "permission denied (",
+        "returned error: 401",
+        "returned error: 403",
+    ]) {
+        "data origin login was refused"
+    } else if says(&[
+        "could not resolve",
+        "failed to connect",
+        "connection refused",
+        "connection reset",
+        "connection timed out",
+        "operation timed out",
+        "ssl certificate",
+        "ssl connect",
+        "tls connection",
+        "certificate verification",
+        "empty reply from server",
+    ]) {
+        "could not connect to the data origin"
+    } else if status == Some(2)
+        || says(&[
+            "couldn't find remote ref",
+            "not our ref",
+            "repository not found",
+            "invalid server response",
+            "protocol error",
+            "returned error:",
+        ])
+    {
+        "data origin did not return the requested Git answer"
+    } else {
+        "Git could not read the data origin"
+    }
 }
 
 /// Return the next ID after the highest reservation advertised by the remote.

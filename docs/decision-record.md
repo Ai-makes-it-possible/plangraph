@@ -40,15 +40,15 @@ plangraph decision import --data-repo DIR --commit SHA [--next N] [--apply]
 plangraph decision export [--out FILE] [--partial]
 ```
 
-Import previews the pinned log, its SHA-256, its line counts and the next ID. That ID
-includes reservations on the data repository's origin. Use `--next` for separately
-reserved ranges. With `--apply`, the command checks that the forge shows no open
-decision or GO row pull requests, then stages the log in line-sized batches. For
-both router and all-project L1 imports, the Keeper fetches its configured protected
-main and verifies the requested commit and bytes against that tip. It refuses an
-unavailable proof or a newer receipt published during the fetch. It publishes only
-when the rebuilt document matches the protected bytes. A replay with the same
-commit, bytes, sequence and effective ID floor returns the current receipt.
+Import previews the pinned log, SHA-256, line counts and next ID. Both modes read origin
+reservations with the caller's noninteractive Git credential helper and a 20-second deadline.
+Errors distinguish login, connection and response failures when Git can identify the cause.
+Use `--next` for separately reserved ranges. With `--apply`, import checks for open decision
+or GO row pull requests before staging line-sized batches. For router and all-project L1
+imports, the Keeper fetches its protected main and checks the requested commit and bytes against
+that tip. It refuses an unavailable proof or a newer receipt published during the fetch.
+It publishes only when the rebuilt document matches the protected bytes. A replay with
+the same commit, bytes, sequence and effective ID floor returns the current receipt.
 An all-project L1 can archive the protected log and its reserved range. Use the
 router profile for a reservation above that range.
 

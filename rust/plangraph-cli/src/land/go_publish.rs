@@ -7,10 +7,18 @@ use super::tick_forge::{Forge, LandingForge};
 use super::train::{Manifest, PartIn};
 use super::{chain, finish_cli, git, go_collect_cli, go_statement};
 use crate::ci_watch::github::{self, Gh, Github};
+use crate::decision_ledger::transfer::data_origin;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
+
+const DATA_GIT_TIMEOUT: Duration = Duration::from_secs(60);
+
+#[path = "go_publish_snapshot.rs"]
+mod snapshot;
+use snapshot::{decision_snapshot, decision_tip};
 
 /// Collect actual READY, replay, CI and item evidence and publish through the existing data PR path.
 pub(super) fn run(
@@ -291,37 +299,6 @@ fn check_keys(
     Ok(())
 }
 
-/// Read the live protected branch without treating a local tracking ref as authority.
-fn decision_tip(repo: &Path) -> Result<String, String> {
-    let refname = "refs/heads/main";
-    let listing = git::out(repo, &["ls-remote", "--exit-code", "origin", refname])?;
-    listing
-        .split_once('\t')
-        .filter(|(sha, name)| chain::full_sha(sha) && *name == refname)
-        .map(|(sha, _)| sha.to_owned())
-        .ok_or("go-publish: decisions main has no exact tip".into())
-}
-
-/// Fetch decisions main and return its content only while it names the fetched commit.
-fn decision_snapshot(repo: &Path) -> Result<(String, String), String> {
-    git::out(
-        repo,
-        &[
-            "fetch",
-            "--quiet",
-            "origin",
-            "refs/heads/main:refs/remotes/origin/main",
-        ],
-    )?;
-    let tip = git::out(repo, &["rev-parse", "refs/remotes/origin/main"])?;
-    if decision_tip(repo)? != tip {
-        return Err("go-publish: decisions main moved during read".into());
-    }
-    let bytes = git::bytes(repo, &["show", &format!("{tip}:{DECISIONS_LOG}")])?;
-    let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    Ok((tip, text))
-}
-
 /// Bind the publication branch to the snapshot and exact row it introduces.
 fn row_branch(decision: u64, pr: u64, tip: &str, row: &str) -> String {
     let digest = format!("{:x}", Sha256::digest(format!("{tip}\n{row}")));
@@ -345,9 +322,17 @@ fn publish_row(
     revalidate: &mut dyn FnMut(&mut dyn Host) -> Result<(), String>,
 ) -> Result<u64, String> {
     let reference = format!("refs/heads/{branch}");
-    let listing = git::out(&f.data_repo, &["ls-remote", "origin", &reference])?;
+    let listing = data_origin(
+        &f.data_repo,
+        &["ls-remote", "origin", &reference],
+        DATA_GIT_TIMEOUT,
+    )?;
     if let Some((head, _)) = listing.split_once('\t') {
-        git::out(&f.data_repo, &["fetch", "--quiet", "origin", head])?;
+        data_origin(
+            &f.data_repo,
+            &["fetch", "--quiet", "origin", head],
+            DATA_GIT_TIMEOUT,
+        )?;
         let range = format!("{tip}..{head}");
         let paths = git::out(&f.data_repo, &["diff", "--name-only", &range])?;
         let raw = git::bytes(&f.data_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
