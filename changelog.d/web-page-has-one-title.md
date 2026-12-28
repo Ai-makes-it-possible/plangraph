@@ -1,1 +1,2 @@
 - Simplify the web pages with single titles, compact Now cards, grouped Telemetry with per-card exports, settings areas, and project wish panels. Telemetry uses five-minute history for short ranges when available. Settings folds repeated names and keeps exact values in details.
+- Group published fix runs with writers and suspend keyboard access to project panels covered by wishes.

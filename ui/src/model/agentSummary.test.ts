@@ -4,6 +4,19 @@ import { readAgents } from "@/data/agents"
 import { indexItems } from "./details"
 import { hostCards } from "./now"
 
+test.each([
+  ["implement", "writer"], ["writer", "writer"], ["fix", "writer"],
+  ["review", "reviewer"], ["reviewer", "reviewer"], ["judge", "reviewer"], ["research", "reviewer"],
+  ["test", "tester"], ["tester", "tester"], ["check", "tester"],
+  ["build", "builder"], ["builder", "builder"],
+  ["coordinate", "coordinator"], ["coordinator", "coordinator"], ["orchestrate", "coordinator"], ["drive", "coordinator"],
+  ["unlisted-role", "not known"],
+])("counts a published %s role as %s", (role, label) => {
+  const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [{ role }] }] })
+  const runs = hostCards(file, [], indexItems([]))[0]!.runs
+  expect(agentSummary(runs, "all")[0]?.counts).toEqual([{ label, count: 1 }])
+})
+
 test("four provider rows persist and every grouping counts each agent once", () => {
   const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [
     { name: "writer-looking-name", runtime: "claude", project: "paper" },

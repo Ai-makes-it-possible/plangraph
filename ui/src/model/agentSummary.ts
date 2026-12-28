@@ -2,11 +2,11 @@ import type { Run } from "./now"
 
 export const PROVIDERS = ["claude", "codex", "agy", "opencode"] as const
 const ROLES = {
-  implement: "writer", writer: "writer",
-  review: "reviewer", reviewer: "reviewer",
-  test: "tester", tester: "tester",
+  implement: "writer", writer: "writer", fix: "writer",
+  review: "reviewer", reviewer: "reviewer", judge: "reviewer", research: "reviewer",
+  test: "tester", tester: "tester", check: "tester",
   build: "builder", builder: "builder",
-  coordinate: "coordinator", coordinator: "coordinator",
+  coordinate: "coordinator", coordinator: "coordinator", orchestrate: "coordinator", drive: "coordinator",
 } as const
 export const GROUPS = ["provider", "project", "type", "all"] as const
 export type AgentGroup = typeof GROUPS[number]

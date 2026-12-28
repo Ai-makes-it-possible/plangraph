@@ -4,7 +4,7 @@ import { DAY, FIVE_MINUTES, type Chart, type Series, type TelemetryRange } from 
 
 type History = ReturnType<typeof readResourceHistory>
 
-/** Resolve only the exact computer and the published disk ordinal. */
+/** Resolve disk metadata from the matching agents publication by computer and ordinal. */
 export function diskDetails(agents: AgentsFile | undefined, history: History | undefined, series: Series) {
   const label = series.label ?? ""
   const prefix = `${series.computer} · `
@@ -17,8 +17,8 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
   const named = published && published.name !== "[redacted]" && hosts?.[0]?.disks?.filter(({ name }) => name === published.name).length === 1
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
-  const matching = drive?.name ? drive.name === named?.name ? named : undefined : sameRelease ? named : undefined
-  return { slot, name: drive?.name ?? matching?.name, capacity: drive?.totalGb ?? (matching?.totalGb || undefined) }
+  const matching = sameRelease ? named : undefined
+  return { slot, name: matching?.name, capacity: matching?.totalGb || undefined }
 }
 
 /** The release publishes one bounded UTC day in five-minute slots. */

@@ -175,6 +175,34 @@ test("wishes come from the same plan and open inside their project", async ({ ap
   await expect(active.getByRole("link", { name: "Tie a ribbon" })).toBeVisible()
 })
 
+test("wide-screen wishes block keyboard access to the covered panel", async ({ app, page }) => {
+  test.skip(page.viewportSize()!.width < 640, "The phone displays wishes as a separate view")
+  const wish = item("alpha", "WISH-LABEL", "open", "SCREENS")
+  const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [wish.key])
+  app.files["plan.json"] = plan([...items, wish, gate])
+  for (const [selection, label] of [["phase=SCREENS", "Close the phase"], ["item=A-5", "Close the item"]] as const) {
+    await app.open(`#/project/alpha?${selection}`)
+    const panel = page.getByTestId("panel")
+    const coveredClose = panel.getByLabel(label)
+    await expect(coveredClose).toBeVisible()
+
+    await page.getByRole("button", { name: "Wishes (1)" }).click()
+    await expect(page.getByRole("button", { name: "Close wishes" })).toBeFocused()
+    await expect(panel).toBeVisible()
+    await page.keyboard.press("Shift+Tab")
+    expect(await panel.evaluate((element) => element.contains(document.activeElement))).toBe(false)
+    await coveredClose.evaluate((element) => (element as HTMLButtonElement).focus())
+    await expect(coveredClose).not.toBeFocused()
+
+    await page.keyboard.press("Escape")
+    await expect(page.getByRole("button", { name: "Wishes (1)" })).toBeFocused()
+    await coveredClose.focus()
+    await expect(coveredClose).toBeFocused()
+    await page.keyboard.press("Enter")
+    await expect(panel).toHaveCount(0)
+  }
+})
+
 test("many short wishes leave projects near the top on a phone", async ({ app, page }) => {
   const wishes = Array.from({ length: 28 }, (_, i) => item("plangraph", `WISH-${i}`, "open", "BOX", [], {
     title: `Fold sample ${i}`,

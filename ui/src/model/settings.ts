@@ -3,8 +3,6 @@ import { duration, instant, secondsSince } from "@/lib/format"
 
 /** The subjects the owner asks about first; others follow by name. */
 const ORDER = ["Places and limits", "Models", "Time spans", "Who may write", "Computers", "Builds", "Page", "Routes", "Not in the list"]
-/** Groups with many rows that are seldom read. */
-export const CLOSED = new Set(["Routes", "Not in the list"])
 
 export interface SettingGroup {
   subject: string

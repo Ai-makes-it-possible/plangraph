@@ -248,7 +248,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   )
   // A cancelled item has no box and no phase panel; its details stand alone.
   const alone = !phase && marked !== null && (
-    <aside tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
+    <aside inert={wishesOpen} tabIndex={-1} data-testid="panel" aria-label="Item" className="absolute inset-0 z-10 flex flex-col bg-card sm:static sm:w-80 sm:shrink-0 sm:border-l xl:w-[26rem]">
       <Button variant="ghost" size="icon-lg" className="mt-1 mr-2 self-end" aria-label="Close the item" onClick={closeItem}>
         <X />
       </Button>
@@ -260,7 +260,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
   useEffect(() => {
     if (!covered && !entering.current) return
     const panel = stage?.querySelector<HTMLElement>('[data-testid="panel"]')
-    if (!panel) return
+    if (!panel || panel.inert) return
     entering.current = false
     if (panel.contains(document.activeElement)) return
     if (covered && document.activeElement instanceof HTMLElement && document.activeElement !== document.body) before.current = document.activeElement
@@ -384,6 +384,7 @@ export function ProjectPage({ items, groups, deployment, route, address, answers
             hue={tree.groups.find((g) => g.id === phase.group)!.hue}
             marked={marked}
             graph={route.graph}
+            inert={wishesOpen}
             setGraph={(graph) => go({ graph })}
             mark={(item) => go({ item: item.id, graph: false })}
             details={details}

@@ -16,7 +16,7 @@ The owner's choice of React and TypeScript below `ui/` (D-7467), the item text o
 
 ## State and ownership
 
-`agents.json` owns the runs and resource readings. The older plan agent list and fleet samples are fallbacks. The address keeps the agent grouping. Provider is the default with claude, codex, agy and opencode in that order. Project, Type and All count the same agents in different rows. A provider without agents shows its name in a quiet 28 px row. Icons distinguish waits, silence and old readings. A hand marks a group with work awaiting the owner, and opening the group reveals the link to the question. Role names come from the published role field, and missing or unrecognised roles count as Not known. Open a group for agent names, models, state, running time and links to work.
+`agents.json` owns the runs and resource readings. The older plan agent list and fleet samples are fallbacks. The address keeps the agent grouping. Provider is the default with claude, codex, agy and opencode in that order. Project, Type and All count the same agents in different rows. A provider without agents shows its name in a quiet 28 px row. Icons distinguish waits, silence and old readings. A hand marks a group with work awaiting the owner, and opening the group reveals the link to the question. Roles come from the published field. Fix runs count as writers, judge and research runs as reviewers, checks as testers, and orchestrate and drive runs as coordinators. Missing or unrecognised roles count as Not known. Open a group for agent names, models, state, running time and links to work.
 
 ## Call paths
 

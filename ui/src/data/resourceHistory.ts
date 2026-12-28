@@ -7,7 +7,7 @@ export interface HostHistory {
   host: string | null
   cpu: (number | null)[]
   memory: (number | null)[]
-  disks: { index: number; name?: string; totalGb?: number; values: (number | null)[] }[]
+  disks: { index: number; values: (number | null)[] }[]
 }
 
 /** Keep null slots in their original positions and cap the work per series. */
@@ -30,9 +30,7 @@ export function readResourceHistory(value: unknown) {
         const d = raw(disk)
         const at = num(d.index)
         if (at === null) return []
-        const name = str(d.name)
-        const totalGb = num(d.total_gb)
-        return [{ index: at, values: samples(d.values), ...(name && { name }), ...(totalGb && totalGb > 0 && { totalGb }) }]
+        return [{ index: at, values: samples(d.values) }]
       })
       return [{ index, host: str(row.host), cpu: samples(row.cpu), memory: samples(row.memory), disks }]
     }),
