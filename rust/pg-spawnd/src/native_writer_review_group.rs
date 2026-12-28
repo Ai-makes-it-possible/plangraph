@@ -310,14 +310,16 @@ pub(crate) fn verdict(
             return Err(format!("review seats share reviewer family {reviewer}"));
         }
         let mut result = review_record_verdict(state, seat, head, paths, Some(leg_id))?;
-        result["served_family"] = seat["served_family"].clone();
-        result["served_model"] = seat["served_model"].clone();
-        // Without a served-family witness, the eligible reservation supplies the family.
-        result["witness_kind"] = if served.is_some() {
-            seat["witness_kind"].clone()
-        } else {
-            json!("unwitnessed")
-        };
+        if result["witness_kind"].is_null() {
+            result["served_family"] = seat["served_family"].clone();
+            result["served_model"] = seat["served_model"].clone();
+            // Without a served-family witness, the eligible reservation supplies the family.
+            result["witness_kind"] = if served.is_some() {
+                seat["witness_kind"].clone()
+            } else {
+                json!("unwitnessed")
+            };
+        }
         if let Some(served) = served.filter(|served| *served != family) {
             result["family_note"] =
                 json!(format!("review seat assigned to {family} served {served}"));

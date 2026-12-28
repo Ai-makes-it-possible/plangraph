@@ -839,6 +839,7 @@ fn batch_context(context: &mut Value, log: &Path) {
     }
 }
 
+/// Judge a terminal review and retain any recovered Python harness proof with its verdict.
 pub(crate) fn review_record_verdict(
     state: &Path,
     record: &Value,
@@ -849,7 +850,14 @@ pub(crate) fn review_record_verdict(
     if record["review_group"]["manifest_digest"].is_string() {
         return Err("a split review seat requires a joined receipt".into());
     }
-    scoped_review_record_verdict(state, record, head, paths, expected_leg)
+    let mut verdict = scoped_review_record_verdict(state, record, head, paths, expected_leg)?;
+    if let Some(witness) = crate::review_retry::recover_python_witness(state, record)? {
+        verdict["served_model"] = witness["model"].clone();
+        verdict["served_family"] = witness["family"].clone();
+        verdict["witness_kind"] = witness["kind"].clone();
+        verdict["finish_reason"] = witness["finish_reason"].clone();
+    }
+    Ok(verdict)
 }
 
 /// Validate the native decision using the saved run's guard and exact-head report.

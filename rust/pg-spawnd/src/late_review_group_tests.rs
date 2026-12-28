@@ -1,5 +1,99 @@
 use super::*;
 
+/// Carry Python's native Claude serving proof into the stored run and recovered verdict.
+#[test]
+fn late_python_claude_review_recovers_structured_serving_proof() {
+    let head = "a".repeat(40);
+    let answer =
+        format!("HEAD: {head}\nFILES READ: src/lib.rs\nTESTS: fixture passed\nVERDICT: ACCEPT");
+    for (init, stop, witnessed) in [
+        (Some("claude-sonnet-5-6"), "end_turn", true),
+        (None, "end_turn", false),
+        (Some("claude-sonnet-5-6"), "max_tokens", false),
+        (Some("claude-other"), "end_turn", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let pending = state.join("review.pending.json");
+        let run = state.join("runs/run-claudereview");
+        fs::create_dir_all(&run).unwrap();
+        let log = run.join("live.log");
+        let attempt = json!({"status":"completed","served_model":"claude-sonnet-5-6",
+            "served_family":"claude","served_witness_reason":"claude structured native model metadata",
+            "leg":{"id":"fixture-claude","harness":"claude","family":"claude","model":"requested-claude"}});
+        let mut record = attempt.clone();
+        record.as_object_mut().unwrap().remove("leg");
+        record["run_id"] = json!("run-claudereview");
+        record["role"] = json!("review");
+        record["exit_code"] = json!(0);
+        record["ended"] = json!(100.0);
+        record["host"] = json!("fixture");
+        record["head_sha"] = json!(head);
+        record["live_log"] = json!(log);
+        record["chosen_leg"] = attempt["leg"].clone();
+        record["plan"] = json!({"legs":[attempt["leg"]]});
+        record["attempts"] = json!([attempt]);
+        record["stdout_tail"] = json!(answer);
+        let path = run.join("record.json");
+        fs::write(&path, record.to_string()).unwrap();
+        let init = init.map_or_else(String::new, |model| {
+            format!(
+                "{}\n",
+                json!({"type":"system","subtype":"init","model":model})
+            )
+        });
+        let result = json!({"type":"result","subtype":"success","is_error":false,
+            "stop_reason":stop,"result":answer});
+        fs::write(run.join("claude-stream.jsonl"), format!("{init}{result}\n")).unwrap();
+        fs::write(log, format!("fixture stderr\n{init}{result}\n")).unwrap();
+        save_pending(
+            &pending,
+            &json!({"head":head,"run_id":"run-claudereview",
+            "changed_paths":["src/lib.rs"],"expected_leg":"fixture-claude"}),
+        )
+        .unwrap();
+
+        let vote = recover(state, &pending, &head).unwrap().unwrap();
+        assert_eq!(vote["verdict"], "ACCEPT", "{vote}");
+        let saved = crate::records::read_record_file(&path).ok().unwrap();
+        if witnessed {
+            let expected = json!({"kind":"native_harness","family":"anthropic",
+                "model":"claude-sonnet-5-6","finish_reason":"end_turn"});
+            assert_eq!(
+                crate::checked_run_result::serving_witness(&saved["attempts"][0]),
+                Some(expected)
+            );
+            for key in [
+                "served_family",
+                "served_model",
+                "witness_kind",
+                "finish_reason",
+            ] {
+                assert_eq!(vote[key], saved[key]);
+                assert_eq!(saved[key], saved["attempts"][0][key]);
+            }
+            let group = json!({"seat_group":format!("seats-{}", "b".repeat(32)),"seats":[record]});
+            let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+            let grouped = review_group::verdict(
+                state,
+                &group,
+                &head,
+                &["src/lib.rs".into()],
+                &["openai".into()],
+                Some(&source),
+            )
+            .unwrap();
+            assert_eq!(grouped["verdict"], "ACCEPT");
+            assert_eq!(grouped["seats"][0]["served_family"], "anthropic");
+            assert_eq!(grouped["seats"][0]["witness_kind"], "native_harness");
+            assert_eq!(grouped["seats"][0]["finish_reason"], "end_turn");
+        } else {
+            assert_eq!(saved, record);
+            assert!(vote["witness_kind"].is_null());
+        }
+    }
+}
+
 #[test]
 fn pending_smart_group_resumes_with_the_settled_pair() {
     let dir = tempfile::tempdir().unwrap();

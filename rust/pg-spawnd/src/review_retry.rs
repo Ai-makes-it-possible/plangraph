@@ -677,7 +677,7 @@ fn clear_terminal_review(record: &mut RunRecord) {
 }
 
 mod witness;
-pub(crate) use witness::witness;
+pub(crate) use witness::{recover_python_witness, witness};
 
 #[cfg(test)]
 #[path = "review_retry_tests.rs"]

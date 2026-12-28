@@ -65,13 +65,21 @@ one. Use `CLASS HEAD/N | class | searched: files and symbols | none` or replace
 `none` with the number of sibling fixes followed by `more fixed`. The fix
 receipt stays incomplete if any row is missing, duplicate, or malformed.
 
-A native writer admitted as a fix round has no verdict file: its first saved internal review counts as its own verdict and its later turns follow it, each counted once; without saved turns the verdict file is still required. A replan splits any slice whose file list would pass the Keeper's 2000-character note cap into consecutive slices, and refuses the plan with `replan_plan_invalid` when one path alone cannot fit.
+A native writer admitted as a fix round uses its first saved internal review as
+its own verdict. Its later turns follow it, each counted once. Without saved
+turns, admission normally requires a verdict file. A replan splits any slice
+whose file list would pass the Keeper's 2000-character note cap into consecutive
+slices and refuses the plan with `replan_plan_invalid` when one path alone cannot fit.
 
 Before the next writer starts, admission reads prior verdict files and saves
 immutable `runs/<writer-run-id>/round-verdict.json` snapshots. Missing required
 verdicts and invalid, oversized, or mismatched verdicts refuse admission.
 Check-driven fixes may omit the verdict path and contribute zero review
 blockers in that case.
+If a native batch ends after two unusable reader answers or an expired reader
+wait, admission can proceed when the verdict file is absent. The writer round
+still counts toward the cap and is skipped for review progress and HIGH-file
+churn. A saved verdict still goes through the usual validation.
 
 ## Admission and replanning
 

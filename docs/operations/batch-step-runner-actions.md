@@ -40,4 +40,8 @@ The native batch review step gives an unusable answer one more reading of the sa
 
 The step saves the launch card identity before dispatch and checks the run store for a matching receipt if the acknowledgement is lost. A settled failed launch leaves its cause in `waiting.reason` and advances the review route. When the route has no available seat, the step retries with increasing pauses within the one-hour review limit. An unsettled launch holds the seat until the run store resolves it or the wait expires.
 
+The writer run keeps the terminal reason if both answers are unusable or the
+reader wait expires. Admission uses that reason to allow a later writer start
+when the failed reading left no verdict file.
+
 The batch reader can find uncollected symbols and callers in the checkout. Its prompt includes up to forty quoted, redacted lines from the exact-head fast-check log.

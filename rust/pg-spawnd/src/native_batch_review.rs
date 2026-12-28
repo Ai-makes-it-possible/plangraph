@@ -13,8 +13,20 @@ const WINDOW: Duration = Duration::from_secs(if cfg!(test) {
 } else {
     60 * super::review::REVIEW_MINUTES as u64
 });
+const UNUSABLE_ANSWERS: &str = "unusable batch review of ";
+const READER_WAIT_EXPIRED: &str = "batch review wait expired: ";
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_secs(15);
+
+/// Recognize the terminal reader failures already persisted by the batch step runner.
+pub(crate) fn ended_without_review(record: &Value) -> bool {
+    record["run_kind"] == "native-codex"
+        && record["batch_steps_file"].is_string()
+        && record["status"] == "failed"
+        && record["reason"].as_str().is_some_and(|reason| {
+            reason.starts_with(UNUSABLE_ANSWERS) || reason.starts_with(READER_WAIT_EXPIRED)
+        })
+}
 
 pub(in crate::native_writer_host) struct BatchReview {
     path: PathBuf,
@@ -108,7 +120,7 @@ impl BatchReview {
                     })
                     .collect();
                 self.row["failure"] = json!(format!(
-                    "unusable batch review of {}: {}",
+                    "{UNUSABLE_ANSWERS}{}: {}",
                     self.row["head"],
                     reasons.join("; ")
                 ));
@@ -339,7 +351,7 @@ impl BatchReview {
             let reason = self.row["waiting"]["reason"]
                 .as_str()
                 .unwrap_or("reader did not reach a terminal status");
-            return Err(format!("batch review wait expired: {reason}"));
+            return Err(format!("{READER_WAIT_EXPIRED}{reason}"));
         }
         Ok(())
     }

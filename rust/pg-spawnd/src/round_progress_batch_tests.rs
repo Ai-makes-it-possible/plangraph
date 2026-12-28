@@ -195,3 +195,59 @@ fn a_fix_admitted_native_run_without_saved_turns_still_needs_its_verdict() {
         .message
         .starts_with("round_verdict_missing"));
 }
+
+/// A failed reading releases admission, while existing verdicts keep their authority.
+#[test]
+fn a_failed_batch_reading_requires_no_verdict() {
+    for (reason, declared_path) in [
+        (
+            "unusable batch review of fixture: both answers unusable",
+            false,
+        ),
+        ("batch review wait expired: reader could not start", true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let mut request = json!({"round_cause":"review_finding"});
+        if declared_path {
+            request["round_verdict_file"] = json!(state.join("verdict.json"));
+        }
+        let admitted = admit(state, &card("p:A", request)).ok().unwrap();
+        let mut fields = admitted.fields.clone();
+        fields["run_kind"] = json!("native-codex");
+        fields["batch_steps_file"] = json!(state.join("steps.jsonl"));
+        fields["reason"] = json!(reason);
+        save_run(state, "run-unread", "p:A", &fields, Status::Failed);
+        drop(admitted);
+
+        let next = card("p:A", json!({}));
+        match admit(state, &next) {
+            Ok(admission) => {
+                assert_eq!(admission.fields["writer_round"], 2);
+                assert_eq!(admission.fields["previous_confirmed_blockers"], json!([]));
+            }
+            Err(error) => panic!("{}", error.into_error_data().message),
+        }
+
+        let verdict = json!({"writer_run_id":"run-unread","item_key":"p:A","pr":null,
+            "verdict":"ACCEPT","findings":[]});
+        let snapshot = state.join("runs/run-unread/round-verdict.json");
+        if declared_path {
+            std::fs::write(state.join("verdict.json"), verdict.to_string()).unwrap();
+        } else {
+            let summary = summarize(&verdict, "run-unread", "p:A", &Value::Null)
+                .ok()
+                .unwrap();
+            std::fs::write(&snapshot, summary.to_string()).unwrap();
+        }
+        assert!(admit(state, &next)
+            .err()
+            .unwrap()
+            .into_error_data()
+            .message
+            .starts_with("round_accepted"));
+
+        std::fs::write(snapshot, "{").unwrap();
+        assert!(admit(state, &next).is_err());
+    }
+}

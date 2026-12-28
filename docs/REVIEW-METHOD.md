@@ -345,6 +345,12 @@ finding, outside the `PROCESS:` prefix.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
 
+When Rust consumes a completed review from the Python Claude client, it checks
+the saved harness stream for the model from the init frame and a successful
+terminal result. It saves the `native_harness` witness, the `anthropic` family,
+and the result's finish reason on the run and its completed attempt. A review
+without the required stream evidence gains no serving proof.
+
 ## Attended fix handoff
 
 Run `plangraph review publish-seat --state PATH --run-id ID --head SHA --out PATH`

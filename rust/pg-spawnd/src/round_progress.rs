@@ -115,11 +115,18 @@ fn without_review(round: &Value) -> bool {
     )
 }
 
+/// Only an absent file can be omitted after a reader failure.
+fn verdict_missing(path: &Path) -> bool {
+    path.symlink_metadata()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+}
+
 pub(crate) struct Admission {
     // Held until the run record (or refusal) has been persisted, never across wait().
     _lock: Option<LockGuard>,
     pub fields: Value,
 }
+/// Admit a writer against its batch's saved rounds while holding the ledger lock.
 pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     let untracked = || Admission {
         _lock: None,
@@ -221,6 +228,7 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         let snapshot = run_dir(state, run)
             .map_err(|_| refused("round_history_invalid"))?
             .join("round-verdict.json");
+        let reader_failed = crate::native_writer_host::ended_without_review(record);
         let summary = if record["native_round"] == true {
             let blockers = record["round_blockers"]
                 .as_u64()
@@ -228,21 +236,27 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
             let review_high_files = (record["round_cause"] == REVIEW)
                 .then(|| crate::native_writer::rounds::review_high_files(record));
             json!({"confirmed_blockers":blockers,"review_high_files":review_high_files})
-        } else if snapshot.exists() {
+        } else if snapshot.exists() || (reader_failed && !verdict_missing(&snapshot)) {
             let saved = read_json(&snapshot)?;
             let checked = summarize(&saved["verdict"], run, review_item, round_pr)?;
             if saved != checked {
                 return Err(refused("round_history_invalid"));
             }
             saved
-        } else if let Some(source) = record["round_verdict_file"].as_str() {
-            let summary = summarize(&read_json(Path::new(source))?, run, review_item, round_pr)?;
+        } else if let Some(source) = record["round_verdict_file"]
+            .as_str()
+            .map(Path::new)
+            .filter(|source| !reader_failed || !verdict_missing(source))
+        {
+            let summary = summarize(&read_json(source)?, run, review_item, round_pr)?;
             pg_worker_core::run::record_io::atomic_write_private(
                 &snapshot,
                 summary.to_string().as_bytes(),
             )
             .map_err(|_| refused("round_history_unavailable"))?;
             summary
+        } else if reader_failed {
+            json!({"reader_failed":true})
         } else if matches!(
             record["round_cause"].as_str(),
             Some("red_ci" | "rebase_main" | "fast_check")
@@ -257,10 +271,13 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     let counts: Vec<_> = summaries
         .iter()
         .enumerate()
-        .map(|(index, summary)| {
+        .filter_map(|(index, summary)| {
+            if summary["reader_failed"] == true {
+                return None;
+            }
             if history[index]["native_round"] == true {
                 observed_checks = history[index]["round_failing_checks"].as_u64().unwrap_or(0);
-                return summary["confirmed_blockers"].as_u64().unwrap();
+                return summary["confirmed_blockers"].as_u64();
             }
             observed_checks = history
                 .get(index + 1)
@@ -271,10 +288,12 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
                 })
                 .or_else(|| history[index]["round_failing_checks"].as_u64())
                 .unwrap_or(observed_checks);
-            summary["confirmed_blockers"]
-                .as_u64()
-                .unwrap()
-                .saturating_add(observed_checks)
+            Some(
+                summary["confirmed_blockers"]
+                    .as_u64()
+                    .unwrap()
+                    .saturating_add(observed_checks),
+            )
         })
         .collect();
     if next > MAX_ROUNDS {
@@ -294,13 +313,13 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .last()
         .and_then(|r| r["round_escalation"].as_u64())
         .unwrap_or(0);
-    let mut since = history
+    let since = history
         .iter()
         .position(|r| level != 0 && r["round_escalation"] == level)
         .unwrap_or(0);
     let churn = high_file_churn(summaries.iter().zip(&history).skip(since).map(
         |(summary, round)| {
-            if without_review(round) {
+            if without_review(round) || summary["reader_failed"] == true {
                 return Value::Null;
             }
             if summary["review_high_files"].is_array() {
@@ -318,7 +337,11 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
     if cause == REVIEW && churn {
         return Err(refused(HIGH_FILE_CHURN));
     }
-    let mut reason = stall_reason(&counts, since);
+    let mut progress_since = summaries[..since]
+        .iter()
+        .filter(|summary| summary["reader_failed"] != true)
+        .count();
+    let mut reason = stall_reason(&counts, progress_since);
     let narrow = card["narrow_fix"] == true;
     if batched {
         if let Some(pr) = pr.as_str() {
@@ -326,7 +349,7 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
                 Some(false) => return Err(refused("round_replan_pending")),
                 Some(true) => {
                     level += 1;
-                    since = counts.len();
+                    progress_since = counts.len();
                     reason = None;
                 }
                 None if !narrow => {
@@ -365,7 +388,7 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         _lock: Some(lock),
         fields: json!({"writer_round":next, "batch_key":batch, "round_item_key":item,
         "round_cause":cause, "round_failing_checks":checks, "round_escalation":level,
-        "round_pr":pr, "round_verdict_file":path, "narrow_fix":narrow, "round_progress_since":since,
+        "round_pr":pr, "round_verdict_file":path, "narrow_fix":narrow, "round_progress_since":progress_since,
         "previous_confirmed_blockers":counts}),
     })
 }

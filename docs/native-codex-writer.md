@@ -176,6 +176,9 @@ the witnessed served family or the observed model belongs to a writer family, th
 worker reports which evidence caused the refusal. When the served family differs
 from the assignment and is outside the writer-family set, the verdict and round
 history record both families in the seat's `family_note`.
+When a Python Claude seat still has the structured init and result frames,
+the Rust verdict carries its recovered serving witness in both the single-seat
+and grouped review receipts.
 
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 For a local Codex review, the process monitor reaps the child group before
