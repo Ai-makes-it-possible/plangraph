@@ -53,7 +53,7 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
         );
         for line in stdout
             .lines()
-            .filter(|line| line.starts_with("KEEPER_READ_"))
+            .filter(|line| line.starts_with("KEEPER_READ_") || *line == "jit library missing")
         {
             println!("{line}");
         }
@@ -243,6 +243,20 @@ impl Fixture {
             if question {
                 options.set_item("kind", "question")?;
                 options.set_item("operator", true)?;
+                options.set_item(
+                    "description",
+                    "Why: Check the idle question remains visible.\nHow: Ask which fixture view to keep.\n\nDecision parts:\nRef: decision:D-1\nLive: no",
+                )?;
+                let choices = json!({
+                    "options": [
+                        {"id":"keep","label":"Keep","consequence":"The current view stays visible."},
+                        {"id":"refresh","label":"Refresh","consequence":"The next committed view replaces it."}
+                    ],
+                    "default":"keep",
+                    "blocks":"demo:GOAL"
+                });
+                let choices = py.import("json")?.call_method1("loads", (choices.to_string(),))?;
+                options.set_item("choices", choices)?;
             }
             let key = if question { "Q-TASK" } else { "TASK" };
             let item = util.getattr("defn")?.call((key,), Some(&options))?;

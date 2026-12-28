@@ -1,9 +1,9 @@
 INSERT INTO items (key,project,id,kind,state,title,description,done_criteria,note,owner,
-                   priority,epoch,round,operator,estimate_h)
+                   priority,epoch,round,operator,estimate_h,corrects,fixes)
 SELECT 'demo:K'||n,'demo','K'||n,
        (ARRAY['lane','gate','goal','question','decision','operator_task','loop'])[1+(n-1)%7],
-       CASE WHEN n<=3169 THEN 'done' WHEN n<=5052 THEN 'open'
-            WHEN n<=6580 THEN 'cancelled' WHEN n<=6735 THEN 'claimed' ELSE 'in_review' END,
+       CASE WHEN n<=3169 THEN 'done' WHEN n<=6580 THEN 'open'
+            WHEN n<=6735 THEN 'claimed' ELSE 'in_review' END,
        'Card '||n,
        (SELECT left(string_agg(md5(n::text||':'||line), ' ' ORDER BY line),
                     CASE WHEN n=1 THEN 35000 ELSE 2270+(n%401)-200 END)
@@ -12,7 +12,8 @@ SELECT 'demo:K'||n,'demo','K'||n,
        'Verify the recorded proof and the required review.',
        'Working note for the current epoch.',
        CASE WHEN n%2=0 THEN 'reader' ELSE 'tester' END,n%10,2,2,
-       (n%9=0)::int,1+n%6
+       (n%9=0)::int,1+n%6,
+       CASE WHEN n=1 THEN 'demo:K29' END, CASE WHEN n=1 THEN 'demo:K30' END
 FROM generate_series(1,6738) AS n;
 
 INSERT INTO edges(src,dst)
@@ -21,7 +22,6 @@ FROM generate_series(30,6738) AS n
 CROSS JOIN LATERAL unnest(ARRAY[n-1,1+(n-1)/3]) AS dependency WHERE n%3<>0;
 INSERT INTO keeper_deployed_edges(src,dst)
 SELECT src,dst FROM edges WHERE substring(src from 7)::int%5=0;
-UPDATE items SET corrects='demo:K29', fixes='demo:K30' WHERE key='demo:K1';
 
 INSERT INTO aliases(old_key,new_key)
 SELECT 'demo:OLD'||n,'demo:K'||n FROM generate_series(1,172) AS n;
@@ -44,15 +44,16 @@ SELECT key,2,'commit+ci',jsonb_build_object('prs',jsonb_build_array(proof))::tex
        repeat('verified landing proof ',19),'2023-11-14T00:00:00Z'
 FROM fixture_landings;
 
+-- History precedes its terminal event. Cancelled items lock on the state update below.
 INSERT INTO events(seq,key,ts,actor,type,payload,prev_hash,hash)
 SELECT step*6738+n,i.key,'2023-11-14T00:00:00Z','router',
        CASE step
          WHEN 0 THEN 'item_created' WHEN 1 THEN 'item_defined'
          WHEN 2 THEN 'submitted' WHEN 3 THEN 'review_verdict'
          WHEN 4 THEN CASE WHEN l.key IS NULL THEN 'priority_set' ELSE 'evidence_added' END
-         WHEN 5 THEN CASE i.state WHEN 'done' THEN 'review_passed'
-                                  WHEN 'cancelled' THEN 'cancelled' ELSE 'priority_set' END
-         ELSE 'incident_appended'
+         WHEN 5 THEN 'incident_appended'
+         ELSE CASE WHEN n<=3169 THEN 'review_passed'
+                   WHEN n BETWEEN 5053 AND 6580 THEN 'cancelled' ELSE 'priority_set' END
        END,
        CASE
          WHEN step=0 THEN jsonb_build_object('description',i.description,'title',i.title)
@@ -60,8 +61,8 @@ SELECT step*6738+n,i.key,'2023-11-14T00:00:00Z','router',
          WHEN step=4 AND l.key IS NOT NULL THEN
            jsonb_build_object('kind','commit+ci','verified',true,
                               'ref',jsonb_build_object('prs',jsonb_build_array(l.proof)))
-         WHEN step=5 AND i.state='cancelled' THEN '{"reason":"Fixture cancellation"}'
-         WHEN step=6 THEN '{"text":"Fixture incident"}'
+         WHEN step=5 THEN '{"text":"Fixture incident"}'
+         WHEN step=6 AND n BETWEEN 5053 AND 6580 THEN '{"reason":"Fixture cancellation"}'
          ELSE '{}'
        END::text,
        CASE WHEN step=0 AND n=1 THEN '' ELSE 'fixture-'||(step*6738+n-1) END,
@@ -70,18 +71,24 @@ FROM generate_series(0,6) AS step
 CROSS JOIN generate_series(1,6738) AS n
 JOIN items i ON i.key='demo:K'||n
 LEFT JOIN fixture_landings l ON l.n=n
-WHERE step*6738+n<=47114;
+WHERE step*6738+n<=47114
+ORDER BY step,n;
 
+UPDATE items SET state='cancelled'
+WHERE key IN (SELECT 'demo:K'||n FROM generate_series(5053,6580) AS n);
+
+-- Tie each deployment and its audit to the actual terminal event.
 INSERT INTO keeper_deployment(key,epoch,close_seq,disposition,landing,duties,reason)
-SELECT key,2,5*6738+n,disposition,jsonb_build_array(proof),
+SELECT l.key,2,e.seq,disposition,jsonb_build_array(proof),
        CASE WHEN disposition IN ('pending','deployed') THEN
            jsonb_build_array(jsonb_build_object('host','fixture','unit','keeper',
                        'disposition',disposition)) ELSE '[]'::jsonb END,
        CASE WHEN disposition='unknown' THEN 'ordinary_landed_review' END
-FROM fixture_landings;
+FROM fixture_landings l JOIN events e ON e.key=l.key AND e.type='review_passed';
+
 INSERT INTO keeper_deployment_audit(key,event_seq,kind,detail)
-SELECT key,5*6738+n,'classified',jsonb_build_object('disposition',disposition)
-FROM fixture_landings;
+SELECT key,close_seq,'classified',jsonb_build_object('disposition',disposition)
+FROM keeper_deployment;
 
 INSERT INTO landing_trains(repo,pr,base,head,manifest,merged,cursor)
 SELECT 'demo',n,lpad(to_hex(n-1),40,'0'),head,

@@ -16,8 +16,8 @@ merged count. Open PRs and stale premises can still block a claim.
 On a configured native Keeper, ready and show reuse the finished snapshot for
 their committed read view or read delivery data directly on a cache miss.
 Migration 32 tracks deployment, deployed-edge and open landing-train changes
-with a revision row. On schemas 30 and 31, ready and show read delivery data
-directly, and only snapshot generation checks the legacy revision.
+with a revision row. Before migration 32, ready and show read delivery data
+directly. Snapshot generation checks the legacy revision on schemas 30 and 31.
 
 ## Plain merges without a pull request
 

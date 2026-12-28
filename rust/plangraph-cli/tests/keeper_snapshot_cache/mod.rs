@@ -28,6 +28,7 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     reads::keeper_read_answers_match_the_old_path,
     reads::keeper_direct_read_deployment_projections,
     reads::keeper_read_phase_fixture,
+    read_revision::keeper_sessions_disable_jit,
     read_revision::keeper_reads_bypass_legacy_revision_scans,
     read_revision::keeper_read_probe_recovers_from_lock_timeout,
     read_revision::keeper_train_revision_follows_open_projection,

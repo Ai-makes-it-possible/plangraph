@@ -5,19 +5,52 @@ use super::{
 };
 use plangraph_cli::keeper_deployment_schema::{DECISION_ROWS, INSTALL, SNAPSHOT_READ_REVISION};
 use postgres::{Client, NoTls};
+use pyo3::prelude::*;
 
 case!(
-    /// Keep compatibility snapshot builds on schemas 30 and 31 while ready and show read directly.
+    /// The shared connection setup forces JIT off for both a writer and a committed reader.
+    keeper_sessions_disable_jit,
+    |f| {
+        f.start(10.0);
+        let modes = f.server(|server| {
+            let mode = |store: &Bound<'_, PyAny>| -> PyResult<(String, String)> {
+                let row = store
+                    .getattr("conn")?
+                    .call_method1(
+                        "execute",
+                        ("SELECT setting, source FROM pg_settings WHERE name='jit'",),
+                    )?
+                    .call_method0("fetchone")?;
+                Ok((row.get_item(0)?.extract()?, row.get_item(1)?.extract()?))
+            };
+            let writer = mode(&server.getattr("store")?)?;
+            let manager = server.call_method0("read_store")?;
+            let reader = mode(&manager.call_method0("__enter__")?);
+            let none = server.py().None();
+            manager.call_method1("__exit__", (&none, &none, &none))?;
+            Ok([writer, reader?])
+        });
+        for (setting, source) in modes {
+            assert_eq!((setting.as_str(), source.as_str()), ("off", "session"));
+        }
+    }
+);
+
+case!(
+    /// Keep compatibility snapshot builds while ready and show read directly before migration 32.
     keeper_reads_bypass_legacy_revision_scans,
     |f| {
-        f.sql(INSTALL);
         f.configure("reap_interval", serde_json::json!(120));
         f.start(10.0);
         f.seed(false);
         let trace = observe();
-        for version in [30, 31] {
-            if version == 31 {
-                f.sql(DECISION_ROWS);
+        for (version, migration) in [
+            ("before native migrations", ""),
+            ("30", INSTALL),
+            ("31", DECISION_ROWS),
+        ] {
+            if !migration.is_empty() {
+                f.sql(migration);
             }
             assert_eq!(f.get("snapshot", "reader").status, 200);
             let captures = f.probes.captures.count();
@@ -117,7 +150,7 @@ case!(
             ),
             ("UPDATE landing_trains SET cursor=1 WHERE pr=1", false),
             ("DELETE FROM landing_trains WHERE pr=1", false),
-            ("TRUNCATE landing_trains", false),
+            ("TRUNCATE landing_claim_bases, landing_trains", false),
             (
                 "INSERT INTO landing_trains(repo,pr,base,head,manifest)
               VALUES ('fixture',1,'base','head','{}')",
@@ -138,7 +171,7 @@ case!(
               VALUES ('fixture',1,'base','head','{}')",
                 true,
             ),
-            ("TRUNCATE landing_trains", true),
+            ("TRUNCATE landing_claim_bases, landing_trains", true),
         ] {
             let before = revision(f);
             f.sql(sql);

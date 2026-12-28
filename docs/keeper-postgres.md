@@ -73,6 +73,9 @@ keeper schema at `READ COMMITTED` isolation. The store re-reads and checks state
 so concurrent claims have one winner. The default lock timeout is 5 seconds and expiry maps to a `conflict` refusal.
 
 Background Jev observers open a separate connection to the same PostgreSQL schema using the caller's live connection settings.
+The Keeper adapter sets `jit = off` with the session lock timeout. PostgreSQL
+can otherwise compile an expensive estimated plan even when the read returns
+only one row.
 
 ## Schema and migrations
 
@@ -163,8 +166,8 @@ advance it when a train enters or leaves the open set or its ready inputs change
 The triggers use `keeper_advance_snapshot_read_revision`, a security-definer
 function with public execution revoked. The migration grants the runtime role
 only `SELECT` on the revision table and adds no right on any other table.
-On schemas 30 and 31, snapshot generation still checks deployment rows and
-the ready and show routes use their direct reads.
+Before migration 32, ready and show use their direct reads. Snapshot generation
+still checks deployment rows on schemas 30 and 31.
 Protected deployment applies
 all pending native migrations in one transaction. The minimum startup version remains
 30 with the default source. See [switch the decision source](decision-record.md#switch-the-decision-source).

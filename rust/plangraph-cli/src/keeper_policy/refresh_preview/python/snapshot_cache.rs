@@ -345,14 +345,13 @@ fn read_finished<'py>(
     }
     let conn = store.attr("conn")?;
     let finished = probe(py, &conn, || {
-        let mark = match revision(|sql| revision_value(py, &conn, sql))? {
-            Revision::Tracked(mark) => Some(mark),
-            Revision::Legacy => return Ok(None),
-            Revision::Absent => None,
+        let Revision::Tracked(mark) = revision(|sql| revision_value(py, &conn, sql))? else {
+            // Compatibility schemas can change ready's inputs without an event.
+            return Ok(None);
         };
         let (seq, hash) = event_head(py, &conn)?;
         let owner = cache::owner(py, server)?;
-        Ok(owner.cache().finished(&Head(seq, hash, mark)))
+        Ok(owner.cache().finished(&Head(seq, hash, Some(mark))))
     });
     let generation = match finished {
         Ok(Some(generation)) => generation,

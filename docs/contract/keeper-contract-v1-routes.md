@@ -81,7 +81,7 @@ description,done_criteria,note?`). Errors: `404`.
 On a configured native Keeper, ready and show reuse a snapshot that has finished
 for their committed read view. A cache miss uses the direct read in that view
 while snapshot generation follows its usual schedule. A recoverable cache probe
-error uses the same direct path. On schemas 30 and 31, both verbs dispatch
+error uses the same direct path. Before migration 32, both verbs dispatch
 directly. A direct show resolves deployment history for the requested item.
 A direct JSON ready shares the current deployment rows between eligibility
 and the completion counts. Both paths use the same text and JSON formats.
