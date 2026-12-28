@@ -311,9 +311,9 @@ run-cache removals alongside hand-writer proposals. See
 Install the service and 30-minute timer under `~/.config/systemd/user/` and the
 binary under `~/.local/bin`. Set `PG_REPO`, `PG_WORKTREES`, `PG_PINS` in
 `~/.config/plangraph/disk-hygiene.env`. Review dry-run output before enabling.
-Repeat `--root` for additional worktree roots. Configured worktree mounts and
-existing state worktree roots are included automatically. Each filesystem is
-compared with its own thresholds. An unavailable root raises the alarm while
+Repeat `--root` for more worktree roots or explicit `review` directories.
+Configured worktree mounts and existing state roots are included automatically.
+Each filesystem has its own thresholds. An unavailable root raises the alarm while
 the other filesystems are still swept. Set `PLANGRAPH_SPAWN_STATE` when records live
 outside the default state directory.
 Threshold options are `--alarm-free-bytes` (default `5368709120`, 5 GiB) and

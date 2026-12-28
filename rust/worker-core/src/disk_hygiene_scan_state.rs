@@ -1,11 +1,11 @@
 //! What earlier passes measured and where the last one stopped, kept in the state directory.
-use super::{rank::is_target, Candidate, Ranked};
+use super::{rank::is_target, Candidate, HygieneReport, Ranked};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -28,6 +28,8 @@ struct Entry {
 struct Saved {
     entries: BTreeMap<String, Entry>,
     cursor: Option<String>,
+    #[serde(default)]
+    targets_reached: BTreeSet<String>,
 }
 
 /// The stored scan of one state directory; without one it holds and writes nothing.
@@ -37,26 +39,68 @@ pub(super) struct Scan {
 }
 
 impl Scan {
-    /// Read the stored scan. A file that cannot be read or understood counts as empty.
-    pub fn load(state: Option<&Path>) -> Self {
+    /// Read the stored scan and explain why an invalid position was discarded.
+    pub fn load(state: Option<&Path>, report: &mut HygieneReport) -> Self {
         let file = state.map(|state| state.join(FILE));
-        let read = file.as_ref().and_then(|file| fs::read(file).ok());
-        let saved = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
-        Self {
-            file,
-            saved: saved.unwrap_or_default(),
-        }
+        let saved = file.as_deref().map_or_else(|| Ok(Saved::default()), read);
+        let saved = saved.unwrap_or_else(|error| {
+            report
+                .summary
+                .skipped
+                .push(format!("scan state reset: {error}"));
+            Saved::default()
+        });
+        Self { file, saved }
     }
 
-    /// Put targets first, by their stored size, then those an earlier pass has not come to.
-    /// Candidates that are alike keep the order they were discovered in.
-    pub fn order(&self, candidates: &mut [Candidate]) {
+    /// Resume the unfinished target round, then wrap when every current target was reached.
+    pub fn order(&mut self, candidates: &mut [Candidate]) {
+        if candidates
+            .iter()
+            .filter(|item| is_target(item))
+            .all(|item| self.target_reached(&item.path))
+        {
+            self.saved.targets_reached.clear();
+        }
         candidates.sort_by_cached_key(|item| {
             let target = is_target(item);
-            let hint = target.then(|| self.entry(&item.path)).flatten();
-            let wrapped = !target && self.passed(&item.path);
-            (!target, Reverse(hint.map(|entry| entry.bytes)), wrapped)
+            let wrapped = if target {
+                self.target_reached(&item.path)
+            } else {
+                self.passed(&item.path)
+            };
+            (
+                !target,
+                wrapped,
+                !item.hand_writer,
+                Reverse(target.then(|| self.hint(&item.path)).flatten()),
+            )
         });
+    }
+
+    /// Whether this target already got a turn in the current round.
+    pub fn target_reached(&self, path: &Path) -> bool {
+        path.to_str()
+            .is_some_and(|path| self.saved.targets_reached.contains(path))
+    }
+
+    /// Use the last measurement to order work, including after an identity change.
+    pub fn hint(&self, path: &Path) -> Option<u64> {
+        self.entry(path).map(|entry| entry.bytes)
+    }
+
+    /// Advance past targets whose protection or measurement got a turn in the ranking budget.
+    pub fn advance_targets(&mut self, rows: &[(Candidate, Ranked)]) {
+        self.saved.targets_reached.extend(
+            rows.iter()
+                .filter(|(_, row)| {
+                    row.target
+                        && !row.late
+                        && row.reason != Some("run_budget")
+                        && (row.reason.is_some() || row.measured || row.cached.is_some())
+                })
+                .filter_map(|(item, _)| item.path.to_str().map(str::to_owned)),
+        );
     }
 
     /// Whether an earlier pass already came as far as `path`.
@@ -113,6 +157,9 @@ impl Scan {
         };
         let entries = &mut self.saved.entries;
         entries.retain(|path, _| fs::symlink_metadata(path).is_ok());
+        self.saved
+            .targets_reached
+            .retain(|path| fs::symlink_metadata(path).is_ok());
         let bytes = serde_json::to_vec(&self.saved)?;
         crate::run::record_io::atomic_write_private(file, &bytes)
     }
@@ -121,4 +168,107 @@ impl Scan {
 /// Seconds since the epoch.
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().unwrap_or_default().as_secs()
+}
+
+/// A missing file starts fresh. A malformed or relative position must be reported.
+fn read(file: &Path) -> io::Result<Saved> {
+    let input = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+    {
+        Ok(input) => input,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
+        Err(error) => return Err(error),
+    };
+    if !input.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "scan state is not a regular file",
+        ));
+    }
+    let saved: Saved = serde_json::from_reader(io::BufReader::new(input))?;
+    if saved
+        .cursor
+        .iter()
+        .chain(&saved.targets_reached)
+        .any(|path| !Path::new(path).is_absolute())
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "non-absolute scan position",
+        ));
+    }
+    Ok(saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::SystemTime;
+
+    /// A restarted scan reaches the next target even after the earlier target changes size.
+    #[test]
+    fn resumes_targets_in_saved_size_order_and_wraps() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let item = |name: &str, writer| {
+            let path = root.join(name).join("target");
+            fs::create_dir_all(&path).unwrap();
+            let mut item = Candidate::new(path, root.to_path_buf(), SystemTime::now()).unwrap();
+            item.hand_writer = writer;
+            item
+        };
+        let old = item("old-worktree", false);
+        let small = item("small-writer", true);
+        let large = item("large-writer", true);
+        let unknown = item("unknown-writer", true);
+        let mut ordered = [old, unknown, small, large];
+        let [old, unknown, small, large] = ordered.each_ref().map(|item| item.path.clone());
+        let file = root.join(FILE);
+        fs::write(&file, serde_json::json!({
+            "entries": {
+                (small.to_str().unwrap()): {"bytes": 5, "device": 0, "inode": 0, "mtime": [0, 0], "complete": true, "measured_at": 0},
+                (large.to_str().unwrap()): {"bytes": 10, "device": 0, "inode": 0, "mtime": [0, 0], "complete": true, "measured_at": 0},
+                (old.to_str().unwrap()): {"bytes": 20, "device": 0, "inode": 0, "mtime": [0, 0], "complete": true, "measured_at": 0}
+            }
+        }).to_string()).unwrap();
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        let mut scan = Scan::load(Some(root), &mut report);
+        scan.order(&mut ordered);
+        assert_eq!(
+            ordered.each_ref().map(|item| &item.path),
+            [&large, &small, &unknown, &old]
+        );
+
+        let reached = |item: Candidate| {
+            (
+                item,
+                Ranked {
+                    target: true,
+                    reason: Some("young"),
+                    ..Ranked::default()
+                },
+            )
+        };
+        scan.advance_targets(&[reached(ordered[0].clone())]);
+        scan.saved
+            .entries
+            .get_mut(large.to_str().unwrap())
+            .unwrap()
+            .bytes = 3;
+        scan.save().unwrap();
+        let mut restarted = Scan::load(Some(root), &mut report);
+        restarted.order(&mut ordered);
+        assert_eq!(
+            ordered.each_ref().map(|item| &item.path),
+            [&small, &unknown, &old, &large]
+        );
+        restarted.advance_targets(&ordered.clone().map(reached));
+        restarted.order(&mut ordered);
+        assert_eq!(
+            ordered.each_ref().map(|item| &item.path),
+            [&small, &large, &unknown, &old]
+        );
+    }
 }

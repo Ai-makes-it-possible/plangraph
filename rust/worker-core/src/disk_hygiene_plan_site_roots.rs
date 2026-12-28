@@ -1,7 +1,10 @@
 //! Candidates from standalone writer roots and legacy temporary files.
 use super::{Candidate, HygieneReport};
+#[path = "disk_hygiene_review_roots.rs"]
+mod review;
 use crate::disk_hygiene::HYGIENE_IDLE;
 use crate::{automatic_reap, cleanup_policy::Policy, idle_targets::discovery_probe};
+pub(super) use review::review_roots;
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -14,6 +17,7 @@ use std::{
 pub(super) fn hand_writer_targets(
     roots: &[PathBuf],
     unavailable_mounts: &[PathBuf],
+    review: bool,
     policy: &Policy,
     report: &mut HygieneReport,
     found: &mut Vec<Candidate>,
@@ -36,8 +40,7 @@ pub(super) fn hand_writer_targets(
             continue;
         }
         sampled.push(root.clone());
-        let Ok(entries) = fs::read_dir(root) else {
-            report.keep_boundary(root.clone(), "root_unavailable");
+        let Some(entries) = candidate_read(fs::read_dir(root), root, report) else {
             continue;
         };
         for entry in entries {
@@ -45,8 +48,7 @@ pub(super) fn hand_writer_targets(
                 report.keep_boundary(root.clone(), "discovery_budget");
                 break;
             }
-            let Ok(entry) = entry else {
-                report.keep_boundary(root.clone(), "probe_unavailable");
+            let Some(entry) = candidate_read(entry, root, report) else {
                 continue;
             };
             let tree = entry.path();
@@ -54,58 +56,65 @@ pub(super) fn hand_writer_targets(
                 report.keep_boundary(tree, "protected_project");
                 continue;
             }
-            match entry.file_type() {
-                Ok(kind) if kind.is_dir() => {}
-                Ok(kind) => {
-                    if kind.is_symlink() {
-                        report.keep_boundary(tree, "symlink");
-                    }
-                    continue;
-                }
-                Err(_) => {
-                    report.keep_boundary(tree, "probe_unavailable");
-                    continue;
-                }
-            }
-            if crate::cargo_pool_trim::mount_guard(root, &tree).is_err() {
-                report.keep_boundary(tree, "mount_boundary");
+            let Some(kind) = candidate_read(entry.file_type(), &tree, report) else {
                 continue;
-            }
-            if !crate::private_targets::owned(&tree).unwrap_or(false) {
-                report.keep_boundary(tree, "ownership_unavailable");
-                continue;
-            }
-            let target = tree.join("rust/target");
-            let standalone = tree
-                .join(".git")
-                .symlink_metadata()
-                .is_ok_and(|meta| meta.is_dir());
-            let pending = if standalone {
-                crate::hand_writer_output::pending(&tree)
-            } else {
-                Ok(None)
             };
-            match pending {
-                Ok(Some((original, parked))) => {
-                    match Candidate::new(parked.clone(), root.clone(), now) {
-                        Ok(mut item) => {
-                            item.scope = tree.clone();
-                            item.lease_root = target;
-                            item.hand_writer = true;
-                            item.hand_writer_original = Some(original);
-                            found.push(item);
-                        }
-                        Err(_) => report.keep_boundary(parked, "parked_output_unavailable"),
-                    }
-                    continue;
+            if !kind.is_dir() {
+                if kind.is_symlink() {
+                    report.keep_boundary(tree, "symlink");
                 }
-                Err(_) => {
-                    report.keep_boundary(tree, "parked_output_unavailable");
-                    continue;
-                }
-                Ok(None) => (),
+                continue;
             }
-            let modules = if standalone {
+            match crate::cargo_pool_trim::mount_guard(root, &tree) {
+                Ok(()) => (),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(_) => {
+                    report.keep_boundary(tree, "mount_boundary");
+                    continue;
+                }
+            }
+            match candidate_read(crate::private_targets::owned(&tree), &tree, report) {
+                Some(true) => (),
+                Some(false) => {
+                    report.keep_boundary(tree, "ownership_unavailable");
+                    continue;
+                }
+                None => continue,
+            }
+            let legacy = tree.join("rust/target");
+            let git = tree.join(".git");
+            let standalone = candidate_read(git.symlink_metadata(), &tree, report)
+                .is_some_and(|meta| meta.is_dir());
+            if !standalone {
+                continue;
+            }
+            let Some(pending) =
+                candidate_read(crate::hand_writer_output::pending(&tree), &tree, report)
+            else {
+                continue;
+            };
+            if let Some((original, parked)) = pending {
+                if review && original != tree.join("target") {
+                    continue;
+                }
+                if let Some(mut item) = candidate_read(
+                    Candidate::new(parked.clone(), root.clone(), now),
+                    &parked,
+                    report,
+                ) {
+                    item.scope = tree.clone();
+                    item.lease_root = if original.ends_with("node_modules") {
+                        legacy
+                    } else {
+                        original.clone()
+                    };
+                    item.hand_writer = true;
+                    item.hand_writer_original = Some(original);
+                    found.push(item);
+                }
+                continue;
+            }
+            let modules = if !review {
                 match crate::disk_hygiene::fast_worktrees::ignored_node_modules(&tree, end) {
                     Ok(paths) => paths,
                     Err(error) => {
@@ -116,7 +125,10 @@ pub(super) fn hand_writer_targets(
             } else {
                 Vec::new()
             };
-            for path in std::iter::once(target.clone()).chain(modules) {
+            for path in std::iter::once(tree.join("target"))
+                .chain((!review).then_some(legacy.clone()))
+                .chain(modules)
+            {
                 if !permit() {
                     report.keep_boundary(path, "discovery_budget");
                     break;
@@ -124,7 +136,11 @@ pub(super) fn hand_writer_targets(
                 match Candidate::new(path.clone(), root.clone(), now - automatic_reap::OUTPUT) {
                     Ok(mut item) => {
                         item.scope = tree.clone();
-                        item.lease_root = target.clone();
+                        item.lease_root = if path.ends_with("node_modules") {
+                            legacy.clone()
+                        } else {
+                            path.clone()
+                        };
                         item.hand_writer = true;
                         found.push(item);
                     }
@@ -133,12 +149,27 @@ pub(super) fn hand_writer_targets(
                             error.kind(),
                             io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
                         ) => {}
-                    Err(_) => report.keep_boundary(path, "probe_unavailable"),
+                    Err(error) => {
+                        candidate_read::<()>(Err(error), &path, report);
+                    }
                 }
             }
         }
     }
     sampled
+}
+
+/// A disappearing candidate is harmless. Keep every other failed read visible.
+fn candidate_read<T>(result: io::Result<T>, path: &Path, report: &mut HygieneReport) -> Option<T> {
+    match result {
+        Ok(value) => Some(value),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => {
+            report.summary.skip_failed(path, "discovery: ", &error);
+            report.keep_boundary(path.to_path_buf(), "probe_unavailable");
+            None
+        }
+    }
 }
 
 /// Classify an unavailable Git proof without treating an exhausted step as a bad reader.
@@ -176,7 +207,9 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     else {
         return Some("unsafe");
     };
-    if relative == "rust/target" && !crate::private_targets::has_cache_tag(&item.path) {
+    if matches!(relative, "target" | "rust/target")
+        && !crate::private_targets::has_cache_tag(&item.path)
+    {
         return Some("unrecognized");
     }
     let eligible =
@@ -327,4 +360,21 @@ fn a_hand_writer_clone_out_of_time_is_kept_for_the_next_pass() {
     item.scope = clone;
     let reason = hand_writer_protection(&item, Instant::now());
     assert_eq!(reason, Some("run_budget"));
+}
+
+/// Discovery drops a vanished entry and names an inaccessible one.
+#[test]
+fn clone_discovery_names_unreadable_entries_only() {
+    let mut report = HygieneReport::new(Duration::ZERO, true);
+    let vanished = Path::new("/fixture/gone");
+    let unreadable = Path::new("/fixture/closed");
+    for (path, kind) in [
+        (vanished, io::ErrorKind::NotFound),
+        (unreadable, io::ErrorKind::PermissionDenied),
+    ] {
+        assert!(candidate_read::<()>(Err(kind.into()), path, &mut report).is_none());
+    }
+    assert_eq!(report.kept.len(), 1);
+    assert_eq!(report.kept[0].path, unreadable);
+    assert_eq!(report.kept[0].reason, "probe_unavailable");
 }

@@ -79,11 +79,36 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     let writers = [first.path().join("writers"), second.path().join("writers")];
     let (_, healthy) = built(&writers[0], "healthy", 180);
     let (idle, outputs) = built(&writers[1], "idle", 30);
+    let reviews = work_disks::worktree_root(second.path());
+    let review_root = reviews.join("example/review");
+    let root_target = |root: &Path, name| {
+        let (clone, [rust, _]) = built(root, name, 180);
+        let target = clone.join("target");
+        fs::rename(rust, &target).unwrap();
+        fs::write(clone.join(".git/info/exclude"), "/target/\n").unwrap();
+        pressure_tests::age_tree(&target, SystemTime::now() - Duration::from_secs(3 * 3600));
+        (clone, target)
+    };
+    let (writer_clone, writer_target) = root_target(&writers[1], "arbitrary-name");
+    let (review_clone, review_target) = root_target(&review_root, "another-name");
+    let (pinned_clone, pinned_target) = root_target(&review_root, "pinned");
+    let (active_review, active_target) = root_target(&review_root, "active-review");
+    let run = first.path().join("runs/run-abcdef12");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        run.join("record.json"),
+        serde_json::json!({"status": "running", "review_checkout": active_review}).to_string(),
+    )
+    .unwrap();
     let (process, busy) = built(&writers[1], "busy", 30);
     let (holder, open) = built(&writers[1], "open-file", 30);
     let (_, locked) = built(&writers[1], "locked", 30);
     let (_, young) = built(&writers[1], "young", 10);
     let (excluded, protected) = built(&writers[1], "notes-basic-analysis-data", 180);
+    let (protected_clone, protected_target) = root_target(
+        &review_root,
+        excluded.file_name().unwrap().to_str().unwrap(),
+    );
     let (_, inner) = built(&writers[1], "nested-protected", 180);
     fs::create_dir(inner[1].join("basic-analysis")).unwrap();
     let external = first.path().join("external");
@@ -143,7 +168,11 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     let _lease = pg_worker_core::cargo_cache::writer_lease(&locked[0]).unwrap();
 
     let pins = first.path().join("pins.json");
-    fs::write(&pins, "[]").unwrap();
+    fs::write(
+        &pins,
+        serde_json::to_vec(std::slice::from_ref(&pinned_clone)).unwrap(),
+    )
+    .unwrap();
     let repo = first.path().join("repo");
     fs::create_dir(&repo).unwrap();
     let init = pg_worker_core::git_test_support::command(&repo)
@@ -156,6 +185,8 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         repo.to_str().unwrap(),
         "--root",
         first.path().to_str().unwrap(),
+        "--root",
+        reviews.to_str().unwrap(),
         "--pins",
         pins.to_str().unwrap(),
         "--alarm-free-bytes",
@@ -215,6 +246,20 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         .unwrap()
     };
 
+    let counted = run(0, false, false, true);
+    for target in [&writer_target, &review_target]
+        .into_iter()
+        .filter(|_| apply == "1")
+    {
+        assert!(
+            counted
+                .summary
+                .actions
+                .iter()
+                .any(|line| line.contains(target.to_str().unwrap())),
+            "{counted:?}"
+        );
+    }
     let moderate = run(15 << 30, false, false, false);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
     if apply == "0" {
@@ -249,6 +294,29 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     assert_eq!(outputs.iter().filter(|path| path.exists()).count(), 1);
     let report = run(0, false, false, false);
     assert!(outputs.iter().all(|path| !path.exists()), "{report:?}");
+    for (clone, output, kept) in [
+        (&writer_clone, &writer_target, false),
+        (&review_clone, &review_target, false),
+        (&pinned_clone, &pinned_target, true),
+        (&active_review, &active_target, true),
+        (&protected_clone, &protected_target, true),
+    ] {
+        assert!(clone.join(".git").is_dir(), "{clone:?}");
+        assert_eq!(output.exists(), kept, "{output:?}: {report:?}");
+    }
+    assert!(report
+        .kept
+        .iter()
+        .any(|row| row.path == active_target && row.reason == "busy"));
+    assert!(review_clone.join("ui/node_modules/artifact").is_file());
+    assert!(report
+        .kept
+        .iter()
+        .any(|row| row.path == pinned_target && row.reason == "pinned"));
+    assert!(report
+        .kept
+        .iter()
+        .any(|row| row.path == protected_clone && row.reason == "protected_project"));
     assert!(healthy.iter().all(|path| path.exists()), "{report:?}");
     assert!(links[0].is_symlink());
     assert_eq!(

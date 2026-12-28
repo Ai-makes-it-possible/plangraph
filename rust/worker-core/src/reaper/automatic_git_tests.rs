@@ -249,7 +249,12 @@ fn hand_writer_unreadable_status_keeps_only_the_affected_checkout() {
     let report = fixture.reap(Mode::ClonesAndTargets, None);
     kept(&report, &broken, "status_unreadable");
     assert!(broken.exists() && !good.exists(), "{report:?}");
-    assert!(report.error.is_none(), "{report:?}");
+    assert!(
+        report.error.as_deref().is_some_and(|error| {
+            error.starts_with(&format!("{}: status_unreadable", broken.display()))
+        }),
+        "{report:?}"
+    );
 }
 
 /// A clean checkout of origin's default branch can pass with no pull lookup.

@@ -300,7 +300,9 @@ The reserved default substrings protect paths that contain them.
 
 The clean checkout check includes untracked files, and, for a clone removal or
 the `host-sync` pass, ignored files. An unreadable
-status keeps the checkout with reason `status_unreadable` and the pass continues.
+status keeps the checkout with reason `status_unreadable`. The pass keeps
+inspecting siblings and reports a failure. An unreadable checkout or corrupt
+parking receipt likewise keeps that clone, names it and fails the report.
 The reaper reports nested Git checkouts and independently checks every one
 before removing an enclosing clone. An ignored nested checkout can pass after
 those checks. Cargo cache removal still requires a wholly ignored target marked
@@ -321,15 +323,19 @@ considers only the caches.
 The Linux hygiene pass uses its own host release switch and first-pass preview.
 See [host tools](host-tools.md#host-deletion-release).
 
-`pg-disk-hygiene --apply` uses the same configured roots for rebuildable
-`rust/target` and `node_modules` directories on each device below its cleanup
-floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
+`pg-disk-hygiene --apply` checks standalone clones under every configured
+hand-writer root and review directory for a rebuildable `target/`. The
+hand-writer roots also supply `rust/target` and `node_modules`. Reclamation
+runs on devices below their cleanup floor. It verifies the Cargo cache tag and Git's ignored, untracked status for
 the output. It checks processes, pins and runs across the checkout and honors
 existing Cargo leases. The newest modification inside the output must be more
 than two hours old, or more than 15 minutes old at or below the device's hold line.
 On a healthy device the pass keeps the output and uses a 24-hour idle boundary
 for its diagnostics.
 The pass keeps the checkout, including local edits and unpublished commits.
+A vanished entry is skipped and an unreadable candidate is kept and named.
+After parking output the pass checks processes across the whole checkout. If
+the original name is occupied before unlink, it refreshes that same check.
 A probe that runs out of time keeps the target as `run_budget`.
 Hygiene samples each configured filesystem even when it has no eligible output.
 See [device reporting](operations/worker-disks.md#reclamation-and-reporting).

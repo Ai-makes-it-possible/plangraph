@@ -115,3 +115,33 @@ fn scheduled_hand_writer_reaper_defaults_to_report_only() {
         assert_eq!(row["would_remove"], serde_json::json!([]), "{row}");
     }
 }
+
+/// A broken receipt keeps its clone, fails the report and leaves the next clone inspectable.
+#[test]
+fn scheduled_hand_writer_reaper_keeps_bad_receipt_and_continues() {
+    let temp = tempfile::tempdir().unwrap();
+    let state = temp.path();
+    let roots = state.join("writers");
+    let pins = state.join("pins.json");
+    fs::write(&pins, "[]").unwrap();
+    let broken = roots.join("broken");
+    let parked = broken.join(".git/plangraph-output-reclaim/output");
+    fs::create_dir_all(&parked).unwrap();
+    let sibling = roots.join("sibling");
+    fs::create_dir(&sibling).unwrap();
+
+    let (status, row) = scheduled_pass(state, &roots, &pins);
+    let kept = row["kept"].as_array().unwrap();
+    for path in [&broken, &sibling] {
+        assert!(
+            kept.iter().any(|entry| entry
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("{}:", path.display()))),
+            "{row}"
+        );
+    }
+    assert!(!status.success(), "{row}");
+    assert!(row["error"].as_str().unwrap().contains("parked output"));
+    assert!(parked.is_dir());
+}

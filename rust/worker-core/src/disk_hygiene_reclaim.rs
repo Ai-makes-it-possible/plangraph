@@ -70,8 +70,9 @@ pub fn reclaim_in_order(
     }
     let apply = !report.summary.dry_run;
     let hand_writer_apply = crate::automatic_reap::hand_writer_apply();
-    let mut scan = Scan::load(state);
-    let (mut rows, protected) = protected_rows(report, candidates, &initial, &scan, budget, checks);
+    let mut scan = Scan::load(state, report);
+    let (mut rows, protected) =
+        protected_rows(report, candidates, &initial, &mut scan, budget, checks);
     usable &= protected;
     let mut seen: BTreeSet<_> = rows.iter().map(|(item, _)| item.path.clone()).collect();
     let mut proof: Option<FinalProof> = None;

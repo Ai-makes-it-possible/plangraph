@@ -438,10 +438,9 @@ fn load_policy() -> io::Result<cleanup_policy::Policy> {
 /// Keep untrusted command errors and filenames on one escaped log line through JSON serialization.
 pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
     let reason = format!("{}: {error}", path.display());
-    if error
-        .get_ref()
-        .is_some_and(|cause| cause.is::<Unavailable>())
-    {
+    if error.get_ref().is_some_and(|cause| {
+        cause.is::<Unavailable>() || cause.is::<hand_writer::StatusUnreadable>()
+    }) {
         report.error.get_or_insert_with(|| reason.clone());
     }
     *report

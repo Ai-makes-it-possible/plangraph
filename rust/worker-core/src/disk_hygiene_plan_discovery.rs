@@ -101,12 +101,18 @@ impl Layout<'_> {
         let unavailable_mounts: Vec<_> = crate::work_disks::configured_mounts()
             .into_iter()
             .chain(skipped.iter().map(|row| row.mount.clone()))
-            .filter(|mount| hand_writer_roots.iter().any(|root| root.starts_with(mount)))
+            .filter(|mount| {
+                hand_writer_roots
+                    .iter()
+                    .chain(self.roots)
+                    .any(|root| root.starts_with(mount))
+            })
             .filter(|mount| crate::disk_pressure::validate_work_mount(mount).is_err())
             .collect();
-        let writer_roots = site_roots::hand_writer_targets(
+        let mut writer_roots = site_roots::hand_writer_targets(
             hand_writer_roots,
             &unavailable_mounts,
+            false,
             &policy,
             report,
             &mut found,
@@ -114,6 +120,23 @@ impl Layout<'_> {
             now,
             end,
         );
+        let reviews = site_roots::review_roots(self.roots, &policy, report, &mut permit);
+        let reviews: Vec<_> = reviews
+            .into_iter()
+            .filter(|root| !hand_writer_roots.iter().any(|writer| root == writer))
+            .collect();
+        writer_roots.extend(site_roots::hand_writer_targets(
+            &reviews,
+            &unavailable_mounts,
+            true,
+            &policy,
+            report,
+            &mut found,
+            &mut permit,
+            now,
+            end,
+        ));
+        found.retain(|item| item.scope != self.repo || item.path != self.repo.join("target"));
         // Listed first: the identity read may use up what is left of the stage.
         let trees = match super::super::fast_worktrees::registered(self.repo, end) {
             Err(error) if error.kind() == io::ErrorKind::TimedOut => {
@@ -855,7 +878,7 @@ impl FinalProof {
         end: Option<Instant>,
         allowed: impl FnOnce() -> io::Result<bool>,
         before_unlink: impl FnOnce() -> bool,
-        check_parked: impl FnOnce(&Path) -> io::Result<()>,
+        mut check_parked: impl FnMut(&Path) -> io::Result<()>,
     ) -> io::Result<Option<u64>> {
         self.confirm_identity()?;
         if !allowed()?

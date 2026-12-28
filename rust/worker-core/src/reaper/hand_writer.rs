@@ -209,7 +209,18 @@ impl Pass<'_> {
         validate_hand_writer_root(root).map_err(root_io)?;
         for entry in fs::read_dir(root).map_err(root_io)? {
             self.cleanup.check_time()?;
-            let clone = entry.map_err(root_io)?.path();
+            let clone = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => {
+                    keep(
+                        report,
+                        root,
+                        unavailable("cleanup directory entry unreadable", error),
+                    );
+                    continue;
+                }
+            };
             if let Err(error) = self.reap_clone(root, &clone, mode, report) {
                 keep(report, &clone, error);
             }
@@ -226,19 +237,29 @@ impl Pass<'_> {
         report: &mut Report,
     ) -> io::Result<()> {
         reject_protected(clone)?;
-        self.cleanup.directory_metadata(root, clone)?;
+        self.cleanup
+            .directory_metadata(root, clone)
+            .map_err(|error| {
+                if error.raw_os_error().is_some() && error.kind() != io::ErrorKind::NotFound {
+                    unavailable("checkout metadata unreadable", error)
+                } else {
+                    error
+                }
+            })?;
         let has_target = has_checkout_target(clone);
-        if !clone
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_dir())
-        {
+        let git = match clone.join(".git").symlink_metadata() {
+            Ok(meta) => meta.is_dir(),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(unavailable("checkout Git metadata unreadable", error)),
+        };
+        if !git {
             if mode == Mode::TargetsOnly && !has_target {
                 return Ok(());
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone)?;
+        let pending = crate::hand_writer_output::pending(clone)
+            .map_err(|error| unavailable("parked output unavailable", io::Error::other(error)))?;
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }

@@ -95,15 +95,21 @@ journal summary names the affected mounts. The receipt marks a timeout with
 in `outer_drive_probe_failures`. A timeout leaves the cleanup result intact.
 Kept paths and cleanup targets belong to their innermost configured mount.
 
-An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
-device, inode, modification time, bytes, whether the measurement was complete and when it was
-made; and the cursor, the last path of the other candidates it began to measure. A dry run reads
-the file and writes nothing. A file that cannot be read counts as empty and is replaced.
+An apply pass writes `disk-hygiene-scan.json` in its state folder. It records
+measurements, the targets already reached in the current round and the last
+other path it began to measure. A dry run reads the file without updating it.
+A damaged or unreadable state file starts the scan over and is named in the
+report.
 
-- A complete size is reused while device, inode and modification time are unchanged and it is
-  younger than 24 hours. An older stored size only orders the targets.
-- The next pass measures the other candidates from after the cursor, in path order, and wraps.
-- Entries of paths that are gone are dropped. Concurrent passes keep the last write.
+- The next pass starts with targets that still need a turn, then wraps once
+  every current target has had one. Writer and review clone targets take
+  precedence over old worktree targets. Within each group the last measured
+  size orders the targets from largest to smallest. A target without a size
+  still gets a measurement when its turn comes.
+- A complete size can be reused for 24 hours while the directory's device,
+  inode and modification time match.
+- Other candidates resume from after their saved path in path order and wrap.
+  Measurements of paths that have gone are dropped.
 
 Stored sizes only order the work. A removal needs the full proof, the lease and the process
 check, as without the file.

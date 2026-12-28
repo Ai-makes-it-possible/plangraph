@@ -457,7 +457,7 @@ impl Guards {
     /// A run directory has no receipt yet and is retained as a protection boundary.
     pub const MISSING_RUN_RECORD: &str = "run record missing";
 
-    /// Pinned worktrees exported by md-sync plus authoritative active run records.
+    /// Pinned worktrees exported by md-sync plus authoritative active run and review checkouts.
     /// Unreadable or malformed protection records abort the check.
     pub fn load(pins: &Path, state: &Path) -> io::Result<Self> {
         Self::load_reporting(pins, state, |_, _| ())
@@ -517,7 +517,15 @@ impl Guards {
                     skipped(&entry.file_name(), "remote run receipt");
                     continue;
                 }
-                let paths = crate::sweep_runs::paths(&row)?;
+                let mut paths = crate::sweep_runs::paths(&row)?;
+                if let Some(review) = row.get("review_checkout").filter(|value| !value.is_null()) {
+                    let review = review
+                        .as_str()
+                        .map(Path::new)
+                        .filter(|path| path.is_absolute())
+                        .ok_or_else(|| io::Error::other("invalid review checkout in active run"))?;
+                    paths.push(review.to_path_buf());
+                }
                 if paths.is_empty() {
                     // A starting native run may not have published its checkout yet.
                     guards.live.push(entry.path());

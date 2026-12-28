@@ -280,3 +280,36 @@ fn post_rename_inventory_ignores_only_the_pinned_descriptor() {
     assert!(!target.exists());
     assert!(pending(&clone).unwrap().is_none());
 }
+
+/// A rebuilt original name keeps the parked copy when the fresh checkout scan finds activity.
+#[test]
+fn rebuilt_output_requires_fresh_process_evidence() {
+    let (_temp, clone, target, id) = fixture();
+    let scans = std::cell::Cell::new(0);
+    let result = reclaim(
+        &clone,
+        &target,
+        id,
+        false,
+        None,
+        || Ok(()),
+        |_| {
+            scans.set(scans.get() + 1);
+            if scans.get() == 1 {
+                fs::create_dir(&target)?;
+                fs::write(target.join("replacement"), "new")?;
+                Ok(())
+            } else {
+                Err(io::Error::other("checkout became busy"))
+            }
+        },
+    );
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("checkout became busy"));
+    assert_eq!(scans.get(), 2);
+    assert!(target.join("replacement").is_file());
+    let (_, parked) = pending(&clone).unwrap().unwrap();
+    assert!(parked.join("nested/artifact").is_file());
+}

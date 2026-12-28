@@ -24,13 +24,13 @@ pub(super) fn hand_writer_reason(
     reason
 }
 
-/// Order the candidates and ask each for its protection, measuring the targets first.
+/// Interleave each target protection probe with a measurement slice so slow probes leave progress.
 /// Returns the rows and whether every protection read could be used.
 pub(super) fn protected_rows(
     report: &mut HygieneReport,
     mut candidates: Vec<Candidate>,
     initial: &io::Result<crate::disk_hygiene::HygieneInventory>,
-    scan: &Scan,
+    scan: &mut Scan,
     budget: &Budget<'_>,
     checks: &ReclaimChecks<'_>,
 ) -> (Vec<(Candidate, Ranked)>, bool) {
@@ -43,12 +43,9 @@ pub(super) fn protected_rows(
     candidates.retain(|item| seen.insert(item.path.clone()));
     scan.order(&mut candidates);
     let targets = candidates.iter().take_while(|item| is_target(item)).count();
-    let mut rows: Vec<(Candidate, Ranked)> = Vec::with_capacity(candidates.len());
+    let mut rows = Vec::with_capacity(candidates.len());
+    let mut target_entries = budget.rank_entries;
     for (index, item) in candidates.into_iter().enumerate() {
-        // Targets are measured before the other candidates are asked for protection.
-        if index == targets {
-            rank_slices(&mut rows, budget, ranking_end, false, None);
-        }
         let mut late = false;
         let reason = match &initial {
             Ok(inv) => item.safe(uid).err().or_else(|| {
@@ -81,14 +78,36 @@ pub(super) fn protected_rows(
             Err(error) if timed_out(error) => Some("run_budget"),
             Err(_) => Some("probe_unavailable"),
         };
-        let row = Ranked {
+        let mut row = Ranked {
             late,
             reason,
             target: index < targets,
             cached: scan.unchanged(&item.path),
-            wrapped: index >= targets && scan.passed(&item.path),
+            wrapped: if index < targets {
+                scan.target_reached(&item.path)
+            } else {
+                scan.passed(&item.path)
+            },
+            hint: scan.hint(&item.path),
             ..Ranked::default()
         };
+        if row.target
+            && !row.late
+            && row.reason.is_none()
+            && row.cached.is_none()
+            && target_entries != 0
+            && now() < ranking_end
+        {
+            rank::rank_candidate(
+                &mut row,
+                &item,
+                budget,
+                uid,
+                ranking_end,
+                &mut target_entries,
+                false,
+            );
+        }
         rows.push((item, row));
     }
     (rows, usable)
@@ -131,6 +150,7 @@ pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut H
     if report.summary.dry_run {
         return;
     }
+    scan.advance_targets(rows);
     scan.record(rows);
     if let Err(error) = scan.save() {
         let row = format!("scan state not saved: {error}");

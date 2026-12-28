@@ -130,7 +130,7 @@ pub(crate) fn reclaim(
     recovery: bool,
     end: Option<Instant>,
     before_rename: impl FnOnce() -> io::Result<()>,
-    check_processes: impl FnOnce(&Path) -> io::Result<()>,
+    mut check_processes: impl FnMut(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     before_rename()?;
     in_time(end)?;
@@ -187,12 +187,15 @@ pub(crate) fn reclaim(
     };
 
     let parked_path = state_path.join(parked);
-    let eligible = (|| {
-        require_location(&output, &parked_path)?;
+    let mut check = || {
         crate::disk_runtime::with_cleanup_fds(
             [&checkout, &git, &state, &parent, &output, lock.file()],
             || check_processes(&parked_path),
-        )?;
+        )
+    };
+    let eligible = (|| {
+        require_location(&output, &parked_path)?;
+        check()?;
         require_location(&parent, original.parent().unwrap())?;
         // The descriptor alias with a trailing dot walks the held directory, never its old name.
         crate::cleanup_policy::Policy::load()?.check_relocated(
@@ -231,6 +234,13 @@ pub(crate) fn reclaim(
     // empty directory at the still-verified parked name.
     require_location(&output, &parked_path)?;
     crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    // An occupied original name can be a build that started after the post-rename scan.
+    match descriptor_path(&parent).join(leaf).symlink_metadata() {
+        Ok(_) => check()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    in_time(end)?;
     if record.deleting != Some(true) {
         record.deleting = Some(true);
         save(&state, &record, end)?;

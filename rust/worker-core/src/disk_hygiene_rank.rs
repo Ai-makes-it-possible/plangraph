@@ -122,13 +122,16 @@ pub(super) fn rank_slices(
         }
     }
     rows.sort_by(|(a, ra), (b, rb)| {
-        (ra.late, !ra.target, rb.size(), ra.wrapped, &a.path).cmp(&(
-            rb.late,
-            !rb.target,
-            ra.size(),
-            rb.wrapped,
-            &b.path,
-        ))
+        let order = |item: &Candidate, row: &Ranked| {
+            (
+                row.late,
+                !row.target,
+                row.wrapped,
+                !item.hand_writer,
+                std::cmp::Reverse(row.size()),
+            )
+        };
+        order(a, ra).cmp(&order(b, rb)).then(a.path.cmp(&b.path))
     });
     reached
 }
