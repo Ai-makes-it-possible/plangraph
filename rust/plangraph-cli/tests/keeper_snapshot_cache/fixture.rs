@@ -35,7 +35,7 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
         let timeout = if name == "keeper_snapshot_cache::reads::keeper_read_phase_fixture"
             && std::env::var_os("PG_KEEPER_READ_PROFILE").is_some()
         {
-            Duration::from_secs(300)
+            Duration::from_secs(900)
         } else {
             Duration::from_secs(90)
         };
@@ -53,7 +53,7 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
         );
         for line in stdout
             .lines()
-            .filter(|line| line.starts_with("KEEPER_READ_PHASE "))
+            .filter(|line| line.starts_with("KEEPER_READ_"))
         {
             println!("{line}");
         }

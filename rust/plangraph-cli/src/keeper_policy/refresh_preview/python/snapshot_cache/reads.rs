@@ -1,4 +1,5 @@
 //! Serve the existing ready and show renderers with facts from their committed snapshot.
+use super::super::deployment::CompletionCounts;
 use super::{
     bridge::{Exception, SnapshotResult},
     Object, Python,
@@ -7,7 +8,7 @@ use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict, PyList, PyTuple},
 };
-use std::{cell::RefCell, collections::HashMap, sync::Arc};
+use std::{cell::RefCell, sync::Arc};
 
 type Shared = Py<PyAny>;
 
@@ -38,16 +39,10 @@ struct Graph {
     show: Shared,
     deployment_requirements: Arc<Requirements>,
     unmet_deployment_requirements: Arc<Requirements>,
-    completed: HashMap<(Option<String>, Option<String>), Counts>,
+    completed: CompletionCounts,
 }
 
 use crate::keeper_policy::refresh_preview::deployment_graph::Requirements;
-
-#[derive(Clone, Copy, Default)]
-struct Counts {
-    total: usize,
-    deployed: usize,
-}
 
 /// Reuse the same rows for the snapshot builder and for keyed reads of this head.
 pub(super) fn capture<'py>(
@@ -128,7 +123,7 @@ impl Reads {
         let candidates = PyList::empty(py);
         let mut deployment_requirements = Requirements::new();
         let mut unmet_deployment_requirements = Requirements::new();
-        let mut completed = HashMap::<_, Counts>::new();
+        let mut completed = CompletionCounts::default();
         let published = views.call_method1("index", (snapshot.get_item("items")?,))?;
         let mut cancelled = Vec::new();
         for row in rows.try_iter()? {
@@ -202,13 +197,7 @@ impl Reads {
                     .extract::<Option<String>>()?
                     .as_deref()
                     == Some("deployed");
-                for project in [None, Some(project)] {
-                    for owner in std::iter::once(None).chain(owner.clone().map(Some)) {
-                        let entry = completed.entry((project.clone(), owner)).or_default();
-                        entry.total += 1;
-                        entry.deployed += usize::from(deployed);
-                    }
-                }
+                completed.add(project, owner, 1, usize::from(deployed));
             }
         }
         let reasons = PyDict::new(py);
@@ -346,28 +335,11 @@ pub(in crate::keeper_policy) fn completed(
     let Some(graph) = deployment_graph(store) else {
         return Ok(None);
     };
-    let project: Option<String> = project.decode_json()?;
-    let owner: Option<String> = owner.decode_json()?;
-    let projects = match scope {
-        Some(scope) => scope
-            .into_iter()
-            .filter(|allowed| project.as_ref().is_none_or(|project| project == allowed))
-            .map(Some)
-            .collect::<std::collections::BTreeSet<_>>(),
-        None => [project].into_iter().collect(),
-    };
-    let mut total = Counts::default();
-    for project in projects {
-        if let Some(entry) = graph.completed.get(&(project, owner.clone())) {
-            total.total += entry.total;
-            total.deployed += entry.deployed;
-        }
-    }
-    Ok(Some(serde_json::json!({
-        "done": total.total - total.deployed,
-        "deployed": total.deployed,
-        "completed": total.total
-    })))
+    Ok(Some(graph.completed.scoped(
+        project.decode_json()?,
+        owner.decode_json()?,
+        scope,
+    )))
 }
 
 fn configure(store: &Bound<'_, PyAny>, graph: &Arc<Graph>, verb: &str) -> PyResult<()> {

@@ -3,7 +3,7 @@ use super::super::{
     batch::{invoke, method},
     Object, Python, Raw, Result,
 };
-use super::{get, installed, put, put_counts, select};
+use super::{get, installed, put, put_counts, readiness::ReadyScope, select, LATEST_FOR_ITEM};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -31,22 +31,36 @@ pub(super) fn name_fields(py: &Python) -> Result<()> {
     filter.set("FIELDS", &fields)
 }
 
-/// Read current rows once for a snapshot, or one row for show.
-fn projections<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    key: Option<&Object<'py>>,
-) -> Result<BTreeMap<String, Projection>> {
+/// Read current rows once for a snapshot.
+fn projections<'py>(py: &'py Python, store: &Object<'py>) -> Result<BTreeMap<String, Projection>> {
     if !installed(py, store)? {
         return Ok(BTreeMap::new());
     }
     let sql = "SELECT COALESCE(jsonb_agg(to_jsonb(d)), '[]'::jsonb)::text FROM keeper_current_deployment d";
-    let rows: Vec<Projection> = if let Some(key) = key {
-        select(py, store, &format!("{sql} WHERE key=?"), &[key])?
-    } else {
-        select(py, store, sql, &[])?
-    };
+    let rows: Vec<Projection> = select(py, store, sql, &[])?;
     Ok(rows.into_iter().map(|row| (row.key.clone(), row)).collect())
+}
+
+/// Look up the selected close in the item's current epoch.
+fn projection<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    row: &Object<'py>,
+    key: &Object<'py>,
+) -> Result<Option<Projection>> {
+    if py.decode(&get(py, row, "state")?)? != "done" || !installed(py, store)? {
+        return Ok(None);
+    }
+    select(
+        py,
+        store,
+        &format!(
+            "SELECT COALESCE((SELECT to_jsonb(d) FROM items i
+             CROSS JOIN LATERAL ({LATEST_FOR_ITEM}) d
+             WHERE i.key=? AND i.state='done'), 'null'::jsonb)::text"
+        ),
+        &[key],
+    )
 }
 
 /// Add effective state and a versioned disposition while preserving the legacy state.
@@ -81,8 +95,8 @@ pub(super) unsafe extern "C" fn show(original: Raw, args: Raw) -> Raw {
         if super::super::snapshot_cache::reads::project_show(&store, &row, &key)? {
             return Ok(Some(row));
         }
-        let projections = projections(py, &store, Some(&key))?;
-        let _ = project_row(py, &row, projections.get(&py.decode(&key)?))?;
+        let projection = projection(py, &store, &row, &key)?;
+        let _ = project_row(py, &row, projection.as_ref())?;
         super::super::deployment_graph::show(py, &store, &row, &key)?;
         Ok(Some(row))
     })
@@ -104,7 +118,7 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
             return Ok(Some(snapshot));
         }
         let store = args.tuple_at(0)?;
-        let projections = projections(py, &store, None)?;
+        let projections = projections(py, &store)?;
         let filter = snapshot.method("get", &[&py.text("filter")?])?;
         let projected = filter.truth()? && get(py, &filter, "fields")?.truth()?;
         let wanted: Vec<String> = if projected {
@@ -174,10 +188,14 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
 /// Expose the readiness rows and their completion counts using the same committed view.
 pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        use super::super::snapshot_cache::reads;
+
+        let store = args.tuple_at(0)?;
+        let cached = reads::requirements(&store, false);
+        let direct = cached.is_none().then(|| ReadyScope::enter(&store));
         let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
-        let store = args.tuple_at(0)?;
         let principal = args.tuple_at(1)?;
         let none = py.module("builtins")?.attr("None")?;
         let filter = |index, name| {
@@ -203,12 +221,20 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
             }
             _ => None,
         };
-        let reads = super::super::snapshot_cache::reads::requirements(&store, false);
-        let requirements = match reads {
-            Some(reads) => reads,
-            None => std::sync::Arc::new(super::super::deployment_graph::requirements(
-                py, &store, false, None,
-            )?),
+        let (requirements, counts) = if let Some(scope) = direct {
+            let facts = scope.finish(py, &store)?;
+            (
+                facts.all,
+                facts
+                    .completed
+                    .scoped(project.decode_json()?, owner.decode_json()?, projects),
+            )
+        } else {
+            (
+                cached.ok_or("missing cached deployment requirements")?,
+                reads::completed(&store, &project, &owner, projects)?
+                    .ok_or("missing cached deployment counts")?,
+            )
         };
         for group in ["items", "needs_reconcile", "in_progress", "unknown"] {
             let rows = get(py, &reply, group)?;
@@ -221,44 +247,6 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
                 }
             }
         }
-        if let Some(counts) = super::super::snapshot_cache::reads::completed(
-            &store,
-            &project,
-            &owner,
-            projects.clone(),
-        )? {
-            put(py, &reply, "effective_counts", &py.json(&counts)?)?;
-            return Ok(Some(reply));
-        }
-        let scope = match projects {
-            Some(projects) => {
-                py.text(&serde_json::to_string(&projects).map_err(|error| error.to_string())?)?
-            }
-            None => none,
-        };
-        let (join, deployed) = if installed(py, &store)? {
-            (
-                "LEFT JOIN keeper_current_deployment d USING (key)",
-                "count(*) FILTER (WHERE d.disposition='deployed')",
-            )
-        } else {
-            ("", "0")
-        };
-        let counts: Value = select(
-            py,
-            &store,
-            &format!(
-                "WITH scope AS (SELECT ?::text project, ?::text owner, ?::jsonb projects)
-             SELECT jsonb_build_object(
-                'done', total-deployed, 'deployed', deployed, 'completed', total)::text
-             FROM (SELECT count(*) total, {deployed} deployed
-               FROM items i {join} CROSS JOIN scope s WHERE i.state='done'
-               AND (s.project IS NULL OR i.project=s.project)
-               AND (s.owner IS NULL OR i.owner=s.owner)
-               AND (s.projects IS NULL OR jsonb_exists(s.projects, i.project))) counts"
-            ),
-            &[&project, &owner, &scope],
-        )?;
         put(py, &reply, "effective_counts", &py.json(&counts)?)?;
         Ok(Some(reply))
     })

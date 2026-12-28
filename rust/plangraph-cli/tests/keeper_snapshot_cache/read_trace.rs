@@ -1,5 +1,8 @@
 //! Request-local probes for the Keeper read fixtures.
-use pyo3::{prelude::*, types::PyCFunction};
+use pyo3::{
+    prelude::*,
+    types::{PyCFunction, PyTuple},
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -8,8 +11,18 @@ use std::{
 #[derive(Default)]
 pub(super) struct Samples {
     pub phases: BTreeMap<&'static str, Duration>,
+    pub phase_statements: BTreeMap<&'static str, usize>,
     pub queries: Vec<String>,
+    pub statements: Vec<Statement>,
     pub dispatch: Option<Duration>,
+    pub dispatch_statements: usize,
+    pub explain: bool,
+}
+
+pub(super) struct Statement {
+    pub sql: String,
+    pub elapsed: Duration,
+    pub plan: Vec<(String,)>,
 }
 
 pub(super) type Trace = Arc<Mutex<Samples>>;
@@ -38,10 +51,13 @@ fn watch(
                 .call(args, kwargs)
                 .map(Bound::unbind);
         }
+        let before = trace.lock().unwrap().statements.len();
         if phase == "request" {
             REQUEST_START.set(Some(started));
         } else if phase == "dispatch" {
-            trace.lock().unwrap().dispatch = request_start.map(|start| started - start);
+            let mut samples = trace.lock().unwrap();
+            samples.dispatch = request_start.map(|start| started - start);
+            samples.dispatch_statements = before;
         }
         let query = if phase == "queries" {
             Some(args.get_item(1)?.extract::<String>()?)
@@ -54,6 +70,8 @@ fn watch(
         }
         let mut samples = trace.lock().unwrap();
         *samples.phases.entry(phase).or_default() += started.elapsed();
+        let statements = samples.statements.len() - before;
+        *samples.phase_statements.entry(phase).or_default() += statements;
         if let Some(query) = query {
             samples.queries.push(query);
         }
@@ -67,6 +85,57 @@ fn watch(
     } else {
         owner.setattr(method, wrap)
     }
+}
+
+/// Trace the cursor used by both connection control and application queries.
+/// Run plans on a separate diagnostic request to keep them out of the samples.
+pub(super) fn observe_statements(trace: &Trace) {
+    let trace = Arc::clone(trace);
+    Python::attach(|py| -> PyResult<()> {
+        let cursor = py.import("psycopg")?.getattr("Cursor")?;
+        let original = cursor.getattr("execute")?.unbind();
+        let wrap = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
+            let py = args.py();
+            let original = original.bind(py);
+            if REQUEST_START.get().is_none() {
+                return original.call(args, kwargs).map(Bound::unbind);
+            }
+            let query = args.get_item(1)?;
+            let sql = query
+                .extract::<String>()
+                .or_else(|_| query.call_method0("as_string")?.extract())?;
+            let query = sql.trim_start();
+            let explainable = query.starts_with("SELECT") && !query.contains("pg_advisory_")
+                || ["WITH adjacent", "WITH scope", "WITH deployed"]
+                    .iter()
+                    .any(|prefix| query.starts_with(prefix));
+            let explain = trace.lock().unwrap().explain;
+            let plan = if explain && explainable {
+                let explain = format!("EXPLAIN (ANALYZE, BUFFERS) {query}");
+                let mut values = vec![args.get_item(0)?, explain.into_pyobject(py)?.into_any()];
+                values.extend(args.iter().skip(2));
+                original
+                    .call(PyTuple::new(py, values)?, kwargs)?
+                    .call_method0("fetchall")?
+                    .extract()?
+            } else {
+                Vec::new()
+            };
+            let started = Instant::now();
+            let result = original.call(args, kwargs);
+            trace.lock().unwrap().statements.push(Statement {
+                sql,
+                elapsed: started.elapsed(),
+                plan,
+            });
+            result.map(Bound::unbind)
+        })?;
+        let descriptor = py
+            .import("functools")?
+            .call_method1("partialmethod", (wrap,))?;
+        cursor.setattr("execute", descriptor)
+    })
+    .unwrap();
 }
 
 /// Install the phase probes in this fixture's isolated interpreter.
@@ -95,6 +164,14 @@ pub(super) fn observe() -> Trace {
             &trace,
         )?;
         let store = py.import("plangraph.keeper.store")?.getattr("Store")?;
+        watch(
+            &py.import("plangraph.keeper.api")?
+                .getattr("KeeperHTTPServer")?,
+            "_apply_read_audits",
+            "audit_write",
+            true,
+            &trace,
+        )?;
         for (name, phase) in [
             ("ready", "dispatch"),
             ("ready_data", "dispatch"),
@@ -103,9 +180,9 @@ pub(super) fn observe() -> Trace {
             ("_item", "key_load"),
             ("_ready_items", "compute"),
             ("_task_context", "context"),
+            ("_work", "git_work"),
             ("_show", "compute"),
             ("_brief", "compute"),
-            ("_audit", "audit_write"),
         ] {
             watch(&store, name, phase, true, &trace)?;
         }

@@ -11,9 +11,17 @@ use serde::de::DeserializeOwned;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path};
 mod read;
+mod readiness;
 mod record;
 mod retry;
 mod undeployed;
+
+pub(super) use readiness::{ready_requirements, CompletionCounts, DEPLOYED};
+
+// Match keeper_current_deployment for one current done item using the
+// (key, epoch, close_seq) primary key in descending close order.
+pub(super) const LATEST_FOR_ITEM: &str = "SELECT * FROM keeper_deployment
+    WHERE key=i.key AND epoch=i.epoch ORDER BY close_seq DESC LIMIT 1";
 
 static AUTO: super::MethodDef = method(c"native_named_merge_only", named_auto_close);
 static SCAN: super::MethodDef = method(c"native_named_delivery_pin", delivery_pin);

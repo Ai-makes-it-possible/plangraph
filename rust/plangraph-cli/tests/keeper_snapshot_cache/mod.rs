@@ -26,6 +26,7 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     lifecycle::keeper_snapshot_cache_keeps_file_lifecycle,
     reads::keeper_read_queries_on_a_finished_head,
     reads::keeper_read_answers_match_the_old_path,
+    reads::keeper_direct_read_deployment_projections,
     reads::keeper_read_phase_fixture,
     read_revision::keeper_reads_bypass_legacy_revision_scans,
     read_revision::keeper_read_probe_recovers_from_lock_timeout,
@@ -49,6 +50,7 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
+mod read_profile;
 mod read_revision;
 mod read_trace;
 mod reads;

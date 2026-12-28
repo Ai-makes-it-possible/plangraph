@@ -67,6 +67,12 @@ these routes dispatch directly because the snapshot deployment revision requires
 scans. Migration 32 versions the open landing-train inputs. On a ready cache hit,
 spec prerequisites use item states from that same finished generation.
 
+Direct show finds a done item's latest close in its current epoch through the
+deployment primary key. Direct JSON ready shares one deployment projection
+between its eligibility check and completion counts. The PostgreSQL phase
+fixture reports individual statements, plans, and phase timings with one
+additional millisecond per SQL statement.
+
 ## HTTP compression
 
 The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`
