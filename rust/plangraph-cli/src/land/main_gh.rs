@@ -301,6 +301,7 @@ struct LedgerFile {
 pub struct FileLedger<F: FnMut(&str, &str) -> bool> {
     pub path: PathBuf,
     pub descends: F,
+    pub record: bool,
 }
 
 impl<F: FnMut(&str, &str) -> bool> FileLedger<F> {
@@ -313,11 +314,16 @@ impl<F: FnMut(&str, &str) -> bool> FileLedger<F> {
 }
 
 impl<F: FnMut(&str, &str) -> bool> TipLedger for FileLedger<F> {
+    /// Read the observed tip time and persist a new observation when recording is enabled.
     fn observe(&mut self, tip: &str, known_last: Option<&str>, now: i64) -> Result<i64, String> {
-        if let Some(dir) = self.path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let _lock = atomic::lock(&self.path.with_extension("lock")).map_err(|e| e.to_string())?;
+        let _lock = if self.record {
+            if let Some(dir) = self.path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            Some(atomic::lock(&self.path.with_extension("lock")).map_err(|e| e.to_string())?)
+        } else {
+            None
+        };
         let mut file = self.load();
         if let Some(first) = file.seen.get(tip) {
             return Ok(*first);
@@ -330,13 +336,15 @@ impl<F: FnMut(&str, &str) -> bool> TipLedger for FileLedger<F> {
                 return Err("tip does not descend from the recorded tip".into());
             }
         }
-        file.seen.insert(tip.to_owned(), now);
-        file.last = Some(tip.to_owned());
-        atomic::write(
-            &self.path,
-            &serde_json::to_vec(&file).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        if self.record {
+            file.seen.insert(tip.to_owned(), now);
+            file.last = Some(tip.to_owned());
+            atomic::write(
+                &self.path,
+                &serde_json::to_vec(&file).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
+        }
         Ok(now)
     }
     fn last(&mut self) -> Option<String> {
@@ -397,9 +405,21 @@ pub fn run(home: &Path, args: &[String]) -> i32 {
 
 /// Reads main's state live with the first-observation record at `ledger_path`.
 pub fn answer_for(repo: String, branch: &str, ledger_path: PathBuf, matrix: &Matrix) -> Answer {
+    answer_for_mode(repo, branch, ledger_path, matrix, true)
+}
+
+/// Read main against its observation ledger, with optional persistence of new tips.
+pub(crate) fn answer_for_mode(
+    repo: String,
+    branch: &str,
+    ledger_path: PathBuf,
+    matrix: &Matrix,
+    record: bool,
+) -> Answer {
     let compare_repo = repo.clone();
     let mut ledger = FileLedger {
         path: ledger_path,
+        record,
         descends: move |old: &str, new: &str| {
             let mut gh = Gh {
                 repo: compare_repo.clone(),

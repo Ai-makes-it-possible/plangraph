@@ -15,7 +15,9 @@ describes how the launcher calls the runner.
 Use the command below to resume a saved, admitted run in the configured state
 directory, including before its first saved step if the pinned starter has
 exited and its launcher admission and Keeper grant remain valid. A run already
-bound to steps can also resume with its own saved standalone claim. A fresh
+bound to steps can also resume with its verified checkpoint and matching saved
+standalone claim. Missing standalone resume evidence is refused before Keeper
+is contacted. A fresh
 direct call is refused and the run record ends with the reason. Build-drive
 admission can report a refusal before launcher admission is checked.
 A local `$HOME/.config/plangraph/feeder.off` hold blocks feeder dispatch and
@@ -38,7 +40,8 @@ repository and the saved run state to recover the pending landing step.
 Checkpoint version 2 stages the exact row bytes before publishing their digest.
 A restart completes an interrupted save from the staged bytes. A digest-bound
 standalone version 1 checkpoint with a saved claim can resume before the old
-CI classifier or train steps. The next saved step uses version 2. The retired
+CI classifier or train steps. A version 1 acceptance returns to review to
+obtain a chain vote before publication. The next saved step uses version 2. The retired
 provider steps and other unsupported versions are refused.
 
 A dispatched review can wait for its saved retry time or deadline. Restart

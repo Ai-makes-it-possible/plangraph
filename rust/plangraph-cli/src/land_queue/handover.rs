@@ -249,6 +249,11 @@ fn read_run(
 }
 
 impl Named {
+    /// This receipt belongs to one writer run and covers one reviewed head of its PR.
+    pub(super) fn run_for_head(&self, head: &str) -> Option<&str> {
+        (self.head() == head).then_some(self.receipt.common.writer_run_id.as_str())
+    }
+
     pub(super) fn queued_at(&self, head: &str) -> Option<i64> {
         self.prior
             .as_ref()

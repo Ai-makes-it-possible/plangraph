@@ -179,12 +179,14 @@ fn an_unreadable_head_is_refused_alone() {
 }
 
 #[test]
-fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
+fn the_shadow_enqueues_nothing_and_returns_its_judgement_without_writing() {
     let mut fixture = Fixture::new();
     fit(&mut fixture, 1, "src/a.txt");
     fit(&mut fixture, 2, "src/b.txt");
     fixture.pull(3, &[("src/c.txt", "c\n")]);
     fixture.forge.queue = vec![2];
+    let fetch_head = fixture.checkout().join(".git/FETCH_HEAD");
+    let before = fs::read(&fetch_head).unwrap();
     let record = fixture.run(false).unwrap();
     assert_eq!(record["mode"], "shadow");
     assert_eq!(fixture.asked(), [1, 2]);
@@ -198,8 +200,20 @@ fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     );
     assert_eq!(record["pulls"][1]["in_queue"], true, "{record}");
     assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
-    let log = fs::read_to_string(fixture.state("shadow.jsonl")).unwrap();
-    assert_eq!(serde_json::from_str::<Value>(log.trim()).unwrap(), record);
+    assert_eq!(
+        fs::read(fetch_head).unwrap(),
+        before,
+        "shadow fetched a ref"
+    );
+    for name in [
+        "shadow.jsonl",
+        "last.json",
+        "checks.json",
+        "stops.jsonl",
+        "tick.lock",
+    ] {
+        assert!(!fixture.state(name).exists(), "shadow wrote {name}");
+    }
 
     // A refusal of the deployment guard is a refusal of the head, and leaves no `sent`.
     fixture.admission = Admission::Refuses;
@@ -364,14 +378,14 @@ fn the_shadow_log_keeps_to_its_own_file_and_whole_lines() {
     let dir = root.path();
     let log = dir.join("shadow.jsonl");
     fs::write(&log, "{\"torn").unwrap();
-    super::state::publish(dir, &json!({"at": 1}), true).unwrap();
+    super::state::publish(dir, &json!({"at": 1}), Some(&json!({"at": 1}))).unwrap();
     assert_eq!(fs::read_to_string(&log).unwrap(), "{\"torn\n{\"at\":1}\n");
 
     fs::remove_file(&log).unwrap();
     let other = dir.join("other");
     fs::write(&other, "kept").unwrap();
     std::os::unix::fs::symlink(&other, &log).unwrap();
-    assert!(super::state::publish(dir, &json!({"at": 2}), true).is_err());
+    assert!(super::state::publish(dir, &json!({"at": 2}), Some(&json!({"at": 2}))).is_err());
     assert_eq!(fs::read_to_string(&other).unwrap(), "kept");
 }
 

@@ -577,7 +577,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
             "batch-steps-claim.json"
         }),
     };
-    let legacy_checkpoint = resume && !launched && services.claim_path.is_file();
+    let legacy_checkpoint = resume && !launched;
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((
         Admitted {

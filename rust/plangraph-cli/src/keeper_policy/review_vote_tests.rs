@@ -105,6 +105,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
         ("override", NOT_PASSING),
         ("pinned", NOT_PASSING),
         ("p-source", NOT_PASSING),
+        ("provider-label", NOT_PASSING),
         ("cli-disabled", CLI_INCOMPLETE),
         ("cli-gaming", CLI_INCOMPLETE),
         ("answer-gaming", NOT_PASSING),
@@ -138,6 +139,10 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
             "override" => review["override_reason"] = json!("fixture override"),
             "pinned" => review["chosen_leg"]["spawn_pin"] = Value::Null,
             "p-source" => review["plan"]["p_source"] = json!("override"),
+            "provider-label" => {
+                review["served_model"] = json!("openai");
+                review["attempts"][0]["served_model"] = json!("openai");
+            }
             "answer-gaming" => review["stdout_tail"] = json!("TEST-GAMING: yes\nVERDICT: ACCEPT"),
             "completion-status" => review["exit_code"] = json!(1),
             "quota-provider-402" | "quota-policy-filtered" => {
@@ -195,7 +200,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
             "schema":1,"batch_id":WRITER,"writer_run_id":WRITER,"repository":"demo/repo",
             "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":index+1,
             "state":"accepted","head":head,"basis":{"head":head,"base":base},"writer_families":["anthropic"],
-            "seats":[{"computer":HOST,"run_id":RUN,"served_family":"openai","served_model":MODEL,
+            "seats":[{"computer":HOST,"run_id":RUN,"served_family":"openai","served_model":review["served_model"].as_str().unwrap_or(MODEL),
                 "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""}],
             "waiting":[],"witnesses":{(RUN):kind},
         })).unwrap();

@@ -44,8 +44,16 @@ fn unchecked_batch_heads_cannot_publish() {
         let record = json!({"run_id":"run-fixture","role":"implement",
             "run_kind":"native-codex","host":"fixture","cwd":repo});
         let _stand_ins = test_seam::install(Some(node("turn_stand_in")));
+        let check = tools.join("batch-check");
+        let launches = tools.join("batch-check.launches");
+        write_private_executable(
+            &check,
+            "#!/bin/sh\nprintf 'started\\n' >> \"$0.launches\"\nexit 1\n",
+        );
+        let mut check_host = host(root.path(), &run, &repo, &tools);
+        check_host.fast_checks_stand_in = Some(vec![check.to_str().unwrap().into()]);
         let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
+            check_host,
             record,
             services(root.path(), &run, &tools, &base),
             &args,
@@ -60,20 +68,18 @@ fn unchecked_batch_heads_cannot_publish() {
                 fs::write(repo.join("untracked.txt"), "fixture\n").unwrap();
                 &written.head
             }
-            _ => {
-                fs::write(repo.join(".git/info/exclude"), "/fixture-red\n").unwrap();
-                fs::write(repo.join("fixture-red"), "").unwrap();
-                &written.head
-            }
+            _ => &written.head,
         };
         let error = actions.fast_checks(head).unwrap_err();
         if case == "failed-check" {
             assert!(error.contains("plangraph fast-checks failed"), "{error}");
+            assert_eq!(fs::read_to_string(&launches).unwrap(), "started\n");
         } else {
             assert!(
                 error.contains("differs from the clean batch head"),
                 "{error}"
             );
+            assert!(!launches.exists(), "{case}: a check command started");
         }
         let stamp = pg_worker_core::worktree::fast_check_stamp(&repo, head).unwrap();
         assert!(!stamp.exists(), "{case}");

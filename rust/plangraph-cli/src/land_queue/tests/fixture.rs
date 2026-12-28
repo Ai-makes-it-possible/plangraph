@@ -153,6 +153,10 @@ impl Fixture {
     fn open(&mut self, work: &Path, number: u64, head: &str) {
         let reference = format!("HEAD:refs/pull/{number}/head");
         git(work, &["push", "-qf", "origin", &reference]);
+        git(
+            &self.checkout(),
+            &["fetch", "-q", "origin", &format!("refs/pull/{number}/head")],
+        );
         git(work, &["checkout", "-q", "main"]);
         self.forge.pulls.push(json!({
             "number": number, "title": "change", "url": "", "body": "", "isDraft": false,

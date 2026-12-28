@@ -142,6 +142,96 @@ fn only_the_named_pull_request_is_queued() {
     assert_eq!(run_record(&path)["state"], "queued");
 }
 
+/// A batch vote needs its own handover in every queueing mode.
+#[test]
+fn batch_vote_requires_the_same_run_head_and_pull() {
+    use chain_record::Vote;
+
+    for selection in [Selection::None, Selection::Pull(1), Selection::Batches] {
+        for case in ["missing", "other-run", "other-head", "other-pr", "exact"] {
+            let mut fixture = Fixture::new();
+            let head = fixture.pull(1, &[("src/batch.txt", "batch\n")]);
+            let ordinary = fit(&mut fixture, 2);
+            let other_run = if case == "other-run" {
+                "run-other"
+            } else {
+                "run-batch"
+            };
+            let state = fixture.home().join(".local/state/plangraph");
+            let dir = state.join("runs/run-batch");
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(
+                dir.join("record.json"),
+                json!({
+                    "run_id":"run-batch","role":"implement","status":"completed",
+                    "host":"fixture-origin","final_head":head,"origin_receipt":true
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let vote = json!({
+                "schema":1,"batch_id":"pick-fixture","writer_run_id":"run-batch","repository":SLUG,
+                "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
+                "state":"accepted","head":head,"basis":{"head":head,"base":fixture.tip},
+                "writer_families":["anthropic"],"waiting":[],"witnesses":{"run-review":"witnessed"},
+                "seats":[{"computer":"fixture-origin","run_id":"run-review","served_family":"openai",
+                    "served_model":"gpt-6.2-sol","from":fixture.tip,"through":head,"verdict":"ACCEPT",
+                    "high":0,"med":0,"low":0,"guarded_paths":""}]
+            });
+            if case != "missing" {
+                let pr = if case == "other-pr" { 2 } else { 1 };
+                let handover_head = if case == "other-head" {
+                    &ordinary
+                } else {
+                    &head
+                };
+                receipt(
+                    &fixture,
+                    other_run,
+                    pr,
+                    handover_head,
+                    true,
+                    "2026-12-26T12:00:00Z",
+                );
+                if case == "other-head" {
+                    let writer = dir.join("record.json");
+                    let mut record = run_record(&writer);
+                    record["final_head"] = json!(head);
+                    fs::write(writer, record.to_string()).unwrap();
+                }
+            }
+            fixture.forge.details.insert(1, json!({
+                "number":1,"state":"open","merged":false,"draft":false,
+                "head":{"sha":head,"repo":{"full_name":SLUG}},"base":{"ref":"main","repo":{"full_name":SLUG}}
+            }));
+            chain_record::import(
+                &state,
+                "run-batch",
+                "fixture-origin",
+                <Vote as chain_record::Step>::FILE,
+                &vote,
+                false,
+            )
+            .unwrap();
+            let tick = fixture.run_selected(true, selection, false).unwrap();
+            let applied: Vec<_> = fixture
+                .calls
+                .iter()
+                .zip(fixture.asked())
+                .filter_map(|(args, pr)| args.iter().any(|arg| arg == "--apply").then_some(pr))
+                .collect();
+            assert_eq!(
+                applied.contains(&1),
+                case == "exact",
+                "{selection:?} {case}: {tick}"
+            );
+            if selection == Selection::None && case == "missing" {
+                assert!(applied.contains(&2), "{tick}");
+            }
+        }
+    }
+}
+
 /// A directly started worker's handover remains available in shadow until a pick is supplied.
 #[test]
 fn handover_without_a_pick_stays_in_shadow() {

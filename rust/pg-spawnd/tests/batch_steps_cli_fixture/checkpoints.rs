@@ -61,7 +61,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grant
 }
 
 #[test]
-fn standalone_resume_ignores_obsolete_batch_claims_input() {
+fn standalone_resume_with_only_a_record_path_refuses_before_keeper() {
     use pg_worker_core::executable_test_support::write_private_executable;
 
     let fixture = Fixture::new();
@@ -70,19 +70,91 @@ fn standalone_resume_ignores_obsolete_batch_claims_input() {
     fs::write(fixture.request(), request.to_string()).unwrap();
     write_private_executable(
         fixture.root().join("bin/pg"),
-        r#"#!/bin/sh
-test "$1" = claim-batch || exit 99
-touch claim-requested
-printf '%s' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
-exit 2
-"#,
+        "#!/bin/sh\ntouch keeper-requested\nexit 99\n",
     );
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("saved batch checkpoint missing"),
+        "{output:?}"
+    );
+    assert!(!fixture.root().join("repo/keeper-requested").exists());
+    assert!(!fixture.steps().exists());
+}
+
+/// A verified steps file cannot replace the missing grant receipt.
+#[test]
+fn standalone_checkpoint_without_its_claim_refuses_before_keeper() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let fixture = Fixture::new();
+    let (mut command, _) = standalone_resume(&fixture);
+    save_main_format_checkpoint(&fixture);
+    fs::remove_file(fixture.request().with_file_name("batch-steps-claim.json")).unwrap();
+    write_private_executable(
+        fixture.root().join("bin/pg"),
+        "#!/bin/sh\ntouch keeper-requested\nexit 99\n",
+    );
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("saved batch claim unavailable"),
+        "{output:?}"
+    );
+    assert!(!fixture.root().join("repo/keeper-requested").exists());
+}
+
+/// A historical acceptance without vote.json resumes at review, after the saved checks.
+#[test]
+fn standalone_v1_acceptance_goes_back_to_review() {
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new();
+    let (mut command, _) = standalone_resume(&fixture);
+    save_main_format_checkpoint(&fixture);
+    let path = |name| fixture.request().with_file_name(name);
+    let mut saved = pg_spawnd::record_file::read_json(&fixture.steps()).unwrap();
+    let base = pg_spawnd::record_file::read_json(&path("batch-steps-inputs.json")).unwrap()["base"]
+        .clone();
+    let claim = saved["rows"][0]["step"]["result"]["output"]["claim"].clone();
+    let worktree = fixture.root().join("worktree");
+    let head = "2".repeat(40);
+    for (index, step) in [
+        json!({"type":"worktree","claim":claim,"base":base,"result":{"status":"completed","output":{"worktree":worktree}}}),
+        json!({"type":"write","worktree":worktree,"brief":fixture.brief(),"result":{"status":"completed","output":{"head":head,"session":"session-fixture"}}}),
+        json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":{"stamp":"fixture-stamp"}}}),
+        json!({"type":"review","head":head,"stamp":"fixture-stamp","result":{"status":"completed","output":{"verdict":"accept","review":"run-old-review"}}}),
+    ].into_iter().enumerate() {
+        saved["rows"].as_array_mut().unwrap().push(json!({"step":step,
+            "stage":{"step_index":index+1,"attempt":1,"started_at_ms":index+2,"ended_at_ms":index+3}}));
+    }
+    let bytes = saved.to_string();
+    fs::write(fixture.steps(), &bytes).unwrap();
+    let inputs = path("batch-steps-inputs.json");
+    let mut binding = pg_spawnd::record_file::read_json(&inputs).unwrap();
+    binding["steps_sha256"] = json!(format!("{:x}", Sha256::digest(bytes.as_bytes())));
+    fs::write(inputs, binding.to_string()).unwrap();
+    let record_path = path("record.json");
+    let mut record = pg_spawnd::record_file::read_json(&record_path).unwrap();
+    record["session_id"] = json!("session-fixture");
+    record["batch_review_receipts"]["run-old-review"] =
+        json!({"run_id":"run-old-review","head":head,"verdict":"ACCEPT"});
+    fs::write(record_path, record.to_string()).unwrap();
+    fs::write(
+        path("batch-steps-intent.json"),
+        r#"{"step":"push","step_index":5,"attempt":1}"#,
+    )
+    .unwrap();
+
     let output = command.output().unwrap();
     let result: serde_json::Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
-    assert_eq!(result["outcome"], "failed", "{result}");
-    assert_eq!(result["step"], "claim", "{result}");
-    assert!(fixture.root().join("repo/claim-requested").exists());
+    assert_eq!(result["step"], "review", "{result}");
+    assert_eq!(
+        &fixture.rows()[..4],
+        &saved["rows"].as_array().unwrap()[..4]
+    );
+    assert!(!path("chain/vote.json").exists());
 }
 
 /// Resume a pre-handover checkpoint using the old standalone claim file.

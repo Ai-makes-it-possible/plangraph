@@ -3,6 +3,11 @@ use crate::keeper_policy::review_vote::Request;
 use pg_worker_core::run::chain_record::{write, Receipt, Vote};
 use serde_json::json;
 
+/// Read queue votes using the test checkout's model-family table.
+fn read(state: &Path, repository: &str) -> Result<Records, String> {
+    super::read(state, repository, &crate::test_python::command)
+}
+
 fn gate_reason_does_not_vote(reason: &str) {
     let head = "a".repeat(40);
     let answer = format!(
@@ -100,7 +105,13 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     };
     let queue = read(&state, "demo/repo").unwrap();
     let votes = queue
-        .for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
+        .for_head(
+            &head,
+            Some("run-writer"),
+            &BTreeSet::new(),
+            &writers,
+            &HashMap::new(),
+        )
         .unwrap();
     assert!(votes.counting);
     assert!(!votes.high);
@@ -109,7 +120,13 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     assert!(
         read(&state, "Demo/Repo")
             .unwrap()
-            .for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
+            .for_head(
+                &head,
+                Some("run-writer"),
+                &BTreeSet::new(),
+                &writers,
+                &HashMap::new()
+            )
             .unwrap()
             .counting
     );
@@ -216,8 +233,14 @@ fn chain_vote_keeps_standalone_findings_and_requires_the_writer_owner() {
     let writers = BTreeSet::from(["openai".into()]);
     let tally = || {
         let rows = read(&state, "demo/repo").unwrap();
-        rows.for_head(&head, &BTreeSet::new(), &writers, &HashMap::new())
-            .unwrap()
+        rows.for_head(
+            &head,
+            Some("run-writer"),
+            &BTreeSet::new(),
+            &writers,
+            &HashMap::new(),
+        )
+        .unwrap()
     };
     assert!(!tally().counting);
     raw["stdout_tail"] = json!("HIGH: fixture.txt:1 - skips the gate\nVERDICT: REQUEST_CHANGES");

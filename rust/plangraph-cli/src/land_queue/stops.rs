@@ -1,6 +1,6 @@
 //! The tick's second step (D-7745): stop the test runs whose result is thrown away, those of a
 //! merge group that left the queue, of an older head of a pull request and of a closed one. The
-//! shadow writes what it would stop. One line per run goes to `stops.jsonl`.
+//! shadow reports what it would stop. In act mode one line per run goes to `stops.jsonl`.
 use super::{pace::WORKFLOW, state, Ctx};
 use crate::ci_watch::{
     github::Github,
@@ -147,7 +147,8 @@ pub(super) fn step(
 ) -> (Vec<Value>, Result<(), String>) {
     let dir = state::dir(ctx.home);
     let log = dir.join("stops.jsonl");
-    // A run the shadow already named is not written again.
+    let act = ctx.act && ctx.stops_act;
+    // An act tick logs a preview of each run once with the stop switch off.
     let named: BTreeSet<u64> = fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()
@@ -167,7 +168,7 @@ pub(super) fn step(
         if let Stop::Failed(error) = stop {
             row["error"] = json!(crate::pull_requests::public(&error, ctx.home));
         }
-        if !(row["outcome"] == "would-stop" && named.contains(&id)) {
+        if ctx.act && !(row["outcome"] == "would-stop" && named.contains(&id)) {
             if let Err(error) = state::append(&log, &format!("{row}\n")) {
                 unwritten = Some(format!("stops.jsonl: {}", error.kind()));
             }
@@ -177,13 +178,13 @@ pub(super) fn step(
     let job = Job {
         repo: ctx.slug,
         dir: &dir,
-        dry: !ctx.stops_act,
+        dry: !act,
         now: ctx.now,
         each: true,
     };
     // The shadow cancels nothing, so it does not wait for the second reading.
     let pause = |time| {
-        if ctx.stops_act {
+        if act {
             wait(time);
         }
     };

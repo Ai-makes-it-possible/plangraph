@@ -184,7 +184,7 @@ fn pool_refresh_nearly_expired_is_published_once() {
     );
 }
 
-/// A default shadow tick with an expiring offer and full settings skips the publisher.
+/// A default shadow tick reports without writing queue state or refreshing the runner pool.
 #[test]
 fn pool_refresh_skips_shadow_ticks() {
     let site = pool_site(480);
@@ -193,9 +193,22 @@ fn pool_refresh_skips_shadow_ticks() {
         .env_remove("PG_LAND_QUEUE_MODE")
         .output()
         .unwrap();
-    let record = site.record(&output);
-    assert_eq!(record["mode"], "shadow");
-    assert_eq!(record["unreadable"], json!([]));
+    assert!(output.status.success(), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.lines().any(|line| line == "unreadable: []"),
+        "{stdout}"
+    );
+    for name in ["land-queue", "main-state"] {
+        assert!(
+            !site
+                .home()
+                .join(".local/state/plangraph")
+                .join(name)
+                .exists(),
+            "shadow wrote {name}"
+        );
+    }
     let calls = forge_calls(&site);
     assert!(!calls.contains("variable "), "{calls}");
     assert!(!calls.contains("actions/runners"), "{calls}");
@@ -285,8 +298,39 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
     .unwrap();
 
     site.publish("success", 1);
+    let before = site.tick();
+    assert!(
+        refusals(&before, 1)
+            .as_array()
+            .unwrap()
+            .contains(&json!("missing-handover")),
+        "{before}"
+    );
+    assert!(site.enqueued().is_empty(), "{before}");
+    chain_record::import(
+        &state,
+        run,
+        "fixture-origin",
+        "landing.json",
+        &json!({
+            "schema":1,"batch_id":run,"writer_run_id":run,"repository":"fleet/plangraph",
+            "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
+            "state":"handed over","reviewed_head":head,"number":1,
+            "ci":{"run":17,"attempt":1},"since":"2026-12-26T12:00:00Z"
+        }),
+        false,
+    )
+    .unwrap();
+    site.answer(
+        "queue-after-enqueue.json",
+        &json!({"data":{"repository":{"mergeQueue":{"entries":{
+            "pageInfo":{"hasNextPage":false},
+            "nodes":[{"position":1,"headCommit":null,"pullRequest":{"number":1,"headRefOid":head}}]
+        }}}}}),
+    );
     let result = site.tick();
     assert_eq!(refusals(&result, 1), json!([]), "{result}");
+    assert_eq!(result["pulls"][0]["in_queue"], true, "{result}");
     assert!(site.enqueued().contains(&format!("head={head}")));
 
     write(site.home(), ".local/state/plangraph/runs/run-reader/record.json", &json!({
@@ -297,8 +341,12 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
         "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"
     }).to_string());
 
-    let mut keeper = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .env_clear()
+    let python = site::test_python::command();
+    let mut keeper = Command::new(site::test_python::cargo_binary("plangraph").unwrap());
+    keeper.env_clear();
+    site::test_python::copy_command_env(&python, &mut keeper);
+    let mut keeper = keeper
+        .env("PG_SPAWND_PYTHON", python.get_program())
         .env("HOME", site.home())
         .args(["keeper-policy", "review-vote"])
         .stdin(Stdio::piped())

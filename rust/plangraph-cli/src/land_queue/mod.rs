@@ -87,11 +87,15 @@ struct Entry {
 /// Judge one tick and send the fit heads. `None` means another tick holds the lock.
 pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>, String> {
     let dir = state::dir(ctx.home);
-    std::fs::create_dir_all(&dir).map_err(|error| format!("state folder: {}", error.kind()))?;
-    let _lock = match crate::atomic::try_lock(&dir.join("tick")) {
-        Ok(lock) => lock,
-        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-        Err(error) => return Err(format!("tick lock: {}", error.kind())),
+    let _lock = if ctx.act {
+        std::fs::create_dir_all(&dir).map_err(|error| format!("state folder: {}", error.kind()))?;
+        match crate::atomic::try_lock(&dir.join("tick")) {
+            Ok(lock) => Some(lock),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+            Err(error) => return Err(format!("tick lock: {}", error.kind())),
+        }
+    } else {
+        None
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
     if ctx.selection == handover::Selection::Invalid {
@@ -135,7 +139,6 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
     if !carried.is_empty() {
         record["unobserved_refusals"] = json!(carried);
     }
-    state::publish(&dir, &record, !ctx.act)?;
     if ctx.act {
         let shadow = record["pulls"]
             .as_array()
@@ -144,13 +147,13 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
             .filter(|row| row["act"] == false)
             .cloned()
             .collect::<Vec<_>>();
-        if !shadow.is_empty() {
+        let report = (!shadow.is_empty()).then(|| {
             let mut report = record.clone();
             report["mode"] = json!("shadow");
             report["pulls"] = json!(shadow);
-            state::append(&dir.join("shadow.jsonl"), &format!("{report}\n"))
-                .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
-        }
+            report
+        });
+        state::publish(&dir, &record, report.as_ref())?;
     }
     Ok(Some(record))
 }
@@ -164,7 +167,7 @@ fn judge_all(
     unread: &mut Vec<String>,
     rows: &mut Vec<Value>,
 ) {
-    let candidates = match collect::candidates(ctx, world, &mut sources) {
+    let candidates = match collect::candidates(ctx, world, &mut sources, handed) {
         Ok(candidates) => candidates,
         Err(error) => {
             eprintln!(
@@ -245,6 +248,7 @@ fn judge_all(
                     entry.refusals.push("unreadable");
                 } else if entry.refusals.is_empty()
                     && !missing_pick
+                    && !candidate.missing_handover
                     && !(act && (queued.is_some() || stopped))
                 {
                     let sent =
@@ -260,6 +264,9 @@ fn judge_all(
         if missing_pick {
             entry.refusals.push("missing-pick");
         }
+        if candidate.missing_handover {
+            entry.refusals.push("missing-handover");
+        }
         let mut row = json!({"pr": candidate.number, "head": candidate.head,
             "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue, "act": act});
         if let Some(detail) = entry.detail {
@@ -268,8 +275,10 @@ fn judge_all(
         rows.push(row);
     }
     handover::read_back(ctx, world, handed, &mut sources, rows, unread);
-    if let Err(error) = sources.checks.save() {
-        eprintln!("land-queue: checks.json not written: {error}");
+    if ctx.act {
+        if let Err(error) = sources.checks.save() {
+            eprintln!("land-queue: checks.json not written: {error}");
+        }
     }
 }
 
@@ -311,7 +320,11 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     github::set_deadline(Instant::now() + READ_LIMIT);
     let (named, ledger) = main_gh::repo_and_ledger(home, Some(&slug), "main")?;
     let matrix = main_gh::matrix_from_toml(main_gh::MATRIX)?;
-    let python = || pg_worker_core::writer_families::python_command(Some(&repo));
+    let python = || {
+        let mut command = pg_worker_core::writer_families::python_command(Some(&repo));
+        command.env("PYTHONDONTWRITEBYTECODE", "1");
+        command
+    };
     let selection = handover::Selection::parse(env.get("PG_LAND_QUEUE_ACT_PR").map(String::as_str))
         .unwrap_or_else(|error| {
             eprintln!("land-queue: {error}");
@@ -342,7 +355,9 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         &ctx,
         &mut World {
             gh: &mut gh,
-            main: &mut || main_gh::answer_for(named.clone(), "main", ledger.clone(), &matrix),
+            main: &mut || {
+                main_gh::answer_for_mode(named.clone(), "main", ledger.clone(), &matrix, ctx.act)
+            },
             items: &mut || {
                 keeper_items(&SlowKeeper {
                     env,

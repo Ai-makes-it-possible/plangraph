@@ -180,6 +180,7 @@ fn the_file_ledger_records_a_tip_once_refuses_stale_and_non_descending_calls() {
     let path = dir.path().join("l.json");
     let mut ledger = FileLedger {
         path: path.clone(),
+        record: true,
         descends: |_: &str, _: &str| true,
     };
     assert_eq!(ledger.observe("a", None, 100).unwrap(), 100);
@@ -196,6 +197,7 @@ fn the_file_ledger_records_a_tip_once_refuses_stale_and_non_descending_calls() {
     assert_eq!(ledger.last().as_deref(), Some("b"));
     let mut sideways = FileLedger {
         path,
+        record: true,
         descends: |_: &str, _: &str| false,
     };
     assert!(sideways.observe("c", Some("b"), 300).is_err());
@@ -208,6 +210,7 @@ fn the_whole_function_reads_the_recorded_listing_to_green() {
     // The recorded run lists only four of the expected jobs, so it is not complete-green: red.
     let mut ledger = FileLedger {
         path: dir.path().join("l.json"),
+        record: true,
         descends: |_: &str, _: &str| true,
     };
     let answer = observe(&mut source(protected()), &mut ledger, &matrix);
@@ -402,6 +405,7 @@ fn a_partial_job_list_without_evidence_reads_red_not_green() {
     let dir = tempfile::tempdir().unwrap();
     let mut ledger = FileLedger {
         path: dir.path().join("l.json"),
+        record: true,
         descends: |_: &str, _: &str| true,
     };
     struct Protected(GhSource<FastListing>);

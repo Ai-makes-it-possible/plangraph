@@ -13,3 +13,5 @@
 - Fresh batch registration honors the feeder hold. Batch reviews carry changed paths and risk tags, count stale bases against the retry budget, and expose Keeper votes only after the completed witness passes the citation checks.
 - Owner polling retries failed registry reads without discarding handovers. Without a feeder pick, a handover stays in shadow and reports why.
 - Keeper applies the ordinary witness quota checks to chain reviews and skips writer citations. Ready pull request bodies retain partial item attribution.
+- Batch votes require the same writer, head and PR in the saved handover and a recognized served model. Shadow ticks report without writing queue state or stopping runs.
+- Standalone resumes require a verified checkpoint and matching saved epochs. Version 1 acceptances return to review before publication.

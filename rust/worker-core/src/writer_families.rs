@@ -97,7 +97,7 @@ pub fn render_review_brief(
 
 /// Map each text to its model family through `plangraph.review.family.model_family`,
 /// the one name-to-family table; `None` means unknown or ambiguous.
-fn resolve_families(
+pub fn resolve_families(
     texts: &BTreeSet<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<HashMap<String, Option<String>>, String> {

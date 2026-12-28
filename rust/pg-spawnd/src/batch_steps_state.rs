@@ -6,7 +6,7 @@ use crate::{
     step_runner_log::StepLog,
 };
 use pg_worker_core::{
-    batch_steps::{BatchSteps, ResultOf, Step},
+    batch_steps::{BatchSteps, ResultOf, Step, Verdict, VERSION},
     run::record_io::atomic_write_private,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -86,8 +86,6 @@ fn check_checkpoint_version(
     path: &Path,
     legacy_checkpoint: bool,
 ) -> Result<(), String> {
-    use pg_worker_core::batch_steps::VERSION;
-
     let value: serde_json::Value = decode(bytes, path, "steps file")?;
     if value["version"] == VERSION {
         return Ok(());
@@ -272,7 +270,7 @@ impl Files {
             binding,
         };
         let runner = match (previous, saved) {
-            (None, None) if intent.is_none() => {
+            (None, None) if intent.is_none() && !admitted.legacy_checkpoint => {
                 let runner = Runner::new(inputs, limits);
                 sink.record_checkpoint(runner.steps())?;
                 runner
@@ -292,11 +290,52 @@ impl Files {
                     ));
                 }
                 let mut steps: BatchSteps = decode(&saved, path, "steps file")?;
-                steps.version = pg_worker_core::batch_steps::VERSION;
+                let rewind = if steps.version == 1 {
+                    steps.version = VERSION;
+                    steps.validate()?;
+                    steps.rows.iter().enumerate().find_map(|(offset, row)| {
+                        matches!(&row.step, Step::Review {
+                            result: ResultOf::Completed { output },
+                            ..
+                        } if matches!(output.verdict, Verdict::Accept))
+                        .then_some((offset, row.stage.step_index))
+                    })
+                } else {
+                    None
+                };
+                if let Some((offset, _)) = rewind {
+                    // Version 1 stored acceptance before vote.json existed.
+                    steps.rows.truncate(offset);
+                }
+                if admitted.legacy_checkpoint
+                    && !steps.rows.iter().any(|row| {
+                        matches!(
+                            row.step,
+                            Step::Claim {
+                                result: ResultOf::Completed { .. },
+                                ..
+                            }
+                        )
+                    })
+                {
+                    return Err(
+                        "standalone resume requires a checkpoint with a saved batch claim".into(),
+                    );
+                }
                 let runner = Runner::resume(inputs, limits, steps)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
-                if restored_staged {
+                let intent = if let (Some((_, index)), Some(intent)) = (rewind, &intent) {
+                    if intent.step_index >= index {
+                        remove_intent(&sink.intent_path)?;
+                        None
+                    } else {
+                        Some(intent)
+                    }
+                } else {
+                    intent.as_ref()
+                };
+                if restored_staged || rewind.is_some() {
                     // Keep the staged bytes available through journal delivery and cleanup.
                     sink.record_checkpoint(runner.steps())?;
                 } else if sink.binding_path.with_file_name(NEXT).is_file() {
@@ -304,7 +343,7 @@ impl Files {
                         .deliver_last(runner.steps(), crate::landing_journal::deliver);
                 }
                 if let Some(intent) = intent {
-                    settle_intent(&sink.intent_path, &intent, &runner, actions)?;
+                    settle_intent(&sink.intent_path, intent, &runner, actions)?;
                 }
                 runner
             }
@@ -313,6 +352,9 @@ impl Files {
                     "bound steps file is missing: {}",
                     sink.log.path.display()
                 ))
+            }
+            (None, None) if admitted.legacy_checkpoint => {
+                return Err("saved batch checkpoint missing for standalone resume".into());
             }
             _ => {
                 return Err(format!(

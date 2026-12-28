@@ -13,8 +13,7 @@ pub(super) mod spawnd_env;
 pub(crate) fn spawnd() -> &'static str {
     static BINARY: OnceLock<String> = OnceLock::new();
     BINARY.get_or_init(|| {
-        let staged = spawnd_env::spawnd_binary();
-        if staged != Path::new(env!("CARGO_BIN_EXE_pg-spawnd")) {
+        if let Some(staged) = spawnd_env::staged_spawnd_binary() {
             assert!(
                 staged.is_file(),
                 "missing nextest CLI: {}",
@@ -55,12 +54,18 @@ pub(crate) fn resolve(
     build_cli: impl FnOnce(&Path) -> String,
 ) -> String {
     let Some(target) = target else {
-        return env!("CARGO_BIN_EXE_pg-spawnd").to_owned();
+        return spawnd_env::spawnd_binary()
+            .into_os_string()
+            .into_string()
+            .expect("UTF-8 CLI path");
     };
     let checkout = absolute(checkout);
     let target = absolute(target);
     if target.starts_with(&checkout) {
-        return env!("CARGO_BIN_EXE_pg-spawnd").to_owned();
+        return spawnd_env::spawnd_binary()
+            .into_os_string()
+            .into_string()
+            .expect("UTF-8 CLI path");
     }
     #[cfg(target_os = "linux")]
     if let Some(binary) = archive_cli(&checkout, &target) {
@@ -93,9 +98,7 @@ fn archive_cli(checkout: &Path, target: &Path) -> Option<String> {
     if (mounted.dev(), mounted.ino()) != (original.dev(), original.ino()) {
         return None;
     }
-    let binary = std::env::var_os("NEXTEST_BIN_EXE_pg-spawnd")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_pg-spawnd")));
+    let binary = spawnd_env::spawnd_binary();
     assert!(
         binary.is_file() && absolute(&binary).starts_with(target),
         "archive shard is missing its pg-spawnd executable: {}",

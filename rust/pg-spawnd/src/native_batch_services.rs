@@ -342,19 +342,37 @@ impl Services {
             }
             return self.confirm(&admission.detail.claimant, &grants);
         }
-        let grants = self.standalone_grants(claim)?;
+        let grants = self.standalone_grants(items, claim)?;
         self.verify(items, &grants)
     }
 
     /// Bind the persisted runner claim to the standalone epoch file.
-    pub(super) fn standalone_grants(&self, claim: &Claim) -> Result<Vec<Grant>, String> {
+    pub(super) fn standalone_grants(
+        &self,
+        items: &[String],
+        claim: &Claim,
+    ) -> Result<Vec<Grant>, String> {
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
         if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
+        Self::validate_grants(items, &grants)?;
         Ok(grants)
+    }
+
+    /// Require one positive saved epoch per admitted item, in roster order.
+    fn validate_grants(items: &[String], grants: &[Grant]) -> Result<(), String> {
+        if grants.len() != items.len()
+            || grants
+                .iter()
+                .zip(items)
+                .any(|(grant, item)| grant.key != *item || grant.epoch == 0)
+        {
+            return Err("saved claims do not match the ordered batch items".into());
+        }
+        Ok(())
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
@@ -371,14 +389,7 @@ impl Services {
         items: &[String],
         grants: &'a [Grant],
     ) -> Result<Vec<&'a Grant>, String> {
-        if grants.len() != items.len()
-            || grants
-                .iter()
-                .zip(items)
-                .any(|(grant, item)| grant.key != *item || grant.epoch == 0)
-        {
-            return Err("saved claims do not match the ordered batch items".into());
-        }
+        Self::validate_grants(items, grants)?;
         let mut command = self.keeper("heartbeat-batch");
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);

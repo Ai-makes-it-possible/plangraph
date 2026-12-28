@@ -8,9 +8,9 @@ cancels only [runs nobody needs](#runs-nobody-needs).
 ## Land queue tick
 
 For a batch head with `chain/vote.json`, the queue reads the writer's exact-head
-receipt and checks the seat family against the head's writers. Repository names
-match regardless of case. Batch seats enter
-the tally through the writer's receipt. The queue includes independent reviews
+receipt and resolves each served model to check its family against the head's writers.
+Repository names match regardless of case. Batch seats enter the tally through the
+writer's receipt only for that writer's handed-over PR and head. The queue includes independent reviews
 of that exact head in the same tally, and any open HIGH from a counted family
 blocks entry. Empty HIGH tallies supply zero findings, and a HIGH named in a
 sentence or table counts. A waiting receipt supplies no passing vote. An unreadable or
@@ -18,8 +18,9 @@ mismatched receipt makes that candidate unreadable.
 Older receipts that lack the writer-family binding remain readable as chain
 records. The queue requires that binding for review evidence.
 
-Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and appends what it
-would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Configure the act scope
+Without `PG_LAND_QUEUE_MODE=act`, the shadow tick reports its decisions to standard output.
+It uses commits already present in the checkout and writes no queue state.
+Configure the act scope
 and the unit's queue token using `deploy/systemd/land-queue.env.example`.
 In act mode the tick can also renew the runner pool. See
 [merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
@@ -35,6 +36,7 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `base` | Its base branch is not `main`. |
 | `no-item` | It names no plan item, or a named key is not in the Keeper. Keys come from the commit trailers `Plan-Item:` and `Plan-Item-Part:`, else from those lines in the body. |
 | `no-vote` | No review of a family outside the writer families on exactly this head has 0 HIGH findings. A `REQUEST_CHANGES` answer counts only when it names its findings and none is HIGH. |
+| `missing-handover` | A batch vote is present and the writer has yet to save the handover for this exact PR and head. |
 | `high` | A review of an outside family on exactly this head, or of one part of it, has a HIGH finding. |
 | `ci` | A required check of `main` is red, pending or absent on this head. |
 | `gate-sentence` | It changes a gate path, or loses or renames a Rust test, and no counting review says so. |
@@ -124,22 +126,22 @@ runs, branches, the queue or the pull request cannot be read, nothing is stopped
 once more right before each cancel; a cancel is written to `cancelled-queue-runs.json` before it
 is sent. The token must be allowed to cancel runs.
 
-The shadow cancels nothing and names each run once. One line per run, with head, reason and
-`would-stop`, `stopped` or `failed`, goes to `stops.jsonl`.
-`PG_LAND_QUEUE_STOPS=act` enables stopping discarded runs independently of queue selection.
+A shadow tick reports candidates for cancellation to standard output. Act ticks log the head,
+reason and outcome in `stops.jsonl`. Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable
+cancellation independently of queue selection.
 
 ## State
 
 All files are in `~/.local/state/plangraph/land-queue/`.
 
-- `last.json`: time, mode, unreadable sources and per pull request its refusals, `queued` (in the
-  shadow: would queue) and `in_queue`.
+- `last.json`: time, mode, unreadable sources and per pull request its refusals, `queued` and
+  `in_queue`. An act tick also reports which PRs outside the selector would queue.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
   again only with a new head or after a person removes its entry.
 - `checks.json`: the young answers of the local checks.
 - `stops.jsonl` and `cancelled-queue-runs.json`: [the stopped runs](#runs-nobody-needs).
-- `shadow.jsonl`: one line per shadow tick.
+- `shadow.jsonl`: preview decisions for PRs outside an act tick's selector.
 
 ## When a source cannot be read
 
@@ -158,7 +160,9 @@ identifies who gave the start. A single positive pull request number selects
 that PR for a named trial. Other pull requests still receive shadow decisions.
 A saved handover without a qualifying feeder pick stays in shadow with the
 `missing-pick` refusal. The controller keeps the worker's handover for later ticks.
-With the selector unset, act mode queues every eligible pull request. An
+With the selector unset, act mode queues every eligible pull request. In every
+act scope, a head carrying a batch vote needs the exact handover from the
+voting writer's run. An
 invalid selector prevents queue writes and is recorded in `last.json`.
 
 An unreadable handover pauses queue writes for an unrestricted tick or a

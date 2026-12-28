@@ -2,6 +2,7 @@
 use super::{
     checks::{self, Answers, Check},
     git,
+    handover::Handovers,
     judge::{Facts, Listed, LostTest, Work},
     pace, parts,
     state::Receipts,
@@ -81,7 +82,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         &mut unread,
         ctx.home,
         "run-records",
-        votes::read(ctx.run_state, ctx.slug),
+        votes::read(ctx.run_state, ctx.slug, ctx.python),
     );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
@@ -95,7 +96,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 &mut unread,
                 ctx.home,
                 "main-not-fetched",
-                git::fetch_main(ctx.repo, &answer.tip),
+                git::fetch_main(ctx.repo, &answer.tip, ctx.act),
             )
         })
         .map(|()| answer.tip.clone());
@@ -145,6 +146,7 @@ pub(super) struct Candidate {
     pub number: u64,
     pub head: String,
     pub listed: Listed,
+    pub missing_handover: bool,
     /// The facts, or what of this one pull request cannot be read.
     pub facts: Result<Facts, String>,
 }
@@ -162,7 +164,7 @@ fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Resul
         return Err("a damaged run record names this head".into());
     }
     let tip = &sources.main.tip;
-    let range = git::range(ctx.repo, number, tip, head)?;
+    let range = git::range(ctx.repo, number, tip, head, ctx.act)?;
     let approval = crate::review::gate::exact_families(ctx.repo, head, tip).unwrap_or_default();
     Ok(Read {
         head: head.to_owned(),
@@ -208,12 +210,13 @@ fn work(
     answers: &Answers,
     read: &Read,
     body: &str,
+    handed_run: Option<&str>,
 ) -> Result<Work, String> {
     let votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         sources
             .records
-            .for_head(&read.head, &read.approval, &writers, canonical)?
+            .for_head(&read.head, handed_run, &read.approval, &writers, canonical)?
     } else {
         Default::default()
     };
@@ -244,12 +247,13 @@ fn facts(
     answers: &Answers,
     pull: &listing::Pull,
     (own, parts): &(Read, Vec<Read>),
+    handed_run: Option<&str>,
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let head = work(sources, canonical, answers, own, body)?;
+    let head = work(sources, canonical, answers, own, body, handed_run)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, ""))
+        .map(|part| work(sources, canonical, answers, part, "", None))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -273,6 +277,7 @@ pub(super) fn candidates(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
     sources: &mut Sources,
+    handed: &Handovers,
 ) -> Result<Vec<Candidate>, String> {
     let reads: Vec<_> = sources
         .pulls
@@ -328,16 +333,21 @@ pub(super) fn candidates(
         .into_iter()
         .map(|(at, number, head, read)| {
             let pull = &sources.pulls[at];
+            let handed_run = handed.get(&number).and_then(|row| row.run_for_head(&head));
             Candidate {
                 number,
+                missing_handover: sources.records.missing_handover(&head, handed_run),
                 head,
                 listed: Listed {
                     draft: pull.rest["draft"] == true,
                     parked: pull.labels.iter().any(|label| label == "parked"),
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
-                facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                facts: read.and_then(|read| {
+                    facts(
+                        world, sources, &canonical, &answers, pull, &read, handed_run,
+                    )
+                }),
             }
         })
         .collect())

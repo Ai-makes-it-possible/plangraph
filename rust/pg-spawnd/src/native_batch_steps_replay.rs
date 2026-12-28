@@ -4,6 +4,7 @@ use pg_worker_core::batch_steps::{BatchSteps, Claim, Classification, ResultOf, S
 use serde_json::json;
 
 impl Actions {
+    /// Restore saved evidence before reopening the writer or contacting Keeper.
     pub(super) fn restore_checkpoint(&mut self, steps: &BatchSteps) -> Result<(), String> {
         let mut latest_review = None;
         for row in &steps.rows {
@@ -12,9 +13,13 @@ impl Actions {
                     result: ResultOf::Completed { output },
                     ..
                 } => {
-                    self.claim = Some(Claim {
+                    let claim = Claim {
                         claim: output.claim.clone(),
-                    });
+                    };
+                    if !self.services.uses_launcher_admission() {
+                        self.services.standalone_grants(&self.items, &claim)?;
+                    }
+                    self.claim = Some(claim);
                 }
                 Step::Worktree {
                     result: ResultOf::Completed { .. },
@@ -75,7 +80,10 @@ impl Actions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_writer_host::{batch_services::Services, Host};
+    use crate::native_writer_host::{
+        batch_services::{Grant, Services},
+        Host,
+    };
     use pg_spawnd::batch_steps_cli::Args;
     use std::fs;
 
@@ -114,11 +122,21 @@ mod tests {
             tool_path: "/usr/bin:/bin".into(),
             claim_path: directory.join("claim.json"),
         };
+        let grants = [Grant {
+            key: args.items[0].clone(),
+            epoch: 7,
+        }];
+        let claim = Services::claim_digest(&grants).unwrap().claim;
+        fs::write(
+            &services.claim_path,
+            json!({"status":"held","grants":grants}).to_string(),
+        )
+        .unwrap();
         let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
         let done = |payload| json!({"status":"completed","output":payload});
         let rows = [
-            json!({"type":"claim","items":args.items,"result":done(json!({"claim":"claim-fixture"}))}),
-            json!({"type":"worktree","claim":"claim-fixture","base":base,"result":done(json!({"worktree":cwd}))}),
+            json!({"type":"claim","items":args.items,"result":done(json!({"claim":claim}))}),
+            json!({"type":"worktree","claim":claim,"base":base,"result":done(json!({"worktree":cwd}))}),
             json!({"type":"write","worktree":cwd,"brief":brief,"result":done(json!({"head":head,"session":"writer-session"}))}),
             json!({"type":"fast_checks","head":head,"result":done(json!({"stamp":"stamp-fixture"}))}),
             json!({"type":"review","head":head,"stamp":"stamp-fixture","result":done(json!({"verdict":"request_changes","review":"run-review"}))}),

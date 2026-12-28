@@ -363,9 +363,9 @@ fn complete_review(state: &Path, id: &str) {
 
 /// A fix after a rejected head gets a new receipt covering the full admitted range.
 #[test]
-fn native_batch_reviews_the_checked_fix_after_rejection() {
+fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
     isolated_actions(
-        "native_batch_reviews_the_checked_fix_after_rejection",
+        "native_write_review_fix_accept_replays_on_the_same_session_after_restart",
         "fix",
         |mut actions, args| {
             let (head, session, stamp) = first_head(&mut actions);
@@ -379,6 +379,29 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
                 .unwrap()
                 .contains("fix the fixture turn"));
             assert_eq!(actions.record["session_id"], session);
+            assert_ne!(fixed, head);
+            let claim = actions.claim.as_ref().unwrap().claim.clone();
+            let worktree = &actions.host.cwd;
+            let mut rows = Vec::new();
+            for (index, step) in [
+                json!({"type":"claim","items":args.items,"result":{"status":"completed","output":{"claim":claim}}}),
+                json!({"type":"worktree","claim":claim,"base":args.base,"result":{"status":"completed","output":{"worktree":worktree}}}),
+                json!({"type":"write","worktree":worktree,"brief":args.brief,"result":{"status":"completed","output":{"head":head,"session":session}}}),
+                json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":{"stamp":stamp}}}),
+                json!({"type":"review","head":head,"stamp":stamp,"result":{"status":"completed","output":rejected}}),
+                json!({"type":"fix","head":head,"session":session,"review":rejected.review,"result":{"status":"completed","output":{"head":fixed}}}),
+            ].into_iter().enumerate() {
+                rows.push(json!({"step":step,
+                    "stage":{"step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}}));
+            }
+            crate::late_review::save_pending(
+                &args.steps,
+                &json!({
+                    "version":pg_worker_core::batch_steps::VERSION,
+                    "repo":actions.services.repo,"batch_key":args.batch_key,"rows":rows,
+                }),
+            )
+            .unwrap();
             let record = commands::read_record(&actions.host.record_path).unwrap();
             let mut resumed = Actions::new(
                 actions.host,
@@ -387,7 +410,21 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
                 &args,
                 "lane/fixture".into(),
             );
-            resumed.claim = actions.claim;
+            let saved =
+                serde_json::from_value(commands::read_record(&args.steps).unwrap()).unwrap();
+            let runner = pg_spawnd::step_runner::Runner::resume(
+                pg_spawnd::step_runner::Inputs {
+                    repo: resumed.services.repo.clone(),
+                    batch_key: args.batch_key.clone(),
+                    items: args.items.clone(),
+                    base: args.base.clone(),
+                    brief: args.brief.to_str().unwrap().into(),
+                },
+                pg_spawnd::step_runner::Limits::default(),
+                saved,
+            )
+            .unwrap();
+            resumed.restore(runner.steps()).unwrap();
             resumed.bind_review_attempt(7, 1);
             assert_eq!(resumed.record["session_id"], session);
             let stamp = resumed.fast_checks(&fixed).unwrap().stamp;
@@ -395,6 +432,10 @@ fn native_batch_reviews_the_checked_fix_after_rejection() {
             assert!(matches!(accepted.verdict, Verdict::Accept));
             assert_eq!(accepted.review, "run-accepted");
             assert_eq!(resumed.record["session_id"], session);
+            assert_eq!(
+                fs::read_to_string(resumed.host.state.join("turn-count")).unwrap(),
+                "2"
+            );
             check_vote(&resumed, &fixed, 2);
         },
     );

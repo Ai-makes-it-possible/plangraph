@@ -367,6 +367,7 @@ fn run_main_freeze(
     let compare = repo.to_owned();
     let mut ledger = FileLedger {
         path: dir.join("main-tips.json"),
+        record: true,
         descends: move |old: &str, new: &str| {
             Gh {
                 repo: compare.clone(),

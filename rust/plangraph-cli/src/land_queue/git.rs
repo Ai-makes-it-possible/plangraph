@@ -1,6 +1,6 @@
 //! What the tick reads from the checkout: the tip of main, and the range and paths of one head.
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Output},
     time::Duration,
 };
@@ -11,6 +11,11 @@ const STDOUT_LIMIT: usize = 16 << 20;
 
 /// Run Git with the service's own environment, which holds the credentials of a fetch.
 fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
+    capture(&mut command(repo, args), args[0])
+}
+
+/// Construct a Git command anchored to the tick's checkout.
+fn command(repo: &Path, args: &[&str]) -> Command {
     let mut command = Command::new("git");
     command
         .arg("-C")
@@ -18,8 +23,13 @@ fn run(repo: &Path, args: &[&str]) -> Result<Output, String> {
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_REPLACE_OBJECTS", "1")
         .args(args);
-    pg_worker_core::host_command::capture_with_stdout_limit(&mut command, LIMIT, STDOUT_LIMIT)
-        .map_err(|error| format!("git {}: {error}", args[0]))
+    command
+}
+
+/// Bound the time and output of a Git operation.
+fn capture(command: &mut Command, operation: &str) -> Result<Output, String> {
+    pg_worker_core::host_command::capture_with_stdout_limit(command, LIMIT, STDOUT_LIMIT)
+        .map_err(|error| format!("git {operation}: {error}"))
 }
 
 /// The standard output of a Git command that must succeed.
@@ -38,7 +48,31 @@ pub(super) fn merges_to(
     second: &str,
     commit: &str,
 ) -> Result<bool, String> {
-    let merged = run(repo, &["merge-tree", "--write-tree", first, second])?;
+    // The computed tree and conflict objects are disposable even during an act tick.
+    let scratch =
+        tempfile::tempdir().map_err(|error| format!("git merge-tree scratch: {error}"))?;
+    let objects = text(
+        repo,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ],
+    )?;
+    let inherited = std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES");
+    let alternates = std::env::join_paths(
+        [PathBuf::from(objects.trim_end_matches('\n'))]
+            .into_iter()
+            .chain(inherited.iter().flat_map(std::env::split_paths)),
+    )
+    .map_err(|error| format!("git merge-tree alternates: {error}"))?;
+    let merged = capture(
+        command(repo, &["merge-tree", "--write-tree", first, second])
+            .env("GIT_OBJECT_DIRECTORY", scratch.path())
+            .env("GIT_ALTERNATE_OBJECT_DIRECTORIES", alternates),
+        "merge-tree",
+    )?;
     match merged.status.code() {
         Some(0) => {}
         // A conflict: somebody resolved it in the commit.
@@ -64,11 +98,13 @@ fn present(repo: &Path, commit: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// Fetch `main` and require the tip GitHub named, so every later guard can find it.
-pub(crate) fn fetch_main(repo: &Path, tip: &str) -> Result<(), String> {
-    text(repo, &["fetch", "--quiet", "origin", "main"])?;
+/// Require the tip GitHub named, fetching main only during an act tick.
+pub(crate) fn fetch_main(repo: &Path, tip: &str, act: bool) -> Result<(), String> {
+    if act {
+        text(repo, &["fetch", "--quiet", "origin", "main"])?;
+    }
     if !present(repo, tip) {
-        return Err("the tip of main is not in the fetch".into());
+        return Err("the tip of main is unavailable in the checkout".into());
     }
     Ok(())
 }
@@ -87,13 +123,21 @@ pub(crate) struct Range {
     pub since: Option<i64>,
 }
 
-/// Read the range of pull request `number` from `tip` to `head`, fetching the head when needed.
-pub(crate) fn range(repo: &Path, number: u64, tip: &str, head: &str) -> Result<Range, String> {
+/// Read a pull request's range, fetching a missing head only during an act tick.
+pub(crate) fn range(
+    repo: &Path,
+    number: u64,
+    tip: &str,
+    head: &str,
+    act: bool,
+) -> Result<Range, String> {
     if !present(repo, head) {
-        let reference = format!("pull/{number}/head");
-        text(repo, &["fetch", "--quiet", "origin", &reference])?;
+        if act {
+            let reference = format!("pull/{number}/head");
+            text(repo, &["fetch", "--quiet", "origin", &reference])?;
+        }
         if !present(repo, head) {
-            return Err("the head is not in the fetch".into());
+            return Err("the head is unavailable in the checkout".into());
         }
     }
     let bases = text(repo, &["merge-base", "--all", tip, head])?;

@@ -1,18 +1,23 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentences, Votes};
 pub(super) use pg_worker_core::review_text::names_high;
-use pg_worker_core::{landing_vote, review_split::SeatVerdict, review_text, run::chain_record};
+use pg_worker_core::{
+    landing_vote, review_split::SeatVerdict, review_text, run::chain_record,
+    writer_families::resolve_families,
+};
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::Path,
+    process::Command,
 };
 
 /// One completed review seat.
 #[derive(Clone, Debug)]
 pub(crate) struct Review {
     pub family: String,
+    batch_run: Option<String>,
     /// One part of a split review: it can refuse, but only the stored approval of the whole counts.
     part: bool,
     /// The answer is a PASS verdict.
@@ -32,10 +37,23 @@ pub(super) struct Records {
 }
 
 impl Records {
+    /// Whether the batch vote on this head still needs its exact PR handover.
+    pub(super) fn missing_handover(&self, head: &str, handed_run: Option<&str>) -> bool {
+        let mut runs = self
+            .reviews
+            .get(head)
+            .into_iter()
+            .flatten()
+            .filter_map(|seat| seat.batch_run.as_deref())
+            .peekable();
+        runs.peek().is_some() && !runs.any(|run| Some(run) == handed_run)
+    }
+
     /// Evaluate the exact head's review records and any joined split approval.
     pub(super) fn for_head(
         &self,
         head: &str,
+        handed_run: Option<&str>,
         approval: &BTreeSet<String>,
         writers: &BTreeSet<String>,
         canonical: &HashMap<String, String>,
@@ -43,8 +61,17 @@ impl Records {
         if self.damaged.contains(head) {
             return Err("a damaged run record names this head".into());
         }
-        let reviews = self.reviews.get(head).map_or(&[][..], Vec::as_slice);
-        Ok(count(reviews, approval, writers, canonical))
+        let reviews: Vec<_> = self
+            .reviews
+            .get(head)
+            .into_iter()
+            .flatten()
+            .filter(|seat| {
+                seat.high || seat.batch_run.is_none() || seat.batch_run.as_deref() == handed_run
+            })
+            .cloned()
+            .collect();
+        Ok(count(&reviews, approval, writers, canonical))
     }
 }
 
@@ -67,6 +94,7 @@ fn review(record: &Value) -> Option<Review> {
     let passed = !batch && verdict == Some(SeatVerdict::Pass);
     Some(Review {
         family: family.to_owned(),
+        batch_run: None,
         part: record["review_group"].is_object(),
         passed,
         decided: passed
@@ -77,10 +105,15 @@ fn review(record: &Value) -> Option<Review> {
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
-pub(super) fn read(state: &Path, repository: &str) -> Result<Records, String> {
+pub(super) fn read(
+    state: &Path,
+    repository: &str,
+    python: &dyn Fn() -> Command,
+) -> Result<Records, String> {
     let root = state.join("runs");
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
+    let mut batch_votes = Vec::new();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
         let path = run.path().join("record.json");
@@ -118,16 +151,7 @@ pub(super) fn read(state: &Path, repository: &str) -> Result<Records, String> {
                     }
                     match chain_record::review_vote(state, &record) {
                         Ok(Some(row)) if row.common.repository.eq_ignore_ascii_case(repository) => {
-                            let votes = records.reviews.entry(row.detail.head.clone()).or_default();
-                            votes.extend(row.detail.seats.iter().map(|seat| Review {
-                                family: seat.served_family.clone(),
-                                part: false,
-                                passed: seat.verdict == "ACCEPT",
-                                decided: row.common.state == "accepted"
-                                    && row.detail.counting_witness(seat, true).is_some(),
-                                high: seat.high != 0,
-                                answer: seat.guarded_paths.clone(),
-                            }));
+                            batch_votes.push(row);
                         }
                         Ok(_) => {}
                         Err(_) if writer_head.is_some() => {
@@ -141,6 +165,32 @@ pub(super) fn read(state: &Path, repository: &str) -> Result<Records, String> {
                 .damaged
                 .extend(crate::pull_requests::record_head(&bytes)),
         }
+    }
+    let models = batch_votes
+        .iter()
+        .flat_map(|row| &row.detail.seats)
+        .filter(|seat| !seat.served_model.is_empty())
+        .map(|seat| seat.served_model.clone())
+        .collect::<BTreeSet<_>>();
+    let families = if models.is_empty() {
+        HashMap::new()
+    } else {
+        resolve_families(&models, python)?
+    };
+    for row in batch_votes {
+        let votes = records.reviews.entry(row.detail.head.clone()).or_default();
+        votes.extend(row.detail.seats.iter().map(|seat| Review {
+            family: seat.served_family.clone(),
+            batch_run: Some(row.common.writer_run_id.clone()),
+            part: false,
+            passed: seat.verdict == "ACCEPT",
+            decided: row.common.state == "accepted"
+                && row.detail.counting_witness(seat, true).is_some()
+                && families.get(&seat.served_model).and_then(Option::as_deref)
+                    == Some(seat.served_family.as_str()),
+            high: seat.high != 0,
+            answer: seat.guarded_paths.clone(),
+        }));
     }
     Ok(records)
 }

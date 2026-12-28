@@ -326,7 +326,7 @@ fn a_refused_stop_is_no_success() {
 }
 
 #[test]
-fn the_shadow_stops_nothing_and_writes_each_run_once() {
+fn the_shadow_reports_obsolete_runs_without_writing() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();
     for _ in 0..2 {
@@ -337,7 +337,7 @@ fn the_shadow_stops_nothing_and_writes_each_run_once() {
         assert_eq!(waited, 0);
     }
     assert!(forge.cancelled.is_empty());
-    assert_eq!(log(home.path()), 3);
+    assert!(!super::state::dir(home.path()).join("stops.jsonl").exists());
 }
 
 #[test]
@@ -351,6 +351,12 @@ fn the_stop_switch_is_separate() {
     assert!(forge.cancelled.is_empty());
 
     let (rows, result, waited) = step_with_modes(&mut forge, home.path(), false, true);
+    result.unwrap();
+    assert_eq!(waited, 0);
+    assert!(rows.iter().all(|row| row["outcome"] == "would-stop"));
+    assert!(forge.cancelled.is_empty());
+
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), true, true);
     result.unwrap();
     assert!(waited > 0);
     assert!(rows.iter().any(|row| row["outcome"] == "stopped"));

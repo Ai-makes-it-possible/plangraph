@@ -10,7 +10,7 @@ use pg_worker_core::{
         chain_record::{self, Receipt, Seat, Step, Vote, WaitingSeat, Witness, Write},
         record::valid_run_id,
     },
-    writer_families::{keeper_family_table, python_command, writer_families},
+    writer_families::{keeper_families, python_command, resolve_families, writer_families},
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -380,13 +380,11 @@ fn seats(
             }
             let model = field("served_model")?.to_owned();
             let family = field("served_family")?.to_owned();
-            let table = keeper_family_table(&[family.clone(), model.clone()], python)?;
-            let canonical = table
-                .canonical
+            let canonical = keeper_families(std::slice::from_ref(&family), python)?;
+            let families = resolve_families(&[model.clone()].into(), python)?;
+            let canonical = canonical
                 .get(&family)
-                .filter(|name| {
-                    table.registered.contains(*name) && table.canonical.get(&model) == Some(*name)
-                })
+                .filter(|name| families.get(&model).and_then(Option::as_ref) == Some(*name))
                 .ok_or("review model does not witness the served family")?;
             let text = row["text"].as_str().unwrap_or_default();
             if !landing_vote::valid_answer(text, head) {
@@ -450,6 +448,8 @@ mod tests {
         let vote = seats(seat_rows(&result), &base, &head, 1, &python).unwrap();
         assert_eq!(vote[0].high, 1);
         result["served_model"] = json!("gpt-6.2-sol");
+        assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
+        result["served_model"] = json!("anthropic");
         assert!(seats(seat_rows(&result), &base, &head, 1, &python).is_err());
     }
 

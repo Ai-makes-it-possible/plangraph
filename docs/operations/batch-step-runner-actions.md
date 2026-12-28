@@ -18,7 +18,8 @@ based on a writer outcome, maintenance rereads the owner and checkpoint under
 the supervisor lock and checks landing receipts against that owner's current head.
 
 Direct `batch-steps` calls resume a saved run with its launcher admission or
-its bound standalone `batch-steps-claim.json`. A fresh direct start records a
+with both its verified checkpoint and bound standalone `batch-steps-claim.json`.
+A standalone resume uses the saved epochs. A fresh direct start records a
 terminal refusal under that run ID. The supervisor lock protects a takeover before the first saved
 step once the pinned starter exits, including after a status read closes the run,
 while its launcher admission and grant remain valid. A resume with caller-supplied

@@ -9,7 +9,7 @@ use std::{
 };
 
 #[path = "../../../test_support/python.rs"]
-mod test_python;
+pub(super) mod test_python;
 
 pub(super) const ITEM: &str = "plangraph:DEMO-ITEM";
 const MATRIX: &str = include_str!("../../../../deploy/ci-watch/matrix.toml");
@@ -38,9 +38,15 @@ case "$*" in
     if [ -e "$forge/pool-hang" ]; then sleep 90; fi
     echo '{"runners":[]}' ;;
   *enqueuePullRequest*) echo "$*" >> "$forge/enqueued"; cat "$forge/entry.json" ;;
-  *"mergeQueue("*) cat "$forge/queue.json" ;;
+  *"mergeQueue("*)
+    if [ -s "$forge/enqueued" ] && [ -f "$forge/queue-after-enqueue.json" ]; then
+      cat "$forge/queue-after-enqueue.json"
+    else
+      cat "$forge/queue.json"
+    fi ;;
   *"pullRequests("*) cat "$forge/list.json" ;;
   *"pullRequest(number"*) cat "$forge/pull.json" ;;
+  *"/pulls/"*) cat "$forge/pull-rest.json" ;;
   *required_status_checks*) echo '{"checks":[{"context":"ci-gate","app_id":1}]}' ;;
   *check-runs*) head=${*##*commits/}; head=${head%%/*}
      cat "$forge/checks-$head.json" 2>/dev/null || echo '{"check_runs":[]}' ;;
@@ -132,7 +138,11 @@ impl Site {
             bin.join("curl"),
             format!("#!/bin/sh\nprintf '{{\"items\":[{{\"key\":\"{ITEM}\"}}]}}\\n200'\n"),
         );
-        std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), bin.join("plangraph")).unwrap();
+        std::os::unix::fs::symlink(
+            test_python::cargo_binary("plangraph").unwrap(),
+            bin.join("plangraph"),
+        )
+        .unwrap();
         let release = ReleaseStamp::from_repo(&self.repo()).unwrap();
         let state = home.join(".local/state/plangraph");
         fs::create_dir_all(state.join("runs")).unwrap();
@@ -257,6 +267,12 @@ impl Site {
                 "baseRef": {"target": {"oid": self.tip}}, "mergeQueueEntry": null}}}}),
         );
         self.answer(
+            "pull-rest.json",
+            &json!({"number":complete,"state":"open","merged":false,"draft":false,
+                "head":{"sha":head,"repo":{"full_name":"fleet/plangraph"}},
+                "base":{"ref":"main","repo":{"full_name":"fleet/plangraph"}}}),
+        );
+        self.answer(
             "entry.json",
             &json!({"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1",
                 "position": 1, "pullRequest": {"number": complete, "headRefOid": head}}}}}),
@@ -302,7 +318,7 @@ impl Site {
             std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()),
         ))
         .unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+        let mut command = Command::new(test_python::cargo_binary("plangraph").unwrap());
         command.env_clear();
         git_test_support::configure(&mut command, &self.repo());
         for (key, value) in python.get_envs() {

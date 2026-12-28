@@ -128,13 +128,13 @@ impl Receipts {
     }
 }
 
-/// Publish the tick as `last.json`; in the shadow also append it to `shadow.jsonl`.
-pub(crate) fn publish(dir: &Path, tick: &Value, shadow: bool) -> Result<(), String> {
+/// Publish the act tick and append its decisions for PRs outside the act selector.
+pub(crate) fn publish(dir: &Path, tick: &Value, shadow: Option<&Value>) -> Result<(), String> {
     let line = format!("{tick}\n");
     crate::atomic::write(&dir.join("last.json"), line.as_bytes())
         .map_err(|error| format!("last.json: {}", error.kind()))?;
-    if shadow {
-        append(&dir.join("shadow.jsonl"), &line)
+    if let Some(report) = shadow {
+        append(&dir.join("shadow.jsonl"), &format!("{report}\n"))
             .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
     }
     Ok(())

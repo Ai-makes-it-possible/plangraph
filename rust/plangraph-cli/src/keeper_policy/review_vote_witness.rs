@@ -4,6 +4,7 @@ use pg_worker_core::{
     review_split::{has_files_read, SeatVerdict},
     review_text::answer_verdict,
     run::chain_record::{Seat, Witness},
+    writer_families::resolve_families,
 };
 use regex::Regex;
 use serde_json::Value;
@@ -101,6 +102,17 @@ impl Request {
                 passing_answer(answer, self.seat_only) && (!required || has_files_read(answer))
             })
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
+        {
+            return Err(io::Error::other(NOT_PASSING));
+        }
+        #[cfg(test)]
+        let python = crate::test_python::command;
+        #[cfg(not(test))]
+        let python = || pg_worker_core::writer_families::python_command(None);
+        let models = [seat.served_model.clone()].into();
+        let families = resolve_families(&models, &python).map_err(io::Error::other)?;
+        if families.get(&seat.served_model).and_then(Option::as_deref)
+            != Some(seat.served_family.as_str())
         {
             return Err(io::Error::other(NOT_PASSING));
         }

@@ -284,7 +284,7 @@ impl Actions {
     /// Seed the first chain receipt for a saved standalone batch from its live Keeper epochs.
     fn standalone_common(&self) -> Result<chain_record::Common, String> {
         let claim = self.claim.as_ref().ok_or("saved batch claim unavailable")?;
-        let grants = self.services.standalone_grants(claim)?;
+        let grants = self.services.standalone_grants(&self.items, claim)?;
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
         let claimant = self.services.principal(Some(deadline))?;
         let revisions =

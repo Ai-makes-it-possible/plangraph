@@ -80,7 +80,7 @@ fn batch_review_citations_preserve_the_witness_policy() {
     fs::create_dir_all(installed.parent().unwrap()).unwrap();
     pg_worker_core::executable_test_support::write_executable(
         &installed,
-        fs::read(env!("CARGO_BIN_EXE_plangraph")).unwrap(),
+        fs::read(test_python::cargo_binary("plangraph").unwrap()).unwrap(),
     );
     let output = test_python::command()
         .env_remove("PG_KEEPER_POLICY_BIN")
@@ -135,7 +135,10 @@ fn mirror_only_batch_review_needs_the_writer_vote() {
         fs::write(path.join("record.json"), row.to_string()).unwrap();
     }
     let output = test_python::command()
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .env(
+            "PG_KEEPER_POLICY_BIN",
+            test_python::cargo_binary("plangraph").unwrap(),
+        )
         .args([
             "-c",
             r#"
@@ -315,7 +318,10 @@ fn local_check_proof_satisfies_the_keeper_review_gate() {
     let output = command
         .arg(STORE)
         .arg(&case)
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .env(
+            "PG_KEEPER_POLICY_BIN",
+            test_python::cargo_binary("plangraph").unwrap(),
+        )
         .output()
         .unwrap();
     if output.status.code() == Some(77) {
