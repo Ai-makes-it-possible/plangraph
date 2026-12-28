@@ -59,9 +59,37 @@ test("model-only tracks keep their palette position through filtering", () => {
     pageRange([chart], today, "7"), today).sections[0]![1][0]!.tracks
   const colours = tracks("").map(({ colour }) => colour)
   expect(new Set(colours.slice(0, 6).map(({ computer }) => computer)).size).toBe(6)
-  expect(colours.slice(0, 6).some(({ dashed }) => dashed)).toBe(false)
-  expect(colours[6]).toEqual({ ...colours[0], dashed: true })
-  expect(tracks("b").map(({ colour }) => colour)).toEqual([colours[1], colours[1]])
+  expect(colours.slice(0, 6).every(({ dash }) => dash === undefined)).toBe(true)
+  expect(colours[6]).toEqual({ ...colours[0], dash: "5 3" })
+  expect(colours[7]).toEqual({ ...colours[1], dash: "5 3" })
+  expect(tracks("b").map(({ colour }) => colour)).toEqual([colours[1], colours[7]])
+})
+
+test("mixed tracks share one palette and retain their styles through filtering", () => {
+  const chart: Chart = { ...charts[0]!, id: "tokens", series: [
+    { project: "paper", computer: "Maple", model: "draft" },
+    { project: null, computer: "Maple", model: null },
+    { project: null, computer: null, model: "draft" },
+    { project: null, computer: null, model: null },
+    { project: null, computer: null, model: "draft" },
+    { project: "ink", computer: null, model: null },
+  ].map((series, i) => ({ ...series, label: String(i), values: points })) }
+  const tracks = (model: string) => telemetryView([chart], { ...ALL_FILTERS, model }, "kind",
+    pageRange([chart], today, "7"), today).sections[0]![1][0]!.tracks
+  const all = tracks("")
+  expect(new Set(all.map(({ colour }) => colour.computer)).size).toBe(6)
+  expect(all.every(({ colour }) => !colour.dash)).toBe(true)
+  expect(tracks("draft").map(({ colour }) => colour)).toEqual([all[0]!.colour, all[2]!.colour, all[4]!.colour])
+})
+
+test("the first 24 track styles differ and the 25th repeats the first", () => {
+  const chart: Chart = { ...charts[0]!, series: Array.from({ length: 25 }, (_, i) => ({
+    project: null, computer: null, model: "draft", label: String(i), values: points,
+  })) }
+  const tracks = telemetryView([chart], ALL_FILTERS, "kind", pageRange([chart], today, "7"), today)
+    .sections[0]![1][0]!.tracks
+  expect(new Set(tracks.slice(0, 24).map(({ colour }) => JSON.stringify(colour))).size).toBe(24)
+  expect(tracks[24]?.colour).toEqual(tracks[0]?.colour)
 })
 
 test("published and selected ranges bound daily and hourly data independently", () => {
@@ -76,14 +104,15 @@ test("project ink is independent of grouping and unnamed merges use the neutral 
     { project: "paper", computer: null, model: null, label: null, values: points },
     { project: null, computer: null, model: null, label: "Merged pull requests", values: points },
   ] }
-  for (const grouping of ["kind", "computer", "project"] as const) {
-    const { sections } = telemetryView([chart], ALL_FILTERS, grouping, pageRange([chart], today, "7"), today, new Map([["paper", 5]]))
-    const tracks = sections.flatMap(([, cards]) => cards.flatMap(({ tracks }) => tracks))
-    expect(tracks).toMatchObject([
-      { label: "paper", colour: { project: 5 } },
-      { label: "project not known", colour: { kind: "neutral" } },
-    ])
-  }
+  const tracks = (grouping: TelemetryGroup) => telemetryView([chart], ALL_FILTERS, grouping, pageRange([chart], today, "7"), today)
+    .sections.flatMap(([, cards]) => cards.flatMap(({ tracks }) => tracks))
+    .map(({ label, colour }) => ({ label, colour }))
+  expect(tracks("kind")).toEqual([
+    { label: "paper", colour: { computer: 0, dash: undefined } },
+    { label: "project not known", colour: { computer: 1, dash: undefined } },
+  ])
+  expect(tracks("computer")).toEqual(tracks("kind"))
+  expect(tracks("project")).toEqual(tracks("kind"))
 })
 
 test("an intraday own range excludes daily readings beginning before the selected time", () => {
@@ -126,11 +155,11 @@ test.each(["duration", "rounds"])("%s distinguishes two computers and two models
   const chart: Chart = { ...charts[0]!, id, series: ["Maple", "Alder"].flatMap((computer) =>
     ["draft", "press"].map((model) => ({ project: "paper", computer, model, label: null, values: points }))) }
   const tracks = (grouping: TelemetryGroup, computer = "", model = "") =>
-    telemetryView([chart], { ...ALL_FILTERS, computer, model }, grouping, pageRange([chart], today, "7"), today, new Map([["paper", 5]]))
+    telemetryView([chart], { ...ALL_FILTERS, computer, model }, grouping, pageRange([chart], today, "7"), today)
       .sections.flatMap(([, cards]) => cards.flatMap(({ tracks }) => tracks))
   const all = tracks("kind")
   expect(new Set(all.map(({ colour }) => colour.computer)).size).toBe(4)
-  expect(all.every(({ colour }) => colour.project === undefined && !colour.dashed)).toBe(true)
+  expect(all.every(({ colour }) => !colour.dash && colour.kind === undefined)).toBe(true)
   for (const grouping of ["kind", "computer", "project"] as const) {
     expect(tracks(grouping, "Maple", "press")[0]?.colour).toEqual(all[1]?.colour)
   }

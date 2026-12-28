@@ -24,7 +24,7 @@ The connection audit reads `last_observed_at`, the newest included frame's Unix 
 
 ## Card and Details
 
-Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A disk reading at or above 90 percent of the drive’s total uses the warning colour.
+Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A listed drive uses its capacity for the bar and warns from 90 percent of capacity. When the computer reports only a disk summary, the reading and bar use the smaller of the drive total and the allowance, or whichever positive limit is known. The warning starts at 90 percent of that same limit. Memory uses its allowance for the bar and warns from 90 percent of the allowance.
 
 Details uses cores for processor extents and the same GiB and TiB rule for memory and disk extents, machine totals and free space. Readings use the signed-in reader’s profile language or the browser’s default locale.
 

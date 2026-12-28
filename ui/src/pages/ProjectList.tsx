@@ -102,7 +102,7 @@ export function ProjectList({ items, groups, owner, deployment, wishes }: {
       {hiddenTotal > 0 && (
         <details className="mt-2 text-sm text-muted-foreground">
           <summary className="disclosure flex min-h-10 cursor-pointer items-center gap-2 focus-visible:outline-2 focus-visible:outline-ring">
-            {number(hiddenTotal)} wishes in hidden projects
+            {plural(hiddenTotal, "wish", "wishes")} in hidden projects
           </summary>
           <ul className="pl-6">
             {hidden.map(([project, count]) => (

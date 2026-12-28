@@ -84,7 +84,7 @@ export function Trend({ lines, label, range, positions, height = "h-8", read }: 
                 <g key={i}>
                   {fill && points.length > 2 && <polygon points={`${points.join(" ")} ${points.at(-2)} 44 ${points[0]} 44`} fill="currentColor" opacity="0.14" />}
                   <path d={path} fill="none" stroke="currentColor" strokeWidth={points.length === 2 ? 4 : 2} strokeLinecap="round"
-                    strokeDasharray={colour.dashed && points.length > 2 ? "5 3" : undefined} vectorEffect="non-scaling-stroke" />
+                    strokeDasharray={points.length > 2 ? colour.dash : undefined} vectorEffect="non-scaling-stroke" />
                 </g>
               )
             })}

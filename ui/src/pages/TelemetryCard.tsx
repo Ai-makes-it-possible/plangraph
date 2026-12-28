@@ -5,11 +5,10 @@ import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
 import { compactStorage, GIB, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { metricInk } from "@/model/metricColours"
-import { telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
+import { plotKey, telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
 import { TelemetryExport } from "./TelemetryExport"
 
 type Formats = ReturnType<typeof useFormats>
-const ink = "inline-block h-0 w-4 shrink-0 border-t-2"
 
 /** The newest measured row, ignoring gaps at the end. */
 const newest = (track: Track) => track.rows.findLast(({ value }) => value !== null)
@@ -38,8 +37,7 @@ const canPlot = (tracks: Track[]) => tracks.some(({ rows }) => rows.filter(({ va
 function pictureGroups({ chart, tracks }: Measurement) {
   const pictures = new Map<string, Track[]>()
   for (const track of tracks) {
-    const computer = chart.id === "disk" ? track.computer ?? "All computers" : ""
-    const key = JSON.stringify([computer, !!track.capacity])
+    const key = plotKey(chart, track.computer, track.capacity)
     const prior = pictures.get(key)
     if (prior) prior.push(track)
     else pictures.set(key, [track])
@@ -106,7 +104,7 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
   const publication = publishedAt ?? (chart.step < DAY ? chart.through : null)
   const axis = telemetryAxis(range, chart.step, publication, Math.min(range.to, ...observations))
   const pictures = pictureGroups(entry)
-  const unit = chart.unit === "seconds" ? "" : chart.id === "disk" && tracks.every(({ capacity }) => capacity) ? "%" : chart.unit
+  const unit = chart.unit === "seconds" || chart.unit === GIB || tracks.every(({ capacity }) => capacity) ? "" : chart.unit
   return (
     <section aria-labelledby={id} className={`grid min-w-0 content-start gap-2 rounded-xl border bg-card p-3 ${chart.id === "disk" && hasPicture(entry) ? "min-[1100px]:col-span-2" : ""}`}>
       <div className="flex min-w-0 items-start gap-1">
@@ -143,9 +141,13 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
             {!single && <div className="flex min-w-0 flex-wrap gap-x-2" aria-label="Series" role="group">
               {lines.map((track) => <button key={track.id} type="button" aria-pressed={shown(track.id)} onClick={() => toggle(track.id)}
                 className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1 rounded px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring aria-pressed:font-medium aria-[pressed=false]:line-through">
-                <span {...metricInk(track.colour)} className={`${ink} border-current ${track.colour.dashed ? "border-dashed" : ""}`} aria-hidden />
+                <svg {...metricInk(track.colour)} className="h-2 w-4 shrink-0" viewBox="0 0 16 8" aria-hidden>
+                  <line x1="0" x2="16" y1="4" y2="4" stroke="currentColor" strokeWidth="2" strokeDasharray={track.colour.dash} />
+                </svg>
                 <span className="min-w-0 wrap-anywhere">{track.label} <span className="tabular-nums text-muted-foreground">{latestText(track, chart, today, formats)}</span></span>
               </button>)}
+              {new Set(lines.map(({ colour }) => JSON.stringify(colour))).size < lines.length &&
+                <p className="basis-full text-xs text-muted-foreground">Line styles repeat.</p>}
             </div>}
             <Picture tracks={single ? lines : lines.filter(({ id }) => shown(id))} label={[chart.title, computer].filter(Boolean).join(" · ")}
               axis={axis} chart={chart} suggestWeek={range.to - range.from < 7 * DAY} />

@@ -1,5 +1,5 @@
-import { chartRows, DAY, DIMENSIONS, HOUR, options, type Chart, type Filters, type Series, type TelemetryRange, type TrendRow } from "@/data/telemetry"
-import { seriesColours, diskColour, type MetricColour } from "./metricColours"
+import { chartRows, DAY, DIMENSIONS, HOUR, type Chart, type Filters, type Series, type TelemetryRange, type TrendRow } from "@/data/telemetry"
+import { seriesColour, type MetricColour } from "./metricColours"
 
 export type TelemetryGroup = "kind" | "computer" | "project"
 export const FILTER_NAMES = { project: "Project", computer: "Computer", model: "Model" }
@@ -78,45 +78,37 @@ export function trackRows(chart: Chart, series: Series, label: string, bounds: T
 /** Use the published dimensions and label as a stable track identity. */
 const seriesId = ({ computer, project, model, label }: Series) => JSON.stringify([computer, project, model, label])
 
-/** Assign palette positions to full track identities before filters and ranges hide any tracks. */
-function projectTrackColours(series: Series[]) {
-  const counts = new Map<string, number>()
-  for (const track of series) {
-    if (track.project) counts.set(track.project, (counts.get(track.project) ?? 0) + 1)
-  }
-  return seriesColours(series.filter(({ project, computer, model }) =>
-    project && (computer || model || (counts.get(project) ?? 0) > 1)).map(seriesId))
+/** Disks share a plot only when their computer and value scale agree. */
+export function plotKey(chart: Chart, computer: string | null, capacity?: number) {
+  return chart.id === "disk" ? JSON.stringify([computer, !!capacity]) : ""
 }
 
 /** Place every matching original series in one card under the selected grouping. */
-export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number, projects: ReadonlyMap<string, number> = new Map(),
-  disks: (series: Series) => { name?: string; capacity?: number; slot?: number } = () => ({}),
+export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number,
+  disks: (series: Series) => { name?: string; capacity?: number } = () => ({}),
 ) {
-  const computers = seriesColours(options(charts, "computer"))
   const sections = new Map<string, Measurement[]>()
   const empty: { chart: Chart; reason: string }[] = []
   for (const chart of charts) {
-    const projectTracks = projectTrackColours(chart.series)
-    const models = seriesColours(chart.series.flatMap(({ project, computer, model }) => !project && !computer && model ? [model] : []))
+    const slots = new Map<string, number>()
+    const diskChart = chart.id === "disk"
+    const styled = chart.series.map((series) => {
+      const disk = diskChart ? disks(series) : {}
+      const plot = plotKey(chart, series.computer, disk.capacity)
+      const index = slots.get(plot) ?? 0
+      slots.set(plot, index + 1)
+      return { series, disk, colour: seriesColour(index, diskChart) }
+    })
     const unsupported = DIMENSIONS.filter((key) => filters[key] && !chart.series.some((series) => series[key] !== null))
     const bounds = publishedRange(chart, today)
     const within = { from: Math.max(bounds.from, range.from), to: Math.min(bounds.to, range.to) }
     const cards = new Map<string, Track[]>()
-    const diskSlots = new Map<string | null, number>()
-    chart.series.forEach((series) => {
-      const slot = diskSlots.get(series.computer) ?? 0
-      diskSlots.set(series.computer, slot + 1)
+    styled.forEach(({ series, disk, colour }) => {
       if (unsupported.length || !(within.from < within.to) || !DIMENSIONS.every((key) => !filters[key] || series[key] === filters[key])) return
-      const disk = chart.id === "disk" ? disks(series) : {}
       const label = seriesName(disk.name ? { ...series, label: disk.name } : series, chart, grouping)
       const rows = trackRows(chart, series, label, within, today)
       if (!rows.some(({ value }) => value !== null)) return
       const id = seriesId(series)
-      const projectColour = projects.get(series.project ?? "")
-      const colour = projectTracks.get(id) ?? (projectColour !== undefined ? { project: projectColour }
-        : chart.id === "disk" ? diskColour(disk.slot ?? slot)
-        : series.computer ? (grouping === "computer" ? { kind: chart.id } : computers.get(series.computer)) ?? { kind: "neutral" }
-        : (!series.project ? models.get(series.model ?? "") : undefined) ?? { kind: "neutral" })
       const section = grouping === "kind" ? "" : series[grouping] ?? ""
       const tracks = cards.get(section) ?? []
       if (!cards.has(section)) cards.set(section, tracks)

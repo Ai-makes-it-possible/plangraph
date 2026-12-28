@@ -18,7 +18,7 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
   const matching = sameRelease ? named : undefined
-  return { slot, name: matching?.name, capacity: matching?.totalGb || undefined }
+  return { name: matching?.name, capacity: matching?.totalGb || undefined }
 }
 
 /** The release publishes one bounded UTC day in five-minute slots. */
