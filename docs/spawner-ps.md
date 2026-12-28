@@ -64,6 +64,9 @@ rows. The daemon skips those rows and alarms with their sequence numbers.
 A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.
+For a writer started directly on a registered worker, the daemon saves a
+local origin receipt before importing the writer's chain files. A failed
+write leaves the cursor in place so the page can be retried.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon

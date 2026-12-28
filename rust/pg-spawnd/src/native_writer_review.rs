@@ -499,9 +499,16 @@ impl Host {
             "native_writer_run":self.run_id,
             "required_review_pair":pair,
             "diff_ref":{"repo":self.repo, "base":diff_base, "head":head}});
+        let batch_paths = batch
+            .then(|| crate::review_citation::checked_diff_paths(&self.cwd, Some(diff_base), head))
+            .transpose()?;
         if batch {
             card["item_keys"] = writer["item_keys"].clone();
             card["batch_review"] = json!(true);
+            card["paths"] = json!(batch_paths);
+            if !writer["batch_review_risk_tags"].is_null() {
+                card["risk_tags"] = writer["batch_review_risk_tags"].clone();
+            }
         }
         if let Some(item) = item {
             card["item_key"] = json!(item);
@@ -534,14 +541,15 @@ impl Host {
             command
         };
         let pinned = !pair && self.review_override.is_some();
-        if !pinned {
-            if let Some(deferred) = self.review_preflight(
+        if !pinned || batch {
+            let deferred = self.review_preflight(
                 &mut review_command(self.command(&self.review_cli[0])),
                 &self.repo,
                 &card,
                 &families,
                 head,
-            )? {
+            )?;
+            if let Some(deferred) = deferred.filter(|_| !pinned) {
                 return Ok(deferred);
             }
         }
@@ -625,8 +633,6 @@ impl Host {
                 "--json",
             ])
             .current_dir(&self.repo);
-        let batch_paths =
-            batch.then(|| crate::review_citation::diff_paths(&self.cwd, Some(base), head));
         let launch_deadline =
             batch.then(|| pg_worker_core::run::finalize::now() + f64::from(max_min * 60));
         let recover_dispatch = || {

@@ -255,22 +255,22 @@ fn command_args(argv: &[String], out: &mut dyn Write) -> Result<Option<Args>, Re
     Args::parse(argv).map(Some)
 }
 
-fn check_feeder_hold() -> Result<(), Refusal> {
+/// Use the feeder's host hold before opening a new batch.
+pub fn check_feeder_hold() -> Result<(), String> {
     let home = std::env::var_os("HOME")
         .filter(|home| Path::new(home).is_absolute())
-        .ok_or_else(|| Refusal::Binding("batch-steps: an absolute HOME is required".into()))?;
+        .ok_or("batch-steps: an absolute HOME is required")?;
     if pg_worker_core::host_launch::feeder_off(Path::new(&home)) {
-        return Err(Refusal::Binding(
-            "batch-steps: feeder.off holds batch launch".into(),
-        ));
+        return Err("batch-steps: feeder.off holds batch launch".into());
     }
     Ok(())
 }
 
-/// Apply the host's feeder hold before admitting or reading the named request.
+/// Parse the standalone command before its caller verifies launcher admission.
 pub fn dispatch_native<A: StepActions>(
     argv: &[String],
     maximum_reviews: u64,
+    preflight: impl FnOnce(&Args) -> Result<(), String>,
     admit: impl FnOnce(&Args) -> Result<(Admitted, A), String>,
     out: &mut dyn Write,
     clock: &mut dyn FnMut() -> i64,
@@ -278,7 +278,7 @@ pub fn dispatch_native<A: StepActions>(
     let Some(args) = command_args(argv, out)? else {
         return Ok(0);
     };
-    check_feeder_hold()?;
+    preflight(&args).map_err(Refusal::Binding)?;
     run(args, maximum_reviews, admit, out, clock)
 }
 

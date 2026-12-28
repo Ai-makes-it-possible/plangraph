@@ -914,6 +914,9 @@ checkout's `origin/main`.
 Keeper. It accepts a JSON request with the state directory, cited run IDs, item
 key and allowed head. The response lists accepted seat witnesses for that item
 and head, is empty when evidence cannot count, or is null for legacy citations.
+The reader checks the completed seat record against the vote and any item
+review binding. Pinned or overridden reviews and incomplete CLI seats are
+refused under the ordinary witness rules.
 Train review requests require a seat citation and credit only that run ID.
 
 The Rust merge-refresh service accepts a `part_review_reconciliation` config

@@ -45,6 +45,7 @@ pub(crate) fn admit(
         state,
         &launch,
         || {
+            pg_spawnd::batch_steps_cli::check_feeder_hold()?;
             let admitted =
                 check(state, args, deadline.work).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {

@@ -9,3 +9,5 @@
 - The settings page names the landing queue's pull request scope and test run cancellation mode.
 - A deferred review releases its writer place, preserves its checked head and resumes on the next eligible pass. Review recovery settles expired launches and reuses a saved verdict across step attempts.
 - Historical Writer trailers with model aliases and run notes remain readable in review and landing. A direct batch invocation requires saved launcher admission and a saved run.
+- Direct worker starts reach the controller's queue through owner-bound chain receipts. Act mode queues eligible heads with an unset selector and pauses when an unreadable handover could affect the selection.
+- Fresh batch registration honors the feeder hold. Batch reviews carry changed paths and risk tags, count stale bases against the retry budget, and expose Keeper votes only after the completed witness passes the citation checks.

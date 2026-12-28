@@ -602,7 +602,7 @@ the commit SHA, trailer name and unknown key. Locally, point
 `PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
 new-code policy also runs the membership check when an inventory is configured.
 `PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
-The managed writer hook accepts both trailer names for the narrower admitted roster.
+The managed writer hook requires an admitted `Plan-Item` trailer on each writer commit.
 
 ## Job display names and redundancy audit
 

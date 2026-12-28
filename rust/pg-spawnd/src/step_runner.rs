@@ -18,6 +18,9 @@ pub use ports::{ReviewAttempt, StageSink, StepActions};
 
 pub const BATCH_REVIEW_TOO_LARGE: &str =
     "batch exceeds the limit of one review; split batch review is unavailable";
+pub const BATCH_REVIEW_PAIR_REQUIRED: &str =
+    "batch review policy requires two independent readers; this batch has one";
+pub const REVIEW_TRIES: usize = 3;
 
 enum Attempt {
     Row(Step),
@@ -247,10 +250,9 @@ impl Runner {
     pub fn terminal(&self) -> Option<Outcome> {
         if let Some(row) = self.steps.rows.last() {
             if let Some(reason) = failure(&row.step).filter(|reason| {
-                (matches!(row.step, Step::Review { .. })
-                    && self.progress.attempt > self.limits.attempts)
+                (matches!(row.step, Step::Review { .. }) && self.review_exhausted(row, reason))
                     || reason.starts_with("gate timed out:")
-                    || *reason == BATCH_REVIEW_TOO_LARGE
+                    || matches!(*reason, BATCH_REVIEW_TOO_LARGE | BATCH_REVIEW_PAIR_REQUIRED)
             }) {
                 return Some(Outcome::Failed {
                     step: step_name(&row.step),
@@ -275,6 +277,27 @@ impl Runner {
             }
             _ => None,
         }
+    }
+
+    /// Count stale-basis answers separately from ordinary errors on the current review step.
+    fn review_exhausted(&self, last: &StepAttempt, reason: &str) -> bool {
+        let stale = reason.starts_with("base_stale:");
+        let limit = if stale {
+            REVIEW_TRIES
+        } else {
+            self.limits.attempts as usize
+        };
+        self.steps
+            .rows
+            .iter()
+            .rev()
+            .take_while(|row| row.stage.step_index == last.stage.step_index)
+            .filter(|row| {
+                failure(&row.step).is_some_and(|reason| reason.starts_with("base_stale:") == stale)
+            })
+            .take(limit)
+            .count()
+            >= limit
     }
 
     /// Run the current step once using the recorded inputs, or settle a deferred review.
@@ -313,6 +336,9 @@ impl Runner {
                 sink.before_attempt("review", self.progress.index, self.progress.attempt)?;
                 actions.bind_review_attempt(self.progress.index, self.progress.attempt);
                 let review = match actions.review_attempt(head, stamp) {
+                    Ok(ReviewAttempt::Waiting(reason)) if reason.starts_with("base_stale:") => {
+                        Err(reason)
+                    }
                     Ok(ReviewAttempt::Waiting(reason)) => {
                         sink.defer_review()?;
                         return Ok(Attempt::Waiting {
@@ -433,7 +459,10 @@ impl Runner {
             }
             self.last_end = ended;
             let step = &self.steps.rows.last().expect("row just pushed").step;
-            if !self.progress.advance(step) && self.progress.attempt > self.limits.attempts {
+            if !self.progress.advance(step)
+                && !matches!(step, Step::Review { .. })
+                && self.progress.attempt > self.limits.attempts
+            {
                 return Outcome::Failed {
                     step: name,
                     step_index: index,

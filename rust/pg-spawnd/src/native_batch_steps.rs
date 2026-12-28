@@ -30,6 +30,26 @@ fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli
     batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,
+        |args| {
+            if let Err(hold) = batch_steps_cli::check_feeder_hold() {
+                let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
+                let saved =
+                    configured_run(&state, &args.request)
+                        .ok()
+                        .is_some_and(|(state, _, id)| {
+                            chain_record::read_bound::<Admission>(&state, id, None)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|admission| {
+                                    super::batch_services::launch_owned(&admission.detail)
+                                })
+                        });
+                if !saved {
+                    return Err(hold);
+                }
+            }
+            Ok(())
+        },
         |args| admit(args, false),
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
@@ -547,6 +567,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
     record["batch_review_pair"] = json!(card["required_review_pair"] == true);
+    record["batch_review_risk_tags"] = card["risk_tags"].clone();
     record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;

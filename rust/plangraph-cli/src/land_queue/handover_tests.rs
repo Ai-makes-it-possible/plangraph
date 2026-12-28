@@ -154,6 +154,68 @@ fn only_the_named_pull_request_is_queued() {
     assert!(!out.exists());
 }
 
+/// Unset selection preserves ordinary queueing and invalid selection sends nothing.
+#[test]
+fn act_without_a_selector_queues_all_eligible_heads() {
+    for (selection, expected) in [
+        (Selection::parse(None).unwrap(), vec![1, 2]),
+        (Selection::Invalid, vec![]),
+    ] {
+        let mut fixture = Fixture::new();
+        fit(&mut fixture, 1);
+        fit(&mut fixture, 2);
+        let tick = fixture.run_selected(true, selection, false).unwrap();
+        assert_eq!(applied(&fixture), expected);
+        if selection == Selection::Invalid {
+            assert_eq!(tick["unreadable"], json!([INVALID_SELECTION]));
+        }
+    }
+}
+
+/// An unreadable source fences all selected batches and every PR it could name.
+#[test]
+fn unreadable_handover_fences_queue_sends_for_the_tick() {
+    for (selection, unknown_pr, expected) in [
+        (Selection::parse(None).unwrap(), false, vec![]),
+        (Selection::Batches, false, vec![]),
+        (Selection::Pull(1), false, vec![]),
+        (Selection::Pull(2), false, vec![2]),
+        (Selection::Pull(2), true, vec![]),
+    ] {
+        let mut fixture = Fixture::new();
+        let head = fit(&mut fixture, 1);
+        let other = fit(&mut fixture, 2);
+        let path = hand_over(&fixture, 1, &head, true);
+        receipt(
+            &fixture,
+            "run-other",
+            2,
+            &other,
+            true,
+            "2026-12-26T12:00:00Z",
+        );
+        let broken = if unknown_pr {
+            path.with_file_name("landing.json")
+        } else {
+            path
+        };
+        fs::write(broken, "{").unwrap();
+        let tick = fixture.run_selected(true, selection, false).unwrap();
+        assert!(!tick["unreadable"].as_array().unwrap().is_empty(), "{tick}");
+        assert_eq!(applied(&fixture), expected, "{tick}");
+    }
+}
+
+/// Read only actual enqueue requests from the recorded admissions.
+fn applied(fixture: &Fixture) -> Vec<u64> {
+    fixture
+        .calls
+        .iter()
+        .zip(fixture.asked())
+        .filter_map(|(args, number)| args.iter().any(|arg| arg == "--apply").then_some(number))
+        .collect()
+}
+
 #[test]
 fn a_merged_head_is_never_sent_after_a_restart() {
     let mut fixture = Fixture::new();
@@ -460,7 +522,7 @@ fn an_incomplete_base_read_keeps_the_handed_over_claim() {
 
 #[test]
 fn an_ordinary_send_keeps_its_refusal_time_across_a_keeper_outage() {
-    for selection in [Selection::All, Selection::Pull(7)] {
+    for selection in [Selection::None, Selection::Pull(7)] {
         let mut fixture = Fixture::new();
         fit(&mut fixture, 7);
         let tick = |fixture: &mut Fixture| fixture.run_selected(true, selection, false).unwrap();

@@ -30,6 +30,16 @@ impl Host {
         )?;
         let mut plan: Value = serde_json::from_str(&output)
             .map_err(|error| format!("review route preview unreadable: {error}"))?;
+        if card["batch_review"] == true
+            && card["required_review_pair"] != true
+            && plan["reasons"].as_array().is_some_and(|reasons| {
+                reasons
+                    .iter()
+                    .any(|reason| reason == "required_review_pair")
+            })
+        {
+            return Err(pg_spawnd::step_runner::BATCH_REVIEW_PAIR_REQUIRED.into());
+        }
         if self.lab.private(Some(&self.repo)) {
             crate::lab::guard_route(&self.lab, Some(&self.repo), &mut plan)
                 .map_err(|error| error.into_error_data().message.into_owned())?;

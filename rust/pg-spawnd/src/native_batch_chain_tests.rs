@@ -62,6 +62,8 @@ fn batch_review_recovers_a_reader_when_dispatch_loses_its_stdout() {
 
 #[path = "native_batch_chain_deadline_tests.rs"]
 mod deadline_tests;
+#[path = "native_batch_review_policy_tests.rs"]
+mod review_policy_tests;
 
 /// A process that returns a completed reader after its deadline cannot cast a vote.
 #[test]
@@ -471,7 +473,15 @@ fn run_command_with_clock(
         _owner: crate::writer_control::supervisor_guard(&actions.host.record_path).unwrap(),
     };
     let mut out = Vec::new();
-    dispatch_native(&argv, 3, |_| Ok((admitted, actions)), &mut out, clock).unwrap();
+    dispatch_native(
+        &argv,
+        3,
+        |_| Ok(()),
+        |_| Ok((admitted, actions)),
+        &mut out,
+        clock,
+    )
+    .unwrap();
     serde_json::from_slice(&out).unwrap()
 }
 
@@ -748,7 +758,11 @@ fn isolated_actions(
         tools.join("reviewer"),
         r#"#!/bin/sh
 case "$3" in
-    route) printf '%s\n' '{"legs":["fixture-leg"]}'; exit 0;;
+    route) case "$PG_BATCH_REVIEW_CASE:$*" in
+        sensitive:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
+            printf '%s\n' '{"legs":["fixture-leg"],"reasons":["required_review_pair"]}';;
+        *) printf '%s\n' '{"legs":["fixture-leg"]}';;
+    esac; exit 0;;
     spawn) export PG_BATCH_REVIEW_CARD="$5";;
     *) exit 90;;
 esac

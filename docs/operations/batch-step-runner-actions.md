@@ -32,7 +32,7 @@ A Keeper claim collision at launch reports the held item, the claimant and the e
 The launch receipt records each item's `updated_at` from the same live Keeper snapshot used to confirm the grant. A pending claim is settled only by an admission for the same granted epochs, even when a retry reuses a run ID.
 A fresh card that names a claimant must match the serving Keeper login before acquiring epochs. A retry that names a claimant must match the saved registration, including retries that supply a run ID.
 
-The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item-Part` for each admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
+The write and fix steps save edits left by the writer through the managed staged gates, with `Plan-Item` for the admitted key and the run's `Writer` trailer. The fast-check step then checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 If publishing `chain/write.json` fails after the turn saves a commit, the
 step retries publication from the saved turn when the checkout still matches.
 Each follow-up has its own saved turn. Recovery requires the Git configuration gate result for the completed turn before publishing its head.
@@ -58,13 +58,16 @@ an acceptance continues to cite its own review after checks are refreshed.
 A launch error ends the attempt immediately when the launcher could not start.
 A head that needs a split review fails the batch with an explicit reason,
 which lets claim maintenance return its epochs.
+The review card includes the admitted risk tags and changed paths. When
+routing calls for two independent readers, a one-reader batch stops. Stale
+review bases spend the native writer's three-attempt budget, across restarts.
 
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.
 It reads the number, repository, base branch, topic branch, head, and draft
-status back from GitHub. The pull request body carries item trailers from the
-commits and one `Review-Run: KEY RUN HEAD` line per item covered by the batch vote.
-A `Plan-Item-Part` trailer keeps its part semantics.
+status back from GitHub. The pull request body carries `Plan-Item` trailers
+from writer-owned commits and one `Review-Run: KEY RUN HEAD` line per item
+covered by the batch vote.
 
 The CI step reads the exact head through the same required-check classifier as
 land-queue. Pending checks and temporary read failures keep the step polling within its deadline. A failed

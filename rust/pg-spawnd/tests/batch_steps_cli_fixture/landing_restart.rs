@@ -9,6 +9,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "landing_controller.rs"]
+mod controller;
+
 const ITEM: &str = "demo:ONE";
 const ORIGIN: &str = "ssh://git@example.invalid/demo/repo.git";
 const BRANCH: &str = "lane/restart";
@@ -106,7 +109,15 @@ impl Site {
             site.tools.join("cargo"),
             "#!/bin/sh\ntest \"$1\" = --version || exit 92\nprintf 'cargo 1.100.0\\n'\n",
         );
-        for name in ["codex", "pg", "curl", "gh", "review", "deploy-status"] {
+        for name in [
+            "codex",
+            "pg",
+            "curl",
+            "gh",
+            "review",
+            "deploy-status",
+            "owner-pages",
+        ] {
             let exe = std::env::current_exe().unwrap();
             let exe = shlex::try_quote(exe.to_str().unwrap()).unwrap();
             let home = shlex::try_quote(site.home().to_str().unwrap()).unwrap();
@@ -240,24 +251,6 @@ fi
         String::from_utf8(output.stdout).unwrap().trim().into()
     }
 
-    fn daemon(&self) -> Process {
-        let socket = &self.socket;
-        let mut command = self.command(env!("CARGO_BIN_EXE_pg-spawnd"));
-        command
-            .args(["serve", "--no-scope", "--socket"])
-            .arg(socket)
-            .arg("--state")
-            .arg(&self.state);
-        let (stderr, child) = crate::spawnd_socket::spawn(&mut command, socket);
-        let mut daemon = Process(child);
-        crate::spawnd_socket::wait_connect(
-            socket,
-            Duration::from_secs(10),
-            Some((&mut daemon.0, &stderr)),
-        );
-        daemon
-    }
-
     fn until<T>(&self, phase: &str, mut found: impl FnMut() -> Option<T>) -> T {
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -279,23 +272,6 @@ fi
             .ok()
             .and_then(|text| text.lines().last().map(str::to_owned))
             .unwrap_or_default()
-    }
-
-    /// Run the queue against the same registry, state and release as the writer.
-    fn tick(&self) {
-        let child = self
-            .command(std::env::current_exe().unwrap())
-            .env("FIXTURE_TICK", self.home())
-            .env("PLANGRAPH_REPO", "demo/repo")
-            .env("PG_HOST_ROLES", "worker")
-            .env("PG_LAND_QUEUE_MODE", "act")
-            .env("PG_LAND_QUEUE_ACT_PR", NUMBER.to_string())
-            .args(["--exact", "landing_restart::queue_process", "--nocapture"])
-            .output()
-            .unwrap();
-        assert!(child.status.success(), "{child:?}");
-        let last = read_json(&self.state.join("land-queue/last.json"));
-        assert_eq!(last["unreadable"], json!([]), "{last}");
     }
 }
 
@@ -363,7 +339,7 @@ fn restart_fixture_card_passes_real_batch_admission() {
         String::from_utf8_lossy(&output.stderr)
     );
     fs::create_dir_all(site.state.join("runs")).unwrap();
-    site.tick();
+    site.tick(&site.state, &NUMBER.to_string());
 }
 
 #[test]
@@ -517,6 +493,7 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     // Kill the supervisor at the checkpoint boundary, after the push row and before cleanup.
     signal(pid);
     site.write("continue-saving", "");
+    site.write(".config/plangraph/feeder.off", "");
     site.until("supervisor lock release", || {
         pg_worker_core::lockfile::try_lock(&run.join("writer-supervisor.lock"))
             .unwrap()
@@ -533,16 +510,17 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     assert_eq!(receipt["number"], NUMBER);
     assert_eq!(receipt["items"][0]["key"], ITEM);
     assert_ne!(record()["supervisor_pid"], pid);
-    site.tick();
-    let queue = run.join("chain/landing-queue.json");
+    let (_controller, controller, controller_run) = site.import_worker_handover(&run, &receipt);
+    site.tick(&controller, "batches");
+    let queue = controller_run.join("chain/landing-queue.json");
     assert_eq!(read_json(&queue)["state"], "queued");
     site.write("merged", "");
-    site.tick();
+    site.tick(&controller, "batches");
     let merged = read_json(&queue);
     assert_eq!(merged["state"], "merged");
     assert_eq!(merged["reviewed_head"], head);
     assert_eq!(merged["merge_commit"], "f".repeat(40));
-    site.tick();
+    site.tick(&controller, "batches");
     assert_eq!(read_json(&queue), merged);
     for file in ["writer-starts", "claims", "prs", "enqueued"] {
         assert_eq!(
@@ -621,6 +599,7 @@ fn fixture_port() {
     input.read_to_string(&mut args).unwrap();
     let args: Vec<_> = args.trim_end_matches('\0').split('\0').collect();
     let result = match port.as_str() {
+        "owner-pages" => controller::worker_page(&home, &args),
         "codex" => {
             match args[0] {
                 "--version" => writeln!(output, "codex-cli 0.169.0").unwrap(),

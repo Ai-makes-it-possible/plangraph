@@ -289,6 +289,14 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
     assert_eq!(refusals(&result, 1), json!([]), "{result}");
     assert!(site.enqueued().contains(&format!("head={head}")));
 
+    write(site.home(), ".local/state/plangraph/runs/run-reader/record.json", &json!({
+        "run_id":"run-reader","host":"fixture-reader","role":"review","status":"completed","exit_code":0,
+        "native_writer_run":run,"item_keys":[ITEM],"head_sha":head,"completion":{"head_sha":head,"finish_reason":"stop"},
+        "witness_kind":"native_harness","served_model":"gpt-6.2-sol","served_family":"openai",
+        "attempts":[{"status":"completed","served_model":"gpt-6.2-sol","witness_kind":"native_harness"}],
+        "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"
+    }).to_string());
+
     let mut keeper = Command::new(env!("CARGO_BIN_EXE_plangraph"))
         .env_clear()
         .env("HOME", site.home())

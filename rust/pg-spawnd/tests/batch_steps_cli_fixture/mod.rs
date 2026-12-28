@@ -236,6 +236,7 @@ pub fn stub() {
     let result = batch_steps_cli::dispatch_native(
         &args,
         8,
+        |_| Ok(()),
         |_| {
             Ok((
                 Admitted {

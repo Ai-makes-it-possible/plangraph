@@ -17,7 +17,7 @@ directory, including before its first saved step if the pinned starter has
 exited and its launcher admission and Keeper grant remain valid. A direct fresh
 start is refused with `launcher admission missing`.
 A local `$HOME/.config/plangraph/feeder.off` hold blocks feeder dispatch and
-direct invocations before they open the request.
+fresh batch registration before it acquires a claim. An admitted run can resume.
 
 ```text
 pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM

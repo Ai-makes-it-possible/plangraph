@@ -152,36 +152,6 @@ fn head_gate_rejects_plan_item_outside_brief_and_excludes_imported_upstream_comm
     assert!(run(&gate).is_ok());
 }
 
-/// Apply the writer hook's accepted partial trailer and reject one outside the roster.
-#[test]
-fn head_gate_accepts_only_assigned_partial_item_trailers() {
-    let dir = tempfile::tempdir().unwrap();
-    let cwd = dir.path();
-    git(cwd, &["init", "-q"]);
-    git(cwd, &["commit", "--allow-empty", "-qm", "base"]);
-    let base = git(cwd, &["rev-parse", "HEAD"]);
-    git(cwd, &["config", "trailer.separators", ":="]);
-    let keys = ["demo:ASSIGNED".to_owned()];
-    let check = |message| {
-        git(cwd, &["commit", "--allow-empty", "-qm", message]);
-        let head = git(cwd, &["rev-parse", "HEAD"]);
-        run(&Gate {
-            cwd,
-            base: &base,
-            head: &head,
-            keys: &keys,
-            words: None,
-        })
-    };
-    check("fixture\n\nPlan-Item-Part: demo:ASSIGNED").unwrap();
-    let error =
-        check("fixture\n\nPlan-Item: demo:ASSIGNED\nPlan-Item-Part= demo:OTHER").unwrap_err();
-    assert!(
-        error.contains("Plan-Item outside writer brief: demo:OTHER"),
-        "{error}"
-    );
-}
-
 #[test]
 fn head_gate_cli_writes_record_and_returns_nonzero() {
     let dir = tempfile::tempdir().unwrap();

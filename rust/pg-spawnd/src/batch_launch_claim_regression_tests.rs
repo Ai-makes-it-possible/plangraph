@@ -56,6 +56,7 @@ esac
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", &format!("{name}::{test}"), "--nocapture"])
         .env(FIXTURE, path)
+        .env("HOME", path)
         .env("PATH", paths)
         .env("XDG_CONFIG_HOME", path.join("config"))
         .env("PLANGRAPH_HOST_NAME", "fixture-worker")
@@ -127,6 +128,16 @@ fn retry_without_batch_id_returns_the_registered_run() {
         json!({"work_exists":{"lanes":[]}}).to_string(),
     )
     .unwrap();
+    let marker = state.join(".config/plangraph/feeder.off");
+    fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    fs::write(&marker, []).unwrap();
+    let error = register(&state, &card, PROMPT, RUN).unwrap_err();
+    assert!(error.contains("feeder.off holds batch launch"), "{error}");
+    assert!(!fs::read_to_string(state.join("calls"))
+        .unwrap_or_default()
+        .contains("claim-batch"));
+    assert!(!state.join("runs").join(RUN).exists());
+    fs::remove_file(&marker).unwrap();
     let first = register(&state, &card, PROMPT, RUN).unwrap();
     assert_eq!(first[1], true);
     let admission = chain_record::read::<Admission>(&state, RUN)
@@ -134,6 +145,7 @@ fn retry_without_batch_id_returns_the_registered_run() {
         .unwrap();
     assert_eq!(admission.common.items[0].revision, "r1");
     let record = &first[0];
+    fs::write(&marker, []).unwrap();
     assert_eq!(
         register(&state, &card, PROMPT, "run-retry").unwrap(),
         json!([record, false])

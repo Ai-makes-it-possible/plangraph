@@ -247,7 +247,7 @@ impl Fixture {
 
     /// Run one tick; the record is `None` when another tick holds the lock.
     pub(in crate::land_queue) fn run(&mut self, act: bool) -> Option<Value> {
-        self.run_selected(act, Selection::All, act)
+        self.run_selected(act, Selection::None, act)
     }
 
     pub(in crate::land_queue) fn run_selected(

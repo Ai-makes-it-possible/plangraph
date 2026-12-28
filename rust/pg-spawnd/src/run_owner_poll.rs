@@ -399,14 +399,24 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
         let Ok(dir) = run_dir(state, run) else {
             continue;
         };
+        let controller = is_origin_copy(row);
+        let polled = BTreeSet::from([host.into()]);
+        if !controller && super::owner_label(row, &polled).is_none() {
+            continue;
+        }
         let local = match pg_spawnd::record_file::read_json(&dir.join("record.json")) {
             Ok(local) => local,
-            Err(pg_spawnd::record_file::ReadError::Missing) => continue,
+            Err(pg_spawnd::record_file::ReadError::Missing) => {
+                let Some(copy) = initial_origin_copy(row, host, controller) else {
+                    continue;
+                };
+                records::save_initial_receipt(state, &dir, &copy, Duration::from_millis(250))
+                    .map_err(|error| format!("{run}: could not save origin receipt: {error}"))?
+            }
             Err(pg_spawnd::record_file::ReadError::Invalid) => {
                 return Err(format!("{run}: unreadable local run record"));
             }
         };
-        let controller = is_origin_copy(row);
         let authorised = if controller {
             !is_origin_copy(&local)
                 && row["host"].is_string()
@@ -414,18 +424,41 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
                 && is_controller(host)
         } else {
             is_origin_copy(&local)
+                && row["role"] == local["role"]
                 && super::same_generation(row, &local)
                 && !super::older(row, &local)
-                && super::owner_label(&local, &BTreeSet::from([host.into()])).is_some()
+                && super::owner_label(&local, &polled).is_some()
         };
         if authorised {
+            let source = if controller {
+                host
+            } else {
+                local["host"].as_str().expect("bound owner")
+            };
             for (file, data) in files {
-                chain_record::import(state, run, host, file, data, controller)
+                chain_record::import(state, run, source, file, data, controller)
                     .map_err(|error| format!("{run} {file}: {error}"))?;
             }
         }
     }
     Ok(())
+}
+
+/// Create an origin receipt from a registered writer's own bounded projection.
+fn initial_origin_copy(row: &Value, host: &str, controller: bool) -> Option<Value> {
+    if controller || row["role"] != "implement" || row["status"].as_str().is_none_or(str::is_empty)
+    {
+        return None;
+    }
+    let registry = crate::worker_liveness::registry().ok()?;
+    let owner = row["host"].as_str()?;
+    if registry.resolve(owner)?.id != registry.resolve(host)?.id {
+        return None;
+    }
+    let binding = json!({"run_id":row["run_id"],"host":owner,"origin_receipt":true,
+        "role":row["role"],"run_kind":row["run_kind"],"item_key":row["item_key"],
+        "generation":row["generation"]});
+    Some(View::project_from(binding, |_| Some(row)))
 }
 
 /// Queue and outcome evidence comes from the unique configured orchestration computer.

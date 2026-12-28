@@ -28,32 +28,37 @@ impl Actions {
         github_checks::parse_pages(&self.gh(&["api", "--paginate", &endpoint])?, field)
     }
 
+    /// Attribute the ready pull request to the same writer-owned range as the head gate.
     pub(super) fn pull_request_body(&self, head: &str) -> Result<String, String> {
         let vote = self.accepted_vote(head)?;
         if vote.detail.seats.is_empty() {
             return Err("accepted vote has no review seat".into());
         }
+        let git = |args: &[&str]| pg_spawnd::head_gate::git(&self.host.cwd, args);
         let range = format!("{}..{head}", self.services.base);
-        let trailers = self
-            .host
-            .git(&["log", "--format=%(trailers:only,unfold)", &range, "--"])?;
+        let upstream = git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
+            .ok()
+            .map(|sha| format!("^{sha}"));
+        let mut args = vec![
+            "log",
+            "--format=%(trailers:key=Plan-Item,valueonly,unfold)",
+            &range,
+        ];
+        args.extend(upstream.as_deref());
+        args.push("--");
+        let trailers = git(&args)?;
         let mut lines = Vec::new();
-        for line in trailers.lines().filter(|line| !line.is_empty()) {
-            if let Some((name, key)) = pg_worker_core::writer_publish::plan_item_trailer(line)
-                .map_err(|error| error.to_string())?
-            {
-                if !self.items.iter().any(|item| item == key) {
-                    return Err(format!(
-                        "pull request item {key} is outside the admitted roster"
-                    ));
-                }
-                let field = if name.eq_ignore_ascii_case("Plan-Item-Part") {
-                    "Plan-Item-Part"
-                } else {
-                    "Plan-Item"
-                };
-                lines.push(format!("{field}: {key}"));
+        for key in trailers
+            .lines()
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+        {
+            if !self.items.iter().any(|item| item == key) {
+                return Err(format!(
+                    "pull request item {key} is outside the admitted roster"
+                ));
             }
+            lines.push(format!("Plan-Item: {key}"));
         }
         lines.sort();
         lines.dedup();
@@ -579,7 +584,7 @@ mod fixture_tests {
                 "commit",
                 "--allow-empty",
                 "-qm",
-                "Fixture\n\nPlan-Item-Part: demo:ONE",
+                "Fixture\n\nPlan-Item: demo:ONE",
             ],
         );
         let head = git(&repo, &["rev-parse", "HEAD"]);
@@ -598,12 +603,87 @@ mod fixture_tests {
         (root, actions, head)
     }
 
+    /// Merging main into the branch adds no attribution to the ready pull request.
+    #[test]
+    fn pull_request_body_uses_only_writer_owned_commits_after_refresh() {
+        let (_root, mut actions, head) = setup();
+        let repo = &actions.host.cwd;
+        let base = &actions.services.base;
+        let tree = git(repo, &["rev-parse", &format!("{head}^{{tree}}")]);
+        let main = git(
+            repo,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                base,
+                "-m",
+                "Upstream\n\nPlan-Item: demo:FOREIGN",
+            ],
+        );
+        git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
+        let refreshed = git(
+            repo,
+            &[
+                "commit-tree",
+                &tree,
+                "-p",
+                &head,
+                "-p",
+                &main,
+                "-m",
+                "Refresh\n\nPlan-Item: demo:ONE",
+            ],
+        );
+        let mut vote = chain_record::read::<Vote>(&actions.host.state, "run-fixture")
+            .unwrap()
+            .unwrap();
+        vote.common.attempt += 1;
+        vote.detail.head = refreshed.clone();
+        vote.detail.basis["head"] = json!(refreshed);
+        vote.detail.seats[0].through.clone_from(&refreshed);
+        chain_record::write(&actions.host.state, &vote).unwrap();
+        actions.record["final_head"] = json!(refreshed);
+        assert_eq!(
+            actions.pull_request_body(&refreshed).unwrap(),
+            format!("Plan-Item: demo:ONE\nReview-Run: demo:ONE run-review {refreshed}")
+        );
+    }
+
+    /// The native gate still requires a full item trailer even when the part names the assigned item.
+    #[test]
+    fn batch_head_gate_requires_plan_item_on_a_writer_commit() {
+        let (_root, actions, _) = setup();
+        let cwd = &actions.host.cwd;
+        git(
+            cwd,
+            &[
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "Only a part\n\nPlan-Item-Part: demo:ONE",
+            ],
+        );
+        let head = git(cwd, &["rev-parse", "HEAD"]);
+        let result = pg_spawnd::head_gate::run(&pg_spawnd::head_gate::Gate {
+            cwd,
+            base: &actions.services.base,
+            head: &head,
+            keys: &actions.items,
+            words: None,
+        });
+        assert_eq!(
+            result.unwrap_err(),
+            format!("commit {head}: missing Plan-Item trailer")
+        );
+    }
+
     #[test]
     fn a_restart_opens_no_second_pull_request_and_the_pull_is_ready() {
         let (root, mut actions, head) = setup();
         let tools = root.path().join("tools");
         let body = actions.pull_request_body(&head).unwrap();
-        assert!(body.lines().any(|line| line == "Plan-Item-Part: demo:ONE"));
+        assert!(body.lines().any(|line| line == "Plan-Item: demo:ONE"));
         assert!(body
             .lines()
             .any(|line| line == format!("Review-Run: demo:ONE run-review {head}")));

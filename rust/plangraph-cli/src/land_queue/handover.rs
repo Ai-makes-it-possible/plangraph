@@ -24,8 +24,6 @@ pub(crate) enum Selection {
     Invalid,
     Pull(u64),
     Batches,
-    #[cfg(test)]
-    All,
 }
 
 pub(super) const INVALID_SELECTION: &str =
@@ -45,16 +43,29 @@ impl Selection {
         }
     }
 
+    /// An unset selector leaves the usual eligible PR set intact.
     pub(super) fn allows(&self, number: u64, head: &str, handed: &Handovers) -> bool {
         match self {
-            Self::None | Self::Invalid => false,
+            Self::None => true,
+            Self::Invalid => false,
             Self::Pull(pr) => *pr == number,
             Self::Batches => handed
                 .get(&number)
                 .is_some_and(|row| row.picked && row.receipt.detail.reviewed_head == head),
-            #[cfg(test)]
-            Self::All => true,
         }
+    }
+
+    /// A numbered trial can proceed only when every unreadable handover names another PR.
+    pub(super) fn blocked_by_handover(self, unread: &[String]) -> bool {
+        unread.iter().any(|source| {
+            matches!(source.as_str(), "batch-handover" | "batch-handovers")
+                || source
+                    .strip_prefix("handover-pr-")
+                    .is_some_and(|number| match self {
+                        Self::Pull(pr) => number.parse::<u64>() == Ok(pr),
+                        _ => true,
+                    })
+        })
     }
 }
 
@@ -166,17 +177,16 @@ pub(super) fn read(
     Ok(rows)
 }
 
+/// Treat a present but untrustworthy handover as unreadable, including a dangling link.
 fn read_run(
     ctx: &Ctx<'_>,
     state: &std::path::Path,
     path: &std::path::Path,
 ) -> Result<Option<Named>, String> {
-    if !path
-        .join("chain/landing.json")
-        .try_exists()
-        .map_err(|error| error.to_string())?
-    {
-        return Ok(None);
+    match fs::symlink_metadata(path.join("chain/landing.json")) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.to_string()),
     }
     let run = path
         .file_name()
@@ -625,8 +635,9 @@ pub(super) fn observe(
             .as_ref()
             .filter(|_| handover.saved_merge().is_none())
         {
+            let row = handover.unreadable(ctx, error, unread);
             if ctx.act && (ctx.selection == Selection::Batches || handover.enabled(ctx, handed)) {
-                rows.push(handover.unreadable(ctx, error, unread));
+                rows.push(row);
                 observed.insert(number);
             }
             continue;

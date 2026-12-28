@@ -156,7 +156,12 @@ Set `PG_LAND_QUEUE_MODE=act` and `PG_LAND_QUEUE_ACT_PR=batches` to queue
 exact heads in a writer's `chain/landing.json` when its `chain/pick.json`
 identifies who gave the start. A single positive pull request number selects
 that PR for a named trial. Other pull requests still receive shadow decisions.
-An invalid selector prevents queue writes.
+With the selector unset, act mode queues every eligible pull request. An
+invalid selector prevents queue writes and is recorded in `last.json`.
+
+An unreadable handover pauses queue writes for an unrestricted tick or a
+batch-selected tick. A numbered trial can still queue its selected PR when
+every unreadable handover identifies a different PR.
 
 The tick reads GitHub for each selected handover and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`

@@ -126,9 +126,9 @@ class SpawnerRecordAdapter:
         if not directory and info.st_size > MAX_RECORD_BYTES:
             raise ValueError("record exceeds size limit")
 
-    def _chain_vote(self, key, head, run, allow_cli_reported, seat_only, records, require_diff_head):
+    def _chain_vote(self, key, head, run, allow_cli_reported, seat_only, records, require_diff_head, expected_binding, train_delta):
         if not (any("native_writer_run" in record for _, record in records) or not records and self.local_runs and os.path.lexists(self.local_runs / run / "record.json")): return None
-        try: return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head)), capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=5, env=dict(os.environ, PG_SPAWND_PYTHON=__import__("sys").executable)).stdout)
+        try: return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "review-vote"], input=json.dumps(dict(state=str(self.local_runs.parent) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head, expected_binding=expected_binding, train_delta=(train_delta[0], list(train_delta[1])) if train_delta is not None else None, required_seat_legs=__import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_LEGS"]).REVIEW_SEAT_LEGS)), capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=5, env=dict(os.environ, PG_SPAWND_PYTHON=__import__("sys").executable)).stdout)
         except __import__("subprocess").CalledProcessError as error: raise ValueError(f"{run}: {error.stderr.strip()}") from error
         except (OSError, ValueError, TypeError, __import__("subprocess").TimeoutExpired) as error:
             if not records: return []
@@ -154,7 +154,7 @@ class SpawnerRecordAdapter:
             records = [(host, record) for host, record in records
                        if record.get("role") == "review"
                        and not record.get("origin_receipt")]
-            if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records, require_diff_head)) is not None:
+            if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records, require_diff_head, item.get("review_binding"), train_delta)) is not None:
                 seats.extend(seat for seat in chain if verdict_binding is None and seat not in seats); continue
             if hosts and not records:
                 continue  # implementation runs and receipts are not witnesses

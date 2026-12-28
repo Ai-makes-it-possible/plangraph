@@ -11,9 +11,7 @@ use std::{
 mod items;
 #[path = "writer_publish_protected.rs"]
 mod protected;
-pub use items::{
-    plan_item_trailer, validate_plan_item_trailers, ItemTrailerError, TRAILER_SEPARATOR_CONFIG,
-};
+pub use items::TRAILER_SEPARATOR_CONFIG;
 pub use protected::{
     check, check_prepared, check_with, default_scrub_words, is_managed_repository,
     prepare_publication, private_remote, publication_git, python_interpreter,

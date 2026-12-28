@@ -41,7 +41,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str = "usage: plangraph land-queue tick (to queue, set PG_LAND_QUEUE_MODE=act and PG_LAND_QUEUE_ACT_PR=<number|batches>; to stop obsolete runs, set PG_LAND_QUEUE_STOPS=act)";
+const USAGE: &str = "usage: plangraph land-queue tick (to queue, set PG_LAND_QUEUE_MODE=act; to narrow queueing, set PG_LAND_QUEUE_ACT_PR=<number|batches>; to stop obsolete runs, set PG_LAND_QUEUE_STOPS=act)";
 /// All GitHub reads of one tick share this limit.
 const READ_LIMIT: Duration = Duration::from_secs(120);
 
@@ -179,6 +179,7 @@ fn judge_all(
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
     let mut shadow_code = queued_code.clone();
     let (mut stopped, mut third, mut shadow_third) = (false, None, None);
+    let blocked_by_handover = ctx.selection.blocked_by_handover(unread);
     for candidate in &candidates {
         if observations.contains(&candidate.number) {
             continue;
@@ -237,7 +238,9 @@ fn judge_all(
                     }
                 }
                 // A queued head needs no send; the shadow still asks about it.
-                if entry.refusals.is_empty() && !(act && (queued.is_some() || stopped)) {
+                if act && blocked_by_handover {
+                    entry.refusals.push("unreadable");
+                } else if entry.refusals.is_empty() && !(act && (queued.is_some() || stopped)) {
                     let sent =
                         send::send(ctx, world, &mut sources, candidate, &mut entry, unread, act);
                     stopped |= sent.stop;

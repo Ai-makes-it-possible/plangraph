@@ -2,8 +2,17 @@
 use std::{path::Path, sync::OnceLock};
 
 pub(crate) fn diff_paths(cwd: &Path, base: Option<&str>, head: &str) -> Vec<String> {
+    checked_diff_paths(cwd, base, head).unwrap_or_default()
+}
+
+/// Read the complete changed-path list for review policy and citation checks.
+pub(crate) fn checked_diff_paths(
+    cwd: &Path,
+    base: Option<&str>,
+    head: &str,
+) -> Result<Vec<String>, String> {
     if head.starts_with('-') || base.is_some_and(|s| s.starts_with('-')) {
-        return Vec::new();
+        return Err("invalid review range".into());
     }
     let output = if let Some(base) = base {
         crate::cli_review::git(
@@ -36,12 +45,12 @@ pub(crate) fn diff_paths(cwd: &Path, base: Option<&str>, head: &str) -> Vec<Stri
             ],
         )
     };
-    output
-        .unwrap_or_default()
+    Ok(output
+        .map_err(|error| error.into_error_data().message.into_owned())?
         .split('\0')
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
-        .collect()
+        .collect())
 }
 
 /// Whether the text names one of `paths` as a whole path.

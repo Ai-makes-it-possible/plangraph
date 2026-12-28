@@ -8,6 +8,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "review_vote_witness.rs"]
+mod witness;
+
+#[cfg(all(test, unix))]
+#[path = "review_vote_tests.rs"]
+mod tests;
+
 #[derive(Deserialize)]
 pub(crate) struct Request {
     state: Option<PathBuf>,
@@ -22,6 +29,12 @@ pub(crate) struct Request {
     records: Option<Vec<(String, Value)>>,
     #[serde(default)]
     require_diff_head: bool,
+    #[serde(default)]
+    expected_binding: Value,
+    #[serde(default)]
+    train_delta: Option<(String, Vec<String>)>,
+    #[serde(default)]
+    required_seat_legs: BTreeSet<String>,
 }
 
 impl Request {
@@ -73,7 +86,7 @@ impl Request {
             }
             if !local_chain && candidates.is_some_and(|rows| self.bound_writer(id, rows).is_none())
             {
-                return Err(io::Error::other("batch review citation identity mismatch"));
+                return Err(io::Error::other("record identity mismatch"));
             }
             let parent_record = parent.map(|run| read_record(state, run)).transpose()?;
             let writer = parent_record.as_ref().unwrap_or(&cited);
@@ -126,10 +139,32 @@ impl Request {
             }
             let mut eligible = false;
             for seat in &row.detail.seats {
-                if let Some(kind) = row.detail.counting_witness(seat, self.allow_cli_reported) {
+                if let Some(kind) = row.detail.counting_witness(seat, true) {
                     if parent.is_some_and(|_| seat.run_id != *id) {
                         continue;
                     }
+                    if parent.is_none()
+                        && kind == chain_record::Witness::CliReported
+                        && !self.allow_cli_reported
+                    {
+                        continue;
+                    }
+                    let stored;
+                    let review = if parent.is_some() {
+                        &cited
+                    } else {
+                        stored = read_record(state, &seat.run_id)?;
+                        &stored
+                    };
+                    if review["run_id"] != seat.run_id
+                        || review["host"] != seat.computer
+                        || review["role"] != "review"
+                        || review["native_writer_run"] != writer["run_id"]
+                        || !self.names_item(review)
+                    {
+                        return Err(io::Error::other("record identity mismatch"));
+                    }
+                    self.check_witness(review, seat, kind)?;
                     eligible = true;
                     if seen.insert(seat.run_id.clone()) {
                         seats.push(json!({"model":seat.served_model,"verdict":"pass",
@@ -167,25 +202,23 @@ impl Request {
             return None;
         };
         let writer = candidate["native_writer_run"].as_str()?;
-        if candidate["run_id"] != id
-            || candidate["host"] != *host
-            || candidate["role"] != "review"
-            || (self.require_diff_head && candidate["head_sha"] != self.head)
+        if candidate["run_id"] != id || candidate["host"] != *host || candidate["role"] != "review"
         {
             return None;
         }
-        if candidate["item_key"] == self.key
-            || candidate["item_keys"].as_array().is_some_and(|keys| {
+        self.names_item(candidate).then_some(writer)
+    }
+
+    /// A cited review must name the item directly or in its bounded batch roster.
+    fn names_item(&self, review: &Value) -> bool {
+        review["item_key"] == self.key
+            || review["item_keys"].as_array().is_some_and(|keys| {
                 keys.len() <= record::MAX_ITEM_KEYS
                     && keys.contains(&json!(self.key))
                     && keys
                         .iter()
                         .all(|key| key.as_str().is_some_and(record::valid_item_key))
             })
-        {
-            return Some(writer);
-        }
-        None
     }
 }
 

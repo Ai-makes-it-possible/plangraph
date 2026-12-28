@@ -131,7 +131,8 @@ impl Actions {
             result["batch_review_attempt"] = json!(attempt.1);
         }
         if result["verdict"].is_string() && result["review_basis"] != self.record["review_base"] {
-            return Err("base_stale: saved review used the previous basis".into());
+            result["status"] = json!("base_stale");
+            result["reason"] = json!("base_stale: saved review used the previous basis");
         }
         let mut vote = Receipt {
             common: match write {

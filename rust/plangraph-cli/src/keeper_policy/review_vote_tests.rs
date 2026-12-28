@@ -1,0 +1,187 @@
+//! Compare ordinary citations and accepted chain receipts against identical seat records.
+use super::*;
+use pyo3::{prelude::*, types::PyDict};
+
+const RUN: &str = "run-reader";
+const WRITER: &str = "run-writer";
+const HOST: &str = "fixture-reader";
+const ITEM: &str = "demo:ONE";
+const MODEL: &str = "gpt-6.2-sol";
+const NOT_PASSING: &str = "review is not a passing witnessed seat";
+const CLI_INCOMPLETE: &str = "CLI seat is not permitted or complete";
+
+/// Save a record where each reader expects to find it.
+fn save(root: &Path, run: &str, record: &Value) {
+    let directory = root.join(run);
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(directory.join("record.json"), record.to_string()).unwrap();
+}
+
+/// Invoke the actual legacy reader through its embedded interpreter with an ordinary citation.
+fn ordinary(root: &Path, request: &Value, review: &Value) -> Result<bool, String> {
+    save(root, RUN, review);
+    Python::attach(|python| -> PyResult<bool> {
+        let path = crate::test_python::cargo_manifest::manifest_dir()
+            .join("../../src")
+            .canonicalize()
+            .unwrap();
+        python
+            .import("sys")?
+            .getattr("path")?
+            .call_method1("insert", (0, path.to_str().unwrap()))?;
+        let module = python.import("plangraph.keeper.evidence_spawner")?;
+        let loads = python.import("json")?.getattr("loads")?;
+        let adapter_options = PyDict::new(python);
+        adapter_options.set_item("local_runs", root)?;
+        adapter_options.set_item("local_host", HOST)?;
+        let adapter = module
+            .getattr("SpawnerRecordAdapter")?
+            .call((python.None(),), Some(&adapter_options))?;
+        let item = loads.call1((json!({"key":ITEM,"run_ids":json!([RUN]).to_string(),
+            "review_binding":request["expected_binding"]})
+        .to_string(),))?;
+        let options = PyDict::new(python);
+        options.set_item("allow_cli_reported", request["allow_cli_reported"] == true)?;
+        options.set_item("require_diff_head", true)?;
+        options.set_item("require_explicit_accept", true)?;
+        options.set_item(
+            "train_delta",
+            loads.call1((request["train_delta"].to_string(),))?,
+        )?;
+        Ok(adapter
+            .call_method(
+                "review_seats",
+                (item, request["head"].as_str().unwrap(), ""),
+                Some(&options),
+            )?
+            .len()?
+            == 1)
+    })
+    .map_err(|error| error.to_string())
+}
+
+/// Read one live seat through both paths with each refusal independently applied.
+#[test]
+fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let ordinary_runs = state.join("ordinary");
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let binding = json!({"head_sha":head,"base_sha":base,"diff_sha256":"c".repeat(64)});
+    save(
+        &state.join("runs"),
+        WRITER,
+        &json!({"run_id":WRITER,"host":"fixture-writer",
+        "role":"implement","final_head":head,"status":"completed"}),
+    );
+    let review = json!({"run_id":RUN,"host":HOST,"role":"review","item_key":ITEM,"item_keys":[ITEM],
+        "head_sha":head,"review_binding":binding,"completion":{"head_sha":head,"review_binding":binding,"finish_reason":"stop"},
+        "status":"completed","exit_code":0,"verdict":"pass","test_gaming":false,
+        "served_model":MODEL,"served_family":"openai","witness_kind":"native_harness",
+        "attempts":[{"status":"completed","served_model":MODEL,"witness_kind":"native_harness"}],
+        "stdout_tail":"FILES READ: src/lib.rs\nTEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"});
+    for (index, (case, expected)) in [
+        ("baseline", ""),
+        ("diff-head", "review diff head mismatch"),
+        ("foreign-item", "record identity mismatch"),
+        ("completion-binding", "review diff binding mismatch"),
+        (
+            "expected-binding",
+            "review diff does not match expected binding",
+        ),
+        ("train-missing", "train delta seat requires replay evidence"),
+        (
+            "train-auth",
+            "train delta needs an authenticated serving attempt",
+        ),
+        ("train-prompt", "train delta prompt binding mismatch"),
+        (
+            "train-family",
+            "reviewer family wrote part of the train delta",
+        ),
+        ("override", NOT_PASSING),
+        ("pinned", NOT_PASSING),
+        ("p-source", NOT_PASSING),
+        ("cli-disabled", CLI_INCOMPLETE),
+        ("cli-gaming", CLI_INCOMPLETE),
+        ("answer-gaming", NOT_PASSING),
+        ("completion-status", NOT_PASSING),
+        ("cli-permitted", ""),
+        ("train-permitted", ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut review = review.clone();
+        let mut request = json!({"state":state,"runs":[RUN],"key":ITEM,"head":head,
+            "allow_cli_reported":false,"seat_only":true,"require_diff_head":true});
+        let mut kind = "witnessed";
+        match case {
+            "diff-head" => review["head_sha"] = json!(base),
+            "foreign-item" => {
+                review["item_key"] = json!("demo:OTHER");
+                review["item_keys"] = json!(["demo:OTHER"]);
+            }
+            "completion-binding" => {
+                review["completion"]["review_binding"]["base_sha"] = json!(head)
+            }
+            "expected-binding" => {
+                request["expected_binding"] = json!({"head_sha":head,"base_sha":head})
+            }
+            "train-missing" => review["review_document"] = json!("train_delta"),
+            "override" => review["override_reason"] = json!("fixture override"),
+            "pinned" => review["chosen_leg"]["spawn_pin"] = Value::Null,
+            "p-source" => review["plan"]["p_source"] = json!("override"),
+            "answer-gaming" => review["stdout_tail"] = json!("TEST-GAMING: yes\nVERDICT: ACCEPT"),
+            "completion-status" => review["exit_code"] = json!(1),
+            case if case.starts_with("cli-") => {
+                kind = "cli_reported";
+                review["witness_kind"] = json!(kind);
+                review["attempts"][0]["witness_kind"] = json!(kind);
+                request["allow_cli_reported"] = json!(case != "cli-disabled");
+                review["test_gaming"] = json!(case == "cli-gaming");
+            }
+            case if case.starts_with("train-") => {
+                request["train_delta"] = json!([
+                    "fixture-prompt",
+                    if case == "train-family" {
+                        vec!["openai"]
+                    } else {
+                        vec![]
+                    }
+                ]);
+                let source = "response-side-gateway-call-log";
+                review["witness_kind"] = json!(source);
+                if case != "train-auth" {
+                    review["attempts"][0]["witness_kind"] = json!(source);
+                }
+                if case != "train-prompt" {
+                    review["review_brief_sha256"] = json!("fixture-prompt");
+                }
+            }
+            _ => {}
+        }
+        let ordinary = ordinary(&ordinary_runs, &request, &review);
+        review["native_writer_run"] = json!(WRITER);
+        request["records"] = json!([[HOST, review]]);
+        let vote = serde_json::from_value::<chain_record::Receipt<chain_record::Vote>>(json!({
+            "schema":1,"batch_id":WRITER,"writer_run_id":WRITER,"repository":"demo/repo",
+            "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":index+1,
+            "state":"accepted","head":head,"basis":{"head":head,"base":base},"writer_families":["anthropic"],
+            "seats":[{"computer":HOST,"run_id":RUN,"served_family":"openai","served_model":MODEL,
+                "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""}],
+            "waiting":[],"witnesses":{(RUN):kind},
+        })).unwrap();
+        chain_record::write(state, &vote).unwrap();
+        let chain = serde_json::from_value::<Request>(request).unwrap().read();
+        if expected.is_empty() {
+            assert_eq!(ordinary, Ok(true), "{case}");
+            assert_eq!(chain.unwrap()[0]["run_id"], RUN, "{case}");
+        } else {
+            assert!(ordinary.unwrap_err().ends_with(expected), "{case}");
+            let error = chain.unwrap_err().to_string();
+            assert!(error.ends_with(expected), "{case}: {error}");
+        }
+    }
+}

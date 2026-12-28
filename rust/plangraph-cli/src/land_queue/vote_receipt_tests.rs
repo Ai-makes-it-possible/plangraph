@@ -80,6 +80,16 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     let vote: Receipt<Vote> = serde_json::from_value(receipt.clone()).unwrap();
     write(&state, &vote).unwrap();
     fs::write(run.join("chain/vote.json"), receipt.to_string()).unwrap();
+    save_record(
+        &state,
+        &completed_seat(
+            "run-review",
+            "anthropic",
+            "claude-sonnet-5-6",
+            &head,
+            "native_harness",
+        ),
+    );
     let writers = BTreeSet::from(["openai".into()]);
     let keeper = |head: &str| {
         serde_json::from_value::<Request>(json!({
@@ -107,11 +117,6 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     save_record(
         &state,
         &json!({"run_id":"run-empty","role":"implement","host":"fixture"}),
-    );
-    save_record(
-        &state,
-        &json!({"run_id":"run-review","role":"review","host":"fixture","head_sha":head,
-            "native_writer_run":"run-writer","item_keys":["demo:ONE"]}),
     );
     let keeper_with_empty = serde_json::from_value::<Request>(json!({
         "state":state,"runs":["run-empty", "run-review"],"key":"demo:ONE","head":head
@@ -263,11 +268,22 @@ fn keeper_chain_vote_binds_each_citation_and_witness() {
         state,
         &json!({"run_id":"run-writer","role":"implement","final_head":head}),
     );
-    for id in ["run-first", "run-second", "run-unaccepted"] {
-        save_record(
-            state,
-            &json!({"run_id":id,"role":"review","native_writer_run":"run-writer"}),
-        );
+    for (id, family, model, source) in [
+        (
+            "run-first",
+            "anthropic",
+            "claude-sonnet-5-6",
+            "native_harness",
+        ),
+        ("run-second", "google", "gemini-3.1-pro", "cli_reported"),
+        (
+            "run-unaccepted",
+            "anthropic",
+            "claude-sonnet-5-6",
+            "native_harness",
+        ),
+    ] {
+        save_record(state, &completed_seat(id, family, model, &head, source));
     }
     let receipt = json!({
         "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer",
@@ -316,4 +332,14 @@ fn seat(id: &str, family: &str, model: &str, base: &str, head: &str) -> Value {
     json!({"computer":"fixture","run_id":id,"served_family":family,"served_model":model,
         "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,
         "guarded_paths":""})
+}
+
+/// Match the review record behind a receipt to the ordinary Keeper witness contract.
+fn completed_seat(id: &str, family: &str, model: &str, head: &str, source: &str) -> Value {
+    json!({"run_id":id,"host":"fixture","role":"review","native_writer_run":"run-writer",
+        "item_keys":["demo:ONE"],"head_sha":head,"status":"completed","exit_code":0,
+        "served_model":model,"served_family":family,"witness_kind":source,"verdict":"pass",
+        "test_gaming":false,"completion":{"head_sha":head,"finish_reason":"stop"},
+        "attempts":[{"status":"completed","served_model":model,"witness_kind":source}],
+        "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"})
 }

@@ -80,7 +80,13 @@ impl StepActions for Script {
         })
     }
     fn review_attempt(&mut self, head: &str, _: &str) -> Result<ReviewAttempt, String> {
-        self.enter("review")?;
+        if let Err(reason) = self.enter("review") {
+            return if reason.starts_with("base_stale:") {
+                Ok(ReviewAttempt::Waiting(reason))
+            } else {
+                Err(reason)
+            };
+        }
         if let Some(reason) = self.review_wait.take() {
             return Ok(ReviewAttempt::Waiting(reason));
         }
@@ -128,6 +134,49 @@ impl StageSink for Rows {
         self.0.push(steps.rows.len());
         Ok(())
     }
+}
+
+/// Moving review bases spend the native retry budget, including across a saved restart.
+#[test]
+fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
+    let reason = "base_stale: fixture basis moved";
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let mut script = Script::new(&[Verdict::Accept]);
+    script.fail.extend([("review", reason); 3]);
+    let outcome = runner.run(&mut script, &mut Rows::default(), &mut tick());
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            step: "review",
+            step_index: 4,
+            reason: reason.into()
+        }
+    );
+    assert_eq!(
+        script
+            .calls
+            .iter()
+            .filter(|&&call| call == "review")
+            .count(),
+        3
+    );
+    let saved = serde_json::to_vec(runner.steps()).unwrap();
+    let prefix: BatchSteps = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(prefix.rows.last().unwrap().stage.attempt, 3);
+    let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+    assert_eq!(
+        resumed.run(&mut script, &mut Rows::default(), &mut tick()),
+        outcome
+    );
+    assert_eq!(script.calls.last(), Some(&"review"));
+    assert_eq!(
+        script
+            .calls
+            .iter()
+            .filter(|&&call| call == "review")
+            .count(),
+        3
+    );
 }
 
 fn tick() -> impl FnMut() -> i64 {
