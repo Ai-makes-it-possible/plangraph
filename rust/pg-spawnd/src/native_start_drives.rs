@@ -42,7 +42,7 @@ pub(super) fn reserve_drives(
     )
 }
 
-/// Hold the admission lock across the inventory read, CPU sample and durable reservation.
+/// Hold the admission lock from the CPU sample through drive selection and durable reservation.
 /// Propagate an interrupted reservation without recording disk pressure.
 fn reserve_drives_with(
     state: &Path,
@@ -55,8 +55,8 @@ fn reserve_drives_with(
 ) -> Result<(), String> {
     let _admission = writer_admission_lock(state)
         .map_err(|error| format!("disk_low: writer admission lock: {error}"))?;
-    let (cwd, placement) = start_drives_with(state, record, pin, default, take)?;
     check_cpu()?;
+    let (cwd, placement) = start_drives_with(state, record, pin, default, take)?;
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
     super::commands::mark_process(record);

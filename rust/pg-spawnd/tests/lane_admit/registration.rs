@@ -66,7 +66,7 @@ fn keeper_environment(command: &mut Command, state: &Path, item: &str) {
         .env("FIXTURE_ITEM", item);
 }
 
-/// A batch refusal returns the acquired claim without publishing a launch.
+/// A CPU refusal and a retired failed start both return their claim before a fresh launch.
 #[test]
 fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     let fixture = tempfile::tempdir().unwrap();
@@ -121,15 +121,37 @@ fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     .unwrap();
     assert_eq!(released.common.state, "released");
 
+    // A deferred registration can expire before a supervisor ever owns it.
+    let deferred = start("run-deferred", false).unwrap();
+    assert_eq!(deferred["registration"][1], true);
+    let path = state.join("runs/run-deferred/record.json");
+    let mut expired = deferred["registration"][0].clone();
+    expired["registration_deadline"] = json!(0);
+    pg_worker_core::run::lifecycle::publish(&state, &path, &expired).unwrap();
+    assert_eq!(
+        start("run-deferred", false).unwrap_err(),
+        "abandoned launch run id already exists; use a new run id"
+    );
+    let retired = pg_spawnd::record_file::read_json(&path).unwrap();
+    assert_eq!(retired["status"], "failed", "{retired}");
+    assert_eq!(
+        std::fs::read_to_string(root.join("token.released")).unwrap(),
+        "demo:ONE\ndemo:ONE\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("token.claimed")).unwrap(),
+        "demo:ONE\ndemo:ONE\n"
+    );
+
     pressure("19.99");
-    let admitted = start("run-retry", true).unwrap();
-    assert_eq!(admitted["registration"][0]["run_id"], "run-retry");
-    assert_eq!(admitted["registration"][1], true);
-    assert_eq!(admitted["handed_off"], true, "{admitted}");
-    let run = state.join("runs/run-retry");
+    let replacement = start("run-retry", true).unwrap();
+    assert_eq!(replacement["registration"][0]["run_id"], "run-retry");
+    assert_eq!(replacement["registration"][1], true);
+    assert_eq!(replacement["handed_off"], true, "{replacement}");
+    let path = state.join("runs/run-retry/record.json");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     loop {
-        let row = pg_spawnd::record_file::read_json(&run.join("record.json")).unwrap();
+        let row = pg_spawnd::record_file::read_json(&path).unwrap();
         if !row["ended"].is_null() {
             assert_eq!(
                 row["reason"],
@@ -142,16 +164,7 @@ fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     }
     assert_eq!(
         std::fs::read_to_string(root.join("token.claimed")).unwrap(),
-        "demo:ONE\ndemo:ONE\n"
-    );
-
-    pressure("20.00");
-    let replay = start("run-retry", false).unwrap();
-    assert_eq!(replay["registration"][0]["run_id"], "run-retry");
-    assert_eq!(replay["registration"][1], false);
-    assert_eq!(
-        std::fs::read_to_string(root.join("token.claimed")).unwrap(),
-        "demo:ONE\ndemo:ONE\n"
+        "demo:ONE\ndemo:ONE\ndemo:ONE\n"
     );
 }
 

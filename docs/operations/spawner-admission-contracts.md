@@ -31,9 +31,9 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
-The ordinary supervisor samples CPU under the drive reservation lock, then
-publishes its start or a terminal CPU refusal with exit 3. The refusal carries
-the launch's status path so the feeder can settle a queued start. Batch starts
+The ordinary supervisor samples CPU under the drive reservation lock before drive
+selection. It publishes its start or a terminal CPU refusal with exit 3. The refusal
+carries the launch's status path so the feeder can settle a queued start. Batch starts
 return their claim on CPU refusal and use exit 2 with the measured CPU code in
 the error. The compatibility adapter reserves registration exit 3 for place waits.
 Batch-step cards start on the computer that receives the operator's start. If
@@ -70,9 +70,10 @@ retries an unconfirmed release and settles deferred publication under that ID.
 A status read can close a run whose starter exited.
 Direct batch resume can take over that run while its saved admission and Keeper
 grant remain valid. The batch registration lock serializes that takeover with rollback.
-A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
-a refusal. A live supervisor keeps its registration. A late supervisor reads the
-retirement under the same lock and exits with the stored reason before entering a step.
+A retry retires an expired registration and returns its claim before refusing the used
+run ID. A replacement uses a fresh run ID. A live supervisor keeps its registration.
+A late supervisor reads the retirement under the same lock and exits with the stored
+reason before entering a step.
 
 Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies

@@ -386,7 +386,7 @@ fn configured_run<'a>(
     Ok((state, directory, id))
 }
 
-/// Validate a bound batch and reserve drives for its first activation.
+/// Validate a bound batch, sampling CPU before drive reservation if registration deferred it.
 fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
@@ -554,8 +554,8 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
         record["cargo_build"] = json!(placement);
     } else {
-        // An immediate start was sampled by registration. A takeover uses the saved admission.
-        let sample_cpu = launched && request["start"] != true && !awaiting_starter;
+        // Registration saves `start: true` only after sampling CPU for an immediate start.
+        let sample_cpu = launched && request["start"] != true;
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");
         if let Err(reason) = super::start_drives::reserve_drives(

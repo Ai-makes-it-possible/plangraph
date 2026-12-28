@@ -396,20 +396,26 @@ exit 2
     assert!(fixture.root().join("repo/claim-requested").exists());
 }
 
-/// A pinned live starter owns admission. Its exit leaves it available to a direct resume.
+/// A pinned live starter owns admission. Its exit leaves the sampled admission resumable.
 #[test]
 fn admitted_batch_steps_resumes_before_the_first_saved_step() {
-    batch_steps_under_pressure(true);
+    batch_steps_under_pressure(true, true);
+}
+
+/// Taking over a deferred admission requires its first CPU sample.
+#[test]
+fn deferred_batch_steps_takeover_checks_cpu() {
+    batch_steps_under_pressure(true, false);
 }
 
 /// A deferred fresh start reports a binding refusal instead of a red CI outcome.
 #[test]
 fn fresh_batch_steps_reports_cpu_refusal_with_exit_two() {
-    batch_steps_under_pressure(false);
+    batch_steps_under_pressure(false, false);
 }
 
 /// Exercise both first activation and recovery of a saved admission on a busy host.
-fn batch_steps_under_pressure(recover: bool) {
+fn batch_steps_under_pressure(recover: bool, sampled: bool) {
     use pg_worker_core::{
         executable_test_support::write_private_executable,
         run::{chain_record, group_unix::proc_start_time},
@@ -424,7 +430,20 @@ fn batch_steps_under_pressure(recover: bool) {
     fs::write(&token, "fixture-token").unwrap();
     command
         .env("PG_URL", "http://127.0.0.1")
-        .env("PG_TOKEN_FILE", token);
+        .env("PG_TOKEN_FILE", &token);
+    write_private_executable(
+        fixture.root().join("bin/pg"),
+        r#"#!/bin/sh
+case "$1" in
+    whoami) printf '%s' '{"name":"fixture-claimant"}';;
+    release)
+        case "$3:$PG_EPOCH" in demo:ONE:7|demo:TWO:8) ;; *) exit 97;; esac
+        printf '%s\n' "$3:$PG_EPOCH" >> "$PG_TOKEN_FILE.released"
+        printf '{}';;
+    *) exit 99;;
+esac
+"#,
+    );
     write_private_executable(
         fixture.root().join("bin/curl"),
         r#"#!/bin/sh
@@ -441,6 +460,10 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     let path = fixture.request().with_file_name("record.json");
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     record.as_object_mut().unwrap().remove("batch_steps_file");
+    record["registration_work_deadline_ns"] = json!(u64::try_from(
+        std::time::Duration::from_secs_f64(admission_cutoff::local_cutoff(60.0)).as_nanos()
+    )
+    .unwrap());
     let mut child = Command::new("sh")
         .args(["-c", "read -r line || :"])
         .stdin(std::process::Stdio::piped())
@@ -460,8 +483,9 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     }
     request["card"]["admission_run_id"] = json!("run-fixture");
     request["card"]["batch_id"] = json!("batch-1");
-    if !recover {
-        request["state_root"] = json!(fixture.root());
+    request["state_root"] = json!(fixture.root());
+    if sampled {
+        request["start"] = json!(true);
     }
     request["record"] = record.clone();
     fs::write(fixture.request(), request.to_string()).unwrap();
@@ -479,16 +503,51 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     let live = command.output().unwrap();
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
-    assert_eq!(live.status.code(), Some(2), "{live:?}");
-    if !recover {
+    let activation = if recover {
+        assert_eq!(live.status.code(), Some(2), "{live:?}");
+        assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
+        assert!(!fixture.steps().exists());
+
+        let status = Command::new(spawnd_env::spawnd_binary())
+            .env_clear()
+            .env("HOME", fixture.root())
+            .env("PLANGRAPH_HOST_NAME", "fixture")
+            .env("PLANGRAPH_SPAWN_STATE", fixture.root())
+            .args(["status", "run-fixture"])
+            .output()
+            .unwrap();
+        let reconciled: serde_json::Value =
+            serde_json::from_slice(&status.stdout).unwrap_or_else(|_| panic!("{status:?}"));
+        assert_eq!(reconciled["status"], "failed", "{reconciled}");
+        assert!(reconciled["reason"]
+            .as_str()
+            .unwrap()
+            .contains("starter exited"));
+
+        command.output().unwrap()
+    } else {
+        live
+    };
+    if !sampled {
+        assert_eq!(activation.status.code(), Some(2), "{activation:?}");
         assert!(
-            String::from_utf8_lossy(&live.stderr).contains("cpu_short:"),
-            "{live:?}"
+            String::from_utf8_lossy(&activation.stderr).contains("cpu_short:"),
+            "{activation:?}"
         );
         let refused = pg_spawnd::record_file::read_json(&path).unwrap();
         assert_eq!(refused["status"], "refused", "{refused}");
         assert_eq!(refused["exit_code"], 2, "{refused}");
         assert!(!fixture.steps().exists());
+        let releases = fs::read_to_string(token.with_extension("released"))
+            .unwrap_or_else(|error| panic!("{error}: {activation:?}"));
+        let mut grants: Vec<_> = releases.lines().collect();
+        grants.sort_unstable();
+        assert_eq!(grants, ["demo:ONE:7", "demo:TWO:8"]);
+        let admission =
+            chain_record::read::<chain_record::Admission>(fixture.root(), "run-fixture")
+                .unwrap()
+                .unwrap();
+        assert_eq!(admission.common.state, "released");
         let replay = Command::new(spawnd_env::spawnd_binary())
             .env_clear()
             .env("HOME", fixture.root())
@@ -503,36 +562,17 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
         );
         return;
     }
-    assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
-    assert!(!fixture.steps().exists());
-
-    let status = Command::new(command.get_program())
-        .env_clear()
-        .env("HOME", fixture.root())
-        .env("PLANGRAPH_HOST_NAME", "fixture")
-        .env("PLANGRAPH_SPAWN_STATE", fixture.root())
-        .args(["status", "run-fixture"])
-        .output()
-        .unwrap();
-    let reconciled: serde_json::Value =
-        serde_json::from_slice(&status.stdout).unwrap_or_else(|_| panic!("{status:?}"));
-    assert_eq!(reconciled["status"], "failed", "{reconciled}");
-    assert!(reconciled["reason"]
-        .as_str()
-        .unwrap()
-        .contains("starter exited"));
-
-    let resumed = command.output().unwrap();
     let steps: serde_json::Value = serde_json::from_slice(
-        &fs::read(fixture.steps()).unwrap_or_else(|_| panic!("{resumed:?}")),
+        &fs::read(fixture.steps()).unwrap_or_else(|_| panic!("{activation:?}")),
     )
     .unwrap();
-    assert_eq!(steps["rows"][0]["step"]["type"], "claim", "{resumed:?}");
+    assert_eq!(steps["rows"][0]["step"]["type"], "claim", "{activation:?}");
     assert_eq!(
         steps["rows"][0]["step"]["result"]["status"], "completed",
         "{steps}"
     );
     assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
+    assert!(!token.with_extension("released").exists());
 }
 
 fn standalone_resume(fixture: &Fixture) -> (Command, serde_json::Value) {
