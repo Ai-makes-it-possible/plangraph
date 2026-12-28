@@ -18,7 +18,8 @@ Admission requires an item named in the launch card or brief. The spawning proce
 primary item, the first admitted key supplies it for run records.
 
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
-host profile. It fixes local hardware at one writer place and supplies a
+host profile. The presence of `placement`, including an empty object, identifies a placement probe.
+It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 

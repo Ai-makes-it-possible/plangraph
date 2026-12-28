@@ -1,0 +1,296 @@
+//! Transfer published ownership and fence a failed launch before returning its grants.
+use super::{
+    awaiting_supervisor, check_starter, check_supervisor_cutoff_with, monotonic_nanos,
+    scrub_record, write, ABANDONED, SUPERVISOR_LOG,
+};
+use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
+use pg_worker_core::run::{
+    lifecycle,
+    record_file::{read_json, ReadError},
+};
+use serde_json::{json, Value};
+use std::{
+    env,
+    fs::File,
+    io::{self, Read},
+    os::{
+        fd::{AsRawFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    path::Path,
+    time::Instant,
+};
+
+pub(super) const START_FAILED: &str = "native worker launch failed";
+pub(crate) const START_RELEASE: u8 = 1;
+pub(crate) const START_READY: u8 = 2;
+const START_FENCE: &str = "failed-start.json";
+
+/// Open both ends of a local channel accessed through inherited file descriptors.
+pub(super) fn handoff_channel() -> io::Result<(File, File)> {
+    let (launcher, supervisor) = UnixStream::pair()?;
+    Ok((
+        File::from(OwnedFd::from(launcher)),
+        File::from(OwnedFd::from(supervisor)),
+    ))
+}
+
+/// Start a detached supervisor with both handoff bytes on one channel inherited as stdin.
+pub(super) fn spawn_supervisor(
+    path: &Path,
+    check: impl FnOnce() -> Result<(), String>,
+) -> Result<(std::process::Child, File), String> {
+    use std::{
+        os::unix::{fs::OpenOptionsExt, process::CommandExt},
+        process::{Command, Stdio},
+    };
+    let (launcher, supervisor) = handoff_channel().map_err(|error| error.to_string())?;
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path.with_file_name(SUPERVISOR_LOG))
+        .map_err(|error| error.to_string())?;
+    let mut command = Command::new(env::current_exe().map_err(|error| error.to_string())?);
+    command
+        .arg("native-writer")
+        .arg(path.with_file_name("native-request.json"))
+        .stdin(Stdio::from(supervisor))
+        .stdout(Stdio::null())
+        .stderr(log);
+    // SAFETY: setsid is async-signal-safe and only changes the forked child.
+    unsafe {
+        command.pre_exec(|| {
+            if libc::setsid() == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    check()?;
+    let child = command.spawn().map_err(|error| error.to_string())?;
+    Ok((child, launcher))
+}
+
+/// Confirm journal publication on the same channel that authorizes the supervisor to run.
+pub(super) fn handoff(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    deadline: crate::lane_admit::AdmissionDeadline,
+    spawn: impl FnOnce() -> Result<(std::process::Child, File), String>,
+) -> (Value, bool) {
+    let (mut child, mut gate) = match check_starter(record).and_then(|()| spawn()) {
+        Ok(child) => child,
+        Err(error) => {
+            return (
+                abort_start(state, path, record, &error, deadline.end, || {}),
+                false,
+            )
+        }
+    };
+    let result = await_publication(&mut gate, deadline.work).and_then(|()| {
+        if let Some(status) = child.try_wait().map_err(|error| error.to_string())? {
+            return Err(format!("supervisor exited before handoff ({status})"));
+        }
+        let owned = read_json(path).map_err(|_| "invalid supervisor record")?;
+        if owned["run_id"] != record["run_id"]
+            || owned["status"] != "running"
+            || !owned["ended"].is_null()
+            || owned["supervisor_pid"] != child.id()
+            || awaiting_supervisor(&owned)
+        {
+            return Err("writer ownership changed before handoff".into());
+        }
+        check_starter(record)?;
+        release_supervisor(&mut gate, record, monotonic_nanos)?;
+        Ok(owned)
+    });
+    drop(gate);
+    match result {
+        Ok(owned) => (owned, true),
+        Err(error) => (
+            abort_start(state, path, record, &error, deadline.end, || {
+                let _ = child.kill();
+                let _ = child.wait();
+            }),
+            false,
+        ),
+    }
+}
+
+/// Check the cutoff immediately before writing the release byte.
+pub(super) fn release_supervisor(
+    gate: &mut impl std::io::Write,
+    record: &Value,
+    now: impl FnOnce() -> Result<u64, String>,
+) -> Result<(), String> {
+    check_supervisor_cutoff_with(record, now)?;
+    gate.write_all(&[START_RELEASE])
+        .map_err(|error| error.to_string())
+}
+
+/// Wait only to the work cutoff for a byte sent after the journal watermark is durable.
+pub(super) fn await_publication(gate: &mut File, deadline: Instant) -> Result<(), String> {
+    let mut signal = libc::pollfd {
+        fd: gate.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(ADMISSION_TIMEOUT.into());
+        }
+        let millis = remaining.as_millis().clamp(1, i32::MAX as u128) as i32;
+        // SAFETY: signal is one initialized poll descriptor and gate owns its open FD.
+        match unsafe { libc::poll(&mut signal, 1, millis) } {
+            0 => continue,
+            -1 => {
+                let error = io::Error::last_os_error();
+                if error.kind() != io::ErrorKind::Interrupted {
+                    return Err(error.to_string());
+                }
+            }
+            _ => break,
+        }
+    }
+    let mut byte = [0];
+    if gate.read_exact(&mut byte).is_ok() && byte == [START_READY] {
+        Ok(())
+    } else {
+        Err("supervisor exited before confirming ownership publication".into())
+    }
+}
+
+/// Stop and reap a child whose pipe closed without release, then return its claim.
+pub(super) fn abort_start(
+    state: &Path,
+    path: &Path,
+    prior: &Value,
+    error: &str,
+    deadline: Instant,
+    stop: impl FnOnce(),
+) -> Value {
+    stop();
+    fail_supervisor_start(
+        state,
+        path,
+        prior,
+        &format!("{START_FAILED}: {error}"),
+        deadline,
+    )
+    .0
+}
+
+/// Fence this run before returning its claim and leave a receipt even if publication stalls.
+pub(crate) fn fail_supervisor_start(
+    state: &Path,
+    path: &Path,
+    prior: &Value,
+    reason: &str,
+    deadline: Instant,
+) -> (Value, bool) {
+    if let Err(error) = write(&path.with_file_name(START_FENCE), &json!(reason)) {
+        eprintln!("batch start fence for {}: {error}", prior["run_id"]);
+    }
+    finish_failed_start(state, path, prior, reason, deadline)
+}
+
+/// Retry the fenced epoch return before attempting to publish the failure.
+pub(super) fn finish_failed_start(
+    state: &Path,
+    path: &Path,
+    prior: &Value,
+    reason: &str,
+    deadline: Instant,
+) -> (Value, bool) {
+    let released = return_start_claim(state, prior, reason, deadline)
+        .map_err(|error| {
+            eprintln!("batch launch rollback for {}: {error}", prior["run_id"]);
+        })
+        .is_ok();
+    (settled_start_failure(state, path, prior, reason), released)
+}
+
+/// Read the local fence that prevents a stopped launch from resuming on a stale projection.
+pub(crate) fn start_failure(path: &Path) -> Result<Option<String>, String> {
+    match read_json(&path.with_file_name(START_FENCE)) {
+        Ok(value) => value
+            .as_str()
+            .map(|reason| Some(reason.to_owned()))
+            .ok_or_else(|| "invalid failed start fence".into()),
+        Err(ReadError::Missing) => Ok(None),
+        Err(ReadError::Invalid) => Err("invalid failed start fence".into()),
+    }
+}
+
+/// Retire the fence once the journal and the released admission carry the outcome.
+pub(crate) fn clear_start_failure(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path.with_file_name(START_FENCE)) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
+/// Use the same run identity for a failure response while its journal publication is pending.
+fn settled_start_failure(state: &Path, path: &Path, prior: &Value, reason: &str) -> Value {
+    match settle_failed_start(state, path, reason) {
+        Ok(saved) if saved["status"] != "running" => return saved,
+        Ok(_) => {}
+        Err(error) => eprintln!("batch start publication for {}: {error}", prior["run_id"]),
+    }
+    failed_record(prior, reason)
+}
+
+/// Recover an interrupted publication before settling the stopped supervisor's record.
+pub(crate) fn settle_failed_start(
+    state: &Path,
+    path: &Path,
+    reason: &str,
+) -> Result<Value, String> {
+    lifecycle::recover(state).map_err(|error| error.to_string())?;
+    let prior = read_json(path).map_err(|_| "invalid launch run record")?;
+    give_back_supervisor(state, path, &prior, reason)
+}
+
+/// Mark an unreleased handoff as ended and return its ownership to the starter.
+pub(crate) fn give_back_supervisor(
+    state: &Path,
+    path: &Path,
+    prior: &Value,
+    reason: &str,
+) -> Result<Value, String> {
+    if prior["status"] != "running" && (prior["reason"] != ABANDONED || prior["reason"] == reason) {
+        return Ok(prior.clone());
+    }
+    lifecycle::publish_recovered(state, path, prior, &failed_record(prior, reason))
+        .map_err(|error| error.to_string())?;
+    read_json(path).map_err(|_| "invalid launch run record".into())
+}
+
+/// Build the terminal receipt of a supervisor that never entered the runner.
+pub(crate) fn failed_record(prior: &Value, reason: &str) -> Value {
+    let mut failure = prior.clone();
+    failure["status"] = json!("failed");
+    failure["ended"] = json!(pg_worker_core::run::finalize::now());
+    failure["exit_code"] = json!(6);
+    failure["reason"] = json!(reason);
+    failure["error"] = failure["reason"].clone();
+    failure["supervisor_pid"] = failure["registration_starter_pid"].clone();
+    failure["supervisor_pid_start"] = failure["registration_starter_start"].clone();
+    scrub_record(&mut failure);
+    failure
+}
+
+/// Return the claim after the saved outcome has fenced off supervisor takeover.
+fn return_start_claim(
+    state: &Path,
+    record: &Value,
+    reason: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    let id = record["run_id"].as_str().ok_or("missing failed run id")?;
+    crate::native_writer_host::abort_failed_start(state, id, reason, deadline)
+}

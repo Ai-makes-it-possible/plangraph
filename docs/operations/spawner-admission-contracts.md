@@ -46,18 +46,21 @@ with local admission starts a new work window. Git and Keeper calls stop early
 enough to return a late grant using the original registration deadline.
 The private request carries the state selected by `--state`. Rust reserves up to
 155 seconds inside the caller's budget, leaving at least 15 seconds for the caller and
-reserving 45 seconds of the Rust budget for rollback. The launcher waits up to
-the work cutoff for publication. The supervisor waits on the launcher's pipe
-until it receives a release byte or the pipe closes. Only the launcher can
-release the supervisor after reading its published ownership before the cutoff.
+reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
+ownership on the release channel after the lifecycle watermark is durable. The
+launcher reports a handoff only when it sends the release byte on that channel before the work cutoff.
+An explicit `native-writer` start checks the cutoff again after publishing ownership.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
-the native supervisor publishes ownership. EOF before release gives the
-ownership back and records a failed start. Retry and daemon maintenance return
-the abandoned run's epochs. A status read can close a run whose starter exited.
+the native supervisor publishes ownership. EOF before release ends the start.
+The launcher reaps and fences a failed supervisor, then returns the saved
+admission's epochs before recovering the journal. The failure receipt uses the
+original run ID even while publication is pending. A retry or maintenance pass
+retries an unconfirmed release and settles deferred publication under that ID.
+A status read can close a run whose starter exited.
 Direct batch resume can take over that run while its saved admission and Keeper
 grant remain valid.
 A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives

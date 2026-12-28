@@ -12,6 +12,7 @@ use pg_worker_core::run::{
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
+    fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
@@ -48,6 +49,7 @@ fn report_exit(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), Stri
 
 /// Hand the placed launcher registration to the existing step runner.
 pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), String> {
+    use std::os::fd::AsFd;
     let state = pg_spawnd::state::resolve_state(request["state_root"].as_str(), |key| {
         std::env::var_os(key)
     })?;
@@ -57,10 +59,17 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
         return Err("registration record is outside the configured native run directory".into());
     }
     let record_path = directory.join("record.json");
-    let mut stdin = std::io::stdin().lock();
-    let gate = (request["start"] == true).then_some(&mut stdin as &mut dyn Read);
-    take_supervisor(&state, &record_path, gate)?;
-    drop(stdin);
+    let mut gate = (request["start"] == true)
+        .then(|| {
+            std::io::stdin()
+                .as_fd()
+                .try_clone_to_owned()
+                .map(File::from)
+        })
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    take_supervisor(&state, &record_path, gate.as_mut())?;
+    drop(gate);
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
         // A launch error before the runner takes over still belongs to the returned run.
@@ -96,9 +105,20 @@ fn refill_writer_host() {
 pub(crate) fn take_supervisor(
     state: &Path,
     path: &Path,
-    gate: Option<&mut dyn Read>,
+    gate: Option<&mut File>,
+) -> Result<(), String> {
+    take_supervisor_with(state, path, gate, || Ok(()))
+}
+
+/// Publish the pinned owner and wait for the launcher, or recheck the explicit start cutoff.
+pub(crate) fn take_supervisor_with(
+    state: &Path,
+    path: &Path,
+    gate: Option<&mut File>,
+    before_append: impl FnOnce() -> std::io::Result<()>,
 ) -> Result<(), String> {
     let _owner = crate::writer_control::supervisor_guard(path)?;
+    check_start_fence(path)?;
     let record = commands::read_record(path)?;
     if record["registration_starter_pid"].is_null() {
         if gate.is_some() {
@@ -119,22 +139,53 @@ pub(crate) fn take_supervisor(
     pin_supervisor(&mut owned)?;
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
     let mut matched = false;
-    pg_worker_core::run::lifecycle::publish_recovered_checked(state, path, &record, &owned, || {
-        // Registration without a requested start supports the explicit native-writer command.
-        if gate.is_none() {
-            crate::lane_admit::check_supervisor_cutoff(&record).map_err(std::io::Error::other)?;
+    let publication = pg_worker_core::run::lifecycle::publish_recovered_checked(
+        state,
+        path,
+        &record,
+        &owned,
+        || {
+            // Registration without a requested start supports the explicit native-writer command.
+            if gate.is_none() {
+                crate::lane_admit::check_supervisor_cutoff(&record)
+                    .map_err(std::io::Error::other)?;
+            }
+            matched = true;
+            before_append()
+        },
+    );
+    let decision = publication
+        .map_err(|error| error.to_string())
+        .and_then(|()| {
+            // The journal skips the callback and the write when another outcome has already won.
+            if matched {
+                Ok(())
+            } else {
+                Err("writer no longer awaits its supervisor".into())
+            }
+        });
+    if gate.is_none() && matched {
+        if let Err(error) =
+            decision.and_then(|()| crate::lane_admit::check_supervisor_cutoff(&record))
+        {
+            crate::lane_admit::fail_supervisor_start(
+                state,
+                path,
+                &owned,
+                &error,
+                crate::lane_admit::supervisor_rollback_deadline(&record),
+            );
+            return Err(error);
         }
-        matched = true;
-        Ok(())
-    })
-    .map_err(|error| error.to_string())?;
-    // The journal skips the callback and the write when another outcome has already won.
-    if !matched {
-        return Err("writer no longer awaits its supervisor".into());
+        return Ok(());
     }
+    decision?;
     if let Some(gate) = gate {
         let mut byte = [0];
-        if gate.read_exact(&mut byte).is_err() || byte != [crate::lane_admit::START_RELEASE] {
+        if gate.write_all(&[crate::lane_admit::START_READY]).is_err()
+            || gate.read_exact(&mut byte).is_err()
+            || byte != [crate::lane_admit::START_RELEASE]
+        {
             crate::lane_admit::give_back_supervisor(
                 state,
                 path,
@@ -145,6 +196,14 @@ pub(crate) fn take_supervisor(
         }
     }
     Ok(())
+}
+
+/// Refuse a launch that has been fenced even while its projection still shows a live starter.
+fn check_start_fence(path: &Path) -> Result<(), String> {
+    match crate::lane_admit::start_failure(path)? {
+        Some(reason) => Err(reason),
+        None => Ok(()),
+    }
 }
 
 /// Pin ownership to this process and its Linux start tick.
@@ -318,6 +377,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let (state, directory, id) = configured_run(&state, &args.request)?;
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
+    check_start_fence(&path)?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
     let reconciled =
