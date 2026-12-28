@@ -1,3 +1,3 @@
-- Keeper GET requests use the last refreshed decision commit and report freshness in HTTP headers. Decision-backed writes still check the current authority.
-- Ready starts a cold work-index refresh in the background and reports unknown delivery information until the collector finishes.
+- Keeper ready and show start with the checkout's fetched decision log and report the pinned commit's refresh state in HTTP headers. Snapshot builds read decision text through the regular adapter. Decision-backed writes still check the current authority.
+- Ready refreshes cold work indexes for repositories with an origin in the background and reports unknown delivery information until the collector finishes. Local-only repositories build their first index during the read.
 - Show uses a keyed deployment lookup, and JSON ready shares one deployment projection across eligibility and completion counts. A live-size PostgreSQL fixture exercises the reads with a delayed local decisions origin.

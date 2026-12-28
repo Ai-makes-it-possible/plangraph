@@ -1,3 +1,8 @@
+-- Build the long text once instead of costing an aggregate per item.
+WITH body AS MATERIALIZED (
+    SELECT string_agg(md5(line::text), ' ' ORDER BY line) AS text
+    FROM generate_series(1,1061) AS line
+)
 INSERT INTO items (key,project,id,kind,state,title,description,done_criteria,note,owner,
                    priority,epoch,round,operator,estimate_h,corrects,fixes)
 SELECT 'demo:K'||n,'demo','K'||n,
@@ -5,16 +10,13 @@ SELECT 'demo:K'||n,'demo','K'||n,
        CASE WHEN n<=3169 THEN 'done' WHEN n<=6580 THEN 'open'
             WHEN n<=6735 THEN 'claimed' ELSE 'in_review' END,
        'Card '||n,
-       (SELECT left(string_agg(md5(n::text||':'||line), ' ' ORDER BY line),
-                    CASE WHEN n=1 THEN 35000 ELSE 2270+(n%401)-200 END)
-        FROM generate_series(1, CASE WHEN n=1 THEN 1061 ELSE 78 END) AS line)
-           ||' D-1',
+       md5(n::text)||' '||left(body.text, CASE WHEN n=1 THEN 34967 ELSE 2037+n%401 END)||' D-1',
        'Verify the recorded proof and the required review.',
        'Working note for the current epoch.',
        CASE WHEN n%2=0 THEN 'reader' ELSE 'tester' END,n%10,2,2,
        (n%9=0)::int,1+n%6,
        CASE WHEN n=1 THEN 'demo:K29' END, CASE WHEN n=1 THEN 'demo:K30' END
-FROM generate_series(1,6738) AS n;
+FROM generate_series(1,6738) AS n CROSS JOIN body;
 
 INSERT INTO edges(src,dst)
 SELECT 'demo:K'||n,'demo:K'||dependency
@@ -38,6 +40,9 @@ SELECT 'demo:K'||n AS key, lpad(to_hex(n),40,'0') AS head,
                           'merged_at','2023-11-14T00:00:00Z') AS proof,
        (ARRAY['unknown','nothing_to_deploy','pending','deployed'])[1+(n-1)%4] AS disposition
 FROM generate_series(1,3169) AS n;
+
+ANALYZE items;
+ANALYZE fixture_landings;
 
 INSERT INTO evidence(key,epoch,kind,ref,verified,detail,at)
 SELECT key,2,'commit+ci',jsonb_build_object('prs',jsonb_build_array(proof))::text,1,
@@ -74,6 +79,8 @@ LEFT JOIN (SELECT key,proof FROM fixture_landings) l ON l.key=i.key
 WHERE step*6738+n<=47114
 ORDER BY step,n;
 
+ANALYZE events;
+
 UPDATE items SET state='cancelled'
 WHERE key IN (SELECT 'demo:K'||n FROM generate_series(5053,6580) AS n);
 
@@ -106,6 +113,6 @@ INSERT INTO attempts(id,key,n,exit_class,harness,model,tokens_in,tokens_out,cost
 SELECT n,'demo:K'||n,1,'ok','fixture','fixture-model',1200,200,0.01
 FROM generate_series(1,6738,5) AS n;
 
-ANALYZE items; ANALYZE edges; ANALYZE events; ANALYZE evidence; ANALYZE attempts;
+ANALYZE items; ANALYZE edges; ANALYZE evidence; ANALYZE attempts;
 ANALYZE aliases; ANALYZE decision_rows; ANALYZE keeper_deployment;
 ANALYZE keeper_deployed_edges; ANALYZE keeper_deployment_audit; ANALYZE landing_trains;

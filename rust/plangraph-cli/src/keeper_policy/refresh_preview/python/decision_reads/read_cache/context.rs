@@ -89,6 +89,13 @@ unsafe extern "C" fn index(original: Raw, args: Raw) -> Raw {
         if !repo.truth()? || (cache.truth()? && cache.method("__contains__", &[&key])?.truth()?) {
             return original.forward_keywords(&args, ptr::null_mut());
         }
+        let origin = sources.method(
+            "_ok",
+            &[&git, &repo, &py.json(&["remote", "get-url", "origin"])?],
+        )?;
+        if !origin.truth()? {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
         if schedule(&git, &project, key.decode_json()?).is_err() {
             eprintln!("keeper: could not queue cold work index refresh");
         }

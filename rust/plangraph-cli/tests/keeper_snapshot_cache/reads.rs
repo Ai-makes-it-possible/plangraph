@@ -155,9 +155,12 @@ case!(keeper_reads_during_snapshot_publication, |f| {
             })
         }));
     assert_eq!(f.probes.captures.count(), captures + 1);
+    let published = f.pair();
     f.publish().unwrap();
     assert_eq!(f.get("ready?fmt=json&all=1", "reader").json(), ready);
-    assert_eq!(f.probes.captures.count(), captures + 2);
+    // The train affects the direct ready read. Snapshot generations do not use trains.
+    assert_eq!(f.probes.captures.count(), captures + 1);
+    assert_eq!(f.pair(), published);
 });
 
 case!(

@@ -64,12 +64,14 @@ counts. The live-size PostgreSQL fixture reports phase timings and statement
 plans. A second case measures p95 with a delayed local decision origin and a
 cold work-index collector.
 
-Git-backed decision context uses the last successful background refresh. A
-request that consults it can start a new refresh 15 seconds after the previous
-attempt ends. Each attempt has up to 20 seconds within the configured adapter
-budget. The response reports the pinned commit and refresh status in HTTP
-headers. Decisions used to authorize writes are checked against the fresh
-authority on the write path.
+Ready and show seed Git-backed decision context from the checkout's fetched log
+and use the last successful background refresh thereafter. When the checkout
+has no readable fetched log, the request reads from origin. A request can start
+a background refresh 15 seconds after the previous attempt ends. Each attempt
+has up to 20 seconds within the configured adapter budget. Responses that use a
+pinned commit report it and the refresh status in HTTP headers. Snapshot builds
+read decision text through the regular adapter. Decisions used to authorize
+writes are checked against the fresh authority on the write path.
 
 ## HTTP compression
 

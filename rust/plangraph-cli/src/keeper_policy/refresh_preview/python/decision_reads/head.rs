@@ -280,6 +280,23 @@ pub(super) fn read_origin<'py>(
 
 const TRACKING_MAIN: &str = "refs/remotes/origin/main";
 
+/// Read the last fetched log from this clone without contacting origin.
+pub(super) fn read_tracking(py: &Python, adapter: &Object<'_>) -> Result<Option<(String, String)>> {
+    within(py, &py.int(2)?, |_| {
+        let at = Beside::new(py, adapter)?;
+        let Some(head) = at.git(&["rev-parse", "--verify", TRACKING_MAIN], 2.0)? else {
+            return Ok(None);
+        };
+        let head = py.decode(&head)?.trim_end().to_owned();
+        if !crate::land::chain::full_sha(&head) {
+            return Ok(None);
+        }
+        at.blob(&head)?
+            .map(|text| Ok((head, py.decode(&text)?)))
+            .transpose()
+    })
+}
+
 impl<'py> Beside<'py> {
     /// Trust the tip reported by this fetch even if a concurrent fetch moves the tracking ref.
     fn fetch_tip(&self, seconds: f64) -> Result<std::result::Result<String, &'static str>> {

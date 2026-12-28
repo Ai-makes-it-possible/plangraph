@@ -1,5 +1,5 @@
 //! Exercise live-size reads and authoritative closes against a delayed local origin.
-use super::fixture::{run, Fixture};
+use super::fixture::{create_with_goal, run, Fixture};
 use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
 use std::{
@@ -186,7 +186,7 @@ fn prepare_close(f: &mut Fixture, text: &str) -> Remote {
             .import("keeper_util")?
             .getattr("defn")?
             .call(("CLOSE",), Some(&opts))?;
-        store.call_method1("create_items", (router, [item]))?;
+        create_with_goal(store, router, "CLOSE", item)?;
         let worker = f.world.bind(py).call_method1("p", ("workerA",))?;
         store.call_method1("claim", (worker, "demo:CLOSE"))?;
         Ok(())
@@ -201,7 +201,9 @@ fn prepare_close(f: &mut Fixture, text: &str) -> Remote {
     loop {
         let reply = f.get("show/demo:CLOSE?fmt=json", "reader");
         assert_eq!(reply.status, 200);
-        if reply.decisions_commit.as_deref() == Some(&head) {
+        if reply.decisions_commit.as_deref() == Some(&head)
+            && reply.decisions_status.as_deref() == Some("current")
+        {
             break;
         }
         assert!(

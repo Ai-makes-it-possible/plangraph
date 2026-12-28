@@ -82,13 +82,13 @@ Keeper reads these verbs in a committed PostgreSQL view. Show resolves deploymen
 history for the requested item. JSON ready shares the current deployment rows
 between eligibility and completion counts.
 
-When a GET consults the Git-backed decisions log, `Keeper-Decisions-Commit`
-identifies the commit used for the response. `Keeper-Decisions-Status` reports
-whether the first refresh is pending, a refresh is running, or a refresh failed.
-A failed refresh retains the last successful commit. Until the first success,
-decision context is unavailable. `Keeper-Work-Index` indicates when a repository's
-first work-index refresh is pending. Decision-backed writes keep their fresh
-authority checks.
+When ready or show serves a pinned Git-backed decision log,
+`Keeper-Decisions-Commit` identifies its commit and `Keeper-Decisions-Status`
+reports the refresh state. The first read uses the checkout's fetched log when
+available and otherwise reads from origin. A failed background refresh retains
+the last readable commit. `Keeper-Work-Index` indicates when a repository with
+an origin is still building its first work index. Decision-backed writes keep
+their fresh authority checks.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open

@@ -35,6 +35,9 @@ fn a_decision_read_does_not_fetch_on_the_request_thread() {
             let directory: String = args.get_item(0)?.get_item(2)?.extract()?;
             let root = format!("{directory}\n");
             let text = match operation.as_str() {
+                "rev-parse" if args.get_item(0)?.get_item(4)?.extract::<String>()? == "--verify" => {
+                    b"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+                }
                 "rev-parse" => root.as_bytes(),
                 "fetch" => {
                     send.send(thread::current().id()).unwrap();
@@ -59,7 +62,7 @@ fn a_decision_read_does_not_fetch_on_the_request_thread() {
         install(&interpreter, &config).unwrap();
 
         let first = request.call_method1("_handle", ("GET",))?;
-        assert!(!first.get_item("rows")?.is_truthy()?);
+        assert!(first.get_item("rows")?.contains("D-1")?);
         let (fetching, receive) = py.detach(move || {
             (receive.recv_timeout(Duration::from_secs(5)).unwrap(), receive)
         });

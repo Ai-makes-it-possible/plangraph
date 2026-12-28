@@ -1,7 +1,7 @@
 //! Give diagnostic GETs a pinned decision log without fetching on the request thread.
 mod context;
 
-use super::{head, wrap, Object, Python, Raw, Result};
+use super::{head, ledger, wrap, Object, Python, Raw, Result};
 use crate::keeper_policy::refresh_preview::python::{
     batch::{invoke, method},
     Api, MethodDef,
@@ -75,6 +75,15 @@ unsafe extern "C" fn handle(original: Raw, args: Raw) -> Raw {
         if py.decode(&args.tuple_at(1)?)? != "GET" {
             return original.forward_keywords(&args, ptr::null_mut());
         }
+        let path = args.tuple_at(0)?.attr("path")?;
+        let parsed = py.module("urllib.parse")?.method("urlsplit", &[&path])?;
+        let path = py.decode(&parsed.attr("path")?)?;
+        let verb = path
+            .strip_prefix("/v1/")
+            .and_then(|path| path.split('/').find(|part| !part.is_empty()));
+        if !matches!(verb, Some("ready" | "show")) {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
         REQUEST.set(Some(Request::default()));
         let reply = original.forward_keywords(&args, ptr::null_mut());
         REQUEST.set(None);
@@ -121,6 +130,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         if !REQUEST.with_borrow(Option::is_some)
             || !adapter.attr("_from_origin")?.truth()?
             || !adapter.attr("_path")?.truth()?
+            || ledger::config(&adapter)?.is_some()
         {
             return original.forward_keywords(&args, kwargs);
         }
@@ -132,7 +142,9 @@ unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let view = match pinned {
             Some(view) => view,
             None => {
-                let view = cached(&adapter)?;
+                let Some(view) = cached(&adapter)? else {
+                    return original.forward_keywords(&args, kwargs);
+                };
                 REQUEST.with_borrow_mut(|request| {
                     request.as_mut().unwrap().decisions = Some(view.clone());
                 });
@@ -147,13 +159,26 @@ unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 }
 
 /// One adapter is shared by the writer and its shallow committed-read views.
-fn cached(adapter: &Object<'_>) -> Result<View> {
+fn cached(adapter: &Object<'_>) -> Result<Option<View>> {
     let capsule = storage(adapter, CACHE, STATE, || {
         Ok(Arc::new(Mutex::new(State::default())))
     })?;
     // This capsule name is used only for Arc<Mutex<State>>.
     let state = unsafe { state_at::<Arc<Mutex<State>>>(&capsule, STATE)? };
+    let cold = state.lock().unwrap().view.commit.is_none();
+    let seed = if cold {
+        head::read_tracking(adapter.python, adapter)?
+    } else {
+        None
+    };
     let mut shared = state.lock().unwrap();
+    if shared.view.commit.is_none() {
+        // If the checkout has never fetched the log, use the existing reader.
+        let Some((sha, text)) = seed else {
+            return Ok(None);
+        };
+        shared.view.commit = Some(Arc::new(Commit { sha, text }));
+    }
     if !shared.view.refreshing
         && shared
             .next_attempt
@@ -173,7 +198,7 @@ fn cached(adapter: &Object<'_>) -> Result<View> {
             finish(&mut shared, Err(head::FETCH_FAILED));
         }
     }
-    Ok(shared.view.clone())
+    Ok(Some(shared.view.clone()))
 }
 
 fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str>) {

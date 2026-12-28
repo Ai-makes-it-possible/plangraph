@@ -259,13 +259,7 @@ impl Fixture {
             }
             let key = if question { "Q-TASK" } else { "TASK" };
             let item = util.getattr("defn")?.call((key,), Some(&options))?;
-            let options = PyDict::new(py);
-            options.set_item("kind", "goal")?;
-            let goal = util
-                .getattr("defn")?
-                .call(("GOAL", [key]), Some(&options))?;
-            store.call_method1("create_items", (router, vec![item, goal]))?;
-            Ok(())
+            create_with_goal(store, router, key, item)
         });
     }
 
@@ -358,6 +352,24 @@ impl Fixture {
     }
 }
 
+/// Create a work item and its covering goal in one validated store batch.
+pub(super) fn create_with_goal<'py>(
+    store: &Bound<'py, PyAny>,
+    router: &Bound<'py, PyAny>,
+    key: &str,
+    item: Bound<'py, PyAny>,
+) -> PyResult<()> {
+    let py = store.py();
+    let options = PyDict::new(py);
+    options.set_item("kind", "goal")?;
+    let goal = py
+        .import("keeper_util")?
+        .getattr("defn")?
+        .call(("GOAL", [key]), Some(&options))?;
+    store.call_method1("create_items", (router, [item, goal]))?;
+    Ok(())
+}
+
 impl Drop for Fixture {
     /// Release the dedicated schema using a direct PostgreSQL session.
     fn drop(&mut self) {
@@ -390,6 +402,7 @@ pub(super) struct Reply {
     pub status: u16,
     pub mime: String,
     pub decisions_commit: Option<String>,
+    pub decisions_status: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -413,6 +426,11 @@ pub(super) fn http(url: &str, route: &str, token: &str) -> Reply {
         decisions_commit: response
             .headers()
             .get("Keeper-Decisions-Commit")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
+        decisions_status: response
+            .headers()
+            .get("Keeper-Decisions-Status")
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned),
         mime: response

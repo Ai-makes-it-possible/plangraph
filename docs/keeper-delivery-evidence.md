@@ -13,9 +13,10 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
-The first work-index refresh for a repository runs off the read path. Until it
-finishes, ready marks that repository's delivery information as unknown. Later
-refreshes serve the last built index while the collector updates it.
+The first work-index refresh for a repository with an origin runs off the ready
+and show read path. Until it finishes, ready marks that repository's delivery
+information as unknown. A local-only repository builds its first index during
+the read. Later refreshes serve the last built index while the collector updates it.
 
 ## Plain merges without a pull request
 
