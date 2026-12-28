@@ -6,7 +6,7 @@ use super::{
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Step, Vote},
+    chain_record::{self, Admission, Receipt, Step, Vote},
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
@@ -139,6 +139,10 @@ pub(crate) fn take_supervisor_with(
     if !crate::lane_admit::awaiting_supervisor(&record) {
         return Err("writer already has a supervisor".into());
     }
+    let cutoff = gate
+        .is_none()
+        .then(|| crate::lane_admit::supervisor_work_deadline(&record))
+        .transpose()?;
     let mut owned = record.clone();
     pin_supervisor(&mut owned)?;
     owned["supervisor_stderr_path"] = json!(path.with_file_name(crate::lane_admit::SUPERVISOR_LOG));
@@ -148,16 +152,20 @@ pub(crate) fn take_supervisor_with(
         path,
         &record,
         &owned,
+        cutoff,
         || {
+            matched = true;
             // Registration without a requested start supports the explicit native-writer command.
             if gate.is_none() {
                 crate::lane_admit::check_supervisor_cutoff(&record)
                     .map_err(std::io::Error::other)?;
             }
-            matched = true;
             before_append()
         },
     );
+    let journal_timed_out = publication
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
     let decision = publication
         .map_err(|error| error.to_string())
         .and_then(|()| {
@@ -168,17 +176,22 @@ pub(crate) fn take_supervisor_with(
                 Err("writer no longer awaits its supervisor".into())
             }
         });
-    if gate.is_none() && matched {
-        if let Err(error) =
-            decision.and_then(|()| crate::lane_admit::check_supervisor_cutoff(&record))
-        {
-            crate::lane_admit::fail_supervisor_start(
-                state,
-                path,
-                &owned,
-                &error,
-                crate::lane_admit::supervisor_rollback_deadline(&record),
-            );
+    if gate.is_none() {
+        let still_in_time = crate::lane_admit::check_supervisor_cutoff(&record);
+        let rollback = matched || journal_timed_out || still_in_time.is_err();
+        if let Err(error) = still_in_time.and(decision) {
+            if rollback {
+                let current = commands::read_record(path)?;
+                if current == record || current == owned {
+                    crate::lane_admit::fail_supervisor_start(
+                        state,
+                        path,
+                        &current,
+                        &error,
+                        crate::lane_admit::supervisor_rollback_deadline(&record),
+                    );
+                }
+            }
             return Err(error);
         }
         return Ok(());
@@ -515,12 +528,7 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     // Both the API and PR command must address the host validated for origin.
     std::env::set_var("GH_HOST", &destination.host);
     if let Some(previous) = stale_owner {
-        pin_supervisor(&mut record)?;
-        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
-            .map_err(|error| error.to_string())?;
-        if commands::read_record(&path)? != record {
-            return Err("writer registration changed before takeover".into());
-        }
+        take_over_starter(&state, &path, &admission, &previous, &mut record)?;
     }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
@@ -575,6 +583,36 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
         },
         actions,
     ))
+}
+
+/// Transfer a departed starter's saved admission while excluding registration rollback.
+pub(crate) fn take_over_starter(
+    state: &Path,
+    path: &Path,
+    admission: &Receipt<Admission>,
+    previous: &Value,
+    record: &mut Value,
+) -> Result<(), String> {
+    let lock = super::launch_claim::lock_path(
+        state,
+        &admission.common.batch_id,
+        admission.detail.implicit_launch.as_deref(),
+    );
+    pg_worker_core::run::record_io::ensure_private_dir(
+        lock.parent().expect("batch lock directory"),
+    )
+    .map_err(|error| error.to_string())?;
+    let _takeover = pg_worker_core::lockfile::try_lock(&lock)
+        .map_err(|error| error.to_string())?
+        .ok_or("writer registration is still active")?;
+    check_start_fence(path)?;
+    pin_supervisor(record)?;
+    pg_worker_core::run::lifecycle::publish_recovered(state, path, previous, record)
+        .map_err(|error| error.to_string())?;
+    if commands::read_record(path)? != *record {
+        return Err("writer registration changed before takeover".into());
+    }
+    Ok(())
 }
 
 /// Recognize a local batch that can still continue from its saved steps.

@@ -322,15 +322,10 @@ pub(super) fn maintain(
     if let Some(reason) = failure {
         let cleanup = if let Some(admission) = local_admission(state, run)? {
             let service = services(&admission);
-            release(state, admission, &service, &reason, now, None)
-        } else if let Some(released) = chain_record::read::<Admission>(state, run)
-            .map_err(|error| error.to_string())?
-            .filter(|row| row.common.state == "released")
-        {
-            // An earlier pass may have saved the receipt before its notification stalled.
-            chain_record::write(state, &released).map_err(|error| error.to_string())
+            release(state, admission, &service, &reason, now, None, false)
         } else {
-            Ok(())
+            chain_record::notify_deferred::<Admission>(state, run)
+                .map_err(|error| error.to_string())
         };
         let publication = crate::lane_admit::settle_failed_start(state, path, &reason);
         if cleanup.and(publication)?["status"] != "running" {
@@ -339,7 +334,9 @@ pub(super) fn maintain(
         return Ok(());
     }
     let Some(admission) = local_admission(state, run)? else {
-        return pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120));
+        pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120))?;
+        return chain_record::notify_deferred::<Admission>(state, run)
+            .map_err(|error| error.to_string());
     };
     let read_owner = || match pg_spawnd::record_file::read_json(path) {
         Ok(record) => Ok(Some(record)),
@@ -397,7 +394,7 @@ pub(super) fn maintain(
         .filter(|reason| *reason != crate::lane_admit::ABANDONED)
     {
         // Earlier launchers could leave a failed receipt without the fence or a usable supervisor lock.
-        return release(state, admission, &service, reason, now, None);
+        return release(state, admission, &service, reason, now, None, false);
     }
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
@@ -423,7 +420,7 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
-            release(state, admission, &service, reason, now, None)?;
+            release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
             }
@@ -441,7 +438,7 @@ pub(super) fn maintain(
         for grant in live {
             service.release(grant, None)?;
         }
-        save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
+        save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())
 }
@@ -519,6 +516,7 @@ fn abort_admission(
         reason,
         chrono::Utc::now(),
         Some(deadline),
+        true,
     )
 }
 
@@ -540,9 +538,10 @@ pub(super) fn release(
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
     deadline: Option<Instant>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     service.release_claims(&admitted_grants(&admission)?, deadline)?;
-    save_release(state, admission, reason, now)
+    save_release(state, admission, reason, now, defer_notification)
 }
 
 /// Retire the local admission after its grants are released.
@@ -551,12 +550,18 @@ fn save_release(
     mut admission: Receipt<Admission>,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     admission.common.state = "released".into();
     admission.common.reason = Some(reason.into());
     admission.common.time = now;
     admission.common.attempt += 1;
-    chain_record::write(state, &admission).map_err(|error| error.to_string())
+    if defer_notification {
+        chain_record::write_deferred(state, &admission)
+    } else {
+        chain_record::write(state, &admission)
+    }
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

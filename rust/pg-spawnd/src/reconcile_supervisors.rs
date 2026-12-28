@@ -103,10 +103,16 @@ pub(super) fn abandoned(path: &Path, record: &Value) -> bool {
     owner(path).is_some_and(|id| dead_supervisor(record, id).is_some())
 }
 
+/// Reconcile the response to a registration replay without writing the journal.
+#[cfg(target_os = "linux")]
+pub(crate) fn exited_supervisor_snapshot(path: &Path, record: &Value) -> Option<Value> {
+    let pid = dead_supervisor(record, owner(path)?)?;
+    Some(finished_record(record, pid))
+}
+
 /// Reconcile a local snapshot, returning the current record if another publisher won the race.
 pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
-    use pg_worker_core::run::{finalize::now, lifecycle::publish_recovered};
-    use serde_json::json;
+    use pg_worker_core::run::lifecycle::publish_recovered;
 
     let Some((dir, id)) = path.parent().zip(owner(path)) else {
         return record;
@@ -141,6 +147,18 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some(pid) = dead_supervisor(&current, id) else {
         return current;
     };
+    let finished = finished_record(&current, pid);
+    if let Err(error) = publish_recovered(state, path, &current, &finished) {
+        eprintln!("supervisor reconciliation for {id}: {error}");
+    }
+    super::read_record_file(path).unwrap_or(current)
+}
+
+/// Build the terminal outcome from the same evidence used by admission and status reads.
+fn finished_record(current: &Value, pid: u32) -> Value {
+    use pg_worker_core::run::finalize::now;
+    use serde_json::json;
+
     let mut finished = current.clone();
     finished["ended"] = json!(now().max(current["started"].as_f64().unwrap_or_default()));
     finished["status"] = json!(if current["exit_code"].as_i64() == Some(0) {
@@ -154,16 +172,13 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         finished["error"] = json!(format!("orphaned: supervisor pid {pid} is gone"));
         #[cfg(target_os = "linux")]
         if current["registration_starter_pid"].is_u64()
-            && crate::lane_admit::awaiting_supervisor(&current)
+            && crate::lane_admit::awaiting_supervisor(current)
         {
             finished["reason"] = json!(crate::lane_admit::ABANDONED);
             finished["error"] = finished["reason"].clone();
         }
     }
-    if let Err(error) = publish_recovered(state, path, &current, &finished) {
-        eprintln!("supervisor reconciliation for {id}: {error}");
-    }
-    super::read_record_file(path).unwrap_or(current)
+    finished
 }
 
 #[cfg(all(test, any(target_os = "linux", windows)))]

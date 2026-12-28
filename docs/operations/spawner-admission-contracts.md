@@ -48,21 +48,23 @@ The private request carries the state selected by `--state`. Rust reserves up to
 155 seconds inside the caller's budget, leaving at least 15 seconds for the caller and
 reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
 ownership on the release channel after the lifecycle watermark is durable. The
-launcher reports a handoff only when it sends the release byte on that channel before the work cutoff.
-An explicit `native-writer` start checks the cutoff again after publishing ownership.
+launcher saves a handoff receipt when it sends the release byte on that channel before the work cutoff.
+A replay reconciles the pinned supervisor before acknowledging a saved handoff or a run bound to batch steps.
+An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership. If the journal lock times out first, the start is fenced and returns its saved epochs.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
 the native supervisor publishes ownership. EOF before release ends the start.
-The launcher reaps and fences a failed supervisor, then returns the saved
-admission's epochs before recovering the journal. The failure receipt uses the
-original run ID even while publication is pending. A retry or maintenance pass
-retries an unconfirmed release and settles deferred publication under that ID.
+The launcher closes the release channel, rechecks ownership and fences a failed
+start before returning the saved admission's epochs. Child exit and maintenance's
+journal recovery follow independently of the response. The failure receipt uses
+the original run ID while publication is pending. A retry or a maintenance pass
+can retry an unconfirmed release under that ID.
 A status read can close a run whose starter exited.
 Direct batch resume can take over that run while its saved admission and Keeper
-grant remain valid.
+grant remain valid. The batch registration lock serializes that takeover with rollback.
 A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
 a refusal. A live supervisor keeps its registration. A late supervisor reads the
 retirement under the same lock and exits with the stored reason before entering a step.
@@ -75,4 +77,4 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
-A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, stops and reaps the supervisor, and settles the run and returns its claim without the host admission lock. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
+A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.

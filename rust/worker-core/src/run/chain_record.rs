@@ -414,13 +414,42 @@ fn read_receipt<T: Step>(
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, true)
+}
+
+/// Save a timed rollback receipt without waiting for a journal notification.
+pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, false)
+}
+
+/// Retry a deferred notification only while a local receipt has a pending marker.
+pub fn notify_deferred<T: Step>(state: &Path, run: &str) -> io::Result<()> {
+    if notification::<T>(&directory(state, run)?).try_exists()? {
+        if let Some(receipt) = read_bound::<T>(state, run, None)? {
+            write(state, &receipt)?;
+        }
+    }
+    Ok(())
+}
+
+/// Name the receipt's durable notification obligation.
+fn notification<T: Step>(directory: &Path) -> PathBuf {
+    directory.join(format!("{}.notify-pending", T::FILE))
+}
+
+/// Persist the receipt and leave its notification pending when the caller must return promptly.
+fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
     record_io::ensure_private_dir(&dir)?;
-    let _lock = crate::lockfile::lock_for(&dir.join("lock"), Duration::from_secs(3))
-        .map_err(io::Error::other)?;
-    let pending = dir.join(format!("{}.notify-pending", T::FILE));
+    let wait = if notify_now {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    };
+    let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
+    let pending = notification::<T>(&dir);
     let notify = || {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
@@ -429,7 +458,7 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     };
     let attempt = if let Some(previous) = read_bound::<T>(state, run, None)? {
         if &previous == receipt {
-            if pending.try_exists()? {
+            if notify_now && pending.try_exists()? {
                 notify()?;
             }
             return Ok(());
@@ -460,7 +489,13 @@ pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     #[cfg(unix)]
     fs::File::open(&dir)?.sync_all()?;
     record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
-    notify()
+    if notify_now {
+        notify()
+    } else {
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    }
 }
 
 #[path = "chain_record_vote.rs"]

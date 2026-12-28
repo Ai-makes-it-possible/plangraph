@@ -202,6 +202,15 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
         .unwrap()
         .unwrap();
     assert_eq!(old.common.state, "released");
+    let fenced = crate::records::read_local_record_at(state, &path)
+        .map_err(crate::lane_admit::admission_message)
+        .unwrap();
+    assert_eq!(fenced["status"], "failed");
+    assert_eq!(fenced["reason"], crate::lane_admit::ABANDONED);
+    maintain(state, RUN, &path, chrono::Utc::now(), |_| {
+        panic!("Keeper already confirmed the old epoch's release")
+    })
+    .unwrap();
     assert_eq!(
         pg_spawnd::record_file::read_json(&path).unwrap()["status"],
         "failed"

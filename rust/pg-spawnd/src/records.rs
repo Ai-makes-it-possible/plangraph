@@ -15,6 +15,8 @@ pub(crate) use inventory::{
 };
 #[path = "reconcile_supervisors.rs"]
 mod supervisors;
+#[cfg(target_os = "linux")]
+pub(crate) use supervisors::exited_supervisor_snapshot;
 
 pub(crate) fn valid_item(value: &str) -> bool {
     pg_spawnd::lane_guard::valid_key(value)

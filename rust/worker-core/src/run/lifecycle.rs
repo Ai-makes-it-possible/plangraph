@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
+const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -86,12 +87,24 @@ pub fn published_since(state: &Path, cutoff: i64) -> io::Result<Vec<Value>> {
 
 impl<'a> Journal<'a> {
     fn open(state: &'a Path) -> io::Result<Self> {
+        Self::open_for(state, LOCK_WAIT)
+    }
+
+    /// Open with the caller's lock budget, including a single immediate attempt.
+    fn open_for(state: &'a Path, wait: Duration) -> io::Result<Self> {
         let dir = state.join("run-lifecycle");
         ensure_private_dir(&dir)?;
+        let lock =
+            lock_with_retry(&dir.join("lock"), wait, &mut rand::rng()).map_err(
+                |error| match error {
+                    crate::lockfile::LockError::Timeout => {
+                        io::Error::new(io::ErrorKind::TimedOut, error)
+                    }
+                    crate::lockfile::LockError::Io(error) => error,
+                },
+            )?;
         #[cfg(unix)]
         fs::File::open(state)?.sync_all()?;
-        let lock = lock_with_retry(&dir.join("lock"), Duration::from_secs(3), &mut rand::rng())
-            .map_err(io::Error::other)?;
         Ok(Self {
             state,
             dir,
@@ -252,9 +265,9 @@ pub fn publish(state: &Path, path: &Path, record: &Value) -> io::Result<()> {
             orphaned["error"] = json!("orphaned");
         }
         orphaned["reason"] = json!("orphaned");
-        return publish_snapshot(state, path, &orphaned, None, || Ok(()));
+        return publish_snapshot(state, path, &orphaned, None, None, || Ok(()));
     }
-    publish_snapshot(state, path, record, None, || Ok(()))
+    publish_snapshot(state, path, record, None, None, || Ok(()))
 }
 
 /// Apply a recovered outcome only while the published snapshot still matches its evidence.
@@ -264,7 +277,7 @@ pub fn publish_recovered(
     before: &Value,
     after: &Value,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), || Ok(()))
+    publish_snapshot(state, path, after, Some(before), None, || Ok(()))
 }
 
 /// Apply a recovered snapshot only before the monotonic cutoff, checked under the journal lock.
@@ -275,7 +288,7 @@ pub fn publish_recovered_before(
     after: &Value,
     cutoff: Instant,
 ) -> io::Result<()> {
-    publish_recovered_checked(state, path, before, after, || {
+    publish_recovered_checked(state, path, before, after, Some(cutoff), || {
         if Instant::now() >= cutoff {
             return Err(io::ErrorKind::TimedOut.into());
         }
@@ -289,9 +302,10 @@ pub fn publish_recovered_checked(
     path: &Path,
     before: &Value,
     after: &Value,
+    cutoff: Option<Instant>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    publish_snapshot(state, path, after, Some(before), check)
+    publish_snapshot(state, path, after, Some(before), cutoff, check)
 }
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
@@ -399,6 +413,7 @@ fn publish_snapshot(
     path: &Path,
     record: &Value,
     expected: Option<&Value>,
+    cutoff: Option<Instant>,
     check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let relative = path
@@ -407,7 +422,10 @@ fn publish_snapshot(
     if !valid_relative(relative) || !record["run_id"].as_str().is_some_and(valid_run_id) {
         return Err(invalid("invalid lifecycle record identity"));
     }
-    let journal = Journal::open(state)?;
+    let wait = cutoff.map_or(LOCK_WAIT, |end| {
+        LOCK_WAIT.min(end.saturating_duration_since(Instant::now()))
+    });
+    let journal = Journal::open_for(state, wait)?;
     let published = journal.recover()?;
     let previous =
         read_optional(path)?.and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());

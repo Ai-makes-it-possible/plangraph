@@ -67,7 +67,7 @@ fn startup_abort_survives_a_stale_projection() {
         result["reason"].as_str().unwrap()
     );
     settle_failed_start(state, &path, result["reason"].as_str().unwrap()).unwrap();
-    assert_eq!(read_json(&path).unwrap(), result);
+    assert_eq!(read_json(&path).unwrap()["reason"], result["reason"]);
 }
 
 /// The projected PID does not authorize release when writing the watermark fails.
@@ -122,6 +122,17 @@ fn explicit_start_rechecks_the_cutoff_after_publication() {
         Ok(())
     });
     assert_eq!(result.unwrap_err(), ADMISSION_TIMEOUT);
+    assert_eq!(
+        start_failure(&path).unwrap().as_deref(),
+        Some(ADMISSION_TIMEOUT)
+    );
+    let published = lifecycle::page(state, 0).unwrap();
+    assert_eq!(
+        published["rows"].as_array().unwrap().len(),
+        2,
+        "{published}"
+    );
+    settle_failed_start(state, &path, ADMISSION_TIMEOUT).unwrap();
     let journal = lifecycle::page(state, 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();
     assert_eq!(rows.len(), 3, "{journal}");
@@ -132,6 +143,161 @@ fn explicit_start_rechecks_the_cutoff_after_publication() {
     assert_eq!(stopped["reason"], ADMISSION_TIMEOUT);
     assert!(awaiting_supervisor(&stopped));
     assert!(!path.with_file_name("batch-brief.md").exists());
+}
+
+/// A cutoff crossed while waiting for the journal must fence the pending start.
+#[test]
+fn explicit_start_fences_after_waiting_for_the_journal() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, pending) = pending_start(state, "run-handoff", Duration::from_millis(250));
+    let journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
+        .unwrap()
+        .unwrap();
+    let result = crate::native_writer_host::take_supervisor(state, &path, None);
+    assert_eq!(result.unwrap_err(), ADMISSION_TIMEOUT);
+    assert_eq!(
+        start_failure(&path).unwrap().as_deref(),
+        Some(ADMISSION_TIMEOUT)
+    );
+    assert_eq!(read_json(&path).unwrap(), pending);
+    drop(journal);
+    assert_eq!(
+        settle_failed_start(state, &path, ADMISSION_TIMEOUT).unwrap()["status"],
+        "failed"
+    );
+}
+
+/// Rollback and direct takeover serialize on the launcher's saved batch identity.
+#[test]
+fn startup_abort_preserves_a_resumed_owner() {
+    use crate::native_writer_host::{lock_batch_launch, take_over_starter};
+    let fixture = test_name("startup_abort_preserves_a_resumed_owner");
+    let Some(state) = keeper_fixture(&fixture) else {
+        return;
+    };
+    let state = Path::new(&state);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let lock = || {
+        lock_batch_launch(
+            state,
+            &json!({"batch_steps":{},"batch_id":"batch-late"}),
+            "",
+            deadline,
+        )
+        .unwrap()
+    };
+    let base = "1".repeat(40);
+    let abandoned = |run| {
+        let (path, mut record) = admitted_start(state, run, &base);
+        let pid = std::process::id();
+        let tick =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap() + 1;
+        record["registration_starter_pid"] = json!(pid);
+        record["registration_starter_start"] = json!(tick);
+        record["supervisor_pid"] = json!(pid);
+        record["supervisor_pid_start"] = json!(tick);
+        assert!(check_starter(&record).is_err());
+        lifecycle::publish(state, &path, &record).unwrap();
+        (path, record)
+    };
+    let (path, pending) = abandoned("run-rollbackwins");
+    let admission = chain_record::read::<Admission>(state, "run-rollbackwins")
+        .unwrap()
+        .unwrap();
+    let rollback = lock();
+    std::thread::scope(|scope| {
+        let resume = scope.spawn(|| {
+            let _owner = crate::writer_control::supervisor_guard(&path).unwrap();
+            take_over_starter(state, &path, &admission, &pending, &mut pending.clone())
+        });
+        assert_eq!(
+            resume.join().unwrap().unwrap_err(),
+            "writer registration is still active"
+        );
+        assert_eq!(read_json(&path).unwrap(), pending);
+        assert_eq!(
+            abort_start(state, &path, &pending, ADMISSION_TIMEOUT, deadline, || {})["status"],
+            "failed"
+        );
+    });
+    drop(rollback);
+    assert!(!state.join("held").exists());
+
+    let (path, pending) = abandoned("run-resumewins");
+    let admission = chain_record::read::<Admission>(state, "run-resumewins")
+        .unwrap()
+        .unwrap();
+    let _owner = crate::writer_control::supervisor_guard(&path).unwrap();
+    let mut resumed = pending.clone();
+    take_over_starter(state, &path, &admission, &pending, &mut resumed).unwrap();
+    let _rollback = lock();
+    let returned = abort_start(state, &path, &pending, ADMISSION_TIMEOUT, deadline, || {});
+    assert_eq!(returned, resumed);
+    assert_eq!(read_json(&path).unwrap(), resumed);
+    assert_eq!(start_failure(&path).unwrap(), None);
+    assert!(state.join("held").is_file());
+    assert_eq!(
+        chain_record::read::<Admission>(state, "run-resumewins")
+            .unwrap()
+            .unwrap(),
+        admission
+    );
+    fs::write(state.join("verified"), []).unwrap();
+}
+
+/// A detached replay acknowledges a runner that owns the run before base admission.
+#[test]
+fn registration_replays_handoff_during_worktree_preparation() {
+    let answer = replay_before_base_admission(true);
+    assert_eq!(answer["registration"][1], false);
+    assert_eq!(answer["registration"][0]["base_admitted"], true);
+    assert_eq!(answer["handed_off"], true);
+}
+
+/// A detached replay sees a departed pinned supervisor even before its record is settled.
+#[test]
+fn registration_refuses_handoff_from_a_dead_supervisor() {
+    let answer = replay_before_base_admission(false);
+    assert_eq!(answer["registration"][1], false);
+    assert_eq!(answer["registration"][0]["status"], "failed");
+    assert_eq!(answer["registration"][0]["reason"], "orphaned");
+    assert!(answer["registration"][0]["base_admitted"].is_null());
+    assert_eq!(answer["handed_off"], false);
+}
+
+/// Model a live supervisor or a reused PID while its saved run is still preparing the base.
+fn replay_before_base_admission(live: bool) -> Value {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let (path, mut running) = pending_start(state, "run-handoff", Duration::from_secs(5));
+    let pid = std::process::id();
+    let tick = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
+    running["supervisor_pid"] = json!(pid);
+    running["supervisor_pid_start"] = json!(tick + u64::from(!live));
+    running["batch_steps_file"] = json!(path.with_file_name("batch-steps.json"));
+    lifecycle::publish(state, &path, &running).unwrap();
+    let card = json!({"batch_steps":{}});
+    let request = json!({
+        "card":card, "prompt":"Plan item: demo:ONE","start":true,
+        "starter_pid":std::process::id(),"record":{"run_id":"run-handoff"},
+        "admission_until":monotonic_nanos().unwrap() as f64 / 1e9 + 150.0
+    });
+    write(
+        &path.with_file_name("native-request.json"),
+        &json!({
+            "card":{"batch_steps":{},"item_keys":["demo:ONE"]},
+            "record":{"run_id":"run-handoff"},"prompt":"Plan item: demo:ONE"
+        }),
+    )
+    .unwrap();
+    let args = serde_json::from_value(request.clone()).unwrap();
+    let answer = register(state, &request, &args, |_, _, _| {
+        panic!("replay admitted twice")
+    })
+    .unwrap();
+    assert!(read_json(&path).unwrap()["base_admitted"].is_null());
+    answer
 }
 
 /// Publication can cross the cutoff; only a release byte lets the supervisor proceed.
@@ -370,11 +536,109 @@ fn registration_reaps_a_dead_starter_through_writer_capacity() {
     .unwrap();
 }
 
-/// A timed-out registration recovers its exact request and returns the acquired epoch.
+/// The journal lock has a shorter wait limit than this explicit launch.
 #[test]
-fn timed_out_registration_returns_the_claim_when_keeper_answers() {
+fn explicit_start_fences_on_journal_lock_timeout_before_cutoff() {
+    let fixture = test_name("explicit_start_fences_on_journal_lock_timeout_before_cutoff");
+    let Some(state) = keeper_fixture(&fixture) else {
+        return;
+    };
+    let state = Path::new(&state);
+    let (path, mut pending) = admitted_start(state, "run-journaltimeout", &"1".repeat(40));
+    pending["registration_work_deadline_ns"] =
+        json!(monotonic_nanos().unwrap() + Duration::from_secs(30).as_nanos() as u64);
+    lifecycle::publish(state, &path, &pending).unwrap();
+    let _journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
+        .unwrap()
+        .unwrap();
+    let error = crate::native_writer_host::take_supervisor(state, &path, None).unwrap_err();
+    assert!(
+        error.contains("lock not acquired before the deadline"),
+        "{error}"
+    );
+    assert!(check_supervisor_cutoff(&pending).is_ok());
+    assert_eq!(
+        start_failure(&path).unwrap().as_deref(),
+        Some(error.as_str())
+    );
+    assert!(!state.join("held").exists());
+    assert_eq!(
+        chain_record::read::<Admission>(state, "run-journaltimeout")
+            .unwrap()
+            .unwrap()
+            .common
+            .state,
+        "released"
+    );
+    fs::write(state.join("verified"), []).unwrap();
+}
+
+/// A failed handoff returns an epoch without replaying a ready but unpublished journal row.
+#[test]
+fn startup_rollback_leaves_journal_recovery_to_maintenance() {
+    let fixture = test_name("startup_rollback_leaves_journal_recovery_to_maintenance");
+    let Some(state) = keeper_fixture(&fixture) else {
+        return;
+    };
+    let state = Path::new(&state);
+    let (path, mut pending) = admitted_start(state, "run-deferred", &"1".repeat(40));
+    pending["role"] = json!("implement");
+    pending["item_key"] = json!("demo:ONE");
+    lifecycle::publish(state, &path, &pending).unwrap();
+    assert_eq!(pg_spawnd::lane_guard::scan_runs(state).records.len(), 1);
+    let journal = state.join("run-lifecycle");
+    let published = journal.join("published");
+    let before = fs::read_to_string(&published).unwrap();
+    let next: u64 = before.parse::<u64>().unwrap() + 1;
+    let mut unpublished = read_json(&journal.join(format!("{before}.json"))).unwrap();
+    unpublished["record"]["unpublished_fixture"] = json!(true);
+    write(&journal.join(format!("{next}.json")), &unpublished).unwrap();
+
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let failed = abort_start(state, &path, &pending, ADMISSION_TIMEOUT, deadline, || {});
+    assert_eq!(failed["status"], "failed");
+    assert!(!state.join("held").exists());
+    assert_eq!(fs::read_to_string(&published).unwrap(), before);
+    assert_eq!(read_json(&path).unwrap(), pending);
+    assert!(pg_spawnd::lane_guard::scan_runs(state).records.is_empty());
+    crate::native_writer_host::maintain_batch_claim(state, "run-deferred", &path).unwrap();
+    let settled = read_json(&path).unwrap();
+    assert_eq!(settled["reason"], failed["reason"]);
+    assert_eq!(settled["unpublished_fixture"], true);
+    assert_eq!(start_failure(&path).unwrap(), None);
+
+    // A rollback before supervisor publication also defers its release notification.
+    let (path, _) = admitted_start(state, "run-prepublication", &"1".repeat(40));
+    let before_release = fs::read_to_string(&published).unwrap();
+    let card = json!({"push_ref":"refs/heads/lane/fixture",
+        "batch_steps":{"repo":"example/repo","base":"1".repeat(40)}});
+    crate::native_writer_host::abort_batch_launch(
+        state,
+        "run-prepublication",
+        &card,
+        &["demo:ONE".into()],
+        ADMISSION_TIMEOUT,
+        deadline,
+    )
+    .unwrap();
+    assert!(!state.join("held").exists());
+    assert_eq!(fs::read_to_string(&published).unwrap(), before_release);
+    crate::native_writer_host::maintain_batch_claim(state, "run-prepublication", &path).unwrap();
+    assert_ne!(fs::read_to_string(&published).unwrap(), before_release);
+    fs::write(state.join("verified"), []).unwrap();
+}
+
+/// Name the test for an isolated process with its own Keeper executable and environment.
+fn test_name(name: &str) -> String {
+    format!("{}::{name}", module_path!().split_once("::").unwrap().1)
+}
+
+/// Reenter one test with the fixture's Keeper command and exact-grant release check.
+fn keeper_fixture(test: &str) -> Option<std::ffi::OsString> {
     const FIXTURE: &str = "PG_REGISTRATION_TIMEOUT_FIXTURE";
-    let Some(state) = env::var_os(FIXTURE) else {
+    if let Some(state) = env::var_os(FIXTURE) {
+        Some(state)
+    } else {
         let state = tempfile::tempdir().unwrap();
         let token = state.path().join("token");
         fs::write(&token, "fixture-token").unwrap();
@@ -419,13 +683,9 @@ case "$target" in
 esac
 "#,
         );
-        let test = format!(
-            "{module}::timed_out_registration_returns_the_claim_when_keeper_answers",
-            module = module_path!().split_once("::").unwrap().1
-        );
         let mut command = Command::new(env::current_exe().unwrap());
         command
-            .args(["--exact", &test])
+            .args(["--exact", test])
             .env(FIXTURE, state.path())
             .env("PATH", paths)
             .env("PG_URL", "http://127.0.0.1")
@@ -438,6 +698,15 @@ esac
             .unwrap();
         assert!(output.status.success(), "{output:?}");
         assert!(state.path().join("verified").is_file(), "{output:?}");
+        None
+    }
+}
+
+/// A timed-out registration recovers its exact request and returns the acquired epoch.
+#[test]
+fn timed_out_registration_returns_the_claim_when_keeper_answers() {
+    let fixture = test_name("timed_out_registration_returns_the_claim_when_keeper_answers");
+    let Some(state) = keeper_fixture(&fixture) else {
         return;
     };
     let state = Path::new(&state);
@@ -487,12 +756,19 @@ esac
     let journal = pg_worker_core::lockfile::try_lock(&state.join("run-lifecycle/lock"))
         .unwrap()
         .unwrap();
-    let rollback = Instant::now() + Duration::from_secs(15);
+    let rollback = Instant::now() + Duration::from_secs(5);
     let mut child = Command::new("sleep").arg("30").spawn().unwrap();
+    let mut held_during_reap = true;
     let failed = abort_start(state, &path, &pending, ADMISSION_TIMEOUT, rollback, || {
+        held_during_reap = state.join("held").exists();
         child.kill().unwrap();
         child.wait().unwrap();
     });
+    assert!(
+        !held_during_reap,
+        "rollback entered child cleanup before returning the epoch"
+    );
+    assert!(Instant::now() < rollback);
     assert_eq!(failed["status"], "failed");
     assert_eq!(failed["run_id"], "run-handoff");
     assert!(child.try_wait().unwrap().is_some());
@@ -533,6 +809,7 @@ esac
         assert!(state.join("held").exists());
         if legacy {
             // Exercise an earlier version's terminal receipt, which had no separate fence.
+            settle_failed_start(state, &path, failed["reason"].as_str().unwrap()).unwrap();
             fs::remove_file(path.with_file_name("failed-start.json")).unwrap();
             fs::create_dir(path.with_file_name("writer-supervisor.lock")).unwrap();
         }

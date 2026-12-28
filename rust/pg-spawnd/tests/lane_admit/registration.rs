@@ -341,7 +341,14 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     assert_eq!(failed["status"], "failed", "{answer}");
     assert_eq!(answer["handed_off"], false);
     assert_eq!(failed["exit_code"], 6);
-    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
+    assert_eq!(
+        read_json(&directory.join("record.json")).unwrap()["status"],
+        "running"
+    );
+    assert_eq!(
+        read_json(&directory.join("failed-start.json")).unwrap(),
+        failed["reason"]
+    );
     assert_eq!(
         std::fs::read_to_string(state.path().join("token.released")).unwrap(),
         "demo:ONE\n"
@@ -349,7 +356,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();
     assert_eq!(rows.first().unwrap()["status"], "running", "{journal}");
-    assert_eq!(rows.last().unwrap()["status"], "failed", "{journal}");
+    assert_eq!(rows.last().unwrap()["status"], "running", "{journal}");
     let (directory, answer) = launch("run-second", "demo:TWO", false, false);
     let record = &answer["registration"][0];
     assert_eq!(answer["item_keys"], json!(["demo:TWO"]));
@@ -362,6 +369,10 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         .ends_with("wait run-second"));
     assert!(record["supervisor_pid"].is_u64(), "{record}");
     assert_eq!(answer["handed_off"], true);
+    assert_eq!(
+        read_json(&directory.join("batch-handoff.json")).unwrap(),
+        true
+    );
     assert_ne!(
         record["supervisor_pid"], record["registration_starter_pid"],
         "{record}"
@@ -384,7 +395,14 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     let (directory, answer) = launch("run-third", "demo:THREE", true, true);
     let failed = &answer["registration"][0];
     assert_eq!(failed["status"], "failed", "{answer}");
-    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
+    assert_eq!(
+        read_json(&directory.join("record.json")).unwrap()["status"],
+        "running"
+    );
+    assert_eq!(
+        read_json(&directory.join("failed-start.json")).unwrap(),
+        failed["reason"]
+    );
     assert!(std::fs::read_to_string(state.path().join("token.released"))
         .unwrap()
         .ends_with("demo:THREE\n"));

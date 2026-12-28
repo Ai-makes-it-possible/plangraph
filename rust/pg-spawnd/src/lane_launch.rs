@@ -8,6 +8,23 @@ use std::{path::Path, time::Instant};
 /// The refusal used when a native admission exhausted its single work budget.
 pub const ADMISSION_TIMEOUT: &str = "writer admission timed out";
 
+/// The run-local fence written before rolling back a failed native start.
+pub const START_FENCE: &str = "failed-start.json";
+
+/// Read the fence before trusting a startup projection that can lag rollback.
+pub fn start_failure(path: &Path) -> Result<Option<String>, String> {
+    use crate::record_file::{read_json, ReadError};
+    match read_json(&path.with_file_name(START_FENCE)) {
+        Ok(value) => value
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| "invalid failed start fence".into())
+            .map(Some),
+        Err(ReadError::Missing) => Ok(None),
+        Err(ReadError::Invalid) => Err("invalid failed start fence".into()),
+    }
+}
+
 /// One writer launch to admit.
 pub struct LaunchRequest<'a> {
     pub prompt: &'a str,

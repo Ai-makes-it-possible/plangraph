@@ -877,7 +877,15 @@ esac
         .output()
         .unwrap();
     if retire {
-        let row: Value = serde_json::from_slice(&before).unwrap();
+        let status = command()
+            .env("PLANGRAPH_SPAWN_STATE", &state)
+            .args(["status", "run-explicit"])
+            .output()
+            .unwrap();
+        assert_eq!(status.status.code(), Some(6), "{status:?}");
+        let row: Value = serde_json::from_slice(&status.stdout).unwrap();
+        assert_eq!(row["status"], "failed", "{row}");
+        assert_eq!(row["run_id"], "run-explicit", "{row}");
         let reason = row["reason"].as_str().unwrap();
         assert!(reason.contains("expired or its starter exited"), "{row}");
         assert!(!output.status.success(), "{output:?}");
