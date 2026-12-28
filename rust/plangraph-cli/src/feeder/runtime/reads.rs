@@ -188,7 +188,7 @@ pub(super) fn decision_for_pick(
     Ok(row)
 }
 
-/// Route bounded single-item candidates against the same readings as the full shadow tick.
+/// Route bounded single-item candidates, skipping routes that cannot produce a named pick.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn trial_proposal(
     eligible: &BTreeSet<String>,
@@ -240,7 +240,7 @@ pub(super) fn trial_proposal(
             super::apply_writer_route(&mut reasons, selection.as_ref());
             if let Some(reason) = selection
                 .as_ref()
-                .and_then(writer_order::Selection::item_refusal)
+                .and_then(writer_order::Selection::trial_refusal)
             {
                 skipped.push(json!({"item_key":item.key,"reason":reason,"trial_pick":true}));
                 continue;

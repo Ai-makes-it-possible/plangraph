@@ -1,5 +1,34 @@
 use super::*;
 
+/// Recovery still sees a released supervisor that ended before its first checkpoint.
+#[test]
+fn busy_journal_preserves_release_evidence_for_an_ended_supervisor() {
+    let state = tempfile::tempdir().unwrap();
+    let state = state.path();
+    let path = state.join("runs/run-handoff/record.json");
+    let owned = json!({"run_id":"run-handoff","run_kind":"native-codex",
+        "role":"implement","status":"running","registration_starter_pid":1,
+        "supervisor_pid":2});
+    publish(state, &path, &owned).unwrap();
+    let mut ended = owned.clone();
+    ended["status"] = json!("refused");
+    ended["ended"] = json!(3);
+    publish(state, &path, &ended).unwrap();
+
+    let journal = Journal::open(state).unwrap();
+    let result = publish_native_handoff_release(state, &path, &owned);
+    assert!(result.is_err(), "the journal is locked");
+    drop(journal);
+
+    let recovered = page(state, 1).unwrap();
+    assert_eq!(recovered["next_cursor"], 2, "{recovered}");
+    assert_eq!(recovered["rows"][0]["phase"], "ended", "{recovered}");
+    assert_eq!(
+        recovered["rows"][0]["supervisor_started"], true,
+        "{recovered}"
+    );
+}
+
 /// Chain receipts wake journal consumers even when the run projection is unchanged.
 #[test]
 fn chain_update_advances_the_lifecycle_cursor() {

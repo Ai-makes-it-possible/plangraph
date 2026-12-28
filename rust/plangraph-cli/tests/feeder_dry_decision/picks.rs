@@ -290,6 +290,57 @@ esac
     );
 }
 
+/// The trial skips an alternate writer and still respects the candidate limit.
+#[test]
+fn trial_routes_the_next_item_after_selecting_an_alternate_writer() {
+    let feeder = trial_feeder();
+    let mut second = item();
+    second["key"] = json!("plangraph:AAA-2");
+    second["priority"] = json!(10);
+    let roster = json!({"items":[item(),second]}).to_string();
+    for file in ["ready.json", "snapshot.json"] {
+        feeder.write(file, &roster);
+    }
+    let policy_path = "deploy/feeder/policy.toml";
+    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    let policy = format!(
+        "{policy}\n[[writer_models]]\nmodel = 'fixture-alternate'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n\
+        [[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n"
+    );
+    fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
+    feeder.script(
+        "python3",
+        r#"
+case "$*" in
+    *'cli route'*'AAA-1'*'--role implement'*) printf '{"legs":[{"model":"fixture-alternate","id":"alternate-leg","family":"alternate","harness":"fixture"}]}' ;;
+    *'cli route'*'AAA-2'*'--role implement'*) printf 'routed\n' >> "$HOME/second-route"; printf '{"legs":[]}' ;;
+    *'cli route'*'--role review'*) printf '{"legs":[{"family":"independent"}]}' ;;
+    *) exec "$HOME/bin/base-python3" "$@" ;;
+esac
+"#,
+    );
+    feeder.write(policy_path, format!("batch_max_items = 1\n{policy}"));
+    let row = trial(&feeder);
+    assert_eq!(row["writer_selection"]["chosen_model"], "fixture-alternate");
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(!feeder.at("second-route").exists());
+
+    feeder.write(policy_path, format!("batch_max_items = 2\n{policy}"));
+    let row = trial(&feeder);
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-2"]),
+        "{row}"
+    );
+    assert!(feeder.at("second-route").exists());
+    assert!(
+        row["skipped"].as_array().unwrap().iter().any(|skip| {
+            skip["item_key"] == "plangraph:AAA-1" && skip["reason"] == "trial_pick_ineligible"
+        }),
+        "{row}"
+    );
+}
+
 /// A higher-priority item that cannot be picked leaves the one slot available.
 #[test]
 fn an_ineligible_item_leaves_the_only_pick_slot_available() {

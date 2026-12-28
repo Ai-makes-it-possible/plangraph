@@ -199,11 +199,15 @@ pub fn native_handoff_released(path: &Path) -> bool {
         .is_ok_and(|receipt| receipt == true)
 }
 
-/// Publish the launcher's release on the current run, which may have already ended.
+/// Save the release receipt independently, then publish it on the current run snapshot.
 pub fn publish_native_handoff_release(state: &Path, path: &Path, owned: &Value) -> io::Result<()> {
     let relative = path
         .strip_prefix(state)
         .map_err(|_| invalid("record outside state root"))?;
+    if !valid_relative(relative) {
+        return Err(invalid("invalid lifecycle record path"));
+    }
+    let receipt = durable_write(&path.with_file_name(NATIVE_HANDOFF_RECEIPT), b"true");
     let journal = Journal::open(state)?;
     let published = journal.recover()?;
     let mut current =
@@ -224,7 +228,7 @@ pub fn publish_native_handoff_release(state: &Path, path: &Path, owned: &Value) 
         current["supervisor_started"] = json!(true);
         journal.append(published, relative, &current)?;
     }
-    durable_write(&path.with_file_name(NATIVE_HANDOFF_RECEIPT), b"true")
+    receipt
 }
 
 /// Project bounded execution metadata, distinguishing native registration from a started supervisor.

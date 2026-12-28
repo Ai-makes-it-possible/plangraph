@@ -42,6 +42,11 @@ impl Writer {
         }
     }
 
+    /// Whether this route builds a native batch card.
+    pub(super) fn is_native(&self) -> bool {
+        self.leg == WRITER_LEG
+    }
+
     /// Read a usable implementation leg from the live route's returned fields.
     fn from_leg(leg: &Value) -> Option<Self> {
         Some(Self {
@@ -107,10 +112,10 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    /// Identify a failed route for this item when at least one writer passed the quota checks.
-    pub(super) fn item_refusal(&self) -> Option<&str> {
-        if self.writer.is_some() {
-            return None;
+    /// Identify an item route that cannot produce a named pick.
+    pub(super) fn trial_refusal(&self) -> Option<&str> {
+        if let Some(writer) = &self.writer {
+            return (!writer.is_native()).then_some(super::picks::INELIGIBLE_PROPOSAL);
         }
         self.skipped
             .iter()

@@ -92,7 +92,8 @@ even if the run status is unchanged.
 For a native writer, the owner page exposes `supervisor_started` after release,
 including on a terminal row written before the start mark was saved. A release
 that changes the run projection advances the sequence so readers past the old
-row receive the updated start evidence.
+row receive the updated start evidence. If the journal is busy when the
+launcher records the release, the owner page still reads the separate receipt.
 Pick recovery uses that evidence with the
 local owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an

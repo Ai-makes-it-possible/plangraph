@@ -379,8 +379,8 @@ reason and age. Give the start for that ID with
 setting with `live = false` and records `live_setting_hold: setting_off` in the
 start journal. The shadow records the normal batch proposal. The trial routes
 candidates by their own files in priority order, up to `batch_max_items`. It
-reports item route refusals and tries the next candidate. A hold on the computer
-stops the trial.
+reports the reason and tries the next candidate when a route is refused or
+selects a writer that cannot run a named pick. A hold on the computer stops the trial.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,

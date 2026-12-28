@@ -155,7 +155,7 @@ pub(super) fn launch_text(
     } = *place;
     let mut card = batch_card(items, repo, reviews, status, policy, host);
     let native = native_trailer(&card);
-    if writer.leg == WRITER_LEG {
+    if writer.is_native() {
         let rules = rules.replace("{{writer_trailer}}", &native);
         return (
             card,
