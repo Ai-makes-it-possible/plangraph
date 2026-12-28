@@ -4,6 +4,7 @@ use super::{
     batch_steps_actions::{record_outcome, Actions},
     commands, output, Driver, Host,
 };
+use crate::feeder_pick;
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
     chain_record::{self, Admission, Step},
@@ -325,8 +326,9 @@ fn registered_steps(
     report_exit(result)
 }
 
+/// Keep saved batch runs and waiting picks on the batch admission path.
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {
-    if record["batch_steps_file"].is_string() {
+    if record["batch_steps_file"].is_string() || feeder_pick::waiting_for_writer_cpu(record) {
         return Err("run is bound to batch-steps; use that command to resume".into());
     }
     Ok(())
@@ -427,7 +429,7 @@ fn configured_run<'a>(
     Ok((state, directory, id))
 }
 
-/// Validate a bound batch, sampling CPU before drive reservation if registration deferred it.
+/// Validate a bound batch and require its saved CPU wait to clear before reserving drives.
 fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
@@ -584,18 +586,31 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             .ok_or("writer registration is still active")?;
         check_start_fence(&path)?;
         pin_supervisor(&mut record)?;
-        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
-            .map_err(|error| error.to_string())?;
+        if feeder_pick::waiting_for_writer_cpu(&previous) {
+            record = feeder_pick::wait_for_cpu(
+                &state,
+                &path,
+                &previous,
+                record,
+                feeder_pick::CpuWait::Takeover,
+            )?;
+        } else {
+            pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
+                .map_err(|error| error.to_string())?;
+        }
         if commands::read_record(&path)? != record {
             return Err("writer registration changed before takeover".into());
         }
+    }
+    if feeder_pick::waiting_for_writer_cpu(&record) {
+        return Err("writer-start CPU wait has not been cleared".into());
     }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
         record["cargo_build"] = json!(placement);
     } else {
-        // Registration saves `start: true` only after sampling CPU for an immediate start.
+        // A requested start was sampled at registration or cleared the saved wait above.
         let sample_cpu = launched && request["start"] != true;
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");

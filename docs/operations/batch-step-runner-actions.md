@@ -12,8 +12,11 @@ The local adapter supplies a monotonic cutoff for registration, including replay
 The batch launcher samples CPU before saving an immediate start. A deferred
 registration takes its first sample at activation, including after a starter
 takeover. The sample runs under the drive reservation lock before choosing drives.
-A CPU refusal returns the saved epochs. An admission already sampled can resume
-under pressure, including before its first saved step.
+A CPU refusal of an ordinary deferred start returns the saved epochs. An
+admission with a passing CPU sample can resume under pressure, including before
+its first saved step. A named pick with a saved `writer-start` wait needs a
+passing sample before its supervisor can run any step. Direct takeover samples
+once within the original cutoff and refuses if CPU remains busy.
 An explicit supervisor checks the cutoff while waiting for the journal and after
 publishing ownership. Expiry fences the start and returns its saved grants.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.

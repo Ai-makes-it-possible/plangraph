@@ -90,11 +90,14 @@ pub(super) fn register(
             .join("record.json");
         let handed_off = if response["registration"][1] == true {
             let (registered, handed_off) = handoff(state, &path, record, deadline, || {
-                if let Some(pick) = pick
-                    .as_ref()
-                    .filter(|_| record["capacity_wait"]["phase"] == "writer-start")
-                {
-                    feeder_pick::wait_for_cpu(state, &path, record, pick, deadline.work)?;
+                if feeder_pick::waiting_for_writer_cpu(record) {
+                    feeder_pick::wait_for_cpu(
+                        state,
+                        &path,
+                        record,
+                        record.clone(),
+                        feeder_pick::CpuWait::Starter,
+                    )?;
                 }
                 spawn_supervisor(&path, || check_supervisor_cutoff(record))
             });
@@ -240,7 +243,7 @@ fn register_before(
             }
             // Publish the admitted pick and reserve its place before waiting outside the host lock.
             record["capacity_wait"] = json!({
-                "phase": "writer-start", "reason": error.to_string(),
+                "phase": feeder_pick::WRITER_START_PHASE, "reason": error.to_string(),
                 "since": pg_worker_core::run::finalize::now(),
             });
         }

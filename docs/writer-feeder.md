@@ -414,6 +414,9 @@ its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 If the destination CPU is busy at registration, the named launch waits within its admission window with the same run ID, pick and Keeper epoch. A repeat while that command is waiting reports `pick state busy`. The launcher checks for the stop file before releasing the supervisor.
+If the starter exits during this wait, direct `batch-steps` takeover requires a
+passing CPU sample before the original cutoff, with the stop file and pick
+expiry still in force. A busy CPU leaves the run waiting.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.

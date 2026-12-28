@@ -560,6 +560,135 @@ fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
+/// Recover the real admission left by a launcher killed during its CPU wait.
+#[test]
+fn a_waiting_pick_takeover_requires_cpu_before_starting() {
+    let feeder = local_feeder();
+    let build = tempfile::tempdir().unwrap();
+    let (code, trial) = feed(
+        &feeder,
+        build.path(),
+        &["--dry-run", "--record-shadow", "--live-facts"],
+    );
+    assert_eq!(code, 0, "{trial}");
+    let id = trial["waiting_pick"]["id"].as_str().unwrap();
+    let state = feeder.at(".local/state/plangraph");
+    fs::create_dir_all(feeder.at("owner-proc/pressure")).unwrap();
+    feeder.write("owner-proc/pressure/cpu", "some avg60=20.00 total=1\n");
+    fs::rename(feeder.at("bin/pg-spawnd"), feeder.at("bin/pg-spawnd-real")).unwrap();
+    feeder.script(
+        "pg-spawnd",
+        r#"if [ "$1" = lane-admit ]; then printf '%s\n' "$$" > "$HOME/launcher-pid"; fi
+exec "$HOME/bin/pg-spawnd-real" "$@"
+"#,
+    );
+
+    let directory = std::thread::scope(|scope| {
+        let starter = scope.spawn(|| feed(&feeder, build.path(), &["--start-pick", id]));
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let directory =
+            loop {
+                let page = lifecycle::page(&state, 0).unwrap();
+                if let Some(row) = page["rows"].as_array().unwrap().iter().find(|row| {
+                    row["phase"] == "queued" && row["chain"]["pick.json"]["batch_id"] == id
+                }) {
+                    break state.join("runs").join(row["run_id"].as_str().unwrap());
+                }
+                assert!(
+                    !starter.is_finished() && Instant::now() < deadline,
+                    "{page}; {}",
+                    spawn_diagnostic(&feeder)
+                );
+                std::thread::sleep(Duration::from_millis(20));
+            };
+        let record = read_json(&directory.join("record.json")).unwrap();
+        assert_eq!(record["capacity_wait"]["phase"], "writer-start");
+        let pid = fs::read_to_string(feeder.at("launcher-pid")).unwrap();
+        assert!(Command::new("/bin/kill")
+            .args(["-KILL", pid.trim()])
+            .status()
+            .unwrap()
+            .success());
+        starter.join().unwrap();
+        directory
+    });
+
+    let record = directory.join("record.json");
+    let request_path = directory.join("native-request.json");
+    let request = read_json(&request_path).unwrap();
+    assert_eq!(request["start"], true);
+    let brief = directory.join("batch-brief.md");
+    let steps = directory.join("batch-steps.json");
+    fs::write(&brief, request["prompt"].as_str().unwrap()).unwrap();
+    let pins = &request["card"]["batch_steps"];
+    let mut takeover = feeder.command_for(spawnd_env::spawnd_binary().as_os_str());
+    configure_owner(&mut takeover, &state, KEY);
+    takeover
+        .env("PATH", request["record"]["tool_path"].as_str().unwrap())
+        .env("XDG_CONFIG_HOME", feeder.at("spawn-config"))
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .env("PLANGRAPH_PROC_ROOT", feeder.at("owner-proc"))
+        .env("PLANGRAPH_BUILD_MOUNTS", build.path())
+        .env("PG_TEST_BUILD_MOUNT", build.path())
+        .env("PLANGRAPH_WORKTREE_MOUNTS", feeder.at("drive"))
+        .env("PLANGRAPH_DISK_FLOOR_GB", "0")
+        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1")
+        .args(["batch-steps", "--item", KEY]);
+    for (flag, value) in [
+        ("--repo", request["record"]["repo"].as_str().unwrap()),
+        ("--batch-key", pins["batch_key"].as_str().unwrap()),
+        ("--base", pins["base"].as_str().unwrap()),
+        ("--brief", brief.to_str().unwrap()),
+        ("--steps", steps.to_str().unwrap()),
+        ("--request", request_path.to_str().unwrap()),
+        (
+            "--ci-class-command",
+            pins["ci_class_command"].as_str().unwrap(),
+        ),
+        (
+            "--train-join-command",
+            pins["train_join_command"].as_str().unwrap(),
+        ),
+    ] {
+        takeover.args([flag, value]);
+    }
+
+    let refused = takeover.output().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("writer-start CPU wait"),
+        "{refused:?}"
+    );
+    assert!(!steps.exists());
+    let waiting = read_json(&record).unwrap();
+    assert_eq!(waiting["capacity_wait"]["phase"], "writer-start");
+    assert!(waiting["cargo_build"].is_null());
+    assert!(state.join("held").is_file());
+
+    feeder.write("owner-proc/pressure/cpu", "some avg60=0.00 total=1\n");
+    let started = takeover.output().unwrap();
+    let saved = read_json(&steps).unwrap_or_else(|_| panic!("{started:?}"));
+    assert_eq!(saved["rows"][0]["step"]["type"], "claim", "{saved}");
+    assert_eq!(
+        saved["rows"][0]["step"]["result"]["status"], "completed",
+        "{saved}"
+    );
+    let activated = read_json(&record).unwrap();
+    assert!(activated["capacity_wait"].is_null());
+    assert_eq!(activated["batch_steps_file"], json!(steps));
+    assert!(activated["pid"].is_u64());
+    let replay = takeover.output().unwrap();
+    let resumed = read_json(&steps).unwrap();
+    let claims: Vec<_> = resumed["rows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["step"]["type"] == "claim")
+        .collect();
+    assert_eq!(claims, [&saved["rows"][0]], "{replay:?}");
+    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+}
+
 /// A hand writer that appears after feeder judgment consumes the spawner's canary place.
 #[test]
 fn a_named_pick_enforces_the_canary_cap_against_an_interleaved_writer() {

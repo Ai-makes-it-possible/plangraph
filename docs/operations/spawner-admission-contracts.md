@@ -37,7 +37,12 @@ carries the launch's status path so the feeder can settle a queued start. Batch 
 return their claim on CPU refusal and use exit 2 with the measured CPU code in
 the error. The compatibility adapter reserves registration exit 3 for place waits.
 
-An authorized named feeder pick can wait inside registration when CPU pressure or load blocks its start. The launcher publishes the pick and admission, retains the writer place and Keeper epoch, and releases the supervisor once the CPU sample permits a start within the admission window. An interrupted or expired wait uses the existing failed-start cleanup.
+An authorized named feeder pick can wait inside registration when CPU pressure
+or load blocks its start. The launcher publishes the pick and admission and
+retains the writer place and Keeper epoch. The saved CPU wait must clear in the
+owner record before any start. Takeover after a starter exits rechecks CPU
+within the same cutoff and honors the stop file and the pick's expiry. A CPU
+refusal leaves the run available for another takeover or abandoned-claim cleanup.
 
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal

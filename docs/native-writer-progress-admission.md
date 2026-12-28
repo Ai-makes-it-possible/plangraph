@@ -28,7 +28,10 @@ the carried feeder cap under that lock. The owner compares item content across
 the claim and checks the granted epoch against the pick. A mismatch returns
 the launcher's claim and names the item. Native
 registration writes the run's `chain/pick.json` before exposing the run to
-lifecycle readers. If the destination CPU is busy, the registration keeps the owner receipt, writer place and exact Keeper epoch while it waits to release the supervisor.
+lifecycle readers. If the destination CPU is busy, the registration keeps the
+owner receipt, writer place and exact Keeper epoch while it waits. A passing
+CPU sample clears the saved `writer-start` wait durably in the owner record
+before the supervisor can start the writer.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
