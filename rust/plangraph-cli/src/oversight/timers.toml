@@ -10,7 +10,8 @@ checks = ["timer.failed", "timer.late"]
 
 [[timer]]
 unit = "host-ready.timer"
-period = 60
+# Three periods must cover a 135s sweep, the 60s inactive delay, and 1s accuracy.
+period = 66
 checks = ["timer.failed", "timer.late"]
 
 [[timer]]

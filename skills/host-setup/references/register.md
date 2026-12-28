@@ -203,8 +203,8 @@ PYTHONPATH=src python3 -m plangraph.spawner.host_ready --host <id> --json
 
 Also on the controller: `pg-spawnd worker-liveness` (the new id with `"ssh": true`) and
 `pg-spawnd host check-spawn-host <id>` (prints `null` when the fleet policy lets it be named).
-`systemctl --user is-active host-ready.timer` must print `active`: it is deployed to the `keeper`
-role only. On another controller install it before opening placement, else the record expires:
+`systemctl --user is-active host-ready.timer` must print `active`. Host sync enables and starts it
+on `keeper`, `worker`, and `wsl` hosts. If a manual install is needed,
 follow docs/host-tools.md line 494 (copy the files of `deploy/host-ready/` to
 `~/.config/systemd/user/`, `systemctl --user daemon-reload`,
 `systemctl --user enable --now host-ready.timer`).

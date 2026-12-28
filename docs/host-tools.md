@@ -510,7 +510,7 @@ ten-minute freshness window expires, and the `package-readiness` record before
 its 120-second window expires.
 
 The deploy manifest assigns the `host-ready.service` and `host-ready.timer`
-user units to the keeper role. Install the files from `deploy/host-ready/` in
+user units to the keeper, worker and WSL roles. Install the files from `deploy/host-ready/` in
 the orchestration user's `~/.config/systemd/user/`, run `systemctl --user
 daemon-reload`, then enable `host-ready.timer` with `systemctl --user enable
 --now host-ready.timer`. The timer starts a sweep 30 seconds after boot and
