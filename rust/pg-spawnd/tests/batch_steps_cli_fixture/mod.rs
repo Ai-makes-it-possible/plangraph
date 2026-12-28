@@ -95,6 +95,7 @@ impl Fixture {
         args
     }
 
+    /// Run the stub plan through the test runner's daemon binary.
     fn command(&self, mode: &str, args: &[String]) -> Command {
         let plan = json!({"steps": [{
             "argv": [std::env::current_exe().unwrap().to_str().unwrap(),
@@ -111,7 +112,7 @@ impl Fixture {
         }]});
         let path = self.root().join("launch-plan.json");
         fs::write(&path, plan.to_string()).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+        let mut command = Command::new(super::spawnd_env::spawnd_binary());
         command
             .env_clear()
             .arg("steps")

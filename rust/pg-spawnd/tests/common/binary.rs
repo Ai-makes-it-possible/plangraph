@@ -6,9 +6,25 @@ use std::{
     sync::OnceLock,
 };
 
+#[path = "spawnd_env.rs"]
+pub(super) mod spawnd_env;
+
+/// Use the relocated nextest binary or isolate a CLI build when Cargo's target is shared.
 pub(crate) fn spawnd() -> &'static str {
     static BINARY: OnceLock<String> = OnceLock::new();
     BINARY.get_or_init(|| {
+        let staged = spawnd_env::spawnd_binary();
+        if staged != Path::new(env!("CARGO_BIN_EXE_pg-spawnd")) {
+            assert!(
+                staged.is_file(),
+                "missing nextest CLI: {}",
+                staged.display()
+            );
+            return staged
+                .into_os_string()
+                .into_string()
+                .expect("UTF-8 CLI path");
+        }
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
         let checkout = manifest.parent().unwrap().join("../..");
         let target = std::env::var_os("CARGO_TARGET_DIR")

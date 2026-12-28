@@ -7,6 +7,8 @@ mod batch_steps_cli_fixture;
 mod checkpoints;
 #[path = "batch_steps_cli_fixture/landing_restart.rs"]
 mod landing_restart;
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "../../test_support/spawnd_socket.rs"]
 mod spawnd_socket;
 #[path = "../../test_support/python.rs"]
@@ -27,13 +29,14 @@ fn offline_batch_steps_stub() {
 }
 
 #[test]
+/// Exercise feeder holds through the test runner's daemon binary.
 fn native_batch_steps_registers_and_honors_the_feeder_hold() {
     let fixture = Fixture::new();
     let home = fixture.root().join("home");
     let marker = home.join(".config/plangraph/feeder.off");
     fs::create_dir_all(marker.parent().unwrap()).unwrap();
     let command = |args: &[String]| {
-        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        Command::new(spawnd_env::spawnd_binary())
             .env_clear()
             .env("HOME", &home)
             .args(args)
@@ -76,6 +79,7 @@ fn native_batch_steps_registers_and_honors_the_feeder_hold() {
         .exists());
 }
 
+/// Prepare the real daemon command and the isolated Git and Keeper fixtures it uses.
 fn real_batch_steps_command(fixture: &Fixture) -> Command {
     use pg_worker_core::{
         cargo_build_target::Placement, executable_test_support::write_private_executable,
@@ -159,9 +163,7 @@ exit 2
     let mut args = fixture.single_item_args();
     let pos = args.iter().position(|arg| arg == "--base").unwrap();
     args[pos + 1] = base;
-    let daemon = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"))
-        .canonicalize()
-        .unwrap();
+    let daemon = spawnd_env::spawnd_binary().canonicalize().unwrap();
     let mut command = Command::new(&daemon);
     command
         .env_clear()
