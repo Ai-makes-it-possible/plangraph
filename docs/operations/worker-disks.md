@@ -168,7 +168,8 @@ link repair preserve the credit for successful unlinks. Ordinary cleanup starts
 with fresh inner-device readings and can reconsider targets that failed
 pressure-specific checks. A target and its artifacts stay protected when a
 build lock cannot be verified or the cleanup account's process evidence is
-incomplete. Reclamation and final probes timestamp the free-space read before
+incomplete. The pressure skip names an unreadable task that blocks the target when its PID is known.
+Reclamation and final probes timestamp the free-space read before
 mount revalidation. The receipt names each mount whose final probe timed out
 and retains the last valid reading and its original timestamp.
 

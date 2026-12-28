@@ -93,12 +93,15 @@ fn candidate(original: &Path, path: &Path, drive: &DriveLimits) -> io::Result<Ca
 
 /// Require complete local process evidence and honor all visible references to the output.
 fn require_idle(rows: HygieneInventory, path: &Path, protected: &Cell<bool>) -> io::Result<()> {
-    if let Some(reason) = rows.pressure_block(path) {
-        // Carry missing owner evidence and visible references into ordinary cleanup.
-        protected.set(rows.own_processes_complete != Some(true) || rows.blocks(path));
-        return Err(io::Error::other(reason));
-    }
-    Ok(())
+    let Some(reason) = rows.pressure_block(path) else {
+        return Ok(());
+    };
+    // Carry missing owner evidence and visible references into ordinary cleanup.
+    protected.set(rows.own_processes_complete != Some(true) || rows.blocks(path));
+    Err(match reason {
+        "process_inventory_unreadable" => rows.pressure_inventory_error(),
+        reason => io::Error::other(reason),
+    })
 }
 
 /// Keep a whole target when a nested build directory still belongs to an active or protected run.
@@ -450,6 +453,9 @@ fn record_action(
     report.summary.actions.push(format!("{verb} {path} bytes={bytes} reason={reason} outer_free_before={before} outer_free_after={after}"));
 }
 
+#[cfg(test)]
+#[path = "disk_hygiene_drive_process_tests.rs"]
+mod process_tests;
 #[cfg(test)]
 #[path = "disk_hygiene_drive_tests.rs"]
 mod tests;

@@ -146,8 +146,9 @@ process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
 and run ownership at removal. The scanner skips kernel threads and exited
 tasks, including those that become zombies during the scan.
-Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
-foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
+Outer-drive cleanup combines target and build locks with inventory evidence. It reports verified
+foreign gaps, including gaps found during the final process read. A readable reference from any user
+or an unreadable process with the cleanup user's UID or unknown ownership keeps the target.
 Hand-writer cleanup reports the PID and name of an unreadable process that
 blocks its account-wide check. It accepts missing fields from recognized
 session helpers and still uses any readable references they supply.

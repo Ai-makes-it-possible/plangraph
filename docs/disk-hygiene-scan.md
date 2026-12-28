@@ -71,6 +71,7 @@ owned build artifacts whose enclosing target failed pressure-specific checks.
 Ordinary cleanup applies its own process and ownership checks to those artifacts.
 When pressure cleanup cannot verify a build lock or the cleanup account's
 process evidence, ordinary reclamation keeps that target and its artifacts for the pass.
+The pressure skip names the blocking process when available.
 Ordinary cleanup uses fresh inner free-space readings after pressure cleanup.
 If a configured shared target is a symlink, cleanup frees the parked files
 before creating an empty destination. A failed allocation leaves a receipt
@@ -79,7 +80,8 @@ and the parked directory for a retry.
 The drive-pressure apply fixture checks that the default scanner reports an
 unreadable child holding an artifact. It checks that an open artifact keeps its
 target and that the default scanner allows removal once the target is idle,
-including when an unreadable foreign process is visible.
+including when an unreadable foreign process is visible. An injected proc table also
+exercises lost access during the scanner's final read, vanished PIDs and foreign live references.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
 before and after. A `partially-removed` action credits successful unlinks when

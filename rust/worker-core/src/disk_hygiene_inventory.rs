@@ -120,15 +120,23 @@ impl HygieneInventory {
 
     /// Under the target and build locks, only verified foreign gaps are admissible.
     pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
-        if self.own_processes_complete != Some(true)
-            || self
-                .unreadable_processes
-                .keys()
-                .any(|pid| !self.foreign_unreadable_processes.contains(pid))
-        {
+        if self.own_processes_complete != Some(true) || self.pressure_blocking_pid().is_some() {
             return Some("process_inventory_unreadable");
         }
         self.blocking_reason(scope, Path::new(""), &[])
+    }
+
+    /// Report the first unreadable PID without verified foreign ownership.
+    pub(crate) fn pressure_inventory_error(&self) -> io::Error {
+        self.inventory_error(self.pressure_blocking_pid())
+    }
+
+    /// Find a gap that pressure cleanup cannot exempt on ownership grounds.
+    fn pressure_blocking_pid(&self) -> Option<&str> {
+        self.unreadable_processes
+            .keys()
+            .find(|&pid| !self.foreign_unreadable_processes.contains(pid))
+            .map(String::as_str)
     }
 
     /// A hand-writer output can be reclaimed only with complete evidence for its owner.
@@ -146,8 +154,13 @@ impl HygieneInventory {
 
     /// Report the first unreadable task that prevents hand-writer cleanup.
     pub(crate) fn hand_writer_inventory_error(&self) -> io::Error {
+        self.inventory_error(self.blocking_processes.first().map(String::as_str))
+    }
+
+    /// Keep the inventory reason stable and include the blocking process when known.
+    fn inventory_error(&self, pid: Option<&str>) -> io::Error {
         let reason = "process_inventory_unreadable";
-        let Some(pid) = self.blocking_processes.first() else {
+        let Some(pid) = pid else {
             return io::Error::other(reason);
         };
         let name = self

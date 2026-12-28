@@ -350,8 +350,14 @@ fn scan_pid(
         }
         Ok(())
     })();
-    let owner = unreadable.get().then(|| observable_owner(pid)).flatten();
-    let after = observe(process_stat(pid), &unreadable);
+    let mut owner = unreadable.get().then(|| observable_owner(pid)).flatten();
+    let mut after = observe(process_stat(pid), &unreadable);
+    if matches!(after, Ok(None)) && owner.is_none() {
+        // The final stat can be the first failed read. Probe ownership, then check for exit
+        // or PID reuse again before keeping any evidence from this entry.
+        owner = observable_owner(pid);
+        after = observe(process_stat(pid), &unreadable);
+    }
     match (after, scanned) {
         (Ok(Some(None)), _) => Ok(None),
         (Ok(Some(Some(ref stat))), _) if start.is_some_and(|time| time != stat.started) => Ok(None),

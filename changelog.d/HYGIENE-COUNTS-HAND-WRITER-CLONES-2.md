@@ -11,3 +11,4 @@
 - Final outer-drive samples share one deadline so slow drives are marked as unsampled in the normal disk hygiene receipt.
 - Failed final outer-drive probes queue per-mount alerts and name the mounts in the journal summary. Timeouts preserve the last successful reading and its timestamp as historical data.
 - Ordinary reclamation keeps a pressure target when the cleanup account's process evidence is incomplete. Final outer-drive probes timestamp readings in their workers. The apply fixture asserts that the default scanner reports its unreadable child and verifies that closing the last visible descriptor allows idle output removal with complete evidence.
+- Disk hygiene checks the owner when the final process read first loses access. Verified foreign gaps stay diagnostic, and pressure skips name the blocking process when available.
