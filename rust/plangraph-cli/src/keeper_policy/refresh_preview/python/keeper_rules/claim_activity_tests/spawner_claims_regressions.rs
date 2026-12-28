@@ -47,42 +47,166 @@ fn check_disabled(fixture: &Fixture<'_>, config: Value) {
     assert!(fixture.call("claim", "lead", &[json!(KEY)]).unwrap()["epoch"].is_u64());
 }
 
-/// A saved run-bound claim stays fenced after a restart with the setting off.
+/// Exercise the fence with the database state an enabled daemon would leave behind.
 #[test]
 fn postgres_spawner_login_disabled_keeps_stored_claim_fenced() {
     with_postgres(
         module_path!(),
         "postgres_spawner_login_disabled_keeps_stored_claim_fenced",
-        |fixture| {
-            let py = fixture.py;
-            super::start_daemon_with_rules_without_serving(py, &json!({}));
-            super::clock(py, fixture);
-            let login = spawner(fixture);
-            let lease_until = "2030-01-01T00:00:00Z";
-            // Restore the acquisition event and materialized state left by an enabled Keeper.
-            fixture.store.method("_append", &[
-                &login,
-                &py.text(KEY).unwrap(),
-                &py.text("claimed").unwrap(),
-                &py.json(&json!({
-                    "epoch":1,"claimed_by":"fixture-spawner","lease_until":lease_until,"run_id":FIRST,
-                })).unwrap(),
-                &fixture.store.method("now", &[]).unwrap(),
-            ]).unwrap();
-            fixture.sql(
-                "UPDATE items SET state='claimed', epoch=1, claimed_by='fixture-spawner',
-                 lease_until='2030-01-01T00:00:00Z' WHERE key='demo:LAMPS'",
-            );
-            for verb in ["heartbeat", "release"] {
-                let error = write(fixture, &login, verb, json!({"key":KEY,"epoch":1})).unwrap_err();
-                assert!(
-                    error.contains("run_id does not own this claim epoch"),
-                    "{verb}: {error}"
-                );
-            }
-            assert_eq!(fixture.show(KEY)["state"], "claimed");
-        },
+        disabled_fences,
     );
+}
+
+#[test]
+fn spawner_login_disabled_keeps_stored_claim_fenced() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_login_disabled_keeps_stored_claim_fenced",
+    ) else {
+        return;
+    };
+    disabled_fences(&Fixture::unbound(&py));
+}
+
+fn restore_claim(fixture: &Fixture<'_>, login: &Object<'_>) {
+    let py = fixture.py;
+    fixture.store.method("_append", &[
+        login,
+        &py.text(KEY).unwrap(),
+        &py.text("claimed").unwrap(),
+        &py.json(&json!({
+            "epoch":1,"claimed_by":"fixture-spawner","lease_until":"2030-01-01T00:00:00Z","run_id":FIRST,
+        })).unwrap(),
+        &fixture.store.method("now", &[]).unwrap(),
+    ]).unwrap();
+    fixture.sql(
+        "UPDATE items SET state='claimed', epoch=1, claimed_by='fixture-spawner',
+         lease_until='2030-01-01T00:00:00Z' WHERE key='demo:LAMPS'",
+    );
+}
+
+fn scoped_worker(fixture: &Fixture<'_>) {
+    fixture.sql(
+        r#"INSERT INTO principals(name,role,projects,active)
+           VALUES('fixture-worker','worker','["demo"]',1)"#,
+    );
+}
+
+fn disabled_fences(fixture: &Fixture<'_>) {
+    let py = fixture.py;
+    super::start_daemon_with_rules_without_serving(py, &json!({}));
+    super::clock(py, fixture);
+    let login = spawner(fixture);
+    scoped_worker(fixture);
+    restore_claim(fixture, &login);
+    let before = snapshot(fixture);
+    let send = |verb, body| write(fixture, &login, verb, body);
+    for (verb, body, reason) in [
+        (
+            "delegate",
+            json!({"key":KEY,"worker":"fixture-worker"}),
+            "spawner leases authorize",
+        ),
+        (
+            "add_evidence",
+            json!({"key":KEY,"epoch":1,"kind":"decision","ref":{"id":"D-1"}}),
+            "spawner leases authorize",
+        ),
+        ("record_run", journal_body(), "run-bound"),
+        (
+            "heartbeat",
+            json!({"key":KEY,"epoch":1}),
+            "require a valid run_id",
+        ),
+        (
+            "release",
+            json!({"key":KEY,"epoch":1}),
+            "require a valid run_id",
+        ),
+        (
+            "heartbeat",
+            json!({"key":KEY,"epoch":1,"run_id":super::SECOND}),
+            "run_id does not own",
+        ),
+        (
+            "release",
+            json!({"key":KEY,"epoch":1,"run_id":super::SECOND}),
+            "run_id does not own",
+        ),
+    ] {
+        let error = send(verb, body).unwrap_err();
+        assert!(error.contains(reason), "{verb}: {error}");
+        assert_eq!(snapshot(fixture), before, "{verb}");
+    }
+    assert_eq!(
+        send("heartbeat", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap()["epoch"],
+        1
+    );
+    let batch = send(
+        "heartbeat_batch",
+        json!({"claims":[{"key":KEY,"epoch":1}],"run_id":FIRST}),
+    )
+    .unwrap();
+    assert_eq!(batch["results"][0]["epoch"], 1);
+    assert_eq!(
+        send("release", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap()["key"],
+        KEY
+    );
+    assert_eq!(fixture.show(KEY)["state"], "open");
+    assert!(send("claim", json!({"key":KEY,"run_id":FIRST}))
+        .unwrap_err()
+        .contains("role 'spawner' may not"));
+}
+
+#[test]
+fn spawner_merge_locks_and_landing_stages_use_main_authorization() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_merge_locks_and_landing_stages_use_main_authorization",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    let login = spawner(&fixture);
+    let lock = |extra, body: Value| {
+        super::dispatch_extra(
+            &fixture,
+            &login,
+            "_request_write",
+            &[&py.text("locks").unwrap(), &py.json(&body).unwrap()],
+            extra,
+        )
+    };
+    for attempt in 1..=2 {
+        let acquired = lock(
+            "example%2Frepo/acquire",
+            json!({"owner":"fixture","ttl_s":60}),
+        )
+        .unwrap();
+        assert_eq!(acquired[0]["token"], attempt);
+        assert!(lock(
+            "example%2Frepo/release",
+            json!({"owner":acquired[0]["owner"],"token":0})
+        )
+        .unwrap_err()
+        .contains("conflict"));
+        assert!(lock("example%2Frepo/release", acquired[0].clone()).unwrap()[0].is_null());
+
+        let mut stage = json!({"action":"stage","key":KEY,"repo":"example/repo","batch_key":KEY,
+            "stage":"review","attempt":attempt,"head":"a".repeat(40),"started_at_ms":1,"ended_at_ms":2});
+        assert_eq!(
+            write(&fixture, &login, "land", stage.clone()).unwrap()["attempt"],
+            attempt
+        );
+        stage["action"] = json!("timeline");
+        assert!(write(&fixture, &login, "land", stage)
+            .unwrap_err()
+            .contains("forbidden"));
+        if attempt == 1 {
+            claim(&fixture, &login);
+        }
+    }
 }
 
 /// Refuse each malformed run binding through the Store's audited request path.
@@ -111,13 +235,18 @@ fn postgres_spawner_login_audits_invalid_run_ids() {
                 invalid["run_id"] = json!("bad/run");
                 for request in [body, mistyped, invalid] {
                     let error = write(fixture, &login, verb, request).unwrap_err();
-                    assert!(error.contains("require a valid run_id"), "{verb}: {error}");
+                    let reason = if verb == "heartbeat_batch" {
+                        "role 'spawner' may not do this"
+                    } else {
+                        "require a valid run_id"
+                    };
+                    assert!(error.contains(reason), "{verb}: {error}");
                 }
                 assert_eq!(
                     fixture.text_of(&format!(
                         "SELECT COUNT(*)::text FROM audit_log
                          WHERE actor='fixture-spawner' AND action='{verb}'
-                           AND code='forbidden' AND msg LIKE '%require a valid run_id%'"
+                           AND code='forbidden'"
                     )),
                     "3",
                     "{verb}"
@@ -187,10 +316,27 @@ fn claim(fixture: &Fixture<'_>, login: &Object<'_>) -> u64 {
 }
 
 /// Snapshot the exact stored row and the complete event stream for rollback assertions.
-fn snapshot(fixture: &Fixture<'_>) -> (String, String) {
+fn snapshot(fixture: &Fixture<'_>) -> (Value, Value) {
+    let py = fixture.py;
+    let builtins = py.module("builtins").unwrap();
+    let dict = builtins.attr("dict").unwrap();
+    let read = |statement| {
+        let rows = fixture
+            .conn
+            .method("execute", &[&py.text(statement).unwrap()])
+            .unwrap()
+            .method("fetchall", &[])
+            .unwrap();
+        let mapped = builtins.method("map", &[&dict, &rows]).unwrap();
+        builtins
+            .method("list", &[&mapped])
+            .unwrap()
+            .decode_json()
+            .unwrap()
+    };
     (
-        fixture.text_of("SELECT json_agg(items ORDER BY key)::text FROM items"),
-        fixture.text_of("SELECT json_agg(events ORDER BY seq)::text FROM events"),
+        read("SELECT * FROM items ORDER BY key"),
+        read("SELECT * FROM events ORDER BY seq"),
     )
 }
 
@@ -203,6 +349,7 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
         |fixture| {
             super::start_spawner_claims(fixture.py);
             let login = spawner(fixture);
+            scoped_worker(fixture);
             let original = claim(fixture, &login);
             fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
             let reopened = fixture
@@ -221,24 +368,26 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
             assert!(journal.contains("run-bound"), "{journal}");
             assert_eq!(snapshot(fixture), before, "record_run");
 
-            for verb in [
-                "park",
-                "complete",
-                "delegate",
-                "add_evidence",
-                "submit",
-                "edit_definition",
-                "close_on_decision",
-                "heartbeat",
-                "release",
+            for (verb, body) in [
+                (
+                    "park",
+                    json!({"card":KEY,"epoch":epoch,"exit_class":"check_fail"}),
+                ),
+                ("complete", json!({"card":KEY,"merged_sha":"a".repeat(40)})),
+                ("delegate", json!({"key":KEY,"worker":"fixture-worker"})),
+                (
+                    "add_evidence",
+                    json!({"key":KEY,"epoch":epoch,"kind":"decision","ref":{"id":"D-1"}}),
+                ),
+                ("submit", json!({"key":KEY,"epoch":epoch})),
+                (
+                    "close_on_decision",
+                    json!({"key":KEY,"epoch":epoch,"decision_ref":"D-1000"}),
+                ),
+                ("heartbeat", json!({"key":KEY,"epoch":epoch,"run_id":FIRST})),
+                ("release", json!({"key":KEY,"epoch":epoch,"run_id":FIRST})),
             ] {
-                let error = send(
-                    verb,
-                    json!({"key":KEY,"card":KEY,"epoch":epoch,"run_id":FIRST,
-                "worker":"fixture-worker","kind":"decision","ref":{"id":"D-1"},
-                "fields":{"depends_on":[]},"decision_ref":"D-1","exit_class":"check_fail"}),
-                )
-                .unwrap_err();
+                let error = send(verb, body).unwrap_err();
                 assert!(error.contains("forbidden"), "{verb}: {error}");
                 assert_eq!(snapshot(fixture), before, "{verb}");
             }
@@ -274,13 +423,7 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
             );
             let mut body = journal_body();
             body["key"] = json!("demo:ORPHAN");
-            let before = snapshot(fixture);
-            let missing_binding = send("record_run", body).unwrap_err();
-            assert!(
-                missing_binding.contains("spawner-held"),
-                "{missing_binding}"
-            );
-            assert_eq!(snapshot(fixture), before);
+            assert_eq!(send("record_run", body).unwrap()["key"], "demo:ORPHAN");
         },
     );
 }
@@ -311,58 +454,69 @@ fn postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item(
     with_postgres(
         module_path!(),
         "postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item",
-        |fixture| {
-            let py = fixture.py;
-            super::start_spawner_claims(py);
-            ready_routes(py, fixture);
-            let claimant = spawner(fixture);
-            let dispatcher = spawner_named(fixture, "fixture-dispatcher");
-            claim(fixture, &claimant);
-            fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
-            let reopened = fixture
-                .call(
-                    "reopen",
-                    "router",
-                    &[json!(KEY), json!("fixture reopen"), json!("D-1")],
-                )
-                .unwrap();
-            let epoch = reopened["epoch"].as_u64().unwrap();
-            let head = "b".repeat(40);
-            fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
-            fixture.sql(&format!("INSERT INTO evidence (key,epoch,kind,ref,verified,at)
-            VALUES ('{KEY}',{epoch},'commit+ci','{{\"commit\":\"{head}\"}}',1,'2027-01-01T00:00:00Z')"));
-            let request = dissent(epoch, &head);
-            let proof = fixture.root.path().join("proof");
-            let proof = proof.join(format!("{}-{}.json", "f".repeat(64), "a".repeat(64)));
-            pg_worker_core::run::record_io::atomic_write_private(
-                &proof,
-                json!([request]).to_string().as_bytes(),
-            )
-            .unwrap();
-            assert_eq!(
-                write(
-                    fixture,
-                    &dispatcher,
-                    "part_review_context",
-                    json!({"key":KEY})
-                )
-                .unwrap(),
-                json!({"key":KEY,"epoch":epoch,"round":1,"head":head})
-            );
-            let before = snapshot(fixture);
-            let error = write(fixture, &dispatcher, VERB, request).unwrap_err();
-            assert!(
-                error.contains("forbidden") && error.contains("spawner leases authorize"),
-                "{error}"
-            );
-            assert_eq!(snapshot(fixture), before);
-            assert_eq!(
-                fixture.text_of(
-                    "SELECT COUNT(*)::text FROM op_receipts WHERE verb='part_review_reconcile'"
-                ),
-                "0"
-            );
-        },
+        |fixture| check_configured_dispatcher(fixture, true),
+    );
+}
+
+#[test]
+fn spawner_login_disabled_dispatcher_cannot_reconcile_run_bound_item() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_login_disabled_dispatcher_cannot_reconcile_run_bound_item",
+    ) else {
+        return;
+    };
+    check_configured_dispatcher(&Fixture::unbound(&py), false);
+}
+
+fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
+    let py = fixture.py;
+    super::start_daemon_with_rules_without_serving(py, &json!({"spawner_claims_enabled":enabled}));
+    ready_routes(py, fixture);
+    let claimant = spawner(fixture);
+    let dispatcher = spawner_named(fixture, "fixture-dispatcher");
+    if enabled {
+        claim(fixture, &claimant);
+    } else {
+        restore_claim(fixture, &claimant);
+    }
+    let head = "b".repeat(40);
+    let epoch = fixture.show(KEY)["epoch"].as_u64().unwrap();
+    fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
+    fixture.sql(&format!(
+        r#"INSERT INTO evidence (key,epoch,kind,ref,verified,at)
+        VALUES ('{KEY}',{epoch},'commit+ci','{{"commit":"{head}"}}',1,'2027-01-01T00:00:00Z')"#
+    ));
+    let request = dissent(epoch, &head);
+    let proof = fixture.root.path().join("proof");
+    let proof = proof.join(format!("{}-{}.json", "f".repeat(64), "a".repeat(64)));
+    pg_worker_core::run::record_io::atomic_write_private(
+        &proof,
+        json!([request]).to_string().as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        write(
+            fixture,
+            &dispatcher,
+            "part_review_context",
+            json!({"key":KEY})
+        )
+        .unwrap(),
+        json!({ "key":KEY,"epoch":epoch,"round":1,"head":head })
+    );
+    let before = snapshot(fixture);
+    let error = write(fixture, &dispatcher, VERB, request).unwrap_err();
+    assert!(
+        error.contains("forbidden") && error.contains("spawner leases authorize"),
+        "{error}"
+    );
+    assert_eq!(snapshot(fixture), before);
+    assert_eq!(
+        fixture.text_of(
+            "SELECT CAST(COUNT(*) AS TEXT) FROM op_receipts WHERE verb='part_review_reconcile'"
+        ),
+        "0"
     );
 }
 

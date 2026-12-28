@@ -99,7 +99,7 @@ Malformed client input must never produce `500`.
 | `import_items`, `set_priority`, `add_evidence_router`, `waive_second_family`, `close_on_decision`, `set_legacy_state`, `migrate_descriptions`, `rehome`, `answer`, `set_kind`, `withdraw_review`, `reopen` | router |
 | `apply_ops` | router; `oversight` (only the narrow op grant below) |
 | `edit_definition`, `cancel` | router; l1 of the item's project (see state machine for limits) |
-| `claim` | l1 or worker scoped to the item's project, or an enabled spawner login with a [run binding](keeper-contract-v1-routes.md#claim-and-lease-rules) |
+| `claim` | l1 or worker scoped to the item's project, or the spawner for a run when issuance is enabled |
 | `delegate`, `heartbeat`, `submit`, `add_evidence` | the claimant, or the delegate (`delegate` itself: claimant only); `add_evidence` of kind `deploy` on an `open` item with a merged Plan-Item trailer commit: an l1 or worker scoped to the project (no run token) |
 | `release` | claimant or router |
 | `verdict` | reviewer scoped to the project |

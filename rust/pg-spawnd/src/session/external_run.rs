@@ -124,33 +124,7 @@ pub(super) fn restart_admitted(state: &Path, spec: &Value) -> io::Result<Value> 
             .ok_or_else(|| io::Error::other(format!("original fleet run is missing {key}")))?;
         admitted.insert(key.into(), value.clone());
     }
-    if let Some(epochs) = original.get("keeper_owned_epochs") {
-        let owner = original
-            .get("keeper_claim_run_id")
-            .unwrap_or(&original["run_id"]);
-        if !owner
-            .as_str()
-            .is_some_and(pg_worker_core::run::record::valid_run_id)
-        {
-            return Err(io::Error::other("invalid original Keeper claim run ID"));
-        }
-        admitted.insert("keeper_owned_epochs".into(), epochs.clone());
-        admitted.insert("keeper_claim_run_id".into(), owner.clone());
-    }
     Ok(Value::Object(admitted))
-}
-
-/// Renew inherited fleet claims under the run ID that took the saved epochs.
-pub(super) fn confirm_respawn_claims(admitted: &Value) -> io::Result<()> {
-    let epochs = crate::lane_claim::presented(&admitted["keeper_owned_epochs"])
-        .map_err(|error| io::Error::other(error.message))?;
-    if !epochs.is_empty() {
-        let owner = admitted["keeper_claim_run_id"]
-            .as_str()
-            .ok_or_else(|| io::Error::other("missing original Keeper claim run ID"))?;
-        crate::lane_keeper::renew_existing(owner, &epochs).map_err(io::Error::other)?;
-    }
-    Ok(())
 }
 
 /// Claim the keys of the checked launch before it starts; dropping the claims releases them.
@@ -176,14 +150,9 @@ pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Cl
 }
 
 /// Immediately before launch registration: check the lanes again, then claim.
-pub(super) fn recheck(cwd: &Path, admitted: &mut Value, run_id: &str) -> io::Result<Claims> {
+pub(super) fn recheck(cwd: &Path, admitted: &mut Value) -> io::Result<Claims> {
     recheck_with(cwd, admitted, check_writer_lanes)?;
-    let claims = claim(crate::lane_keeper::login(run_id), admitted)?;
-    if !claims.epochs().is_empty() {
-        admitted["keeper_owned_epochs"] = json!(claims.epochs());
-        admitted["keeper_claim_run_id"] = json!(run_id);
-    }
-    Ok(claims)
+    claim(crate::lane_keeper::login(None), admitted)
 }
 
 /// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The
@@ -213,7 +182,6 @@ pub(super) fn register(
     name: &str,
     host: &str,
     admitted: &Value,
-    run_id: &str,
 ) -> io::Result<Registered> {
     let state = spawner_state()?;
     let role = match args.role.rsplit('-').next().unwrap_or_default() {
@@ -226,10 +194,7 @@ pub(super) fn register(
         "harness":"claude", "requested_model":args.model, "effort":args.effort,
         "item_key":admission.fields["card"],
     });
-    for key in ADMITTED_FIELDS
-        .into_iter()
-        .chain(["keeper_owned_epochs", "keeper_claim_run_id"])
-    {
+    for key in ADMITTED_FIELDS {
         if let Some(value) = admitted.get(key) {
             record[key] = value.clone();
         }
@@ -239,7 +204,7 @@ pub(super) fn register(
     if let Some(parent) = args.option("parent").filter(|p| safe_name(p)) {
         record["parent_session"] = json!(parent);
     }
-    Registered::start_with_id(state, record, run_id)
+    Registered::start(state, record)
 }
 
 pub(crate) fn agent_roster() -> io::Result<Vec<Value>> {

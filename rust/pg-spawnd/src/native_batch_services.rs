@@ -26,6 +26,8 @@ const CLAIM_REPLAY_MISMATCH: &str =
 pub(super) struct Grant {
     pub(super) key: String,
     pub(super) epoch: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) run_bound: bool,
 }
 
 #[derive(Debug)]
@@ -355,6 +357,7 @@ impl Services {
                     grants.push(Grant {
                         key: item.clone(),
                         epoch,
+                        run_bound: row["run_id"] == self.run_id,
                     });
                 }
                 (None, Some(_)) => refused = true,
@@ -404,7 +407,7 @@ impl Services {
 
     /// Return one fenced epoch and confirm a release that did not report success.
     pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
-        let mut command = self.keeper_command("release", true);
+        let mut command = self.keeper_command("release", grant.run_bound);
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
@@ -447,8 +450,7 @@ impl Services {
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
-        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
-        if claim.claim != key(&encoded) {
+        if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
         self.verify(items, &grants)
@@ -476,7 +478,12 @@ impl Services {
         {
             return Err("saved claims do not match the ordered batch items".into());
         }
-        let mut command = self.keeper_command("heartbeat-batch", true);
+        // A Keeper claim batch runs under one login, so it has one lease transport.
+        let run_bound = grants.first().is_some_and(|grant| grant.run_bound);
+        if grants.iter().any(|grant| grant.run_bound != run_bound) {
+            return Err("saved claims do not use the same lease transport".into());
+        }
+        let mut command = self.keeper_command("heartbeat-batch", run_bound);
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }

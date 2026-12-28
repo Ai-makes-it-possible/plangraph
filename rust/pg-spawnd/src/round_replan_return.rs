@@ -99,6 +99,7 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         pg_spawnd::lane_claim::presented(&original["keeper_owned_epochs"])
             .map_err(|_| missing())?,
     );
+    let mut bound: std::collections::BTreeSet<_> = owned.keys().cloned().collect();
     if let Some(admission) =
         chain_record::read::<Admission>(state, run_id).map_err(|_| missing())?
     {
@@ -109,6 +110,11 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
                 .get(&key)
                 .copied()
                 .ok_or_else(missing)?;
+            if admission.detail.run_bound {
+                bound.insert(key.clone());
+            } else {
+                bound.remove(&key);
+            }
             owned.insert(key, epoch);
         }
     }
@@ -125,7 +131,7 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         if !crate::records::valid_item(&key) || !epoch.as_u64().is_some_and(|e| e > 0) {
             return Err(missing());
         }
-        let owner = owned.contains_key(&key).then_some(acquiring_run);
+        let owner = bound.contains(&key).then_some(acquiring_run);
         let previous = &job["claims"][&key];
         claims.insert(
             key,

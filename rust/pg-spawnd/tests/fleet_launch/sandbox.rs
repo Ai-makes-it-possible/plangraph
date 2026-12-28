@@ -182,7 +182,7 @@ impl Sandbox {
 
     fn configure_launcher(&self, cmd: &mut Command, rust: bool) {
         if rust {
-            cmd.args([env!("CARGO_BIN_EXE_pg-spawnd"), "session"]);
+            cmd.arg(crate::spawnd_env::spawnd_binary()).arg("session");
         } else {
             cmd.arg(&self.launcher);
         }
@@ -204,7 +204,11 @@ impl Sandbox {
             .join("bin/fleet-launch");
         fs::create_dir_all(target.parent().unwrap()).unwrap();
         self.install_destination(target);
-        symlink(env!("CARGO_BIN_EXE_pg-spawnd"), self.path("bin/pg-spawnd")).unwrap();
+        symlink(
+            crate::spawnd_env::spawnd_binary(),
+            self.path("bin/pg-spawnd"),
+        )
+        .unwrap();
     }
 
     pub fn deliver(&self, encoded: &str, payload: &Value) -> Output {
@@ -277,7 +281,7 @@ impl Sandbox {
 
     pub fn direct_launch(&self, role: &str, rust: bool) -> Command {
         let mut cmd = if rust {
-            let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+            let mut command = Command::new(crate::spawnd_env::spawnd_binary());
             command.arg("session");
             command
         } else {

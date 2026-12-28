@@ -8,10 +8,21 @@ use std::{fs, process::Stdio};
 const KEEPER: &str = r#"#!/bin/sh
 test -n "$FIXTURE_ROOT" || exit 0
 cat >/dev/null
-for last do :; done
+for last do
+    case "$last" in '{'*) body=$last;; esac
+done
 printf '%s\n' "$last" >> "$FIXTURE_ROOT/calls"
 case "$last" in
-  */v1/claim*) printf '{"epoch":4}' ;;
+  */v1/claim*)
+    case "$body" in
+      *run_id*) touch "$FIXTURE_ROOT/run-bound-claim";;
+    esac
+    if [ "$FIXTURE_FLEET_NO_LEGACY_CLAIM" = 1 ] && [ ! -e "$FIXTURE_ROOT/run-bound-claim" ]; then
+      printf '{"error":"bad_state","msg":"dependencies unfinished"}'
+    else
+      printf '{"epoch":4}'
+    fi ;;
+
   */v1/show) printf '{"state":"open","work_exists":{"lanes":[]}}' ;;
   *) printf '{}' ;;
 esac
@@ -50,6 +61,10 @@ fn launch(
     let out = command.output().unwrap();
     assert_eq!(out.status.code(), Some(exit_code), "{out:?}");
     let calls = fs::read_to_string(s.path("calls")).unwrap_or_default();
+    assert!(
+        !s.path("run-bound-claim").exists(),
+        "fleet launch left a run-bound claim"
+    );
     (calls.contains("/v1/claim"), calls.contains("/v1/release"))
 }
 
@@ -64,6 +79,14 @@ fn unresolved_job(s: &Sandbox) {
 }
 
 pub fn check(launcher: &Launcher) {
+    let started = launch(launcher, 0, |_, command| {
+        command.env("FIXTURE_FLEET_NO_LEGACY_CLAIM", "1");
+    });
+    assert_eq!(
+        started,
+        (true, false),
+        "the fleet start tolerates an ordinary claim refusal"
+    );
     let stopped = launch(launcher, 2, |s, _| unresolved_job(s));
     assert_eq!(stopped, (true, true), "a stopped job gives its claim back");
     let unacknowledged = launch(launcher, 2, |s, _| {

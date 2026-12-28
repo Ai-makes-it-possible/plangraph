@@ -4,7 +4,6 @@ mod items;
 use super::super::CLAIM_RUN_ENV;
 use super::{
     batch::{invoke, keywords, method},
-    claim_activity::previously_claimed,
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
@@ -22,6 +21,8 @@ static ROLE: MethodDef = method(c"native_spawner_lease_role", require_role);
 static PREPARE: MethodDef = method(c"native_spawner_lease_preflight", prepare);
 static COMMIT: MethodDef = keywords(c"native_spawner_lease_commit", commit);
 static APPEND: MethodDef = keywords(c"native_spawner_lease_event", append);
+static ACTOR: MethodDef = method(c"native_spawner_claim_actor", actor);
+static DECISION: MethodDef = method(c"native_spawner_claim_decision", decision);
 static CLIENT: MethodDef = keywords(c"native_spawner_lease_client", client);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -91,32 +92,23 @@ pub(super) fn install_lease_fences(py: &Python, store: &Object<'_>) -> Result<()
 }
 
 /// Add run checks at the existing write seams before opening the HTTP listener.
-pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
+pub(super) fn install(py: &Python, store: &Object<'_>, enabled: bool) -> Result<()> {
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     py.bind_method(&handler, "_request_write", &REQUEST)?;
-    for (name, hook) in [("_commit_claim", &COMMIT), ("_append", &APPEND)] {
+    for (name, hook) in [
+        ("_commit_claim", &COMMIT),
+        ("_append", &APPEND),
+        ("_actor_or_delegate", &ACTOR),
+    ] {
         py.bind_method(store, name, hook)?;
     }
+    let decision_close = py.module("plangraph.keeper.store_decision_close")?;
+    let authorize = py.scoped_callable(&DECISION, &decision_close.attr("_authorize")?)?;
+    decision_close.set("_authorize", &authorize)?;
     let require = py.scoped_callable(&ROLE, &store.attr("_require_role")?)?;
     let descriptor = py.module("builtins")?.method("staticmethod", &[&require])?;
     store.set("_require_role", &descriptor)?;
-    store.set(ENABLED_MARKER, &py.json(&true)?)
-}
-
-/// Preserve existing bus, receipt and operational telemetry rights.
-fn other_write(name: &str) -> bool {
-    matches!(
-        name,
-        "ack_message"
-            | "admit_seat_verdict"
-            | "governor_override"
-            | "post_message"
-            | "record_run"
-            | "record_spawn_attempt"
-            | "part_review_context"
-            | "part_review_receipts"
-            | crate::keeper_outbox::part_credit::VERB
-    )
+    store.set(ENABLED_MARKER, &py.json(&enabled)?)
 }
 
 /// Audit invalid spawner writes and bind the run before replay or dispatch.
@@ -129,15 +121,27 @@ unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let verb = args.tuple_at(1)?;
         let name = py.decode(&verb)?;
         let Some(kind) = Verb::from_name(&name) else {
-            if other_write(&name) {
-                return original.forward_keywords(&args, kwargs);
-            }
-            return refuse_write(py, &args, &verb, &principal, LEASE_ONLY);
+            return original.forward_keywords(&args, kwargs);
         };
+        let issuing = matches!(kind, Verb::Claim | Verb::ClaimBatch);
+        if issuing
+            && !args
+                .tuple_at(0)?
+                .attr("server")?
+                .attr("store")?
+                .attr_or_none(ENABLED_MARKER)?
+                .truth()?
+        {
+            return original.forward_keywords(&args, kwargs);
+        }
         let body = args.tuple_at(2)?;
         let builtins = py.module("builtins")?;
         if !is_dict(&builtins, &body)? {
-            return refuse_write(py, &args, &verb, &principal, RUN_REQUIRED);
+            return if issuing {
+                refuse_write(py, &args, &verb, &principal, RUN_REQUIRED)
+            } else {
+                original.forward_keywords(&args, kwargs)
+            };
         }
         let raw = body.method("get", &[&py.text("run_id")?])?;
         let run_id = if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
@@ -145,9 +149,16 @@ unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         } else {
             String::new()
         };
-        if !valid_run_id(&run_id) {
+        let run_id = if valid_run_id(&run_id) {
+            run_id
+        } else if issuing {
             return refuse_write(py, &args, &verb, &principal, RUN_REQUIRED);
-        }
+        } else if kind == Verb::HeartbeatBatch {
+            return original.forward_keywords(&args, kwargs);
+        } else {
+            // Single renewals and releases of legacy claims need no run ID.
+            String::new()
+        };
         let lease = Lease {
             principal: principal.value as usize,
             verb: kind,
@@ -318,7 +329,8 @@ unsafe extern "C" fn prepare(original: Raw, args: Raw) -> Raw {
 unsafe extern "C" fn commit(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let principal = args.tuple_at(1)?;
-        if lease(&principal).is_some() {
+        let request = lease(&principal);
+        if request.is_some() {
             let store = args.tuple_at(0)?;
             let key = args.tuple_at(2)?;
             let Some(item) = store.attr("_get_or_refuse")?.call_unprinted(&[&key], &[])? else {
@@ -333,11 +345,46 @@ unsafe extern "C" fn commit(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 return Ok(None);
             }
         }
-        original.forward_keywords(&args, kwargs)
+        let reply = original.forward_keywords(&args, kwargs)?;
+        if let (Some(request), Some(reply)) = (request, &reply) {
+            reply.method(
+                "__setitem__",
+                &[&py.text("run_id")?, &py.text(&request.run_id)?],
+            )?;
+        }
+        Ok(reply)
     })
 }
 
-/// Check earlier use and attach the run to the event before the hash and insert.
+/// Keep claimant permissions separate from lease renewal and the normal holder check.
+unsafe extern "C" fn actor(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let principal = args.tuple_at(1)?;
+        if is_spawner(py, &principal)?
+            && !lease(&principal).is_some_and(|request| {
+                matches!(request.verb, Verb::Heartbeat | Verb::HeartbeatBatch)
+            })
+            && !legacy_item(py, &args.tuple_at(0)?, &args.tuple_at(2)?)?
+        {
+            return Ok(None);
+        }
+        original.forward_preserving_error(&args, || Ok(()))
+    })
+}
+
+/// A decision close has its own claimant permission inside its write transaction.
+unsafe extern "C" fn decision(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        if is_spawner(py, &args.tuple_at(1)?)?
+            && !legacy_item(py, &args.tuple_at(0)?, &args.tuple_at(2)?)?
+        {
+            return Ok(None);
+        }
+        original.forward_preserving_error(&args, || Ok(()))
+    })
+}
+
+/// Attach the run to the acquisition and fence writes with independent holder checks.
 unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let principal = args.tuple_at(1)?;
@@ -345,30 +392,23 @@ unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             let kind = py.decode(&args.tuple_at(3)?)?;
             let store = args.tuple_at(0)?;
             if let Some(request) = lease(&principal).filter(|_| kind == "claimed") {
-                let key = py.decode(&args.tuple_at(2)?)?;
-                let Some(retired) = previously_claimed(py, &store, &key, &request.run_id)? else {
-                    return Ok(None);
-                };
-                if retired {
-                    return refused(
-                        py,
-                        "conflict",
-                        &format!("{key}: this run already held a claim"),
-                    );
-                }
                 args.tuple_at(4)?.method(
                     "__setitem__",
                     &[&py.text("run_id")?, &py.text(&request.run_id)?],
                 )?;
-            } else if kind == "run_recorded" {
-                // The established completion sink may still journal runs on handed-over claims.
+            } else if matches!(kind.as_str(), "delegated" | "item_defined" | "run_recorded") {
                 let Some(item) = store
                     .attr("_get_or_refuse")?
                     .call_unprinted(&[&args.tuple_at(2)?], &[])?
                 else {
                     return Ok(None);
                 };
-                if !items::legacy_journal(py, &store, &item)? {
+                let allowed = if kind == "run_recorded" {
+                    items::legacy_journal(py, &store, &item)?
+                } else {
+                    legacy_item(py, &store, &item)?
+                };
+                if !allowed {
                     return Ok(None);
                 }
             }

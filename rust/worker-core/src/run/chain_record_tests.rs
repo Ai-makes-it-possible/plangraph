@@ -28,6 +28,7 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     };
     let detail = Admission {
         launch_claimed: Default::default(),
+        run_bound: false,
         implicit_launch: None,
         claimant: "fixture-principal".into(),
         epochs: BTreeMap::from([("fixture:ONE".into(), 7)]),

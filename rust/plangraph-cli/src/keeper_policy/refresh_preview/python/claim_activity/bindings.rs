@@ -18,39 +18,16 @@ pub(in super::super) fn last_claim_binding(
     let Some(cursor) = events(py, store, &claim.key, Selection::ClaimHistory)? else {
         return Ok(None);
     };
-    loop {
-        match next_event(py, &cursor)? {
-            Some(Some(event)) if event.payload["claimed_by"] == holder => {
-                return Ok(Some(event.payload["run_id"].as_str().map(|run_id| {
-                    RunBinding {
-                        run_id: run_id.to_owned(),
-                        epoch: event.payload["epoch"].as_i64(),
-                    }
-                })));
-            }
-            Some(Some(_)) => {}
-            Some(None) => return Ok(Some(None)),
-            None => return Ok(None),
-        }
-    }
-}
-
-/// Detect earlier claims by this run on this item inside the new claim transaction.
-pub(in super::super) fn previously_claimed(
-    py: &Python,
-    store: &Object<'_>,
-    key: &str,
-    run_id: &str,
-) -> Result<Option<bool>> {
-    let Some(cursor) = events(py, store, key, Selection::ClaimHistory)? else {
+    let Some(event) = next_event(py, &cursor)? else {
         return Ok(None);
     };
-    loop {
-        match next_event(py, &cursor)? {
-            Some(Some(event)) if event.payload["run_id"] == run_id => return Ok(Some(true)),
-            Some(Some(_)) => {}
-            Some(None) => return Ok(Some(false)),
-            None => return Ok(None),
-        }
-    }
+    let binding = event
+        .filter(|event| event.kind == "claimed" && event.payload["claimed_by"] == holder)
+        .and_then(|event| {
+            Some(RunBinding {
+                run_id: event.payload["run_id"].as_str()?.to_owned(),
+                epoch: event.payload["epoch"].as_i64(),
+            })
+        });
+    Ok(Some(binding))
 }

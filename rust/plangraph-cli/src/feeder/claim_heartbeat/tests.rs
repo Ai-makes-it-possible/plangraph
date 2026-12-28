@@ -5,6 +5,8 @@ use std::cell::RefCell;
 struct Fake {
     items: Vec<Value>,
     sent: RefCell<Vec<Vec<(String, u64)>>>,
+    run_ids: RefCell<Vec<Value>>,
+    role: &'static str,
     refuse: &'static str,
     /// The renewal call with this index gets no reply.
     lose: Option<usize>,
@@ -17,6 +19,8 @@ impl Fake {
         Self {
             items,
             sent: RefCell::default(),
+            run_ids: RefCell::default(),
+            role: "l1",
             refuse: "",
             lose: None,
             answer: None,
@@ -27,10 +31,12 @@ impl Fake {
 impl Transport for Fake {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
         match verb {
-            "whoami?fmt=json" => Ok(json!({"name":"plan-order","role":"l1"})),
+            "whoami?fmt=json" => Ok(json!({"name":"plan-order","role":self.role})),
             "snapshot?fmt=json" => Ok(json!({"items":self.items})),
             "heartbeat_batch" => {
-                let claims: Vec<(String, u64)> = body.unwrap()["claims"]
+                let body = body.unwrap();
+                self.run_ids.borrow_mut().push(body["run_id"].clone());
+                let claims: Vec<(String, u64)> = body["claims"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -230,4 +236,35 @@ fn claim_heartbeat_never_reports_an_unusable_reply_as_renewed() {
             "{report}"
         );
     }
+}
+
+#[test]
+fn claim_heartbeat_sends_only_the_acquiring_run_for_a_spawner_epoch() {
+    let mut keeper = Fake::new(vec![
+        claim("fixture:A", 4, "plan-order", LEASE),
+        claim("fixture:B", 8, "plan-order", LEASE),
+        claim("fixture:C", 3, "plan-order", LEASE),
+        claim("fixture:D", 9, "plan-order", LEASE),
+    ]);
+    keeper.role = "spawner";
+    let mut first = run_row("run-first", "fixture:A", "running");
+    first["keeper_owned_epochs"] = json!({"fixture:A":4,"fixture:C":2});
+    let mut second = run_row("run-second", "fixture:B", "running");
+    second["keeper_owned_epochs"] = json!({"fixture:B":8});
+    let mut presented = run_row("run-presented", "fixture:D", "running");
+    presented["claim_epochs"] = json!({"fixture:D":9});
+    let mut proof = Proof::default();
+    listed_runs(Ok(json!({"runs":[first,second,presented]})), &mut proof);
+    let (report, code) = tick(&keeper, proof, &allowed(), now());
+    assert_eq!(code, 0);
+    assert_eq!(
+        keeper.run_ids.into_inner(),
+        [json!("run-first"), json!("run-second")]
+    );
+    assert_eq!(
+        keeper.sent.into_inner(),
+        [vec![("fixture:A".into(), 4)], vec![("fixture:B".into(), 8)]]
+    );
+    assert_eq!(outcomes(&report)["fixture:C"], "inactive");
+    assert_eq!(outcomes(&report)["fixture:D"], "inactive");
 }

@@ -345,6 +345,7 @@ fn start(
                 claimant: claimant.clone(),
                 implicit_launch: implicit.map(str::to_owned),
                 launch_claimed: Some(items.iter().cloned().collect()),
+                run_bound: grants.iter().any(|grant| grant.run_bound),
                 epochs: grants
                     .iter()
                     .map(|grant| (grant.key.clone(), grant.epoch))
@@ -459,6 +460,7 @@ mod tests {
                             },
                             detail: Admission {
                                 launch_claimed: Some(["demo:ONE".into()].into()),
+                                run_bound: false,
                                 implicit_launch: None,
                                 claimant: "fixture-principal".into(),
                                 epochs: [("demo:ONE".into(), 7)].into(),

@@ -1,3 +1,3 @@
 - Native Keeper can grant spawner logins a run-bound claim, renewal and release right. The new setting defaults to off.
 - Keeper records the acquiring run in the claim event and audits lease requests that lack a valid run ID.
-- The Rust spawner sends the acquiring run ID on its own lease requests and recovers it from saved admissions after restart.
+- The Rust spawner sends the acquiring run ID on its own lease requests and recovers it from saved admissions after restart. Issuance can be disabled while the same runs continue to renew and return existing claims. A resumed run can take a new epoch after its earlier lease is returned or reaped.

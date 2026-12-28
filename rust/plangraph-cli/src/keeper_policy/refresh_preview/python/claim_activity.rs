@@ -2,7 +2,7 @@
 mod bindings;
 mod watchdog;
 
-pub(super) use bindings::{last_claim_binding, previously_claimed};
+pub(super) use bindings::last_claim_binding;
 
 #[cfg(test)]
 pub(super) use watchdog::evaluate;
@@ -141,18 +141,23 @@ fn events<'py>(
     selection: Selection,
 ) -> Result<Option<Object<'py>>> {
     let key = py.text(key)?;
-    let (filter, params) = match selection {
+    let (filter, params, suffix) = match selection {
         Selection::WorkWindow => (
             "seq >= (SELECT MAX(seq) FROM events WHERE key=?
                      AND type IN ('claimed','item_reopened','legacy_state_set'))
              AND type IN ('claimed','item_reopened','legacy_state_set','item_defined',
                           'changes_requested','review_withdrawn')",
             py.arguments(&[&key, &key])?,
+            "",
         ),
-        Selection::ClaimHistory => ("type='claimed'", py.arguments(&[&key])?),
+        Selection::ClaimHistory => (
+            "type IN ('claimed','legacy_state_set')",
+            py.arguments(&[&key])?,
+            " LIMIT 1",
+        ),
     };
     let sql = format!(
-        "SELECT seq,ts,type,payload FROM events WHERE key=? AND {filter} ORDER BY seq DESC"
+        "SELECT seq,ts,type,payload FROM events WHERE key=? AND {filter} ORDER BY seq DESC{suffix}"
     );
     store
         .attr("conn")?

@@ -41,9 +41,7 @@ pub fn run_keeper_daemon(
     super::claim_activity::install(&py, &store, &data)?;
     super::batch_graph::install(&py)?;
     super::spawner_claims::install_lease_fences(&py, &store)?;
-    if spawner_claims {
-        super::spawner_claims::install(&py, &store)?;
-    }
+    super::spawner_claims::install(&py, &store, spawner_claims)?;
     let ready = py.daemon_ready(&settings)?;
     py.call_daemon(&config, &ready)
 }

@@ -1447,6 +1447,7 @@ jobs:
             ${FIXTURE_NAMESPACE:-} cargo nextest run "${source[@]}" --no-tests=fail \
               -E '(package(pg-spawnd) & kind(test))
                   | (package(pg-spawnd) & kind(bin) & test(=review_retry::cargo_tests::postgres_review_checkout_lifecycle))
+                  | (package(pg-spawnd) & kind(bin) & test(=native_writer_host::launch_claim::regression_tests::postgres::postgres_spawner_batch_claims_renews_and_releases_after_restart))
                   | (package(pg-worker-core) & kind(lib) & (
                     test(=work_copies::store::alpha_regression_registry_waits_past_sql_timeouts_for_checkout_lock)
                     | test(=work_copies::tests::postgres_tracks_creation_use_removal_and_vanishing_across_connections)

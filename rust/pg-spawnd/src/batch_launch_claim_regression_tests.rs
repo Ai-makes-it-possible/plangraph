@@ -74,7 +74,11 @@ case "$1" in
     show) cat item;;
     claim-batch)
         printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
-        printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
+        if [ "$PG_LAUNCH_CLAIM_RUN_BOUND" = 1 ]; then
+            printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}' "$PG_CLAIM_RUN_ID"
+        else
+            printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+        fi;;
     heartbeat-batch)
         printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
         printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;

@@ -1,8 +1,8 @@
 //! Keep run-bound ownership intact across changes to an item's lease epoch.
 use super::super::claim_activity::last_claim_binding;
 use super::{
-    invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result,
-    ENABLED_MARKER, LEASE_ONLY,
+    invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result, Verb,
+    LEASE_ONLY, RUN_REQUIRED,
 };
 use crate::keeper_policy::claim_activity::Claim;
 
@@ -14,9 +14,6 @@ pub(in super::super) fn legacy_item(
     store: &Object<'_>,
     item: &Object<'_>,
 ) -> Result<bool> {
-    if !store.attr_or_none(ENABLED_MARKER)?.truth()? {
-        return Ok(true);
-    }
     require_legacy(py, store, item, "forbidden", LEASE_ONLY)
 }
 
@@ -27,7 +24,7 @@ pub(super) fn legacy_journal(py: &Python, store: &Object<'_>, item: &Object<'_>)
         store,
         item,
         "conflict",
-        "a run-bound or spawner-held claim bars completion journal entries",
+        "a run-bound claim bars completion journal entries",
     )
 }
 
@@ -40,23 +37,10 @@ fn require_legacy(
     message: &str,
 ) -> Result<bool> {
     let claim: Claim = item.decode_json()?;
-    let Some(holder) = claim.claimed_by.as_deref() else {
-        return Ok(true);
-    };
-    let Some(binding) = last_claim_binding(py, store, &claim)? else {
-        return Ok(false);
-    };
-    if binding.is_none() {
-        let Some(principal) = py
-            .module("plangraph.keeper.auth")?
-            .attr("get_principal")?
-            .call_unprinted(&[&store.attr("conn")?, &py.text(holder)?], &[])?
-        else {
-            return Ok(false);
-        };
-        if !is_spawner(py, &principal)? {
-            return Ok(true);
-        }
+    match last_claim_binding(py, store, &claim)? {
+        Some(None) => return Ok(true),
+        None => return Ok(false),
+        Some(Some(_)) => {}
     }
     refused(py, code, message)?;
     Ok(false)
@@ -88,28 +72,29 @@ fn check(
         return Ok(true);
     }
     let claim: Claim = item.decode_json()?;
-    let enabled = store.attr_or_none(ENABLED_MARKER)?.truth()?;
+    let request = lease(principal);
     let name = py.decode(&principal.attr("name")?)?;
-    if claim.claimed_by.as_deref() == Some(&name) {
-        let Some(binding) = last_claim_binding(py, store, &claim)? else {
-            return Ok(false);
-        };
-        match (binding, lease(principal)) {
-            (None, _) if !enabled => return Ok(true),
-            (Some(binding), Some(request))
-                if binding.epoch == Some(claim.epoch) && binding.run_id == request.run_id =>
-            {
-                return Ok(true);
-            }
-            _ => {}
+    let Some(binding) = last_claim_binding(py, store, &claim)? else {
+        return Ok(false);
+    };
+    let reason = match (binding, request) {
+        (None, Some(request)) if request.verb == Verb::HeartbeatBatch => {
+            format!("{}: run_id does not own this claim epoch", claim.key)
         }
-    } else if !enabled {
-        return Ok(true);
-    }
-    refused(
-        py,
-        "forbidden",
-        &format!("{}: run_id does not own this claim epoch", claim.key),
-    )?;
+        (None, _) => return Ok(true),
+        (Some(_), None) => format!("{}: {RUN_REQUIRED}", claim.key),
+        (Some(_), Some(request)) if request.run_id.is_empty() => {
+            format!("{}: {RUN_REQUIRED}", claim.key)
+        }
+        (Some(binding), Some(request))
+            if claim.claimed_by.as_deref() == Some(name.as_str())
+                && binding.epoch == Some(claim.epoch)
+                && binding.run_id == request.run_id =>
+        {
+            return Ok(true);
+        }
+        _ => format!("{}: run_id does not own this claim epoch", claim.key),
+    };
+    refused(py, "forbidden", &reason)?;
     Ok(false)
 }

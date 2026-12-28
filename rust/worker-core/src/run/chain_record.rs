@@ -69,6 +69,9 @@ pub struct Admission {
     /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_claimed: Option<BTreeSet<String>>,
+    /// The acquiring run must be sent on lease writes for these grants.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub run_bound: bool,
     /// Identifies retries of the same card and brief when the caller supplied no batch ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_launch: Option<String>,
@@ -85,6 +88,11 @@ impl Step for Admission {
 
     fn valid(&self, common: &Common) -> bool {
         nonblank(&self.claimant)
+            && (!self.run_bound
+                || self
+                    .launch_claimed
+                    .as_ref()
+                    .is_some_and(|keys| keys.len() == self.epochs.len()))
             && nonblank(&self.computer)
             && self
                 .branch

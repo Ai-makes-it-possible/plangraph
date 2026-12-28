@@ -669,6 +669,7 @@ mod tests {
                 detail: Admission {
                     implicit_launch: None,
                     launch_claimed: Some(["demo:ONE".into()].into()),
+                    run_bound: false,
                     claimant: "fixture".into(),
                     epochs: [("demo:ONE".into(), 7)].into(),
                     computer: "fixture".into(),

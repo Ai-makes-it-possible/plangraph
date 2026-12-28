@@ -83,10 +83,20 @@ fn dispatch(
     method: &str,
     inputs: &[&Object<'_>],
 ) -> Result<Value, String> {
+    dispatch_extra(fixture, principal, method, inputs, "")
+}
+
+fn dispatch_extra(
+    fixture: &Fixture<'_>,
+    principal: &Object<'_>,
+    method: &str,
+    inputs: &[&Object<'_>],
+    extra: &str,
+) -> Result<Value, String> {
     let py = fixture.py;
     let mut args = inputs.to_vec();
     args.push(principal);
-    let extra = py.text("").unwrap();
+    let extra = py.text(extra).unwrap();
     if method == "_request_write" {
         args.push(&extra);
     }
@@ -174,22 +184,20 @@ fn spawner_login_ignores_out_of_range_numbers_outside_run_id() {
 
 /// A malformed item key is audited as validation rather than bound into SQL.
 #[test]
-fn spawner_login_audits_malformed_submit_key() {
+fn spawner_login_audits_malformed_claim_key() {
     with_postgres(
         module_path!(),
-        "spawner_login_audits_malformed_submit_key",
+        "spawner_login_audits_malformed_claim_key",
         |fixture| {
             let py = fixture.py;
             start_spawner_claims(py);
-            let body = py
-                .json(&json!({"key":{},"epoch":1,"run_id":FIRST}))
-                .unwrap();
-            let error = send_body(fixture, "submit", &body).unwrap_err();
+            let body = py.json(&json!({"key":{}})).unwrap();
+            let error = send_body(fixture, "claim", &body).unwrap_err();
             assert!(error.contains("validation"), "{error}");
             assert_eq!(
                 fixture.text_of(
                     "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log \
-        WHERE action='submit' AND code='validation' AND key IS NULL"
+        WHERE action='claim' AND code='validation' AND key IS NULL"
                 ),
                 "1"
             );
@@ -345,24 +353,23 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
                         matches!(&after, Err(error) if error.contains("conflict") && error.contains("run-bound")),
                         "{verb}: {after:?}"
                     );
+                } else if verb == "heartbeat_batch" {
+                    assert!(
+                        matches!(&after, Err(error) if error.contains("role 'spawner' may not")),
+                        "{verb}: {after:?}"
+                    );
                 } else if matches!(
                     verb.as_str(),
-                    "part_review_context" | "part_review_receipts" | "part_review_reconcile"
+                    "claim" | "claim_batch" | "heartbeat" | "release"
                 ) {
                     assert!(
-                        matches!(&after, Err(error) if !error.contains("spawner leases authorize")),
+                        matches!(&after, Err(error) if error.contains("forbidden") && error.contains("require a valid run_id")),
                         "{verb}: {after:?}"
                     );
                 } else {
-                    let message = match verb.as_str() {
-                        "claim" | "claim_batch" | "heartbeat" | "heartbeat_batch" | "release" => {
-                            "require a valid run_id"
-                        }
-                        _ => "spawner leases authorize claim, renewal and release only",
-                    };
                     assert!(
-                        matches!(&after, Err(error) if error.contains("forbidden") && error.contains(message)),
-                        "{verb}: {after:?}"
+                        after.is_err(),
+                        "{verb} succeeded with the incomplete fixture body: {after:?}"
                     );
                 }
             }
@@ -378,6 +385,17 @@ fn postgres_spawner_login_claims_and_fences_its_run() {
         "postgres_spawner_login_claims_and_fences_its_run",
         exercise,
     );
+}
+
+#[test]
+fn sqlite_spawner_login_claims_and_fences_its_run() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "sqlite_spawner_login_claims_and_fences_its_run",
+    ) else {
+        return;
+    };
+    exercise(&Fixture::unbound(&py));
 }
 
 /// Apply the spec and predecessor checks using the production PostgreSQL schema.
@@ -469,9 +487,7 @@ fn exercise(fixture: &Fixture<'_>) {
     for (verb, body) in [
         ("claim", json!({"key":KEY})),
         ("claim_batch", json!({"keys":[KEY]})),
-        ("heartbeat", json!({"key":KEY,"epoch":1})),
         ("heartbeat_batch", json!({"claims":[{"key":KEY,"epoch":1}]})),
-        ("release", json!({"key":KEY,"epoch":1})),
     ] {
         assert!(send(&token, verb, body).unwrap_err().contains("forbidden"));
     }
@@ -529,9 +545,13 @@ fn exercise(fixture: &Fixture<'_>) {
     assert_eq!(
         fixture.text_of(
             "SELECT CAST(COUNT(*) AS TEXT) FROM audit_log \
-        WHERE action='park' AND code='forbidden' AND key IS NOT NULL"
+        WHERE action='worker_park' AND code='forbidden' AND key IS NOT NULL"
         ),
         "1"
+    );
+    fixture.sql(
+        r#"INSERT INTO principals(name,role,projects,active)
+           VALUES('some-worker','worker','["demo"]',1)"#,
     );
     for (verb, mut body) in [
         ("delegate", json!({"worker":"some-worker"})),
@@ -540,8 +560,7 @@ fn exercise(fixture: &Fixture<'_>) {
             json!({"kind":"decision","ref":{"id":"D-1"}}),
         ),
         ("submit", json!({})),
-        ("edit_definition", json!({"fields":{"depends_on":[]}})),
-        ("close_on_decision", json!({"decision_ref":"D-1"})),
+        ("close_on_decision", json!({"decision_ref":"D-1000"})),
     ] {
         body["key"] = json!(KEY);
         body["epoch"] = json!(epoch);
@@ -613,11 +632,25 @@ fn exercise(fixture: &Fixture<'_>) {
     );
     assert_eq!(replay(), json!([claim, true]));
     assert_eq!(fixture.show(KEY)["state"], "open");
-    assert!(send(&token, "claim", json!({"key":KEY,"run_id":FIRST}))
-        .unwrap_err()
-        .contains("conflict"));
+    let resumed = send(&token, "claim_batch", json!({"keys":[KEY],"run_id":FIRST})).unwrap();
+    assert_eq!(resumed["results"][0]["epoch"], epoch + 1);
+    assert_eq!(replay(), json!([claim, true]));
+    for verb in ["heartbeat", "release"] {
+        let late = send(
+            &token,
+            verb,
+            json!({"key":KEY,"epoch":epoch,"run_id":FIRST}),
+        );
+        assert!(late.unwrap_err().contains("epoch_stale"));
+    }
+    send(
+        &token,
+        "release",
+        json!({"key":KEY,"epoch":epoch+1,"run_id":FIRST}),
+    )
+    .unwrap();
     let batch = send(&token, "claim_batch", json!({"keys":[KEY],"run_id":SECOND})).unwrap();
-    assert_eq!(batch["results"][0]["epoch"], epoch + 1);
+    assert_eq!(batch["results"][0]["epoch"], epoch + 2);
     let events = py.module("plangraph.keeper.events").unwrap();
     let read: Value = events
         .method("read_events", &[&fixture.conn])
@@ -630,12 +663,13 @@ fn exercise(fixture: &Fixture<'_>) {
         .iter()
         .filter(|event| event["type"] == "claimed")
         .collect();
-    assert_eq!(claimed.len(), 3);
+    assert_eq!(claimed.len(), 4);
     assert!(claimed[0]["payload"].get("run_id").is_none());
     assert_eq!(claimed[1]["payload"]["run_id"], FIRST);
     assert_eq!(claimed[1]["role"], "spawner");
     assert_eq!(claimed[1]["payload"]["epoch"], epoch);
-    assert_eq!(claimed[2]["payload"]["run_id"], SECOND);
+    assert_eq!(claimed[2]["payload"]["run_id"], FIRST);
+    assert_eq!(claimed[3]["payload"]["run_id"], SECOND);
     let problems: Value = events
         .method("verify_integrity", &[&fixture.conn])
         .unwrap()
@@ -652,7 +686,7 @@ fn exercise(fixture: &Fixture<'_>) {
         fixture,
         &clock,
         |verb, body| send(&token, verb, body),
-        epoch + 1,
+        epoch + 2,
     );
 }
 
@@ -795,13 +829,21 @@ fn review_returns(
     )
     .unwrap_err()
     .contains("bad_state"));
+    let resumed = send("claim", json!({"key":KEY,"run_id":SECOND})).unwrap();
+    assert_eq!(resumed["epoch"], epoch + 2);
+    assert!(renew(epoch + 1).unwrap_err().contains("epoch_stale"));
+    send(
+        "release",
+        json!({"key":KEY,"epoch":epoch+2,"run_id":SECOND}),
+    )
+    .unwrap();
     let lease = fixture
         .store
         .method("_iso", &[&py.json(&(START + 173_000)).unwrap()])
         .unwrap();
     let legacy = py
         .json(&json!({
-            "epoch":epoch+2,"claimed_by":"launch-spawner","lease_until":py.decode(&lease).unwrap(),
+            "epoch":epoch+3,"claimed_by":"launch-spawner","state":"claimed","round":1,
         }))
         .unwrap();
     fixture
@@ -811,7 +853,7 @@ fn review_returns(
             &[
                 &fixture.principal("router"),
                 &py.text(KEY).unwrap(),
-                &py.text("claimed").unwrap(),
+                &py.text("legacy_state_set").unwrap(),
                 &legacy,
                 &fixture.store.method("now", &[]).unwrap(),
             ],
@@ -819,10 +861,10 @@ fn review_returns(
         .unwrap();
     fixture.sql(&format!(
         "UPDATE items SET state='claimed',epoch={},claimed_by='launch-spawner',lease_until='{}' WHERE key='demo:LAMPS'",
-        epoch + 2,
+        epoch + 3,
         py.decode(&lease).unwrap(),
     ));
-    assert!(renew(epoch + 2).unwrap_err().contains("forbidden"));
+    assert_eq!(renew(epoch + 3).unwrap()["epoch"], epoch + 3);
 }
 
 /// Compare claim preflight answers for the two logins on the active fixture backend.

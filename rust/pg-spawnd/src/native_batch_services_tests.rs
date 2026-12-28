@@ -247,12 +247,14 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
 fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
+    fs::remove_file(dir.path().join("plangraph")).unwrap();
     write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\n         case \"$1\" in\n         heartbeat-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}';;\n         *) exit 99;;\n         esac\n",
+        "#!/bin/sh\n         test -z \"$PG_CLAIM_RUN_ID\" || exit 91\n         case \"$1\" in\n         heartbeat-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}';;\n         release) printf '%s\\n' '{{\"key\":\"demo:ONE\"}}';;\n         *) exit 99;;\n         esac\n",
     ));
     let grants = vec![Grant {
         key: "demo:ONE".into(),
         epoch: 17,
+        run_bound: false,
     }];
     fs::write(
         &services.claim_path,
@@ -266,4 +268,5 @@ fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
         claim: "0".repeat(64),
     };
     assert!(services.renew(&items, &other).is_err());
+    services.release(&grants[0], None).unwrap();
 }

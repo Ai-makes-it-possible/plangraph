@@ -41,8 +41,8 @@ under its new number) and `orphaned: true` for a live child whose parent role ha
 (LE-CHILD-SESSIONS-LOST-AT-PARENT-HANDOFF). Work that outlives a turn is launched as such a child
 or as a spawner run, never as an in-session subagent.
 
-A fleet launch that acquires Keeper claims saves the acquiring run with the epochs.
-A respawn renews those epochs using the original run ID from that saved record.
+Fleet launches use the existing Keeper claim path. This session lifecycle
+has no periodic lease renewal or normal lease return for claims tied to a run.
 
 **Threat model.** The caller is the authenticated MCP principal. Other processes of the same OS
 account are trusted - they can already run `claude` themselves - so same-account file swaps are out

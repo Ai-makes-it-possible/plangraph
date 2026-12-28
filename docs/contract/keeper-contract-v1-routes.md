@@ -243,31 +243,31 @@ Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 The native Keeper reads `spawner_claims_enabled` from `keeper.json` at daemon
 startup. The boolean defaults to `false`. Turning it on requires the owner's
 approval.
-If the setting is turned off while a run-bound claim remains, the
-spawner login loses access to that claim's renewal and release. The
-existing router and reaper paths can still return it.
+The setting controls new claims. After a restart with issuance disabled,
+the same login and run can still renew or return an existing claim by
+presenting its current epoch.
 
-With the setting enabled, the spawner login supplies a top-level `run_id` for
-`claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`.
-Keeper applies the ordinary project, spec, predecessor and staleness checks.
-The claim transaction records the run in the `claimed` event for the new
-epoch. Renewal and release require the same login, run and current epoch.
-A review return at the same epoch preserves the binding. A router reopen at
-a new epoch leaves the claim to the reaper. A run can claim an item only
-once. An exact retry with the original idempotency key returns its saved reply.
+For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
+the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
+spec, predecessor and staleness checks on acquisition. It records the run
+in the acquisition event and echoes `run_id` in each successful grant.
+A review return at the same epoch preserves the binding. A router reopen
+at a new epoch leaves the claim to the reaper. Once a claim is returned or
+reaped, the same run can acquire a new epoch. An exact retry with the
+original idempotency key returns its saved reply.
 
 Keeper audits refused spawner lease requests by actor and verb and includes
 the item key when the request supplies a valid single key. A missing,
-non-string or invalid `run_id` returns `403 forbidden`.
+non-string or invalid `run_id` on a request that requires it returns `403 forbidden`.
 
-Keeper refuses other item and lease writes from this login, including park,
-submit and delegate. Established bus and telemetry routes retain their own
-authorization. The run journal and the configured part-review reconciler
-can still operate on legacy claims held by other roles.
+The stored claim grants only lease rights. Keeper refuses delegation,
+claimant evidence, submission, decision closes and part review credit on that basis.
+Merge locks, landing stage telemetry and other established writes continue
+through their existing authorization checks.
 
 ### `POST /v1/claim`
-l1 or worker scoped to the project. An enabled spawner login supplies
-`run_id` as described in [claim and lease rules](#claim-and-lease-rules).
+l1 or worker scoped to the project. The spawner supplies `run_id` when
+Keeper enables new grants for the spawner.
 `{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
@@ -380,8 +380,8 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. With spawner claims enabled, a new entry on a run-bound or spawner-held
-claim returns an audited `409 conflict`. The completion sink treats that
+item. A new entry on a claim with a stored spawner run returns an audited
+`409 conflict`. The completion sink treats that
 response as final. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
 [RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.

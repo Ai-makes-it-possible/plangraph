@@ -55,6 +55,8 @@ expose reasons.
 The shared roster merger gives the owning host's observation priority when
 several rows carry the same run ID. The mirror can supply missing batch
 metadata. Process and host measurements come from the owning observation.
+Claim heartbeat uses the acquired item epochs on live run records to prove
+ownership for a spawner renewal.
 
 ## Owner projection
 

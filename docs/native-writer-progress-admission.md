@@ -208,8 +208,9 @@ counts as unanswered as well.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
 - Batch claims that the launcher takes itself require an l1 or worker login, or the
-  spawner login when the Keeper setting `spawner_claims_enabled` is on. Lane claims and
-  their returns carry the ID of the run that took them.
+  spawner login when the Keeper setting `spawner_claims_enabled` is on. Native lane
+  acquisitions, renewals and returns use the acquiring run ID. A resumed run can
+  acquire a fresh epoch after the previous lease was returned or reaped.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

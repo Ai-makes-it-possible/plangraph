@@ -106,13 +106,21 @@ impl Services {
             .map(|key| Grant {
                 key: key.clone(),
                 epoch: admission.detail.epochs[key],
+                run_bound: admission.detail.run_bound,
             })
             .collect())
     }
 
     /// Match the durable transaction to the runner's existing claim checkpoint.
     pub(super) fn claim_digest(grants: &[Grant]) -> Result<Claim, String> {
-        let encoded = serde_json::to_string(grants).map_err(|error| error.to_string())?;
+        let epochs: Vec<_> = grants
+            .iter()
+            .map(|grant| Grant {
+                run_bound: false,
+                ..grant.clone()
+            })
+            .collect();
+        let encoded = serde_json::to_string(&epochs).map_err(|error| error.to_string())?;
         Ok(Claim {
             claim: key(&encoded),
         })

@@ -43,17 +43,13 @@ pub struct Registered {
 
 impl Registered {
     /// Register an external writer under the host writer admission lock.
-    pub fn start(state: PathBuf, record: Value) -> io::Result<Self> {
-        Self::start_with_id(state, record, &new_run_id())
-    }
-
-    /// Publish the run ID reserved before the launcher took its Keeper claims.
-    pub(crate) fn start_with_id(state: PathBuf, mut record: Value, id: &str) -> io::Result<Self> {
+    pub fn start(state: PathBuf, mut record: Value) -> io::Result<Self> {
         // The native writer admission counts and saves under this lock: a registration lands
         // before its count or after its record, never between them.
         fs::create_dir_all(&state)?;
         let _admission = crate::state::writer_admission_lock(&state).map_err(io::Error::other)?;
-        let path = run_dir(&state, id)
+        let id = new_run_id();
+        let path = run_dir(&state, &id)
             .map_err(io::Error::other)?
             .join("record.json");
         record["run_id"] = json!(id);

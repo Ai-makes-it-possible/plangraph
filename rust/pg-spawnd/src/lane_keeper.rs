@@ -195,62 +195,23 @@ fn from_env(deadline: Option<Instant>) -> Option<Fetch> {
     }))
 }
 
-/// Bind this process's Keeper login to the acquiring run. No URL means local-only.
-pub fn login(run_id: &str) -> Option<Call> {
+/// Use the configured login and include the acquiring run for supervised leases.
+pub fn login(run_id: Option<&str>) -> Option<Call> {
     let login = Login::from_env()?;
-    let run_id = run_id.to_owned();
+    let run_id = run_id.map(str::to_owned);
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
         let timeout = Duration::from_secs(15);
-        match verb {
-            Verb::Show(key) => show(url, token_file, key, timeout, false),
-            Verb::Claim(key) => post(
-                url,
-                token_file,
-                "claim",
-                &json!({"key":key,"run_id":run_id}),
-                timeout,
-            ),
-            Verb::Release(key, epoch) => post(
-                url,
-                token_file,
-                "release",
-                &json!({"key":key,"epoch":epoch,"run_id":run_id}),
-                timeout,
-            ),
+        let (name, mut body) = match verb {
+            Verb::Show(key) => return show(url, token_file, key, timeout, false),
+            Verb::Claim(key) => ("claim", json!({"key":key})),
+            Verb::Release(key, epoch) => ("release", json!({"key":key,"epoch":epoch})),
+        };
+        if let Some(run_id) = &run_id {
+            body["run_id"] = json!(run_id);
         }
+        post(url, token_file, name, &body, timeout)
     }))
-}
-
-/// Confirm the original fleet run's saved epochs through Keeper before respawning it.
-#[cfg(target_os = "linux")]
-pub(crate) fn renew_existing(run_id: &str, epochs: &BTreeMap<String, u64>) -> Result<(), String> {
-    let login = Login::from_env().ok_or("PG_URL is required to renew fleet claims")?;
-    let (url, token_file) = login.parts()?;
-    let claims: Vec<_> = epochs
-        .iter()
-        .map(|(key, epoch)| json!({"key":key,"epoch":epoch}))
-        .collect();
-    let answer = post(
-        url,
-        token_file,
-        "heartbeat_batch",
-        &json!({"claims":claims,"run_id":run_id}),
-        Duration::from_secs(15),
-    )?;
-    let rows = answer["results"]
-        .as_array()
-        .ok_or_else(|| format!("Keeper did not renew fleet claims: {answer}"))?;
-    if rows.len() != claims.len()
-        || rows.iter().zip(claims).any(|(row, claim)| {
-            row.get("error").is_some()
-                || row["key"] != claim["key"]
-                || row["epoch"] != claim["epoch"]
-        })
-    {
-        return Err("Keeper did not renew every saved fleet epoch".into());
-    }
-    Ok(())
 }
 
 /// Start the native Keeper client with the original login environment and a run ID.

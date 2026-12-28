@@ -939,7 +939,7 @@ let the operating system allocate a fixture port without a handoff race.
 
 ## Claim heartbeat
 
-Batch claims and batch renewal use an l1 or worker Keeper login. Release requires the current claimant or a router and the current epoch.
+Batch claims and renewals accept l1 or worker logins. Keeper can also issue grants to a spawner for a run when issuance is enabled. The standard scan renews a spawner grant only when a live run reports the same acquired epoch, and sends one batch per acquiring run. The current claimant or a router may return the current epoch under the normal Keeper checks.
 Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner lease request](contract/keeper-contract-v1-routes.md). The native client and `plangraph keeper --as ROLE` forward it on lease writes.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of

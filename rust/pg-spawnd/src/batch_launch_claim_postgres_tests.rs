@@ -30,8 +30,9 @@ fn batch_lease_commands_keep_the_run_after_restart() {
     configure_client(path, &mut environment);
     environment
         .env(FIXTURE, &tools)
+        .env("PG_LAUNCH_CLAIM_RUN_BOUND", "1")
         .env("PG_TOKEN_FILE", tools.join("token"));
-    run_batch(path, &environment, "http://127.0.0.1", false);
+    run_batch(path, &environment, "http://127.0.0.1");
     assert_eq!(
         fs::read_to_string(tools.join("lease-calls")).unwrap(),
         format!("claim-batch {RUN}\nheartbeat-batch {RUN}\nrelease {RUN}\n")
@@ -53,7 +54,7 @@ fn batch_lease_requests_keep_the_run_after_restart() {
         "fixture-token",
         &crate::test_python::command(),
     );
-    run_batch(fixture.path(), &runtime, &url, false);
+    run_batch(fixture.path(), &runtime, &url);
     assert_eq!(
         keeper.join().unwrap(),
         [
@@ -137,15 +138,19 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         ]
         .join("\n"),
     );
-    let mut daemon = test_process::start(&command, Streams::Live).unwrap();
-    let until = Instant::now() + Duration::from_secs(25);
-    while !ready.is_file() {
-        assert!(!daemon.exited().unwrap(), "Keeper exited before readiness");
-        test_process::checkpoint(until).unwrap();
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    let endpoint: Value = serde_json::from_slice(&fs::read(ready).unwrap()).unwrap();
-    let url = format!("http://127.0.0.1:{}", endpoint["port"].as_u64().unwrap());
+    let start_daemon = || {
+        let mut daemon = test_process::start(&command, Streams::Live).unwrap();
+        let until = Instant::now() + Duration::from_secs(25);
+        while !ready.is_file() {
+            assert!(!daemon.exited().unwrap(), "Keeper exited before readiness");
+            test_process::checkpoint(until).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let endpoint: Value = serde_json::from_slice(&fs::read(&ready).unwrap()).unwrap();
+        let url = format!("http://127.0.0.1:{}", endpoint["port"].as_u64().unwrap());
+        (daemon, url)
+    };
+    let (mut daemon, url) = start_daemon();
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .timeout_global(Some(Duration::from_secs(10)))
@@ -161,7 +166,49 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         .header("Content-Type", "application/json")
         .send(definition.to_string())
         .unwrap();
-    run_batch(root.path(), &runtime, &url, true);
+    let repo = seed_batch(root.path());
+    run_phase(root.path(), &runtime, &url, "claim");
+    run_phase(root.path(), &runtime, &url, "competing");
+    daemon.stop().unwrap();
+    fs::remove_file(&ready).unwrap();
+    let mut disabled = settings;
+    disabled["spawner_claims_enabled"] = json!(false);
+    fs::write(&config, disabled.to_string()).unwrap();
+    let (mut daemon, url) = start_daemon();
+
+    let worker = admin(&[
+        "add-principal",
+        "fixture-writer",
+        "--role",
+        "worker",
+        "--projects",
+        "demo",
+    ]);
+    drop(worker);
+    for (verb, body) in [
+        ("delegate", json!({"key":ITEM,"worker":"fixture-writer"})),
+        (
+            "add_evidence",
+            json!({"key":ITEM,"epoch":1,"kind":"decision","ref":{"id":"D-1"}}),
+        ),
+        (
+            "heartbeat",
+            json!({"key":ITEM,"epoch":1,"run_id":OTHER_RUN}),
+        ),
+    ] {
+        let result = agent
+            .post(format!("{url}/v1/{verb}?fmt=json"))
+            .header("Authorization", format!("Bearer {login}"))
+            .header("Content-Type", "application/json")
+            .send(body.to_string());
+        assert!(
+            matches!(result, Err(ureq::Error::StatusCode(403))),
+            "{verb}: {result:?}"
+        );
+    }
+    run_phase(root.path(), &runtime, &url, "renew");
+    run_phase(root.path(), &runtime, &url, "release");
+    drop(repo);
     let mut response = agent
         .get(format!("{url}/v1/show?key={ITEM}&fmt=json"))
         .header("Authorization", &authorization)
@@ -322,20 +369,23 @@ fn configure_client(root: &Path, environment: &mut Command) {
 }
 
 /// Register once, then run each watcher pass in a new process against the same saved receipt.
-fn run_batch(root: &Path, environment: &Command, url: &str, competing: bool) {
+fn run_batch(root: &Path, environment: &Command, url: &str) {
+    let _repo = seed_batch(root);
+    for phase in ["claim", "renew", "release"] {
+        run_phase(root, environment, url, phase);
+    }
+}
+
+fn seed_batch(root: &Path) -> tempfile::TempDir {
     let repo = git_test_support::main_checkout();
     fs::write(root.join("card.json"), card(repo.path()).to_string()).unwrap();
-    let phase = |name| {
-        let mut command = child(name);
-        crate::test_python::copy_command_env(environment, &mut command);
-        execute(command.env("PG_URL", url).env(ROOT, root));
-    };
-    phase("claim");
-    if competing {
-        phase("competing");
-    }
-    phase("renew");
-    phase("release");
+    repo
+}
+
+fn run_phase(root: &Path, environment: &Command, url: &str, phase: &str) {
+    let mut command = child(phase);
+    crate::test_python::copy_command_env(environment, &mut command);
+    execute(command.env("PG_URL", url).env(ROOT, root));
 }
 
 /// Keep command timeouts and child cleanup local to the fixture.
@@ -389,7 +439,12 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             "show" => json!({"work_exists":{"lanes":[]}}),
             "whoami" => json!({"name":"fixture-holder"}),
             "snapshot" => json!({"items":[grant]}),
-            "claim_batch" | "heartbeat_batch" => json!({"results":[grant]}),
+            "claim_batch" => {
+                let mut claim = grant.clone();
+                claim["run_id"] = json!(RUN);
+                json!({"results":[claim]})
+            }
+            "heartbeat_batch" => json!({"results":[grant]}),
             "release" => json!({"key":ITEM,"state":"open"}),
             _ => panic!("unexpected fixture request {verb}"),
         }
