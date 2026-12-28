@@ -4,6 +4,8 @@ use super::{
     reject_protected, root_io, unavailable, with_cleanup, Cleanup, CleanupBusy, Mode, PullReader,
 };
 use crate::{disk_hygiene::Report, main_target::checked_branch, reap_journal, sweep_facts};
+#[path = "hand_writer_cargo.rs"]
+mod cargo;
 #[path = "hand_writer_git.rs"]
 mod git;
 #[path = "hand_writer_idle.rs"]
@@ -161,15 +163,19 @@ impl Cleanup<'_> {
         report.dry_run = !apply;
         let config = crate::cargo_pool::cap_config_file()
             .map(|path| path.with_file_name("protected-projects.json"));
-        Pass {
+        let pass = Pass {
             cleanup: self,
             pulls,
             config: config.as_deref(),
             apply,
             allow_local_origins: false,
             now: SystemTime::now(),
+        };
+        if mode == Mode::ClonesAndTargets {
+            pass.inspect_with(roots, mode, Some(&cargo::Scan::default()), report);
+        } else {
+            pass.inspect(roots, mode, report);
         }
-        .inspect(roots, mode, report);
     }
 }
 
@@ -196,21 +202,45 @@ impl Pass<'_> {
 
     /// Discover direct children, retaining each root and candidate failure.
     pub(super) fn inspect(&self, roots: &[PathBuf], mode: Mode, report: &mut Report) {
+        self.inspect_with(roots, mode, None, report);
+    }
+
+    /// Scheduled cleanup shares its initial argument-capable scan across writer roots.
+    fn inspect_with(
+        &self,
+        roots: &[PathBuf],
+        mode: Mode,
+        cargo: Option<&cargo::Scan>,
+        report: &mut Report,
+    ) {
         for root in roots {
-            if let Err(error) = self.inspect_root(root, mode, report) {
+            if let Err(error) = self.inspect_root(root, mode, cargo, report) {
                 keep(report, root, error);
             }
         }
     }
 
-    /// Enumerate names without entering any checkout before its pull lookup.
-    fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
+    /// Enumerate direct writer children and retain candidate failures in the report.
+    fn inspect_root(
+        &self,
+        root: &Path,
+        mode: Mode,
+        cargo: Option<&cargo::Scan>,
+        report: &mut Report,
+    ) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
         validate_hand_writer_root(root).map_err(root_io)?;
         for entry in fs::read_dir(root).map_err(root_io)? {
             self.cleanup.check_time()?;
-            let clone = entry.map_err(root_io)?.path();
-            if let Err(error) = self.reap_clone(root, &clone, mode, report) {
+            let clone = match entry {
+                Ok(entry) => entry.path(),
+                Err(error) if cargo.is_some() => {
+                    keep(report, root, root_io(error));
+                    continue;
+                }
+                Err(error) => return Err(root_io(error)),
+            };
+            if let Err(error) = self.reap_clone(root, &clone, mode, cargo, report) {
                 keep(report, &clone, error);
             }
         }
@@ -223,23 +253,56 @@ impl Pass<'_> {
         root: &Path,
         clone: &Path,
         mode: Mode,
+        cargo: Option<&cargo::Scan>,
         report: &mut Report,
     ) -> io::Result<()> {
         reject_protected(clone)?;
-        self.cleanup.directory_metadata(root, clone)?;
+        self.cleanup
+            .directory_metadata(root, clone)
+            .map_err(|error| {
+                if cargo.is_some() {
+                    root_io(error)
+                } else {
+                    error
+                }
+            })?;
         let has_target = has_checkout_target(clone);
-        if !clone
-            .join(".git")
-            .symlink_metadata()
-            .is_ok_and(|meta| meta.is_dir())
-        {
+        let marker = clone.join(".git").symlink_metadata();
+        if let Err(error) = &marker {
+            if cargo.is_some() && error.kind() != io::ErrorKind::NotFound {
+                return Err(unavailable(
+                    "checkout marker unavailable",
+                    io::Error::other(error.to_string()),
+                ));
+            }
+        }
+        if !marker.is_ok_and(|meta| meta.is_dir()) {
             if mode == Mode::TargetsOnly && !has_target {
                 return Ok(());
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone)?;
+        let pending = crate::hand_writer_output::pending(clone).map_err(|error| {
+            if cargo.is_some() {
+                unavailable("hand-writer receipt unavailable", error)
+            } else {
+                error
+            }
+        })?;
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
+            return Ok(());
+        }
+        let cargo_handled = match cargo.filter(|_| has_target || pending.is_some()) {
+            Some(scan) => match scan.inspect(self, root, clone, pending.as_ref(), report) {
+                Ok(handled) => handled,
+                Err(error) => {
+                    keep(report, clone, error);
+                    true
+                }
+            },
+            None => false,
+        };
+        if cargo_handled && pending.is_some() {
             return Ok(());
         }
         let proof = CloneProof::new(self, root, clone)?;
@@ -274,6 +337,9 @@ impl Pass<'_> {
                 .collect()
         };
         for (relative, target) in outputs {
+            if cargo_handled && super::CARGO_TARGETS.contains(&relative.as_str()) {
+                continue;
+            }
             if let Err(error) =
                 proof.reap(&target, Some(&relative), idle, unfinished.is_none(), report)
             {

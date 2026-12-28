@@ -215,18 +215,20 @@ consumer that appears during verification keeps the quarantined worktree.
 
 ## Scheduled hand-writer cleanup
 
-The scheduled pass removes two things from a writer clone:
+The scheduled pass considers three kinds of removal in a writer clone:
 
-- Build output: `target`, `rust/target`, `rust/worker/target` and every
-  `node_modules` folder that Git ignores as a whole. The clone needs no pull
-  request for this. It must be free of local changes and unpushed commits, no
-  process may work anywhere inside it, no Cargo cache of it may be locked and no
-  file in it may have changed for two hours. Finished clones give their output
-  six hours on a drive without pressure. A sampled hold at or below
-  `PG_DISK_HOLD_GIB` shortens the wait to 15 minutes. The age of
-  the whole clone is read again just before each removal. A clone whose origin is
-  a local path keeps its output. A failed pull lookup or an invalid drive size
-  also keeps the output.
+- Cargo output at `target`, `rust/target`, or `rust/worker/target` in a standalone
+  clone with a hosted origin. Git must ignore the whole directory, and
+  `CACHEDIR.TAG` must contain Cargo's marker. The output's own files and
+  directories must have been untouched for six hours, or two hours during a
+  sampled hold at or below `PG_DISK_HOLD_GIB`. Local changes and commits elsewhere
+  in the clone can coexist with idle output.
+- Git-ignored `node_modules` and Cargo output when the process reader uses
+  version 1. These use the checkout-wide rules. The clone must be clean and
+  published, with no processes working in it and no held Cargo cache locks.
+  The idle windows are two hours, six hours for a finished clone, and
+  15 minutes during a sampled hold. The clone's age is checked again at removal.
+  A failed pull lookup or an invalid drive size keeps the output.
 - The clone itself: it additionally needs a finished pull request (below), no
   ignored file beside build output and 48 hours without a change.
 
@@ -245,20 +247,26 @@ independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
-command and stops the approval report for that timer run. The pass uses GitHub
-authentication for each clone's origin and the shared observable Linux process
-inventory for local evidence. A usable inventory includes at least one working
-directory and complete evidence for the cleanup account's live processes.
-An empty inventory leaves writer output in place even when it claims completeness.
-The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,
-and `ssh-agent` helpers. Other unreadable tasks of the account block cleanup
-with their PID and name. Readable references from every account protect output.
-The output moves atomically into private checkout-local recovery state before the
-pass rechecks the whole checkout, including the parked output. A live reference
-or incomplete process read restores intact output when the old name is free.
+command and stops the approval report for that timer run. The scheduled Cargo
+check requires a nonempty inventory read to completion. A working directory,
+open file, or absolute argument from any readable process protects the output
+it names. Arguments containing `..` protect both their lexical and filesystem
+destinations. An unresolved `..` argument keeps the output. The report's
+`unreadable_own_processes` counts unreadable tasks excluding those known to
+belong to another account. Other cleanup in the pass uses the checkout-wide
+process rules, including the existing exemptions for session helpers.
+
+Pins, referring user units, protected projects, and local origins keep Cargo
+output. The reaper holds existing Plangraph and Cargo build locks through
+removal. It moves output atomically into private checkout-local recovery state
+and refreshes the process, Git, and ownership checks against the parked output
+and its vacant former name. A live reference or incomplete process read restores
+intact output when the old name is free.
 If that name is occupied, the pass keeps the parked directory and reports its
 location. The receipt records the start of deletion before contents are
-unlinked. Recovery applies the current protection globs to each parked
+unlinked. That receipt can resume Cargo deletion even after the marker is gone.
+An unreadable Cargo candidate fails the pass after other clones are considered.
+Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.
 The same identity-checked rename and descriptor-relative deletion primitives
 also serve the per-drive cleanup of configured Cargo targets.
@@ -266,12 +274,13 @@ Links inside an approved tree are unlinked in place. A symlink at the output
 directory or on the way to it, a mount boundary, or foreign ownership keeps the
 output.
 
-Hand-writer cleanup starts in report-only mode for both the scheduled reaper
-the host-sync cache pass and the disk-pressure hygiene pass.
+Hand-writer cleanup starts in report-only mode for the scheduled reaper,
+the host-sync cache pass, and the disk-pressure hygiene pass.
 Inspect `kept_counts` and `top_by_size` in the journal after the first pass on
 each host. The journal lists up to ten of the largest eligible paths by
-estimated reclaimable bytes and samples up to ten outcomes per action mode,
-so mixed host-sync passes show both proposals and removals. The complete
+estimated reclaimable bytes. The scheduled command's `would_remove` list
+prints every proposed path as `would remove PATH bytes=N`. Mixed host-sync
+passes sample up to ten outcomes per action mode. The complete
 list, including nested paths, is replaced atomically in the private
 `hand-writer-reap.json` file under the spawner state directory.
 Host-sync writes its separate complete cache report to `host-sync-reap.json`

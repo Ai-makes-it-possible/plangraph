@@ -1,8 +1,8 @@
 //! Map held process paths to the cleanup process's filesystem namespace.
 use crate::{
-    disk_hygiene::{file_identity, invalid_inventory},
+    disk_hygiene::{file_identity, invalid_inventory, HygieneInventory},
     disk_runtime::vanished,
-    private_targets::resolve_deleted_path,
+    private_targets::{process_cargo_path, resolve_deleted_path},
     proc_mounts::Mount,
 };
 use std::{
@@ -10,7 +10,7 @@ use std::{
     ffi::OsStr,
     fs, io,
     os::unix::ffi::OsStrExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 /// Mount tables (theirs, ours) of a process in another mount namespace than this one.
@@ -79,6 +79,41 @@ pub(super) fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
     }
 }
 
+/// Keep lexical and filesystem spellings: a symlink can change what `..` names.
+pub(super) fn record_absolute_argument(pid: &Path, value: &[u8], row: &mut HygieneInventory) {
+    let value = if value.starts_with(b"/") {
+        value
+    } else {
+        value
+            .splitn(2, |&byte| byte == b'=')
+            .nth(1)
+            .unwrap_or(value)
+    };
+    let path = Path::new(OsStr::from_bytes(value));
+    if !path.is_absolute() {
+        return;
+    }
+    let mut lexical = PathBuf::new();
+    let mut has_parent = false;
+    for part in path.components() {
+        if part == Component::ParentDir {
+            has_parent = true;
+            lexical.pop();
+        } else {
+            lexical.push(part);
+        }
+    }
+    row.absolute_arguments
+        .insert(lexical.into_os_string().into_encoded_bytes());
+    match process_cargo_path(pid, path) {
+        Ok(path) if !has_parent || path.try_exists().is_ok_and(|exists| exists) => {
+            row.absolute_arguments
+                .insert(path.into_os_string().into_encoded_bytes());
+        }
+        _ => row.unresolved_argument |= has_parent,
+    }
+}
+
 /// The paths in this namespace that a process reference `name` (target metadata `meta`)
 /// protects. A name from another mount namespace maps through both mount tables; an object
 /// on a device this namespace does not mount is unreachable here and protects nothing.
@@ -142,6 +177,44 @@ pub(in crate::disk_runtime) fn place(
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+
+    /// A parent component can lead into a candidate lexically, physically, or ambiguously.
+    #[test]
+    fn hand_writer_arguments_keep_both_parent_resolutions() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = temp.path().canonicalize().unwrap();
+        let target = base.join("target");
+        let other = base.join("other");
+        for dir in [&target, &other] {
+            fs::create_dir_all(dir.join("sub")).unwrap();
+            fs::write(dir.join("artifact"), "").unwrap();
+        }
+        symlink(other.join("sub"), target.join("to-other")).unwrap();
+        symlink(target.join("sub"), other.join("to-target")).unwrap();
+        for path in [
+            target.join("to-other/../artifact"),
+            other.join("to-target/../artifact"),
+        ] {
+            let mut row = HygieneInventory::default();
+            record_absolute_argument(
+                Path::new("/proc/self"),
+                path.as_os_str().as_bytes(),
+                &mut row,
+            );
+            assert!(row.argument_scan_blocks(&target));
+            assert!(row.argument_scan_blocks(&other));
+            assert!(!row.unresolved_argument);
+        }
+        let mut row = HygieneInventory::default();
+        let missing = other.join("missing/../artifact");
+        record_absolute_argument(
+            Path::new("/proc/self"),
+            missing.as_os_str().as_bytes(),
+            &mut row,
+        );
+        assert!(row.unresolved_argument);
+        assert!(row.argument_scan_blocks(&target));
+    }
 
     struct RestorePermissions<'a> {
         path: &'a Path,

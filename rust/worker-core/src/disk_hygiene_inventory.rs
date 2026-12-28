@@ -14,6 +14,12 @@ pub struct HygieneInventory {
     pub(crate) cwds: BTreeSet<Vec<u8>>,
     pub(crate) open_paths: BTreeSet<Vec<u8>>,
     pub(crate) cargo_targets: BTreeSet<Vec<u8>>,
+    /// General absolute command arguments from a completed version 2 scan.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) absolute_arguments: BTreeSet<Vec<u8>>,
+    /// At least one readable argument with parent components could not be resolved.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) unresolved_argument: bool,
     /// Whether a readable process name identified a live build.
     #[serde(default)]
     pub(crate) building: bool,
@@ -44,6 +50,8 @@ impl Default for HygieneInventory {
             cwds: BTreeSet::new(),
             open_paths: BTreeSet::new(),
             cargo_targets: BTreeSet::new(),
+            absolute_arguments: BTreeSet::new(),
+            unresolved_argument: false,
             building: false,
             unreadable_processes: BTreeMap::new(),
             foreign_unreadable_processes: BTreeSet::new(),
@@ -59,6 +67,8 @@ impl HygieneInventory {
         self.cwds.append(&mut row.cwds);
         self.open_paths.append(&mut row.open_paths);
         self.cargo_targets.append(&mut row.cargo_targets);
+        self.absolute_arguments.append(&mut row.absolute_arguments);
+        self.unresolved_argument |= row.unresolved_argument;
         self.building |= row.building;
         self.own_processes_complete = self
             .own_processes_complete
@@ -74,18 +84,55 @@ impl HygieneInventory {
     /// Decode and validate the path inventory returned by a process reader.
     pub fn decode(bytes: &[u8]) -> io::Result<Self> {
         let rows: Self = serde_json::from_slice(bytes).map_err(|_| invalid_inventory())?;
-        if rows.version != 1
-            || rows.references().any(|path| {
-                !path.is_absolute()
-                    || path.as_os_str().as_bytes().contains(&0)
-                    || path
-                        .components()
-                        .any(|part| part == std::path::Component::ParentDir)
-            })
+        if !matches!(rows.version, 1 | 2)
+            || rows
+                .references()
+                .chain(paths(&rows.absolute_arguments))
+                .any(|path| {
+                    !path.is_absolute()
+                        || path.as_os_str().as_bytes().contains(&0)
+                        || path
+                            .components()
+                            .any(|part| part == std::path::Component::ParentDir)
+                })
         {
             return Err(invalid_inventory());
         }
         Ok(rows)
+    }
+
+    /// Advertise argument support only after reading the process list to its end.
+    pub(crate) fn finish_argument_scan(&mut self) {
+        self.version = 2;
+    }
+
+    /// Version 1 preserves the legacy scheduled cleanup policy.
+    pub(crate) fn has_argument_scan(&self) -> bool {
+        self.version == 2
+    }
+
+    /// Count unreadable tasks except those known to belong to another account.
+    pub(crate) fn unreadable_own_count(&self) -> usize {
+        self.unreadable_processes
+            .keys()
+            .filter(|pid| !self.foreign_unreadable_processes.contains(*pid))
+            .count()
+    }
+
+    /// Confirm enumeration completed and found at least one process.
+    pub(crate) fn usable_argument_scan(&self) -> bool {
+        self.has_argument_scan()
+            && self.own_processes_complete.is_some()
+            && (self.references().next().is_some()
+                || !self.absolute_arguments.is_empty()
+                || !self.unreadable_processes.is_empty())
+    }
+
+    /// Protect output from readable evidence, including an ambiguous parent-relative argument.
+    pub(crate) fn argument_scan_blocks(&self, scope: &Path) -> bool {
+        self.unresolved_argument
+            || self.blocks(scope)
+            || paths(&self.absolute_arguments).any(|path| path.starts_with(scope))
     }
 
     /// Iterate over all known paths held by live processes.

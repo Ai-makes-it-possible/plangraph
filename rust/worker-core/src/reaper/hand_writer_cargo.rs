@@ -1,0 +1,374 @@
+//! Scheduled reclamation of idle Cargo output inside a hand-writer clone.
+use super::{
+    git::origin,
+    idle::{require_drive_size, FINISHED_OUTPUT, OUTPUT},
+    proof::{project_policy, require_hosted},
+    Pass,
+};
+use crate::{
+    cargo_cache::CacheLease,
+    cleanup_policy,
+    disk_hygiene::{Candidate, FinalProof, HygieneInventory, Report},
+    disk_runtime, hand_writer_output,
+    main_target::{git_status, git_until, ignored_target, standalone_checkout},
+};
+use std::{
+    cell::OnceCell,
+    fs::OpenOptions,
+    io::{self, Read as _},
+    os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
+    path::{Path, PathBuf},
+};
+
+#[derive(Default)]
+pub(super) struct Scan(OnceCell<io::Result<HygieneInventory>>);
+
+impl Scan {
+    /// Use the legacy policy for a version 1 reader and leave other output with that policy.
+    pub(super) fn inspect(
+        &self,
+        pass: &Pass<'_>,
+        root: &Path,
+        clone: &Path,
+        pending: Option<&(PathBuf, PathBuf)>,
+        report: &mut Report,
+    ) -> io::Result<bool> {
+        if pending.is_some_and(|(original, _)| original.ends_with("node_modules")) {
+            return Ok(false);
+        }
+        let rows = self
+            .0
+            .get_or_init(|| disk_runtime::scheduled_cargo_references(pass.cleanup.end));
+        let rows = rows.as_ref().map_err(|error| {
+            super::unavailable(
+                "process inventory unavailable",
+                io::Error::other(error.to_string()),
+            )
+        })?;
+        note_unreadable(rows, report);
+        if !rows.has_argument_scan() {
+            return Ok(false);
+        }
+        for (original, path) in pending
+            .into_iter()
+            .map(|(original, path)| (original.clone(), path.clone()))
+            .chain(
+                super::super::checkout_target_paths(clone)
+                    .filter(|_| pending.is_none())
+                    .map(|(_, path)| (path.clone(), path)),
+            )
+        {
+            if let Err(error) = reclaim(pass, root, clone, &original, &path, rows, report) {
+                super::keep(report, &original, error);
+            }
+        }
+        Ok(true)
+    }
+}
+
+/// Report the largest count observed in the initial or refreshed process inventories.
+fn note_unreadable(rows: &HygieneInventory, report: &mut Report) {
+    let count = &mut report.automatic.unreadable_own_processes;
+    *count = Some(count.unwrap_or(0).max(rows.unreadable_own_count()));
+}
+
+/// Fail the pass if the tree or safety evidence could not be read.
+fn tree_error(error: io::Error) -> io::Error {
+    super::unavailable("cleanup tree unavailable", error)
+}
+
+/// Keep regular safety refusals distinct from filesystem errors at the candidate boundary.
+fn filesystem_error(error: io::Error) -> io::Error {
+    if let Some(parked) = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<hand_writer_output::ParkedOutput>())
+    {
+        if let Some(cause) = parked
+            .reason
+            .get_ref()
+            .and_then(|reason| reason.downcast_ref::<super::super::Unavailable>())
+        {
+            return super::unavailable(cause.context, error);
+        }
+        if parked.reason.raw_os_error().is_some()
+            || parked
+                .restore_error
+                .as_ref()
+                .is_some_and(|restore| restore.kind() != io::ErrorKind::AlreadyExists)
+        {
+            return tree_error(error);
+        }
+    }
+    if error.raw_os_error().is_some()
+        || error.kind() == io::ErrorKind::TimedOut
+        || error
+            .to_string()
+            .starts_with(cleanup_policy::JOURNAL_FAILED)
+    {
+        tree_error(error)
+    } else {
+        error
+    }
+}
+
+/// A completed candidate walk reports refusal reasons separately from I/O failures.
+fn walk_error(reason: &'static str) -> io::Error {
+    match reason {
+        "probe_unavailable" | "vanished" => tree_error(io::Error::other(reason)),
+        "protected_project" => cleanup_policy::protected(),
+        "young" => io::Error::other("changed too recently"),
+        "leased" => io::Error::other("Cargo target is leased"),
+        _ => io::Error::other("unsafe Cargo output"),
+    }
+}
+
+/// Verify Cargo's identifying tag line, keeping a missing or non-regular tag ineligible.
+fn cargo_tag(path: &Path) -> io::Result<bool> {
+    let tag = path.join("CACHEDIR.TAG");
+    let meta = match tag.symlink_metadata() {
+        Ok(meta) => meta,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(tree_error(error)),
+    };
+    if !meta.is_file() || meta.len() > 1 << 20 {
+        return Ok(false);
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(tag)
+        .map_err(tree_error)?;
+    if !file.metadata().map_err(tree_error)?.is_file() {
+        return Ok(false);
+    }
+    let mut data = Vec::new();
+    file.take(1 << 20)
+        .read_to_end(&mut data)
+        .map_err(tree_error)?;
+    Ok(
+        data.split(|&byte| byte == b'\n').next() == Some(crate::shared_target::CACHEDIR_SIGNATURE)
+            && data
+                .split(|&byte| byte == b'\n')
+                .any(|line| line == b"# This file is a cache directory tag created by cargo."),
+    )
+}
+
+/// Authenticate Git's checkout and preserve the original ignore boundary after parking.
+fn check_git(pass: &Pass<'_>, clone: &Path, original: &Path, parked: bool) -> io::Result<()> {
+    let end = pass.cleanup.end;
+    let git_error = |error| super::unavailable("Cargo output Git proof unavailable", error);
+    if !pass.allow_local_origins {
+        require_hosted(clone, &origin(clone, end)?)?;
+    }
+    if !standalone_checkout(clone, end).map_err(git_error)? {
+        return Err(io::Error::other("clone owns or uses another checkout"));
+    }
+    let relative = original.strip_prefix(clone).map_err(io::Error::other)?;
+    let relative = relative
+        .to_str()
+        .ok_or_else(|| io::Error::other("invalid Cargo output path"))?;
+    let tracked = git_until(
+        clone,
+        &[
+            "--literal-pathspecs",
+            "ls-files",
+            "--cached",
+            "--",
+            relative,
+        ],
+        end,
+    )
+    .map_err(git_error)?;
+    let ignored = if parked {
+        let relative = format!("{relative}/");
+        let status = git_status(
+            clone,
+            &["check-ignore", "--no-index", "--quiet", "--", &relative],
+            end,
+            None,
+        )
+        .map_err(git_error)?
+        .status;
+        match status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => {
+                return Err(git_error(io::Error::other(format!(
+                    "git check-ignore: {status}"
+                ))))
+            }
+        }
+    } else {
+        ignored_target(clone, relative, end).map_err(git_error)?
+    };
+    if !ignored || !tracked.is_empty() {
+        return Err(io::Error::other(
+            "target contains tracked or non-ignored files",
+        ));
+    }
+    Ok(())
+}
+
+/// Take the same nonblocking locks as drive pressure and keep the descriptors through unlink.
+fn build_locks(proof: &FinalProof) -> io::Result<Vec<CacheLease>> {
+    proof
+        .measured_paths()
+        .filter(|path| {
+            path.file_name().is_some_and(|name| {
+                crate::cargo_run_target::is_cargo_build_lock(name)
+                    || name.as_encoded_bytes().ends_with(b".plangraph-lock")
+            })
+        })
+        .map(|path| {
+            let file = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)
+                .map_err(tree_error)?;
+            if !file.metadata().map_err(tree_error)?.is_file() {
+                return Err(io::Error::other("build lock is not a regular file"));
+            }
+            CacheLease::try_exclusive_file(file)
+                .map_err(tree_error)?
+                .ok_or_else(|| io::Error::other("Cargo target is leased"))
+        })
+        .collect()
+}
+
+/// Test only the output scope, including its former name while that name remains vacant.
+fn check_processes(rows: &HygieneInventory, original: &Path, path: &Path) -> io::Result<()> {
+    if !rows.usable_argument_scan() {
+        return Err(super::unavailable(
+            "process inventory unavailable",
+            rows.hand_writer_inventory_error(),
+        ));
+    }
+    let old_scope = if original != path {
+        match original.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(error) => return Err(tree_error(error)),
+            Ok(_) => false,
+        }
+    } else {
+        false
+    };
+    if rows.argument_scan_blocks(path) || (old_scope && rows.argument_scan_blocks(original)) {
+        return Err(io::Error::other("in use by a live process"));
+    }
+    Ok(())
+}
+
+/// Measure under the checkout lease and revalidate the parked inode before unlink.
+fn reclaim(
+    pass: &Pass<'_>,
+    root: &Path,
+    clone: &Path,
+    original: &Path,
+    path: &Path,
+    rows: &HygieneInventory,
+    report: &mut Report,
+) -> io::Result<()> {
+    let cleanup = pass.cleanup;
+    let recovery = path != original;
+    cleanup
+        .directory_metadata(root, path)
+        .map_err(filesystem_error)?;
+    cleanup.check_ownership(clone)?;
+    let policy = project_policy(pass)?;
+    let end = Some(cleanup.end);
+    policy
+        .check_relocated(original, path, Some(clone), end)
+        .map_err(filesystem_error)?;
+    require_drive_size(disk_runtime::disk_space(clone))?;
+    let device = path.metadata().map_err(tree_error)?.dev();
+    let held = crate::disk_pressure::held_below_limit(cleanup.state, device).map_err(tree_error)?;
+    let cutoff = pass.now - if held { OUTPUT } else { FINISHED_OUTPUT };
+    let mut item =
+        Candidate::new(path.to_path_buf(), root.to_path_buf(), cutoff).map_err(tree_error)?;
+    let identity = item.identity;
+    item.hand_writer = true;
+    item.lease_root = original.to_path_buf();
+    let deleting = recovery
+        && hand_writer_output::deletion_started(clone, original, identity).map_err(tree_error)?;
+    if !deleting && !cargo_tag(path)? {
+        return Err(io::Error::other("missing or invalid Cargo cache tag"));
+    }
+    check_git(pass, clone, original, recovery)?;
+    check_processes(rows, original, path)?;
+
+    let mut proof = if deleting {
+        FinalProof::begin_pressure(item)
+    } else {
+        FinalProof::begin(item)
+    }
+    .map_err(walk_error)?;
+    if !proof
+        .advance(|| cleanup.check_time().is_ok())
+        .map_err(walk_error)?
+    {
+        return Err(tree_error(io::ErrorKind::TimedOut.into()));
+    }
+    // The walk checks the built-in names. Apply the site's names to the original path of each directory.
+    for entry in proof.measured_paths() {
+        if entry
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| policy.protects_project_name(name))
+            && entry.symlink_metadata().map_err(tree_error)?.is_dir()
+        {
+            return Err(cleanup_policy::protected());
+        }
+    }
+    let locks = build_locks(&proof)?;
+    let mut refresh = |location: &Path| {
+        let fresh = disk_runtime::scheduled_cargo_references(cleanup.end)
+            .map_err(|error| super::unavailable("process inventory unavailable", error))?;
+        note_unreadable(&fresh, report);
+        check_processes(&fresh, original, location)
+    };
+    disk_runtime::with_cleanup_fds(locks.iter().map(CacheLease::file), || {
+        refresh(path)?;
+        if !deleting && !cargo_tag(path)? {
+            return Err(io::Error::other("missing or invalid Cargo cache tag"));
+        }
+        if !proof.unchanged(cleanup.end) {
+            return Err(tree_error(io::Error::other(
+                "Cargo output changed during inspection",
+            )));
+        }
+        if pass.apply {
+            cleanup_policy::remove_until(
+                original,
+                Some(clone),
+                Some(cleanup.state),
+                "idle-cargo-output",
+                end,
+                || {
+                    hand_writer_output::reclaim(
+                        clone,
+                        original,
+                        identity,
+                        recovery,
+                        end,
+                        || check_git(pass, clone, original, recovery),
+                        |parked| {
+                            cleanup.refresh_ownership(clone)?;
+                            check_git(pass, clone, original, true)?;
+                            refresh(parked)?;
+                            if !proof.unchanged_after_rename(parked, cleanup.end) {
+                                return Err(tree_error(io::Error::other(
+                                    "parked Cargo output changed during inspection",
+                                )));
+                            }
+                            Ok(())
+                        },
+                    )
+                },
+            )
+            .map_err(filesystem_error)?;
+        }
+        Ok(())
+    })?;
+    report.automatic_removal(path, proof.measured_output().1, pass.apply);
+    Ok(())
+}

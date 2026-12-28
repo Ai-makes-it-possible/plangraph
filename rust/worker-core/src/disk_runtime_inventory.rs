@@ -23,6 +23,7 @@ use observable::{observable_owner, observe, record_unreadable, scan_maps};
 
 // The optional helper receives the exact descriptor numbers held by its parent.
 const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
+const ARGUMENTS_ENV: &str = "PG_HYGIENE_ABSOLUTE_ARGUMENTS";
 thread_local! {
     static CLEANUP_FDS: RefCell<Vec<RawFd>> = const { RefCell::new(Vec::new()) };
 }
@@ -107,15 +108,38 @@ pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
         Path::new("/proc"),
         Instant::now() + Duration::from_secs(30),
         ignored.as_ref(),
+        std::env::var_os(ARGUMENTS_ENV).is_some_and(|value| value == "1"),
     )
+}
+
+/// Request general absolute arguments for scheduled writer output cleanup only.
+pub(crate) fn scheduled_cargo_references(deadline: Instant) -> io::Result<HygieneInventory> {
+    if reader_only() {
+        return read_hygiene_reply(&process_reader(), deadline, true);
+    }
+    let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
+    scan_processes(Path::new("/proc"), deadline, Some(&ignored), true)
 }
 
 /// Read and validate a versioned hygiene reply from an absolute user binary path.
 pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<HygieneInventory> {
+    read_hygiene_reply(reader, deadline, false)
+}
+
+/// Keep existing helper calls on version 1 and allow an older helper to ignore the request.
+fn read_hygiene_reply(
+    reader: &Path,
+    deadline: Instant,
+    arguments: bool,
+) -> io::Result<HygieneInventory> {
     let mut command = process_reader_command(reader)?;
     command
         .arg("--hygiene-references")
-        .env_remove(CLEANUP_FD_ENV);
+        .env_remove(CLEANUP_FD_ENV)
+        .env_remove(ARGUMENTS_ENV);
+    if arguments {
+        command.env(ARGUMENTS_ENV, "1");
+    }
     CLEANUP_FDS.with_borrow(|fds| {
         if !fds.is_empty() {
             let numbers: Vec<_> = fds.iter().map(ToString::to_string).collect();
@@ -130,9 +154,7 @@ pub fn read_hygiene_processes(reader: &Path, deadline: Instant) -> io::Result<Hy
     let rows = HygieneInventory::decode(&output.stdout).map_err(|error| {
         io::Error::new(
             io::ErrorKind::InvalidData,
-            format!(
-                "process reader incompatible: expected --hygiene-references version 1 ({error})"
-            ),
+            format!("process reader incompatible: invalid --hygiene-references reply ({error})"),
         )
     })?;
     remaining(deadline)?;
@@ -245,7 +267,7 @@ pub(super) fn scan_hygiene_processes(
     deadline: Instant,
 ) -> io::Result<HygieneInventory> {
     let ignored = CLEANUP_FDS.with_borrow(|fds| IgnoredFds::new(std::process::id(), fds));
-    scan_processes(root, deadline, Some(&ignored))
+    scan_processes(root, deadline, Some(&ignored), false)
 }
 
 /// Inspect processes while ignoring only the designated descriptor held by the cleaner.
@@ -253,15 +275,19 @@ fn scan_processes(
     root: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
+    arguments: bool,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, ignored)? {
+        if let Some(row) = scan_pid(&pid?, deadline, ignored, arguments)? {
             rows.merge(row);
         }
     }
     remaining(deadline)?;
+    if arguments {
+        rows.finish_argument_scan();
+    }
     Ok(rows)
 }
 
@@ -271,6 +297,7 @@ fn scan_pid(
     pid: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
+    arguments: bool,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
@@ -317,6 +344,24 @@ fn scan_pid(
             }
         }
         observe(scan_maps(pid, deadline, &mut row, foreign), &unreadable)?;
+        let cargo = name
+            .as_ref()
+            .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"));
+        let command = if cargo || arguments {
+            observe(fs::read(pid.join("cmdline")), &unreadable)?
+        } else {
+            None
+        };
+        if arguments {
+            for value in command
+                .as_deref()
+                .unwrap_or_default()
+                .split(|&byte| byte == 0)
+            {
+                remaining(deadline)?;
+                paths::record_absolute_argument(pid, value, &mut row);
+            }
+        }
         let mut add_target = |value: &[u8]| {
             let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
             if let Some(target) = observe(target, &unreadable)? {
@@ -325,11 +370,7 @@ fn scan_pid(
             }
             Ok::<_, io::Error>(())
         };
-        if name
-            .as_ref()
-            .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"))
-        {
-            let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
+        if cargo {
             if let Some(value) = command
                 .as_deref()
                 .and_then(crate::disk_pressure::explicit_cargo_target)

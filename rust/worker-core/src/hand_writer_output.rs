@@ -34,6 +34,15 @@ struct Record {
     deleting: Option<bool>,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("{reason}; parked output retained{detail}: {}", path.display())]
+pub(crate) struct ParkedOutput {
+    pub(crate) reason: io::Error,
+    pub(crate) restore_error: Option<io::Error>,
+    detail: &'static str,
+    path: PathBuf,
+}
+
 /// Locate the one possible parked output without walking arbitrary checkout directories.
 pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
     let parked = state_path(clone).join(PARKED);
@@ -48,6 +57,16 @@ pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
     let record = load(&state)?;
     checked_directory(&state, Path::new(PARKED), record.identity)?;
     Ok(Some((clone.join(record.original), parked)))
+}
+
+/// Check the receipt for the measured parked inode before allowing a missing Cargo tag.
+pub(crate) fn deletion_started(clone: &Path, original: &Path, id: Identity) -> io::Result<bool> {
+    let git = directory_at(&open_owned_directory(clone)?, Path::new(".git"))?;
+    let record = load(&directory_at(&git, Path::new(STATE))?)?;
+    if record.original != relative_output(clone, original)? || record.identity != id {
+        return Err(io::Error::other("parked output receipt changed"));
+    }
+    Ok(record.deleting == Some(true))
 }
 
 /// The checkout-local state is cleanup metadata, excluded from the clone's activity clock.
@@ -205,25 +224,29 @@ pub(crate) fn reclaim(
     })();
     if let Err(reason) = eligible {
         if record.deleting != Some(false) {
-            return Err(io::Error::other(format!(
-                "{reason}; parked output retained: {}",
-                parked_path.display()
-            )));
+            return Err(io::Error::other(ParkedOutput {
+                reason,
+                restore_error: None,
+                detail: "",
+                path: parked_path,
+            }));
         }
         checked_directory(&state, parked, id)?;
         require_location(&state, &state_path)?;
         if let Err(error) = require_location(&parent, original.parent().unwrap())
             .and_then(|()| rename(&state, parked, &parent, leaf))
         {
-            let cause = if error.kind() == io::ErrorKind::AlreadyExists {
-                "original name occupied"
+            let detail = if error.kind() == io::ErrorKind::AlreadyExists {
+                " (original name occupied)"
             } else {
-                "original name unavailable"
+                " (original name unavailable)"
             };
-            return Err(io::Error::other(format!(
-                "{reason}; parked output retained ({cause}): {}",
-                parked_path.display()
-            )));
+            return Err(io::Error::other(ParkedOutput {
+                reason,
+                restore_error: Some(error),
+                detail,
+                path: parked_path,
+            }));
         }
         return Err(reason);
     }

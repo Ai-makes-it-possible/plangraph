@@ -58,12 +58,7 @@ impl<'a> CloneProof<'a> {
     /// A clone whose origin is a local path is left alone: nothing of it can be fetched again.
     pub(super) fn hosted(&self) -> io::Result<()> {
         if !self.pass.allow_local_origins {
-            let destination =
-                crate::lane_repo::parse_at(self.clone, &String::from_utf8_lossy(&self.origin))
-                    .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
-            if destination.host.is_empty() {
-                return Err(io::Error::other(sweep_facts::NoHostedOrigin));
-            }
+            require_hosted(self.clone, &self.origin)?;
         }
         Ok(())
     }
@@ -133,12 +128,7 @@ impl<'a> CloneProof<'a> {
     /// Apply the required site list and built-in project names.
     fn policy(&self, path: &Path) -> io::Result<Policy> {
         reject_protected(path)?;
-        let policy = self
-            .pass
-            .config
-            .ok_or_else(|| io::Error::other("site config directory unavailable"))
-            .and_then(Policy::load_required)
-            .map_err(|error| unavailable("project protection unavailable", error))?;
+        let policy = project_policy(self.pass)?;
         policy.check(path, Some(self.clone))?;
         Ok(policy)
     }
@@ -451,6 +441,24 @@ impl<'a> CloneProof<'a> {
         }
         result.map(drop)
     }
+}
+
+/// Require an origin with a remote host rather than a local Git source.
+pub(super) fn require_hosted(clone: &Path, origin: &[u8]) -> io::Result<()> {
+    let destination = crate::lane_repo::parse_at(clone, &String::from_utf8_lossy(origin))
+        .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
+    if destination.host.is_empty() {
+        return Err(io::Error::other(sweep_facts::NoHostedOrigin));
+    }
+    Ok(())
+}
+
+/// Require the site list in addition to the project names built into cleanup.
+pub(super) fn project_policy(pass: &Pass<'_>) -> io::Result<Policy> {
+    pass.config
+        .ok_or_else(|| io::Error::other("site config directory unavailable"))
+        .and_then(Policy::load_required)
+        .map_err(|error| unavailable("project protection unavailable", error))
 }
 
 /// Refuse changes to the repository boundaries observed before measurement.

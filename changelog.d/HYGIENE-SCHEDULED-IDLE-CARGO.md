@@ -1,0 +1,1 @@
+- The scheduled hand-writer reaper can preview and remove idle, Git-ignored Cargo output when its process scan finishes with unreadable own tasks. It keeps referenced or locked output, resumes interrupted deletions, and lists every proposed path with its size.
