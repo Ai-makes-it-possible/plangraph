@@ -30,6 +30,7 @@ fn listed<'a>(schema: &'a Value, lists: &[&str]) -> Vec<&'a str> {
     all
 }
 
+/// Compare exact host fields with and without a retained settings receipt.
 #[test]
 fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
     let home = tempfile::tempdir().unwrap();
@@ -45,11 +46,20 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         "overflow.json",
         json!({"hosts":{"far":{"ssh":"far.invalid","spawner_src":"/x"}}}),
     );
+    let remote_loads = json!([{
+        "file": "hosts.json",
+        "host": "far",
+        "at": 1_767_225_600,
+        "interval_seconds": 300,
+        "digest": "1".repeat(64),
+        "values": [{"key":["hosts","far","caps","max_writers"],"value":"3"}]
+    }]);
     put(
         path,
         ".local/state/plangraph/agents-view.json",
         json!({"hosts":[{"host":"far","readable":true,"collected_at":"2026-01-01T00:00:00Z",
             "agents":[{"name":"remote-worker","item":"proj:OTHER","state":"running"}],
+            "settings_loads":remote_loads,
             "disks":[{"name":"/","used_gb":1.0,"free_gb":2.0,"total_gb":3.0,"watched":true,
                 "reason":null}]}]}),
     );
@@ -79,10 +89,14 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
     for view in [&data, &stored] {
         let hosts = view["hosts"].as_array().unwrap();
         assert_eq!(hosts.len(), 2);
-        for host in hosts {
-            // No computer here has a drive that limits it, so that field is not there.
+        // Neither host has a limiting drive. Only the silent host has a prior receipt.
+        for (host, has_loads) in hosts.iter().zip([false, true]) {
             let mut fields = listed(&schema, &["host_fields"]);
-            fields.retain(|field| *field != "limited_by_drive");
+            fields.retain(|field| match *field {
+                "limited_by_drive" => false,
+                "settings_loads" => has_loads,
+                _ => true,
+            });
             assert_eq!(keys(host), fields);
             if let Some(reason) = host["reason"].as_str() {
                 assert!(listed(&schema, &["reasons"]).contains(&reason), "{reason}");
@@ -103,6 +117,7 @@ fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
         assert_eq!(hosts[1]["collected_at"], "2026-01-01T00:00:00Z");
         assert_eq!(hosts[1]["agents"][0]["name"], "remote-worker");
         assert_eq!(hosts[1]["agents"][0]["stale"], true);
+        assert_eq!(hosts[1]["settings_loads"], remote_loads);
         // This computer lists its own disks, the silent one keeps those it had.
         let own = hosts[0]["disks"].as_array().unwrap();
         let kept = hosts[1]["disks"].as_array().expect("the kept disks");
