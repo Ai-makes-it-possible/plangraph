@@ -105,6 +105,47 @@ mod keeper;
 #[cfg(target_os = "linux")]
 mod registration;
 
+/// A pressured destination admits the same ordinary card when CPU time returns.
+#[cfg(target_os = "linux")]
+#[test]
+fn cpu_short_refuses_an_ordinary_card_without_admitting_its_lane() {
+    let state = tempfile::tempdir().unwrap();
+    let proc = tempfile::tempdir().unwrap();
+    fs::create_dir(proc.path().join("pressure")).unwrap();
+    fs::write(proc.path().join("loadavg"), "0.00 0.00 0.00 1/1 1\n").unwrap();
+    let cpu = proc.path().join("pressure/cpu");
+    let admit = |wait| {
+        lane_admit_with(state.path(), "Plan item: demo:CPU", json!({}), |command| {
+            command
+                .env("XDG_CONFIG_HOME", proc.path())
+                .env("PLANGRAPH_PROC_ROOT", proc.path())
+                .env("PLANGRAPH_ADMISSION_WAIT_S", wait)
+                .env("PLANGRAPH_ADMISSION_POLL_S", "0.02");
+        })
+    };
+    fs::write(&cpu, "some avg10=0.00 avg60=20.00 avg300=0.00 total=1\n").unwrap();
+    let reason = admit("0").unwrap_err();
+    assert!(reason.starts_with("cpu_short:"), "{reason}");
+    assert!(reason.contains("20.00 >= 20.00"), "{reason}");
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+    let card = std::thread::scope(|scope| {
+        let (result, waiting) = std::sync::mpsc::channel();
+        let admit = &admit;
+        scope.spawn(move || result.send(admit("4")).unwrap());
+        assert!(matches!(
+            waiting.recv_timeout(std::time::Duration::from_millis(150)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+        let next = cpu.with_extension("next");
+        fs::write(&next, "some avg10=99.00 avg60=19.99 avg300=0.00 total=1\n").unwrap();
+        fs::rename(next, &cpu).unwrap();
+        waiting.recv().unwrap().unwrap()
+    });
+    assert_eq!(card["lane_admitted"], true);
+    assert_eq!(card["item_keys"], json!(["demo:CPU"]));
+}
+
 /// Refuse an unassigned launch even when the launching process has its own item.
 #[test]
 fn an_inherited_item_cannot_assign_a_native_writer() {

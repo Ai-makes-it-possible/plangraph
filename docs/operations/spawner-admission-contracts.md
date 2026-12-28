@@ -31,6 +31,10 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
+The destination checks load and CPU pressure before a fresh claim. During a
+CPU wait, the launcher releases the batch lock between samples and keeps the
+original work cutoff. The ordinary lane check allows up to 45 seconds for CPU
+retries within its adapter deadline.
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards

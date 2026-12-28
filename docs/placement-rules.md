@@ -139,8 +139,9 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
-Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
-feed the `host.load` oversight check.
+The saved [host load counters](host-tools.md#host-load-counters) feed the `host.load`
+oversight check. The destination samples live [CPU headroom](#cpu-headroom-at-writer-admission)
+at writer admission.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
@@ -505,10 +506,27 @@ the last complete pass, unless the stop came while this pass was already writing
 
 A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
 checks live run records, unmerged remote branches and the Keeper's open lanes. The
-supervisor takes the Keeper claim before starting. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
+ordinary supervisor and the batch launcher take their claims before starting work. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
 Batch-step cards start on the calling computer. A foreign placement or pin
 returns a refusal that names where to start the card.
+
+### CPU headroom at writer admission
+
+On Linux, native writer starts require one-minute load per available CPU below
+the host's `cpu_load_threshold`. A writing or build class also requires CPU PSI
+`some avg60` below `cpu_pressure_avg60_threshold` (20 percent by default).
+Both limits can be set in the local host profile in the trusted configuration
+checkout. Review and research keep their existing limits.
+
+On kernels without `/proc/pressure/cpu`, load decides. A present CPU pressure
+file with an unreadable or invalid sample produces a `cpu_short` refusal with
+the read or parse error. At the threshold, `cpu_short` gives the measured
+percentage and the limit. A fresh start checks before any new claim or run
+record. Queued callers resample at `PLANGRAPH_ADMISSION_POLL_S` intervals within
+`PLANGRAPH_ADMISSION_WAIT_S` and the launch deadline. Set the wait to zero to
+receive the current refusal immediately. A registered writer can resume under
+CPU pressure.
 
 ## Home folders
 

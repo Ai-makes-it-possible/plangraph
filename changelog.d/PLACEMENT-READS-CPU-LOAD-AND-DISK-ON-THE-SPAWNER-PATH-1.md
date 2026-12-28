@@ -1,0 +1,1 @@
+- Native writer admission defers new Linux starts when one-minute CPU pressure or load reaches the local limit. Ordinary and batch starts can retry without a claim, and saved runs can resume.

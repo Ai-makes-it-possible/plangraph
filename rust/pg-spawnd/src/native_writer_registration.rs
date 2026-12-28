@@ -38,7 +38,7 @@ pub(super) fn register(
     state: &Path,
     request: &Value,
     args: &Args,
-    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    admit: impl Fn(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
     if !request["record"].is_object() {
         return Err("missing or invalid launch record".into());
@@ -55,9 +55,8 @@ pub(super) fn register(
         .transpose()?;
     let now = Instant::now();
     let remaining = registration_remaining(&request["admission_until"])?;
-    let work = work_remaining(remaining)?;
     let deadline = super::AdmissionDeadline {
-        work: now + work,
+        work: now + work_remaining(remaining)?,
         end: now + remaining,
     };
     let mut request = request.clone();
@@ -68,17 +67,22 @@ pub(super) fn register(
         request["record"]["registration_starter_pid"] = json!(pid);
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "linux")]
-    let _batch = crate::native_writer_host::lock_batch_launch(
-        state,
-        &args["card"],
-        args["prompt"].as_str().ok_or("missing launch prompt")?,
-        deadline.work,
-    )?;
-    let mut response = match register_before(state, &request, args, admit, deadline) {
-        Ok(response) => response,
-        Err(error) => unresolved_receipt(state, &request, error)?,
-    };
+    let (mut response, _batch) = super::cpu::retry_before(deadline.work, || {
+        #[cfg(target_os = "linux")]
+        let batch = crate::native_writer_host::lock_batch_launch(
+            state,
+            &args["card"],
+            args["prompt"].as_str().ok_or("missing launch prompt")?,
+            deadline.work,
+        )?;
+        #[cfg(not(target_os = "linux"))]
+        let batch = ();
+        let response = match register_before(state, &request, args, &admit, deadline) {
+            Ok(response) => response,
+            Err(error) => unresolved_receipt(state, &request, error)?,
+        };
+        Ok((response, batch))
+    })?;
     #[cfg(target_os = "linux")]
     if request["start"] == true {
         let record = &response["registration"][0];
@@ -388,7 +392,7 @@ pub(super) fn monotonic_nanos() -> Result<u64, String> {
     u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
 }
 
-/// Reserve caller time after Rust returns, then reserve Keeper rollback inside the Rust limit.
+/// Reserve caller time after Rust returns, before capping Rust's registration window.
 fn registration_remaining(until: &Value) -> Result<Duration, String> {
     #[cfg(target_os = "linux")]
     {

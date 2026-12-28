@@ -182,6 +182,8 @@ listed give no branch lanes.
 ### Claim before start
 
 Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+The launch computer checks [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
+before a fresh ordinary or batch start takes a claim.
 
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the

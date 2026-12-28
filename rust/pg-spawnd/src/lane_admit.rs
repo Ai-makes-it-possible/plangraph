@@ -1,10 +1,13 @@
 //! Target-host lane checks and native writer registration.
+#[path = "lane_admit_cpu.rs"]
+mod cpu;
 #[path = "native_writer_registration.rs"]
 mod registration;
 use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
+use pg_worker_core::admission::{CPU_LOAD, CPU_SHORT};
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
@@ -115,12 +118,14 @@ pub(crate) struct AdmissionDeadline {
     pub(crate) end: Instant,
 }
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 5] = [
+const REASONS: [&str; 7] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
     UNAVAILABLE,
+    CPU_LOAD,
+    CPU_SHORT,
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
@@ -146,7 +151,7 @@ fn execute_with(
     args: &[String],
     mut input: impl Read,
     out: &mut dyn Write,
-    admit: impl FnOnce(&Path, &Args, Option<Instant>) -> Result<Args, ToolError>,
+    admit: impl Fn(&Path, &Args, Option<Instant>) -> Result<Args, ToolError>,
 ) -> Result<(), String> {
     let mut text = String::new();
     input
@@ -205,7 +210,10 @@ fn execute_with(
             |state, args, deadline| admit(state, args, Some(deadline)),
         )?
     } else {
-        admit(&state, &args, None).map_err(admission_message)?["card"].clone()
+        cpu::retry_before(Instant::now() + cpu::ORDINARY_WAIT_LIMIT, || {
+            admit(&state, &args, None).map_err(admission_message)
+        })?["card"]
+            .clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
 }
@@ -242,11 +250,14 @@ pub(crate) fn admit_lane(
 ) -> Result<Args, ToolError> {
     let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
         .map_err(|error| parameter(error.message))?;
-    admit_with(state, args, deadline, |keys, repo, reason| match deadline {
-        Some(deadline) => {
-            pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, Some(deadline))
+    admit_with(state, args, deadline, |keys, repo, reason| {
+        cpu::check_writer()?;
+        match deadline {
+            Some(deadline) => {
+                pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, Some(deadline))
+            }
+            None => pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented),
         }
-        None => pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented),
     })
 }
 
