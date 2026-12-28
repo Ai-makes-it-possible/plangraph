@@ -796,7 +796,7 @@ build's `--base`, `--name`, unused `--parts` output path, `--accept-dir`,
 `--resolution-log` for a train with adopted conflict resolutions.
 
 The command checks the train replay and reads the failed jobs of that exact
-attempt. It checks the CI Watch ledger for the same named test on each part's
+attempt. It reuses complete job lists for the same finished attempt and checks the CI Watch ledger for the same named test on each part's
 frozen PR head and checks which part exclusively changed the pytest or Rust
 integration test file. It reads Cargo package names from the failed train's
 committed manifests.

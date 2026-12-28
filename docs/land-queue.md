@@ -120,7 +120,8 @@ All files are in `~/.local/state/plangraph/land-queue/`.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
   again only with a new head or after a person removes its entry.
-- `checks.json`: the young answers of the local checks.
+- `checks.json`: the young answers of the local checks. The landing gate reads GitHub check-runs in the current tick.
+- `github-answers-v1/`: completed train attempt jobs and diagnostic check-runs. A diagnostic read expires after ten minutes or when the observed workflow run, attempt, status or pull request update changes. The store treats damaged files as absent, expires entries after seven days and caps the files at 64 MB.
 - `stops.jsonl` and `cancelled-queue-runs.json`: [the stopped runs](#runs-nobody-needs).
 - `shadow.jsonl`: one line per shadow tick.
 

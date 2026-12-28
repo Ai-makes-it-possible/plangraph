@@ -66,20 +66,36 @@ pub(crate) fn open_heads(gh: &mut impl Github) -> Result<Vec<Value>> {
 
 /// Pair each recent failing job with existing CI Watch fix keys for that job.
 pub(crate) fn failed_jobs(
-    gh: &mut impl Github,
+    gh: &mut Gh,
     ci_state: &Path,
     recent: impl Fn(&Value) -> Result<bool>,
 ) -> Result<Vec<(String, Vec<String>)>> {
     let mut failed_jobs = Vec::new();
     let mut seen = BTreeSet::new();
     let tasks = load_tasks(&ci_state.join("tasks.jsonl"))?;
-    for pull in open_heads(gh)? {
+    let pulls = open_heads(gh)?;
+    if pulls.is_empty() {
+        return Ok(failed_jobs);
+    }
+    let answers = crate::github_answers::Store::from_ci_watch(ci_state, &gh.repo);
+    let observed = gh.page("actions/runs?per_page=100", Some("workflow_runs"));
+    for pull in pulls {
         let pr = pull["number"].as_u64().ok_or("missing pull number")?;
         let head = pull["head"]["sha"].as_str().ok_or("missing pull head")?;
-        let checks = gh.pages(
-            &format!("commits/{head}/check-runs?filter=latest&per_page=100"),
-            Some("check_runs"),
-        )?;
+        let checks = if let Ok(runs) = &observed {
+            let markers: Vec<_> = runs
+                .iter()
+                .filter(|run| run["head_sha"] == head)
+                .map(|run| serde_json::json!([run["id"], run["run_attempt"], run["status"]]))
+                .collect();
+            let marker = serde_json::json!([pull["updated_at"], markers]);
+            answers.checks(gh, head, &marker)?
+        } else {
+            gh.pages(
+                &format!("commits/{head}/check-runs?filter=latest&per_page=100"),
+                Some("check_runs"),
+            )?
+        };
         for check in checks {
             if !failed(&check) || check["head_sha"] != head || !recent(&check["completed_at"])? {
                 continue;

@@ -1,7 +1,9 @@
 //! What an open pull request list that cannot be read costs: its refusal names the pull request
 //! and both commits, and the repository stops only the items whose landing it holds.
+mod reuse;
 #[cfg(test)]
 mod tests;
+pub(in crate::keeper_policy::refresh_preview) use reuse::{take_reuse, work_index, Reuse};
 
 use super::{
     batch::{invoke, method},
@@ -168,9 +170,9 @@ fn unread_heads<'py>(
         "--limit",
         "10000",
         "--json",
-        "number,headRefOid"
+        "number,headRefOid,headRefName"
     ]))?;
-    let listing = py.module("subprocess")?.attr("run")?.call_unprinted(
+    let listing = reuse::runner(py)?.call_unprinted(
         &[&command],
         &[
             ("cwd", &repo),

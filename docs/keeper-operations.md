@@ -620,7 +620,7 @@ query the selected Python's version in a subprocess. On a mismatch, both exit
 before embedded startup and print
 `python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
 The deploy smoke requires `keeper: native merge refresh installed` in the journal
-for the restarted invocation. Verify that record before comparing scan counts.
+for the restarted invocation. Each repository starts at most one open PR inventory read in 60 seconds. Git fetches and merge proofs still run on every refresh. Verify the startup record before comparing scan counts.
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 Its apply waits out a refresh of the merge index, see
