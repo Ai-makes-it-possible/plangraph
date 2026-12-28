@@ -38,7 +38,7 @@ live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily open
 The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
 The release test checks that this timestamp falls within the publication run.
 
-A series identified by its project alone uses the project colour. For a project with multiple series, and for series identified by computer or model within a project, the plot and legend share palette positions assigned by series before filtering. Model-only series also use this palette. Colours repeat with dashes after the first six. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
+All series that can share a plot draw from the same palette in publication order, including series without a project. The plot and legend use the same styles, assigned before grouping or filtering. Disk plots use a separate palette for each computer and value scale. Six colours and four line patterns give 24 distinct styles. The legend says “Line styles repeat.” when its entries reuse a style. Memory and disk headings omit the unit because each reading carries its own. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
 
 The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 

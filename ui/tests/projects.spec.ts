@@ -333,6 +333,38 @@ test("Escape closes the full title before wishes, item or phase", async ({ app, 
   }
 })
 
+test("Escape closes wishes, items and phases without the popover selector", async ({ app, page }) => {
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS)
+    CSS.supports = (...args: [string] | [string, string]) =>
+      args[0].includes(":popover-open") ? false : args.length === 1 ? supports(args[0]) : supports(...args)
+    const query = Document.prototype.querySelector
+    Document.prototype.querySelector = function (selector: string) {
+      if (selector.includes(":popover-open")) throw new DOMException("Unsupported selector", "SyntaxError")
+      return query.call(this, selector)
+    }
+  })
+  const wish = item("alpha", "WISH-FLAP", "open", "SCREENS")
+  app.files["plan.json"] = plan([...items, wish, item("plangraph", "OWNER-WISHES", "open", "BOX", [wish.key])])
+  app.files["groups.json"] = {
+    ...groups, groups: [{ id: "design", name: "Design" }],
+    phases: [{ project: "alpha", phase: "SCREENS", group: "design" }],
+  }
+  await app.open("#/project/alpha?phase=SCREENS&item=A-1&wishes=1")
+  const wishes = page.getByRole("button", { name: "Close wishes" })
+  const details = page.getByTestId("details")
+  const phase = page.getByTestId("panel")
+  await expect(wishes).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(wishes).toBeHidden()
+  await expect(details).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(details).toBeHidden()
+  await expect(phase).toBeVisible()
+  await page.keyboard.press("Escape")
+  await expect(phase).toBeHidden()
+})
+
 test("open wishes in hidden projects are counted and reachable by project", async ({ app, page }) => {
   const shown = item("alpha", "WISH-LABEL", "open", "SCREENS", [], { title: "Add a label" })
   const hidden = item("harbour", "WISH-FLAP", "open", "H", [], { title: "Make a flap" })
@@ -343,7 +375,7 @@ test("open wishes in hidden projects are counted and reachable by project", asyn
   await app.open()
   await expect(page.locator('[data-project="alpha"]').getByRole("link", { name: "1 wish" })).toBeVisible()
   await expect(page.locator('[data-project="harbour"]')).toHaveCount(0)
-  const disclosure = page.getByText("1 wishes in hidden projects", { exact: true })
+  const disclosure = page.getByText("1 wish in hidden projects", { exact: true })
   await disclosure.click()
   await page.getByRole("link", { name: "harbour · 1 wish" }).click()
   await expect(page.getByRole("table", { name: "Open wishes" }).getByRole("link", { name: "Make a flap" })).toBeVisible()

@@ -272,6 +272,8 @@ test("short resource ranges use and export the same five-minute readings", async
     await expect(page.getByRole("region", { name: new RegExp(`^${title}`) }).getByRole("img").locator("path")).toHaveCount(2)
   }
   const memory = page.getByRole("region", { name: /^Memory used/ })
+  await expect(memory.getByRole("heading")).toHaveText("Memory used")
+  await expect(disk.getByRole("heading")).toHaveText("Disk used")
   await expect(memory.getByText("1.96 TiB", { exact: true }).first()).toBeVisible()
   const plot = memory.getByRole("img")
   await plot.focus()
@@ -290,6 +292,26 @@ test("short resource ranges use and export the same five-minute readings", async
   expect(csv).toMatch(/^minute_utc,end_utc_exclusive,series,value_gib,observations/)
   expect(csv).toContain(',"Fixture node · /sample",1380,1')
   expect(reads).toBe(1)
+})
+
+test("the 25th telemetry series repeats a style and the legend says so", async ({ app, page }) => {
+  const values = [{ at: today - DAY, value: 1, samples: 1 }, { at: today, value: 2, samples: 1 }]
+  app.files["telemetry.json"] = { today, charts: [{
+    id: "tokens", title: "Tokens", source: "Fixture", unit: "tokens",
+    series: Array.from({ length: 25 }, (_, index) => ({ label: `Track ${index + 1}`, values })),
+  }] }
+  await app.open("#/telemetry")
+  const legend = page.getByRole("group", { name: "Series" })
+  await expect(legend.getByRole("button")).toHaveCount(25)
+  await expect(legend.getByText("Line styles repeat.", { exact: true })).toBeVisible()
+  const styles = (selector: string) => page.locator(selector).evaluateAll((paths) => paths.map((path) => {
+    const { stroke, strokeDasharray } = getComputedStyle(path)
+    return [stroke, strokeDasharray]
+  }))
+  const plotted = await styles('svg[role="img"] path[stroke]')
+  expect(new Set(plotted.slice(0, 24).map((style) => style.join(" "))).size).toBe(24)
+  expect(plotted[24]).toEqual(plotted[0])
+  expect(await styles('[aria-label="Series"] svg line')).toEqual(plotted)
 })
 
 test("a plot reads the selected mouse, touch and keyboard positions", async ({ app, page }, info) => {
