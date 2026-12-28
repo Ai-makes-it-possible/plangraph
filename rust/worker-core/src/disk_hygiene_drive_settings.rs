@@ -2,7 +2,6 @@
 use crate::{
     cleanup_policy::in_time,
     disk_hygiene::{display_path, Device, HygieneReport, KeptPath, OuterDriveProbeFailure},
-    disk_runtime,
     host_profile::expand_home,
 };
 use std::{
@@ -177,14 +176,6 @@ impl DriveLimits {
         Ok(self.mount.metadata()?.dev())
     }
 
-    /// Read the volume holding the backing file, or the configured native mount.
-    pub(super) fn sample(&self, end: Instant) -> io::Result<u64> {
-        self.sample_volume(end, &|path| {
-            Ok(disk_runtime::disk_space(path)?.validate()?.free)
-        })
-        .map(|reading| reading.free)
-    }
-
     /// Timestamp the space reading before checking the inner mount's identity again.
     pub(super) fn sample_volume(
         &self,
@@ -214,8 +205,12 @@ impl DriveLimits {
     }
 
     /// Tell the sampler whether this setting needs a real hygiene pass, including on errors.
-    pub fn needs_pass(&self, end: Instant) -> io::Result<bool> {
-        let free = self.sample(end)?;
+    pub(crate) fn needs_pass_with(
+        &self,
+        end: Instant,
+        sample: &dyn Fn(&Path) -> io::Result<u64>,
+    ) -> io::Result<bool> {
+        let free = self.sample_volume(end, sample)?.free;
         Ok(self.alarm.is_some_and(|floor| free < floor)
             || self.cleanup.is_some_and(|floor| free < floor))
     }

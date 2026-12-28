@@ -125,7 +125,7 @@ fn hand_writer_idle_build_output_goes_and_the_clone_stays() {
     fs::create_dir(clone.join("__pycache__")).unwrap();
     fs::write(clone.join("__pycache__/a.pyc"), "ignored").unwrap();
 
-    let report = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
+    let report = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
     for output in &outputs {
         assert!(!output.exists(), "{output:?}: {report:?}");
     }
@@ -135,22 +135,37 @@ fn hand_writer_idle_build_output_goes_and_the_clone_stays() {
     assert_eq!(report.actions.len(), 2, "{report:?}");
 }
 
-/// Detect a producer that takes its cwd in the clone after the final pre-rename scan.
+/// The second process snapshot can see a reference to the parked target.
 #[test]
 fn hand_writer_idle_restores_output_for_a_late_checkout_user() {
     let fixture = Fixture::new();
     let (clone, [target, _]) = built(&fixture, "open");
-    let busy = std::cell::Cell::new(false);
-    let report = pass_after(&fixture, 3 * HOUR, &|path, _| {
-        let active = busy.get();
-        if path == clone && target.exists() {
-            busy.set(true);
-            // The first two checkout probes precede the rename of the first output.
-            return Ok(false);
+    let probe = |_: &Path, _| Ok(false);
+    let inventory = |_| {
+        let mut rows = crate::disk_hygiene::HygieneInventory::decode(
+            br#"{"version":1,"cwds":[],"open_paths":[],"cargo_targets":[],"own_processes_complete":false,"unreadable_processes":{"7":"cargo"}}"#,
+        )?;
+        if let Some((_, parked)) = crate::hand_writer_output::pending(&clone)? {
+            rows.cwds
+                .insert(parked.into_os_string().into_encoded_bytes());
         }
-        Ok(active && clone.starts_with(path))
-    });
+        Ok(rows)
+    };
+    let mut cleanup = fixture.cleanup(&probe);
+    cleanup.cargo_inventory = Some(&inventory);
+    let mut report = Report::default();
+    hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, _, _| Ok(vec![]),
+        config: Some(&fixture.config),
+        apply: true,
+        allow_local_origins: true,
+        now: SystemTime::now() + Duration::from_secs(7 * HOUR),
+    }
+    .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
     assert!(target.join("CACHEDIR.TAG").is_file(), "{report:?}");
+    kept(&report, &target, "in use by a live process");
+    assert_eq!(hand_writer_summary(&report)["unreadable_process_count"], 1);
     assert!(crate::hand_writer_output::pending(&clone)
         .unwrap()
         .is_none());
@@ -176,8 +191,8 @@ fn hand_writer_idle_output_stays_with_a_named_reason() {
             "unpushed" => git(&clone, &["commit", "--allow-empty", "-m", "local"]),
             _ => {}
         }
-        let later = if case == "young" { HOUR } else { 3 * HOUR };
-        let busy = |path: &Path, _| Ok(case == "process" && clone.starts_with(path));
+        let later = if case == "young" { HOUR } else { 7 * HOUR };
+        let busy = |path: &Path, _| Ok(case == "process" && (path == clone || path == outputs[0]));
         let report = pass_after(&fixture, later, &busy);
         let cargo_kept = matches!(case, "process" | "lock" | "young");
         assert_eq!(outputs[0].exists(), cargo_kept, "{case}: {report:?}");
@@ -191,40 +206,30 @@ fn hand_writer_idle_output_stays_with_a_named_reason() {
 }
 
 #[test]
-fn hand_writer_idle_cargo_of_a_local_origin_clone_can_go() {
+fn hand_writer_idle_output_of_a_local_origin_clone_stays() {
     let fixture = Fixture::new();
     let (clone, outputs) = built(&fixture, "open");
     let report = pass_with(&fixture, 3 * HOUR, &|_, _| Ok(false), false);
-    assert!(!outputs[0].exists(), "{report:?}");
-    assert!(outputs[1].exists(), "{report:?}");
+    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
     kept(&report, &clone, "origin has no hosted pull requests");
 }
 
+/// A file written after the first age scan keeps that output.
 #[test]
 fn hand_writer_idle_output_written_after_its_age_was_read_stays() {
-    // A build may write into its output folder or anywhere else in the checkout.
-    for in_output in [true, false] {
-        let fixture = Fixture::new();
-        let (clone, outputs) = built(&fixture, "open");
-        fs::create_dir(clone.join("__pycache__")).unwrap();
-        // The process scan follows the age scan, so this write is one the first look missed.
-        let build = |_: &Path, _| {
-            let folders = if in_output {
-                outputs.to_vec()
-            } else {
-                vec![clone.join("__pycache__")]
-            };
-            for folder in folders {
-                let file = fs::File::create(folder.join("late"))?;
-                file.set_modified(SystemTime::now() + Duration::from_secs(3 * HOUR))?;
-            }
-            Ok(false)
-        };
-        let report = pass_after(&fixture, 3 * HOUR, &build);
-        for output in &outputs {
-            assert!(output.exists(), "{in_output}: {report:?}");
-            kept(&report, output, "changed too recently");
+    let fixture = Fixture::new();
+    let (_, outputs) = built(&fixture, "open");
+    let build = |_: &Path, _| {
+        for folder in &outputs {
+            let file = fs::File::create(folder.join("late"))?;
+            file.set_modified(SystemTime::now() + Duration::from_secs(7 * HOUR))?;
         }
+        Ok(false)
+    };
+    let report = pass_after(&fixture, 7 * HOUR, &build);
+    for output in &outputs {
+        assert!(output.exists(), "{report:?}");
+        kept(&report, output, "changed too recently");
     }
 }
 
@@ -248,6 +253,8 @@ fn hand_writer_idle_age_is_shorter_while_the_disk_is_held() {
     let report = pass_after(&fixture, HOUR / 6, &|_, _| Ok(false));
     assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
     let report = pass_after(&fixture, HOUR / 2, &|_, _| Ok(false));
+    assert!(outputs[0].exists() && !outputs[1].exists(), "{report:?}");
+    let report = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
     assert!(outputs.iter().all(|output| !output.exists()), "{report:?}");
 }
 
@@ -278,21 +285,38 @@ fn hand_writer_idle_output_that_git_tracks_stays() {
     git(&clone, &["add", "-f", "ui/node_modules/package/index.js"]);
     git(&clone, &["commit", "-qm", "vendored package"]);
     git(&clone, &["push", "-q", "origin", "HEAD"]);
-    let report = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
+    let report = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
     assert!(outputs[1].join("package/index.js").exists(), "{report:?}");
     assert!(!outputs[0].exists(), "{report:?}");
 }
 
-/// Scheduled Cargo output follows the idle cutoff while npm output keeps its six-hour window.
+/// A healthy disk keeps finished checkout output for six hours.
 #[test]
 fn hand_writer_pressure_finished_cache_waits_six_hours() {
     let fixture = Fixture::new();
     let (_, outputs) = built(&fixture, "merged");
     let early = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
-    assert!(!outputs[0].exists() && outputs[1].exists(), "{early:?}");
+    assert!(outputs.iter().all(|path| path.exists()), "{early:?}");
+    kept(&early, &outputs[0], "changed too recently");
     kept(&early, &outputs[1], "changed too recently");
     let later = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
     assert!(outputs.iter().all(|path| !path.exists()), "{later:?}");
+}
+
+/// A different core.worktree cannot authorize removal from this checkout.
+#[test]
+fn hand_writer_idle_cargo_requires_checkout_identity() {
+    let fixture = Fixture::new();
+    let (clone, [target, _]) = built(&fixture, "open");
+    let other = fixture.tmp.path().join("other");
+    fs::create_dir(&other).unwrap();
+    git(
+        &clone,
+        &["config", "core.worktree", other.to_str().unwrap()],
+    );
+    let report = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
+    assert!(target.is_dir(), "{report:?}");
+    kept(&report, &target, "clone owns or uses another checkout");
 }
 
 /// An unavailable pull lookup keeps source and npm output while idle Cargo output leaves.
@@ -332,7 +356,7 @@ fn hand_writer_idle_cargo_ignores_clone_proof_failures_on_service_path() {
         crate::executable_test_support::write_ready_script(
             tools.path(),
             "git",
-            "#!/bin/sh\ncase \"$PWD:$1:$2\" in */identity:rev-parse:--show-toplevel|*:rev-parse:--path-format=absolute) exit 128;; esac\nexec \"${0%/*}/real-git\" \"$@\"\n",
+            "#!/bin/sh\ncase \"$PWD:$1:$2\" in */identity:rev-parse:--show-toplevel|*/identity:rev-parse:--path-format=absolute) exit 128;; esac\nexec \"${0%/*}/real-git\" \"$@\"\n",
         );
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", std::thread::current().name().unwrap()])
@@ -367,14 +391,16 @@ fn hand_writer_idle_cargo_ignores_clone_proof_failures_on_service_path() {
     fs::create_dir(&nested_cargo).unwrap();
     git(&nested_cargo, &["init", "-b", "topic"]);
     let report = pass_after(&fixture, 49 * HOUR, &|_, _| Ok(false));
-    assert!(cargo_paths.iter().all(|path| !path.exists()), "{report:?}");
+    assert!(
+        cargo_paths[0].exists() && !cargo_paths[1].exists(),
+        "{report:?}"
+    );
     let identity = fixture.roots[0].join("identity");
     let reviews = fixture.roots[0].join("reviews");
     assert!(identity.join("source").is_file());
     assert!(reviews.join("reviews/checkout/.git").is_dir());
     assert!(source_in_output.join("source").is_file());
     assert!(nested_cargo.join(".git").is_dir());
-    // The identity failure can be observed for the npm target and the clone itself.
     kept(&report, &identity, "checkout identity unavailable");
     kept(&report, &reviews, "nested Git repository retained");
     kept(&report, &cargo, "nested Git repository cannot be verified");

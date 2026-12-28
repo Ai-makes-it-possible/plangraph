@@ -77,6 +77,7 @@ impl Fixture {
             units: vec![],
             refresh_guards: None,
             end: Instant::now() + Duration::from_secs(30),
+            cargo_inventory: None,
             in_use,
         }
     }
@@ -310,6 +311,7 @@ fn hand_writer_fails_closed_without_authority() {
         units: vec![],
         refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
+        cargo_inventory: None,
         in_use: &|path, _| {
             if path == probe {
                 Err(io::Error::other("inventory fixture unavailable"))
@@ -362,6 +364,7 @@ fn hand_writer_respects_pins_and_unit_references() {
         }],
         refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
+        cargo_inventory: None,
         in_use: &|_, _| Ok(false),
     };
     let mut report = Report::default();
@@ -411,3 +414,71 @@ fn hand_writer_preserves_branch_and_head_changes_at_unlink() {
 
 #[path = "automatic_authority_tests.rs"]
 mod authority_cases;
+
+/// A writer's unreadable directory is a reported skip, while the next candidate is reclaimed.
+#[test]
+fn unreadable_writer_candidate_does_not_fail_the_pass() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let first = fixture.clone("a-unreadable");
+    let blocked = cache(&first);
+    let closed_dir = blocked.join("closed");
+    fs::create_dir(&closed_dir).unwrap();
+    let second = fixture.clone("z-readable");
+    let idle = cache(&second);
+    fs::set_permissions(&closed_dir, fs::Permissions::from_mode(0o0)).unwrap();
+    let denied = fs::read_dir(&closed_dir).is_err();
+    let cleanup = fixture.cleanup(&|_, _| Ok(false));
+    let mut report = Report::default();
+    fixture.inspect(
+        &cleanup,
+        Mode::ClonesAndTargets,
+        &|_, _, _| Ok(vec![]),
+        &mut report,
+    );
+    if closed_dir.exists() {
+        fs::remove_dir(&closed_dir).unwrap();
+    }
+    if denied {
+        assert!(blocked.is_dir(), "{report:?}");
+        kept(&report, &blocked, "cleanup tree unavailable");
+    }
+    assert!(!idle.exists(), "{report:?}");
+    assert!(report.error.is_none(), "{report:?}");
+}
+
+/// An npm recovery receipt does not occupy the Cargo parking slot.
+#[test]
+fn parked_node_modules_do_not_keep_idle_cargo_output() {
+    let fixture = Fixture::new();
+    let clone = fixture.clone("parked");
+    let target = cache(&clone);
+    let modules = clone.join("node_modules");
+    fs::create_dir(&modules).unwrap();
+    fs::write(clone.join(".git/info/exclude"), "node_modules/").unwrap();
+    let id = crate::main_target::file_identity(&modules.metadata().unwrap());
+    let interrupted = std::panic::catch_unwind(|| {
+        let _ = crate::hand_writer_output::reclaim(
+            &clone,
+            &modules,
+            id,
+            false,
+            None,
+            || Ok(()),
+            |_| panic!("stop after rename"),
+        );
+    });
+    assert!(interrupted.is_err());
+    let (_, parked) = crate::hand_writer_output::pending(&clone).unwrap().unwrap();
+    let in_use = |path: &Path, _| Ok(path == clone);
+    let cleanup = fixture.cleanup(&in_use);
+    let mut report = Report::default();
+    fixture.inspect(
+        &cleanup,
+        Mode::ClonesAndTargets,
+        &|_, _, _| Ok(closed()),
+        &mut report,
+    );
+    assert!(!target.exists(), "{report:?}");
+    assert!(modules.is_dir() && !parked.exists(), "{report:?}");
+}

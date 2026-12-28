@@ -146,12 +146,9 @@ process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
 and run ownership at removal. The scanner skips kernel threads and exited
 tasks, including those that become zombies during the scan.
-Outer-drive cleanup combines target and build locks with the shared inventory policy. Verified foreign gaps and unreadable helpers appear by PID and name.
-Session helpers contribute no paths. They include `systemd` parented by init, its `(sd-pam)`, `gpg-agent` and `ssh-agent` children,
-SSH processes with only SSH parents up to init or another UID, and `fusermount3` with a visible parent.
-Other unreadable own-UID tasks keep output named by absolute command-line paths, the nearest readable ancestor cwd
-below the user manager, or readable children's cwd and open paths.
-An unverifiable parent chain, unknown owner, or absence of both an ancestor cwd and a command-line path blocks pressure and hand-writer cleanup by PID and name.
+Outer-drive and scheduled cleanup share the readable-reference policy for
+[verified idle Cargo output](pg-reap.md#scheduled-hand-writer-cleanup).
+The latest hygiene receipt sets the sampler's next request time.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the

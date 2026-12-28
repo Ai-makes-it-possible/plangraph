@@ -1,5 +1,5 @@
 //! Git and process evidence bound to a single hand-writer checkout.
-use super::super::{checkout_target_paths, reject_protected, CARGO_TARGETS};
+use super::super::{checkout_target_paths, reject_protected, OutputRemoval, CARGO_TARGETS};
 use super::git::{checkout_leases, head, ignored_lease, origin, published};
 use super::idle::{ignored_modules, newest_change, require_age};
 use super::{keep, unavailable, Pass};
@@ -58,12 +58,7 @@ impl<'a> CloneProof<'a> {
     /// A clone whose origin is a local path is left alone: nothing of it can be fetched again.
     pub(super) fn hosted(&self) -> io::Result<()> {
         if !self.pass.allow_local_origins {
-            let destination =
-                crate::lane_repo::parse_at(self.clone, &String::from_utf8_lossy(&self.origin))
-                    .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
-            if destination.host.is_empty() {
-                return Err(io::Error::other(sweep_facts::NoHostedOrigin));
-            }
+            super::require_hosted_origin(self.clone, &self.origin)?;
         }
         Ok(())
     }
@@ -363,7 +358,11 @@ impl<'a> CloneProof<'a> {
             self.clone,
             &meta,
             bytes,
-            (self.pass.apply, rule, target.map(|_| path)),
+            (
+                self.pass.apply,
+                rule,
+                target.map(|_| OutputRemoval::Checkout(path)),
+            ),
             || {
                 if !idle {
                     self.finished()?;
@@ -421,7 +420,15 @@ pub(super) fn output_policy(pass: &Pass<'_>, clone: &Path, path: &Path) -> io::R
         .ok_or_else(|| io::Error::other("site config directory unavailable"))
         .and_then(Policy::load_required)
         .map_err(|error| unavailable("project protection unavailable", error))?;
-    policy.check_until(path, Some(clone), Some(pass.cleanup.end))?;
+    policy
+        .check_until(path, Some(clone), Some(pass.cleanup.end))
+        .map_err(|error| {
+            if error.kind() == io::ErrorKind::PermissionDenied {
+                super::tree_unavailable(error)
+            } else {
+                error
+            }
+        })?;
     Ok(policy)
 }
 

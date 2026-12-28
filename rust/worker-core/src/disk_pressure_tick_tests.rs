@@ -12,7 +12,16 @@ fn outer_pressure_requests_cleanup_from_tick() {
             fs::remove_dir(&mount).unwrap();
         }
         let result = crate::reap_journal::with_inventory(Some(vec![mount]), || {
-            tick_with_limits(&state, disk_pressure::Limits::new(1, 2, 3).unwrap())
+            tick_with_samples(
+                &state,
+                disk_pressure::Limits::new(1, 2, 3).unwrap(),
+                &|_| {
+                    Ok(DiskSpace {
+                        free: 2 << 30,
+                        total: 4 << 30,
+                    })
+                },
+            )
         });
         if case == "missing" {
             assert!(result
@@ -30,7 +39,7 @@ fn outer_pressure_requests_cleanup_from_tick() {
     let home = fixture.path().canonicalize().unwrap();
     let mount = home.join("drive");
     fs::create_dir(&mount).unwrap();
-    let high = (disk_runtime::disk_space(&mount).unwrap().total >> 30) + 1;
+    let high = 3;
     let config = home.join(".config/plangraph");
     let profiles = home.join("configuration/hosts");
     fs::create_dir_all(&config).unwrap();
@@ -92,11 +101,22 @@ fn samples_a_mount_without_a_worktree_container() {
     assert!(!work_disks::worktree_root(&mount).exists());
     let mut free = BTreeMap::new();
     let validated = Cell::new(false);
-    sample(&mount, Filesystem::Mountpoint, &mut free, |path| {
-        assert_eq!(path, mount);
-        validated.set(true);
-        Ok(())
-    })
+    sample(
+        &mount,
+        Filesystem::Mountpoint,
+        &mut free,
+        |path| {
+            assert_eq!(path, mount);
+            validated.set(true);
+            Ok(())
+        },
+        &|_| {
+            Ok(DiskSpace {
+                free: 10,
+                total: 20,
+            })
+        },
+    )
     .unwrap();
     assert!(validated.get());
     assert!(free.contains_key(&mount.metadata().unwrap().dev()));
@@ -117,6 +137,7 @@ fn mountpoint_sample_rejects_a_symlink() {
         Filesystem::Mountpoint,
         &mut free,
         disk_pressure::validate_work_mount,
+        &|_| panic!("invalid mounts must not be sampled"),
     )
     .unwrap_err();
     assert_eq!(error.to_string(), "invalid work mount");
@@ -143,6 +164,12 @@ fn changed_build_mount_preserves_the_hold_and_requests_cleanup() {
             true,
             limits,
             None,
+            &|_| {
+                Ok(DiskSpace {
+                    free: 10,
+                    total: 20,
+                })
+            },
             || {
                 starts.update(|n| n + 1);
                 Ok(())
@@ -180,4 +207,34 @@ fn cleanup_percentage_triggers_without_a_build_hold() {
     }
     assert_eq!(cleanup_percent(Some("20".as_ref())).unwrap(), 20);
     assert!(cleanup_percent(Some("101".as_ref())).is_err());
+}
+
+/// Both pressure triggers use the same fixed-clock delay measured from pass completion.
+#[test]
+fn cleanup_request_waits_after_the_last_pass() {
+    let state = tempfile::tempdir().unwrap();
+    let at = 4_000;
+    let started = Cell::new(0);
+    let request = || {
+        started.set(started.get() + 1);
+        Ok(())
+    };
+    request_if_due(state.path(), at, request).unwrap();
+    assert_eq!(started.get(), 1);
+    for (device_freed, wait) in [(0, 30 * 60), (4096, 5 * 60)] {
+        started.set(0);
+        let receipt = serde_json::json!({
+            "ts": at,
+            "started_at": at - 600,
+            "freed_bytes": 0,
+            "devices": [{"freed_bytes": device_freed}]
+        });
+        fs::write(state.path().join("disk-hygiene.json"), receipt.to_string()).unwrap();
+        for now in [at, at + wait - 1] {
+            request_if_due(state.path(), now, request).unwrap();
+            assert_eq!(started.get(), 0);
+        }
+        request_if_due(state.path(), at + wait, request).unwrap();
+        assert_eq!(started.get(), 1);
+    }
 }

@@ -209,7 +209,7 @@ fn recovery_never_restores_output_after_an_unlink() {
         "{refused}"
     );
     let (_, parked) = pending(&clone).unwrap().unwrap();
-    let receipt = state_path(&clone).join(RECORD);
+    let receipt = parked.with_file_name(RECORD);
     let record: Record = serde_json::from_slice(&fs::read(receipt).unwrap()).unwrap();
     assert_eq!(record.deleting, Some(true));
     assert!(!parked.join(first).exists());

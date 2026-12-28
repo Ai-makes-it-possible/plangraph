@@ -215,20 +215,19 @@ consumer that appears during verification keeps the quarantined worktree.
 
 ## Scheduled hand-writer cleanup
 
-The scheduled pass removes two things from a writer clone:
+The scheduled and drive-pressure passes recognize rebuildable output by Cargo's
+`CACHEDIR.TAG`, the checkout's own Git ignore rules, its configured writer or
+build root, and six hours without writes on a healthy drive or two under pressure.
+Every readable cwd, open file, mapped file or absolute argument protects its
+directory and any ancestor that would be removed.
+Unreadable own-user processes count in the report and keep their usual effect
+for whole clones, worktrees and `node_modules`.
+The cleaner renames output before unlinking, reads references again, and restores
+the original name if a reference appeared.
 
-- Tagged, entirely ignored Cargo output in `target`, `rust/target` or
-  `rust/worker/target` is eligible after two hours without a file change in the
-  checkout. The same test applies to clones with local origins and when PR
-  evidence or standalone checkout identity is unavailable. A live checkout
-  reference, cache lease, nested Git repository inside the target, or invalid
-  drive reading keeps the output. A sampled hold at or below `PG_DISK_HOLD_GIB`
-  shortens the wait to 15 minutes. Age is checked again before removal.
-- Ignored `node_modules` keeps its hosted-origin, source and PR evidence
-  checks. The age is two hours for an unfinished pull and six hours for a
-  finished pull, with the same hold exception.
-- The clone itself additionally needs 48 hours without a change, no ignored
-  file beside verified build output, and the finished pull evidence below.
+Local-origin clones stay intact. Scheduled `node_modules` still needs hosted
+origin, source and PR evidence. Removing a whole clone additionally needs 48
+hours of inactivity and the finished pull evidence below.
 
 A kept path is listed with its reason, for example `changed too recently`,
 `dirty checkout`, `unpushed commits`, `in use by a live process` or
@@ -247,21 +246,9 @@ The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command after the writer candidates have been judged and stops the approval
 report for that timer run. An unreadable clone is kept with its reason while
-the remaining clones are judged. The PR query uses `gh` on the service PATH
+the remaining clones are judged and the approval report proceeds. The PR query uses `gh` on the service PATH
 or in `~/.local/bin`. The receipt lists lookup failure causes once under
 `pull_lookup_failures`, including missing `gh`, authentication and API limits.
-A usable Linux process inventory includes at least one working
-directory and complete evidence for the cleanup account's live processes.
-An empty inventory leaves writer output in place even when it claims completeness.
-The shared inventory reports verified session helpers and uses the nearest
-readable ancestor cwd below the user manager, readable children's paths, and
-absolute command-line paths to scope other unreadable own-UID tasks.
-An unreadable task with an unverifiable parent chain or with neither an
-ancestor cwd nor a command-line path blocks cleanup with its PID and name.
-Readable references from every account protect output.
-The output moves atomically into private checkout-local recovery state before the
-pass rechecks the whole checkout, including the parked output. A live reference
-or incomplete process read restores intact output when the old name is free.
 If that name is occupied, the pass keeps the parked directory and reports its
 location. The receipt records the start of deletion before contents are
 unlinked. Recovery applies the current protection globs to each parked

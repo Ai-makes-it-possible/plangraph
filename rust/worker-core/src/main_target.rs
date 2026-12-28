@@ -44,7 +44,7 @@ pub use git_probes::ignored_rust_target;
 #[cfg(target_os = "linux")]
 pub(crate) use git_probes::{
     advertised_origin_tips, checked_branch, checkout_head, fetch_origin, git_status,
-    index_exposes_changes, standalone_checkout,
+    ignored_cargo_output, index_exposes_changes, standalone_checkout,
 };
 pub(crate) use git_probes::{git_until, ignored_target};
 

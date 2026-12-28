@@ -107,30 +107,36 @@ fn scheduled_hand_writer_reaper_reports_unavailable_branch_authority() {
     pg_worker_core::executable_test_support::write_ready_script(
         &tools,
         "git",
-        "#!/bin/sh\ncase \"$PWD:$1\" in */broken:rev-parse) exit 128;; esac\nexec \"${0%/*}/real-git\" \"$@\"\n",
+        "#!/bin/sh\ncase \"$PWD:$1\" in */broken:\"$PG_TEST_GIT_PROBE\") exit 128;; esac\nexec \"${0%/*}/real-git\" \"$@\"\n",
     );
-    let result = scheduled_command(state, &roots, &pins)
-        .env("PATH", tools)
-        .output()
-        .unwrap();
-    let (status, row) = summary(result);
-    assert!(!status.success(), "{row}");
-    let error = row["error"].as_str().unwrap();
-    assert!(
-        error.starts_with(&format!(
-            "{}: checkout HEAD unavailable: git rev-parse: exit status: 128",
-            clone.display()
-        )),
-        "{row}"
-    );
-    assert!(clone.exists(), "{row}");
-    for name in ["a-good", "z-good"] {
-        let kept = format!("{}: no origin remote", roots.join(name).display());
-        assert!(row["kept"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row == &kept));
+    for (command, probe) in [("symbolic-ref", "branch"), ("rev-parse", "HEAD")] {
+        let result = scheduled_command(state, &roots, &pins)
+            .env("PATH", &tools)
+            .env("PG_TEST_GIT_PROBE", command)
+            .output()
+            .unwrap();
+        let (status, row) = summary(result);
+        assert!(!status.success(), "{row}");
+        let error = row["error"].as_str().unwrap();
+        assert!(
+            error.starts_with(&format!(
+                "{}: checkout {probe} unavailable:",
+                clone.display()
+            )),
+            "{row}"
+        );
+        if probe == "HEAD" {
+            assert!(error.ends_with("git rev-parse: exit status: 128"), "{row}");
+        }
+        assert!(clone.exists(), "{row}");
+        for name in ["a-good", "z-good"] {
+            let kept = format!("{}: no origin remote", roots.join(name).display());
+            assert!(row["kept"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row == &kept));
+        }
     }
 }
 

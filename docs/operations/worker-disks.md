@@ -134,7 +134,9 @@ Set `PG_DISK_CLEANUP_FREE_PERCENT` in `disk-hygiene.env` to request hygiene when
 any sampled filesystem falls below its own free-space percentage. The default is
 15%, with accepted values from 1 to 99. This request is independent of build and
 writer admission. Linux and WSL measure free and total space on the mounted
-filesystem that contains each path.
+filesystem that contains each path. After a hygiene pass finishes, the sampler
+waits five minutes before requesting another pass if cleanup freed bytes and
+30 minutes if it freed none. The sampler reads the existing hygiene receipt.
 If hand-writer settings are unreadable or invalid, the sampler still records
 explicitly configured writer roots and other known devices, keeps holds for
 unsampled devices, and reconciles build pauses from that snapshot. A held device
@@ -156,9 +158,10 @@ Hygiene reports a failed reading as an alarm and an error. Untouched targets
 remain eligible for ordinary cleanup under inner-drive and Cargo pool limits.
 
 The cleanup limit authorizes an attempt to clear idle configured Cargo output,
-including the shared target and the plan-order test target. Fresh output is
-eligible only while free space is below the cleanup limit. The existing dry-run,
-host release, and apply switches govern deletion.
+including the shared target and the plan-order test target. The
+[scheduled cleanup policy](../pg-reap.md#scheduled-hand-writer-cleanup) describes
+when Git-ignored Cargo targets are eligible. The existing dry-run, host release,
+and apply switches govern deletion.
 When mounts are nested, the innermost configured mount owns each target and its
 kept-path entry. Pressure cleanup preserves the mount directory itself and can
 recover parked Cargo pool slots beneath it. Pressure discovery reads parking
@@ -166,11 +169,8 @@ folders only for pools at or below a configured mount and reports a parking faul
 against its pool while continuing discovery. Interrupted deletion and failed
 link repair preserve the credit for successful unlinks. Ordinary cleanup starts
 with fresh inner-device readings and can reconsider targets that failed
-pressure-specific checks. A target and its artifacts stay protected when a
-build lock cannot be verified or the cleanup account's process evidence is
-incomplete. Verified session helpers remain in the inventory report. Scoped
-references from other unreadable own-UID processes keep the output they name.
-The pressure skip names an unscoped blocking process when its PID is known.
+pressure-specific checks. Build locks and readable references protect output.
+The report counts unreadable processes.
 Reclamation and final probes timestamp the free-space read before
 mount revalidation. The receipt names each mount whose final probe timed out
 and retains the last valid reading and its original timestamp.

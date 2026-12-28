@@ -10,7 +10,8 @@ mod git;
 mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
-pub(crate) use idle::{OUTPUT, OUTPUT_HELD};
+pub(super) use idle::tree_unavailable;
+pub(crate) use idle::{cargo_cutoff, require_cargo_age, OUTPUT, OUTPUT_HELD};
 pub(super) use proof::StatusUnreadable;
 use proof::{CloneProof, UnfinishedPull};
 use std::{
@@ -24,6 +25,21 @@ use std::{
 };
 
 const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
+/// Keep checkouts whose origin is local or whose origin cannot be verified.
+pub(crate) fn hosted_writer_origin(clone: &Path, end: std::time::Instant) -> io::Result<()> {
+    require_hosted_origin(clone, &git::origin(clone, end)?)
+}
+
+/// Require the bound origin URL to identify a remote host.
+fn require_hosted_origin(clone: &Path, origin: &[u8]) -> io::Result<()> {
+    let destination = crate::lane_repo::parse_at(clone, &String::from_utf8_lossy(origin))
+        .ok_or_else(|| io::Error::other("origin repository identity unavailable"))?;
+    if destination.host.is_empty() {
+        return Err(io::Error::other(sweep_facts::NoHostedOrigin));
+    }
+    Ok(())
+}
 
 /// Resolve the environment file read by the installed units, even under a custom XDG config.
 pub(crate) fn hand_writer_environment(
@@ -245,33 +261,35 @@ impl Pass<'_> {
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone)?;
-        if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
+        let pending = crate::hand_writer_output::pending_outputs(clone)?;
+        if mode == Mode::TargetsOnly && !has_target && pending.is_empty() {
             return Ok(());
         }
         let idle = mode == Mode::ClonesAndTargets;
-        if idle {
-            if let Some((original, parked)) = &pending {
-                if original
-                    .strip_prefix(clone)
-                    .ok()
-                    .and_then(Path::to_str)
-                    .is_some_and(|relative| super::CARGO_TARGETS.contains(&relative))
+        let cargo_pending = pending
+            .iter()
+            .find(|(original, _)| !original.ends_with("node_modules"));
+        if idle && (has_target || cargo_pending.is_some()) {
+            if !self.allow_local_origins {
+                hosted_writer_origin(clone, self.cleanup.end)?;
+            }
+            if let Some((original, parked)) = cargo_pending {
+                if let Err(error) = self.reclaim_idle_cargo((root, clone), original, parked, report)
                 {
-                    return self.recover_output((root, clone), original, parked, || Ok(()), report);
+                    keep(report, original, error);
                 }
             } else {
                 for (_, target) in checkout_target_paths(clone) {
-                    if let Err(error) = self.reclaim_idle_cargo(root, clone, &target, report) {
+                    if let Err(error) =
+                        self.reclaim_idle_cargo((root, clone), &target, &target, report)
+                    {
                         keep(report, &target, error);
                     }
                 }
             }
         }
         let proof = CloneProof::new(self, root, clone)?;
-        if idle {
-            proof.hosted()?;
-        }
+        proof.hosted()?;
         let unfinished = match proof.finished() {
             Ok(()) => None,
             Err(error)
@@ -284,10 +302,15 @@ impl Pass<'_> {
             }
             Err(error) => return Err(error),
         };
-        if let Some((original, parked)) = pending {
-            if idle || !original.ends_with("node_modules") {
-                proof.recover_output(&original, &parked, report)?;
-            }
+        let recover = if idle {
+            pending
+                .iter()
+                .find(|(original, _)| original.ends_with("node_modules"))
+        } else {
+            cargo_pending
+        };
+        if let Some((original, parked)) = recover {
+            proof.recover_output(original, parked, report)?;
             // A replacement at the original path is evaluated separately on the next pass.
             return Ok(());
         }

@@ -21,7 +21,18 @@ pub fn tick() -> io::Result<()> {
 
 /// Sample and reconcile pressure using thresholds measured in bytes.
 pub fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Result<()> {
-    let outer = outer_pressure();
+    tick_with_samples(state, limits, &disk_runtime::disk_space)
+}
+
+/// Reconcile a tick using the same sampler for inner and outer space.
+fn tick_with_samples(
+    state: &Path,
+    limits: disk_pressure::Limits,
+    space: &dyn Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<()> {
+    let at = UNIX_EPOCH.elapsed().map_err(io::Error::other)?.as_secs();
+    let outer = outer_pressure(space);
+    let request = || request_if_due(state, at, request_cleanup);
     let cleanup_percent = cleanup_percent(env::var_os("PG_DISK_CLEANUP_FREE_PERCENT").as_deref());
     let requested = std::cell::Cell::new(false);
     let roots = [PathBuf::from("/"), state.to_path_buf()];
@@ -55,9 +66,10 @@ pub fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Resu
         complete && settings_error.is_none(),
         limits,
         cleanup_percent.as_ref().ok().copied(),
+        space,
         || {
             requested.set(true);
-            request_cleanup()
+            request()
         },
         |roots| {
             let enabled = env::var_os("PG_DISK_PAUSE_BUILDS").is_some_and(|value| value == "1");
@@ -65,7 +77,7 @@ pub fn tick_with_limits(state: &Path, limits: disk_pressure::Limits) -> io::Resu
         },
     );
     let outer_request = if !requested.get() && !matches!(outer, Ok(false)) {
-        request_cleanup()
+        request()
     } else {
         Ok(())
     };
@@ -94,12 +106,12 @@ fn cleanup_percent(raw: Option<&std::ffi::OsStr>) -> io::Result<u8> {
 }
 
 /// Request the report-producing hygiene pass on outer pressure or an unreadable configured drive.
-fn outer_pressure() -> io::Result<bool> {
+fn outer_pressure(space: &dyn Fn(&Path) -> io::Result<DiskSpace>) -> io::Result<bool> {
     let mut needed = false;
     let mut failure = None;
     let end = Instant::now() + Duration::from_secs(10);
     for drive in disk_hygiene_drive::configured()? {
-        match drive.needs_pass(end) {
+        match drive.needs_pass_with(end, &|path| Ok(space(path)?.validate()?.free)) {
             Ok(low) => needed |= low,
             Err(error) => {
                 let error = drive.sample_error(error);
@@ -130,6 +142,7 @@ fn tick_with(
     mut complete: bool,
     limits: disk_pressure::Limits,
     cleanup_percent: Option<u8>,
+    space: &dyn Fn(&Path) -> io::Result<DiskSpace>,
     request: impl FnOnce() -> io::Result<()>,
     control: impl FnOnce(Vec<PathBuf>) -> io::Result<()>,
 ) -> io::Result<()> {
@@ -167,7 +180,13 @@ fn tick_with(
             );
             continue;
         }
-        match sample(&path, kind, &mut free, disk_pressure::validate_work_mount) {
+        match sample(
+            &path,
+            kind,
+            &mut free,
+            disk_pressure::validate_work_mount,
+            space,
+        ) {
             Ok(()) if !matches!(kind, Filesystem::Ordinary) => {
                 if let Ok(root) = path.canonicalize() {
                     pause_roots.push(root);
@@ -212,6 +231,40 @@ fn reconcile(
     Ok(needed)
 }
 
+/// Use the completion time and credited bytes from the existing hygiene receipt.
+fn request_if_due(
+    state: &Path,
+    at: u64,
+    request: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    let last = match fs::read(state.join("disk-hygiene.json")) {
+        Ok(bytes) => Some(serde_json::from_slice::<serde_json::Value>(&bytes)?),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    if let Some(last) = last {
+        let freed = last["freed_bytes"].as_u64().is_some_and(|bytes| bytes > 0)
+            || last["devices"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|device| {
+                    device["freed_bytes"]
+                        .as_u64()
+                        .is_some_and(|bytes| bytes > 0)
+                });
+        let pause = if freed { 5 * 60 } else { 30 * 60 };
+        if last["ts"]
+            .as_u64()
+            .or_else(|| last["started_at"].as_u64())
+            .is_some_and(|finished| at.saturating_sub(finished) < pause)
+        {
+            return Ok(());
+        }
+    }
+    request()
+}
+
 /// Enqueue a service run without blocking build control on the cleanup pass.
 fn request_cleanup() -> io::Result<()> {
     host_command::output(
@@ -232,6 +285,7 @@ fn sample(
     kind: Filesystem,
     free: &mut BTreeMap<u64, DiskSpace>,
     validate_mount: impl FnOnce(&Path) -> io::Result<()>,
+    space: &dyn Fn(&Path) -> io::Result<DiskSpace>,
 ) -> io::Result<()> {
     if matches!(kind, Filesystem::HandWriter) {
         automatic_reap::validate_hand_writer_root(path)?;
@@ -246,11 +300,11 @@ fn sample(
     }
     if matches!(kind, Filesystem::Mountpoint) {
         validate_mount(path)?;
-        let space = disk_runtime::disk_space(path)?.validate()?;
+        let space = space(path)?.validate()?;
         require_device(path, device)?;
         free.entry(device).or_insert(space);
     } else if let std::collections::btree_map::Entry::Vacant(entry) = free.entry(device) {
-        let space = disk_runtime::disk_space(path)?.validate()?;
+        let space = space(path)?.validate()?;
         require_device(path, device)?;
         entry.insert(space);
     }

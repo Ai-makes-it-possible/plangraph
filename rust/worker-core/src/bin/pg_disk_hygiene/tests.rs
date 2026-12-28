@@ -305,10 +305,10 @@ fn writer_age_and_diagnostics_under_moderate_pressure() {
     writer_age_and_diagnostics(2 * 60, 15 << 30);
 }
 
-/// Healthy drives keep both targets and classify them at the 24-hour age boundary.
+/// Healthy drives keep both targets and classify them at the six-hour age boundary.
 #[test]
 fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
-    writer_age_and_diagnostics(24 * 60, 90 << 30);
+    writer_age_and_diagnostics(6 * 60, 90 << 30);
 }
 
 /// Exercise the age boundary and empty-root diagnostics with complete owner evidence.
@@ -384,6 +384,15 @@ fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
     let [younger, older] = [age_minutes - 2, age_minutes + 2].map(|minutes| {
         let clone = writers.join(format!("writer-{minutes}"));
         let target = support::idle_writer_target(&repo, &clone);
+        support::git(
+            &clone,
+            &[
+                "remote",
+                "set-url",
+                "origin",
+                "https://example.invalid/fixture/repo.git",
+            ],
+        );
         let idle_since = SystemTime::now() - Duration::from_secs(minutes * 60);
         age_tree(&target, idle_since);
         target

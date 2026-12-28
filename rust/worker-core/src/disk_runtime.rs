@@ -51,7 +51,9 @@ pub fn hygiene_summary(state: &Path, report: &[u8]) -> io::Result<String> {
     let row: serde_json::Value = serde_json::from_slice(report)?;
     let file = state.join("disk-hygiene.json");
     let mut line = serde_json::json!({"report": file.to_string_lossy()});
-    for key in "started_at dry_run freed_bytes would_free_bytes error".split(' ') {
+    for key in
+        "started_at dry_run freed_bytes would_free_bytes unreadable_process_count error".split(' ')
+    {
         line[key] = row[key].clone();
     }
     for key in ["actions", "skipped", "kept"] {

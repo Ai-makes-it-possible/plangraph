@@ -23,9 +23,6 @@ pub struct HygieneInventory {
     /// Unreadable PIDs whose effective user is known to differ from the cleanup user's.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) foreign_unreadable_processes: BTreeSet<String>,
-    /// Own unreadable PIDs verified as session helpers or covered by visible paths.
-    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
-    pub(crate) scoped_unreadable_processes: BTreeSet<String>,
     /// Unreadable processes that prevent certifying the cleanup account's activity.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) blocking_processes: BTreeSet<String>,
@@ -50,7 +47,6 @@ impl Default for HygieneInventory {
             building: false,
             unreadable_processes: BTreeMap::new(),
             foreign_unreadable_processes: BTreeSet::new(),
-            scoped_unreadable_processes: BTreeSet::new(),
             blocking_processes: BTreeSet::new(),
             own_processes_complete: Some(true),
         }
@@ -72,8 +68,6 @@ impl HygieneInventory {
             .append(&mut row.unreadable_processes);
         self.foreign_unreadable_processes
             .append(&mut row.foreign_unreadable_processes);
-        self.scoped_unreadable_processes
-            .append(&mut row.scoped_unreadable_processes);
         self.blocking_processes.append(&mut row.blocking_processes);
     }
 
@@ -124,33 +118,36 @@ impl HygieneInventory {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
     }
 
-    /// Under the target and build locks, require scoped references and verified inventory gaps.
+    /// Verified idle Cargo output is protected by every readable reference within it.
+    pub(crate) fn build_output_block(&self, scope: &Path, lease: &Path) -> Option<&'static str> {
+        self.blocking_reason(scope, lease, &[])
+    }
+
+    /// A stale absolute argument can still name output moved from a now-vacant original path.
+    pub(crate) fn parked_output_block(
+        &self,
+        parked: &Path,
+        original: &Path,
+    ) -> io::Result<Option<&'static str>> {
+        let lease = Path::new("");
+        let busy = self.build_output_block(parked, lease);
+        if busy.is_some() || parked == original || original.try_exists()? {
+            return Ok(busy);
+        }
+        Ok(self.build_output_block(original, lease))
+    }
+
+    /// Under the target and build locks, only verified foreign gaps are admissible.
     pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
-        if self.own_processes_complete != Some(true) || self.pressure_blocking_pid().is_some() {
+        if self.own_processes_complete != Some(true)
+            || self
+                .unreadable_processes
+                .keys()
+                .any(|pid| !self.foreign_unreadable_processes.contains(pid))
+        {
             return Some("process_inventory_unreadable");
         }
         self.blocking_reason(scope, Path::new(""), &[])
-    }
-
-    /// Report the first unreadable PID whose evidence could not be scoped.
-    pub(crate) fn pressure_inventory_error(&self) -> io::Error {
-        self.inventory_error(self.pressure_blocking_pid())
-    }
-
-    /// Retain the refusal for legacy readers that report a gap without its classification.
-    fn pressure_blocking_pid(&self) -> Option<&str> {
-        self.blocking_processes
-            .first()
-            .map(String::as_str)
-            .or_else(|| {
-                self.unreadable_processes
-                    .keys()
-                    .find(|&pid| {
-                        !self.foreign_unreadable_processes.contains(pid)
-                            && !self.scoped_unreadable_processes.contains(pid)
-                    })
-                    .map(String::as_str)
-            })
     }
 
     /// A hand-writer output can be reclaimed only with complete evidence for its owner.
@@ -168,13 +165,8 @@ impl HygieneInventory {
 
     /// Report the first unreadable task that prevents hand-writer cleanup.
     pub(crate) fn hand_writer_inventory_error(&self) -> io::Error {
-        self.inventory_error(self.blocking_processes.first().map(String::as_str))
-    }
-
-    /// Keep the inventory reason stable and include the blocking process when known.
-    fn inventory_error(&self, pid: Option<&str>) -> io::Error {
         let reason = "process_inventory_unreadable";
-        let Some(pid) = pid else {
+        let Some(pid) = self.blocking_processes.first() else {
             return io::Error::other(reason);
         };
         let name = self

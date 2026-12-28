@@ -232,6 +232,15 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
         ["busy", "idle", "young", "tracked", "leased"].map(|name| {
             let clone = writers.join(name);
             let target = idle_writer_target(&repo, &clone);
+            git(
+                &clone,
+                &[
+                    "remote",
+                    "set-url",
+                    "origin",
+                    "https://example.invalid/fixture/repo.git",
+                ],
+            );
             if name == "young" {
                 fs::write(target.join("debug/output"), "fresh").unwrap();
                 fs::File::open(&target)
@@ -247,7 +256,7 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
     let _writer = pg_worker_core::cargo_cache::try_shared_lease(&leased)
         .unwrap()
         .unwrap();
-    let cwd = busy.parent().unwrap().parent().unwrap();
+    let cwd = &busy;
     let references = serde_json::json!({
         "version": 1, "cwds": [cwd.as_os_str().as_encoded_bytes()],
         "open_paths": [], "cargo_targets": [], "own_processes_complete": true

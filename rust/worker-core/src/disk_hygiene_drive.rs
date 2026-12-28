@@ -91,19 +91,6 @@ fn candidate(original: &Path, path: &Path, drive: &DriveLimits) -> io::Result<Ca
     Ok(item)
 }
 
-/// Require complete local process evidence and honor all visible references to the output.
-fn require_idle(rows: HygieneInventory, path: &Path, protected: &Cell<bool>) -> io::Result<()> {
-    let Some(reason) = rows.pressure_block(path) else {
-        return Ok(());
-    };
-    // Carry missing owner evidence and visible references into ordinary cleanup.
-    protected.set(rows.own_processes_complete != Some(true) || rows.blocks(path));
-    Err(match reason {
-        "process_inventory_unreadable" => rows.pressure_inventory_error(),
-        reason => io::Error::other(reason),
-    })
-}
-
 /// Keep a whole target when a nested build directory still belongs to an active or protected run.
 fn protect_nested_runs(
     proof: &FinalProof,
@@ -210,6 +197,7 @@ fn reclaim_drive<'a>(
                 proof,
                 recovery,
                 linked,
+                started.free < limits.cleanup_free_bytes,
                 apply,
                 state,
                 end,
@@ -345,6 +333,7 @@ fn reclaim_one(
     proof: FinalProof,
     recovery: bool,
     linked: bool,
+    under_pressure: bool,
     apply: bool,
     state: &Path,
     end: Instant,
@@ -362,6 +351,26 @@ fn reclaim_one(
         return Err(io::Error::other("target lease record is active"));
     }
     let locks = proof.build_locks().inspect_err(|_| protected.set(true))?;
+    let checkout = original
+        .ancestors()
+        .skip(1)
+        .take_while(|parent| parent.starts_with(&item.boundary))
+        .find(|parent| parent.join(".git").symlink_metadata().is_ok())
+        .filter(|_| crate::private_targets::has_cache_tag(&item.path));
+    let check_cargo = |path: &Path| {
+        if let Some(checkout) = checkout {
+            if checkout.join(".git").is_dir() {
+                crate::automatic_reap::hosted_writer_origin(checkout, end)?;
+            }
+            if !crate::main_target::ignored_cargo_output(checkout, original, path, end)? {
+                return Err(io::Error::other("target is not ignored Cargo output"));
+            }
+            let cutoff = crate::automatic_reap::cargo_cutoff(SystemTime::now(), under_pressure);
+            crate::automatic_reap::require_cargo_age(path, cutoff, end)?;
+        }
+        Ok(())
+    };
+    check_cargo(&item.path)?;
     protect_nested_runs(&proof, &item.path, state, end, protected)?;
     let check = |path: &Path| {
         disk_runtime::with_cleanup_fds(locks.iter().map(ExclusiveLease::file), || {
@@ -370,7 +379,20 @@ fn reclaim_one(
                     protected.set(true);
                 }
             })?;
-            require_idle(rows, path, protected)
+            let reason = if checkout.is_some() {
+                rows.parked_output_block(path, original)?
+            } else {
+                rows.pressure_block(path)
+            };
+            if let Some(reason) = reason {
+                protected.set(
+                    checkout.is_some()
+                        || rows.own_processes_complete != Some(true)
+                        || rows.blocks(path),
+                );
+                return Err(io::Error::other(reason));
+            }
+            Ok(())
         })
     };
     if let Some(reason) = protection(item, end).inspect_err(|error| {
@@ -419,6 +441,7 @@ fn reclaim_one(
                                 "parked output changed after measurement",
                             ));
                         }
+                        check_cargo(path)?;
                         let mut moved = item.clone();
                         moved.path = path.to_path_buf();
                         if let Some(reason) = protection(&moved, end)? {

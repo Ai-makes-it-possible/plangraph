@@ -20,10 +20,6 @@ use paths::{foreign_mounts, insert_link};
 #[path = "disk_runtime_observable.rs"]
 mod observable;
 use observable::{observable_owner, observe, record_unreadable, scan_maps};
-#[path = "disk_runtime_process_policy.rs"]
-mod process_policy;
-use process_policy::{classify_unreadable, process_identity};
-pub(crate) use process_policy::{process_stat, ProcStat};
 
 // The optional helper receives the exact descriptor numbers held by its parent.
 const CLEANUP_FD_ENV: &str = "PG_HYGIENE_PARENT_FD";
@@ -169,6 +165,80 @@ fn hygiene_reader_exit(output: &std::process::Output) -> io::Error {
     ))
 }
 
+pub(crate) struct ProcStat {
+    pub(crate) state: u8,
+    pub(crate) parent: u32,
+    pub(crate) started: u64,
+}
+
+/// Read the identity and parent of a live userspace task from its proc entry.
+pub(crate) fn process_stat(pid: &Path) -> io::Result<Option<ProcStat>> {
+    let stat = match fs::read(pid.join("stat")) {
+        Ok(stat) => stat,
+        Err(error) if vanished(&error) => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let field = stat.rsplit(|b| *b == b')').next().unwrap();
+    let mut fields = std::str::from_utf8(field)
+        .map_err(|_| invalid_inventory())?
+        .split_ascii_whitespace();
+    // An unreaped zombie has no cwd, descriptors or environment to protect.
+    let state = fields
+        .next()
+        .filter(|field| field.len() == 1)
+        .ok_or_else(invalid_inventory)?
+        .as_bytes()[0];
+    if matches!(state, b'Z' | b'X' | b'x') {
+        return Ok(None);
+    }
+    let parent = fields
+        .next()
+        .and_then(|field| field.parse().ok())
+        .ok_or_else(invalid_inventory)?;
+    // Linux PF_KTHREAD from field 9 of /proc/PID/stat.
+    let flags = fields
+        .nth(4)
+        .and_then(|field| field.parse::<u32>().ok())
+        .ok_or_else(invalid_inventory)?;
+    if flags & 0x0020_0000 != 0 {
+        return Ok(None);
+    }
+    let started = fields
+        .nth(12)
+        .and_then(|field| field.parse().ok())
+        .ok_or_else(invalid_inventory)?;
+    Ok(Some(ProcStat {
+        state,
+        parent,
+        started,
+    }))
+}
+
+/// Identify session helpers from visible proc names, owners and parent relationships.
+fn session_helper(pid: &Path, name: Option<&str>, stat: Option<ProcStat>, uid: u32) -> bool {
+    let name = name.map(str::trim);
+    if name == Some("ssh-agent") {
+        return stat.is_some();
+    }
+    let parent = match (name, stat) {
+        (Some("(sd-pam)" | "sshd" | "sshd-session"), Some(stat)) if stat.parent != 0 => {
+            pid.with_file_name(stat.parent.to_string())
+        }
+        _ => return false,
+    };
+    let parent_name = fs::read_to_string(parent.join("comm")).ok();
+    let parent_name = parent_name.as_deref().map(str::trim);
+    match name {
+        Some("(sd-pam)") => {
+            parent_name == Some("systemd") && observable_owner(&parent) == Some(uid)
+        }
+        _ => {
+            matches!(parent_name, Some("sshd" | "sshd-session"))
+                && observable_owner(&parent) == Some(0)
+        }
+    }
+}
+
 /// Collect readable evidence from each process independently within the caller's budget.
 pub(super) fn scan_hygiene_processes(
     root: &Path,
@@ -204,9 +274,9 @@ fn scan_pid(
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
-    let start = match observe(process_identity(pid), &unreadable)? {
+    let start = match observe(process_stat(pid), &unreadable)? {
         Some(None) => return Ok(None),
-        start => start.flatten(),
+        start => start.flatten().map(|stat| stat.started),
     };
     let name = observe(fs::read_to_string(pid.join("comm")), &unreadable)?;
     let scanned = (|| {
@@ -247,6 +317,36 @@ fn scan_pid(
             }
         }
         observe(scan_maps(pid, deadline, &mut row, foreign), &unreadable)?;
+        // A failed cwd, root or descriptor read does not invalidate readable arguments.
+        let command = fs::read(pid.join("cmdline"));
+        for value in command
+            .as_deref()
+            .unwrap_or_default()
+            .split(|&byte| byte == 0)
+        {
+            remaining(deadline)?;
+            let value = if value.starts_with(b"/") {
+                value
+            } else {
+                value
+                    .splitn(2, |&byte| byte == b'=')
+                    .nth(1)
+                    .unwrap_or(value)
+            };
+            let value = Path::new(OsStr::from_bytes(value));
+            if value.is_absolute() {
+                if !value
+                    .components()
+                    .any(|part| part == std::path::Component::ParentDir)
+                {
+                    paths::retain_visible_name(&mut row.open_paths, value);
+                }
+                if let Ok(path) = process_cargo_path(pid, value) {
+                    row.open_paths
+                        .insert(path.into_os_string().into_encoded_bytes());
+                }
+            }
+        }
         let mut add_target = |value: &[u8]| {
             let target = process_cargo_path(pid, Path::new(OsStr::from_bytes(value)));
             if let Some(target) = observe(target, &unreadable)? {
@@ -259,8 +359,7 @@ fn scan_pid(
             .as_ref()
             .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"))
         {
-            let command = observe(fs::read(pid.join("cmdline")), &unreadable)?;
-            if let Some(value) = command
+            if let Some(value) = observe(command, &unreadable)?
                 .as_deref()
                 .and_then(crate::disk_pressure::explicit_cargo_target)
             {
@@ -280,42 +379,26 @@ fn scan_pid(
         }
         Ok(())
     })();
-    let mut owner = unreadable.get().then(|| observable_owner(pid)).flatten();
-    let mut after = observe(process_identity(pid), &unreadable);
-    if matches!(after, Ok(None)) && owner.is_none() {
-        // The final stat can be the first failed read. Probe ownership, then check for exit
-        // or PID reuse again before keeping any evidence from this entry.
-        owner = observable_owner(pid);
-        after = observe(process_identity(pid), &unreadable);
-    }
+    let after = observe(process_stat(pid), &unreadable);
     match (after, scanned) {
         (Ok(Some(None)), _) => Ok(None),
-        (Ok(Some(Some(ref task))), _)
-            if start
-                .as_ref()
-                .is_some_and(|start| start.stat.started != task.stat.started) =>
-        {
-            Ok(None)
-        }
+        (Ok(Some(Some(ref stat))), _) if start.is_some_and(|time| time != stat.started) => Ok(None),
         (_, Err(error)) | (Err(error), _) => Err(error),
         (Ok(after), Ok(())) => {
             row.building = name
                 .as_ref()
                 .is_some_and(|name| BUILD_TOOLS.contains(&name.trim()));
             if unreadable.get() {
-                let after = after.flatten();
-                let Some(classification) = classify_unreadable(
-                    pid,
-                    owner,
-                    start.as_ref().zip(after.as_ref()),
-                    deadline,
-                    &mut row,
-                )?
-                else {
-                    return Ok(None);
-                };
-                let name = after.or(start).map(|task| task.name).or(name);
-                record_unreadable(pid, name, classification, &mut row);
+                let owner = observable_owner(pid);
+                // SAFETY: geteuid has no preconditions.
+                let uid = unsafe { libc::geteuid() };
+                let foreign = owner.is_some_and(|owner| owner != uid);
+                let session = owner == Some(uid)
+                    && start.is_some()
+                    && session_helper(pid, name.as_deref(), after.flatten(), uid);
+                let blocks = !foreign && !session;
+                record_unreadable(pid, name, blocks, foreign, &mut row);
+                row.own_processes_complete = Some(!blocks);
             }
             Ok(Some(row))
         }

@@ -80,43 +80,51 @@ pub(super) fn hand_writer_targets(
                 .join(".git")
                 .symlink_metadata()
                 .is_ok_and(|meta| meta.is_dir());
-            let pending = if standalone {
-                crate::hand_writer_output::pending(&tree)
-            } else {
-                Ok(None)
-            };
-            match pending {
-                Ok(Some((original, parked))) => {
-                    match Candidate::new(parked.clone(), root.clone(), now) {
-                        Ok(mut item) => {
-                            item.scope = tree.clone();
-                            item.lease_root = target;
-                            item.hand_writer = true;
-                            item.hand_writer_original = Some(original);
-                            found.push(item);
-                        }
-                        Err(_) => report.keep_boundary(parked, "parked_output_unavailable"),
-                    }
-                    continue;
-                }
+            if !standalone {
+                continue;
+            }
+            if automatic_reap::hosted_writer_origin(&tree, end).is_err() {
+                report.keep_boundary(tree, "no_hosted_origin");
+                continue;
+            }
+            let pending = match crate::hand_writer_output::pending_outputs(&tree) {
+                Ok(pending) => pending,
                 Err(_) => {
                     report.keep_boundary(tree, "parked_output_unavailable");
                     continue;
                 }
-                Ok(None) => (),
+            };
+            for (original, parked) in &pending {
+                match Candidate::new(parked.clone(), root.clone(), now - automatic_reap::OUTPUT) {
+                    Ok(mut item) => {
+                        item.scope = tree.clone();
+                        item.lease_root = if original.ends_with("node_modules") {
+                            target.clone()
+                        } else {
+                            original.clone()
+                        };
+                        item.hand_writer = true;
+                        item.hand_writer_original = Some(original.clone());
+                        found.push(item);
+                    }
+                    Err(_) => report.keep_boundary(parked.clone(), "parked_output_unavailable"),
+                }
             }
-            let modules = if standalone {
+            let modules =
                 match crate::disk_hygiene::fast_worktrees::ignored_node_modules(&tree, end) {
                     Ok(paths) => paths,
                     Err(error) => {
                         report.keep_boundary(tree.clone(), git_failure(&error));
                         Vec::new()
                     }
+                };
+            let cargo = automatic_reap::CARGO_TARGETS
+                .iter()
+                .map(|relative| tree.join(relative));
+            for path in cargo.chain(modules) {
+                if pending.iter().any(|(original, _)| original == &path) {
+                    continue;
                 }
-            } else {
-                Vec::new()
-            };
-            for path in std::iter::once(target.clone()).chain(modules) {
                 if !permit() {
                     report.keep_boundary(path, "discovery_budget");
                     break;
@@ -124,7 +132,11 @@ pub(super) fn hand_writer_targets(
                 match Candidate::new(path.clone(), root.clone(), now - automatic_reap::OUTPUT) {
                     Ok(mut item) => {
                         item.scope = tree.clone();
-                        item.lease_root = target.clone();
+                        item.lease_root = if path.ends_with("node_modules") {
+                            target.clone()
+                        } else {
+                            path
+                        };
                         item.hand_writer = true;
                         found.push(item);
                     }
@@ -150,43 +162,31 @@ fn git_failure(error: &io::Error) -> &'static str {
     }
 }
 
-/// Verify ignored output and keep the checkout identity gate for non-Cargo output.
+/// Verify the checkout, origin and ignore rules for normal and parked writer output.
 pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&'static str> {
-    let git = item.scope.join(".git");
-    if !git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return Some("unrecognized");
+    let checkout = &item.scope;
+    if let Err(error) = automatic_reap::hosted_writer_origin(checkout, end) {
+        return Some(if error.kind() == io::ErrorKind::TimedOut {
+            "run_budget"
+        } else {
+            "no_hosted_origin"
+        });
     }
-    if let Some(original) = &item.hand_writer_original {
-        if automatic_reap::reject_protected(original).is_err() {
-            return Some("parked_output_protected");
-        }
-        return match crate::cleanup_policy::Policy::load().and_then(|policy| {
-            policy.check_relocated(original, &item.path, Some(&item.scope), Some(end))
-        }) {
-            Ok(()) => None,
-            Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
-            Err(_) => Some("parked_output_protected"),
-        };
-    }
-    let Some(relative) = item
-        .path
-        .strip_prefix(&item.scope)
-        .ok()
-        .and_then(Path::to_str)
-    else {
-        return Some("unsafe");
-    };
-    if relative == "rust/target" && !crate::private_targets::has_cache_tag(&item.path) {
-        return Some("unrecognized");
-    }
-    let eligible = if relative == "rust/target" {
-        crate::main_target::ignored_target(&item.scope, relative, end)
+    let original = item.hand_writer_original.as_deref().unwrap_or(&item.path);
+    let eligible = if item.hand_writer_cargo() {
+        crate::main_target::ignored_cargo_output(checkout, original, &item.path, end)
+    } else if item.hand_writer_original.is_some() {
+        crate::cleanup_policy::Policy::load()
+            .and_then(|policy| {
+                policy.check_relocated(original, &item.path, Some(checkout), Some(end))
+            })
+            .map(|()| true)
     } else {
-        crate::main_target::standalone_checkout(&item.scope, end).and_then(|standalone| {
-            if standalone {
-                crate::main_target::ignored_target(&item.scope, relative, end)
-            } else {
-                Ok(false)
+        crate::main_target::standalone_checkout(checkout, end).and_then(|standalone| {
+            let relative = original.strip_prefix(checkout).ok().and_then(Path::to_str);
+            match relative.filter(|_| standalone) {
+                Some(relative) => crate::main_target::ignored_target(checkout, relative, end),
+                None => Ok(false),
             }
         })
     };

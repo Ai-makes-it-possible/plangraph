@@ -20,6 +20,7 @@ use std::{
 
 type Identity = (u64, u64);
 const STATE: &str = "plangraph-output-reclaim";
+const CARGO_STATE: &str = "plangraph-cargo-output-reclaim";
 const PARKED: &str = "output";
 const RECORD: &str = "receipt.json";
 const LOCK: &str = "lock";
@@ -34,9 +35,22 @@ struct Record {
     deleting: Option<bool>,
 }
 
-/// Locate the one possible parked output without walking arbitrary checkout directories.
+/// Locate a parked output for callers that need to keep the whole checkout.
 pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
-    let parked = state_path(clone).join(PARKED);
+    Ok(pending_outputs(clone)?.into_iter().next())
+}
+
+/// Locate parked Cargo and npm output, including receipts written before the slots were split.
+pub(crate) fn pending_outputs(clone: &Path) -> io::Result<Vec<(PathBuf, PathBuf)>> {
+    Ok([pending_at(clone, STATE)?, pending_at(clone, CARGO_STATE)?]
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+/// Read one checkout-local parking receipt and verify the held directory's identity.
+fn pending_at(clone: &Path, slot: &str) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    let parked = clone.join(".git").join(slot).join(PARKED);
     if parked
         .symlink_metadata()
         .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
@@ -44,15 +58,17 @@ pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
         return Ok(None);
     }
     let git = directory_at(&open_owned_directory(clone)?, Path::new(".git"))?;
-    let state = directory_at(&git, Path::new(STATE))?;
+    let state = directory_at(&git, Path::new(slot))?;
     let record = load(&state)?;
     checked_directory(&state, Path::new(PARKED), record.identity)?;
     Ok(Some((clone.join(record.original), parked)))
 }
 
-/// The checkout-local state is cleanup metadata, excluded from the clone's activity clock.
-pub(crate) fn state_path(clone: &Path) -> PathBuf {
-    clone.join(".git").join(STATE)
+/// Parking receipts and locks do not change the checkout's activity clock.
+pub(crate) fn is_state_path(clone: &Path, path: &Path) -> bool {
+    [STATE, CARGO_STATE]
+        .iter()
+        .any(|slot| path == clone.join(".git").join(slot))
 }
 
 /// Validate the restore destination recorded before the atomic rename.
@@ -143,16 +159,23 @@ pub(crate) fn reclaim(
     let leaf = Path::new(relative.file_name().unwrap());
     let checkout = open_owned_directory(clone)?;
     let git = directory_at(&checkout, Path::new(".git"))?;
+    let slot = if original.ends_with("node_modules")
+        || (recovery && pending_at(clone, STATE)?.is_some_and(|(path, _)| path == original))
+    {
+        STATE
+    } else {
+        CARGO_STATE
+    };
     if !recovery {
-        record_io::ensure_private_dir(&descriptor_path(&git).join(STATE))?;
+        record_io::ensure_private_dir(&descriptor_path(&git).join(slot))?;
     }
-    let state = directory_at(&git, Path::new(STATE))?;
+    let state = directory_at(&git, Path::new(slot))?;
     if state.metadata()?.mode() & 0o077 != 0 {
         return Err(io::Error::other(
             "hand-writer recovery state is not private",
         ));
     }
-    let state_path = state_path(clone);
+    let state_path = clone.join(".git").join(slot);
     let state_fd_path = descriptor_path(&state);
     let lock = lockfile::lock_private(&state_fd_path.join(LOCK), Duration::ZERO)
         .map_err(io::Error::other)?;

@@ -29,6 +29,7 @@ fn hand_writer_rechecks_publication_and_pr_at_unlink() {
             units: vec![],
             refresh_guards: None,
             end: Instant::now() + Duration::from_secs(30),
+            cargo_inventory: None,
             in_use: &|path, _| {
                 assert_eq!(path, clone);
                 probes.set(probes.get() + 1);

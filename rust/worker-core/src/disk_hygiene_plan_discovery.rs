@@ -419,17 +419,17 @@ impl Layout<'_> {
             sample,
         );
         let limits = crate::disk_pressure::Limits::configured();
-        for item in found
-            .iter_mut()
-            .filter(|item| item.hand_writer && item.hand_writer_original.is_none())
-        {
+        for item in found.iter_mut().filter(|item| item.hand_writer) {
             let Some(device) = report.devices.get(&item.identity.0) else {
                 continue;
             };
             let Some(free) = device.start_free_bytes else {
                 continue;
             };
-            if free >= device.cleanup_floor_bytes {
+            if item.hand_writer_cargo() {
+                item.cutoff =
+                    crate::automatic_reap::cargo_cutoff(now, free < device.cleanup_floor_bytes);
+            } else if free >= device.cleanup_floor_bytes {
                 item.cutoff = now - crate::disk_hygiene::HYGIENE_IDLE;
             } else if limits.as_ref().is_ok_and(|limits| limits.holds(free)) {
                 item.cutoff = now - crate::automatic_reap::OUTPUT_HELD;

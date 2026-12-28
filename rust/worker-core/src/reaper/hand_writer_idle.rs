@@ -1,8 +1,8 @@
 //! How long a clone has been unchanged, and which of its folders are rebuildable output.
-use super::super::Cleanup;
+use super::super::{Cleanup, OutputRemoval};
 use super::{
     git::checkout_leases,
-    proof::{output_policy, verify_cache, StatusUnreadable},
+    proof::{output_policy, StatusUnreadable},
     unavailable, Pass,
 };
 use crate::{disk_hygiene::Report, disk_pressure, sweep_facts};
@@ -44,53 +44,55 @@ pub(super) fn node_modules(
 }
 
 impl Pass<'_> {
-    /// Reclaim tagged, ignored Cargo output by checkout inactivity, without source publication proof.
+    /// Reclaim old Cargo output after verifying the checkout and the original ignore rule.
     pub(super) fn reclaim_idle_cargo(
         &self,
-        root: &Path,
-        clone: &Path,
+        (root, clone): (&Path, &Path),
+        original: &Path,
         path: &Path,
         report: &mut Report,
     ) -> io::Result<()> {
         let cleanup = self.cleanup;
-        let relative = path
-            .strip_prefix(clone)
-            .ok()
-            .and_then(Path::to_str)
-            .ok_or_else(|| io::Error::other("invalid Cargo output path"))?;
-        let check_age = || {
-            let newest = newest_change(cleanup, clone)?;
-            require_age(cleanup, clone, Some(false), newest, self.now)
+        let check_cache = || {
+            if !self.allow_local_origins {
+                super::hosted_writer_origin(clone, cleanup.end)?;
+            }
+            if !crate::main_target::standalone_checkout(clone, cleanup.end)? {
+                return Err(io::Error::other("clone owns or uses another checkout"));
+            }
+            if !crate::main_target::ignored_cargo_output(clone, original, path, cleanup.end)? {
+                return Err(io::Error::other(
+                    "target contains tracked or non-ignored files",
+                ));
+            }
+            Ok(())
         };
-        let check_cache = || verify_cache(self, clone, relative);
         check_cache()?;
-        check_age()?;
-        cleanup.check_use(clone)?;
         let meta = cleanup.directory_metadata(root, path)?;
-        let scan = |measure| {
-            cleanup.scan_tree(
-                path,
-                None,
-                &output_policy(self, clone, path)?,
-                measure,
-                &mut Vec::new(),
-                Some(&meta),
-            )
-        };
+        require_drive_size(crate::disk_runtime::disk_space(clone))?;
+        let under_pressure = disk_pressure::held_below_limit(cleanup.state, meta.dev())?;
+        let cutoff = cargo_cutoff(self.now, under_pressure);
+        let policy = output_policy(self, clone, original)?;
+        let scan =
+            |measure| cleanup.scan_tree(path, None, &policy, measure, &mut Vec::new(), Some(&meta));
         let bytes = scan(true)?;
+        require_cargo_age(path, cutoff, cleanup.end)?;
         cleanup.remove(
             root,
             path,
             clone,
             &meta,
             bytes,
-            (self.apply, "idle-build-output", Some(path)),
+            (
+                self.apply,
+                "idle-build-output",
+                Some(OutputRemoval::Cargo(original, cutoff)),
+            ),
             || {
                 scan(false)?;
                 check_cache()?;
-                cleanup.check_use(clone)?;
                 let leases = checkout_leases(std::iter::once(clone))?;
-                check_age()?;
+                require_cargo_age(path, cutoff, cleanup.end)?;
                 Ok(leases)
             },
             report,
@@ -118,7 +120,11 @@ impl Pass<'_> {
             clone,
             &meta,
             bytes,
-            (self.apply, "hand-writer-output-recovery", Some(original)),
+            (
+                self.apply,
+                "hand-writer-output-recovery",
+                Some(OutputRemoval::Checkout(original)),
+            ),
             || {
                 recheck()?;
                 checkout_leases(std::iter::once(clone))
@@ -132,21 +138,18 @@ impl Pass<'_> {
 /// The newest content or metadata change of any file in the clone. Folders are left out, so a
 /// removal by this pass does not make the clone look used.
 pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<SystemTime> {
-    let unreadable = |error: io::Error| match error.kind() {
-        io::ErrorKind::NotFound => error,
-        _ => unavailable("cleanup tree unavailable", error),
-    };
     let mut pending = vec![clone.to_path_buf()];
     let mut newest = 0;
-    let reclaim_state = crate::hand_writer_output::state_path(clone);
     while let Some(folder) = pending.pop() {
-        for entry in fs::read_dir(folder).map_err(unreadable)? {
+        for entry in fs::read_dir(&folder).map_err(tree_unavailable)? {
             cleanup.check_time()?;
-            let path = entry.map_err(unreadable)?.path();
-            if path == reclaim_state || super::reject_protected(&path).is_err() {
+            let path = entry.map_err(tree_unavailable)?.path();
+            if crate::hand_writer_output::is_state_path(clone, &path)
+                || super::reject_protected(&path).is_err()
+            {
                 continue;
             }
-            let meta = fs::symlink_metadata(&path).map_err(unreadable)?;
+            let meta = fs::symlink_metadata(&path).map_err(tree_unavailable)?;
             if meta.is_dir() {
                 pending.push(path);
             } else {
@@ -155,6 +158,44 @@ pub(super) fn newest_change(cleanup: &Cleanup<'_>, clone: &Path) -> io::Result<S
         }
     }
     Ok(UNIX_EPOCH + Duration::from_secs(newest.max(0) as u64))
+}
+
+/// An unreadable candidate is a local skip and does not stop the approval report.
+pub(in crate::automatic_reap) fn tree_unavailable(error: io::Error) -> io::Error {
+    if matches!(
+        error.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::TimedOut
+    ) {
+        return error;
+    }
+    io::Error::new(error.kind(), format!("cleanup tree unavailable: {error}"))
+}
+
+/// Use the shorter Cargo idle cutoff only on a drive below its free-space limit.
+pub(crate) fn cargo_cutoff(now: SystemTime, under_pressure: bool) -> SystemTime {
+    now - if under_pressure {
+        OUTPUT
+    } else {
+        FINISHED_OUTPUT
+    }
+}
+
+/// Check the output tree's own write times, including directory entries.
+pub(crate) fn require_cargo_age(
+    path: &Path,
+    cutoff: SystemTime,
+    end: std::time::Instant,
+) -> io::Result<()> {
+    let (_, newest) = crate::disk_hygiene::scan_children_until(
+        path,
+        &mut |_| std::time::Instant::now() < end,
+        |_| Ok(true),
+    )
+    .map_err(tree_unavailable)?;
+    if newest >= cutoff {
+        return Err(io::Error::other("changed too recently"));
+    }
+    Ok(())
 }
 
 /// Refuse a clone, or its build output, that changed within its age limit.

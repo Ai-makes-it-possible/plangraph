@@ -310,9 +310,14 @@ pub fn reclaim_in_order(
             };
             let before_unlink = || budget.before_unlink(end);
             let result = if item.hand_writer {
-                held.remove_hand_writer(apply, state, Some(end), allowed, before_unlink, |_| {
+                held.remove_hand_writer(apply, state, Some(end), allowed, before_unlink, |parked| {
                     let inventory = (checks.inventory)(end)?;
-                    // Checking the whole checkout also covers its parked output.
+                    if item.hand_writer_cargo() {
+                        let original = item.hand_writer_original.as_deref().unwrap_or(&item.path);
+                        return inventory
+                            .parked_output_block(parked, original)?
+                            .map_or(Ok(()), |reason| Err(io::Error::other(reason)));
+                    }
                     match inventory.hand_writer_blocking_reason(&item.scope, Path::new(""), &[]) {
                         Some("process_inventory_unreadable") => {
                             Err(inventory.hand_writer_inventory_error())

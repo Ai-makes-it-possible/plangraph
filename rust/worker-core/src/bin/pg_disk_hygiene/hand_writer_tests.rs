@@ -15,6 +15,12 @@ fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
         result.stdout
     };
     git(&["init", "-q"]);
+    git(&[
+        "remote",
+        "add",
+        "origin",
+        "https://example.invalid/fixture/repo.git",
+    ]);
     fs::write(
         clone.join(".gitignore"),
         "rust/target/\nnode_modules/\n*.plangraph-lock\n",
@@ -78,10 +84,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     assert_ne!(id(first.path()), id(second.path()));
     let writers = [first.path().join("writers"), second.path().join("writers")];
     let (_, healthy) = built(&writers[0], "healthy", 180);
-    let (idle, outputs) = built(&writers[1], "idle", 30);
-    let (process, busy) = built(&writers[1], "busy", 30);
-    let (holder, open) = built(&writers[1], "open-file", 30);
-    let (_, locked) = built(&writers[1], "locked", 30);
+    let (idle, outputs) = built(&writers[1], "idle", 370);
+    let (_, busy) = built(&writers[1], "busy", 130);
+    let (_, open) = built(&writers[1], "open-file", 130);
+    let (_, locked) = built(&writers[1], "locked", 130);
     let (_, young) = built(&writers[1], "young", 10);
     let (excluded, protected) = built(&writers[1], "notes-basic-analysis-data", 180);
     let (_, inner) = built(&writers[1], "nested-protected", 180);
@@ -116,7 +122,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         };
         assert_eq!(result, 0);
     }
-    let old_time = SystemTime::now() - Duration::from_secs(30 * 60);
+    let old_time = SystemTime::now() - Duration::from_secs(370 * 60);
     for directory in [&bin, &outputs[1]] {
         fs::File::open(directory)
             .unwrap()
@@ -165,9 +171,9 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         "--apply",
     ]
     .map(str::to_owned);
-    let file = holder.join("source");
+    let file = open[0].join("artifact");
     let references = serde_json::json!({
-        "version": 1, "cwds":[process.as_os_str().as_encoded_bytes()],
+        "version": 1, "cwds":[busy[0].as_os_str().as_encoded_bytes()],
         "open_paths": [file.as_os_str().as_encoded_bytes()], "cargo_targets": [],
         "own_processes_complete": true
     });
@@ -194,7 +200,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
                 }
                 if start_in_clone && was_parked {
                     let mut late = references.clone();
-                    late["cwds"] = serde_json::json!([idle.as_os_str().as_encoded_bytes()]);
+                    late["cwds"] = serde_json::json!([
+                        idle.as_os_str().as_encoded_bytes(),
+                        outputs[0].as_os_str().as_encoded_bytes()
+                    ]);
                     return HygieneInventory::decode(&serde_json::to_vec(&late).unwrap());
                 }
                 HygieneInventory::decode(&serde_json::to_vec(&references).unwrap())
@@ -215,7 +224,7 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         .unwrap()
     };
 
-    let moderate = run(15 << 30, false, false, false);
+    let moderate = run(15 << 30, false, false, true);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
     if apply == "0" {
         let report = run(0, false, false, false);

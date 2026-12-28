@@ -12,6 +12,8 @@ use std::{
 /// Structured automatic cleanup details alongside the existing disk report.
 #[derive(Debug, Default, Serialize)]
 pub struct AutomaticDetails {
+    #[serde(skip)]
+    pub(super) unreadable: BTreeSet<String>,
     pub(super) kept_counts: BTreeMap<&'static str, usize>,
     pub(super) removed: Vec<Removal>,
     pub(super) nested: Vec<String>,
@@ -41,6 +43,7 @@ impl AutomaticDetails {
         let data = json!({
             "report": report,
             "details": report.automatic,
+            "unreadable_process_count": report.automatic.unreadable.len(),
         });
         record_io::atomic_write_private_in_existing_dir(&file, &serde_json::to_vec(&data)?)?;
         report.automatic.file = Some(file);
@@ -97,6 +100,7 @@ pub fn hand_writer_summary(report: &Report) -> Value {
         "kept": kept,
         "kept_counts": report.automatic.kept_counts,
         "nested_count": report.automatic.nested.len(),
+        "unreadable_process_count": report.automatic.unreadable.len(),
         "pull_lookup_failures": report.automatic.pull_lookup_failures,
         "top_by_size": top,
         "freed_bytes": report.freed_bytes,

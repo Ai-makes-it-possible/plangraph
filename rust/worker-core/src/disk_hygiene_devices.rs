@@ -167,6 +167,16 @@ impl Layout<'_> {
 }
 
 impl Candidate {
+    /// Whether this writer candidate requires the tagged, Git-ignored Cargo proof.
+    pub(crate) fn hand_writer_cargo(&self) -> bool {
+        self.hand_writer
+            && !self
+                .hand_writer_original
+                .as_deref()
+                .unwrap_or(&self.path)
+                .ends_with("node_modules")
+    }
+
     /// Apply the hygiene age floor while preserving a stricter provider cutoff.
     pub fn enforce_age_floor(&mut self, cutoff: std::time::SystemTime) {
         if !self.hand_writer {

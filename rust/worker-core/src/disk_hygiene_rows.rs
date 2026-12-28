@@ -13,6 +13,9 @@ pub(super) fn hand_writer_reason(
     lease: &Path,
     skipped: &mut Vec<String>,
 ) -> Option<&'static str> {
+    if item.hand_writer_cargo() {
+        return inventory.build_output_block(&item.path, lease);
+    }
     let reason = inventory.hand_writer_blocking_reason(&item.scope, lease, &item.nested);
     if reason == Some("process_inventory_unreadable") {
         skipped.push(format!(

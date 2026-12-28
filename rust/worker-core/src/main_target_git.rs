@@ -194,14 +194,15 @@ fn advertised_tips(
 /// Confirm the top level, Git directory and common directory all belong to this clone.
 #[cfg(target_os = "linux")]
 pub(crate) fn standalone_checkout(tree: &Path, end: Instant) -> io::Result<bool> {
-    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    use std::os::unix::ffi::OsStrExt;
     let git = tree.join(".git");
     let identity = git_until(
         tree,
         &[
             "rev-parse",
+            "--path-format=absolute",
             "--show-toplevel",
-            "--git-dir",
+            "--absolute-git-dir",
             "--git-common-dir",
         ],
         end,
@@ -210,10 +211,9 @@ pub(crate) fn standalone_checkout(tree: &Path, end: Instant) -> io::Result<bool>
         .strip_suffix(b"\n")
         .unwrap_or(&identity)
         .split(|&byte| byte == b'\n');
-    let local_git = |path: &[u8]| tree.join(OsStr::from_bytes(path)) == git;
     Ok(paths.next() == Some(tree.as_os_str().as_bytes())
-        && paths.next().is_some_and(local_git)
-        && paths.next().is_some_and(local_git)
+        && paths.next() == Some(git.as_os_str().as_bytes())
+        && paths.next() == Some(git.as_os_str().as_bytes())
         && paths.next().is_none())
 }
 
@@ -240,6 +240,59 @@ pub(crate) fn index_exposes_changes(tree: &Path, end: Instant) -> io::Result<boo
 /// Check that the standard worktree Cargo target contains only ignored, untracked files.
 pub fn ignored_rust_target(tree: &Path, deadline: Instant) -> io::Result<bool> {
     ignored_target(tree, "rust/target", deadline)
+}
+
+/// Verify the Cargo marker and the ignore rule in the checkout that owns this output.
+#[cfg(target_os = "linux")]
+pub(crate) fn ignored_cargo_output(
+    checkout: &Path,
+    original: &Path,
+    path: &Path,
+    end: Instant,
+) -> io::Result<bool> {
+    let Some(relative) = original.strip_prefix(checkout).ok().and_then(Path::to_str) else {
+        return Ok(false);
+    };
+    if !crate::private_targets::has_cache_tag(path) {
+        return Ok(false);
+    }
+    let linked = checkout
+        .join(".git")
+        .symlink_metadata()
+        .is_ok_and(|meta| meta.is_file());
+    let same_checkout = if linked {
+        let top = git_until(checkout, &["rev-parse", "--show-toplevel"], end)?;
+        top.strip_suffix(b"\n") == Some(checkout.as_os_str().as_encoded_bytes())
+    } else {
+        standalone_checkout(checkout, end)?
+    };
+    if !same_checkout {
+        return Ok(false);
+    }
+    if path == original {
+        return ignored_target(checkout, relative, end);
+    }
+    // The rename receipt binds the parked inode to its previously checked original path.
+    let relative = format!("{relative}/");
+    let ignored = git_status(
+        checkout,
+        &["check-ignore", "--no-index", "--quiet", "--", &relative],
+        end,
+        None,
+    )?;
+    Ok(ignored.status.success()
+        && git_until(
+            checkout,
+            &[
+                "--literal-pathspecs",
+                "ls-files",
+                "--cached",
+                "--",
+                &relative,
+            ],
+            end,
+        )?
+        .is_empty())
 }
 
 /// Check the ignore boundary and the contents of the requested in-checkout target.

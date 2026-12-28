@@ -1,5 +1,5 @@
 //! Filesystem accounting and repository boundaries shared by automatic cleanup.
-use super::{unavailable, Cleanup};
+use super::{hand_writer::tree_unavailable, unavailable, Cleanup};
 use crate::{cleanup_policy, main_target::GitMarkers};
 use std::{
     collections::HashSet,
@@ -30,6 +30,7 @@ impl Cleanup<'_> {
         hand_writer: Option<&fs::Metadata>,
     ) -> io::Result<u64> {
         let unreadable = |error: io::Error| match error.kind() {
+            _ if hand_writer.is_some() => tree_unavailable(error),
             io::ErrorKind::NotFound => error,
             _ => unavailable("cleanup tree unavailable", error),
         };

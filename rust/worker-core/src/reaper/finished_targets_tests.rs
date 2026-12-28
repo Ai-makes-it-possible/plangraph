@@ -82,6 +82,7 @@ fn finished_run_targets_reap_only_verified_inactive_caches() {
         units: vec![],
         refresh_guards: None,
         end: Instant::now() + Duration::from_secs(30),
+        cargo_inventory: None,
         in_use: &|_, _| Ok(false),
     };
     let mut report = Report::default();

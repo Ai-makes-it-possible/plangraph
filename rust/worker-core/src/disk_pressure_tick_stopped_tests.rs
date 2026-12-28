@@ -32,6 +32,12 @@ fn hand_writer_pressure_records_stopped_builds() {
             true,
             disk_pressure::Limits::new(1, 2, 3).unwrap(),
             None,
+            &|_| {
+                Ok(DiskSpace {
+                    free: 10,
+                    total: 20,
+                })
+            },
             || Ok(()),
             |_| Ok(()),
         )

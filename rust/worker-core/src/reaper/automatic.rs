@@ -8,7 +8,7 @@ use crate::{
 use std::{
     env, fs, io,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 #[path = "hand_writer.rs"]
@@ -22,16 +22,18 @@ pub use hand_writer_report::{hand_writer_summary, AutomaticDetails};
 #[path = "automatic_tests.rs"]
 mod tests;
 
+pub(crate) use hand_writer::{
+    cargo_cutoff, hand_writer_environment, hand_writer_roots_with, hosted_writer_origin,
+    require_cargo_age, OUTPUT, OUTPUT_HELD,
+};
 pub use hand_writer::{
     hand_writer_apply, hand_writer_roots, hand_writer_roots_for_sampling,
     overlaps_hand_writer_root, reap_hand_writers, validate_hand_writer_root,
 };
-pub(crate) use hand_writer::{
-    hand_writer_environment, hand_writer_roots_with, OUTPUT, OUTPUT_HELD,
-};
 
 pub(crate) const CARGO_TARGETS: &[&str] = &["target", "rust/target", "rust/worker/target"];
 type PullReader<'a> = dyn Fn(&Path, &str, &[u8]) -> io::Result<Vec<Pull>> + 'a;
+type CargoInventory<'a> = dyn Fn(Instant) -> io::Result<crate::disk_hygiene::HygieneInventory> + 'a;
 type GuardRefresh<'a> = dyn Fn(&Path) -> io::Result<bool> + 'a;
 
 /// Limit a pressure-triggered pass to cache directories.
@@ -44,6 +46,12 @@ pub enum Mode {
 #[derive(Debug, thiserror::Error)]
 #[error("another automatic cleanup is running")]
 struct CleanupBusy;
+
+#[derive(Clone, Copy)]
+enum OutputRemoval<'a> {
+    Checkout(&'a Path),
+    Cargo(&'a Path, SystemTime),
+}
 
 /// Skip external probes when all standard cache locations are absent.
 pub(crate) fn has_checkout_target(checkout: &Path) -> bool {
@@ -120,6 +128,7 @@ fn with_cleanup_using(
         refresh_guards: Some(&refresh),
         end,
         in_use,
+        cargo_inventory: Some(&disk_runtime::hygiene_cleanup_references),
     };
     let mut report = Report::default();
     inspect(&cleanup, &mut report);
@@ -133,6 +142,7 @@ pub(crate) struct Cleanup<'a> {
     pub(crate) refresh_guards: Option<&'a GuardRefresh<'a>>,
     pub(crate) end: Instant,
     pub(crate) in_use: &'a dyn Fn(&Path, Instant) -> io::Result<bool>,
+    pub(crate) cargo_inventory: Option<&'a CargoInventory<'a>>,
 }
 
 impl Cleanup<'_> {
@@ -187,6 +197,17 @@ impl Cleanup<'_> {
 
     /// Protect paths referenced by local state, user units, or a live process.
     fn check_use(&self, path: &Path) -> io::Result<()> {
+        self.check_ownership(path)?;
+        if (self.in_use)(path, self.end)
+            .map_err(|error| unavailable("process inventory unavailable", error))?
+        {
+            return Err(io::Error::other("in use by a live process"));
+        }
+        self.check_time()
+    }
+
+    /// Check retained site pins, run ownership and user unit references.
+    fn check_ownership(&self, path: &Path) -> io::Result<()> {
         self.check_time()?;
         if self.guards.protects(path)
             || !sweep_facts::unit_names(&self.units, path, path).is_empty()
@@ -195,12 +216,7 @@ impl Cleanup<'_> {
                 "pinned or referenced by a run or user unit",
             ));
         }
-        if (self.in_use)(path, self.end)
-            .map_err(|error| unavailable("process inventory unavailable", error))?
-        {
-            return Err(io::Error::other("in use by a live process"));
-        }
-        self.check_time()
+        Ok(())
     }
 
     /// Refresh run, unit and pin ownership immediately before an applied unlink.
@@ -297,7 +313,7 @@ impl Cleanup<'_> {
         repo: &Path,
         meta: &fs::Metadata,
         bytes: u64,
-        (apply, rule, output): (bool, &str, Option<&Path>),
+        (apply, rule, output): (bool, &str, Option<OutputRemoval<'_>>),
         confirm: impl FnOnce() -> io::Result<Vec<crate::cargo_cache::CacheLease>>,
         report: &mut Report,
     ) -> io::Result<bool> {
@@ -309,10 +325,42 @@ impl Cleanup<'_> {
             }
             Ok(())
         };
-        let removed = if let Some(original) = output {
+        let removed = if let Some(output) = output {
+            let (original, cutoff) = match output {
+                OutputRemoval::Checkout(original) => (original, None),
+                OutputRemoval::Cargo(original, cutoff) => (original, Some(cutoff)),
+            };
+            let check_processes = |location: &Path, report: &mut Report| {
+                let Some(cutoff) = cutoff else {
+                    return self.check_use(repo);
+                };
+                if location != original {
+                    hand_writer::require_cargo_age(location, cutoff, self.end)?;
+                }
+                let Some(inventory) = self.cargo_inventory else {
+                    return self.check_use(location);
+                };
+                let rows = inventory(self.end)
+                    .map_err(|error| unavailable("process inventory unavailable", error))?;
+                report
+                    .automatic
+                    .unreadable
+                    .extend(rows.unreadable_processes.keys().cloned());
+                if rows.parked_output_block(location, original)?.is_some() {
+                    return Err(io::Error::other("in use by a live process"));
+                }
+                Ok(())
+            };
             check_identity()?;
+            if cutoff.is_some() {
+                self.check_ownership(repo)?;
+            }
             if original == path {
-                self.check_use(path)?;
+                if cutoff.is_some() {
+                    check_processes(path, report)?;
+                } else {
+                    self.check_use(path)?;
+                }
             }
             let leases = confirm()?;
             if apply {
@@ -338,15 +386,14 @@ impl Cleanup<'_> {
                                     original != path,
                                     Some(self.end),
                                     || Ok(()),
-                                    // The checkout also contains the parked output.
-                                    |_| self.check_use(repo),
+                                    |parked| check_processes(parked, report),
                                 )
                             },
                         )
                     },
                 )?;
             } else {
-                self.check_use(repo)?;
+                check_processes(path, report)?;
                 let policy = cleanup_policy::Policy::load()?;
                 if original == path {
                     policy.check_until(original, Some(repo), Some(self.end))?;
