@@ -503,7 +503,7 @@ fn postgres_spawner_login_cannot_reconcile_its_own_run_bound_item() {
             super::ready_routes_with_dispatcher(py, fixture, "fixture-spawner");
             let claimant = spawner(fixture);
             let epoch = claim(fixture, &claimant);
-            let request = protected_review(fixture, epoch, &"b".repeat(40));
+            let request = protected_review(fixture, epoch);
             let before = snapshot(fixture);
             let error = write(fixture, &claimant, VERB, request).unwrap_err();
             assert!(
@@ -528,9 +528,8 @@ fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
     } else {
         restore_claim(fixture, &claimant);
     }
-    let head = "b".repeat(40);
     let epoch = fixture.show(KEY)["epoch"].as_u64().unwrap();
-    let request = protected_review(fixture, epoch, &head);
+    let request = protected_review(fixture, epoch);
     assert_eq!(
         write(
             fixture,
@@ -539,7 +538,7 @@ fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
             json!({"key":KEY})
         )
         .unwrap(),
-        json!({ "key":KEY,"epoch":epoch,"round":1,"head":head })
+        json!({ "key":KEY,"epoch":epoch,"round":1,"head":request["head"] })
     );
     let before = snapshot(fixture);
     let error = write(fixture, &claimant, VERB, request.clone()).unwrap_err();
@@ -557,14 +556,41 @@ fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
     assert_eq!(review_receipts(fixture), "1");
 }
 
-/// Stage the exact protected proof for a dissent on this review round.
-fn protected_review(fixture: &Fixture<'_>, epoch: u64, head: &str) -> Value {
+/// Stage protected proof backed by a commit whose writer the Keeper can resolve.
+fn protected_review(fixture: &Fixture<'_>, epoch: u64) -> Value {
+    let py = fixture.py;
+    let repo = fixture.root.path();
+    super::super::git(repo, &["init", "-qb", "main"], super::START);
+    super::super::git(
+        repo,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "Fixture review\n\nPlan-Item: demo:LAMPS\nWriter: gpt-5",
+        ],
+        super::START,
+    );
+    let git = py
+        .module("plangraph.keeper.evidence_git")
+        .unwrap()
+        .method("GitAdapter", &[&py.json(&json!({"demo":repo})).unwrap()])
+        .unwrap();
+    fixture.store.attr("ctx").unwrap().set("git", &git).unwrap();
+    let head = git
+        .method(
+            "ref_commit",
+            &[&py.json(&repo).unwrap(), &py.text("main").unwrap()],
+        )
+        .unwrap();
+    let head = py.decode(&head).unwrap();
     fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
     fixture.sql(&format!(
         r#"INSERT INTO evidence (key,epoch,kind,ref,verified,at)
         VALUES ('{KEY}',{epoch},'commit+ci','{{"commit":"{head}"}}',1,'2027-01-01T00:00:00Z')"#
     ));
-    let request = dissent(epoch, head);
+    let request = dissent(epoch, &head);
     let proof = fixture.root.path().join("proof");
     let proof = proof.join(format!("{}-{}.json", "f".repeat(64), "a".repeat(64)));
     pg_worker_core::run::record_io::atomic_write_private(
