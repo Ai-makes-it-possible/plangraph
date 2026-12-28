@@ -280,6 +280,22 @@ pub fn claim_events(since: u64, deadline: Instant) -> Result<Value, String> {
     )
 }
 
+/// Read the item's latest event directly, independent of the login's event-feed audience.
+#[cfg(target_os = "linux")]
+pub fn claim_item(key: &str, deadline: Instant) -> Result<Value, String> {
+    let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
+    let (url, token_file) = login.parts()?;
+    show(
+        url,
+        token_file,
+        key,
+        deadline
+            .saturating_duration_since(Instant::now())
+            .min(Duration::from_secs(15)),
+        true,
+    )
+}
+
 /// Read the existing show endpoint.
 fn show(
     url: &str,

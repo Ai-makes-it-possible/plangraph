@@ -99,6 +99,9 @@ pub(super) fn register(
         };
         if handed_off {
             response["registration"][0]["base_admitted"] = json!(true);
+            if lifecycle::native_handoff_released(&path) {
+                response["registration"][0]["supervisor_started"] = json!(true);
+            }
         }
         response["handed_off"] = json!(handed_off);
     }

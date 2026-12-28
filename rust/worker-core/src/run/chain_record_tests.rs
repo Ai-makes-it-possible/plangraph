@@ -27,6 +27,7 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
         reason: None,
     };
     let detail = Admission {
+        pick_claim_seq: None,
         launch_claimed: Default::default(),
         implicit_launch: None,
         claimant: "fixture-principal".into(),

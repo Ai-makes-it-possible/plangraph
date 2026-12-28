@@ -70,9 +70,15 @@ pub(crate) use revision::{revisions, RevisionCheck};
 
 #[cfg(target_os = "linux")]
 mod revision {
-    use pg_worker_core::run::chain_record::{Pick, Receipt};
+    use pg_spawnd::lane_keeper::{claim_events, claim_item, claim_snapshot};
+    use pg_worker_core::run::{
+        chain_record::{self, Admission, Pick, Receipt},
+        lifecycle,
+        record::run_dir,
+        record_file::read_json,
+    };
     use serde_json::Value;
-    use std::time::Instant;
+    use std::{path::Path, time::Instant};
 
     pub(crate) struct RevisionCheck {
         pick: Receipt<Pick>,
@@ -81,7 +87,11 @@ mod revision {
 
     impl RevisionCheck {
         /// Refuse a stale pick before claiming and keep the committed snapshot for the post-claim check.
-        pub(crate) fn capture(card: &Value, deadline: Instant) -> Result<Option<Self>, String> {
+        pub(crate) fn capture(
+            state: &Path,
+            card: &Value,
+            deadline: Instant,
+        ) -> Result<Option<Self>, String> {
             if card["chain_pick"].is_null() {
                 return Ok(None);
             }
@@ -90,15 +100,74 @@ mod revision {
             let [item] = pick.common.items.as_slice() else {
                 return Err("pick must name one item".into());
             };
-            let before = pg_spawnd::lane_keeper::claim_snapshot(deadline, true)
-                .map_err(|error| format!("{}: {error}", item.key))?;
+            let before =
+                claim_snapshot(deadline, true).map_err(|error| format!("{}: {error}", item.key))?;
             let changed = || format!("pick revision changed for {}", item.key);
             let row = item_row(&before, &item.key).ok_or_else(changed)?;
             if row["state"] != "open" || !pick.detail.matches_item(item, row) {
                 return Err(changed());
             }
+            if let Some(run) = &pick.detail.previous_unstarted_run {
+                verify_return(state, run, &pick, row, &before, deadline)
+                    .map_err(|error| format!("{}: {error}", item.key))?;
+            }
             Ok(Some(Self { pick, before }))
         }
+    }
+
+    /// A retry can consume only the release of the previous attempt's own claim.
+    fn verify_return(
+        state: &Path,
+        run: &str,
+        pick: &Receipt<Pick>,
+        row: &Value,
+        snapshot: &Value,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let changed =
+            || "pick revision does not come from its previous claim and return".to_owned();
+        let prior = chain_record::read::<Pick>(state, run)
+            .map_err(|_| changed())?
+            .ok_or_else(changed)?;
+        let admission = chain_record::read::<Admission>(state, run)
+            .map_err(|_| changed())?
+            .ok_or_else(changed)?;
+        let path = run_dir(state, run)
+            .map_err(|_| changed())?
+            .join("record.json");
+        let record = read_json(&path).map_err(|_| changed())?;
+        let item = &pick.common.items[0];
+        let epoch = admission.detail.epochs.get(&item.key).copied();
+        if prior.pick_digest() != pick.pick_digest()
+            || record["run_id"] != run
+            || !record["ended"].is_number()
+            || lifecycle::native_supervisor_started(&record)
+            || lifecycle::native_handoff_released(&path)
+            || admission.common.state != "released"
+            || admission.common.batch_id != pick.common.batch_id
+            || admission.common.items != pick.common.items
+            || epoch.is_none()
+            || epoch != row["epoch"].as_u64()
+            || !admission
+                .detail
+                .launch_claimed
+                .as_ref()
+                .is_some_and(|keys| keys.contains(&item.key))
+        {
+            return Err(changed());
+        }
+        let from = admission.detail.pick_claim_seq.ok_or_else(changed)?;
+        let through = snapshot["head_seq"]
+            .as_u64()
+            .filter(|seq| *seq > from)
+            .ok_or_else(changed)?;
+        let actor = &admission.detail.claimant;
+        verify_events(from, through, &item.key, deadline, |event| {
+            event["type"] == "released"
+                && event["actor"] == *actor
+                && event["ts"] == row["updated_at"]
+        })?;
+        verify_last_activity(row, "released", actor, deadline)
     }
 
     /// Save the authorized revision after proving that the new epoch belongs to that revision.
@@ -108,9 +177,9 @@ mod revision {
         claimant: &str,
         live: Vec<String>,
         deadline: Instant,
-    ) -> Result<Vec<String>, String> {
+    ) -> Result<(Vec<String>, Option<u64>), String> {
         let Some(check) = check else {
-            return Ok(live);
+            return Ok((live, None));
         };
         let item = &check.pick.common.items[0];
         let key = &item.key;
@@ -135,11 +204,21 @@ mod revision {
             .ok_or_else(changed)?;
         // A successful new grant on an open item writes one Keeper event and advances
         // updated_at. When other events also intervened, verify the selected item's history.
-        if through - from > 1 {
-            verify_events(from, through, claimant, current, deadline)
+        let seq = if through - from == 1 {
+            through
+        } else {
+            let seq = verify_events(from, through, key, deadline, |row| {
+                row["type"] == "claimed"
+                    && row["actor"] == claimant
+                    && row["payload"]["epoch"] == current["epoch"]
+                    && row["ts"] == current["updated_at"]
+            })
+            .map_err(|error| format!("{key}: {error}"))?;
+            verify_last_activity(current, "claimed", claimant, deadline)
                 .map_err(|error| format!("{key}: {error}"))?;
-        }
-        Ok(vec![item.revision.clone()])
+            seq
+        };
+        Ok((vec![item.revision.clone()], Some(seq)))
     }
 
     /// Find an item in the exact committed snapshot used to check the grant.
@@ -150,52 +229,65 @@ mod revision {
             .find(|item| item["key"] == key)
     }
 
-    /// Confirm a complete event window with one own claim and no other event for this item.
+    /// Walk the Keeper cursor across hidden events, accepting exactly one matching event for the item.
     fn verify_events(
         mut cursor: u64,
         through: u64,
-        claimant: &str,
-        current: &Value,
+        key: &str,
         deadline: Instant,
-    ) -> Result<(), String> {
+        matches_event: impl Fn(&Value) -> bool,
+    ) -> Result<u64, String> {
         let missing = || "Keeper events cannot prove the pick revision".to_owned();
-        let mut claim_seen = false;
+        let mut matching = None;
         while cursor < through {
-            let page = pg_spawnd::lane_keeper::claim_events(cursor, deadline)?;
+            let page = claim_events(cursor, deadline)?;
             let end = page["next_cursor"]
                 .as_u64()
                 .filter(|next| *next > cursor)
                 .ok_or_else(missing)?
                 .min(through);
+            let mut previous = cursor;
             for row in page["rows"].as_array().ok_or_else(missing)? {
                 let seq = row["seq"].as_u64().ok_or_else(missing)?;
                 if seq > end {
                     break;
                 }
-                if seq != cursor + 1 {
+                if seq <= previous {
                     return Err(missing());
                 }
-                cursor = seq;
-                if row["key"] == current["key"] {
-                    if claim_seen
-                        || row["type"] != "claimed"
-                        || row["actor"] != claimant
-                        || row["payload"]["epoch"] != current["epoch"]
-                        || row["ts"] != current["updated_at"]
-                    {
-                        return Err("pick revision changed during claim".into());
+                previous = seq;
+                if row["key"] == key {
+                    if matching.is_some() || !matches_event(row) {
+                        return Err("pick revision changed during claim or return".into());
                     }
-                    claim_seen = true;
+                    matching = Some(seq);
                 }
             }
-            if cursor != end {
-                return Err(missing());
-            }
+            cursor = end;
         }
-        if claim_seen {
-            Ok(())
-        } else {
-            Err(missing())
+        matching.ok_or_else(missing)
+    }
+
+    /// The audience-filtered page cannot hide a newer event from the item's own show view.
+    fn verify_last_activity(
+        snapshot: &Value,
+        kind: &str,
+        actor: &str,
+        deadline: Instant,
+    ) -> Result<(), String> {
+        let key = snapshot["key"].as_str().ok_or("missing pick item key")?;
+        let item = claim_item(key, deadline)?;
+        let last = &item["last_activity"];
+        if item["key"] != key
+            || item["state"] != snapshot["state"]
+            || item["epoch"] != snapshot["epoch"]
+            || item["claimed_by"] != snapshot["claimed_by"]
+            || last["type"] != kind
+            || last["actor"] != actor
+            || last["at"] != snapshot["updated_at"]
+        {
+            return Err("pick revision changed during claim or return".into());
         }
+        Ok(())
     }
 }

@@ -374,26 +374,30 @@ claimed, or when the current proposal for the item no longer matches the pick.
 
 `plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
 reason and age. Give the start for that ID with
-`plangraph feed --once --start-pick ID`. Only automatic starts require the live
-setting, its approval decision, and the live login. A named start can proceed
-with `live = false` and records
-`live_setting_hold: setting_off` in the start journal.
+`plangraph feed --once --start-pick ID`. A new named start requires a valid
+setting with `live = false` and records `live_setting_hold: setting_off` in the
+start journal. The recorded trial shows the normal batch roster and reports a
+reason for each item it leaves out of its separate one-item authorization.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
-the pause after failed runs, the landing limits, the stop file, and the checks of
-the computer. It books the dispatch against the hourly start limit before
+the pause after failed runs using complete attempt history, the landing limits,
+the stop file, and the checks of the computer. It books the dispatch before
 recording that the spawner may be called. If `feeder.off` appears while that
 receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
 An interrupted preparation can give back its own booking and retry. Once the
 spawner may have been called, the feeder requires an owner receipt. A repeat
 also completes an interrupted withdrawal of a dispatch known to be unsent. The
-local spawner receives the named batch and acquires its Keeper claim. Its native batch card uses the absolute provider paths from
+local Linux native spawner acquires the batch claim using the same login the
+feeder validated and checks the carried feeder writer cap under its admission
+lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
-A second start of a pick that already started is refused. Recovery uses the remaining feeder deadline.
+The same command returns the saved run ID while that run holds its Keeper claim.
+The timer waits for that claim to be returned before storing another pick.
+Recovery uses the remaining feeder deadline.
 Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
@@ -401,14 +405,16 @@ It records the launch result once per dispatch before settling the pick.
 The local launcher checks the saved Keeper inputs before and after claiming and publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
-receipt and evidence that the supervisor took over from the starter. The
-registration's starter PID alone leaves the pick awaiting a start. A terminal owner run that
+receipt and durable evidence that the launcher released the supervisor. Oversight
+matches the owned pick receipt to the feeder's start booking even when the
+writer reports inside its own run directory. A terminal owner run that
 never started a supervisor releases its token estimate, returns a refusal and
 permits one fresh authorization for the same pick when the Keeper status,
 dependencies, and launch inputs still agree with the original selection and the
-live gates pass.
-Only document headings delimit the spec's open questions section. Credentials
-in either the Markdown or YAML hold a trial pick.
+current revision comes from that run's own claim and return.
+Document headings delimit the spec's open questions section. The check also
+reads apparent headings inside HTML and unclosed code fences. Credentials in
+either the Markdown or YAML hold a trial pick.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

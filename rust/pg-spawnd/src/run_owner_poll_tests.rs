@@ -167,6 +167,7 @@ fn daemon_retries_a_chain_import_without_advancing_the_cursor() {
             reason: None,
         },
         detail: Admission {
+            pick_claim_seq: None,
             launch_claimed: Default::default(),
             implicit_launch: None,
             claimant: "fixture".into(),

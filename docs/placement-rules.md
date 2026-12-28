@@ -80,9 +80,10 @@ A writer place does not raise a run's priority: a placed run starts below the
 host's own work ([priority of fleet work](operations/run-priority.md)).
 
 A spawn card may carry `writer_cap`; the feeder sets it to the limit it admitted
-against. Under the admission lock the spawner counts every run record of the
-computer that holds a writer place against that cap: native writers, hand runs,
-fleet sessions and controllers. The fleet sampler uses the same record rule.
+against. Named feeder picks carry that cap into native batch registration, where
+the target spawner enforces it under the admission lock. The spawner counts every
+run record of the computer that holds a writer place against that cap: native
+writers, hand runs, fleet sessions and controllers. The fleet sampler uses the same record rule.
 Review, research, queued, unknown, stopped, ended, released and remote records
 are excluded from the count. A hand registration takes the same lock, so it lands before
 the count or after the saved record. At the cap the start takes the full-place

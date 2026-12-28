@@ -8,7 +8,7 @@ pub struct DocumentHeading<'a> {
     pub title: &'a str,
 }
 
-/// Read document headings in source order, without descending into container blocks.
+/// Read document headings and apparent headings in HTML or an unfinished fence.
 pub fn document_headings(source: &str) -> NavResult<Vec<DocumentHeading<'_>>> {
     let tree = syntax::parse(&tree_sitter_md::LANGUAGE.into(), source)?;
     let root = tree.root_node();
@@ -20,38 +20,71 @@ pub fn document_headings(source: &str) -> NavResult<Vec<DocumentHeading<'_>>> {
     Ok(headings)
 }
 
-/// Follow only section nodes at the document level, including their subsections.
+/// Visit the headings of a document or section in source order.
 fn collect_headings<'a>(node: Node<'_>, source: &'a str, headings: &mut Vec<DocumentHeading<'a>>) {
-    if let Some(heading) = section_heading(node) {
-        let text = syntax::text(heading, source);
-        let level = if heading.kind() == "atx_heading" {
-            text.trim_start()
-                .bytes()
-                .take_while(|byte| *byte == b'#')
-                .count()
-        } else if text
-            .lines()
-            .last()
-            .is_some_and(|line| line.trim_start().starts_with('='))
-        {
-            1
-        } else {
-            2
-        };
-        headings.push(DocumentHeading {
-            bytes: heading.byte_range(),
-            level,
-            title: heading
-                .child_by_field_name("heading_content")
-                .map_or("", |title| syntax::text(title, source).trim()),
-        });
-    }
     let mut cursor = node.walk();
-    for child in node
-        .named_children(&mut cursor)
-        .filter(|child| child.kind() == "section")
+    for child in node.named_children(&mut cursor) {
+        match child.kind() {
+            "section" => collect_headings(child, source, headings),
+            "atx_heading" | "setext_heading" => headings.push(document_heading(child, source)),
+            "html_block" => apparent_headings(child, source, headings),
+            "fenced_code_block" => {
+                let mut cursor = child.walk();
+                let delimiters = child
+                    .children(&mut cursor)
+                    .filter(|part| part.kind() == "fenced_code_block_delimiter")
+                    .count();
+                if delimiters < 2 {
+                    apparent_headings(child, source, headings);
+                }
+            }
+            _ => (),
+        }
+    }
+}
+
+/// Read the grammar's heading level and text for ATX and Setext headings.
+fn document_heading<'a>(node: Node<'_>, source: &'a str) -> DocumentHeading<'a> {
+    let text = syntax::text(node, source);
+    let level = if node.kind() == "atx_heading" {
+        text.trim_start()
+            .bytes()
+            .take_while(|byte| *byte == b'#')
+            .count()
+    } else if text
+        .lines()
+        .last()
+        .is_some_and(|line| line.trim_start().starts_with('='))
     {
-        collect_headings(child, source, headings);
+        1
+    } else {
+        2
+    };
+    DocumentHeading {
+        bytes: node.byte_range(),
+        level,
+        title: node
+            .child_by_field_name("heading_content")
+            .map_or("", |title| syntax::text(title, source).trim()),
+    }
+}
+
+/// Preserve apparent headings where a raw block hides their Markdown structure.
+fn apparent_headings<'a>(node: Node<'_>, source: &'a str, headings: &mut Vec<DocumentHeading<'a>>) {
+    let mut start = node.start_byte();
+    for line in syntax::text(node, source).split_inclusive('\n') {
+        let text = line.trim();
+        let title = text.trim_start_matches('#');
+        let level = text.len() - title.len();
+        if (1..=6).contains(&level) && (title.is_empty() || title.starts_with(char::is_whitespace))
+        {
+            headings.push(DocumentHeading {
+                bytes: start..start + line.len(),
+                level,
+                title: title.trim(),
+            });
+        }
+        start += line.len();
     }
 }
 

@@ -9,7 +9,7 @@ use pg_worker_core::run::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, path::Path};
+use std::{fs, path::Path};
 
 const CURRENT: &str = "waiting-pick";
 const INPUT: &str = "pick-input.json";
@@ -36,6 +36,7 @@ pub(super) struct PickAdmission {
 #[derive(Deserialize, Serialize)]
 pub(super) struct OwnerScan {
     attempt: u64,
+    release_projection: bool,
     pub cursor: u64,
     pub found: Option<PickAdmission>,
 }
@@ -86,7 +87,7 @@ fn digest(bytes: impl AsRef<[u8]>) -> String {
 }
 
 fn safe(text: &str) -> bool {
-    pg_worker_core::redact::redact(text) == text
+    !pg_worker_core::redact::contains_credential(text)
 }
 
 fn safe_value(value: &Value, text_is_safe: &impl Fn(&str) -> bool) -> bool {
@@ -171,31 +172,24 @@ impl Input {
     fn from_decision(row: &Value) -> Option<Self> {
         let card = row["card"].as_object()?;
         let brief = row["brief"].as_str()?;
-        // Placement owns the destination's cap. The simulation used the local cap.
-        let mut card = card.clone();
-        card.remove("writer_cap");
         Some(Self {
-            card: Value::Object(card),
+            card: Value::Object(card.clone()),
             brief: brief.into(),
         })
     }
 
     fn is_safe(&self) -> bool {
-        let paths = ["repo", "review_dir", "writer_status_path"]
-            .into_iter()
-            .filter_map(|name| self.card[name].as_str())
-            .collect();
-        let commits = BTreeSet::new();
-        let safe_text = |text: &str| {
-            pg_worker_core::redact::redact_review_answer(text, &commits, &paths) == text
-        };
-        safe_value(&self.card, &safe_text) && safe_text(&self.brief)
+        safe_value(&self.card, &safe) && safe(&self.brief)
     }
 
     /// Only a safe native batch can use a trial proposal slot.
     pub(super) fn eligible(row: &Value) -> Option<Self> {
-        Self::from_decision(row)
-            .filter(|input| input.card["run_kind"] == "native-codex" && input.is_safe())
+        Self::from_decision(row).filter(|input| {
+            cfg!(target_os = "linux")
+                && input.card["run_kind"] == "native-codex"
+                && input.card["writer_cap"].as_u64().is_some_and(|cap| cap > 0)
+                && input.is_safe()
+        })
     }
 
     fn pin(&mut self, id: &str, base: &Value) -> Option<()> {
@@ -455,13 +449,30 @@ impl Saved {
         }
     }
 
+    /// Read the local admission that backs a settled answer.
+    pub(super) fn answered_admission(
+        &self,
+        spawner: &Path,
+        answer: &Value,
+    ) -> Result<Option<Receipt<chain_record::Admission>>, String> {
+        let run = answer["run_id"].as_str().ok_or("pick_admission_conflict")?;
+        let admission = chain_record::read::<chain_record::Admission>(spawner, run)
+            .map_err(|_| "pick admission unreadable")?;
+        if admission.as_ref().is_some_and(|admission| {
+            !receipts::picked_admission(&self.receipt, &self.input.card, admission, run)
+        }) {
+            return Err("pick_admission_conflict".into());
+        }
+        Ok(admission)
+    }
+
     /// Save the run whose owner has confirmed this authorization.
     pub(super) fn link(&self, state: &Path, run: &str, computer: &str) -> Result<Value, String> {
         if !valid_run_id(run) {
             return Err("pick run id invalid".into());
         }
         let answer = json!({"pick_id":self.id(), "pick_digest":self.digest(),
-            "run_id":run, "computer":computer, "owner_receipt_pending":false});
+            "run_id":run, "computer":computer});
         write_json(&file(state, self.id(), ANSWER)?, &answer)?;
         Ok(answer)
     }
@@ -469,9 +480,9 @@ impl Saved {
     /// Resume only a scan that saved evidence and cursor together for this attempt.
     pub(super) fn owner_scan(&self, state: &Path) -> Result<OwnerScan, String> {
         let attempt = self.receipt.common.attempt;
-        // Fleet cursors from older receipts restart at the beginning of the local journal.
+        // Older projections could count a published PID as evidence of release.
         match record_file::read_json(&file(state, self.id(), CURSOR)?) {
-            Ok(row) if row["attempt"] == attempt && !row["cursor"].is_object() => {
+            Ok(row) if row["attempt"] == attempt && row["release_projection"] == true => {
                 if row.get("found").is_none() {
                     return Err("pick admission cursor unreadable".into());
                 }
@@ -481,6 +492,7 @@ impl Saved {
             }
             Ok(_) | Err(ReadError::Missing) => Ok(OwnerScan {
                 attempt,
+                release_projection: true,
                 cursor: 0,
                 found: None,
             }),
@@ -518,20 +530,20 @@ pub(super) fn eligible_item<'a>(
     repo: &Path,
     snapshot: &Prerequisites<'a>,
     ready: &Value,
-) -> Option<(Item, &'a str)> {
-    let key = ready["key"].as_str()?;
-    let row = snapshot.member(key)?;
-    item_hold(repo, snapshot, row).ok()?;
-    let rev = revision(row)?;
+) -> Result<(Item, &'a str), &'static str> {
+    let key = ready["key"].as_str().ok_or("item_changed")?;
+    let row = snapshot.member(key).ok_or("item_changed")?;
+    item_hold(repo, snapshot, row)?;
+    let rev = revision(row).ok_or("item_changed")?;
     if revision(ready) != Some(rev) {
-        return None;
+        return Err("item_changed");
     }
-    Some((
+    Ok((
         Item {
             key: key.into(),
             revision: rev.into(),
         },
-        wish(row)?,
+        wish(row).ok_or("pick_wish_missing")?,
     ))
 }
 
@@ -555,13 +567,14 @@ fn proposal(
         .as_array()?
         .iter()
         .find(|row| row["key"] == key)?;
-    let (item, wish) = eligible_item(repo, snapshot, ready)?;
+    let (item, wish) = eligible_item(repo, snapshot, ready).ok()?;
     Some((input, vec![item], wish.into()))
 }
 
 /// Publish an eligible waiting pick under the lock shared with explicit dispatch.
 pub(super) fn record(
     state: &Path,
+    spawner: &Path,
     repo: &Path,
     at: i64,
     ready: &Value,
@@ -579,10 +592,16 @@ pub(super) fn record(
                 | WITHDRAWING_DISPATCH
                 | "withdrawing"
                 | REFUSAL_PENDING_OWNER
-        ) && !saved.expired(at)
-            && saved.answer(state)?.is_none()
-        {
-            return Ok(Value::Null);
+        ) {
+            let returned = match saved.answer(state)? {
+                Some(answer) => saved
+                    .answered_admission(spawner, &answer)?
+                    .is_some_and(|admission| admission.common.state == "released"),
+                None => false,
+            };
+            if !returned {
+                return Ok(Value::Null);
+            }
         }
         if saved.receipt.common.state == "picked" {
             let expired = if saved.expired(at) {

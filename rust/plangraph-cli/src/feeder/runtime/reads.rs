@@ -57,7 +57,7 @@ pub(super) fn decision_for_pick(
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
     let picking = o.trial_pick;
-    if picking || named.is_some() {
+    if named.is_some() {
         policy.batch_max_items = 1;
     }
     let snapshot = if named.is_some() {
@@ -77,13 +77,21 @@ pub(super) fn decision_for_pick(
         }
     }
     let parked = inventory.filter(&mut ready, "plangraph");
-    let (mut admitted, no_spec) = super::with_spec_write_sets(&ready, &o.repo);
-    if picking {
+    let (admitted, mut skipped) = super::with_spec_write_sets(&ready, &o.repo);
+    let eligible = picking.then(|| {
         admitted["items"]
-            .as_array_mut()
+            .as_array()
             .expect("validated items")
-            .retain(|row| picks::eligible_item(&o.repo, &inventory, row).is_some());
-    }
+            .iter()
+            .filter_map(|row| match picks::eligible_item(&o.repo, &inventory, row) {
+                Ok((item, _)) => Some(item.key),
+                Err(reason) => {
+                    skipped.push(json!({"item_key":row["key"],"reason":reason,"trial_pick":true}));
+                    None
+                }
+            })
+            .collect::<BTreeSet<_>>()
+    });
     let mut row = decide(
         home,
         env,
@@ -96,24 +104,111 @@ pub(super) fn decision_for_pick(
         &running,
         writers_unread,
         Some(&keeper),
+        eligible.as_ref(),
     )?;
-    if !no_spec.is_empty() {
-        let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
-        skipped.extend(no_spec);
-        row["skipped"] = json!(skipped);
-    }
     if !parked.is_empty() {
         let mut all = row["parked"].as_array().cloned().unwrap_or_default();
         all.extend(parked);
         row["parked"] = json!(all);
     }
     if picking {
-        match picks::record(state, &o.repo, (o.clock)(), &ready, &inventory, &row) {
+        let trial = row
+            .as_object_mut()
+            .expect("decision object")
+            .remove("trial");
+        let proposal = trial.as_ref().unwrap_or(&row);
+        let spawner = places::spawner_state(env, home);
+        let pick = picks::record(
+            state,
+            &spawner,
+            &o.repo,
+            (o.clock)(),
+            &ready,
+            &inventory,
+            proposal,
+        );
+        let selected = pick
+            .as_ref()
+            .ok()
+            .and_then(|pick| pick["items"][0].as_str());
+        for key in eligible.as_ref().expect("trial eligibility") {
+            if Some(key.as_str()) == selected
+                || row["skipped"]
+                    .as_array()
+                    .is_some_and(|rows| rows.iter().any(|skip| skip["item_key"] == *key))
+            {
+                continue;
+            }
+            let reason = proposal["skipped"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|skip| skip["item_key"] == *key)
+                .and_then(|skip| skip["reason"].as_str())
+                .unwrap_or_else(|| {
+                    if selected.is_some() {
+                        "one_pick_per_tick"
+                    } else if proposal["would_start"][0].is_object() {
+                        "previous_pick_in_progress"
+                    } else {
+                        proposal["reason"].as_str().unwrap_or("no_eligible_item")
+                    }
+                });
+            skipped.push(json!({"item_key":key,"reason":reason,"trial_pick":true}));
+        }
+        match pick {
             Ok(pick) => row["waiting_pick"] = pick,
             Err(error) => row["pick_state_error"] = json!(error),
         }
         // The timer journals stdout, so only the private pick retains the launch inputs.
         picks::omit_inputs(&mut row);
     }
+    if !skipped.is_empty() {
+        let mut all = row["skipped"].as_array().cloned().unwrap_or_default();
+        all.extend(skipped);
+        row["skipped"] = json!(all);
+    }
     Ok(row)
+}
+
+/// Evaluate the singleton against the same readings as the full shadow tick.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn trial_proposal(
+    eligible: &BTreeSet<String>,
+    ready: &Value,
+    runs: &[Run],
+    facts: &HostFacts,
+    policy: &Policy,
+    rules: &str,
+    repo: &Path,
+    reviews: &Path,
+    adapter: &mut impl Launch,
+    writer: Option<&writer_order::Writer>,
+) -> Value {
+    let mut trial = ready.clone();
+    trial["items"]
+        .as_array_mut()
+        .expect("validated items")
+        .retain(|item| {
+            item["key"]
+                .as_str()
+                .is_some_and(|key| eligible.contains(key))
+        });
+    let mut policy = policy.clone();
+    policy.batch_max_items = 1;
+    policy.one_start = true;
+    policy.pick_input = true;
+    policy.trial_pick = true;
+    workflow::tick_with_writer(
+        &trial,
+        runs,
+        facts,
+        &policy,
+        rules,
+        &repo.to_string_lossy(),
+        &reviews.to_string_lossy(),
+        true,
+        adapter,
+        writer,
+    )
 }

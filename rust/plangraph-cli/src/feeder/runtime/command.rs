@@ -149,16 +149,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
     };
     let state = pg_worker_core::run::chain_record::feeder_pick_state(home);
     if let Some(id) = o.start_pick.as_deref() {
-        // This is a hand-started proof. The live setting controls automatic starts.
-        // A named start still obeys feeder_off (kill_switch).
-        let setting_hold = match live::Setting::read(home) {
-            Ok(setting) => {
-                o.setting = Some(setting);
-                None
-            }
-            Err(reason) => Some(reason),
-        };
-        return pick_command::run(home, env, &o, &state, id, setting_hold);
+        return pick_command::run(home, env, &o, &state, id);
     }
     // The tick's lock comes first, so that every reading of the tick is taken under it.
     let held_lock = (!o.dry).then(|| {

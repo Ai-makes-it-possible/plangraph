@@ -20,11 +20,13 @@ use the existing lane guard and retain responsibility for their leases.
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
 receipt and its digest to the local launcher. The launcher matches the receipt to
 the sealed dispatch in the feeder store and checks the digest, brief, roster and
-batch steps before taking an admission lock. It refuses a stale pick before calling Keeper to claim
-the item. Keeper advances `updated_at` on a claim, so the owner compares the
-selected inputs across the claim and verifies any intervening events. An edit
-during the claim returns the launcher's epoch and names the item. Native registration writes the run's
-`chain/pick.json` before exposing the run to lifecycle readers.
+batch steps before taking an admission lock. The Linux native launcher enforces
+the carried feeder cap under that lock. Keeper advances `updated_at` on a claim,
+so the owner compares the selected inputs across the claim and checks the
+item's latest activity when the Keeper cursor advances over other events. An
+edit during the claim returns the launcher's epoch and names the item. Native
+registration writes the run's `chain/pick.json` before exposing the run to
+lifecycle readers.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
@@ -203,8 +205,8 @@ refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
 
 For a named feeder retry after an unstarted run, the placed host checks the
-selected Keeper inputs against the open item before that host claims it again.
-Claim and return can advance the revision while those inputs stay the same.
+selected inputs on the open item and verifies that the previous run's own claim
+and return account for its current revision.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.

@@ -295,7 +295,7 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str>
         .and_then(spec_stem)
         .ok_or("item_changed")?;
     let text = read_spec(repo, &key).map_err(|_| "item_changed")?;
-    if pg_worker_core::redact::redact(&text) != text {
+    if pg_worker_core::redact::contains_credential(&text) {
         return Err("touches_secrets");
     }
     if has_open_question(&text) {
@@ -303,7 +303,7 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value) -> Result<(), &'static str>
     }
     let path = repo.join("docs/specs").join(format!("{key}.card.yaml"));
     let text = std::fs::read_to_string(path).map_err(|_| "item_changed")?;
-    if pg_worker_core::redact::redact(&text) != text {
+    if pg_worker_core::redact::contains_credential(&text) {
         return Err("touches_secrets");
     }
     let card = pg_worker_core::test_postgres::parse_card(&text).map_err(|_| "item_changed")?;

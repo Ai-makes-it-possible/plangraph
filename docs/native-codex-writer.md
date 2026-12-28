@@ -63,6 +63,9 @@ on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
+The lifecycle records a named feeder start only after the supervisor is released.
+If the launch is abandoned before release, it runs no writer turn and rolls back
+its own Keeper claim, with daemon recovery if Keeper cannot confirm the return.
 
 The Rust worker defaults to main, fetches the base into a per-run ref, refuses
 ancestry behind fetched origin/main, and creates a detached worktree in the

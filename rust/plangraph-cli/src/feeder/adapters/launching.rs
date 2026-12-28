@@ -335,7 +335,8 @@ impl<T: Transport> Adapters<'_, T> {
         fs::write(&card_path, sent.to_string())
             .map_err(|_| io::Error::other("cannot write card"))?;
         fs::write(&prompt_path, brief).map_err(|_| io::Error::other("cannot write brief"))?;
-        let mut cmd = python(self.env, &self.repo);
+        let claimant = matches!(start, Start::Pick(..)).then(|| super::claim_env(self.env));
+        let mut cmd = python(claimant.as_ref().unwrap_or(self.env), &self.repo);
         if matches!(start, Start::Live(_)) {
             pin_local(&mut cmd, dir.path())?;
         }
@@ -386,6 +387,8 @@ impl<T: Transport> Adapters<'_, T> {
             if pg_worker_core::host_launch::feeder_off(home) {
                 return Err(io::Error::other(receipts::NotSent("kill_switch".into())));
             }
+            live::Setting::require_trial(home)
+                .map_err(|reason| io::Error::other(receipts::NotSent(reason.into())))?;
         }
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
             receipts::parse_launch(&out.stdout, out.status.code())
@@ -492,6 +495,7 @@ impl<T: Transport> Adapters<'_, T> {
             "batch_key": pick.id(),
             "repo": repository,
             "origin": origin,
+            "writer_cap": card["writer_cap"],
             "ci_class_command": provider("PLANGRAPH_BATCH_CI_CLASS_COMMAND")?,
             "train_join_command": provider("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND")?,
         });

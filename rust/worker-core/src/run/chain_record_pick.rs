@@ -65,12 +65,20 @@ impl Pick {
 }
 
 impl Receipt<Pick> {
+    /// Pick fields are reserved for the Linux native batch route.
+    pub fn check_batch_route(card: &Value) -> Result<bool, String> {
+        let named = ["chain_pick", "pick_digest"]
+            .into_iter()
+            .any(|field| card.get(field).is_some());
+        if named && (!cfg!(target_os = "linux") || card["run_kind"] != "native-codex") {
+            return Err("trial pick requires the Linux native batch route".into());
+        }
+        Ok(named)
+    }
+
     /// Read a named pick and verify its card pins without opening the checkout.
     pub fn from_batch_card(card: &Value) -> Result<Option<Self>, String> {
-        if ["chain_pick", "pick_digest"]
-            .into_iter()
-            .all(|field| card.get(field).is_none())
-        {
+        if !Self::check_batch_route(card)? {
             return Ok(None);
         }
         let pick: Self = serde_json::from_value(card["chain_pick"].clone())
@@ -124,6 +132,11 @@ impl Receipt<Pick> {
             .is_none_or(|(actual, expected)| actual != expected)
         {
             return Err("pick batch steps differ from the saved pick".into());
+        }
+        if !card["writer_cap"].as_u64().is_some_and(|cap| cap > 0)
+            || card["writer_cap"] != steps["writer_cap"]
+        {
+            return Err("pick writer cap differs from the saved batch steps".into());
         }
         if !steps["base"].is_string() || card["base_ref"] != steps["base"] {
             return Err("pick base ref differs from the pinned commit".into());

@@ -6,12 +6,50 @@ use crate::feeder::{
 };
 use pg_worker_core::run::{
     chain_record::{self, Admission, Pick, Receipt, Step},
-    lifecycle::native_supervisor_started,
-    record::{is_terminal_status, valid_run_id},
+    lifecycle::{native_handoff_released, native_supervisor_started},
+    record::{is_terminal_status, run_dir, valid_run_id},
+    record_file::read_json,
     review_signal::is_origin_copy,
 };
 
 impl<T: Transport> Adapters<'_, T> {
+    /// Replay a saved answer only while the owner's exact epoch is still held in Keeper.
+    pub(in crate::feeder) fn pick_holds_claim(
+        &self,
+        state: &Path,
+        pick: &Saved,
+        answer: &Value,
+    ) -> Result<bool, String> {
+        let Some(admission) = pick
+            .answered_admission(state, answer)?
+            .filter(|admission| admission.common.state == "admitted")
+        else {
+            return Ok(false);
+        };
+        let path = run_dir(state, &admission.common.writer_run_id)
+            .map_err(|_| "pick admission unreadable")?
+            .join("record.json");
+        if !native_handoff_released(&path)
+            && !read_json(&path).is_ok_and(|row| native_supervisor_started(&row))
+        {
+            return Ok(false);
+        }
+        let key = &admission.common.items[0].key;
+        let current = self.keeper.call_before(
+            &format!("show?fmt=json&key={key}"),
+            None,
+            crate::feeder::deadline::work_deadline(),
+        )?;
+        let until = current["lease_until"]
+            .as_str()
+            .and_then(|time| chrono::DateTime::parse_from_rfc3339(time).ok());
+        Ok(current["key"] == *key
+            && matches!(current["state"].as_str(), Some("claimed" | "in_review"))
+            && current["claimed_by"] == admission.detail.claimant
+            && current["epoch"].as_u64() == admission.detail.epochs.get(key).copied()
+            && until.is_some_and(|until| until > chrono::Utc::now()))
+    }
+
     /// Confirm a local reply against the local owner receipts.
     pub(in crate::feeder) fn local_pick_admission(
         &self,
@@ -114,6 +152,7 @@ fn admission(row: &Value, pick: &Saved) -> Result<Option<PickAdmission>, String>
         return Err("pick_admission_conflict".into());
     }
     let unstarted = !supervisor_started
+        && admission.common.state == "released"
         && row["ended"].is_number()
         && row["status"].as_str().is_some_and(is_terminal_status);
     if !unstarted && (row["status"] == "refused" || !supervisor_started) {

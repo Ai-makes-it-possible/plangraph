@@ -25,7 +25,6 @@ use std::{
 pub(crate) const START_RELEASE: u8 = 1;
 pub(crate) const START_READY: u8 = 2;
 const START_FENCE: &str = "failed-start.json";
-const HANDOFF_RECEIPT: &str = "batch-handoff.json";
 
 /// Open both ends of a local channel accessed through inherited file descriptors.
 pub(super) fn handoff_channel() -> io::Result<(File, File)> {
@@ -112,10 +111,11 @@ pub(super) fn handoff(
     });
     drop(gate);
     match result {
-        Ok(owned) => {
+        Ok(mut owned) => {
             // Registration still holds the batch lock, so replay cannot precede this receipt.
-            if let Err(error) = save_start_marker(path, HANDOFF_RECEIPT, &json!(true)) {
-                eprintln!("batch handoff for {}: {error}", owned["run_id"]);
+            match save_start_marker(path, lifecycle::NATIVE_HANDOFF_RECEIPT, &json!(true)) {
+                Ok(()) => owned["supervisor_started"] = json!(true),
+                Err(error) => eprintln!("batch handoff for {}: {error}", owned["run_id"]),
             }
             (owned, true)
         }
@@ -135,8 +135,8 @@ pub(super) fn handoff(
 /// A replay can use the release receipt or an older record already bound to the batch runner.
 pub(super) fn acknowledged_handoff(path: &Path, record: &Value) -> bool {
     record["status"] == "running"
-        && (record["batch_steps_file"].is_string()
-            || read_json(&path.with_file_name(HANDOFF_RECEIPT)).is_ok_and(|ack| ack == true))
+        && (lifecycle::native_supervisor_started(record)
+            || lifecycle::native_handoff_released(path))
 }
 
 /// Check the cutoff immediately before writing the release byte.
@@ -210,7 +210,14 @@ pub(super) fn abort_start(
         Ok(current) if failed_owner(&current, prior) => {
             finish_failed_start(state, path, &current, &reason, deadline).0
         }
-        Ok(current) => current,
+        Ok(current) => {
+            if owns_unreleased_start(&current, prior) {
+                if let Err(error) = return_start_claim(state, &current, &reason, deadline) {
+                    eprintln!("batch launch rollback for {}: {error}", current["run_id"]);
+                }
+            }
+            current
+        }
         Err(error) => {
             eprintln!("batch start fence for {}: {error}", prior["run_id"]);
             failed_record(prior, &reason)
@@ -223,10 +230,15 @@ pub(super) fn abort_start(
 /// Accept only the original starter or its unreleased child as the failed owner.
 fn failed_owner(current: &Value, prior: &Value) -> bool {
     (current["status"] == "running" || current["reason"] == ABANDONED)
+        && owns_unreleased_start(current, prior)
+}
+
+/// Match a pre-release owner even if cancellation already made its run terminal.
+fn owns_unreleased_start(current: &Value, prior: &Value) -> bool {
+    !lifecycle::native_supervisor_started(current)
         && current["run_id"] == prior["run_id"]
         && current["registration_starter_pid"] == prior["registration_starter_pid"]
         && current["registration_starter_start"] == prior["registration_starter_start"]
-        && current["batch_steps_file"].is_null()
         && (awaiting_supervisor(current)
             || (current["pid"].is_null()
                 && current["supervisor_pid"] == prior["supervisor_pid"]

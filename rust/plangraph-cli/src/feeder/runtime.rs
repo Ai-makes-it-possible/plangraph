@@ -6,6 +6,7 @@ use super::deadline::{check_source, source_deadline, work_deadline, Deadlines, D
 use super::notices::NoticeKind;
 use super::{backoff, capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
+use std::collections::BTreeSet;
 use std::fs;
 
 mod capacity_line;
@@ -74,6 +75,7 @@ fn decide(
     running: &[Run],
     writers_unread: Option<sources::Unread>,
     keeper: Option<&dyn Transport>,
+    trial_eligible: Option<&BTreeSet<String>>,
 ) -> Result<Value, String> {
     let now = (o.clock)();
     let mut observed = judge::observe(o, home, env, state, &policy, local, running, now, off)?;
@@ -192,9 +194,8 @@ fn decide(
     });
     let writer_report = selection.as_ref().map(writer_order::Selection::report);
     // A tick decides once, so it starts one batch; a dry one proposes what a real one starts.
-    policy.one_start = o.setting.is_some();
-    policy.pick_input = o.trial_pick || o.start_pick.is_some();
-    policy.trial_pick = o.trial_pick;
+    policy.one_start = o.setting.is_some() || o.trial_pick;
+    policy.pick_input = o.start_pick.is_some();
     // A dry decision proposes no more than a real one may still start this hour.
     policy.dry_starts = o
         .setting
@@ -342,7 +343,16 @@ fn decide(
     if writer.is_some() {
         launch_facts.quota_remaining_percent = None;
     }
-    let row = workflow::tick_with_writer(
+    let claiming = claim_env(env);
+    let mut adapter = Adapters {
+        keeper: Logins::new(env, &claiming),
+        env,
+        repo: o.repo.clone(),
+        state: state.into(),
+        host: facts.host.clone(),
+        gate,
+    };
+    let mut row = workflow::tick_with_writer(
         ready,
         running,
         &launch_facts,
@@ -351,16 +361,23 @@ fn decide(
         &o.repo.to_string_lossy(),
         &reviews.to_string_lossy(),
         o.dry,
-        &mut Adapters {
-            keeper: Logins::new(env, &claim_env(env)),
-            env,
-            repo: o.repo.clone(),
-            state: state.into(),
-            host: facts.host.clone(),
-            gate,
-        },
+        &mut adapter,
         writer,
     );
+    if let Some(eligible) = trial_eligible {
+        row["trial"] = reads::trial_proposal(
+            eligible,
+            ready,
+            running,
+            &launch_facts,
+            &policy,
+            &rules,
+            &o.repo,
+            &reviews,
+            &mut adapter,
+            writer,
+        );
+    }
     let mut row = decorate(row);
     if let Some(source) = unreadable.take() {
         row["unreadable_source"] = json!(source);

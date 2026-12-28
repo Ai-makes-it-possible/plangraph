@@ -48,7 +48,12 @@ for last do
   case "$last" in fields=*) fields=${last#fields=} ;; esac
 done
 case "$last" in
-  */v1/show) printf '%s' '{"work_exists":{"lanes":[]}}' ;;
+  */v1/show)
+    snapshot="$FIXTURE_STATE/before"
+    if [ -f "$FIXTURE_STATE/held" ]; then snapshot="$FIXTURE_STATE/after"; fi
+    PICK_SNAPSHOT="$snapshot" PICK_SNAPSHOT_FIELDS=show \
+      "$PICK_SNAPSHOT_TEST" --exact "$PICK_SNAPSHOT_CASE" --nocapture | tail -n 1
+    ;;
   */v1/snapshot)
     snapshot="$FIXTURE_STATE/before"
     if [ -f "$FIXTURE_STATE/held" ]; then snapshot="$FIXTURE_STATE/after"; fi
@@ -109,7 +114,16 @@ fn keeper_snapshot_projection() {
     };
     let fields = std::env::var("PICK_SNAPSHOT_FIELDS").unwrap();
     let mut snapshot: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    if !fields.is_empty() {
+    if fields == "show" {
+        snapshot = snapshot["items"][0].clone();
+        snapshot["work_exists"] = json!({"lanes":[]});
+        if snapshot["last_activity"].is_null() && snapshot["state"] == "claimed" {
+            snapshot["last_activity"] = json!({
+                "type":"claimed","actor":snapshot["claimed_by"],"at":snapshot["updated_at"]
+            });
+        }
+        snapshot.as_object_mut().unwrap().remove("updated_at");
+    } else if !fields.is_empty() {
         for item in snapshot["items"].as_array_mut().unwrap() {
             item.as_object_mut()
                 .unwrap()
@@ -154,12 +168,12 @@ impl LocalPick {
             "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z",
             "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0])
         })).unwrap();
-        let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH});
+        let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH,"writer_cap":1});
         pick.pin_batch_steps(&steps).unwrap();
         let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
             "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
-            "batch_steps":steps});
+            "run_kind":"native-codex","writer_cap":1,"batch_steps":steps});
         let launch = Self { state, repo, card };
         launch.store(&launch.card);
         launch
@@ -249,6 +263,46 @@ fn registration_refuses_a_changed_roster_or_steps_before_claiming() {
     }
 }
 
+/// The owner cannot accept a picked card with its route or cap changed after sealing.
+#[test]
+fn a_pick_cannot_change_route_or_remove_its_cap() {
+    let launch = LocalPick::new();
+    for (field, value, reason) in [
+        ("run_kind", json!("session"), "Linux native batch route"),
+        ("writer_cap", json!(null), "pick writer cap"),
+    ] {
+        let mut card = launch.card.clone();
+        card[field] = value;
+        let error = launch.register(RUN, &card).unwrap_err();
+        assert!(error.contains(reason), "{error}");
+    }
+    assert!(!launch.state.path().join("claims").exists());
+}
+
+/// An ordinary writer registered after the pick was recorded can use its last policy slot.
+#[test]
+fn a_pick_counts_an_existing_writer_against_the_feeder_cap() {
+    let launch = LocalPick::new();
+    let state = launch.state.path();
+    let path = state.join("runs/run-ordinary/record.json");
+    lifecycle::publish(
+        state,
+        &path,
+        &json!({
+            "run_id":"run-ordinary","role":"implement","status":"running","run_kind":"native-codex"
+        }),
+    )
+    .unwrap();
+    let mut request = launch.request(RUN, &launch.card);
+    request["launch"]["places"] = json!(2);
+    let error = launch.send(request).unwrap_err();
+    assert!(error.contains("no_writer_place"), "{error}");
+    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+    assert!(state.join("released").exists());
+    assert!(!state.join("held").exists());
+    assert!(!state.join("runs").join(RUN).join("record.json").exists());
+}
+
 /// The first owner lifecycle row already carries the launcher's pick and original item revision.
 #[test]
 fn registration_publishes_the_pick_on_its_owner() {
@@ -321,8 +375,7 @@ fn unrelated_keeper_events_preserve_the_pick() {
     after["head_seq"] = json!(12);
     fs::write(home.join("after"), after.to_string()).unwrap();
     fs::write(home.join("events"), json!({"rows":[
-        {"seq":11,"key":"demo:OTHER","type":"item_updated"},
-        {"seq":12,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED}
+        {"seq":11,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED}
     ],"next_cursor":12,"more":false}).to_string()).unwrap();
     let registration = launch.register(RUN, &launch.card).unwrap();
     assert_eq!(registration["registration"][1], true);
@@ -330,6 +383,25 @@ fn unrelated_keeper_events_preserve_the_pick() {
         .unwrap()
         .unwrap();
     assert_eq!(receipt.common.items[0].revision, EDITED);
+}
+
+/// The selected item's latest event is authoritative even when the page omits it.
+#[test]
+fn an_item_scoped_read_refuses_a_hidden_event_on_the_picked_item() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
+    after["head_seq"] = json!(12);
+    after["items"][0]["last_activity"] = json!({
+        "type":"evidence_added","actor":"another-principal","at":CLAIMED
+    });
+    fs::write(home.join("after"), after.to_string()).unwrap();
+    fs::write(home.join("events"), json!({"rows":[
+        {"seq":11,"key":ITEM,"type":"claimed","actor":"fixture-holder","payload":{"epoch":7},"ts":CLAIMED}
+    ],"next_cursor":12,"more":false}).to_string()).unwrap();
+    let error = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(error.contains("pick revision changed"), "{error}");
+    assert!(home.join("released").exists());
 }
 
 /// A pick with a wish source can start once and retry after the unchanged claim is returned.
@@ -356,6 +428,19 @@ fn a_retried_pick_keeps_its_wish_source_through_the_local_snapshot() {
     before["head_seq"] = json!(12);
     before["items"][0]["epoch"] = json!(7);
     before["items"][0]["updated_at"] = json!("2026-12-26T11:21:30Z");
+    before["items"][0]["last_activity"] = json!({
+        "type":"released","actor":"fixture-holder","at":before["items"][0]["updated_at"]
+    });
+    fs::write(home.join("events"), json!({"rows":[
+        {"seq":12,"key":ITEM,"type":"released","actor":"fixture-holder","ts":before["items"][0]["updated_at"]}
+    ],"next_cursor":12,"more":false}).to_string()).unwrap();
+    let mut other_session = before.clone();
+    other_session["items"][0]["epoch"] = json!(8);
+    fs::write(home.join("before"), other_session.to_string()).unwrap();
+    launch.store(&card);
+    let error = launch.register("run-foreignepoch", &card).unwrap_err();
+    assert!(error.contains("previous claim and return"), "{error}");
+    assert_eq!(fs::read_to_string(home.join("claims")).unwrap(), "claim\n");
     fs::write(home.join("before"), before.to_string()).unwrap();
     let mut after: Value = serde_json::from_slice(&fs::read(home.join("after")).unwrap()).unwrap();
     after["head_seq"] = json!(13);

@@ -19,6 +19,19 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
             .row(cursor)?
             .ok_or_else(|| invalid("missing lifecycle entry"))?;
         let mut row = projection(&entry.record);
+        // A launcher may have committed the release receipt before either process
+        // published the next journal snapshot.
+        if row["phase"] == "queued"
+            && entry.record["status"] == "running"
+            && entry.record["supervisor_pid"].is_u64()
+            && (entry.record["supervisor_pid"] != entry.record["registration_starter_pid"]
+                || entry.record["supervisor_pid_start"]
+                    != entry.record["registration_starter_start"])
+            && native_handoff_released(&state.join(&entry.path))
+        {
+            row["phase"] = json!("started");
+            row["supervisor_started"] = json!(true);
+        }
         if let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) {
             let controller = super::super::review_signal::is_origin_copy(&entry.record);
             let chain = super::super::chain_record::owned(state, run, controller);

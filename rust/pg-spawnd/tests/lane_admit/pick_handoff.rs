@@ -91,6 +91,7 @@ case "$*" in
     *fetch_snapshot_rows*)
         printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
     *'cli spawn'*)
+        [ "$PG_TOKEN_FILE" = "$PG_FEEDER_TOKEN_FILE" ] || exit 1
         printf 'spawn\n' >> "$HOME/spawns"
         printf '%s\n' "$@" > "$HOME/spawn.args"
         "$PICK_TEST_BIN" --exact "$PICK_PYTHON_CASE" --nocapture > "$HOME/spawn.stdout" 2> "$HOME/spawn.stderr"

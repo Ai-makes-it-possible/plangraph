@@ -33,6 +33,8 @@ pub(crate) fn check_batch_placement(
     target: Option<&str>,
     dispatching: bool,
 ) -> Result<(), String> {
+    use pg_worker_core::run::chain_record::{Pick, Receipt};
+    Receipt::<Pick>::check_batch_route(card)?;
     if card.get("batch_steps").is_none() {
         return Ok(());
     }

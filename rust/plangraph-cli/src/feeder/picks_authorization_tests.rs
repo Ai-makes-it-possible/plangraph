@@ -33,6 +33,11 @@ fn assert_sealing_is_retryable(hook: PublicationHook, expected: &str) {
     let root = tempfile::tempdir().unwrap();
     let state = root.path();
     fs::create_dir_all(state.join(".config/plangraph")).unwrap();
+    fs::write(
+        state.join(".config/plangraph/feeder-live.toml"),
+        "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = []\n",
+    )
+    .unwrap();
     let spawner = write_script(
         state,
         "spawn-fixture",
@@ -207,6 +212,7 @@ fn waiting_pick_publication_reports_the_shared_lock_error() {
     let snapshot = Prerequisites::read(&inventory).unwrap();
     assert_eq!(
         record(
+            state,
             state,
             state,
             1_800_000_000,

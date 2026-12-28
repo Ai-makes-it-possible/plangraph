@@ -1,8 +1,9 @@
 //! Explicit authorization of a single trial pick.
 use super::{decision_for_pick, Options};
 use crate::feeder::{
-    adapters::{Adapters, Env, Keeper, Transport},
+    adapters::{claim_env, Adapters, Env, Keeper, Transport},
     deadline::{check_source, work_deadline, Deadlines},
+    live,
     picks::{
         self, PickAdmission, PickFailure, Saved, PREPARING_DISPATCH, REFUSAL_PENDING_OWNER,
         WITHDRAWING_DISPATCH,
@@ -20,15 +21,8 @@ use std::{
 };
 
 /// Report the admission or refusal of the coordinator's named pick.
-pub(super) fn run(
-    home: &Path,
-    env: &Env,
-    o: &Options,
-    state: &Path,
-    id: &str,
-    setting_hold: Option<&str>,
-) -> i32 {
-    let row = match start(home, env, o, state, id, setting_hold) {
+pub(super) fn run(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> i32 {
+    let row = match start(home, env, o, state, id) {
         Ok(answer) => json!({"decision":"started_pick", "run":answer}),
         Err(reason) => json!({"decision":"refused", "reason":reason, "pick_id":id, "error":true}),
     };
@@ -37,14 +31,7 @@ pub(super) fn run(
 }
 
 /// Authorize a waiting pick once, then settle it from its owner's receipts.
-fn start(
-    home: &Path,
-    env: &Env,
-    o: &Options,
-    state: &Path,
-    id: &str,
-    setting_hold: Option<&str>,
-) -> Result<Value, String> {
+fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<Value, String> {
     let started = Instant::now();
     let launch = started + Duration::from_secs(TICK_LAUNCH_SECS);
     let deadlines = Deadlines {
@@ -67,7 +54,8 @@ fn start(
     }
     let _tick = super::state::lock(state)?;
     let spawner = places::spawner_state(env, home);
-    let keeper = Keeper { env };
+    let claiming = claim_env(env);
+    let keeper = Keeper { env: &claiming };
     let adapter = Adapters {
         keeper,
         env,
@@ -78,14 +66,8 @@ fn start(
     };
 
     if let Some(answer) = pick.answer(state)? {
-        if answer["owner_receipt_pending"] == true {
-            let found = adapter
-                .recover_pick(&spawner, &pick)?
-                .ok_or("pick_admission_pending")?;
-            if answer["run_id"] != found.run {
-                return Err("pick_admission_conflict".into());
-            }
-            return settle(state, &mut pick, found, (o.clock)());
+        if adapter.pick_holds_claim(&spawner, &pick, &answer)? {
+            return Ok(answer);
         }
         return Err("This pick has already started.".into());
     }
@@ -114,6 +96,7 @@ fn start(
     if feeder_off(home) {
         return Err("kill_switch".into());
     }
+    live::Setting::require_trial(home)?;
     let policy = super::load_policy(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
         return Err("invalid tick_budget_seconds".into());
@@ -136,8 +119,7 @@ fn start(
         return Err("pick_digest_changed".into());
     }
 
-    let giver = adapter
-        .keeper
+    let giver = (Keeper { env })
         .call_before("whoami?fmt=json", None, work_deadline())
         .map_err(|_| "start_giver_unavailable")?;
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
@@ -155,8 +137,8 @@ fn start(
             "items": card["item_keys"],
             "reason": "authorized trial pick",
             "pick_attempt": pick.receipt.common.attempt,
-            "decision": o.setting.as_ref().map(|setting| setting.decision()),
-            "live_setting_hold": setting_hold,
+            "pick_id": pick.id(),
+            "live_setting_hold": "setting_off",
             "estimate_tokens": policy.estimate_tokens,
         }),
     )?;

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 const PAGE_SIZE: u64 = 100;
 const LOCK_WAIT: Duration = Duration::from_secs(3);
+pub const NATIVE_HANDOFF_RECEIPT: &str = "batch-handoff.json";
 
 #[derive(Deserialize, Serialize)]
 struct Entry {
@@ -189,16 +190,28 @@ impl<'a> Journal<'a> {
 
 /// Recognize a native supervisor in an owner record or its lifecycle projection.
 pub fn native_supervisor_started(record: &Value) -> bool {
-    record["supervisor_started"] == true
-        || (record["supervisor_pid"].as_u64().is_some_and(|pid| pid > 0)
-            && (record["supervisor_pid"] != record["registration_starter_pid"]
-                || record["supervisor_pid_start"] != record["registration_starter_start"]))
+    record["supervisor_started"] == true || record["batch_steps_file"].is_string()
+}
+
+/// Read the launcher's durable confirmation that it released this supervisor.
+pub fn native_handoff_released(path: &Path) -> bool {
+    super::record_file::read_json(&path.with_file_name(NATIVE_HANDOFF_RECEIPT))
+        .is_ok_and(|receipt| receipt == true)
 }
 
 /// Project bounded execution metadata, distinguishing native registration from a started supervisor.
 fn projection(record: &Value) -> Value {
+    let native_writer = record["run_kind"] == "native-codex" && record["role"] == "implement";
+    let supervisor_started = native_writer && native_supervisor_started(record);
     let phase = match record["status"].as_str() {
         Some("queued") => "queued",
+        Some("running")
+            if native_writer
+                && record["registration_starter_pid"].is_u64()
+                && !supervisor_started =>
+        {
+            "queued"
+        }
         Some("running") => "started",
         _ => "ended",
     };
@@ -235,10 +248,7 @@ fn projection(record: &Value) -> Value {
             event["error"] = json!(crate::redact::redact(error));
         }
     }
-    if record["run_kind"] == "native-codex"
-        && record["role"] == "implement"
-        && native_supervisor_started(record)
-    {
+    if supervisor_started {
         event["supervisor_started"] = json!(true);
     }
     if event["role"] == "review" || event["role"] == "judge" {

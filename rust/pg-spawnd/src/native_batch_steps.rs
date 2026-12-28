@@ -187,7 +187,7 @@ pub(crate) fn take_supervisor_with(
             }
             return Err(error);
         }
-        return Ok(());
+        return publish_supervisor_start(state, path, &owned);
     }
     decision?;
     if let Some(gate) = gate {
@@ -205,7 +205,15 @@ pub(crate) fn take_supervisor_with(
             return Err(crate::lane_admit::ABANDONED.into());
         }
     }
-    Ok(())
+    publish_supervisor_start(state, path, &owned)
+}
+
+/// Publish start only after the release byte or the explicit-start cutoff check.
+fn publish_supervisor_start(state: &Path, path: &Path, owned: &Value) -> Result<(), String> {
+    let mut started = owned.clone();
+    started["supervisor_started"] = json!(true);
+    pg_worker_core::run::lifecycle::publish_recovered(state, path, owned, &started)
+        .map_err(|error| error.to_string())
 }
 
 /// Refuse a launch that has been fenced even while its projection still shows a live starter.

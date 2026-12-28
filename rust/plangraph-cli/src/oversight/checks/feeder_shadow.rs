@@ -5,6 +5,11 @@ use crate::feeder::shadow::{item_keys, Outcome, Shadow, WINDOW_SECONDS};
 use crate::feeder::start_record::{PERMITTED, RECORD};
 use crate::feeder::{host_id, KnownNames};
 use crate::oversight::finding::{Severity, Signal};
+use pg_worker_core::run::{
+    chain_record::{self, Pick, Receipt},
+    lifecycle::{native_handoff_released, native_supervisor_started},
+    record::run_dir,
+};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -32,7 +37,15 @@ pub(in crate::oversight) fn known_absences(data: &Value) -> Vec<&'static str> {
 
 /// The status files of the writers this computer was permitted to start: the start record and
 /// the permissions kept from rows that aged out of it.
-fn permitted_starts(probe: &dyn super::Probe, home: &Path) -> Result<BTreeSet<String>, String> {
+#[derive(Default)]
+struct PermittedStarts {
+    paths: BTreeSet<String>,
+    named: Vec<Value>,
+    kept: BTreeSet<String>,
+}
+
+/// Read the current bookings and the permissions kept across log rotation.
+fn permitted_starts(probe: &dyn super::Probe, home: &Path) -> Result<PermittedStarts, String> {
     let state = home.join(".local/state/plangraph/feeder");
     // The record first: a row that leaves it meanwhile was kept before it left.
     let text = probe.read_file(&state.join(RECORD))?.unwrap_or_default();
@@ -42,13 +55,32 @@ fn permitted_starts(probe: &dyn super::Probe, home: &Path) -> Result<BTreeSet<St
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()
         .map_err(|_| "invalid feeder start record")?;
-    Ok(rows
-        .iter()
-        .filter(|row| row["event"] == "start")
-        .filter_map(|row| row["status_path"].as_str())
-        .chain(String::from_utf8_lossy(&kept).lines())
+    let kept: BTreeSet<_> = String::from_utf8_lossy(&kept)
+        .lines()
         .map(str::to_owned)
-        .collect())
+        .collect();
+    let mut paths = kept.clone();
+    let mut named: Vec<Value> = Vec::new();
+    for row in rows {
+        let Some(path) = row["status_path"].as_str() else {
+            continue;
+        };
+        if row["event"] == "start" {
+            paths.insert(path.into());
+            if row["pick_attempt"].is_number() {
+                named.push(row);
+            }
+        } else if row["event"] == "withdrawn" || row["supervisor_unstarted"] == true {
+            if let Some(index) = named.iter().rposition(|start| {
+                start["status_path"] == path
+                    && (row["pick_attempt"].is_null()
+                        || row["pick_attempt"] == start["pick_attempt"])
+            }) {
+                named.remove(index);
+            }
+        }
+    }
+    Ok(PermittedStarts { paths, named, kept })
 }
 
 /// Whether the feeder unit records: true with a fresh record or a timer that is not running,
@@ -94,19 +126,45 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         Ok(None) => (Vec::new(), Some("feeder shadow history missing".into())),
         Err(error) => (Vec::new(), Some(error)),
     };
-    let (runs, run_error) = match super::operational::sources::runs(ctx) {
+    let (runs, mut run_error) = match super::operational::sources::runs(ctx) {
         Ok((runs, coverage)) => (runs, coverage),
         Err(error) => (Vec::new(), Some(error)),
     };
+    let state = super::operational::sources::spawn_state(ctx, Some("PLANGRAPH_STATE_DIR"));
+    let mut picks = std::collections::BTreeMap::new();
+    let window = ctx.now.saturating_sub(WINDOW_SECONDS)..=ctx.now;
+    for run in runs.iter().filter(|run| origin_in_scope(run, &window)) {
+        if pg_worker_core::run::review_signal::is_origin_copy(run) {
+            continue;
+        }
+        if let Some(id) = run["run_id"]
+            .as_str()
+            .filter(|id| pg_worker_core::run::record::valid_run_id(id))
+        {
+            match chain_record::read::<Pick>(&state, id) {
+                Ok(Some(receipt)) => {
+                    let released = native_supervisor_started(run)
+                        || run_dir(&state, id)
+                            .is_ok_and(|dir| native_handoff_released(&dir.join("record.json")));
+                    picks.insert(id, (receipt, released));
+                }
+                Ok(None) => (),
+                Err(_) => {
+                    run_error.get_or_insert_with(|| "writer pick receipt unreadable".into());
+                }
+            }
+        }
+    }
     let (permitted, record_error) = match permitted_starts(ctx.probe, ctx.home) {
         Ok(permitted) => (permitted, None),
-        Err(error) => (BTreeSet::new(), Some(error)),
+        Err(error) => (PermittedStarts::default(), Some(error)),
     };
     let registry = ctx.known_names();
     let mut data = comparison(
         &samples,
         &runs,
         &permitted,
+        &picks,
         registry.as_ref().unwrap_or(&KnownNames::new()),
         ctx.host,
         ctx.now,
@@ -226,6 +284,32 @@ fn status_path(row: &Value) -> Option<&str> {
         .or_else(|| row["writer_status_path"].as_str())
 }
 
+/// Match the durable pick identity and authorization time against a live booking.
+fn picked_start(pick: &Receipt<Pick>, permitted: &PermittedStarts) -> bool {
+    let batch = &pick.common.batch_id;
+    let path_names_pick = |path: &str| {
+        Path::new(path)
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some(batch.as_str())
+    };
+    permitted.named.iter().any(|row| {
+        let id_matches = row["pick_id"] == *batch
+            || (row["pick_id"].is_null()
+                && row["status_path"].as_str().is_some_and(path_names_pick));
+        id_matches
+            && row["at"].as_i64() == Some(pick.common.time.timestamp())
+            && row["items"].as_array().is_some_and(|items| {
+                items.iter().map(Value::as_str).eq(pick
+                    .common
+                    .items
+                    .iter()
+                    .map(|item| Some(item.key.as_str())))
+            })
+    }) || permitted.kept.iter().any(|path| path_names_pick(path))
+}
+
 /// The feeder's reserved review artifact and lane together identify its launches.
 fn feeder_origin(row: &Value) -> Option<bool> {
     let lane = row["push_ref"]
@@ -244,7 +328,8 @@ fn feeder_origin(row: &Value) -> Option<bool> {
 fn comparison(
     samples: &[Shadow],
     runs: &[Value],
-    permitted: &BTreeSet<String>,
+    permitted: &PermittedStarts,
+    picks: &std::collections::BTreeMap<&str, (Receipt<Pick>, bool)>,
     known: &KnownNames,
     host: &str,
     now: i64,
@@ -270,10 +355,16 @@ fn comparison(
         );
     }
     not_compared.retain(|pair| !shadow.contains(pair));
-    let origins = || runs.iter().filter(|row| origin_in_scope(row, &window));
+    let picked = |row: &Value| row["run_id"].as_str().and_then(|id| picks.get(id));
+    let released = |row: &Value| picked(row).is_none_or(|(_, released)| *released);
+    let origins = || {
+        runs.iter()
+            .filter(|row| origin_in_scope(row, &window) && released(row))
+    };
+    let origin = |row: &Value| picked(row).map(|_| true).or_else(|| feeder_origin(row));
     let real = || {
         runs.iter()
-            .filter(|row| placed_writer(row) && started_in_window(row, &window))
+            .filter(|row| placed_writer(row) && started_in_window(row, &window) && released(row))
     };
     let pair = |row| {
         let row: &Value = row;
@@ -290,7 +381,7 @@ fn comparison(
     let placements_seen: BTreeSet<_> = real().filter_map(pair).collect();
     let waiting: BTreeSet<_> = runs
         .iter()
-        .filter(|row| waiting_writer(row))
+        .filter(|row| waiting_writer(row) || (row["status"] == "running" && !released(row)))
         .filter_map(pair)
         .collect();
     for queued in waiting.difference(&placements_seen) {
@@ -321,8 +412,11 @@ fn comparison(
             .map(|row| json!({"host":host_id(&row.host, known),"at":row.at,
                 "reason_code":row.reason_code,"reason":row.reason}))
             .collect::<Vec<_>>(),
-        "live_feeder_runs": origins().filter(|row| feeder_origin(row) == Some(true))
-            .filter(|row| status_path(row).is_none_or(|path| !permitted.contains(path)))
+        "live_feeder_runs": origins().filter(|row| origin(row) == Some(true))
+            .filter(|row| match picked(row) {
+                Some((pick, _)) => !picked_start(pick, permitted),
+                None => status_path(row).is_none_or(|path| !permitted.paths.contains(path)),
+            })
             .map(|row| {
                 let mut items = item_keys(row);
                 if items.is_empty() { items = item_keys(&row["card"]); }
@@ -330,7 +424,7 @@ fn comparison(
                 json!({"run_id":row["run_id"],"items":items,"host":host})
             })
             .collect::<Vec<_>>(),
-        "unattributed_runs": origins().filter(|row| feeder_origin(row).is_none())
+        "unattributed_runs": origins().filter(|row| origin(row).is_none())
             .map(|row| row["run_id"].clone()).collect::<Vec<_>>(),
         "matched": shadow.intersection(&placements_seen).count(),
         "shadow_only": placements(shadow.difference(&placements_seen).collect()),
@@ -410,7 +504,71 @@ mod tests {
             read: Default::default(),
         };
         let permitted = permitted_starts(&probe, home).unwrap();
-        assert!(permitted.contains("/fixture/status-a/status.txt"));
+        assert!(permitted.paths.contains("/fixture/status-a/status.txt"));
+    }
+
+    /// The writer's own status location has no bearing on its named start booking.
+    #[test]
+    fn a_named_pick_uses_its_owned_receipt_for_coverage_and_permission() {
+        let pick: Receipt<Pick> = serde_json::from_value(json!({
+            "schema":1,"batch_id":"run-pick","writer_run_id":"run-writer","repository":"demo/repo",
+            "items":[{"key":"demo:A","revision":"r1"}],"time":"1970-01-01T00:33:20Z",
+            "attempt":1,"state":"picked","wish":"WISH-FIXTURE","start_given_by":"fixture",
+            "card_digest":"1".repeat(64),"brief_digest":"2".repeat(64),
+            "created":"1970-01-01T00:33:00Z","expires":"1970-01-01T00:34:00Z"
+        }))
+        .unwrap();
+        let pending = [("run-writer", (pick.clone(), false))].into();
+        let picks = [("run-writer", (pick, true))].into();
+        let runs = [
+            json!({"run_id":"run-writer","role":"implement","status":"running","host":"fixture-a",
+            "started":2001,"item_keys":["demo:A"],"push_ref":"refs/heads/lane/feeder-a",
+            "writer_status_path":"/run-writer/reviews/status.txt"}),
+        ];
+        let samples: Vec<Shadow> = serde_json::from_value(json!([
+            {"at":2000,"host":"fixture-a","outcome":"proposed","batches":[["demo:A"]],
+             "idle_slots":0,"reason":"eligible","refusals":[]}
+        ]))
+        .unwrap();
+        let known = KnownNames::new();
+        let inspect = |permitted: &PermittedStarts| {
+            comparison(
+                &samples,
+                &runs,
+                permitted,
+                &picks,
+                &known,
+                "fixture-a",
+                2005,
+            )
+        };
+        let mut permitted = PermittedStarts::default();
+        let unstarted = comparison(
+            &samples,
+            &runs,
+            &permitted,
+            &pending,
+            &known,
+            "fixture-a",
+            2005,
+        );
+        assert_eq!(unstarted["matched"], 0, "{unstarted}");
+        assert_eq!(unstarted["live_feeder_runs"], json!([]), "{unstarted}");
+        assert_eq!(unstarted["not_compared"], 1, "{unstarted}");
+        let row = inspect(&permitted);
+        assert_eq!(row["matched"], 1, "{row}");
+        assert_eq!(row["unattributed_runs"], json!([]), "{row}");
+        assert_eq!(row["live_feeder_runs"][0]["run_id"], "run-writer", "{row}");
+        permitted.named.push(json!({
+            "event":"start","pick_id":"run-pick","pick_attempt":2,"at":2000,
+            "status_path":"/reviews/run-pick/status.txt","items":["demo:A"]
+        }));
+        assert_eq!(inspect(&permitted)["live_feeder_runs"], json!([]));
+        permitted.named[0]["at"] = json!(1999);
+        assert_eq!(
+            inspect(&permitted)["live_feeder_runs"][0]["run_id"],
+            "run-writer"
+        );
     }
 
     /// A batch placed on the wrong host disagrees even when its items match.
@@ -435,7 +593,15 @@ mod tests {
             json!({"started":2004,"role":"implement","status":"queued","item_key":"demo:QUEUE"}),
         ];
         let known = KnownNames::new();
-        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
+        let row = comparison(
+            &samples,
+            &runs,
+            &PermittedStarts::default(),
+            &Default::default(),
+            &known,
+            "fixture-a",
+            2005,
+        );
         assert_eq!(row["matched"], 1);
         assert_eq!(
             row["shadow_only"],
@@ -466,7 +632,15 @@ mod tests {
         let runs = [json!({"started":2001,"host":"fixture-a","role":"implement",
                            "item_key":"demo:A"})];
         let known = KnownNames::new();
-        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, "fixture-a", 2005);
+        let row = comparison(
+            &samples,
+            &runs,
+            &PermittedStarts::default(),
+            &Default::default(),
+            &known,
+            "fixture-a",
+            2005,
+        );
         assert_eq!(row["evaluated"], 0);
         assert_eq!(row["matched"], 0);
         assert_eq!(row["placed_only"], json!([]));
@@ -486,7 +660,15 @@ mod tests {
         let runs = [json!({"started":2001,"host":id,"role":"implement",
                            "item_key":"demo:A"})];
         let known = KnownNames::new();
-        let row = comparison(&samples, &runs, &BTreeSet::new(), &known, former, 2005);
+        let row = comparison(
+            &samples,
+            &runs,
+            &PermittedStarts::default(),
+            &Default::default(),
+            &known,
+            former,
+            2005,
+        );
         assert_eq!(row["matched"], 1);
         assert_eq!(row["shadow_only"], json!([]));
         assert_eq!(row["placed_only"], json!([]));

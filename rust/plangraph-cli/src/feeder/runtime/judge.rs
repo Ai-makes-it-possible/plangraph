@@ -298,7 +298,12 @@ pub(in crate::feeder) fn judge(
     }
     reasons.extend(principal);
     // A host pause counted on a part of the history pauses too late.
-    if let (Some(_), Some(why)) = (&o.setting, &facts.fleet.history_unknown) {
+    if let Some(why) = facts
+        .fleet
+        .history_unknown
+        .as_ref()
+        .filter(|_| o.setting.is_some() || o.start_pick.is_some())
+    {
         reasons.push(format!("attempt_history_unknown: {why}"));
     }
     if let Some(Err(error)) = budget {

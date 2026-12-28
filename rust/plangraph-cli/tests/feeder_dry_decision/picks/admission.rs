@@ -96,6 +96,8 @@ fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
     assert!(card["claim_epochs"].is_null());
     assert_eq!(card["batch_id"], id);
     assert_eq!(card["item_keys"], json!(["plangraph:AAA-1"]));
+    assert_eq!(card["writer_cap"], 1);
+    assert_eq!(card["batch_steps"]["writer_cap"], 1);
     assert_eq!(card["pick_digest"].as_str().unwrap().len(), 64);
     assert_eq!(card["chain_pick"]["start_given_by"], "fixture");
     assert!(!feeder.at(&format!("{dir}/chain/pick.json")).exists());
@@ -106,15 +108,11 @@ fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
     assert!(!feeder.at("claims").exists());
 }
-/// A dispatch with an unknown reply consumes its hourly place and a replay adds no charge.
+/// A dispatch with an unknown reply records its booking once.
 #[test]
-fn a_named_dispatch_counts_once_toward_the_hourly_limit() {
+fn a_named_dispatch_books_one_start_even_when_replayed() {
     let feeder = trial_feeder();
     let id = pending(&feeder);
-    feeder.write(
-        ".config/plangraph/feeder-live.toml",
-        "live = true\ndecision = \"D-1\"\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
-    );
     fake_launcher(&feeder, "exit 1");
     assert_eq!(
         start_pick(&feeder, &id).1["reason"],
@@ -370,11 +368,6 @@ fn an_interrupted_preparation_dispatches_once() {
         };
         pick["start_given_by"] = json!("interrupted-giver");
         feeder.write(&path, pick.to_string());
-        let limit = if prior { 2 } else { 1 };
-        feeder.write(
-            ".config/plangraph/feeder-live.toml",
-            format!("live = true\ndecision = \"D-1\"\nstarts_per_hour = {limit}\nwriters = 1\nprojects = [\"plangraph\"]\n"),
-        );
         let journal = format!("{STATE}/starts.jsonl");
         if booked || prior {
             let input = fs::read(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
@@ -464,7 +457,7 @@ fn conflicting_admissions_on_different_pages_do_not_settle_the_pick() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
-/// A repeat completes an unsent withdrawal before checking the hourly budget.
+/// A repeat completes an unsent withdrawal before booking the next start.
 #[test]
 fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
     for withdrew in [false, true] {
@@ -490,10 +483,6 @@ fn an_interrupted_pick_withdrawal_is_completed_before_retry() {
             rows.iter()
                 .map(|row| format!("{row}\n"))
                 .collect::<String>(),
-        );
-        feeder.write(
-            ".config/plangraph/feeder-live.toml",
-            "live = true\ndecision = \"D-1\"\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
         );
         fake_launcher(&feeder, "exit 1");
         assert_eq!(
@@ -550,5 +539,52 @@ fn a_local_admission_for_the_wrong_revision_conflicts() {
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
     assert_eq!(row["run"]["run_id"], run, "{row}");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// A lost final CLI reply is replayed while the exact owner epoch remains live.
+#[test]
+fn a_lost_start_answer_is_replayed_for_the_held_claim() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    let run = "run-replay";
+    let owner = owner_row(&feeder, &id, run, HOST);
+    owner_page(&feeder, std::slice::from_ref(&owner));
+    let chain = format!("{SPAWNER_STATE}/runs/{run}/chain");
+    fs::create_dir_all(feeder.at(&chain)).unwrap();
+    for name in ["pick.json", "admission.json"] {
+        feeder.write(&format!("{chain}/{name}"), owner["chain"][name].to_string());
+    }
+    feeder.write(
+        &format!("{SPAWNER_STATE}/runs/{run}/record.json"),
+        owner.to_string(),
+    );
+    let lost = start_pick_command(&feeder, &id)
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap();
+    assert!(lost.success());
+    let show = "show-plangraph:AAA-1";
+    let mut live = json!({"key":"plangraph:AAA-1","state":"claimed","claimed_by":"fixture","epoch":11,
+        "lease_until":"2099-01-01T00:00:00Z"});
+    feeder.write(show, live.to_string());
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 0, "{row}");
+    assert_eq!(row["run"]["run_id"], run);
+    let mut other = item();
+    other["key"] = json!("plangraph:AAA-2");
+    inventory(&feeder, other);
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+    live["epoch"] = json!(12);
+    feeder.write(show, live.to_string());
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "This pick has already started."
+    );
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }

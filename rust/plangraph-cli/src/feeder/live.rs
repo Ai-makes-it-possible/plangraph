@@ -52,6 +52,15 @@ pub(crate) fn complete_live_setting() -> String {
 }
 
 impl Setting {
+    /// Permit hand-started evidence only with the automatic feeder explicitly off.
+    pub(super) fn require_trial(home: &Path) -> Result<(), &'static str> {
+        match Self::read(home) {
+            Err("setting_off") => Ok(()),
+            Err(reason) => Err(reason),
+            Ok(_) => Err("setting_live"),
+        }
+    }
+
     /// The setting that permits real starts, or why this computer is off.
     pub(super) fn read(home: &Path) -> Result<Self, &'static str> {
         let text =

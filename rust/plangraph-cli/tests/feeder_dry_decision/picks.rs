@@ -27,6 +27,10 @@ fn trial_feeder() -> Feeder {
         fs::read(feeder.at("rules.md")).unwrap(),
     );
     inventory(&feeder, item());
+    feeder.write(
+        ".config/plangraph/feeder-live.toml",
+        "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",
+    );
     feeder
 }
 
@@ -65,9 +69,10 @@ fn pending(feeder: &Feeder) -> String {
         .into()
 }
 
-fn start_pick(feeder: &Feeder, id: &str) -> (i32, Value) {
-    let output = feeder
-        .command()
+/// Configure the public command with the named pick and fixture providers.
+fn start_pick_command(feeder: &Feeder, id: &str) -> Command {
+    let mut command = feeder.command();
+    command
         .args(["feed", "--once", "--start-pick", id])
         .env(
             "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
@@ -76,9 +81,12 @@ fn start_pick(feeder: &Feeder, id: &str) -> (i32, Value) {
         .env(
             "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
             feeder.at("bin/train-provider"),
-        )
-        .output()
-        .unwrap();
+        );
+    command
+}
+
+fn start_pick(feeder: &Feeder, id: &str) -> (i32, Value) {
+    let output = start_pick_command(feeder, id).output().unwrap();
     let row = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     (output.status.code().unwrap(), row)
 }
@@ -97,6 +105,53 @@ fn a_pick_missing_from_this_computer_is_refused() {
     let id = pending(&feeder);
     fs::remove_file(feeder.at(&pick_path(&id))).unwrap();
     refuses_pick(&feeder, &id, "This pick is not stored on this computer.");
+}
+
+/// Fresh named admission requires an explicit, readable off setting.
+#[test]
+fn named_pick_refuses_any_setting_other_than_explicitly_off() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let setting = ".config/plangraph/feeder-live.toml";
+    for (contents, reason) in [
+        ("live = [", "setting_invalid"),
+        (
+            "live = true\nstarts_per_hour = 1\nwriters = 1\nprojects = []",
+            "no_decision",
+        ),
+        (
+            "live = true\ndecision = 'D-1'\nstarts_per_hour = 1\nwriters = 1\nprojects = []",
+            "setting_live",
+        ),
+    ] {
+        feeder.write(setting, contents);
+        refuses_pick(&feeder, &id, reason);
+    }
+    fs::remove_file(feeder.at(setting)).unwrap();
+    refuses_pick(&feeder, &id, "no_setting");
+    fs::create_dir(feeder.at(setting)).unwrap();
+    refuses_pick(&feeder, &id, "setting_unreadable");
+}
+
+/// Trial authorization still needs enough attempt history to judge the failure pause.
+#[test]
+fn named_pick_refuses_partial_attempt_history() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    feeder.write(
+        "whoami.json",
+        r#"{"name":"fixture","role":"worker","projects":["plangraph"]}"#,
+    );
+    let (code, row) = start_pick(&feeder, &id);
+    assert_eq!(code, 2, "{row}");
+    assert!(
+        row["reason"]
+            .as_str()
+            .unwrap()
+            .starts_with("attempt_history_unknown:"),
+        "{row}"
+    );
+    assert!(!feeder.at("spawns").exists());
 }
 
 fn pick_path(id: &str) -> String {
@@ -173,6 +228,12 @@ fn an_ineligible_item_leaves_the_only_pick_slot_available() {
         "{row}"
     );
     assert_eq!(row["would_start"].as_array().unwrap().len(), 1, "{row}");
+    assert!(
+        row["skipped"].as_array().unwrap().iter().any(|skip| {
+            skip["item_key"] == "plangraph:AAA-1" && skip["reason"] == "pick_wish_missing"
+        }),
+        "{row}"
+    );
 }
 
 #[test]
@@ -320,6 +381,27 @@ fn a_list_heading_does_not_close_open_questions() {
     assert!(row["waiting_pick"].is_null(), "{row}");
 }
 
+/// Late Setext headings and headings concealed by raw blocks still hold a pick.
+#[test]
+fn concealed_question_headings_hold_the_pick() {
+    for text in [
+        "# Fixture\n\nIntro.\n\nOpen questions\n--------------\n\nWhich option?\n",
+        "# Fixture\n\n<div>\n## Open questions\nWhich option?\n</div>\n",
+        "# Fixture\n\n```markdown\n## Open questions\nWhich option?\n",
+    ] {
+        let feeder = trial_feeder();
+        let id = pending(&feeder);
+        feeder.write("docs/specs/AAA-1.md", text);
+        refuses_pick(&feeder, &id, "waits_for_owner");
+    }
+    let feeder = trial_feeder();
+    feeder.write(
+        "docs/specs/AAA-1.md",
+        "# Fixture\n\n```markdown\n## Open questions\nWhich option?\n```\n",
+    );
+    assert!(!pending(&feeder).is_empty());
+}
+
 /// The Markdown contains the only credential in this trial.
 #[test]
 fn a_secret_in_the_spec_holds_a_trial_pick() {
@@ -352,6 +434,24 @@ fn a_secret_in_the_spec_card_holds_a_trial_pick() {
     assert!(!row.to_string().contains(&planted), "{row}");
 }
 
+/// Spec generator fingerprints are public metadata, including in the YAML half.
+#[test]
+fn generated_spec_headers_leave_the_item_eligible() {
+    let feeder = trial_feeder();
+    let sha = "a".repeat(64);
+    let commit = "b".repeat(40);
+    feeder.write("docs/specs/AAA-1.md", format!(
+        "# AAA-1\n\nOutcome. Fixture\n\n- plan_source. fixture SHA-256 {sha}\n- base commit. {commit}\n- card SHA-256. {sha}\n- tree SHA-256. {sha}\n"
+    ));
+    feeder.write(
+        "docs/specs/AAA-1.card.yaml",
+        format!(
+        "base_commit: {commit}\ncard_sha256: {sha}\ncards:\n  AAA-1:\n    write_set: [src/one.rs]\n"
+    ),
+    );
+    assert!(!pending(&feeder).is_empty());
+}
+
 /// The trial keeps a one-item pick even when related work would fit a larger feeder batch.
 #[test]
 fn trial_pick_contains_one_item() {
@@ -363,6 +463,11 @@ fn trial_pick_contains_one_item() {
         feeder.write(file, json!({"items":[item(), second]}).to_string());
     }
     let row = trial(&feeder);
+    assert_eq!(
+        row["would_start"][0]["item_keys"],
+        json!(["plangraph:AAA-1", "plangraph:AAA-2"]),
+        "{row}"
+    );
     assert_eq!(
         row["waiting_pick"]["items"],
         json!(["plangraph:AAA-1"]),

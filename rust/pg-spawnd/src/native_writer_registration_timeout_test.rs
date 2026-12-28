@@ -13,6 +13,7 @@ fn pending_start(state: &Path, run: &str, remaining: Duration) -> (std::path::Pa
     let path = directory.join("record.json");
     let cutoff = monotonic_nanos().unwrap() + remaining.as_nanos() as u64;
     let pending = json!({"run_id":run,"run_kind":"native-codex","status":"running","host":"fixture",
+        "role":"implement",
         "registration_starter_pid":1,"supervisor_pid":1,
         "registration_work_boot_id":boot_id().unwrap(),"registration_work_deadline_ns":cutoff});
     lifecycle::publish(state, &path, &pending).unwrap();
@@ -296,6 +297,17 @@ fn exercise_start_pipe(state: &Path, path: &Path, pending: &Value, outcome: &str
             .is_none());
         assert!(!awaiting_supervisor(&read_json(path).unwrap()));
         assert!(runner.try_recv().is_err());
+        let started = || {
+            lifecycle::page(state, 0).unwrap()["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["supervisor_started"] == true)
+        };
+        assert!(
+            !started(),
+            "publishing a PID started the run before release"
+        );
         if outcome != "eof" {
             let released = release_supervisor(&mut writer, pending, || Ok(now));
             assert_eq!(released.is_ok(), outcome == "released");
@@ -307,6 +319,7 @@ fn exercise_start_pipe(state: &Path, path: &Path, pending: &Value, outcome: &str
             usize::from(outcome == "released")
         );
         let row = read_json(path).unwrap();
+        assert_eq!(started(), outcome == "released");
         if outcome != "released" {
             assert_eq!(row["reason"], ABANDONED);
             assert!(awaiting_supervisor(&row));
@@ -635,6 +648,18 @@ esac
     assert!(Instant::now() < rollback);
     crate::native_writer_host::maintain_batch_claim(state, "run-handoff", &path).unwrap();
     assert_eq!(read_json(&path).unwrap()["reason"], failed["reason"]);
+
+    let (path, pending) = admitted_start(state, "run-cancelbeforehandoff", base);
+    let mut cancelled = pending.clone();
+    cancelled["status"] = json!("cancelled");
+    cancelled["ended"] = json!(3);
+    lifecycle::publish(state, &path, &cancelled).unwrap();
+    let result = abort_start(state, &path, &pending, ADMISSION_TIMEOUT, rollback, || {});
+    assert_eq!(result, cancelled);
+    assert!(
+        !state.join("held").exists(),
+        "cancellation retained the returnable epoch"
+    );
 
     for (run, legacy) in [
         ("run-retryfirst", true),

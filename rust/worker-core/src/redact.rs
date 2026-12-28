@@ -105,6 +105,11 @@ pub(crate) fn redact_record_field(text: &str) -> String {
     redact_inner(text, Mode::RecordField, &BTreeSet::new(), &BTreeSet::new())
 }
 
+/// Detect recognizable credentials without treating bare hashes and object IDs as secrets.
+pub fn contains_credential(text: &str) -> bool {
+    redact_record_field(text) != text
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Full,

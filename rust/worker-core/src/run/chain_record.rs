@@ -81,6 +81,9 @@ pub struct Admission {
     /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub launch_claimed: Option<BTreeSet<String>>,
+    /// Exact Keeper sequence of a named pick's verified claim event.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick_claim_seq: Option<u64>,
     /// Identifies retries of the same card and brief when the caller supplied no batch ID.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub implicit_launch: Option<String>,
