@@ -7,7 +7,7 @@ use crate::{
     errors::{RefusalKind, ToolError},
     placement::{parameter, Args},
 };
-use pg_worker_core::admission::{CPU_LOAD, CPU_SHORT};
+use pg_worker_core::admission::writer_capacity_reason;
 use pg_worker_core::test_postgres::{
     local_status_before, request_bit, request_repo, Requirements, Status, UNAVAILABLE,
 };
@@ -23,11 +23,11 @@ use serde_json::Value;
 use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 const USAGE: &str = "usage: pg-spawnd lane-admit --state PATH (JSON {prompt, card} on stdin)";
-pub(crate) const NO_WRITER_PLACE: &str = "no_writer_place:";
+const ADAPTER_LANE_LIMIT: Duration = Duration::from_secs(45);
 
 /// Keep batch admission on the invoking computer, including on mixed-version fleets.
 pub(crate) fn check_batch_placement(
@@ -118,22 +118,22 @@ pub(crate) struct AdmissionDeadline {
     pub(crate) end: Instant,
 }
 /// The refusal reasons of the lane guard, as they open a refusal message.
-const REASONS: [&str; 7] = [
+const REASONS: [&str; 5] = [
     "lane_unreadable",
     "lane_collision",
     "lane_too_many_keys",
     "keeper_lanes_unknown",
     UNAVAILABLE,
-    CPU_LOAD,
-    CPU_SHORT,
 ];
 
 /// The stable reason a refusal message opens with, when the lane guard refused.
 pub(crate) fn refusal_reason(message: &str) -> Option<&'static str> {
-    REASONS.into_iter().find(|reason| {
-        message
-            .strip_prefix(reason)
-            .is_some_and(|rest| rest.starts_with(':'))
+    writer_capacity_reason(message).or_else(|| {
+        REASONS.into_iter().find(|reason| {
+            message
+                .strip_prefix(reason)
+                .is_some_and(|rest| rest.starts_with(':'))
+        })
     })
 }
 
@@ -151,7 +151,7 @@ fn execute_with(
     args: &[String],
     mut input: impl Read,
     out: &mut dyn Write,
-    admit: impl Fn(&Path, &Args, Option<Instant>) -> Result<Args, ToolError>,
+    admit: impl Fn(&Path, &Args, Instant, bool) -> Result<Args, ToolError>,
 ) -> Result<(), String> {
     let mut text = String::new();
     input
@@ -207,33 +207,14 @@ fn execute_with(
             &state,
             &Value::Object(registration),
             &args,
-            |state, args, deadline| admit(state, args, Some(deadline)),
+            |state, args, deadline| admit(state, args, deadline, true),
         )?
     } else {
-        cpu::retry_before(Instant::now() + cpu::ORDINARY_WAIT_LIMIT, || {
-            admit(&state, &args, None).map_err(admission_message)
-        })?["card"]
+        let deadline = Instant::now() + ADAPTER_LANE_LIMIT;
+        admit(&state, &args, deadline, request["start"] == true).map_err(admission_message)?["card"]
             .clone()
     };
     writeln!(out, "{result}").map_err(|error| error.to_string())
-}
-
-/// Apply the lane guard and, for launches, bind the Keeper claim to the run.
-fn admit_card(
-    state: &Path,
-    args: &Args,
-    deadline: AdmissionDeadline,
-    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
-) -> Result<Args, String> {
-    #[cfg(target_os = "linux")]
-    {
-        crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (state, args, deadline, admit);
-        Err("launch registration requires a Linux batch without supplied epochs".into())
-    }
 }
 
 /// Render an admission refusal without the CLI error envelope.
@@ -243,22 +224,32 @@ pub(super) fn admission_message(error: ToolError) -> String {
 
 /// Refuse a held item with the visible run or Keeper claim. A run whose liveness cannot be
 /// decided refuses with `lane_unreadable`. The admitted keys and mark replace caller values.
-pub(crate) fn admit_lane(
+fn admit_lane(
     state: &Path,
     args: &Args,
-    deadline: Option<Instant>,
+    deadline: Instant,
+    starting: bool,
 ) -> Result<Args, ToolError> {
     let presented = pg_spawnd::lane_claim::presented(&args["card"]["claim_epochs"])
         .map_err(|error| parameter(error.message))?;
-    admit_with(state, args, deadline, |keys, repo, reason| {
-        cpu::check_writer()?;
-        match deadline {
-            Some(deadline) => {
-                pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, Some(deadline))
-            }
-            None => pg_spawnd::lane_keeper::admit(keys, repo, reason, &presented),
-        }
+    if starting {
+        cpu::check_writer().map_err(lane_refusal)?;
+    }
+    admit_with(state, args, Some(deadline), |keys, repo, reason| {
+        pg_spawnd::lane_keeper::admit_before(keys, repo, reason, &presented, Some(deadline))
     })
+}
+
+/// Preserve the stable refusal code across the CLI and adapter boundaries.
+fn lane_refusal(refusal: pg_spawnd::lane_guard::Refusal) -> ToolError {
+    match refusal.code {
+        "batch_input" => parameter(refusal.message),
+        code => ToolError::Refused {
+            kind: RefusalKind::Lane(code),
+            message: refusal.message,
+            legs: vec![],
+        },
+    }
 }
 
 /// Check local ownership first, confirm the keys with Keeper, then mark the returned card.
@@ -305,20 +296,13 @@ fn admit_with(
         deadline,
         keeper,
     )
-    .map_err(|refusal| match refusal.code {
-        "batch_input" => parameter(refusal.message),
-        code => ToolError::Refused {
-            kind: RefusalKind::Lane(code),
-            message: refusal.message,
-            legs: vec![],
-        },
-    })?;
+    .map_err(lane_refusal)?;
     let mut admitted = args.clone();
     // Only this guard may say the keys were admitted; a caller-supplied mark is dropped.
     let card = admitted["card"].as_object_mut().expect("card is an object");
     card.remove("item_keys");
     card.remove("lane_override");
-    if deadline.is_some()
+    if args.contains_key("registration_run_id")
         || ["item_key", "item"].iter().all(|field| {
             card.get(*field)
                 .and_then(Value::as_str)

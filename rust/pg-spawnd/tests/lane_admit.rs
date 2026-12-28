@@ -5,6 +5,9 @@
 mod binary;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -24,7 +27,7 @@ fn write_run(state: &Path, id: &str, record: &Value) {
 
 /// Start lane fixtures with local state and let Keeper cases supply their own environment.
 fn local_lane_environment(command: &mut Command) -> &mut Command {
-    command
+    writer_proc::idle(command)
         .env_remove("PLANGRAPH_SPAWN_ITEM")
         .env_remove("PG_URL")
         .env_remove("PG_TOKEN_FILE")
@@ -83,11 +86,10 @@ fn lane_request_with(
         Ok(serde_json::from_slice(&output.stdout).unwrap())
     } else {
         let error = String::from_utf8(output.stderr).unwrap().trim().to_owned();
-        if request["launch"].is_object()
-            && error
-                .lines()
-                .last()
-                .is_some_and(|line| line.starts_with("no_writer_place:"))
+        if error
+            .lines()
+            .last()
+            .is_some_and(|line| pg_worker_core::admission::writer_capacity_reason(line).is_some())
         {
             assert_eq!(output.status.code(), Some(3));
         } else {
@@ -114,34 +116,26 @@ fn cpu_short_refuses_an_ordinary_card_without_admitting_its_lane() {
     fs::create_dir(proc.path().join("pressure")).unwrap();
     fs::write(proc.path().join("loadavg"), "0.00 0.00 0.00 1/1 1\n").unwrap();
     let cpu = proc.path().join("pressure/cpu");
-    let admit = |wait| {
-        lane_admit_with(state.path(), "Plan item: demo:CPU", json!({}), |command| {
-            command
-                .env("XDG_CONFIG_HOME", proc.path())
-                .env("PLANGRAPH_PROC_ROOT", proc.path())
-                .env("PLANGRAPH_ADMISSION_WAIT_S", wait)
-                .env("PLANGRAPH_ADMISSION_POLL_S", "0.02");
-        })
+    let admit = |start| {
+        lane_request_with(
+            state.path(),
+            json!({"card":{}, "prompt":"Plan item: demo:CPU","start":start}),
+            |command| {
+                command
+                    .env("XDG_CONFIG_HOME", proc.path())
+                    .env("PLANGRAPH_PROC_ROOT", proc.path())
+                    .env("PLANGRAPH_ADMISSION_WAIT_S", "0");
+            },
+        )
     };
     fs::write(&cpu, "some avg10=0.00 avg60=20.00 avg300=0.00 total=1\n").unwrap();
-    let reason = admit("0").unwrap_err();
+    assert_eq!(admit(false).unwrap()["lane_admitted"], true);
+    let reason = admit(true).unwrap_err();
     assert!(reason.starts_with("cpu_short:"), "{reason}");
     assert!(reason.contains("20.00 >= 20.00"), "{reason}");
     assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
-    let card = std::thread::scope(|scope| {
-        let (result, waiting) = std::sync::mpsc::channel();
-        let admit = &admit;
-        scope.spawn(move || result.send(admit("4")).unwrap());
-        assert!(matches!(
-            waiting.recv_timeout(std::time::Duration::from_millis(150)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
-        assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
-        let next = cpu.with_extension("next");
-        fs::write(&next, "some avg10=99.00 avg60=19.99 avg300=0.00 total=1\n").unwrap();
-        fs::rename(next, &cpu).unwrap();
-        waiting.recv().unwrap().unwrap()
-    });
+    fs::write(&cpu, "some avg10=99.00 avg60=19.99 avg300=0.00 total=1\n").unwrap();
+    let card = admit(true).unwrap();
     assert_eq!(card["lane_admitted"], true);
     assert_eq!(card["item_keys"], json!(["demo:CPU"]));
 }
@@ -359,8 +353,8 @@ probe = AsyncMock(returncode=0)
 probe.communicate.return_value = (b'{"tool_path":"fixture","resolved_tools":{},"sandbox_ok":true}', b'')
 class Admitted(Exception):
     pass
-def stop_after_admission(*args):
-    raise Admitted(json.dumps(real(*args)))
+def stop_after_admission(*args, **kwargs):
+    raise Admitted(json.dumps(real(*args, **kwargs)))
 async def inline(function, *args, **kwargs):
     return function(*args, **kwargs)
 try:

@@ -1,6 +1,7 @@
 //! Register a native writer on the host that will start its supervisor.
 use crate::{errors::ToolError, native_writer_policy::decision_before, placement::Args};
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
+use pg_worker_core::admission::NO_WRITER_PLACE;
 use pg_worker_core::run::{
     lifecycle,
     record::run_dir,
@@ -67,22 +68,17 @@ pub(super) fn register(
         request["record"]["registration_starter_pid"] = json!(pid);
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
-    let (mut response, _batch) = super::cpu::retry_before(deadline.work, || {
-        #[cfg(target_os = "linux")]
-        let batch = crate::native_writer_host::lock_batch_launch(
-            state,
-            &args["card"],
-            args["prompt"].as_str().ok_or("missing launch prompt")?,
-            deadline.work,
-        )?;
-        #[cfg(not(target_os = "linux"))]
-        let batch = ();
-        let response = match register_before(state, &request, args, &admit, deadline) {
-            Ok(response) => response,
-            Err(error) => unresolved_receipt(state, &request, error)?,
-        };
-        Ok((response, batch))
-    })?;
+    #[cfg(target_os = "linux")]
+    let batch = crate::native_writer_host::lock_batch_launch(
+        state,
+        &args["card"],
+        args["prompt"].as_str().ok_or("missing launch prompt")?,
+        deadline.work,
+    )?;
+    let mut response = match register_before(state, &request, args, admit, deadline) {
+        Ok(response) => response,
+        Err(error) => unresolved_receipt(state, &request, error)?,
+    };
     #[cfg(target_os = "linux")]
     if request["start"] == true {
         let record = &response["registration"][0];
@@ -105,7 +101,7 @@ pub(super) fn register(
         response["handed_off"] = json!(handed_off);
     }
     #[cfg(target_os = "linux")]
-    drop(_batch);
+    drop(batch);
     if let Some(wait) = wait.filter(|wait| !wait.is_zero()) {
         let record = &mut response["registration"][0];
         let id = record["run_id"].as_str().expect("registered run");
@@ -178,7 +174,7 @@ fn register_before(
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
     launch_args.insert("registration_starter".into(), seed.clone());
-    let admitted = super::admit_card(state, &launch_args, deadline, admit)?;
+    let admitted = admit_card(state, &launch_args, deadline, admit)?;
     let card = &admitted["card"];
     let saved = (|| {
         let _lock = crate::state::writer_admission_lock_for(
@@ -211,8 +207,7 @@ fn register_before(
         let limit = capacity[1].as_u64().ok_or("missing writer place limit")?;
         if active >= limit {
             return Err(format!(
-                "{} {active}/{limit} places occupied",
-                super::NO_WRITER_PLACE
+                "{NO_WRITER_PLACE}: {active}/{limit} places occupied"
             ));
         }
         policy["places"] = json!(limit);
@@ -241,6 +236,24 @@ fn register_before(
         .map_err(|cleanup| format!("{error}; claim release failed: {cleanup}"))?;
     }
     saved
+}
+
+/// Apply the lane guard and bind the Keeper claim to a new Linux batch run.
+fn admit_card(
+    state: &Path,
+    args: &Args,
+    deadline: super::AdmissionDeadline,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
+) -> Result<Args, String> {
+    #[cfg(target_os = "linux")]
+    {
+        crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (state, args, deadline, admit);
+        Err("launch registration requires a Linux batch without supplied epochs".into())
+    }
 }
 
 /// Preserve the lane-admit roster alongside the registered run and start decision.

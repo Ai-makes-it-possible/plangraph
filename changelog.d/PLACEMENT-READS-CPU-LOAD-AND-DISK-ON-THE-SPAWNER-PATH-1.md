@@ -1,1 +1,1 @@
-- Native writer admission defers new Linux starts when one-minute CPU pressure or load reaches the local limit. Ordinary and batch starts can retry without a claim, and saved runs can resume.
+- Native writer admission defers new Linux starts when one-minute CPU pressure or load per online processor reaches the destination's limit. CPU refusals use the existing capacity queue and preserve the feeder's start budget. Saved runs can resume under pressure.

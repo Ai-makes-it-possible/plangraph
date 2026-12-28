@@ -25,16 +25,16 @@ The serving daemon checks the Unix socket or Windows pipe before recovering runs
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
-Ordinary cards and cards with supplied epochs use the 60-second lane check and
+Ordinary cards and cards with supplied epochs use a single lane check with a
+45-second deadline inside the adapter's 60-second call and
 the existing Python registration under the host lock. A Linux writer card with
 `batch_steps` and no supplied epochs uses Rust registration after its sandbox
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
-The destination checks load and CPU pressure before a fresh claim. During a
-CPU wait, the launcher releases the batch lock between samples and keeps the
-original work cutoff. The ordinary lane check allows up to 45 seconds for CPU
-retries within its adapter deadline.
+The destination checks load and CPU pressure once per fresh admission before
+a claim. The caller handles CPU refusals through the existing writer capacity
+queue after the attempt has released the batch lock.
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards

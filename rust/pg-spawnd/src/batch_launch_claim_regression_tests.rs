@@ -1,5 +1,8 @@
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 use super::super::claim_watch::maintain;
 use super::*;
+use crate::test_python::cargo_manifest;
 use pg_worker_core::{
     executable_test_support::write_private_executable, git_test_support, run::record::run_dir,
 };
@@ -53,7 +56,7 @@ esac
     )))
     .unwrap();
     let name = module_path!().split_once("::").unwrap().1;
-    let output = Command::new(std::env::current_exe().unwrap())
+    let output = writer_proc::idle(&mut Command::new(std::env::current_exe().unwrap()))
         .args(["--exact", &format!("{name}::{test}"), "--nocapture"])
         .env(FIXTURE, path)
         .env("PATH", paths)

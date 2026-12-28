@@ -1,4 +1,8 @@
 #![cfg(target_os = "linux")]
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 #[path = "common/admission_cutoff.rs"]
 mod admission_cutoff;
@@ -219,8 +223,8 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     request["prompt"] = json!("Fixture work\n\nPlan-Item: demo:ONE");
     let input = request.to_string();
     let launch = || {
-        let mut child = Command::new(daemon)
-            .env_clear()
+        let mut command = Command::new(daemon);
+        let mut child = writer_proc::idle(command.env_clear())
             .env("HOME", root)
             .env("B27_FIXTURE_DAEMON", daemon)
             .env("B27_FIXTURE_REPO", &repo)
@@ -431,7 +435,7 @@ fn admitted_batch_steps_resumes_before_the_first_saved_step() {
     writeln!(
         fresh.stdin.take().unwrap(),
         "{}",
-        json!({"card":{},"prompt":"Plan item: demo:FRESH"})
+        json!({"card":{},"prompt":"Plan item: demo:FRESH","start":true})
     )
     .unwrap();
     let fresh = fresh.wait_with_output().unwrap();
@@ -835,8 +839,7 @@ esac
     })]});
     let command = || {
         let mut command = Command::new(daemon_setup.get_program());
-        command
-            .env_clear()
+        writer_proc::idle(command.env_clear())
             .env("HOME", root)
             .env(
                 "PATH",

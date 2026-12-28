@@ -578,6 +578,8 @@ feeder.notice` reads persisted feeder counters and warns when a current host and
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
 one urgent finding with the last reason; one tick that decides again clears it.
+Oversight uses the shared writer capacity codes for routine placement refusals,
+including destination load and CPU pressure.
 A `feed --once` that stops at a refused `plangraph.env` is recorded there too, and
 `oversight` still runs on the lines of that file that the reader accepts.
 

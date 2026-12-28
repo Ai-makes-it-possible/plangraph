@@ -208,7 +208,7 @@ async def dispatch(state, pins, registered):
         if 'lane-admit' in argv:
             if kwargs.get('timeout') == 60:
                 request = json.loads(kwargs['input'])
-                assert 'launch' not in request
+                assert request['start'] is True and 'launch' not in request
                 request['card'].update(item_key='demo:ONE', item_keys=['demo:ONE'], lane_admitted=True)
                 seen.append('check')
                 return subprocess.CompletedProcess(argv, 0, json.dumps(request['card']).encode(), b'')

@@ -139,7 +139,7 @@ Repository-required reviews that use the existing checkout apply orchestration f
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
 [Placement rules](placement-rules.md) cover native writer capacity and queues. `overflow.py` checks the place limit and host profile. The Rust counterparts are `pg-spawnd native-writer-policy places` and `host-profile`. `agents-view` reports them [per computer](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer). The feeder, native writer, and native batch use `worker-core` to select drives and refuse starts during pressure holds. A launched check that ends, green or red, records `first_check_ended` and releases the [unbuilt writer’s disk reservation](writer-feeder.md#free-disk-for-a-new-start). Pool and infrastructure refusals keep the reservation. Standalone checks add none.
-Ordinary and batch native writer starts check [local CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission) before registering a run or taking a claim.
+Ordinary and batch native writer starts check [CPU headroom on the destination](placement-rules.md#cpu-headroom-at-writer-admission) before registering a run or taking a claim. CPU pressure and load use the writer capacity queue.
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch

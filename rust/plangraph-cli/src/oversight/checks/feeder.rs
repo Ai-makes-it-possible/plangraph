@@ -418,23 +418,20 @@ pub(super) fn routine_codes<'a>(
                 | "canary_in_progress"
         ) || reason.starts_with("cpu_pressure ")
             || reason.starts_with("disk_low:")
-            || reason.starts_with("no_writer_place: ")
+            || pg_worker_core::admission::writer_capacity_reason(reason).is_some()
     });
     Some(limits.collect())
 }
 
 /// Return the stable code for live reasons that include a changing measurement or diagnosis.
 fn refusal_code(reason: &str) -> &str {
-    [
-        "cpu_pressure ",
-        "barren_rate:",
-        "disk_low:",
-        "quota_stale:",
-        "no_writer_place:",
-    ]
-    .into_iter()
-    .find(|prefix| reason.starts_with(prefix))
-    .map_or(reason, |prefix| prefix.trim_end_matches([' ', ':']))
+    if let Some(code) = pg_worker_core::admission::writer_capacity_reason(reason) {
+        return code;
+    }
+    ["cpu_pressure ", "barren_rate:", "disk_low:", "quota_stale:"]
+        .into_iter()
+        .find(|prefix| reason.starts_with(prefix))
+        .map_or(reason, |prefix| prefix.trim_end_matches([' ', ':']))
 }
 
 /// Validate the recorded list of refusal codes.

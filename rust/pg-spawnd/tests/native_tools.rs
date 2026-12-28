@@ -3,6 +3,9 @@
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 use pg_worker_core::executable_test_support::write_executable;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
@@ -14,7 +17,7 @@ fn launch_environment<'a>(command: &'a mut Command, fixture: &Path) -> &'a mut C
         &binary,
         "#!/bin/sh\nif [ \"$1\" = lane-admit ]; then export PATH=\"$ADMISSION_PATH\"; fi\nexec \"$REAL_NATIVE_BINARY\" \"$@\"\n",
     );
-    command
+    writer_proc::idle(command)
         .env("NATIVE_BINARY", binary)
         .env("REAL_NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
         .env("ADMISSION_PATH", std::env::var_os("PATH").unwrap())

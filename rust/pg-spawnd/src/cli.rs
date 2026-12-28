@@ -257,7 +257,7 @@ pub(crate) fn execute(
     }
     if verb.as_deref() == Some("lane-admit") {
         return match crate::lane_admit::execute(&rest, std::io::stdin(), out) {
-            Err(error) if error.starts_with(crate::lane_admit::NO_WRITER_PLACE) => {
+            Err(error) if pg_worker_core::admission::writer_capacity_reason(&error).is_some() => {
                 eprintln!("{error}");
                 std::process::exit(3);
             }

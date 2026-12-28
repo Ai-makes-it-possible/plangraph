@@ -52,7 +52,8 @@ limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the
 ordinary local gates still determining the dry decision.
 At native launch, the destination reads fresh [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
-before taking a claim.
+before taking a claim. A launch receipt reporting `cpu_short` or `cpu_load`
+settles as capacity and returns the reserved start budget to the item.
 
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.

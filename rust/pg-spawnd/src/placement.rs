@@ -365,10 +365,12 @@ fn native_call(state: &Path, argv: &[String], timeout: Duration) -> Result<Value
         .filter(|record| record["run_id"].is_string())
         .ok_or_else(|| match code {
             2 | 3 => ToolError::Refused {
-                kind: match (code, crate::lane_admit::refusal_reason(&line)) {
-                    (2, Some(reason)) => RefusalKind::Lane(reason),
-                    (2, None) => RefusalKind::Spawn,
-                    _ => RefusalKind::Benchmark,
+                kind: if code == 3 {
+                    pg_worker_core::admission::writer_capacity_reason(&line)
+                        .map_or(RefusalKind::Benchmark, RefusalKind::Lane)
+                } else {
+                    crate::lane_admit::refusal_reason(&line)
+                        .map_or(RefusalKind::Spawn, RefusalKind::Lane)
                 },
                 message: if line.is_empty() {
                     "spawn refused".into()

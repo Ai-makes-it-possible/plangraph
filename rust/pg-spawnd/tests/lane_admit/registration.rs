@@ -83,10 +83,11 @@ fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry(
         )
         .unwrap();
     };
-    let start = |run| {
+    let start = |run, launch| {
         let request = json!({"prompt":"Plan item: demo:ONE", "card":{
             "repo":repo.path(), "push_ref":"refs/heads/lane/fixture", "batch_id":"fixture", "batch_steps":batch
-        }, "launch":{"admission_until":super::local_cutoff(180.0), "places":1, "record":{
+        }, "launch":{"admission_until":super::local_cutoff(180.0), "places":1,
+        "start":launch, "starter_pid":std::process::id(), "record":{
             "run_id":run, "role":"implement", "run_kind":"native-codex",
             "status":"running", "repo":repo.path(), "started":1
         }}});
@@ -101,14 +102,14 @@ fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry(
         })
     };
     pressure("20.00");
-    let reason = start("run-cpu").unwrap_err();
+    let reason = start("run-cpu", true).unwrap_err();
     assert!(reason.starts_with("cpu_short:"), "{reason}");
     assert!(reason.contains("20.00 >= 20.00"), "{reason}");
     assert!(!root.join("token.claimed").exists());
     assert!(!state.join("runs/run-cpu").exists());
 
     pressure("19.99");
-    let admitted = start("run-cpu").unwrap();
+    let admitted = start("run-cpu", false).unwrap();
     assert_eq!(admitted["registration"][0]["run_id"], "run-cpu");
     assert_eq!(admitted["registration"][1], true);
     assert_eq!(
@@ -117,7 +118,7 @@ fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry(
     );
 
     pressure("20.00");
-    let replay = start("run-cpu").unwrap();
+    let replay = start("run-cpu", false).unwrap();
     assert_eq!(replay["registration"][0]["run_id"], "run-cpu");
     assert_eq!(replay["registration"][1], false);
     assert_eq!(

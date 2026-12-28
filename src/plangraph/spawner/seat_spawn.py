@@ -247,7 +247,6 @@ def admit_writer_batch(card, options):
 
 def admit(service, options, *, card=None, preview=False):
     """Find an eligible host, including the selected leg's measured readiness."""
-    """Enforce disk and RAM admission even without overflow configuration."""
     from plangraph.planner.route_policy import refuse_card_sandbox
     from .prompt_input import review_source_cwd, workspace_review
     refuse_card_sandbox(card)   # before the dry-run preview, placement or forwarding
@@ -341,7 +340,7 @@ def admit(service, options, *, card=None, preview=False):
         with capture_cargo_admission(None if review_workspace else options):
             return local_disk_admission(repo, service, role, movable=movable, **({'native': True} if native else {}))
 
-    selected, disk = disk_admission()
+    selected, disk = (None, overflow.NO_WRITER_PLACE) if (capacity_retry := options.pop('_writer_capacity', None)) else disk_admission()
 
     def use_local():
         if declared_bundle:
@@ -419,7 +418,7 @@ def admit(service, options, *, card=None, preview=False):
                     row.setdefault('refusal', 'review workspace requires a disk readiness measurement')
         rows.pop(local, None)
         return rows
-    rows, held = load_rows(), {}  # held: what hosts refused, kept across readiness refreshes
+    rows, held = load_rows(), {local: capacity_retry} if capacity_retry else {}
     def local_health(disk):
         readiness = local_readiness_refusal(public)
         if readiness and readiness.startswith(overflow.SANDBOX_UNAVAILABLE):
@@ -565,6 +564,7 @@ def admit(service, options, *, card=None, preview=False):
                 refusal = 'remote spawn failed'
             except overflow.RemoteRefusal as exc:
                 result, refusal = None, str(exc)
+                if native and refusal == overflow.NO_WRITER_PLACE and exc.receipt: held[name] = exc.receipt.get('error') or exc.receipt.get('reason') or refusal
                 if native and exc.receipt is not None and refusal != overflow.NO_WRITER_PLACE:
                     target_refusal = retain_target_refusal(target_refusal, exc.receipt, placement)
             except (OSError, ValueError, KeyError, TypeError) as exc:
@@ -670,11 +670,11 @@ class SeatSpawnMixin:
                         record = await native_spawn(self, card, options)
                         break
                     except WriterPlaceUnavailable as exc:
-                        if os.environ.get('PLANGRAPH_PLACED_HOST'):
+                        if os.environ.get('PLANGRAPH_PLACED_HOST') or not admission_window():
                             record = self.save_refusal(exc, card=card, placement=options.get('_placement'),
                                                        reason=NO_WRITER_PLACE)
                             break
-                        # Another admission won the final place. Reenter the same placement queue.
+                        options['_writer_capacity'] = str(exc)
                         CARGO_BUILD.reset(cargo_scope)
                         cargo_scope = None
                         record = await asyncio.to_thread(self.admit_spawn, options, card=card)
