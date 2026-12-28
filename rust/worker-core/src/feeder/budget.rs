@@ -273,25 +273,42 @@ pub fn abandon(
     keeper: &dyn Transport,
     state: &Path,
     claims: &BTreeMap<String, u64>,
-    (outcome, reason): (&str, String),
+    outcome: (&str, String),
     end: Option<Instant>,
 ) {
-    let found = saved(state).into_iter().find(|record| {
-        record.members == *claims && (record.outcome.is_none() || !record.may_run())
-    });
-    if let Some(record) = found {
-        // A stored proof of failure outranks how the error reads after the launch cutoff.
-        let proven = record.outcome.as_deref() == Some("failure")
-            || record.dispatch == Dispatch::StoppedLocalFault;
-        let outcome = if proven { "failure" } else { outcome };
-        // The reason stored with a stop or a refusal is the first one; a later reading is not.
-        let reason = if record.reason.is_empty() {
-            reason
-        } else {
-            record.reason.clone()
-        };
-        finish(keeper, state, record, outcome, &reason, end);
+    if let Some(record) = abandoned(state, claims, outcome) {
+        if let Err(error) = save(state, &record) {
+            eprintln!("feeder start budget: {error}");
+        }
+        settle(keeper, state, &record, false, end);
     }
+}
+
+/// Save the no-run outcome without contacting Keeper, so claim release can use its deadline.
+pub fn record_abandon(
+    state: &Path,
+    claims: &BTreeMap<String, u64>,
+    outcome: (&str, String),
+) -> Result<(), String> {
+    abandoned(state, claims, outcome).map_or(Ok(()), |record| save(state, &record))
+}
+
+/// Keep the first reason and prefer an already proven failure over a later cutoff.
+fn abandoned(
+    state: &Path,
+    claims: &BTreeMap<String, u64>,
+    (outcome, reason): (&str, String),
+) -> Option<Attempt> {
+    let mut record = saved(state).into_iter().find(|record| {
+        record.members == *claims && (record.outcome.is_none() || !record.may_run())
+    })?;
+    let proven = record.outcome.as_deref() == Some("failure")
+        || record.dispatch == Dispatch::StoppedLocalFault;
+    record.outcome = Some(if proven { "failure" } else { outcome }.into());
+    if record.reason.is_empty() {
+        record.reason = reason;
+    }
+    Some(record)
 }
 
 /// Keep the admitted run's identity with its attempt for reconciliation.

@@ -6,6 +6,11 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Keep a named pick's report under the placed run's writable review directory.
+pub(crate) fn status_path(directory: &Path) -> std::path::PathBuf {
+    directory.join("reviews/status.txt")
+}
+
 #[cfg(target_os = "linux")]
 #[path = "feeder_pick_budget.rs"]
 pub(crate) mod budget;
@@ -79,17 +84,18 @@ pub(crate) fn waiting_for_writer_cpu(record: &Value) -> bool {
     record["capacity_wait"]["phase"] == WRITER_START_PHASE
 }
 
-/// Recheck the stop file and expiry of a named start at its final authorization boundary.
+/// Recheck the stop file, pick expiry and trial setting at the first-start boundaries.
 #[cfg(target_os = "linux")]
 pub(crate) fn check_start(pick: &Receipt<Pick>) -> Result<(), String> {
     let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
-    if pg_worker_core::host_launch::feeder_off(Path::new(&home)) {
+    let home = Path::new(&home);
+    if pg_worker_core::host_launch::feeder_off(home) {
         return Err("kill_switch".into());
     }
     if chrono::Utc::now() >= pick.detail.expires {
         return Err("pick_expired".into());
     }
-    Ok(())
+    pg_worker_core::feeder::live::Setting::require_trial(home).map_err(str::to_owned)
 }
 
 #[cfg(target_os = "linux")]

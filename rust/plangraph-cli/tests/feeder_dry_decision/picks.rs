@@ -283,7 +283,8 @@ exec "$HOME/bin/real-git" "$@"
     )
     .unwrap();
     assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"]), next);
-    assert_eq!(input["card"]["base_ref"], checked);
+    assert_eq!(input["card"]["base_ref"], "refs/heads/main");
+    assert_eq!(input["card"]["batch_steps"]["base"], checked);
     let brief = input["brief"].as_str().unwrap();
     assert!(brief.contains("fixture rules"), "{brief}");
     assert!(!brief.contains("unlanded fixture rules"), "{brief}");

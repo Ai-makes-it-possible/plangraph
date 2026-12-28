@@ -12,3 +12,6 @@ Named starts recheck rival scopes and prerequisites after claiming, use the
 ordinary Keeper start budget, and enforce the cutoff, expiry and stop file at
 handoff and first takeover. Ordinary open-question admission reads headings
 line by line as on main.
+Named picks check out their saved main commit after main advances, bind writer
+reports to the owner run, recheck the trial setting at first start, and return
+the claim before settling a failed handoff's budget.

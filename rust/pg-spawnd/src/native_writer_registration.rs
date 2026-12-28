@@ -257,7 +257,7 @@ fn register_before(
     if let Err(error) = &saved {
         #[cfg(target_os = "linux")]
         if pick.is_some() {
-            feeder_pick::budget::refuse_admission(state, run, error, deadline.end);
+            feeder_pick::budget::record_registration_refusal(state, run, error);
         }
         release(
             state,
@@ -601,6 +601,12 @@ fn save_launch(
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
     crate::records::bind_writer_paths(&mut record, card);
+    if pick.is_some() {
+        let status = feeder_pick::status_path(directory);
+        record["review_dir"] = json!(status.parent());
+        record["writer_status_path"] = json!(status);
+        record["writer_slices_path"] = json!(directory.join("reviews/slices.json"));
+    }
     if let Some(key) = record["item_key"].as_str() {
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }
@@ -630,6 +636,11 @@ fn save_launch(
         "prompt": request["prompt"],
         "record_path": path,
     });
+    if pick.is_some() {
+        for field in ["review_dir", "writer_status_path", "writer_slices_path"] {
+            launch["card"][field] = record[field].clone();
+        }
+    }
     if request["start"] == true {
         launch["start"] = json!(true);
     }

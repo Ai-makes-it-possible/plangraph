@@ -76,7 +76,8 @@ and brief before taking a claim. It refuses supplied claim epochs. The local lau
 matches the pinned commit and the claimant's item content digest to the saved
 pick and writes
 `chain/pick.json` under the run ID before publishing the run.
-The supervisor renders instructions with the local run's status file. The feeder
+The supervisor renders instructions with the local run's status file, shared
+with the run record, report readers and Keeper budget. The feeder
 settles a lost start reply from the local run journal. The starter's PID records
 registration ownership until the supervisor takes over.
 The first receipt includes the session recipient and wait command. Its branches,
@@ -86,7 +87,8 @@ published record carries the starter's PID, process start and stderr path until
 the native supervisor publishes ownership. EOF before release ends the start.
 A start publication failure after release is logged and retried at the next saved step.
 The launcher closes the release channel, rechecks ownership and fences a failed
-start before returning the saved admission's epochs. Child exit and journal
+start. For a named pick it records the budget outcome locally, returns the saved
+epochs, and then attempts settlement. Child exit and journal
 recovery can follow the response. The failure receipt uses the
 original run ID even while publication is pending. A retry or maintenance pass
 retries an unconfirmed release and settles deferred publication under that ID.

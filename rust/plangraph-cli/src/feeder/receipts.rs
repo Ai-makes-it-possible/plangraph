@@ -138,7 +138,8 @@ pub(super) fn picked_admission(
         && row.writer_run_id == run
         && row.batch_id == pick.common.batch_id
         && row.repository == pick.common.repository
-        && card["base_ref"] == admission.detail.base_commit
+        && card["base_ref"] == pg_worker_core::run::chain_record::PICK_BASE_REF
+        && card["batch_steps"]["base"] == admission.detail.base_commit
         && card["push_ref"] == admission.detail.branch
         && matches!(row.state.as_str(), "admitted" | "released")
         && admission.detail.valid(row)

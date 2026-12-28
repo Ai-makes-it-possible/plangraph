@@ -8,7 +8,7 @@ use pg_worker_core::{
         record_file::{read_json, ReadError},
     },
 };
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -20,14 +20,12 @@ pub(crate) fn dispatch(
     state: &Path,
     run: &str,
     host: &str,
-    card: &Value,
     claims: &BTreeMap<String, u64>,
     cutoff: Instant,
 ) -> Result<(), String> {
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
-    let status = card["writer_status_path"]
-        .as_str()
-        .ok_or("pick status path missing")?;
+    let status = super::status_path(&directory);
+    let status = status.to_str().ok_or("pick status path is not UTF-8")?;
     let refusals = budget::reserve(&StartBudget, &directory, host, claims, Some(cutoff))
         .map_err(|error| format!("start budget unavailable: {error}"))?;
     if let Some(refusal) = refusals.first() {
@@ -48,30 +46,56 @@ pub(crate) fn dispatch(
     Ok(())
 }
 
-/// Settle an attempt whose registration or handoff failed before any writer could run.
-pub(crate) fn refused(
+/// Save a registration or handoff refusal for settlement after releasing the claim.
+pub(crate) fn record_refusal(
     state: &Path,
     run: &str,
     claims: &BTreeMap<String, u64>,
     reason: &str,
-    cutoff: Option<Instant>,
 ) {
     let Ok(directory) = run_dir(state, run) else {
         return;
     };
+    if let Err(error) = budget::record_abandon(&directory, claims, refusal_outcome(reason)) {
+        eprintln!("feeder start budget: {error}");
+    }
+}
+
+/// Preserve the registration error before returning an already published admission.
+pub(crate) fn record_registration_refusal(state: &Path, run: &str, reason: &str) {
+    if let Ok(Some(admission)) = chain_record::read::<Admission>(state, run) {
+        record_refusal(state, run, &admission.detail.epochs, reason);
+    }
+}
+
+/// Describe a refused start using the same outcome whether settled now or by maintenance.
+fn refusal_outcome(reason: &str) -> (&'static str, String) {
     let cause = reason
         .strip_prefix(SUPERVISOR_START_FAILED)
         .and_then(|text| text.strip_prefix(": "))
         .unwrap_or(reason);
-    let outcome = if matches!(
+    if matches!(
         cause,
-        "kill_switch" | "pick_expired" | pg_spawnd::lane_launch::ADMISSION_TIMEOUT
+        "kill_switch"
+            | "pick_expired"
+            | "setting_live"
+            | "no_setting"
+            | "no_decision"
+            | "setting_unreadable"
+            | "setting_invalid"
+            | pg_spawnd::lane_launch::ADMISSION_TIMEOUT
     ) {
         ("capacity", cause.into())
     } else {
         budget::classify(&json!({"status":"refused","reason":reason}))
-    };
-    budget::abandon(&StartBudget, &directory, claims, outcome, cutoff);
+    }
+}
+
+/// Retry the saved outcome within the time left after Keeper returned the claim.
+pub(crate) fn settle_refusal(state: &Path, run: &str, cutoff: Instant) {
+    if let Ok(directory) = run_dir(state, run) {
+        budget::reconcile(&StartBudget, &directory, &[], None, Some(cutoff));
+    }
 }
 
 /// Settle a returned grant whose admission never made it to disk.
@@ -85,24 +109,12 @@ pub(crate) fn unpublished(
     let Ok(directory) = run_dir(state, run) else {
         return;
     };
-    if budget::may_release_without_run(&directory) {
-        refused(state, run, claims, reason, Some(cutoff));
+    let outcome = if budget::may_release_without_run(&directory) {
+        refusal_outcome(reason)
     } else {
-        budget::abandon(
-            &StartBudget,
-            &directory,
-            claims,
-            ("capacity", budget::redacted(reason)),
-            Some(cutoff),
-        );
-    }
-}
-
-/// Record why a claimed registration failed before returning its admission.
-pub(crate) fn refuse_admission(state: &Path, run: &str, reason: &str, cutoff: Instant) {
-    if let Ok(Some(admission)) = chain_record::read::<Admission>(state, run) {
-        refused(state, run, &admission.detail.epochs, reason, Some(cutoff));
-    }
+        ("capacity", budget::redacted(reason))
+    };
+    budget::abandon(&StartBudget, &directory, claims, outcome, Some(cutoff));
 }
 
 /// Retry settlement from the local owner record after the claim watcher has reconciled it.
@@ -124,15 +136,17 @@ pub(crate) fn reconcile(state: &Path, run: &str, path: &Path) -> Result<(), Stri
     match read_json(path) {
         Ok(row) => budget::reconcile(&StartBudget, directory, &[row], None, cutoff),
         Err(ReadError::Missing) if admission.common.state == "released" => {
-            refused(
-                state,
-                run,
+            budget::abandon(
+                &StartBudget,
+                directory,
                 &admission.detail.epochs,
-                admission
-                    .common
-                    .reason
-                    .as_deref()
-                    .unwrap_or("writer registration did not finish"),
+                refusal_outcome(
+                    admission
+                        .common
+                        .reason
+                        .as_deref()
+                        .unwrap_or("writer registration did not finish"),
+                ),
                 cutoff,
             );
         }

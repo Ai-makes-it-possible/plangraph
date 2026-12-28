@@ -79,7 +79,11 @@ case "$last" in
           printf '{"granted":false,"refusals":[{"item_key":"%s","reason":"fixture_budget_exhausted"}]}' "$FIXTURE_ITEM"
         else printf '{"granted":true}'; fi ;;
       *'"op":"dispatch"'*) printf '{"dispatch":true}' ;;
-      *'"op":"settle"'*) printf '{"settled":true}' ;;
+      *'"op":"settle"'*)
+        if [ -f "$FIXTURE_STATE/require-release-before-settlement" ] && [ -f "$FIXTURE_STATE/held" ]; then
+          touch "$FIXTURE_STATE/settled-while-held"
+        fi
+        printf '{"settled":true}' ;;
       *) exit 98 ;;
     esac ;;
   *) exit 93 ;;
@@ -220,7 +224,7 @@ impl LocalPick {
         pick.pin_batch_steps(&steps).unwrap();
         let digest = pick.pick_digest();
         let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
-            "item_keys":[ITEM],"base_ref":base,"chain_pick":pick,"pick_digest":digest,
+            "item_keys":[ITEM],"base_ref":"refs/heads/main","chain_pick":pick,"pick_digest":digest,
             "writer_status_path":home.join("fixture-status.txt"),
             "run_kind":"native-codex","writer_cap":1,"batch_steps":steps,"files":["src/fixture.rs"]});
         let launch = Self { state, repo, card };
@@ -433,6 +437,16 @@ fn registration_publishes_the_pick_on_its_owner() {
     let launch = LocalPick::new();
     let registration = launch.register(RUN, &launch.card).unwrap();
     assert_eq!(registration["registration"][1], true);
+    let directory = launch.state.path().join("runs").join(RUN);
+    let status = json!(directory.join("reviews/status.txt"));
+    assert_eq!(
+        registration["registration"][0]["writer_status_path"],
+        status
+    );
+    let private =
+        pg_worker_core::run::record_file::read_json(&directory.join("native-request.json"))
+            .unwrap();
+    assert_eq!(private["record"]["writer_status_path"], status);
     let receipt = chain_record::read::<chain_record::Pick>(launch.state.path(), RUN)
         .unwrap()
         .expect("launcher must publish chain/pick.json");

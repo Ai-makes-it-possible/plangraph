@@ -33,7 +33,7 @@ lifecycle readers. If the destination CPU is busy, the registration keeps the
 owner receipt, writer place and exact Keeper epoch while it waits. A passing
 CPU sample clears the saved `writer-start` wait durably in the owner record
 before the supervisor can start the writer. The final handoff and a first
-takeover check the stop file, original cutoff and pick expiry.
+takeover check the stop file, original cutoff, pick expiry and trial setting.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.

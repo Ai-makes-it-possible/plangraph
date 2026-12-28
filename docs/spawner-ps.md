@@ -98,7 +98,8 @@ Pick recovery uses that evidence with the
 local owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an
 unstarted dispatch. The next pick authorization records that run's ID in
-`previous_unstarted_run`. The pick receipt binds the batch-step configuration
+`previous_unstarted_run`. The pick receipt binds the batch-step configuration,
+including the exact commit separately from the run record's `base_ref`,
 and a digest of the complete Keeper item content. The claimant checks the digest
 after claiming and compares the first grant to the epoch saved at selection.
 Claim state, times and activity are excluded from the content digest. A retry

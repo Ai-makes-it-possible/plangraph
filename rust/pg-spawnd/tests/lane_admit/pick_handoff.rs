@@ -74,6 +74,9 @@ case "$arg" in
     */v1/snapshot)
         if [ -f "$HOME/stop-during-admission" ] && [ -f "$FIXTURE_STATE/held" ]; then
             touch "$HOME/.config/plangraph/feeder.off"
+        fi
+        if [ -f "$HOME/live-during-admission" ] && [ -f "$FIXTURE_STATE/held" ]; then
+            cp "$HOME/live-during-admission" "$HOME/.config/plangraph/feeder-live.toml"
         fi ;;
 esac
 exec "$FIXTURE_STATE/curl" "$@"
@@ -140,6 +143,17 @@ exit "$code"
 /// A pick that passed the first CPU sample still rechecks the stop file at handoff.
 #[test]
 fn a_named_pick_stops_when_the_feeder_stops_during_admission() {
+    check_release_refusal("stop-during-admission", "", "kill_switch");
+}
+
+/// An immediate release revalidates the trial setting even without a CPU wait.
+#[test]
+fn a_named_pick_stops_when_the_feeder_becomes_live_before_release() {
+    check_release_refusal("live-during-admission", LIVE, "setting_live");
+}
+
+/// Exercise the last authorization check and preserve the Keeper rollback order.
+fn check_release_refusal(marker: &str, contents: &str, reason: &str) {
     let feeder = local_feeder();
     let build = tempfile::tempdir().unwrap();
     let (code, trial) = feed(
@@ -149,7 +163,11 @@ fn a_named_pick_stops_when_the_feeder_stops_during_admission() {
     );
     assert_eq!(code, 0, "{trial}");
     let id = trial["waiting_pick"]["id"].as_str().unwrap();
-    feeder.write("stop-during-admission", []);
+    feeder.write(marker, contents);
+    feeder.write(
+        ".local/state/plangraph/require-release-before-settlement",
+        [],
+    );
     let (code, refusal) = feed(&feeder, build.path(), &["--start-pick", id]);
     assert_eq!(code, 2, "{refusal}; {}", spawn_diagnostic(&feeder));
     assert!(feeder.at(".local/state/plangraph/released").is_file());
@@ -160,9 +178,21 @@ fn a_named_pick_stops_when_the_feeder_stops_during_admission() {
     assert_eq!(operations[1]["op"], "dispatch");
     assert_eq!(operations[2]["op"], "settle");
     assert_eq!(operations[2]["outcome"], "capacity");
+    assert_eq!(operations[2]["reason"], reason);
     assert_eq!(operations[0]["members"], json!([{"key":KEY,"epoch":7}]));
     assert_eq!(operations[1]["attempt"], operations[0]["attempt"]);
     assert_eq!(operations[2]["attempt"], operations[0]["attempt"]);
+    assert!(!feeder
+        .at(".local/state/plangraph/settled-while-held")
+        .exists());
+}
+
+/// Turn on automatic starts while a previously authorized pick is still at handoff.
+const LIVE: &str =
+    "live = true\ndecision = 'D-1'\nstarts_per_hour = 1\nwriters = 1\nprojects = ['plangraph']\n";
+
+fn enable_live(feeder: &Feeder) {
+    feeder.write(".config/plangraph/feeder-live.toml", LIVE);
 }
 
 /// Read the Keeper budget operations received for the owner's exact claim.
@@ -308,6 +338,10 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
         .env("FIXTURE_PYTHON", python.get_program())
         .env("PICK_TEST_BIN", test_bin)
         .env(
+            "PICK_STAMP_CASE",
+            format!("{module}::writer_path::fixture_pick_fast_checks"),
+        )
+        .env(
             "PICK_PYTHON_CASE",
             format!("{module}::fixture_python_spawner"),
         )
@@ -371,33 +405,6 @@ fn spawn_diagnostic(feeder: &Feeder) -> String {
         .join("\n")
 }
 
-/// Run one fresh service maintenance pass with the ordinary local spawner settings.
-fn claim_service(feeder: &Feeder, socket: &str, outcome: &str) {
-    let state = feeder.at(".local/state/plangraph");
-    let directory = feeder.at(socket);
-    pg_worker_core::run::record_io::create_private_dir(&directory).unwrap();
-    let mut command = feeder.command_for(spawnd_env::spawnd_binary().as_os_str());
-    configure_owner(&mut command, &state, KEY);
-    command
-        .args(["serve", "--state"])
-        .arg(&state)
-        .arg("--socket")
-        .arg(directory.join("sock"))
-        .env("FIXTURE_CLAIM_SERVICE", "1");
-    let mut daemon =
-        pg_worker_core::test_process::start(&command, pg_worker_core::test_process::Streams::Live)
-            .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !state.join(outcome).is_file() {
-        assert!(
-            !daemon.exited().unwrap() && Instant::now() < deadline,
-            "missing {outcome}; {}",
-            spawn_diagnostic(feeder)
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-}
-
 /// Wait for the detached fixture supervisor to write its terminal record.
 fn wait_for_run_end(directory: &Path, feeder: &Feeder) {
     let deadline = Instant::now() + Duration::from_secs(25);
@@ -415,126 +422,20 @@ fn wait_for_run_end(directory: &Path, feeder: &Feeder) {
     }
 }
 
-#[test]
-fn a_named_local_start_runs_the_stored_batch_steps_once() {
-    check_named_local_start(false);
-}
-
-/// The service's Keeper login can maintain and return the epoch acquired by the named launch.
-#[test]
-fn a_named_local_start_uses_the_services_keeper_login_through_release() {
-    check_named_local_start(true);
-}
-
-/// Exercise the recorded start, optionally driving its epoch through real daemon maintenance.
-fn check_named_local_start(maintain: bool) {
-    let feeder = local_feeder();
-    let build = tempfile::tempdir().unwrap();
-    let (code, trial) = feed(
-        &feeder,
-        build.path(),
-        &["--live-facts", "--dry-run", "--record-shadow"],
-    );
-    assert_eq!(code, 0, "{trial}");
-    let id = trial["waiting_pick"]["id"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{trial}"));
-    let saved = feeder.at(&format!("{STATE}/runs/{id}"));
-    let input = read_json(&saved.join("pick-input.json")).unwrap();
-    let stored = read_json(&saved.join("chain/pick.json")).unwrap();
-    assert_eq!(stored["items"], json!([{"key":KEY,"revision":EDITED}]));
-    assert!(!feeder.at("spawns").exists());
-
-    let args = ["--start-pick", id];
-    feeder.write(".config/plangraph/feeder.off", []);
-    assert_eq!(
-        feed(&feeder, build.path(), &args).1["reason"],
-        "kill_switch"
-    );
-    assert!(!feeder.at("spawns").exists());
-    fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
-
-    // Give the feeder a different worker login while retaining the service's original login.
-    feeder.write("use-other-claim-login", []);
-    feeder.write(
-        "whoami.json",
-        r#"{"name":"fixture-different","role":"worker","projects":["plangraph"]}"#,
-    );
-    let (code, refused) = feed(&feeder, build.path(), &args);
-    assert_eq!(code, 2, "{refused}");
-    assert_eq!(
-        refused["reason"],
-        "The feeder and the local spawner are configured with different Keeper worker logins."
-    );
-    assert!(!feeder.at(".local/state/plangraph/claims").exists());
-    assert!(!feeder.at("spawns").exists());
-    fs::remove_file(feeder.at("use-other-claim-login")).unwrap();
-    feeder.write(
-        "whoami.json",
-        r#"{"name":"fixture-coordinator","role":"reader","projects":[]}"#,
-    );
-
-    if maintain {
-        feeder.write(".local/state/plangraph/wait-for-service-renew", []);
-    }
-    let (code, answer) = feed(&feeder, build.path(), &args);
-    assert_eq!(code, 0, "{answer}; {}", spawn_diagnostic(&feeder));
-    assert_eq!(answer["decision"], "started_pick");
-    assert_eq!(answer["run"]["pick_id"], id);
-    assert_eq!(answer["run"]["computer"], HOST);
-    let starts = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
-    assert!(
-        starts.contains(r#""live_setting_hold":"setting_off""#),
-        "{starts}"
-    );
-    let run = answer["run"]["run_id"].as_str().unwrap();
-    let state = feeder.at(".local/state/plangraph");
-    let directory = state.join("runs").join(run);
-    if maintain {
-        claim_service(&feeder, "renew.sock", "service-renewed");
-    }
-    wait_for_run_end(&directory, &feeder);
-    let stored = read_json(&saved.join("chain/pick.json")).unwrap();
-    let owned = chain_record::read::<chain_record::Pick>(&state, run)
-        .unwrap()
-        .unwrap();
-    assert_eq!(owned.common.batch_id, id);
-    assert_eq!(owned.detail.start_given_by, "fixture-coordinator");
-    assert_eq!(owned.detail.start_given_by, stored["start_given_by"]);
-    assert_eq!(owned.detail.brief_digest, stored["brief_digest"]);
-    let request = read_json(&directory.join("native-request.json")).unwrap();
-    assert_eq!(request["prompt"], input["brief"]);
-    assert_eq!(request["card"]["base_ref"], input["card"]["base_ref"]);
-    let steps = read_json(&directory.join("batch-steps-inputs.json")).unwrap();
-    assert_eq!(steps["items"], json!([KEY]));
-    assert_eq!(steps["base"], input["card"]["base_ref"]);
-    assert_eq!(steps["batch_key"], id);
-    assert!(directory.join("batch-steps.json").is_file());
-    let page = lifecycle::page(&state, 0).unwrap();
-    assert!(
-        page["rows"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|row| row["run_id"] == run && row["supervisor_started"] == true),
-        "{page}"
-    );
-
-    if maintain {
-        claim_service(&feeder, "return.sock", "service-returned");
-        assert!(!state.join("held").exists());
-    }
-    let (code, refused) = feed(&feeder, build.path(), &args);
-    assert_eq!(code, 2, "{refused}");
-    assert_eq!(refused["reason"], "This pick has already started.");
-    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
-    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
-    assert!(!feeder.at("ssh-called").exists());
-}
-
 /// Deferred admission holds one named pick and its epoch until the processor has room.
 #[test]
 fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
+    check_cpu_wait(false);
+}
+
+/// The automatic live setting can revoke a queued trial pick before its first release.
+#[test]
+fn a_waiting_pick_cannot_start_after_the_feeder_becomes_live() {
+    check_cpu_wait(true);
+}
+
+/// Exercise CPU clearance with and without the trial authorization expiring.
+fn check_cpu_wait(becomes_live: bool) {
     let feeder = local_feeder();
     let build = tempfile::tempdir().unwrap();
     let (code, trial) = feed(
@@ -585,8 +486,24 @@ fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
         assert!(state.join("held").is_file());
         assert!(!state.join("released").exists());
         assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+        if becomes_live {
+            enable_live(&feeder);
+        }
         feeder.write("owner-proc/pressure/cpu", "some avg60=0.00 total=1\n");
         let (code, answer) = start.join().unwrap();
+        if becomes_live {
+            assert_eq!(code, 2, "{answer}; {}", spawn_diagnostic(&feeder));
+            let refused = read_json(&record).unwrap();
+            assert!(
+                refused["reason"]
+                    .as_str()
+                    .unwrap()
+                    .ends_with("setting_live"),
+                "{refused}"
+            );
+            assert!(state.join("released").is_file());
+            return run;
+        }
         assert_eq!(code, 0, "{answer}; {}", spawn_diagnostic(&feeder));
         assert_eq!(answer["run"]["run_id"], run);
         let saved = chain_record::read::<chain_record::Admission>(&state, &run)
@@ -598,7 +515,7 @@ fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
 
     let directory = state.join("runs").join(run);
     wait_for_run_end(&directory, &feeder);
-    assert!(directory.join("batch-steps.json").is_file());
+    assert_eq!(directory.join("batch-steps.json").is_file(), !becomes_live);
     assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
@@ -711,6 +628,19 @@ exec "$HOME/bin/pg-spawnd-real" "$@"
         let mut prior = read_json(&record).unwrap();
         prior["capacity_wait"] = Value::Null;
         fs::write(&record, prior.to_string()).unwrap();
+        enable_live(&feeder);
+        let refused = takeover.output().unwrap();
+        assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+        assert!(
+            String::from_utf8_lossy(&refused.stderr).contains("setting_live"),
+            "{refused:?}"
+        );
+        assert!(!steps.exists());
+        assert_eq!(read_json(&record).unwrap(), prior);
+        feeder.write(
+            ".config/plangraph/feeder-live.toml",
+            "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = ['plangraph']\n",
+        );
         let pick_path = directory.join("chain/pick.json");
         let mut pick = read_json(&pick_path).unwrap();
         pick["created"] = json!("2026-01-01T00:00:00Z");
@@ -748,7 +678,19 @@ exec "$HOME/bin/pg-spawnd-real" "$@"
     assert!(waiting["cargo_build"].is_null());
     assert!(state.join("held").is_file());
 
+    enable_live(&feeder);
     feeder.write("owner-proc/pressure/cpu", "some avg60=0.00 total=1\n");
+    let refused = takeover.output().unwrap();
+    assert_eq!(refused.status.code(), Some(2), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr).contains("setting_live"),
+        "{refused:?}"
+    );
+    assert!(!steps.exists());
+    feeder.write(
+        ".config/plangraph/feeder-live.toml",
+        "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = ['plangraph']\n",
+    );
     let started = takeover.output().unwrap();
     let saved = read_json(&steps).unwrap_or_else(|_| panic!("{started:?}"));
     assert_eq!(saved["rows"][0]["step"]["type"], "claim", "{saved}");
@@ -811,3 +753,6 @@ fn a_named_pick_enforces_the_canary_cap_against_an_interleaved_writer() {
     assert_eq!(sent["batch_steps"]["writer_cap"], 1);
     assert!(!feeder.at(".local/state/plangraph/held").exists());
 }
+
+#[path = "pick_writer_path.rs"]
+mod writer_path;

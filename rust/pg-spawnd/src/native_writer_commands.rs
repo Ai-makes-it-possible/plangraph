@@ -143,14 +143,20 @@ impl Host {
         }
         self.configure_lab(&request["card"])?;
         // The pick binds the original brief. The local path belongs in the rendered instructions.
-        let status = request["card"]["chain_pick"]
-            .is_object()
-            .then(|| self.writer_artifact_paths(&Value::Null).0);
+        let status = if request["card"]["chain_pick"].is_object() {
+            Some(Path::new(
+                request["record"]["writer_status_path"]
+                    .as_str()
+                    .ok_or("missing named pick writer status path")?,
+            ))
+        } else {
+            None
+        };
         self.brief = pg_spawnd::batch_writer_brief::render_for_run(
             request["prompt"].as_str().ok_or("prompt missing")?,
             // A fresh launch renders before its worktree exists: the host repository is the checkout.
             &self.repo,
-            status.as_deref(),
+            status,
         )?
         .into_owned();
         if let Some(files) = request["card"]["files"].as_array() {

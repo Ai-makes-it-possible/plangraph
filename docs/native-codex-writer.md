@@ -68,8 +68,9 @@ failure after release is logged and retried at the first saved step while the ba
 If the launch is abandoned before release, it runs no writer turn and rolls back
 its own Keeper claim, with daemon recovery if Keeper cannot confirm the return.
 
-The Rust worker defaults to main, fetches the base into a per-run ref, refuses
-ancestry behind fetched origin/main, and creates a detached worktree in the
+The ordinary Rust writer defaults to main, fetches the base into a per-run ref,
+and requires it to contain fetched origin/main. A [named feeder pick](writer-feeder.md#starting-a-trial-pick)
+uses its saved commit if it is in main's history. The worker creates a detached worktree in the
 run state directory under `runs/<run-id>/worktree`, outside the repository. It runs gpt-6.2-sol
 with the brief on stdin and defaults to high effort. Before the first turn, and again after a
 relaunch onto a refreshed base, it runs `pg-ctx nav-build --commit <base> --default` in the
@@ -276,6 +277,7 @@ The card's `review_dir` selects a target-host directory; the default is
 target-host path directly inside the review directory. Without explicit paths,
 the files are `status.txt` and `slices.json`. With a separate status path and no
 slice path, the slice file uses the status path with a `.slices.json` extension.
+Named feeder picks bind both paths under the placed run's `reviews/` directory.
 Review prompts quote both files as writer evidence and mark absent artifacts as
 missing.
 

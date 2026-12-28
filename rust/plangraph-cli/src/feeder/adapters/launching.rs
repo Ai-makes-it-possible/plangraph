@@ -448,7 +448,7 @@ impl<T: Transport> Adapters<'_, T> {
         card["item_keys"] = json!(pick.keys().collect::<Vec<_>>());
         card["batch_id"] = json!(pick.id());
         card["batch_steps"] = json!({
-            "base": card["base_ref"],
+            "base": card["batch_steps"]["base"],
             "batch_key": pick.id(),
             "repo": repository,
             "origin": origin,

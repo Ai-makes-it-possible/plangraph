@@ -12,7 +12,7 @@ fn admission_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value 
         "claimant":"fixture","epochs":{"plangraph:AAA-1":11},
         "launch_claimed":["plangraph:AAA-1"],
         "computer":computer,"branch":"refs/heads/lane/feeder-aaa-1",
-        "base_commit":input["card"]["base_ref"]})
+        "base_commit":input["card"]["batch_steps"]["base"]})
 }
 
 fn fake_launcher(feeder: &Feeder, reply: &str) {

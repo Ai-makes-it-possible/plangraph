@@ -10,7 +10,9 @@ use std::{
     time::Duration,
 };
 
-pub use pick::{batch_admission_lock_path, feeder_pick_state, PICK_NOT_STORED, PICK_REASON};
+pub use pick::{
+    batch_admission_lock_path, feeder_pick_state, PICK_BASE_REF, PICK_NOT_STORED, PICK_REASON,
+};
 
 pub const SCHEMA: u32 = 1;
 pub const SUPERVISOR_START_FAILED: &str = "native worker launch failed";

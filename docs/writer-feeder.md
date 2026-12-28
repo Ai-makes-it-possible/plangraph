@@ -415,10 +415,16 @@ its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
 If the destination CPU is busy at registration, the named launch waits within its admission window with the same run ID, pick and Keeper epoch. A repeat while that command is waiting reports `pick state busy`.
-The launcher checks the stop file, pick expiry and original cutoff at supervisor
-release. Those checks also apply to a first direct `batch-steps` takeover after
+The launcher checks the stop file, pick expiry, trial setting and original cutoff
+at supervisor release. Those checks also apply to a first direct `batch-steps` takeover after
 the starter exits. A takeover with a saved CPU wait requires a passing sample.
 A busy CPU leaves the run waiting.
+
+The card names `refs/heads/main` and the steps pin the commit selected by the
+trial. The worktree starts at that commit even when main has advanced. If the
+commit has left main's history, the worktree step refuses the pick. The placed
+run stores the writer report at `reviews/status.txt` and renders the brief with
+that path.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.

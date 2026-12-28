@@ -330,14 +330,7 @@ fn start(
                     items,
                     deadline.work,
                 )?;
-                crate::feeder_pick::budget::dispatch(
-                    state,
-                    run,
-                    &host,
-                    card,
-                    &epochs,
-                    deadline.work,
-                )?;
+                crate::feeder_pick::budget::dispatch(state, run, &host, &epochs, deadline.work)?;
                 revisions
             }
             None => revisions,

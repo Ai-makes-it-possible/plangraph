@@ -490,8 +490,17 @@ fn receipt_text(text: &str) -> &str {
     if actual.is_some() && actual == count { receipt } else { text }
 }
 impl Host {
-    /// Create the owned checkout at the pinned admission revision.
+    /// Create the owned checkout at the admitted revision of its source ref.
     fn prepare_at(&self, expected: Option<&str>) -> Result<String, String> {
+        use pg_worker_core::run::chain_record::{self, Pick, PICK_BASE_REF};
+
+        let named_pick = expected.is_some()
+            && chain_record::read::<Pick>(&self.state, &self.run_id)
+                .map_err(|error| error.to_string())?
+                .is_some();
+        if named_pick && (self.base_ref != PICK_BASE_REF || self.merge_other.is_some()) {
+            return Err("named pick worktree requires its admitted main ref".into());
+        }
         if !self.base_ref.starts_with("refs/heads/") && !self.base_ref.starts_with("refs/tags/") {
             return Err("base_ref must name a refs/heads/ or refs/tags/ ref".into());
         }
@@ -504,21 +513,35 @@ impl Host {
         // Pin the base in a per-run namespace: parallel fetches cannot change this base.
         let pin = self.base_pin();
         self.pin_base(&pin)?;
-        let base = output(
+        let tip = output(
             self.command("git")
                 .arg("-C")
                 .arg(&self.repo)
                 .args(["rev-parse", &format!("{pin}^{{commit}}")]),
         )?;
-        if expected.is_some_and(|expected| expected != base) {
-            return Err("native worktree base differs from the admitted batch base".into());
-        }
+        let base = match expected {
+            Some(base) if named_pick => {
+                self.repo_git(&["merge-base", "--is-ancestor", base, &tip])
+                    .map_err(|_| format!("saved pick commit {base} is not on {}", self.base_ref))?;
+                // Main can advance while the pick waits. Review refresh checks from the
+                // picked main commit, and all package checks keep the same base pin.
+                self.repo_git(&["update-ref", &pin, base])?;
+                self.repo_git(&["update-ref", &self.review_main_pin(), base])?;
+                base.to_owned()
+            }
+            Some(base) if base != tip => {
+                return Err("native worktree base differs from the admitted batch base".into());
+            }
+            _ => tip,
+        };
         fs::create_dir_all(self.cwd.parent().ok_or("worktree parent missing")?)
             .map_err(|e| e.to_string())?;
         if let Some(other) = &self.merge_other {
             self.prepare_merge_clone(&base, other)?;
         } else {
-            self.admit_review_main(&base)?;
+            if !named_pick {
+                self.admit_review_main(&base)?;
+            }
             let _creation =
                 pg_worker_core::worktree::mutation_lock(&self.repo).map_err(|e| e.to_string())?;
             output(

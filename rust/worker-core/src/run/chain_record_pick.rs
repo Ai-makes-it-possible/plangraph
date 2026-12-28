@@ -10,6 +10,8 @@ use std::{
 
 pub const PICK_NOT_STORED: &str = "This pick is not stored on this computer.";
 pub const PICK_REASON: &str = "eligible batch selected by the feeder";
+/// Named picks select from the landed main tree.
+pub const PICK_BASE_REF: &str = "refs/heads/main";
 
 /// Locate the feeder's private store, shared by selection and launch admission.
 pub fn feeder_pick_state(home: &Path) -> PathBuf {
@@ -147,8 +149,8 @@ impl Receipt<Pick> {
         {
             return Err("pick writer cap differs from the saved batch steps".into());
         }
-        if !steps["base"].is_string() || card["base_ref"] != steps["base"] {
-            return Err("pick base ref differs from the pinned commit".into());
+        if card["base_ref"] != PICK_BASE_REF || !steps["base"].is_string() {
+            return Err("pick base ref must name main and batch steps must pin a commit".into());
         }
         card["repo"].as_str().ok_or("missing pick checkout")?;
         Ok(())

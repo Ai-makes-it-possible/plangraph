@@ -490,7 +490,7 @@ pub(crate) fn abort_failed_start(
     })
 }
 
-/// Contact Keeper before recording the disposition in the local chain.
+/// Save the budget outcome, return the claim, then use the remaining time for settlement.
 fn abort_admission(
     state: &Path,
     admission: Receipt<Admission>,
@@ -498,15 +498,8 @@ fn abort_admission(
     deadline: Instant,
     defer_notification: bool,
 ) -> Result<(), String> {
-    if defer_notification {
-        crate::feeder_pick::budget::refused(
-            state,
-            &admission.common.writer_run_id,
-            &admission.detail.epochs,
-            reason,
-            Some(deadline),
-        );
-    }
+    let run = admission.common.writer_run_id.clone();
+    crate::feeder_pick::budget::record_refusal(state, &run, &admission.detail.epochs, reason);
     let service = launch_claim::services(
         admission.common.repository.clone(),
         &admission.common.batch_id,
@@ -522,7 +515,9 @@ fn abort_admission(
         chrono::Utc::now(),
         Some(deadline),
         defer_notification,
-    )
+    )?;
+    crate::feeder_pick::budget::settle_refusal(state, &run, deadline);
+    Ok(())
 }
 
 fn admitted_grants(admission: &Receipt<Admission>) -> Result<Vec<Grant>, String> {

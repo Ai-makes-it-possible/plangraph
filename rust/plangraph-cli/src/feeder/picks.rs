@@ -181,17 +181,20 @@ impl Input {
         })
     }
 
-    fn pin(&mut self, id: &str, base: &Value) -> Option<()> {
+    /// Pin the picked commit separately from the source branch.
+    fn pin(&mut self, id: &str, base: &str) -> Option<()> {
         use pg_worker_core::writer_batch_input::PREFIX;
         let old = Path::new(self.card["writer_status_path"].as_str()?);
         let directory = old.parent()?.parent()?.join(id);
         let status = directory.join("status.txt");
         let mut brief: Value = serde_json::from_str(self.brief.strip_prefix(PREFIX)?).ok()?;
         brief["run"]["status_file"] = json!(status);
+        brief["run"]["base"] = json!(base);
         self.brief = format!("{PREFIX}{brief}");
         self.card["writer_status_path"] = json!(status);
         self.card["review_dir"] = json!(directory);
-        self.card["base_ref"] = base.clone();
+        self.card["base_ref"] = json!(chain_record::PICK_BASE_REF);
+        self.card["batch_steps"] = json!({"base":base});
         Some(())
     }
 
@@ -231,11 +234,15 @@ impl Saved {
             .map(|item| item.key.as_str())
     }
 
+    /// Compare fresh eligibility using the original pick's commit and paths.
     pub(super) fn matches_decision(&self, row: &Value) -> bool {
-        Input::from_decision(row).is_some_and(|mut input| {
-            input.pin(self.id(), &self.input.card["base_ref"]).is_some()
-                && self.matches_input(&input)
-        })
+        self.input.card["batch_steps"]["base"]
+            .as_str()
+            .is_some_and(|base| {
+                Input::from_decision(row).is_some_and(|mut input| {
+                    input.pin(self.id(), base).is_some() && self.matches_input(&input)
+                })
+            })
     }
 
     /// Find the terminal outcome of a proposal or item refusal for this pick's roster.
@@ -747,9 +754,7 @@ pub(super) fn record(
     .path;
     let created = now(at)?;
     let id = new_run_id();
-    input
-        .pin(&id, &json!(base))
-        .ok_or("pick input unavailable")?;
+    input.pin(&id, &base).ok_or("pick input unavailable")?;
     let (card_digest, brief_digest) = input.digests();
     let current = snapshot.member(&item.key).ok_or("item_changed")?;
     let item_epoch = current["epoch"].as_u64().ok_or("item_changed")?;
