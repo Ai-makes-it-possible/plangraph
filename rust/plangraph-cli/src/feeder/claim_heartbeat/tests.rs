@@ -139,7 +139,7 @@ fn claim_heartbeat_renews_only_live_lanes_owned_by_the_profile() {
     let mut proof = Proof::default();
     listed_runs(Ok(listing), &mut proof);
     let keeper = Fake::new(items);
-    let (report, code) = tick(&keeper, proof, &allowed(), now());
+    let (report, code) = tick(&keeper, |_| proof, &allowed(), now);
     assert_eq!(code, 0, "{report}");
     let sent: Vec<String> = ["plangraph:batch", "plangraph:queued", "plangraph:run"]
         .map(str::to_owned)
@@ -182,7 +182,7 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut keeper = Fake::new(items(1));
     keeper.refuse = "p:007";
     keeper.lose = Some(1);
-    let (report, code) = tick(&keeper, proof(), &allowed(), now());
+    let (report, code) = tick(&keeper, |_| proof(), &allowed(), now);
     assert_eq!(code, 1);
     let sizes: Vec<usize> = keeper.sent.borrow().iter().map(Vec::len).collect();
     assert_eq!(sizes, [200, 200]);
@@ -195,7 +195,7 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut again = items(2);
     again[0]["claimed_by"] = "replacement".into();
     let keeper = Fake::new(again);
-    let (_, code) = tick(&keeper, proof(), &allowed(), now());
+    let (_, code) = tick(&keeper, |_| proof(), &allowed(), now);
     let sent = keeper.sent.borrow();
     assert_eq!(code, 0);
     assert_eq!(sent.iter().map(Vec::len).collect::<Vec<_>>(), [200, 200]);
@@ -204,7 +204,7 @@ fn claim_heartbeat_rechecks_epoch_on_retry_and_reports_partial_failure() {
     let mut failed = Proof::default();
     listed_runs(Err("adapter returned failure".into()), &mut failed);
     let keeper = Fake::new(vec![claim("p:1", 1, "plan-order", LEASE)]);
-    let (report, code) = tick(&keeper, failed, &allowed(), now());
+    let (report, code) = tick(&keeper, |_| failed, &allowed(), now);
     assert_eq!((code, keeper.sent.borrow().len()), (1, 0));
     assert_eq!(outcomes(&report)["p:1"], "unproven");
     // A listing that is not an object is as unusable as a failed one.
@@ -229,7 +229,7 @@ fn claim_heartbeat_never_reports_an_unusable_reply_as_renewed() {
             Ok(json!({"runs":[run_row("r", "p:A", "running")]})),
             &mut proof,
         );
-        let (report, code) = tick(&keeper, proof, &allowed(), now());
+        let (report, code) = tick(&keeper, |_| proof, &allowed(), now);
         assert_eq!(
             (code, outcomes(&report)["p:A"].as_str()),
             (1, "unknown"),
@@ -251,11 +251,14 @@ fn claim_heartbeat_sends_only_the_acquiring_run_for_a_spawner_epoch() {
     first["keeper_owned_epochs"] = json!({"fixture:A":4,"fixture:C":2});
     let mut second = run_row("run-second", "fixture:B", "running");
     second["keeper_owned_epochs"] = json!({"fixture:B":8});
+    second["host"] = json!("fixture-remote");
+    second["owner_freshness"] = json!("current");
+    second["origin_receipt"] = json!(true);
     let mut presented = run_row("run-presented", "fixture:D", "running");
     presented["claim_epochs"] = json!({"fixture:D":9});
     let mut proof = Proof::default();
     listed_runs(Ok(json!({"runs":[first,second,presented]})), &mut proof);
-    let (report, code) = tick(&keeper, proof, &allowed(), now());
+    let (report, code) = tick(&keeper, |_| proof, &allowed(), now);
     assert_eq!(code, 0);
     assert_eq!(
         keeper.run_ids.into_inner(),
@@ -267,4 +270,33 @@ fn claim_heartbeat_sends_only_the_acquiring_run_for_a_spawner_epoch() {
     );
     assert_eq!(outcomes(&report)["fixture:C"], "inactive");
     assert_eq!(outcomes(&report)["fixture:D"], "inactive");
+}
+
+/// Renew a fleet registration only when the same session has live local evidence.
+#[test]
+fn fleet_claim_heartbeat_uses_the_registered_run_id() {
+    let mut keeper = Fake::new(vec![
+        claim("fixture:A", 4, "plan-order", LEASE),
+        claim("fixture:B", 8, "plan-order", LEASE),
+    ]);
+    keeper.role = "spawner";
+    let mut proof = Proof::default();
+    add_runs(
+        vec![run_row("run-live", "fixture:A", "running")],
+        &mut proof,
+    );
+    listed_runs(
+        Ok(json!({"runs":[
+            {"run_id":"run-live","run_kind":"fleet-session","status":"running",
+                "keeper_owned_epochs":{"fixture:A":4}},
+            {"run_id":"run-unproven","run_kind":"fleet-session","status":"running",
+                "keeper_owned_epochs":{"fixture:B":8}}
+        ]})),
+        &mut proof,
+    );
+    let (report, code) = tick(&keeper, |_| proof, &allowed(), now);
+    assert_eq!(code, 0);
+    assert_eq!(keeper.run_ids.into_inner(), [json!("run-live")]);
+    assert_eq!(keeper.sent.into_inner(), [vec![("fixture:A".into(), 4)]]);
+    assert_eq!(outcomes(&report)["fixture:B"], "inactive");
 }

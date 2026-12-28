@@ -146,13 +146,16 @@ pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Cl
     if overridden {
         admitted["lane_override"] = json!(reason);
     }
+    if !claims.epochs().is_empty() {
+        admitted["keeper_owned_epochs"] = json!(claims.epochs());
+    }
     Ok(claims)
 }
 
 /// Immediately before launch registration: check the lanes again, then claim.
-pub(super) fn recheck(cwd: &Path, admitted: &mut Value) -> io::Result<Claims> {
+pub(super) fn recheck(cwd: &Path, admitted: &mut Value, run_id: &str) -> io::Result<Claims> {
     recheck_with(cwd, admitted, check_writer_lanes)?;
-    claim(crate::lane_keeper::login(None), admitted)
+    claim(crate::lane_keeper::login(Some(run_id)), admitted)
 }
 
 /// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The
@@ -182,6 +185,7 @@ pub(super) fn register(
     name: &str,
     host: &str,
     admitted: &Value,
+    run_id: &str,
 ) -> io::Result<Registered> {
     let state = spawner_state()?;
     let role = match args.role.rsplit('-').next().unwrap_or_default() {
@@ -199,12 +203,15 @@ pub(super) fn register(
             record[key] = value.clone();
         }
     }
+    if let Some(epochs) = admitted.get("keeper_owned_epochs") {
+        record["keeper_owned_epochs"] = epochs.clone();
+    }
     // The session that launched this one: completion events reach it by name. The
     // pattern is the Python twin `annotate_native` in spawner/notify.py.
     if let Some(parent) = args.option("parent").filter(|p| safe_name(p)) {
         record["parent_session"] = json!(parent);
     }
-    Registered::start(state, record)
+    Registered::start_with_id(state, record, run_id)
 }
 
 pub(crate) fn agent_roster() -> io::Result<Vec<Value>> {

@@ -10,6 +10,7 @@ Keep this file private and outside the repository. Names are public display
 labels; targets and transport stderr never appear in replies.
 The installed view uses the bounded `runs --changed-since` transport. Each
 owner needs `pg-spawnd` available to its SSH shell.
+Current owner rows carry the acquiring run's `keeper_owned_epochs` for spawner claim renewal.
 
 The local listing skips unreadable records. Native batch admission requires a
 readable ownership inventory and refuses if a run record or its relevant

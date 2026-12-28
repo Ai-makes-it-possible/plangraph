@@ -207,6 +207,8 @@ counts as unanswered as well.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
+- A fleet launch claims and releases under its registered run ID. Its record keeps the acquired
+  epochs so a heartbeat pass with live session evidence can renew the same claims.
 - Batch claims that the launcher takes itself require an l1 or worker login, or the
   spawner login when the Keeper setting `spawner_claims_enabled` is on. Native lane
   acquisitions, renewals and returns use the acquiring run ID. A resumed run can

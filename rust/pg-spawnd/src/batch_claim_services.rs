@@ -12,11 +12,19 @@ pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
 impl Services {
     /// Confirm the process's configured login, without returning or storing its credential.
     pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
+        self.keeper_identity(deadline).map(|(name, _)| name)
+    }
+
+    /// Read the authenticated claimant and whether its role requires run-bound writes.
+    pub(in super::super) fn keeper_identity(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Result<(String, bool), String> {
         let (code, who) = invoke_keeper(self.keeper("whoami"), 15, deadline, "Keeper claimant")?;
         who["name"]
             .as_str()
             .filter(|name| code == 0 && !name.is_empty())
-            .map(str::to_owned)
+            .map(|name| (name.to_owned(), who["role"] == "spawner"))
             .ok_or_else(|| "Keeper claimant has no authenticated name".into())
     }
 

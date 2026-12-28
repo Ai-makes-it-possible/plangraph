@@ -99,7 +99,10 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
         tools.join("pg"),
         r#"#!/bin/sh
 cd "$B27_FIXTURE_REPO" || exit 94
-if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant"}'; exit 0; fi
+if [ "$1" = whoami ]; then
+    printf '%s\n' '{"name":"fixture-claimant","role":"spawner"}'
+    exit 0
+fi
 if [ "$1" = release ]; then
     test -z "$B27_EXPECTED_CLAIM_RUN" || test "$PG_CLAIM_RUN_ID" = "$B27_EXPECTED_CLAIM_RUN" || exit 91
     test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
@@ -122,7 +125,7 @@ if [ "$first" = 1 ]; then
 fi
 if [ -e fixture-keeper-held ]; then
     test "$PG_IDEMPOTENCY_KEY" = "$(head -1 fixture-keeper-calls)" || exit 95
-    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+    printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}\n' "$PG_CLAIM_RUN_ID"
     exit 0
 fi
 printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
@@ -382,6 +385,7 @@ fn closing_round_standalone_resume_ignores_obsolete_batch_claims_input() {
     write_private_executable(
         fixture.root().join("bin/pg"),
         r#"#!/bin/sh
+if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant","role":"l1"}'; exit 0; fi
 test "$1" = claim-batch || exit 99
 touch claim-requested
 printf '%s' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'

@@ -251,6 +251,7 @@ For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
 the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
 spec, predecessor and staleness checks on acquisition. It records the run
 in the acquisition event and echoes `run_id` in each successful grant.
+The run ID guards against mixing up runs without separating runs that share the spawner login.
 A review return at the same epoch preserves the binding. A router reopen
 at a new epoch leaves the claim to the reaper. Once a claim is returned or
 reaped, the same run can acquire a new epoch. An exact retry with the

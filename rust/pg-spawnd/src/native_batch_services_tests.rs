@@ -16,7 +16,7 @@ fn batch_claim_command_binds_the_run() {
             "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\nprintf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"{LEASE}\"}}]}}'\n"
         ),
     );
-    let request = Services::new_claim_request();
+    let request = Services::new_claim_request(true);
     let result = service
         .request_claim(&["demo:ONE".into()], &request, None)
         .unwrap();
@@ -32,6 +32,7 @@ fn standalone_claim_replays_the_preupgrade_body_after_a_fingerprint_conflict() {
         root.path().join("pg"),
         format!(
             r#"#!/bin/sh
+if [ "$1" = whoami ]; then printf '%s\n' '{{"name":"fixture","role":"spawner"}}'; exit 0; fi
 test "$1" = claim-batch || exit 97
 printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> keys
 if [ -n "$PG_CLAIM_RUN_ID" ]; then
@@ -119,6 +120,7 @@ fn closing_round_returns_grants_and_does_not_checkpoint_their_replay() {
             r#"#!/bin/sh
 live='{{"results":[{{"key":"demo:ONE","epoch":17,"lease_until":"{LEASE}"}},{{"key":"demo:TWO","epoch":18,"lease_until":"{LEASE}"}}]}}'
 case "$1" in
+whoami) printf '%s\n' '{{"name":"fixture","role":"l1"}}';;
 claim-batch)
   if [ ! -e requested ]; then touch checkpoint; fi
   printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> requested
@@ -165,7 +167,7 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
     ));
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
-    let request = Services::new_claim_request();
+    let request = Services::new_claim_request(true);
     assert!(services
         .request_claim(&items, &request, Some(deadline))
         .unwrap_err()
@@ -179,7 +181,7 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         services.release(&grant, Some(deadline)).unwrap();
     }
     let granted = services
-        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
+        .request_claim(&items, &Services::new_claim_request(true), Some(deadline))
         .unwrap();
     assert!(granted.refusal.is_none());
     let grants = granted.grants;
@@ -210,7 +212,7 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
     let answer = services
         .request_claim(
             &["demo:ONE".into()],
-            &Services::new_claim_request(),
+            &Services::new_claim_request(true),
             Some(deadline),
         )
         .unwrap();
@@ -236,7 +238,7 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     // The epoch already advanced, so `release` refuses; `show` must confirm the release
     // without the `--live` flag the keeper CLI does not have.
     let answer = services
-        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
+        .request_claim(&items, &Services::new_claim_request(true), Some(deadline))
         .unwrap();
     assert!(answer.refusal.is_some());
     assert_eq!(answer.grants[0].epoch, 17);

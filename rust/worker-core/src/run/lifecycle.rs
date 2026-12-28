@@ -1,6 +1,6 @@
 //! A private host journal. Each immutable row carries the record publication
 //! obligation, and the watermark advances only after the projection is durable.
-use super::record::valid_run_id;
+use super::record::{valid_item_key, valid_run_id, MAX_ITEM_KEYS};
 use super::record_io::{atomic_write_private, ensure_private_dir};
 use crate::lockfile::{lock_with_retry, LockGuard};
 use serde::{Deserialize, Serialize};
@@ -219,6 +219,15 @@ fn projection(record: &Value) -> Value {
         {
             event[key] = value.clone();
         }
+    }
+    if let Some(epochs) = record["keeper_owned_epochs"].as_object().filter(|epochs| {
+        !epochs.is_empty()
+            && epochs.len() <= MAX_ITEM_KEYS
+            && epochs.iter().all(|(key, epoch)| {
+                valid_item_key(key) && epoch.as_u64().is_some_and(|epoch| epoch > 0)
+            })
+    }) {
+        event["keeper_owned_epochs"] = json!(epochs);
     }
     if record["ended"].is_number()
         && matches!(record["status"].as_str(), Some("failed" | "refused"))

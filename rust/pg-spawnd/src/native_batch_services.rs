@@ -170,11 +170,13 @@ fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), St
 
 impl Services {
     /// Give new claims a request key that identifies the body format for replay.
-    pub(super) fn new_claim_request() -> String {
-        format!(
-            "{RUN_BOUND_REQUEST}{}",
-            key(&pg_worker_core::run::record::new_run_id())
-        )
+    pub(super) fn new_claim_request(run_bound: bool) -> String {
+        let request = key(&pg_worker_core::run::record::new_run_id());
+        if run_bound {
+            format!("{RUN_BOUND_REQUEST}{request}")
+        } else {
+            request
+        }
     }
 
     fn command(&self, path: &Path) -> Command {
@@ -255,10 +257,11 @@ impl Services {
     /// Preserve the standalone request key and settle any grants from a refused request.
     fn claim_standalone(&self, items: &[String]) -> Result<Vec<Grant>, String> {
         let request = key(&format!("{}:claim:1", self.run_id));
-        let answer = match self.request_claim_body(items, &request, None, true) {
-            // A standalone run may have sent the old body and died before saving the grants.
+        let (_, run_bound) = self.keeper_identity(None)?;
+        let answer = match self.request_claim_body(items, &request, None, run_bound) {
+            // A previous process may have sent the other format before saving its grants.
             Err(error) if error == CLAIM_REPLAY_MISMATCH => {
-                self.request_claim_body(items, &request, None, false)?
+                self.request_claim_body(items, &request, None, !run_bound)?
             }
             response => response?,
         };

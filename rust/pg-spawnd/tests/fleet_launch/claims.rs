@@ -14,15 +14,17 @@ done
 printf '%s\n' "$last" >> "$FIXTURE_ROOT/calls"
 case "$last" in
   */v1/claim*)
-    case "$body" in
-      *run_id*) touch "$FIXTURE_ROOT/run-bound-claim";;
-    esac
-    if [ "$FIXTURE_FLEET_NO_LEGACY_CLAIM" = 1 ] && [ ! -e "$FIXTURE_ROOT/run-bound-claim" ]; then
+    printf '%s\n' "$body" > "$FIXTURE_ROOT/claim.json"
+    if [ "$FIXTURE_FLEET_UNCLAIMABLE" = 1 ]; then
       printf '{"error":"bad_state","msg":"dependencies unfinished"}'
     else
-      printf '{"epoch":4}'
+      case "$body" in
+        *run_id*) touch "$FIXTURE_ROOT/granted"; printf '{"epoch":4}';;
+        *) printf '{"error":"forbidden","msg":"spawner lease requests require a valid run_id"}';;
+      esac
     fi ;;
 
+  */v1/release*) printf '%s\n' "$body" > "$FIXTURE_ROOT/release.json"; printf '{}' ;;
   */v1/show) printf '{"state":"open","work_exists":{"lanes":[]}}' ;;
   *) printf '{}' ;;
 esac
@@ -61,10 +63,35 @@ fn launch(
     let out = command.output().unwrap();
     assert_eq!(out.status.code(), Some(exit_code), "{out:?}");
     let calls = fs::read_to_string(s.path("calls")).unwrap_or_default();
-    assert!(
-        !s.path("run-bound-claim").exists(),
-        "fleet launch left a run-bound claim"
-    );
+    if s.path("claim.json").exists() {
+        let claim = s.json("claim.json");
+        assert!(claim["run_id"]
+            .as_str()
+            .is_some_and(pg_worker_core::run::record::valid_run_id));
+        if s.path("release.json").exists() {
+            let release = s.json("release.json");
+            assert_eq!(release["run_id"], claim["run_id"]);
+            assert_eq!(release["key"], claim["key"]);
+            assert_eq!(release["epoch"], 4);
+        }
+        if exit_code == 0 {
+            let spec = s.json("state/launch/sessions/writer-0001.json");
+            assert_eq!(spec["run_id"], claim["run_id"]);
+            let record = s.json(&format!(
+                "xdg/plangraph/runs/{}/record.json",
+                claim["run_id"].as_str().unwrap()
+            ));
+            assert_eq!(record["run_id"], claim["run_id"]);
+            if s.path("granted").exists() {
+                assert_eq!(
+                    record["keeper_owned_epochs"][claim["key"].as_str().unwrap()],
+                    4
+                );
+            } else {
+                assert!(record["keeper_owned_epochs"].is_null());
+            }
+        }
+    }
     (calls.contains("/v1/claim"), calls.contains("/v1/release"))
 }
 
@@ -79,11 +106,13 @@ fn unresolved_job(s: &Sandbox) {
 }
 
 pub fn check(launcher: &Launcher) {
-    let started = launch(launcher, 0, |_, command| {
-        command.env("FIXTURE_FLEET_NO_LEGACY_CLAIM", "1");
+    let started = launch(launcher, 0, |_, _| {});
+    assert_eq!(started, (true, false), "the started job keeps its claim");
+    let unclaimable = launch(launcher, 0, |_, command| {
+        command.env("FIXTURE_FLEET_UNCLAIMABLE", "1");
     });
     assert_eq!(
-        started,
+        unclaimable,
         (true, false),
         "the fleet start tolerates an ordinary claim refusal"
     );

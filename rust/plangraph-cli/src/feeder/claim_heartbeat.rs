@@ -9,8 +9,8 @@ use chrono::{DateTime, SecondsFormat, Utc};
 use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::time::Duration;
+use std::{path::Path, process::Command};
 
 /// The Keeper takes at most this many claims in one renewal.
 const CHUNK: usize = 200;
@@ -42,8 +42,7 @@ struct Proof {
     problems: Vec<String>,
 }
 
-/// Add the runs of a spawner listing that are running or queued and not stale. A mirror of a
-/// remote run and a launcher registration without a process prove nothing.
+/// Add current owner rows and fleet registrations corroborated by live local session evidence.
 fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
     let Ok(Some(Value::Array(mut rows))) = listing.map(|listing| listing.get("runs").cloned())
     else {
@@ -59,8 +58,13 @@ fn listed_runs(listing: Result<Value, String>, proof: &mut Proof) {
     rows.retain(|row| {
         matches!(row["status"].as_str(), Some("running" | "queued"))
             && row["stale"] != true
-            && !is_origin_copy(row)
-            && (!lanes::is_fleet_row(row) || row["pid"].is_u64())
+            && (!is_origin_copy(row)
+                || (row["owner_freshness"] == "current" && row["keeper_owned_epochs"].is_object()))
+            && (!lanes::is_fleet_row(row)
+                || row["pid"].is_u64()
+                || row["run_id"]
+                    .as_str()
+                    .is_some_and(|id| proof.runs.iter().any(|run| run.run_id == id)))
     });
     add_runs(rows, proof);
 }
@@ -209,25 +213,29 @@ fn live_owner<'a>(runs: &'a [Run], claim: &Claim, spawner: bool) -> Option<Optio
 /// One renewal pass. The exit code is 1 when a source or a whole renewal call failed.
 fn tick(
     keeper: &impl Transport,
-    proof: Proof,
+    prove: impl FnOnce(bool) -> Proof,
     projects: &BTreeSet<String>,
-    now: DateTime<Utc>,
+    clock: impl FnOnce() -> DateTime<Utc>,
 ) -> (Value, i32) {
+    let who = keeper.call("whoami?fmt=json", None);
+    let spawner = who.as_ref().is_ok_and(|who| who["role"] == "spawner");
+    let proof = prove(spawner);
     let mut problems = proof.problems;
     let complete = problems.is_empty();
+    let now = clock();
     let mut report =
         json!({"at":now.to_rfc3339_opts(SecondsFormat::Secs, true),"principal":null,"items":[]});
-    let read = keeper.call("whoami?fmt=json", None).and_then(|who| {
+    let read = who.and_then(|who| {
         let name = who["name"]
             .as_str()
             .ok_or("whoami names no principal")?
             .to_owned();
         let snapshot = keeper.call("snapshot?fmt=json", None)?;
         let claims = held(&snapshot, &name, projects, now).ok_or("snapshot has no items")?;
-        Ok((name, who["role"] == "spawner", claims))
+        Ok((name, claims))
     });
     match read {
-        Ok((name, spawner, claims)) => {
+        Ok((name, claims)) => {
             let mut outcomes = BTreeMap::new();
             let mut live: BTreeMap<Option<&str>, Vec<&Claim>> = BTreeMap::new();
             for claim in &claims {
@@ -257,7 +265,7 @@ fn tick(
     (report, code)
 }
 
-/// The command: read the proof of life first, then the claims, and print one JSON report.
+/// Read the profile's claims and proof of life and print one renewal report.
 pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
     if args != ["--once"] {
         eprintln!("usage: plangraph claim-heartbeat --once");
@@ -270,16 +278,31 @@ pub fn run(home: &Path, env: &Env, args: &[String]) -> i32 {
             return 1;
         }
     };
-    let mut proof = Proof::default();
-    match std::env::current_dir() {
-        Ok(repo) => listed_runs(
-            output_within(spawner_listing(env, &repo), LISTING_CAP),
-            &mut proof,
-        ),
-        Err(_) => proof.problems.push("spawner listing unavailable".into()),
-    }
-    hand_runs(home, env, &mut proof);
-    let (report, code) = tick(&Keeper { env }, proof, &projects, Utc::now());
+    let prove = |spawner| {
+        let mut proof = Proof::default();
+        hand_runs(home, env, &mut proof);
+        match std::env::current_dir() {
+            Ok(repo) => {
+                let listing = if spawner {
+                    let binary = format!("plangraph-spawn{}", std::env::consts::EXE_SUFFIX);
+                    let program = std::env::current_exe()
+                        .ok()
+                        .map(|exe| exe.with_file_name(&binary))
+                        .filter(|exe| exe.is_file())
+                        .unwrap_or_else(|| binary.into());
+                    let mut command = Command::new(program);
+                    command.args(["ps", "--active"]).current_dir(repo).envs(env);
+                    command
+                } else {
+                    spawner_listing(env, &repo)
+                };
+                listed_runs(output_within(listing, LISTING_CAP), &mut proof);
+            }
+            Err(_) => proof.problems.push("spawner listing unavailable".into()),
+        }
+        proof
+    };
+    let (report, code) = tick(&Keeper { env }, prove, &projects, Utc::now);
     println!("{report}");
     code
 }

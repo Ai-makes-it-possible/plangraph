@@ -317,7 +317,7 @@ fn start(
     let service = services(repo.clone(), batch, base.clone(), run, repository);
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
-    let claimant = service.principal(Some(deadline.work))?;
+    let (claimant, run_bound) = service.keeper_identity(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
@@ -366,7 +366,7 @@ fn start(
         base: base.clone(),
         claimant: claimant.clone(),
         items: items.to_vec(),
-        request: Services::new_claim_request(),
+        request: Services::new_claim_request(run_bound),
         grants: None,
     };
     pending.acquire(state, run, &service, deadline, finish)
@@ -840,7 +840,7 @@ pub(super) mod pending {
                 base: "1".repeat(40),
                 claimant: "fixture".into(),
                 items: vec!["demo:ONE".into()],
-                request: Services::new_claim_request(),
+                request: Services::new_claim_request(true),
                 grants: None,
             };
             let service = |pending: &PendingClaim| {

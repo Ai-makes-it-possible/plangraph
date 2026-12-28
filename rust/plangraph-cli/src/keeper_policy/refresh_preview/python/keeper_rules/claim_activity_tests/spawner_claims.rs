@@ -283,7 +283,7 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
             assert_eq!(before[0][0]["role"], "spawner");
             assert_eq!(before[1][0]["key"], KEY);
 
-            let send = |name: &str| {
+            let send = |name: &str, epoch: &Value| {
                 dispatch(
                     fixture,
                     &principal,
@@ -291,7 +291,7 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
                     &[
                         &py.text(name).unwrap(),
                         &py.json(
-                            &json!({"key":KEY,"card":KEY,"epoch":1,"exit_class":"check_fail",
+                            &json!({"key":KEY,"card":KEY,"epoch":epoch,"exit_class":"check_fail",
             "run":{"run_id":SECOND,"phase":"finished","rc":0}}),
                         )
                         .unwrap(),
@@ -305,7 +305,7 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
                 "post_message",
                 "record_spawn_attempt",
             ];
-            let legacy_before = legacy.map(send);
+            let legacy_before = legacy.map(|verb| send(verb, &json!(1)));
             start_spawner_claims(py);
             ready_routes(py, fixture);
             assert_eq!(read_verbs.map(read), before);
@@ -326,7 +326,7 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
             fixture
                 .call("release", "lead", &[json!(KEY), old["epoch"].clone()])
                 .unwrap();
-            dispatch(
+            let granted = dispatch(
                 fixture,
                 &principal,
                 "_request_write",
@@ -336,6 +336,8 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
                 ],
             )
             .unwrap();
+            let epoch = granted[0]["epoch"].clone();
+            assert!(epoch.as_u64().unwrap() > old["epoch"].as_u64().unwrap());
 
             let routes = py.module("plangraph.keeper.api_routes").unwrap();
             let writes = routes.attr("WRITE_VERBS").unwrap();
@@ -345,7 +347,11 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
             let sorted = py.module("builtins").unwrap().attr("sorted").unwrap();
             let table: Vec<String> = sorted.call(&[&writes], &[]).unwrap().decode_json().unwrap();
             for verb in table {
-                let after = send(&verb);
+                let after = if matches!(verb.as_str(), "heartbeat" | "release") {
+                    send(&verb, &epoch)
+                } else {
+                    send(&verb, &json!(1))
+                };
                 if let Some(index) = legacy.iter().position(|name| *name == verb) {
                     assert_eq!(after, legacy_before[index], "{verb}");
                 } else if verb == "record_run" {

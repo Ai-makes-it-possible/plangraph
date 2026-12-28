@@ -947,6 +947,8 @@ Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner
 that is not stale and not a mirror of another host's run, or a writer session of this host with a
 live process, a live roster entry or a `working` job state from the last 45 minutes. An open pull
 request or a branch alone is no proof. A lapsed claim is never taken again.
+The spawner login uses the installed fleet listing's acquiring run and exact epoch.
+A fleet session registration without a PID needs matching live session evidence on this host.
 
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG` names a TOML file whose `[projects]` table maps each Keeper
 project the profile renews to its forge `owner/repo`:

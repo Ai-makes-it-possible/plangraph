@@ -16,6 +16,39 @@ const EXE: &str = "PG_LEASE_FIXTURE_EXE";
 const OTHER_RUN: &str = "run-second";
 const ITEM: &str = "demo:ONE";
 
+/// A fresh l1 registration can use its working pg client in either Keeper mode.
+#[test]
+fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
+    for enabled in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path();
+        let tools = path.join("bin");
+        fs::create_dir(&tools).unwrap();
+        write_keeper_fixtures(&tools);
+        item(&tools, "fixture-holder", 7, LEASE);
+        fs::write(tools.join("item"), r#"{"work_exists":{"lanes":[]}}"#).unwrap();
+        write_private_executable(tools.join("plangraph"), "#!/bin/sh\nexit 91\n");
+        let mut environment = crate::test_python::command();
+        configure_client(path, &mut environment);
+        environment
+            .env(FIXTURE, &tools)
+            .env("PG_LAUNCH_CLAIM_RUN_BOUND", if enabled { "1" } else { "0" })
+            .env("PG_LAUNCH_CLAIM_ROLE", "l1")
+            .env("PG_TOKEN_FILE", tools.join("token"));
+        let _repo = seed_batch(path);
+        run_phase(path, &environment, "http://127.0.0.1", "claim");
+        assert_eq!(
+            fs::read_to_string(tools.join("lease-calls")).unwrap(),
+            "claim-batch \n"
+        );
+        let receipt = chain_record::read::<Admission>(&path.join("state"), RUN)
+            .unwrap()
+            .unwrap();
+        assert_eq!(receipt.detail.epochs[ITEM], 7);
+        assert!(!receipt.detail.run_bound);
+    }
+}
+
 /// Verify the saved run ID reaches the child commands even when loopback is unavailable.
 #[test]
 fn batch_lease_commands_keep_the_run_after_restart() {
@@ -31,6 +64,7 @@ fn batch_lease_commands_keep_the_run_after_restart() {
     environment
         .env(FIXTURE, &tools)
         .env("PG_LAUNCH_CLAIM_RUN_BOUND", "1")
+        .env("PG_LAUNCH_CLAIM_ROLE", "spawner")
         .env("PG_TOKEN_FILE", tools.join("token"));
     run_batch(path, &environment, "http://127.0.0.1");
     assert_eq!(
@@ -157,6 +191,14 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         .build()
         .into();
     let authorization = format!("Bearer {router}");
+    let show = |url: &str| -> Value {
+        let mut response = agent
+            .get(format!("{url}/v1/show?key={ITEM}&fmt=json"))
+            .header("Authorization", &authorization)
+            .call()
+            .unwrap();
+        serde_json::from_reader(response.body_mut().as_reader()).unwrap()
+    };
     let definition = json!({"items":[{"project":"demo","id":"ONE","title":"Fixture",
             "description":"Why: test an acquisition.\nHow: run a batch.",
             "done_criteria":"The original lease was returned."}]});
@@ -206,16 +248,23 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
             "{verb}: {result:?}"
         );
     }
+    let admission = chain_record::read::<Admission>(&root.path().join("state"), RUN)
+        .unwrap()
+        .unwrap();
+    let before = show(&url);
+    assert_eq!(before["epoch"], admission.detail.epochs[ITEM]);
+    let lease = |item: &Value| {
+        chrono::DateTime::parse_from_rfc3339(item["lease_until"].as_str().unwrap()).unwrap()
+    };
+    // Keeper records leases at whole-second resolution.
+    std::thread::sleep(Duration::from_secs(1));
     run_phase(root.path(), &runtime, &url, "renew");
+    let renewed = show(&url);
+    assert_eq!(renewed["epoch"], admission.detail.epochs[ITEM]);
+    assert!(lease(&renewed) > lease(&before), "{before} -> {renewed}");
     run_phase(root.path(), &runtime, &url, "release");
     drop(repo);
-    let mut response = agent
-        .get(format!("{url}/v1/show?key={ITEM}&fmt=json"))
-        .header("Authorization", &authorization)
-        .call()
-        .unwrap();
-    let item: Value = serde_json::from_reader(response.body_mut().as_reader()).unwrap();
-    assert_eq!(item["state"], "open");
+    assert_eq!(show(&url)["state"], "open");
     daemon.stop().unwrap();
 }
 
@@ -253,7 +302,7 @@ fn lease_fixture_child() {
                 state,
             );
             let answer = service
-                .request_claim(&[ITEM.into()], &Services::new_claim_request(), None)
+                .request_claim(&[ITEM.into()], &Services::new_claim_request(true), None)
                 .unwrap();
             assert!(answer.grants.is_empty());
             assert!(answer.refusal.is_some_and(|refusal| matches!(
@@ -385,7 +434,9 @@ fn seed_batch(root: &Path) -> tempfile::TempDir {
 fn run_phase(root: &Path, environment: &Command, url: &str, phase: &str) {
     let mut command = child(phase);
     crate::test_python::copy_command_env(environment, &mut command);
-    execute(command.env("PG_URL", url).env(ROOT, root));
+    let output = execute(command.env("PG_URL", url).env(ROOT, root));
+    let report = String::from_utf8_lossy(&output.stdout);
+    assert!(report.contains("1 passed"), "{phase}: {report}");
 }
 
 /// Keep command timeouts and child cleanup local to the fixture.
@@ -437,7 +488,7 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
         let response = match verb.as_str() {
             "health" => json!({"claim_preflight_s":5}),
             "show" => json!({"work_exists":{"lanes":[]}}),
-            "whoami" => json!({"name":"fixture-holder"}),
+            "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
             "snapshot" => json!({"items":[grant]}),
             "claim_batch" => {
                 let mut claim = grant.clone();

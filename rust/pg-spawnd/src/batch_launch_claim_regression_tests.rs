@@ -70,11 +70,13 @@ esac
 cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
 printf '%s\n' "$1" >> calls
 case "$1" in
-    whoami) printf '%s' '{"name":"fixture-holder"}';;
+    whoami)
+        role=${PG_LAUNCH_CLAIM_ROLE:-l1}
+        printf '{"name":"fixture-holder","role":"%s"}' "$role";;
     show) cat item;;
     claim-batch)
         printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
-        if [ "$PG_LAUNCH_CLAIM_RUN_BOUND" = 1 ]; then
+        if [ "$PG_LAUNCH_CLAIM_RUN_BOUND" = 1 ] && [ "$PG_LAUNCH_CLAIM_ROLE" = spawner ]; then
             printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}' "$PG_CLAIM_RUN_ID"
         else
             printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
