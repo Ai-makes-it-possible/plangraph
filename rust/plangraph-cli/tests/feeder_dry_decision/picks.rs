@@ -27,6 +27,12 @@ fn trial_feeder() -> Feeder {
         "deploy/feeder/house-rules.md",
         fs::read(feeder.at("rules.md")).unwrap(),
     );
+    let output = pg_worker_core::git_test_support::command(&repo)
+        .args(["add", "--", "deploy/feeder/house-rules.md"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    land_specs(&repo);
     inventory(&feeder, item());
     feeder.write(
         ".config/plangraph/feeder-live.toml",
@@ -172,6 +178,52 @@ fn a_second_tick_keeps_the_waiting_pick() {
     assert!(!feeder.at("claims").exists());
 }
 
+/// Move the remote ref during publication, after the candidate has been checked.
+#[test]
+fn a_pick_keeps_the_commit_checked_before_publication() {
+    let feeder = trial_feeder();
+    let repo = feeder.at("");
+    let git = |args: &[&str]| {
+        let output = pg_worker_core::git_test_support::command(&repo)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let checked = git(&["rev-parse", "refs/remotes/origin/main"]);
+    let spec = "docs/specs/AAA-1.md";
+    let original = fs::read(feeder.at(spec)).unwrap();
+    feeder.write(spec, "# Fixture\n\n## Open questions\n\nWho approves?\n");
+    land_specs(&repo);
+    let next = git(&["rev-parse", "refs/remotes/origin/main"]);
+    feeder.write(spec, original);
+    feeder.write("deploy/feeder/house-rules.md", "unlanded fixture rules");
+    git(&["update-ref", "refs/remotes/origin/main", &checked]);
+    fs::rename(feeder.at("bin/git"), feeder.at("bin/real-git")).unwrap();
+    feeder.script(
+        "git",
+        &format!(
+            r#"
+case "$*" in
+    *'remote get-url'*) "$HOME/bin/real-git" update-ref refs/remotes/origin/main {next} ;;
+esac
+exec "$HOME/bin/real-git" "$@"
+"#
+        ),
+    );
+    let id = pending(&feeder);
+    let input: Value = serde_json::from_slice(
+        &fs::read(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(git(&["rev-parse", "refs/remotes/origin/main"]), next);
+    assert_eq!(input["card"]["base_ref"], checked);
+    let brief = input["brief"].as_str().unwrap();
+    assert!(brief.contains("fixture rules"), "{brief}");
+    assert!(!brief.contains("unlanded fixture rules"), "{brief}");
+}
+
 /// The shipped timer can record two disjoint batches while selecting one trial item.
 #[test]
 fn the_timer_keeps_two_shadow_batches_and_one_pick() {
@@ -261,8 +313,8 @@ fn trial_routes_the_next_item_after_an_item_route_refusal() {
         feeder.write(file, &roster);
     }
     let policy_path = "deploy/feeder/policy.toml";
-    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
-    let policy = format!("{policy}\n[[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n");
+    let original = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    let policy = format!("{original}\n[[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n");
     fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
     feeder.script("python3", r#"
 case "$*" in
@@ -275,6 +327,13 @@ esac
     assert!(trial(&feeder)["waiting_pick"].is_null());
     assert!(!feeder.at("second-route").exists());
 
+    feeder.write(policy_path, original);
+    let id = pending(&feeder);
+    feeder.write(policy_path, format!("batch_max_items = 1\n{policy}"));
+    feeder.write(".config/plangraph/feeder.off", "");
+    assert_eq!(pending(&feeder), id);
+    fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
+
     feeder.write(policy_path, format!("batch_max_items = 2\n{policy}"));
     let row = trial(&feeder);
     assert_eq!(
@@ -282,11 +341,92 @@ esac
         json!(["plangraph:AAA-2"]),
         "{row}"
     );
+    let saved: Value =
+        serde_json::from_slice(&fs::read(feeder.at(&pick_path(&id))).unwrap()).unwrap();
+    assert_eq!(saved["state"], "refused");
+    assert_eq!(saved["reason"], "no_independent_reviewer");
+    refuses_pick(&feeder, &id, "no_independent_reviewer");
     assert!(
         row["skipped"].as_array().unwrap().iter().any(|skip| {
             skip["item_key"] == "plangraph:AAA-1" && skip["reason"] == "no_independent_reviewer"
         }),
         "{row}"
+    );
+}
+
+/// The bounded trial never reads the rest of a long roster or hides the ordinary decision.
+#[test]
+fn trial_budget_keeps_the_ordinary_shadow_decision() {
+    let feeder = trial_feeder();
+    let mut items = vec![item()];
+    for number in 2..=40 {
+        let mut row = item();
+        let stem = format!("AAA-{number}");
+        row["key"] = json!(format!("plangraph:{stem}"));
+        row["priority"] = json!(10);
+        feeder.write(&format!("docs/specs/{stem}.md"), "# Fixture\n");
+        feeder.write(
+            &format!("docs/specs/{stem}.card.yaml"),
+            json!({"cards":{stem:{"write_set":["src/other.rs"]}}}).to_string(),
+        );
+        items.push(row);
+    }
+    land_specs(&feeder.at(""));
+    let roster = json!({"items":items}).to_string();
+    for file in ["ready.json", "snapshot.json"] {
+        feeder.write(file, &roster);
+    }
+    let policy_path = "deploy/feeder/policy.toml";
+    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    feeder.write(policy_path, format!("batch_max_items = 5\n{policy}\n[[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n"));
+    fs::rename(feeder.at("bin/git"), feeder.at("bin/real-git")).unwrap();
+    feeder.script(
+        "git",
+        r#"
+printf '%s\n' "$*" >> "$HOME/git-calls"
+exec "$HOME/bin/real-git" "$@"
+"#,
+    );
+    fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
+    feeder.script(
+        "python3",
+        r#"
+case "$*" in
+    *'cli route'*'src/other.rs'*) printf '{"legs":[{"family":"independent"}]}' ;;
+    *'cli route'*) printf 'started\n' > "$HOME/trial-route"; exec /bin/sleep 8 ;;
+    *) exec "$HOME/bin/base-python3" "$@" ;;
+esac
+"#,
+    );
+
+    let (ordinary, _) = dry(feeder.command().args(["feed", "--once"]), &["--live-facts"]);
+    let call_count = || {
+        fs::read_to_string(feeder.at("git-calls"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    let ordinary_calls = call_count();
+    assert!(
+        ordinary["would_start"][0]["item_keys"].is_array(),
+        "{ordinary}"
+    );
+    assert!(ordinary_calls > 0);
+    let row = trial(&feeder);
+    assert_eq!(
+        row["would_start"][0]["item_keys"], ordinary["would_start"][0]["item_keys"],
+        "{row}"
+    );
+    assert_eq!(row["trial_reason"], "trial_budget", "{row}");
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(feeder.at("trial-route").is_file());
+    assert!(call_count() <= 2 * ordinary_calls + 4);
+    let shadow: Value =
+        serde_json::from_slice(&fs::read(feeder.at(&format!("{STATE}/shadow.json"))).unwrap())
+            .unwrap();
+    assert_eq!(
+        shadow[0]["batches"][0],
+        ordinary["would_start"][0]["item_keys"]
     );
 }
 

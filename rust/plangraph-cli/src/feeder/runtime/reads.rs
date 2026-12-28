@@ -56,7 +56,6 @@ pub(super) fn decision_for_pick(
     )?;
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
-    let picking = o.trial_pick;
     if named.is_some() {
         policy.batch_max_items = 1;
     }
@@ -67,7 +66,7 @@ pub(super) fn decision_for_pick(
     };
     let inventory = selection::Prerequisites::read(&snapshot)?;
     if let Some(pick) = named {
-        pick.validate(&o.repo, &inventory)?;
+        let fixture = pick.validate(&o.repo, &inventory)?;
         let items = ready["items"].as_array_mut().expect("validated items");
         items.retain(|row| pick.keys().any(|key| row["key"] == key));
         for row in items {
@@ -76,30 +75,18 @@ pub(super) fn decision_for_pick(
         if !pick.matches_ready(&ready, &inventory) {
             return Err("item_changed".into());
         }
+        if let Some(reason) =
+            specs::pick_fixture(&o.repo, computer.as_deref().unwrap_or("unknown"), fixture)
+        {
+            return Err(reason);
+        }
     }
     let parked = inventory.filter(&mut ready, "plangraph");
-    let (admitted, mut skipped) = if named.is_some() {
+    let (admitted, skipped) = if named.is_some() {
         (ready.clone(), Vec::new())
     } else {
         super::with_spec_write_sets(&ready, &o.repo)
     };
-    let eligible = picking.then(|| {
-        admitted["items"]
-            .as_array()
-            .expect("validated items")
-            .iter()
-            .filter_map(
-                |row| match picks::eligible_item(&o.repo, &inventory, row, &row["files"]) {
-                    Ok((item, _)) => Some(item.key),
-                    Err(reason) => {
-                        skipped
-                            .push(json!({"item_key":row["key"],"reason":reason,"trial_pick":true}));
-                        None
-                    }
-                },
-            )
-            .collect::<BTreeSet<_>>()
-    });
     let mut row = decide(
         home,
         env,
@@ -112,73 +99,12 @@ pub(super) fn decision_for_pick(
         &running,
         writers_unread,
         Some(&keeper),
-        eligible.as_ref(),
+        o.trial_pick.then_some(&inventory),
     )?;
     if !parked.is_empty() {
         let mut all = row["parked"].as_array().cloned().unwrap_or_default();
         all.extend(parked);
         row["parked"] = json!(all);
-    }
-    if picking {
-        let trial = row
-            .as_object_mut()
-            .expect("decision object")
-            .remove("trial");
-        let proposal = trial.as_ref().unwrap_or(&row);
-        let spawner = places::spawner_state(env, home);
-        let owner = Adapters {
-            keeper: super::super::adapters::Keeper { env: &claiming },
-            env: &claiming,
-            repo: o.repo.clone(),
-            state: state.into(),
-            host: String::new(),
-            gate: None,
-        };
-        let pick = picks::record(
-            state,
-            &spawner,
-            &o.repo,
-            (o.clock)(),
-            &ready,
-            &inventory,
-            proposal,
-            &owner,
-        );
-        let selected = pick
-            .as_ref()
-            .ok()
-            .and_then(|pick| pick["items"][0].as_str());
-        for key in eligible.as_ref().expect("trial eligibility") {
-            if Some(key.as_str()) == selected
-                || row["skipped"]
-                    .as_array()
-                    .is_some_and(|rows| rows.iter().any(|skip| skip["item_key"] == *key))
-            {
-                continue;
-            }
-            let reason = proposal["skipped"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|skip| skip["item_key"] == *key)
-                .and_then(|skip| skip["reason"].as_str())
-                .unwrap_or_else(|| {
-                    if selected.is_some() {
-                        "one_pick_per_tick"
-                    } else if proposal["would_start"][0].is_object() {
-                        "previous_pick_in_progress"
-                    } else {
-                        proposal["reason"].as_str().unwrap_or("no_eligible_item")
-                    }
-                });
-            skipped.push(json!({"item_key":key,"reason":reason,"trial_pick":true}));
-        }
-        match pick {
-            Ok(pick) => row["waiting_pick"] = pick,
-            Err(error) => row["pick_state_error"] = json!(error),
-        }
-        // The timer journals stdout, so only the private pick retains the launch inputs.
-        picks::omit_inputs(&mut row);
     }
     if !skipped.is_empty() {
         let mut all = row["skipped"].as_array().cloned().unwrap_or_default();
@@ -188,11 +114,99 @@ pub(super) fn decision_for_pick(
     Ok(row)
 }
 
-/// Route bounded single-item candidates, skipping routes that cannot produce a named pick.
+/// Try a bounded single-item pick after the ordinary decision has been computed.
 #[allow(clippy::too_many_arguments)]
-pub(super) fn trial_proposal(
-    eligible: &BTreeSet<String>,
+pub(super) fn trial_pass(
+    row: &mut Value,
+    snapshot: &selection::Prerequisites<'_>,
     ready: &Value,
+    runs: &[Run],
+    facts: &HostFacts,
+    policy: &Policy,
+    rules: &Path,
+    reviews: &Path,
+    adapter: &mut Adapters<'_, impl Transport>,
+    spawner: &Path,
+    at: i64,
+    route: impl Fn(&[Task]) -> Option<writer_order::Selection>,
+    reasons: &[String],
+) {
+    let cap = Instant::now() + Duration::from_secs(5);
+    let end = work_deadline().map_or(cap, |work| work.min(cap));
+    let _budget = Deadlines {
+        work: end,
+        launch: end,
+        hard: end,
+    }
+    .install();
+    let mut skipped = Vec::new();
+    let repo = adapter.repo.clone();
+    let attempt = if !adapter.time_left() {
+        Err("trial_budget".into())
+    } else if let Some(reason) = reasons.iter().find(|reason| *reason != "provider_quota") {
+        Err(reason.clone())
+    } else {
+        trial_proposal(
+            ready,
+            snapshot,
+            runs,
+            facts,
+            policy,
+            rules,
+            &repo,
+            reviews,
+            adapter,
+            route,
+            reasons,
+            &mut skipped,
+        )
+    };
+    let (selected, mut proposal) = match attempt {
+        Ok((base, candidate, decision)) => (Some((base, candidate)), decision),
+        Err(reason) => (None, json!({"reason":reason})),
+    };
+    row["trial_reason"] = proposal["reason"].clone();
+    if let Some(skips) = proposal["skipped"].as_array_mut() {
+        skipped.append(skips);
+    }
+    proposal["skipped"] = json!(skipped);
+    let pick = if adapter.time_left() {
+        picks::record(
+            &adapter.state,
+            spawner,
+            &repo,
+            at,
+            snapshot,
+            &proposal,
+            selected,
+            adapter,
+        )
+    } else {
+        picks::waiting(&adapter.state, at)
+    };
+    if !adapter.time_left() {
+        row["trial_reason"] = json!("trial_budget");
+        row["waiting_pick"] = pick.unwrap_or(Value::Null);
+    } else {
+        match pick {
+            Ok(pick) => row["waiting_pick"] = pick,
+            Err(error) => row["pick_state_error"] = json!(error),
+        }
+    }
+    if !skipped.is_empty() {
+        let mut all = row["skipped"].as_array().cloned().unwrap_or_default();
+        all.extend(skipped);
+        row["skipped"] = json!(all);
+    }
+    // The timer journals stdout, so only the private pick retains the launch inputs.
+    picks::omit_inputs(row);
+}
+
+/// Bind each inspected candidate and the selected proposal to the same launch commit.
+#[allow(clippy::too_many_arguments)]
+fn trial_proposal<'a>(
+    ready: &Value,
+    snapshot: &selection::Prerequisites<'a>,
     runs: &[Run],
     facts: &HostFacts,
     policy: &Policy,
@@ -201,89 +215,102 @@ pub(super) fn trial_proposal(
     reviews: &Path,
     adapter: &mut impl Launch,
     route: impl Fn(&[Task]) -> Option<writer_order::Selection>,
-    mut reasons: Vec<String>,
-) -> Result<Value, String> {
-    let mut trial = ready.clone();
-    trial["items"]
-        .as_array_mut()
-        .expect("validated items")
-        .retain(|item| {
-            item["key"]
-                .as_str()
-                .is_some_and(|key| eligible.contains(key))
-        });
+    reasons: &[String],
+    skipped: &mut Vec<Value>,
+) -> Result<(String, picks::Candidate<'a>, Value), String> {
+    let (base, tree) = specs::pick_tree(repo)?;
+    if let Err(start_disk::NoStart::Full(reason) | start_disk::NoStart::Fault(reason)) =
+        adapter.may_start(runs, policy)
+    {
+        return Err(reason);
+    }
+    let rules = if rules.is_absolute() {
+        rules
+            .strip_prefix(repo)
+            .map_err(|_| "house rules not on main")?
+    } else {
+        rules
+    };
+    if !rules
+        .components()
+        .all(|part| matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err("house rules not on main".into());
+    }
+    let rules = tree.file(rules).map_err(|_| "house rules not on main")?;
     let limit = policy.batch_max_items.min(MAX_BATCH_ITEMS);
     let mut policy = policy.clone();
     policy.batch_max_items = 1;
     policy.one_start = true;
     policy.pick_input = true;
     policy.trial_pick = true;
-    let mut skipped = Vec::new();
-    specs::filter_postgres(
-        trial["items"].as_array_mut().expect("validated items"),
-        &mut skipped,
-        repo,
-        &facts.host,
-    );
-    let mut chosen = None;
-    if reasons.iter().all(|reason| reason == "provider_quota") {
-        for item in selection::eligible(&trial, runs)
-            .unwrap_or_default()
-            .into_iter()
-            .take(limit)
-        {
-            if !adapter.time_left() {
-                reasons.push("tick_budget".into());
-                break;
-            }
-            let selection = route(std::slice::from_ref(&item));
-            super::apply_writer_route(&mut reasons, selection.as_ref());
-            if let Some(reason) = selection
-                .as_ref()
-                .and_then(writer_order::Selection::trial_refusal)
-            {
+    let items = ready["items"].as_array().expect("validated items");
+    for item in selection::eligible(ready, runs)
+        .unwrap_or_default()
+        .into_iter()
+        .take(limit)
+    {
+        if !adapter.time_left() {
+            return Err("trial_budget".into());
+        }
+        let ready_item = items
+            .iter()
+            .find(|row| row["key"] == item.key)
+            .expect("selected item");
+        let candidate = match picks::eligible_item(repo, &tree, snapshot, ready_item) {
+            Ok(candidate) => candidate,
+            Err(reason) => {
                 skipped.push(json!({"item_key":item.key,"reason":reason,"trial_pick":true}));
                 continue;
             }
-            if reasons.is_empty() {
-                chosen = Some((item.key, selection));
-            }
-            break;
+        };
+        if let Some(reason) = specs::pick_fixture(repo, &facts.host, candidate.fixture) {
+            skipped.push(json!({"item_key":item.key,"reason":reason}));
+            continue;
         }
-    }
-    let Some((key, selection)) = chosen else {
-        return Ok(
-            json!({"reason":reasons.first().map_or("no_eligible_item", String::as_str),
-            "skipped":skipped}),
+        if !adapter.time_left() {
+            return Err("trial_budget".into());
+        }
+        let selection = route(std::slice::from_ref(&item));
+        if !adapter.time_left() {
+            return Err("trial_budget".into());
+        }
+        if let Some(reason) = selection
+            .as_ref()
+            .and_then(writer_order::Selection::trial_refusal)
+        {
+            skipped.push(json!({"item_key":item.key,"reason":reason,"trial_pick":true}));
+            continue;
+        }
+        let mut reasons = reasons.to_vec();
+        super::apply_writer_route(&mut reasons, selection.as_ref());
+        if let Some(reason) = reasons.into_iter().next() {
+            return Err(reason);
+        }
+        let mut facts = facts.clone();
+        let writer = selection
+            .as_ref()
+            .and_then(|selection| selection.writer.as_ref());
+        if writer.is_some() {
+            facts.quota_remaining_percent = None;
+        }
+        let trial = json!({"items":[ready_item]});
+        let decision = workflow::tick_with_writer(
+            &trial,
+            runs,
+            &facts,
+            &policy,
+            &rules,
+            &repo.to_string_lossy(),
+            &reviews.to_string_lossy(),
+            true,
+            adapter,
+            writer,
         );
-    };
-    trial["items"]
-        .as_array_mut()
-        .expect("validated items")
-        .retain(|row| row["key"] == key);
-    let writer = selection
-        .as_ref()
-        .and_then(|selection| selection.writer.as_ref());
-    let mut facts = facts.clone();
-    if writer.is_some() {
-        facts.quota_remaining_percent = None;
+        if decision["decision"] == "refused" || decision["error"] == true {
+            skipped.clear();
+        }
+        return Ok((base, candidate, decision));
     }
-    let rules = fs::read_to_string(rules).map_err(|_| "house rules unreadable")?;
-    let mut row = workflow::tick_with_writer(
-        &trial,
-        runs,
-        &facts,
-        &policy,
-        &rules,
-        &repo.to_string_lossy(),
-        &reviews.to_string_lossy(),
-        true,
-        adapter,
-        writer,
-    );
-    if !skipped.is_empty() {
-        skipped.extend(row["skipped"].as_array().cloned().unwrap_or_default());
-        row["skipped"] = json!(skipped);
-    }
-    Ok(row)
+    Err("no_eligible_item".into())
 }

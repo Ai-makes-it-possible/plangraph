@@ -80,12 +80,15 @@ pub(super) fn tick_with_writer(
         Ok(v) => v,
         Err(e) => return json!({"decision":"refused","reason":e,"error":true,"refusals":[]}),
     };
-    super::specs::filter_postgres(
-        ready["items"].as_array_mut().expect("validated items"),
-        &mut skipped,
-        Path::new(repo),
-        &facts.host,
-    );
+    // A named proposal already checked its fixture requirement in the pinned card.
+    if !policy.pick_input {
+        super::specs::filter_postgres(
+            ready["items"].as_array_mut().expect("validated items"),
+            &mut skipped,
+            Path::new(repo),
+            &facts.host,
+        );
+    }
     let mut sim_runs = runs.to_vec();
     let mut sim_facts = facts.clone();
     if dry {

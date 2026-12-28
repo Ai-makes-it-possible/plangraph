@@ -120,7 +120,7 @@ impl Selection {
         self.skipped
             .iter()
             .filter_map(|row| row["reason"].as_str())
-            .find(|reason| matches!(*reason, "no_route" | "no_independent_reviewer"))
+            .find(|reason| item_route_refusal(reason))
     }
 
     /// Record model identity and every preceding skip, including when no model was chosen.
@@ -131,6 +131,11 @@ impl Selection {
             "skipped":self.skipped,
         })
     }
+}
+
+/// Whether the refusal is about the candidate's route and independent review.
+pub(super) fn item_route_refusal(reason: &str) -> bool {
+    matches!(reason, "no_route" | "no_independent_reviewer")
 }
 
 /// Evaluate each budget in order, then require both an implement leg and an independent review.

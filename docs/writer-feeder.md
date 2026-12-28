@@ -377,10 +377,14 @@ claimed, or when the current proposal for the item no longer matches the pick.
 reason and age. Give the start for that ID with
 `plangraph feed --once --start-pick ID`. A new named start requires a valid
 setting with `live = false` and records `live_setting_hold: setting_off` in the
-start journal. The shadow records the normal batch proposal. The trial routes
-candidates by their own files in priority order, up to `batch_max_items`. It
-reports the reason and tries the next candidate when a route is refused or
-selects a writer that cannot run a named pick. A hold on the computer stops the trial.
+start journal. The shadow records the normal batch proposal. The trial then
+checks and routes at most `batch_max_items` candidates in priority order, with
+up to five seconds of the remaining tick budget. It reports `trial_budget` if
+that time runs out. A candidate's `no_route` or `no_independent_reviewer`
+refusal closes that item's waiting pick with the same reason. The trial tries
+the next candidate within its bounds after an item refusal or a route to a
+writer that cannot run a named pick. Holds on the computer or feeder service
+leave a waiting pick in place.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,
@@ -435,8 +439,9 @@ next claim epoch follows the epoch returned by that run.
 Document headings delimit the spec's open questions section. The check also
 reads apparent headings inside HTML and unclosed code fences. A question above a
 line of dashes still holds the item. A trial pick requires the Markdown and card
-files to match the pinned `origin/main` tree. The card supplies the write set
-and declared work on secrets still holds the pick. The named-start origin check
+files to match the trial's pinned `origin/main` commit. The same commit supplies
+the house rules and becomes the pick's launch base. The card supplies the write
+set and declared work on secrets still holds the pick. The named-start origin check
 refuses URLs with a username or password. HTTPS without user information,
 scp-style SSH addresses and local paths pass this check.
 

@@ -229,9 +229,9 @@ fn waiting_pick_publication_reports_the_shared_lock_error() {
             state,
             state,
             1_800_000_000,
-            &inventory,
             &snapshot,
             &json!({}),
+            None,
             &owner,
         )
         .unwrap_err(),

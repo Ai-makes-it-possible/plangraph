@@ -6,7 +6,6 @@ use super::deadline::{check_source, source_deadline, work_deadline, Deadlines, D
 use super::notices::NoticeKind;
 use super::{backoff, capacity, sources, *};
 use pg_worker_core::host_launch::feeder_off;
-use std::collections::BTreeSet;
 use std::fs;
 
 mod capacity_line;
@@ -75,7 +74,7 @@ fn decide(
     running: &[Run],
     writers_unread: Option<sources::Unread>,
     keeper: Option<&dyn Transport>,
-    trial_eligible: Option<&BTreeSet<String>>,
+    trial_inventory: Option<&selection::Prerequisites<'_>>,
 ) -> Result<Value, String> {
     let now = (o.clock)();
     let mut observed = judge::observe(o, home, env, state, &policy, local, running, now, off)?;
@@ -198,7 +197,10 @@ fn decide(
     let selection = route(&candidate);
     let reviews = home.join(".local/share/plangraph/handoffs/plan-order/reviews");
     let claiming = claim_env(env);
-    let trial_reasons = reasons.clone();
+    let mut trial_reasons = reasons.clone();
+    if off {
+        trial_reasons.insert(0, "kill_switch".into());
+    }
     apply_writer_route(&mut reasons, selection.as_ref());
     if let Some(selected) = &selection {
         resources["writer_selection"] = selected.report();
@@ -302,28 +304,30 @@ fn decide(
                 Err(error) => row["codex_pool_sample_error"] = json!(error.kind().to_string()),
             }
         }
-        if let Some(eligible) = trial_eligible {
+        if let Some(snapshot) = trial_inventory {
             let mut dry = Adapters {
-                keeper: Logins::new(env, &claiming),
-                env,
+                keeper: super::adapters::Keeper { env: &claiming },
+                env: &claiming,
                 repo: o.repo.clone(),
                 state: state.into(),
                 host: facts.host.clone(),
                 gate: None,
             };
-            row["trial"] = reads::trial_proposal(
-                eligible,
+            reads::trial_pass(
+                &mut row,
+                snapshot,
                 ready,
                 running,
                 &facts,
                 &policy,
                 &o.rules,
-                &o.repo,
                 &reviews,
                 &mut dry,
+                &places::spawner_state(env, home),
+                now,
                 route,
-                trial_reasons,
-            )?;
+                &trial_reasons,
+            );
         }
         Ok(row)
     };

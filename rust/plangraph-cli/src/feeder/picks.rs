@@ -1,5 +1,6 @@
 //! The feeder's single waiting pick and its immutable launch inputs.
 use super::{adapters::Adapters, receipts, selection::Prerequisites, specs, Transport};
+use crate::spec::prerequisite_git::Inventory;
 use chrono::{DateTime, Duration, Utc};
 use pg_worker_core::run::{
     chain_record::{
@@ -28,6 +29,13 @@ pub(super) enum PickFailure {
     Unsent(String),
     Refused(String),
     Uncertain,
+}
+
+/// The Keeper selection and fixture requirement verified against one pinned spec packet.
+pub(super) struct Candidate<'a> {
+    pub(super) item: Item,
+    pub(super) wish: &'a str,
+    pub(super) fixture: bool,
 }
 
 #[derive(Deserialize, Eq, PartialEq, Serialize)]
@@ -128,13 +136,8 @@ fn revision(row: &Value) -> Option<&str> {
         .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
 }
 
-/// Apply the trial gates to the authoritative Keeper item and its selected write set.
-fn item_hold(
-    repo: &Path,
-    snapshot: &Prerequisites<'_>,
-    item: &Value,
-    files: &Value,
-) -> Result<(), &'static str> {
+/// Apply the trial's Keeper gates to the authoritative item.
+fn item_hold(snapshot: &Prerequisites<'_>, item: &Value) -> Result<(), &'static str> {
     let claimed = matches!(
         item["state"].as_str(),
         Some("claimed" | "running" | "in_review")
@@ -156,7 +159,7 @@ fn item_hold(
     if !matches!(item["state"].as_str(), Some("open" | "ready")) {
         return Err("item_changed");
     }
-    specs::pick_refusal(repo, item, files)
+    Ok(())
 }
 
 impl Input {
@@ -235,22 +238,31 @@ impl Saved {
         })
     }
 
-    /// Compare this pick with any new proposal for its roster, including a filtered proposal.
-    fn proposal_changed(&self, decision: &Value) -> bool {
-        decision["skipped"].as_array().is_some_and(|skipped| {
-            skipped.iter().any(|row| {
-                row["reason"] == INELIGIBLE_PROPOSAL
-                    && self.keys().any(|key| row["item_key"] == key)
-            })
-        }) || decision["would_start"].as_array().is_some_and(|rows| {
-            rows.iter()
-                .find(|row| {
-                    row["item_keys"]
-                        .as_array()
-                        .is_some_and(|keys| keys.iter().filter_map(Value::as_str).eq(self.keys()))
-                })
-                .is_some_and(|row| !self.matches_decision(row))
-        })
+    /// Find the terminal outcome of a proposal or item refusal for this pick's roster.
+    fn trial_outcome<'a>(&self, decision: &'a Value) -> Option<(&'static str, &'a str)> {
+        for skip in decision["skipped"].as_array().into_iter().flatten() {
+            if !self.keys().any(|key| skip["item_key"] == key) {
+                continue;
+            }
+            let Some(reason) = skip["reason"].as_str() else {
+                continue;
+            };
+            if super::writer_order::item_route_refusal(reason) {
+                return Some(("refused", reason));
+            }
+            if reason == INELIGIBLE_PROPOSAL {
+                return Some(("expired", "pick_digest_changed"));
+            }
+            if skip["trial_pick"] == true {
+                return Some(("expired", reason));
+            }
+        }
+        let row = &decision["would_start"][0];
+        (row["item_keys"]
+            .as_array()
+            .is_some_and(|keys| keys.iter().filter_map(Value::as_str).eq(self.keys()))
+            && !self.matches_decision(row))
+        .then_some(("expired", "pick_digest_changed"))
     }
 
     /// Require ready and the fresh snapshot to agree on each selected item's current revision.
@@ -285,25 +297,37 @@ impl Saved {
         &self,
         repo: &Path,
         snapshot: &Prerequisites<'_>,
-    ) -> Result<(), &'static str> {
-        if self.receipt.common.items.len() != 1 {
+    ) -> Result<bool, &'static str> {
+        let row = self.current_item(snapshot)?;
+        let (_, tree) = specs::pick_tree(repo)?;
+        let fixture = specs::pick_refusal(repo, &tree, row, &self.input.card["files"])?;
+        self.validate_revision(row)?;
+        Ok(fixture)
+    }
+
+    /// Read the saved roster's sole item and apply the current Keeper gates.
+    fn current_item<'a>(&self, snapshot: &Prerequisites<'a>) -> Result<&'a Value, &'static str> {
+        let [item] = self.receipt.common.items.as_slice() else {
             return Err("pick_roster_unsupported");
-        }
-        for item in &self.receipt.common.items {
-            let row = snapshot.member(&item.key).ok_or("item_changed")?;
-            item_hold(repo, snapshot, row, &self.input.card["files"])?;
-            if revision(row).is_none()
-                || !self.receipt.detail.matches_item(row)
-                || json!(wish(row)) != self.receipt.detail.wish
-                || (self.receipt.detail.previous_unstarted_run.is_none()
-                    && self
-                        .receipt
-                        .detail
-                        .item_epoch
-                        .is_none_or(|epoch| row["epoch"] != epoch))
-            {
-                return Err("item_changed");
-            }
+        };
+        let row = snapshot.member(&item.key).ok_or("item_changed")?;
+        item_hold(snapshot, row)?;
+        Ok(row)
+    }
+
+    /// Compare Keeper's current selection to the one saved in the pick.
+    fn validate_revision(&self, row: &Value) -> Result<(), &'static str> {
+        if revision(row).is_none()
+            || !self.receipt.detail.matches_item(row)
+            || json!(wish(row)) != self.receipt.detail.wish
+            || (self.receipt.detail.previous_unstarted_run.is_none()
+                && self
+                    .receipt
+                    .detail
+                    .item_epoch
+                    .is_none_or(|epoch| row["epoch"] != epoch))
+        {
+            return Err("item_changed");
         }
         Ok(())
     }
@@ -592,60 +616,40 @@ pub(super) fn waiting(state: &Path, at: i64) -> Result<Value, String> {
 /// Require a pickable item and the same revision in ready and the authoritative snapshot.
 pub(super) fn eligible_item<'a>(
     repo: &Path,
+    tree: &Inventory,
     snapshot: &Prerequisites<'a>,
     ready: &Value,
-    files: &Value,
-) -> Result<(Item, &'a str), &'static str> {
+) -> Result<Candidate<'a>, &'static str> {
     let key = ready["key"].as_str().ok_or("item_changed")?;
     let row = snapshot.member(key).ok_or("item_changed")?;
-    item_hold(repo, snapshot, row, files)?;
+    item_hold(snapshot, row)?;
     let rev = revision(row).ok_or("item_changed")?;
     if revision(ready) != Some(rev) {
         return Err("item_changed");
     }
-    Ok((
-        Item {
-            key: key.into(),
-            revision: rev.into(),
-        },
-        wish(row).ok_or("pick_wish_missing")?,
-    ))
-}
-
-/// Keep the selectable proposal for one item, with an exact revision from Keeper.
-fn proposal(
-    repo: &Path,
-    ready: &Value,
-    snapshot: &Prerequisites<'_>,
-    row: &Value,
-) -> Option<(Input, Vec<Item>, String)> {
-    let input = Input::eligible(row)?;
-    let [key] = row["item_keys"].as_array()?.as_slice() else {
-        return None;
+    let wish = wish(row).ok_or("pick_wish_missing")?;
+    let fixture = specs::pick_refusal(repo, tree, row, &ready["files"])?;
+    let item = Item {
+        key: key.into(),
+        revision: rev.into(),
     };
-    let key = key.as_str()?;
-    let roster = receipts::roster(&input.card["item_keys"], &input.card["item_key"])?;
-    if roster.len() != 1 || !roster.contains(key) {
-        return None;
-    }
-    let ready = ready["items"]
-        .as_array()?
-        .iter()
-        .find(|row| row["key"] == key)?;
-    let (item, wish) = eligible_item(repo, snapshot, ready, &input.card["files"]).ok()?;
-    Some((input, vec![item], wish.into()))
+    Ok(Candidate {
+        item,
+        wish,
+        fixture,
+    })
 }
 
-/// Publish an eligible waiting pick under the lock shared with explicit dispatch.
+/// Settle or publish the waiting pick under the lock shared with explicit dispatch.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     state: &Path,
     spawner: &Path,
     repo: &Path,
     at: i64,
-    ready: &Value,
     snapshot: &Prerequisites<'_>,
     decision: &Value,
+    selected: Option<(String, Candidate<'_>)>,
     owner: &Adapters<'_, impl Transport>,
 ) -> Result<Value, String> {
     fs::create_dir_all(state).map_err(|_| "pick state unavailable")?;
@@ -695,20 +699,21 @@ pub(super) fn record(
             }
         }
         if saved.receipt.common.state == "picked" {
-            let expired = if saved.expired(at) {
-                Some("pick_expired")
+            let outcome = if saved.expired(at) {
+                Some(("expired", "pick_expired"))
             } else {
-                saved.validate(repo, snapshot).err().or_else(|| {
-                    saved
-                        .proposal_changed(decision)
-                        .then_some("pick_digest_changed")
-                })
+                saved
+                    .current_item(snapshot)
+                    .and_then(|row| saved.validate_revision(row))
+                    .err()
+                    .map(|reason| ("expired", reason))
+                    .or_else(|| saved.trial_outcome(decision))
             };
-            match expired {
+            match outcome {
                 None => return Ok(saved.summary(at)),
-                Some(reason) => {
+                Some((outcome, reason)) => {
                     saved.receipt.common.attempt += 1;
-                    saved.receipt.common.state = "expired".into();
+                    saved.receipt.common.state = outcome.into();
                     saved.receipt.common.reason = Some(reason.into());
                     saved.receipt.common.time = now(at)?;
                     write_receipt(state, &saved.receipt)?;
@@ -719,14 +724,19 @@ pub(super) fn record(
     if decision["error"] == true {
         return Ok(Value::Null);
     }
-    let Some((mut input, items, wish)) = decision["would_start"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find_map(|row| proposal(repo, ready, snapshot, row))
-    else {
+    let Some((base, Candidate { item, wish, .. })) = selected else {
         return Ok(Value::Null);
     };
+    let row = &decision["would_start"][0];
+    let Some(mut input) = Input::eligible(row) else {
+        return Ok(Value::Null);
+    };
+    if row["item_keys"] != json!([item.key])
+        || !receipts::roster(&input.card["item_keys"], &input.card["item_key"])
+            .is_some_and(|roster| roster.len() == 1 && roster.contains(item.key.as_str()))
+    {
+        return Ok(Value::Null);
+    }
     let repository = pg_worker_core::lane_repo::destination_before(
         repo,
         "origin",
@@ -734,34 +744,21 @@ pub(super) fn record(
     )
     .map_err(|_| "pick repository unavailable")?
     .path;
-    let base = pg_worker_core::host_command::capture_before(
-        pg_worker_core::workspace_resolver::git_command(repo).args([
-            "rev-parse",
-            "--verify",
-            "refs/remotes/origin/main^{commit}",
-        ]),
-        std::time::Duration::from_secs(5),
-        super::deadline::work_deadline(),
-    )
-    .map_err(|_| "pick base unavailable")?;
-    if !base.status.success() {
-        return Err("pick base unavailable".into());
-    }
     let created = now(at)?;
     let id = new_run_id();
     input
-        .pin(&id, &json!(String::from_utf8_lossy(&base.stdout).trim()))
+        .pin(&id, &json!(base))
         .ok_or("pick input unavailable")?;
     let (card_digest, brief_digest) = input.digests();
-    let item = snapshot.member(&items[0].key).ok_or("item_changed")?;
-    let item_epoch = item["epoch"].as_u64().ok_or("item_changed")?;
+    let current = snapshot.member(&item.key).ok_or("item_changed")?;
+    let item_epoch = current["epoch"].as_u64().ok_or("item_changed")?;
     let receipt = Receipt {
         common: Common {
             schema: chain_record::SCHEMA,
             batch_id: id.clone(),
             writer_run_id: id.clone(),
             repository,
-            items,
+            items: vec![item],
             time: created,
             attempt: 1,
             state: "picked".into(),
@@ -774,7 +771,7 @@ pub(super) fn record(
             created,
             expires: created + Duration::hours(1),
             start_given_by: String::new(),
-            item_start_digest: Some(Pick::item_start_digest(item)),
+            item_start_digest: Some(Pick::item_start_digest(current)),
             item_epoch: Some(item_epoch),
             batch_steps_digest: None,
             previous_unstarted_run: None,

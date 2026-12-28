@@ -62,6 +62,9 @@ more is started and the packet is `unknown`. A claim past its own budget answers
 as any late claim does: the lease is unchanged and no `spec_gate` row is
 written, while the refusal is audited like that of any late claim.
 
+The feeder trial uses the same Git tree inventory to read each considered
+candidate's Markdown and card from its pinned launch commit.
+
 Set the mode per project in the config file Keeper is started with, the
 `--config` of its unit (`~/.local/share/plangraph/keeper.json` in
 `deploy/systemd/plangraph-keeper.service`), and restart Keeper:

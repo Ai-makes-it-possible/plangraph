@@ -1,9 +1,11 @@
 //! Spec admission: a feeder writer gets the write set of the item's spec card as its files.
 use super::Task;
+use crate::spec::prerequisite_git::{Inventory, Source};
 use pg_worker_core::run::record::{normalize_item_key, valid_item_key};
 use pg_worker_core::test_postgres::{parse_card, Requirements};
 use serde_json::{json, Value};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The ready list with only the items that have a specification (`docs/specs/<KEY>.md` in `repo`)
 /// and a spec card (`<KEY>.card.yaml`) naming a write set, each with `files` set to that write set.
@@ -305,30 +307,42 @@ fn an_open_approval_in_the_card_holds_a_tier_high_item() {
     }
 }
 
-/// Use landed spec content and refuse a checkout with a missing or changed copy.
-fn landed_spec(specs: &Requirements, name: &str) -> Result<String, &'static str> {
-    let text = specs.spec_file(name)?.ok_or("spec_not_on_main")?;
-    let path = specs.repo().join("docs/specs").join(name);
-    if !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
-        || !std::fs::read_to_string(path).is_ok_and(|local| local == text)
-    {
-        return Err("spec_not_on_main");
-    }
-    Ok(text)
+/// Pin the launch commit and index its spec paths once within the caller's budget.
+pub(super) fn pick_tree(repo: &Path) -> Result<(String, Inventory), &'static str> {
+    let deadline =
+        super::deadline::work_deadline().unwrap_or_else(|| Instant::now() + Duration::from_secs(5));
+    let source = Source {
+        repo: repo.into(),
+        reference: "refs/remotes/origin/main".into(),
+    };
+    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
+    let tree = Inventory::read(repo, &commit, deadline).map_err(|_| "spec_not_on_main")?;
+    Ok((commit, tree))
 }
 
-/// A trial pick can authorize only landed work that already has its inputs and approvals.
-pub(super) fn pick_refusal(repo: &Path, row: &Value, files: &Value) -> Result<(), &'static str> {
+/// Check the landed inputs and return the pinned card's fixture requirement.
+pub(super) fn pick_refusal(
+    repo: &Path,
+    tree: &Inventory,
+    row: &Value,
+    files: &Value,
+) -> Result<bool, &'static str> {
     let key = row["key"]
         .as_str()
         .and_then(spec_stem)
         .ok_or("item_changed")?;
-    let specs = Requirements::new_before(repo, super::deadline::work_deadline())?;
-    let text = landed_spec(&specs, &format!("{key}.md"))?;
-    if has_open_question(&text) {
+    let (spec, text) = tree.spec_pair(&key).map_err(|_| "spec_not_on_main")?;
+    for (extension, landed) in [("md", &spec), ("card.yaml", &text)] {
+        let path = repo.join("docs/specs").join(format!("{key}.{extension}"));
+        if !path.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            || !std::fs::read_to_string(path).is_ok_and(|local| &local == landed)
+        {
+            return Err("spec_not_on_main");
+        }
+    }
+    if has_open_question(&spec) {
         return Err("waits_for_owner");
     }
-    let text = landed_spec(&specs, &format!("{key}.card.yaml"))?;
     let card = parse_card(&text).map_err(|_| "item_changed")?;
     if open_approvals(&card) {
         return Err("waits_for_owner");
@@ -374,5 +388,30 @@ pub(super) fn pick_refusal(repo: &Path, row: &Value, files: &Value) -> Result<()
     if *files != json!(landed) {
         return Err("item_changed");
     }
-    Ok(())
+    if let Some(project) = card.as_mapping_get("project") {
+        let project = project.as_str().ok_or("invalid trusted spec project")?;
+        let qualified = normalize_item_key(row["key"].as_str().ok_or("item_changed")?);
+        if qualified
+            .split_once(':')
+            .is_some_and(|(owner, _)| owner != project)
+        {
+            return Ok(false);
+        }
+    }
+    let check = entry.as_mapping_get("check_cmd");
+    let selector = match check {
+        None | Some(saphyr::Yaml::Value(saphyr::Scalar::Null)) => None,
+        Some(value) => Some(value.as_str().ok_or("trusted check_cmd must be a string")?),
+    };
+    pg_worker_core::test_postgres::request_bit(&json!({"check_cmd":selector}))
+}
+
+/// Report an unavailable fixture only for a card that requires it.
+pub(super) fn pick_fixture(repo: &Path, host: &str, required: bool) -> Option<String> {
+    use pg_worker_core::test_postgres::{local_status_before, Status, UNAVAILABLE};
+    if !required {
+        return None;
+    }
+    let status = local_status_before(repo, super::deadline::work_deadline());
+    (status != Status::Present).then(|| format!("{UNAVAILABLE}: {host}: {}", status.label()))
 }
