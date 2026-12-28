@@ -426,7 +426,11 @@ fn publish_snapshot(
                 Ok(())
             };
         }
-        if projection(&saved) == projection(record) {
+        // A new supervisor must be recoverable before it can take responsibility for the run.
+        if projection(&saved) == projection(record)
+            && saved["supervisor_pid"] == record["supervisor_pid"]
+            && saved["supervisor_pid_start"] == record["supervisor_pid_start"]
+        {
             return atomic_write_private(path, &serde_json::to_vec_pretty(record)?);
         }
     }

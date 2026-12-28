@@ -33,6 +33,7 @@ impl Drop for Process {
 }
 
 impl Site {
+    /// Build a local writer, review registry and deployment site for restart tests.
     fn new() -> Self {
         use pg_worker_core::run::record_io::{create_private_dir, ensure_private_dir};
         let root = tempfile::tempdir().unwrap();
@@ -76,23 +77,27 @@ impl Site {
         site.git(&site.repo, &["commit", "-qm", "fixture base"]);
         site.git(&site.repo, &["remote", "add", "origin", ORIGIN]);
         site.write(".codex/config.toml", "approval_policy = 'never'\n");
-        site.write(".config/plangraph/hosts.json", &json!({
-            "version":1,"self":"fixture","public_repos":[],"hosts":[{
-                "id":"fixture","transport":"local","roles":["implement","worker"],"state_dir":site.state,
-                "writer_places":1,"caps":{"mem_floor_mb":1},"warmup":{"ramp_mb":{"implement":1}},
-                "repos":{"plangraph":{"root":site.repo,"remote":ORIGIN,"worktrees_root":site.home().join("work"),
-                    "import_roots":[],"cache_env":{}}}
-            }]
-        }).to_string());
+        let registry =
+            git_test_support::host_registry(&site.home().join(".config"), &site.repo, site.home());
+        let mut hosts = read_json(&registry);
+        hosts["self"] = json!("fixture");
+        let host = &mut hosts["hosts"][0];
+        host["id"] = json!("fixture");
+        host["state_dir"] = json!(site.state);
+        host["warmup"]["ramp_mb"]["implement"] = json!(1);
+        host["repos"]["plangraph"]["worktrees_root"] = json!(site.home().join("work"));
+        host["repos"]["plangraph"]["remote"] = json!(ORIGIN);
+        fs::write(registry, hosts.to_string()).unwrap();
         site.write("keeper-token", "fixture-token\n");
         site.install_release();
         fs::create_dir(site.home().join("build")).unwrap();
-        fs::create_dir(site.home().join("work")).unwrap();
+        fs::create_dir_all(site.home().join("work/plangraph/worktrees")).unwrap();
         std::os::unix::fs::symlink(
             env!("CARGO_BIN_EXE_pg-spawnd"),
             site.tools.join("pg-spawnd"),
         )
         .unwrap();
+        write_private_executable(site.tools.join("mountpoint"), "#!/bin/sh\nexit 0\n");
         write_private_executable(
             site.tools.join("df"),
             "#!/bin/sh\nprintf 'fixture 0 0 67108864 0%% /\n'\n",
@@ -101,7 +106,7 @@ impl Site {
             site.tools.join("cargo"),
             "#!/bin/sh\ntest \"$1\" = --version || exit 92\nprintf 'cargo 1.100.0\\n'\n",
         );
-        for name in ["codex", "pg", "curl", "gh", "review"] {
+        for name in ["codex", "pg", "curl", "gh", "review", "deploy-status"] {
             let exe = std::env::current_exe().unwrap();
             let exe = shlex::try_quote(exe.to_str().unwrap()).unwrap();
             let home = shlex::try_quote(site.home().to_str().unwrap()).unwrap();
@@ -126,11 +131,35 @@ esac
         write_private_executable(remote.join("hooks/post-receive"), format!(
             "#!/bin/sh\nwhile read -r old new ref; do\n  if [ \"$ref\" = refs/heads/{BRANCH} ]; then printf '%s\\n' \"$new\" >> {home}/lane-pushes; fi\ndone\n"
         ));
-        write_private_executable(site.tools.join("plangraph"), format!(
-            "#!/bin/bash\nif [ \"$1 $2\" = 'batch admit' ]; then\n  printf 'admit\\n' >> {home}/admission-order\n  shift 2\n  exec 4< <(printf '%s\\0' \"$@\")\n  FIXTURE_BATCH_ADMIT=1 exec {exe} --exact landing_restart::admit_process --nocapture >/dev/null\nfi\nif [ \"$1 $2\" = 'landing journal' ]; then\n  row=$(cat)\n  case \"$row\" in *'\"stage\":\"push\"'*) printf '%s\\n' \"$PPID $$\" > {home}/saving-push; while [ -d {home} ] && [ ! -e {home}/continue-saving ]; do sleep 0.02; done;; esac\n  exit 0\nfi\n{}",
-            include_str!("../fixtures/fake-plangraph-fast-checks.txt")
-            ,exe = shlex::try_quote(std::env::current_exe().unwrap().to_str().unwrap()).unwrap()
-        ));
+        write_private_executable(
+            site.tools.join("plangraph"),
+            format!(
+                r#"#!/bin/bash
+if [ "$1 $2" = 'batch admit' ]; then
+  printf 'admit\n' >> {home}/admission-order
+  shift 2
+  exec 4< <(printf '%s\0' "$@")
+  FIXTURE_BATCH_ADMIT=1 exec {exe} --exact landing_restart::admit_process --nocapture >/dev/null
+fi
+if [ "$1 $2" = 'landing journal' ]; then
+  row=$(cat)
+  case "$row" in
+    *'"stage":"push"'*)
+      printf '%s\n' "$row" > {home}/push-journal
+      printf '%s\n' "$PPID $$" > {home}/saving-push
+      while [ -d {home} ] && [ ! -e {home}/continue-saving ]; do sleep 0.02; done;;
+  esac
+  exit 0
+fi
+if [ "$1" = deploy-status ]; then
+  shift
+  exec {home}/bin/deploy-status "$@"
+fi
+{}"#,
+                include_str!("../fixtures/fake-plangraph-fast-checks.txt"),
+                exe = shlex::try_quote(std::env::current_exe().unwrap().to_str().unwrap()).unwrap()
+            ),
+        );
         site
     }
 
@@ -146,10 +175,13 @@ esac
             "batch_steps":{"batch_key":"restart","repo":"demo/repo","origin":ORIGIN,"base":base}})
     }
 
+    /// Install the executable and its release receipt for the queue's live deploy guard.
     fn install_release(&self) {
         use plangraph_cli::deploy_manifest::stamp::{sha256_file, ReleaseStamp};
         let binary = ".local/bin/fixture-tool";
-        self.write(binary, "fixture artifact");
+        let installed = self.home().join(binary);
+        fs::create_dir_all(installed.parent().unwrap()).unwrap();
+        write_private_executable(&installed, "#!/bin/sh\nexit 0\n");
         let stamp = ReleaseStamp::from_repo(&self.repo).unwrap();
         self.write(".local/state/plangraph/release-install.lock", "");
         self.write(".local/state/plangraph/release-built-tree.json", &json!({
@@ -249,6 +281,7 @@ esac
             .unwrap_or_default()
     }
 
+    /// Run the queue against the same registry, state and release as the writer.
     fn tick(&self) {
         let child = self
             .command(std::env::current_exe().unwrap())
@@ -261,12 +294,46 @@ esac
             .output()
             .unwrap();
         assert!(child.status.success(), "{child:?}");
+        let last = read_json(&self.state.join("land-queue/last.json"));
+        assert_eq!(last["unreadable"], json!([]), "{last}");
     }
 }
 
+/// Confirm the review and deployment readers can load the fixture before starting a daemon.
 #[test]
 fn restart_fixture_card_passes_real_batch_admission() {
+    use plangraph_cli::deploy_manifest::{ledger::Ledger, live::Live};
+
     let site = Site::new();
+    let registry = pg_worker_core::hosts::HostRegistry::load(
+        &site.home().join(".config/plangraph/hosts.json"),
+    )
+    .unwrap();
+    let host = registry.self_host();
+    assert_eq!(host.state_dir, site.state.to_str().unwrap());
+    let registered = host.repo("plangraph").unwrap();
+    assert_eq!(registered.root, site.repo.to_str().unwrap());
+    assert_eq!(
+        pg_worker_core::lane_repo::parse(&registered.remote).unwrap(),
+        pg_worker_core::lane_repo::destination(&site.repo, "origin").unwrap(),
+    );
+    let deploy = site
+        .command(site.tools.join("plangraph"))
+        .env("PG_HOST_ROLES", "worker")
+        .args(["deploy-status", "--json"])
+        .output()
+        .unwrap();
+    assert!(deploy.status.success(), "{deploy:?}");
+    let deploy: Ledger = serde_json::from_slice(&deploy.stdout).unwrap();
+    assert_eq!(deploy.host, host.id);
+    assert!(
+        deploy.reason.is_none() && deploy.pins.is_some(),
+        "{deploy:?}"
+    );
+    let [entry] = deploy.rows.as_slice() else {
+        panic!("expected one deployed binary: {deploy:?}");
+    };
+    assert_eq!(entry.entry.state, Live::Live, "{entry:?}");
     let tools = site
         .command(site.tools.join("pg-spawnd"))
         .args(["native-tools", "--check-sandbox"])
@@ -295,6 +362,8 @@ fn restart_fixture_card_passes_real_batch_admission() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    fs::create_dir_all(site.state.join("runs")).unwrap();
+    site.tick();
 }
 
 #[test]
@@ -376,6 +445,7 @@ exec {binary} "$@"
     }
 }
 
+/// A saved vote and push checkpoint survive service and supervisor restarts.
 #[test]
 fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
@@ -430,6 +500,13 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
             .filter(|line| line.split_whitespace().count() == 2)
     });
     assert_eq!(saving.split_whitespace().next().unwrap(), pid.to_string());
+    let vote = read_json(&run.join("chain/vote.json"));
+    let journal = read_json(&site.home().join("push-journal"));
+    assert_eq!(vote["state"], "accepted");
+    assert_eq!(vote["seats"][0]["run_id"], "run-review");
+    assert_eq!(journal["head"], vote["head"]);
+    assert_eq!(journal["repo"], vote["repository"]);
+    assert_eq!(journal["batch_key"], ITEM);
     let steps = read_json(&run.join("batch-steps.json"));
     assert_eq!(
         steps["rows"].as_array().unwrap().last().unwrap()["step"]["type"],
@@ -529,6 +606,7 @@ fn admit_process() {
     std::process::exit(plangraph_cli::feeder::admit_batch(&env, &args));
 }
 
+/// Serve the fixture's process boundaries while using the real deployment status reader.
 #[test]
 fn fixture_port() {
     use std::os::fd::FromRawFd;
@@ -627,9 +705,10 @@ fn fixture_port() {
             }
             let card: Value = serde_json::from_str(arg(&args, "--card")).unwrap();
             let head = &card["diff_ref"]["head"];
+            let now = pg_worker_core::run::finalize::now();
             let record = json!({"run_id":"run-review","role":"review","status":"completed","exit_code":0,
-                "ended":pg_worker_core::run::finalize::now(),
-                "head_sha":head,"host":"fixture","native_writer_run":card["native_writer_run"],"item_keys":[ITEM],
+                "ended":now,"expected_end":now + 60.0,"native_review_ticket":card["native_review_ticket"],
+                "head_sha":head,"host":"fixture","native_writer_run":card["native_writer_run"],"item_keys":card["item_keys"],
                 "chosen_leg":{"id":"fixture-seat","tool_mode":"tools"},
                 "served_model":"claude-sonnet-5-6","served_family":"anthropic","witness_kind":"native_harness",
                 "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6","served_family":"anthropic",
@@ -639,6 +718,11 @@ fn fixture_port() {
             fs::create_dir_all(&run).unwrap();
             fs::write(run.join("record.json"), record.to_string()).unwrap();
             record
+        }
+        "deploy-status" => {
+            assert_eq!(args, ["--json"]);
+            let ledger = plangraph_cli::deploy_manifest::report::status_full(&home).unwrap();
+            serde_json::to_value(ledger).unwrap()
         }
         "gh" => forge(&home, &args),
         _ => panic!("{port}"),
@@ -675,6 +759,7 @@ fn arg<'a>(args: &[&'a str], name: &str) -> &'a str {
     args[args.iter().position(|arg| *arg == name).unwrap() + 1]
 }
 
+/// Reply to forge reads with the exact PR head or merge group the tick requested.
 fn forge(home: &Path, args: &[&str]) -> Value {
     let joined = args.join(" ");
     append(home, "forge-calls", &joined);
@@ -731,10 +816,17 @@ fn forge(home: &Path, args: &[&str]) -> Value {
         return json!({"checks":[{"context":"ci-gate","app_id":1}]});
     }
     if joined.contains("check-runs") {
+        let endpoint = joined.split_once("commits/").unwrap().1;
+        let sha = endpoint.split('/').next().unwrap();
+        if prior()["head"]["sha"] != sha {
+            return json!({"check_runs":[]});
+        }
         return json!({"check_runs":[{"head_sha":prior()["head"]["sha"],"name":"ci-gate",
             "id":53,"check_suite":{"id":11},"app":{"id":1,"slug":"github-actions"},"status":"completed","conclusion":"success"}]});
     }
-    if joined.contains("event=pull_request&") {
+    if joined.contains("actions/runs?head_sha=") && !joined.contains("event=merge_group") {
+        let head = prior()["head"]["sha"].as_str().unwrap().to_owned();
+        assert!(joined.contains(&format!("head_sha={head}&")), "{joined}");
         return json!({"workflow_runs":[{"id":19,"run_attempt":2,"head_sha":prior()["head"]["sha"],
             "head_branch":BRANCH,"event":"pull_request","pull_requests":[{"number":NUMBER}],
             "check_suite_id":11,"status":"completed","conclusion":"success"}]});
@@ -743,14 +835,17 @@ fn forge(home: &Path, args: &[&str]) -> Value {
         return json!({"jobs":[{"check_run_url":"https://example.invalid/repos/demo/repo/check-runs/53"}]});
     }
     if joined.contains("event=merge_group&") {
+        if !joined.contains(&format!("head_sha={}", "f".repeat(40))) {
+            return json!({"workflow_runs":[]});
+        }
         return json!({"workflow_runs":[{"id":20,"head_sha":"f".repeat(40),"event":"merge_group",
             "path":".github/workflows/tests.yml","status":"completed","conclusion":"success"}]});
     }
     if joined.contains("pullRequests(") {
-        let pull = prior();
-        let rows = if merged {
+        let rows = if merged || !home.join("pull.json").is_file() {
             vec![]
         } else {
+            let pull = prior();
             vec![json!({
                 "number":NUMBER,"title":"Fixture","url":"","body":pull["body"],"isDraft":false,
                 "mergeable":"MERGEABLE","author":{"__typename":"User","login":"writer"},
@@ -762,11 +857,15 @@ fn forge(home: &Path, args: &[&str]) -> Value {
         return data("pullRequests", page(rows));
     }
     if joined.contains("pullRequest(number") {
+        let entry = home
+            .join("enqueued")
+            .exists()
+            .then(|| json!({"id":"MQE_7","position":1}));
         return data(
             "pullRequest",
             json!({"id":"PR_7","state":"OPEN","isDraft":false,
             "headRefOid":prior()["head"]["sha"],"baseRefName":"main",
-            "baseRef":{"target":{"oid":revision("refs/heads/main")}},"mergeQueueEntry":null}),
+            "baseRef":{"target":{"oid":revision("refs/heads/main")}},"mergeQueueEntry":entry}),
         );
     }
     if joined.contains("enqueuePullRequest") {
@@ -777,7 +876,7 @@ fn forge(home: &Path, args: &[&str]) -> Value {
     if joined.contains("mergeQueue(") {
         let rows = if !merged && home.join("enqueued").exists() {
             vec![
-                json!({"pullRequest":{"number":NUMBER,"headRefOid":prior()["head"]["sha"]}, "headCommit":{"oid":"f".repeat(40)}}),
+                json!({"position":1,"pullRequest":{"number":NUMBER,"headRefOid":prior()["head"]["sha"]}, "headCommit":{"oid":"f".repeat(40)}}),
             ]
         } else {
             vec![]

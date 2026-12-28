@@ -31,6 +31,8 @@ local host, tool PATH, and checkpoint inputs.
 
 At startup the service finds unfinished local batch runs and restarts their
 registered supervisor. The original request and state supply the arguments.
+The resumed supervisor uses the local host registry to verify the review
+repository and the saved run state to recover the pending landing step.
 Checkpoint version 2 stages the exact row bytes before publishing their digest.
 A restart completes an interrupted save from the staged bytes. An old-format
 step list is refused before any step is interpreted.
