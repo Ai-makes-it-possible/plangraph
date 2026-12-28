@@ -1,6 +1,6 @@
 // Browser review findings about published data, evidence and safe text.
 import { harbourGroups, harbourItems, plan, pullRow, pullsFile, stamp } from "./support/fixtures.ts"
-import { expect, noSidewaysOverflow, test } from "./support/test.ts"
+import { expect, noSidewaysOverflow, openAgentRows, test } from "./support/test.ts"
 
 const sample = { cpu_percent: 40, ram_available_bytes: 12e9, disk_free_bytes: 2e11 }
 const pulls = (over: Record<string, unknown> = {}) => pullsFile([pullRow(11, { items: ["harbour:STORE-1"] })], over)
@@ -11,6 +11,7 @@ test("23: pages stand without the files they do not need", async ({ app, page })
   await expect(page.locator("main")).toContainText("No data about the plan yet. Items are not linked.")
   await expect(page.getByTestId("pull-row")).toContainText("harbour:STORE-1")
   await app.open("#/now")
+  await openAgentRows(page)
   await expect(page.getByTestId("run")).toContainText("Item harbour:STORE-1")
 
   app.files["plan.json"] = plan(harbourItems())
@@ -19,6 +20,7 @@ test("23: pages stand without the files they do not need", async ({ app, page })
   await page.reload()
   await expect(page.getByTestId("pull-row")).toContainText("Add the frame")
   await app.open("#/now")
+  await openAgentRows(page)
   await expect(page.getByTestId("run")).toContainText("store 1 task")
 })
 
@@ -41,7 +43,8 @@ test("27: the hosts of the fleet stand without any list of agents, and an old li
 
   app.files = { "plan.json": plan(harbourItems(), { agents_view: { generated_at: stamp(7200), hosts: [{ host: "host-old", readable: true, agents: [] }] } }) }
   await page.reload()
-  await expect(page.locator("main")).toContainText("No agents.json. This is the older list inside the plan. Agents as of 2 h 0 min ago.")
+  await expect(page.locator("main")).toContainText("No agents.json. This is the older list inside the plan.")
+  await expect(page.getByText("2 h 0 min ago", { exact: true })).toBeVisible()
 })
 
 test("29: a list that was never complete is not an empty one", async ({ app, page }) => {
@@ -101,15 +104,19 @@ test("WEB-NEXT-NOW: what each host uses and may use, and when it was last reache
   const cards = page.getByTestId("host-card")
   await expect(cards).toHaveCount(2)
   const alpha = cards.filter({ has: page.getByRole("heading", { name: "alpha" }) })
-  for (const text of ["3.5 of 6 cores, machine has 12", "10 of 24 GB memory, machine has 32", "400 of 700 GB disk, machine has 900", "2 of 3 places", "Last contact 5 min ago"]) {
+  for (const text of ["3.5 of 6 cores, machine has 12", "10 of 24 GB memory, machine has 32", "400 of 700 GiB disk, machine has 900 GiB", "2 of 3 places", "Last contact 5 min ago"]) {
     await expect(alpha).toContainText(text)
   }
+  await alpha.getByTestId("host-details").locator("summary").click()
   await expect(alpha.getByRole("progressbar")).toHaveCount(4)
   await expect(alpha.getByRole("progressbar").first()).toHaveAttribute("aria-valuenow", "58")
   const beta = cards.filter({ has: page.getByRole("heading", { name: "beta" }) })
-  await expect(beta).toContainText("Last contact 2 h 0 min ago")
-  await expect(beta).toContainText("Cores not measured, machine has 8")
-  await expect(beta).toContainText("Places not measured")
+  const betaDetails = beta.getByTestId("host-details")
+  await expect(betaDetails).toHaveJSProperty("open", false)
+  await betaDetails.locator(":scope > summary").click()
+  await expect(betaDetails.getByText("Last contact 2 h 0 min ago")).toBeVisible()
+  await expect(betaDetails.getByText("Cores not measured, machine has 8")).toBeVisible()
+  await expect(betaDetails.getByText("Places not measured")).toBeVisible()
   await expect(beta.getByRole("progressbar")).toHaveCount(0)
   await noSidewaysOverflow(page)
 })

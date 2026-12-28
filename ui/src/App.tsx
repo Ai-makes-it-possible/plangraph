@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { Button } from "@/components/ui/button"
+import { PageTitle } from "@/shell/PageTitle"
+import { openWishCount, wishesByProject, type WishRow } from "@/model/wishes"
+import { useEffect, useMemo, useRef, useState, type RefObject } from "react"
 import { noGroups, phaseKey, projectName, resolvePhase, type GroupsFile } from "@/data/groups"
 import type { Failure, Loaded } from "@/data/load"
 import type { Item, PlanFile } from "@/data/plan"
@@ -9,7 +12,7 @@ import { useData, type Data } from "@/data/useData"
 import { useNewerQuestions } from "@/data/useNewerQuestions"
 import { useAnswers, type Answers } from "@/data/useAnswers"
 import { useOwner, type Owner } from "@/data/useOwner"
-import { navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
+import { hrefOf, navigate, parseHash, projectRoute, redirect, useHash, type Route } from "@/lib/route"
 import { useNow } from "@/lib/useNow"
 import { projectColours } from "@/model/colours"
 import { indexItems } from "@/model/details"
@@ -21,6 +24,7 @@ import { ofProject, OTHER, OTHER_NAME, phaseLabel, phaseTitle, placeOf, plainTit
 import { ALL_PAST, type PastView } from "@/pages/pastView"
 import { Colours } from "@/pages/ProjectMark"
 import type { QuestionsView } from "@/pages/QuestionsPage"
+import type { WishesExit } from "@/pages/useProjectPanelFocus"
 import { lazyPage } from "@/shell/lazyPage"
 import { Note } from "@/shell/Note"
 import { Search } from "@/shell/Search"
@@ -41,18 +45,12 @@ const SettingsPage = lazyPage(() => import("@/pages/SettingsPage").then((m) => m
 
 /** The current page or its breadcrumb trail, with links to parent views. */
 function pathOf(route: Route, groups: GroupsFile, items: Item[]): Crumb[] {
-  if (route.page === "decisions") return route.id === null
-    ? [{ label: "Decisions" }]
-    : [{ label: "Decisions", route: { ...route, id: null } }, { label: route.id }]
-  if (route.page === "now") return [{ label: "Now" }]
-  if (route.page === "pulls") return [{ label: "Pull requests" }]
-  if (route.page === "telemetry") return [{ label: "Telemetry" }]
-  if (route.page === "settings") return [{ label: "Settings" }]
   if (route.page === "questions") {
-    if (route.key === null && route.history) return [{ label: "Questions", route: { page: "questions", key: null } }, { label: "History" }]
-    if (route.key === null) return [{ label: "Questions" }]
+    if (route.key === null) return []
     return [{ label: "Questions", route: { page: "questions", key: null } }, { label: route.key.slice(route.key.indexOf(":") + 1) }]
   }
+  if (route.page !== "project" && route.page !== "item") return []
+  if (route.page === "item") return [{ label: route.key }]
   const path: Crumb[] = [{ label: "Projects", route: { page: "projects" } }]
   if (route.page === "project") {
     const { project, phase, item } = route
@@ -105,6 +103,7 @@ export function App() {
   const { items, learn } = useNewerQuestions(published?.items ?? NO_ITEMS, owner.person, owner.viewer.login)
   // A question that the service has shown to be newer replaces its item here, before anything reads it.
   const plan = useMemo(() => published && { ...published, items }, [published, items])
+  const wishes = useMemo(() => wishesByProject(plan?.items ?? NO_ITEMS), [plan])
   const groups = useMemo(() => (data.groups?.ok ? data.groups.data : noGroups()), [data.groups])
   const { route, moved } = useMemo(() => {
     const asked = parseHash(hash)
@@ -142,6 +141,8 @@ export function App() {
     const item = plan.items.find((i) => i.key === oldKey)
     if (item) redirect(jumpTo(item, groups, { page: "projects" }))
   }, [oldKey, plan, data.groups])
+  const projectWishes = route.page === "project" ? wishes.get(route.project) : undefined
+  const wishesExit = useRef<WishesExit | null>(null)
   return (
     <Locale value={locale}>
     <Colours value={colours}>
@@ -149,6 +150,16 @@ export function App() {
       route={route}
       waiting={waiting}
       path={pathOf(route, groups, plan?.items ?? NO_ITEMS)}
+      pathControls={route.page === "project" && !!projectWishes?.length && (
+        <Button id="project-wishes-trigger" size="lg" variant="ghost" className="ml-auto shrink-0 px-2"
+          aria-expanded={!!route.wishes} onClick={() => {
+            const next = { ...route, wishes: !route.wishes }
+            wishesExit.current = route.wishes ? { address: hrefOf(next), reason: "switch" } : null
+            navigate(next)
+          }}>
+          Wishes ({locale.number(openWishCount(projectWishes))})
+        </Button>
+      )}
       generated={plan?.generated ?? null}
       keeperReadAt={plan?.keeperReadAt ?? null}
       headSeq={plan?.headSeq ?? null}
@@ -169,7 +180,7 @@ export function App() {
       }
     >
       <div key={owner.person} className="flex h-full flex-col">
-        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now }} />
+        <Page {...{ route, address: hash, picked, data, plan, groups, owner, answers, questions, now, wishes, wishesExit }} />
       </div>
     </Shell>
     </Colours>
@@ -190,10 +201,12 @@ interface PageProps {
   owner: Owner
   answers: Answers
   questions: Question[] | null
+  wishes: Map<string, WishRow[]>
+  wishesExit: RefObject<WishesExit | null>
   now: number
 }
 
-function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now }: PageProps) {
+function Page({ route, address, picked, data, plan, groups, owner, answers, questions, now, wishes, wishesExit }: PageProps) {
   /** What the list of questions is narrowed to; it lasts while one of them is open. */
   const view = useState<QuestionsView>({ project: null, show: "all" })
   const pastView = useState<PastView>(ALL_PAST)
@@ -205,7 +218,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
   }, [route])
   const planNote = !data.plan ? "Loading the plan…" : data.plan.ok ? null : unavailable(data.plan, "the plan", "plan.json")
   const unread = plan && plan.unreadable > 0 && <Note>{plan.unreadable} entries of plan.json could not be read and are not shown.</Note>
-  if (route.page === "telemetry") return <TelemetryPage />
+  if (route.page === "telemetry") return <TelemetryPage groups={groups} agents={data.agents?.ok ? data.agents.data : plan?.agentsView ?? undefined} />
   // The settings come from their own file.
   if (route.page === "settings") {
     return (
@@ -231,7 +244,10 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
     )
   }
   // Names, hidden projects and grouping come from the groups file, so these pages wait for it.
-  if (!plan || !data.groups) return <Note>{planNote ?? "Loading the groups…"}</Note>
+  if (!plan || !data.groups) {
+    const title = route.page === "projects" ? "Projects" : route.page === "questions" ? "Questions" : route.page === "decisions" ? "Decisions" : null
+    return <>{title && <div className="px-3 pt-3"><PageTitle>{title}</PageTitle></div>}<Note>{planNote ?? "Loading the groups…"}</Note></>
+  }
   return (
     <>
       {!data.groups.ok && <GroupsNote reason={data.groups.reason} />}
@@ -239,7 +255,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
       {unread}
       <div className="min-h-0 flex-1 overflow-auto">
         {route.page === "project" ? (
-          <ProjectPage key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
+          <ProjectPage wishes={wishes.get(route.project)} wishesExit={wishesExit} key={route.project} address={address} picked={picked} items={plan.items} groups={groups}
             deployment={plan.deploymentProgress.get(route.project)} route={route} answers={owner.state ? savedKeys(owner.state) : undefined} />
         ) : route.page === "questions" ? (
           route.key === null && route.history ? (
@@ -254,7 +270,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
         ) : route.page === "item" ? (
           !plan.items.some((i) => i.key === route.key) && <Note>There is no item {route.key} in the plan.</Note>
         ) : (
-          <ProjectList items={plan.items} groups={groups} owner={owner} deployment={plan.deploymentProgress} />
+          <ProjectList wishes={wishes} items={plan.items} groups={groups} owner={owner} deployment={plan.deploymentProgress} />
         )}
       </div>
     </>

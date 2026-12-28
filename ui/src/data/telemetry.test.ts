@@ -52,3 +52,9 @@ describe("telemetry presentation", () => {
     expect(chartRows(ci, all, today, today)[0]?.value).toBeNull()
   })
 })
+
+it.each([HOUR, DAY])("exports only rows whose starts are inside the half-open range (%s)", (step) => {
+  const rows = [0, 1, 2, 3].map((i) => ({ at: today + i * step, until: null, label: "Sample", value: i, samples: 1 }))
+  const csv = telemetryCsv(rows, step, { from: today + step, to: today + 3 * step })
+  expect(csv.trim().split("\r\n").slice(1).map((line) => line.split(",").at(-2))).toEqual(["1", "2"])
+})

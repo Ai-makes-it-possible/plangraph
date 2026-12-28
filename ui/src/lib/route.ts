@@ -12,6 +12,7 @@ export type ProjectRoute = {
   item: string | null
   /** The items of the phase are shown as a graph, not as a list. */
   graph: boolean
+  wishes?: boolean
 }
 
 export type DecisionFilters = {
@@ -143,6 +144,7 @@ export function parseHash(hash: string): Route {
     phase: params.has("phase") ? decode(params.get("phase")!) : null,
     item: value("item"),
     graph: params.get("view") === "graph",
+    ...(params.get("wishes") === "1" && { wishes: true }),
   }
 }
 
@@ -175,6 +177,7 @@ export function hrefOf(route: Route): string {
     route.phase !== null ? `phase=${e(route.phase)}` : "",
     route.item !== null ? `item=${e(route.item)}` : "",
     route.graph ? "view=graph" : "",
+    route.wishes ? "wishes=1" : "",
   ].filter(Boolean)
   return `#/project/${e(route.project)}${query.length ? `?${query.join("&")}` : ""}`
 }
@@ -247,8 +250,11 @@ export function moveOldQuery() {
   dispatchEvent(new HashChangeEvent("hashchange"))
 }
 
+/** Read the current address without installing any navigation observers. */
+export const useHashValue = () => useSyncExternalStore(subscribe, () => location.hash)
+
 export function useHash(): string {
-  const hash = useSyncExternalStore(subscribe, () => location.hash)
+  const hash = useHashValue()
   useEffect(markSteps, [])
   useEffect(moveOldQuery, [])
   // Read anew: the step above may have changed the address since `hash` was read.
