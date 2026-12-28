@@ -326,7 +326,7 @@ fn a_refused_stop_is_no_success() {
 }
 
 #[test]
-fn the_shadow_stops_nothing_and_writes_each_run_once() {
+fn the_shadow_reports_stops_without_writing_the_live_stop_log() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();
     for _ in 0..2 {
@@ -337,14 +337,10 @@ fn the_shadow_stops_nothing_and_writes_each_run_once() {
         assert_eq!(waited, 0);
     }
     assert!(forge.cancelled.is_empty());
-    assert_eq!(log(home.path()), 3);
-    let saved = fs::read_to_string(super::state::dir(home.path()).join("stops.jsonl")).unwrap();
-    assert!(saved
-        .lines()
-        .all(|line| serde_json::from_str::<Value>(line).unwrap()["mode"] == "shadow"));
+    assert_eq!(log(home.path()), 0);
     let (_, read, _) = step_with_modes(&mut forge, home.path(), true, false);
     read.unwrap();
-    assert_eq!(log(home.path()), 6);
+    assert_eq!(log(home.path()), 3);
 }
 
 #[test]

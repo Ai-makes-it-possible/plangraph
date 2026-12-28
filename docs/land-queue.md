@@ -18,10 +18,10 @@ mismatched receipt makes that candidate unreadable.
 Older receipts that lack the writer-family binding remain readable as chain
 records. The queue requires that binding for review evidence.
 
-Without `PG_LAND_QUEUE_MODE=act`, the shadow tick reports its decisions to standard output,
-`last.json` and `shadow.jsonl`. Both modes fetch main and missing pull request heads.
-Observations carry their mode, and live ticks use the refusal history of live
-observations. Act ticks own queue and handover receipts.
+Without `PG_LAND_QUEUE_MODE=act`, the shadow tick reports its decisions to standard
+output and appends them to `shadow.jsonl`. It uses the shared `tick.lock`.
+Both modes can update the local Git checkout when fetching main or missing
+pull request heads. Live ticks own `last.json`, refusal history, queue and handover receipts.
 Configure the act scope
 and the unit's queue token using `deploy/systemd/land-queue.env.example`.
 In act mode the tick can also renew the runner pool. See
@@ -128,15 +128,16 @@ runs, branches, the queue or the pull request cannot be read, nothing is stopped
 once more right before each cancel; a cancel is written to `cancelled-queue-runs.json` before it
 is sent. The token must be allowed to cancel runs.
 
-Both modes report cancellation candidates and log the mode, head, reason and outcome in
-`stops.jsonl`. Each mode logs a preview once per run. Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable
+Both modes report cancellation candidates. Live ticks write the head, reason and outcome to
+`stops.jsonl` and log a preview once per run. Shadow ticks include cancellation previews
+in `shadow.jsonl`. Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable
 cancellation independently of queue selection.
 
 ## State
 
 All files are in `~/.local/state/plangraph/land-queue/`.
 
-- `last.json`: time, mode, unreadable sources and per pull request its refusals, `queued` and
+- `last.json`: live tick time, mode, unreadable sources and per pull request its refusals, `queued` and
   `in_queue`. An act tick also reports which PRs outside the selector would queue.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
@@ -151,7 +152,7 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 `merge-queue`, `required-checks`, `keeper-items`, `run-records`, `main-state`, `main-not-fetched`,
 `queued-json`, `order-file`, `gate-paths`, `writer-families`, `token` or `enqueue`. `merge-runs`
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
-`landing.queue` raises one alarm while the last tick names one or `last.json` is older than
+`landing.queue` raises one alarm while the last live tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
 
 ## Native batch handovers
@@ -175,8 +176,9 @@ The tick reads GitHub for each selected handover and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. If the head moves, the controller records
-an ended handover with the reviewed and replacement heads. The replacement
-is judged under the ordinary rules for its own head and the configured selector.
+the move with the reviewed and replacement heads. The replacement is judged
+using its own votes and the configured selector. If GitHub reports the reviewed
+head again, its existing handover applies.
 A saved merge also settles duplicate
 handovers if a fresh pull request read is unavailable. A failed merge group keeps
 its PR out of the queue and reports the available check or workflow evidence.

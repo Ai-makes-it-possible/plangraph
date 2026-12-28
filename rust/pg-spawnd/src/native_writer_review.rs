@@ -1,5 +1,5 @@
 //! Native writer reviews, short gates and exact-head evidence.
-use super::{context, review_group, Host};
+use super::{context, review_group, review_route::pair_shortage, Host};
 use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
@@ -658,23 +658,37 @@ impl Host {
         let stderr = String::from_utf8_lossy(&printed.stderr);
         let record = printed_record(&String::from_utf8_lossy(&printed.stdout));
         if batch && !printed.status.success() {
-            let reason = [
-                "seat_queue_timeout",
-                "seat_leg_limited",
-                "seat_evidence_stale",
-                "no_ready_host",
-                "no eligible leg",
-                "not_served_on_host",
-                "base_stale",
-            ]
-            .into_iter()
-            .find(|reason| {
-                stderr.contains(reason)
-                    || record.as_ref().is_some_and(|row| {
-                        [&row["reason"], &row["error"]]
-                            .iter()
-                            .any(|value| value.as_str().is_some_and(|text| text.contains(reason)))
-                    })
+            let pair_refusal = pair
+                .then(|| {
+                    stderr
+                        .lines()
+                        .chain(record.iter().flat_map(|row| {
+                            [row["reason"].as_str(), row["error"].as_str()]
+                                .into_iter()
+                                .flatten()
+                        }))
+                        .find(|reason| pair_shortage(reason))
+                })
+                .flatten();
+            let reason = pair_refusal.or_else(|| {
+                [
+                    "seat_queue_timeout",
+                    "seat_leg_limited",
+                    "seat_evidence_stale",
+                    "no_ready_host",
+                    "no eligible leg",
+                    "not_served_on_host",
+                    "base_stale",
+                ]
+                .into_iter()
+                .find(|reason| {
+                    stderr.contains(reason)
+                        || record.as_ref().is_some_and(|row| {
+                            [&row["reason"], &row["error"]].iter().any(|value| {
+                                value.as_str().is_some_and(|text| text.contains(reason))
+                            })
+                        })
+                })
             });
             if let Some(reason) = reason {
                 // A definitive refusal ends an unstarted dispatch. If a seat exists,
@@ -692,7 +706,8 @@ impl Host {
                 } else {
                     ("deferred_to_batch_seat", reason)
                 };
-                return Ok(json!({"status":status,"head":head,"reason":reason}));
+                return Ok(json!({"status":status,"head":head,"batch_review_pair":pair,
+                    "reason":pg_worker_core::redact::redact(reason)}));
             }
         }
         if printed.status.code() == Some(10) {

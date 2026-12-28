@@ -326,27 +326,6 @@ impl StepActions for Actions {
         self.restore_checkpoint(steps)
     }
 
-    /// Return only the epochs from this run's saved claim.
-    fn refuse_old_checkpoint(&mut self, reason: &str) -> Result<(), String> {
-        if self.services.uses_launcher_admission() {
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
-            let path = self.host.record_path.with_file_name("native-request.json");
-            let request = crate::native_writer_scope::read_verified_request(&self.record, &path)?;
-            super::abort_batch_launch(
-                &self.host.state,
-                &self.host.run_id,
-                &request["card"],
-                &self.items,
-                reason,
-                deadline,
-            )
-        } else if let Some(grants) = self.services.saved_standalone_grants(&self.items)? {
-            self.services.release_claims(&grants, None)
-        } else {
-            Ok(())
-        }
-    }
-
     fn recover_attempt(&mut self, step: &str) -> Result<bool, String> {
         // Writer turns independently fence their launch and save proof before publishing.
         Ok(matches!(

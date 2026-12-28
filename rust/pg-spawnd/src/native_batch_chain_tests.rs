@@ -124,7 +124,9 @@ fn native_batch_checked_head_reaches_review_and_vote() {
         "native_batch_checked_head_reaches_review_and_vote",
         "accept",
         |actions| {
+            use std::os::unix::fs::MetadataExt;
             let (head, _, stamp) = first_head(actions);
+            let original_stamp = fs::File::open(&stamp).unwrap();
             let write = actions
                 .host
                 .record_path
@@ -146,6 +148,59 @@ fn native_batch_checked_head_reaches_review_and_vote() {
             let accepted = decided(actions.review_attempt(&head, &stamp).unwrap());
             assert!(matches!(accepted.verdict, Verdict::Accept));
             check_vote(actions, &head, 2);
+            assert_eq!(
+                fs::metadata(stamp).unwrap().ino(),
+                original_stamp.metadata().unwrap().ino()
+            );
+        },
+    );
+}
+
+/// The exact draft from an earlier push becomes ready with the current vote.
+#[test]
+fn batch_recovers_the_exact_draft_without_creating_another_pull_request() {
+    isolated(
+        "batch_recovers_the_exact_draft_without_creating_another_pull_request",
+        "accept",
+        |actions| {
+            let (head, _, stamp) = first_head(actions);
+            decided(actions.review_attempt(&head, &stamp).unwrap());
+            stage::reached(&mut actions.record, stage::Reached::Pushed, &head);
+            let body = actions.pull_request_body(&head).unwrap();
+            let root = &actions.host.state;
+            let mut pull = json!({"number":7,"state":"open","draft":true,"body":"legacy draft",
+                "head":{"sha":head,"ref":"lane/fixture","repo":{"full_name":"demo/repo"}},
+                "base":{"ref":"main","repo":{"full_name":"demo/repo"}}});
+            fs::write(root.join("draft"), pull.to_string()).unwrap();
+            pull["body"] = json!(body);
+            fs::write(root.join("edited-draft"), pull.to_string()).unwrap();
+            pull["draft"] = json!(false);
+            fs::write(root.join("ready"), pull.to_string()).unwrap();
+            fs::write(root.join("expected-body"), &body).unwrap();
+            write_private_executable(
+                root.join("tools/gh"),
+                r#"#!/bin/sh
+cd "$PG_BATCH_CHAIN_FIXTURE" || exit 98
+case "$*" in
+  'api --method GET --paginate repos/demo/repo/pulls '*)
+    printf '['; cat draft; printf ']';;
+  'api repos/demo/repo/pulls/7')
+    if [ -f promoted ]; then cat ready
+    elif [ -f edited ]; then cat edited-draft
+    else cat draft; fi;;
+  'pr edit 7 --repo demo/repo --body '*)
+    [ "$7" = "$(cat expected-body)" ] && touch edited;;
+  'pr ready 7 --repo demo/repo')
+    [ -f edited ] && touch promoted;;
+  *) exit 99;;
+esac
+"#,
+            );
+            assert_eq!(actions.ready_pull_request(&head, &body).unwrap().pr, 7);
+            assert_eq!(
+                actions.verify_pull_request(&head, 7).unwrap()["draft"],
+                false
+            );
         },
     );
 }
@@ -635,15 +690,21 @@ case "$3" in
     route) printf '%s\n' "$5" >> "$PG_BATCH_CHAIN_FIXTURE/review-routes"
     case "$PG_BATCH_REVIEW_CASE:$*" in
         sensitive-unavailable:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
-            printf '%s\n' '{"legs":["fixture-leg"],"review_seats":[{"id":"fixture-leg","family":"anthropic"}],"reasons":["required_review_pair","two distinct review families unavailable"],"error":"two distinct review families unavailable"}'
-            exit 2;;
+            cat "$PG_BATCH_CHAIN_FIXTURE/route.stdout"
+            cat "$PG_BATCH_CHAIN_FIXTURE/route.stderr" >&2
+            exit "$(cat "$PG_BATCH_CHAIN_FIXTURE/route.status")";;
         *'"required_review_pair":true'*)
             printf '%s\n' '{"legs":["fixture-leg","second-leg"],"review_seats":[{"id":"fixture-leg","family":"anthropic"},{"id":"second-leg","family":"google"}],"reasons":["required_review_pair"]}';;
         sensitive*:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
             printf '%s\n' '{"legs":["fixture-leg"],"reasons":["required_review_pair"]}';;
         *) printf '%s\n' '{"legs":["fixture-leg"]}';;
     esac; exit 0;;
-    spawn) export PG_BATCH_REVIEW_CARD="$5";;
+    spawn)
+        if [ "$PG_BATCH_REVIEW_CASE" = sensitive-race ]; then
+            cat "$PG_BATCH_CHAIN_FIXTURE/route.stderr" >&2
+            exit 2
+        fi
+        export PG_BATCH_REVIEW_CARD="$5";;
     *) exit 90;;
 esac
 for arg in "$@"; do

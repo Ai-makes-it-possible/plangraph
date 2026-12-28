@@ -1,6 +1,6 @@
 //! The tick's second step (D-7745): stop the test runs whose result is thrown away, those of a
 //! merge group that left the queue, of an older head of a pull request and of a closed one. The
-//! shadow reports what it would stop. Previews go once per run and mode to `stops.jsonl`.
+//! shadow reports what it would stop in its tick report.
 use super::{pace::WORKFLOW, state, Ctx};
 use crate::ci_watch::{
     github::Github,
@@ -168,7 +168,7 @@ pub(super) fn step(
         if let Stop::Failed(error) = stop {
             row["error"] = json!(crate::pull_requests::public(&error, ctx.home));
         }
-        if !(row["outcome"] == "would-stop" && named.contains(&id)) {
+        if ctx.act && !(row["outcome"] == "would-stop" && named.contains(&id)) {
             if let Err(error) = state::append(&log, &format!("{row}\n")) {
                 unwritten = Some(format!("stops.jsonl: {}", error.kind()));
             }

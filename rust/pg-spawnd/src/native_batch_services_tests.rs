@@ -177,3 +177,54 @@ fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
     };
     assert!(services.renew(&items, &other).is_err());
 }
+
+/// An unresolved heartbeat keeps the old grant for a later attempt, even after a real timeout.
+#[test]
+fn standalone_claim_retries_the_same_epoch_after_timeout_or_outage() {
+    for fault in ["timeout", "unreachable"] {
+        let dir = tempfile::tempdir().unwrap();
+        let services = fixture(dir.path());
+        let grants = [Grant {
+            key: "demo:ONE".into(),
+            epoch: 17,
+        }];
+        let saved = json!({"status":"held","grants":grants}).to_string();
+        fs::write(&services.claim_path, &saved).unwrap();
+        write_private_executable(
+            dir.path().join("pg"),
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+heartbeat-batch)
+  test "$3 $4 $5" = '--claim demo:ONE 17' || exit 97
+  if [ ! -e retry ]; then {fault}; fi
+  printf '%s\n' '{{"results":[{{"key":"demo:ONE","epoch":17,"lease_until":"{LEASE}"}}]}}';;
+*) touch unexpectedly-mutated; exit 99;;
+esac
+"#,
+                fault = if fault == "timeout" {
+                    "sleep 10"
+                } else {
+                    "echo Keeper unreachable >&2; exit 1"
+                },
+            ),
+        );
+        let items = ["demo:ONE".into()];
+        let error = services
+            .claim_until(&items, Some(Instant::now() + Duration::from_millis(250)))
+            .unwrap_err();
+        assert!(
+            error.contains(if fault == "timeout" {
+                "timed out"
+            } else {
+                "Keeper unreachable"
+            }),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&services.claim_path).unwrap(), saved);
+        fs::write(dir.path().join("retry"), []).unwrap();
+        let claim = services.claim(&items).unwrap();
+        assert_eq!(claim.claim, Services::claim_digest(&grants).unwrap().claim);
+        assert!(!dir.path().join("unexpectedly-mutated").exists());
+    }
+}

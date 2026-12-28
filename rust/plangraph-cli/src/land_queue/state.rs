@@ -128,11 +128,13 @@ impl Receipts {
     }
 }
 
-/// Publish the latest tick and append its shadow decisions.
+/// Publish live observations to last.json and append preview decisions to shadow.jsonl.
 pub(crate) fn publish(dir: &Path, tick: &Value, shadow: Option<&Value>) -> Result<(), String> {
-    let line = format!("{tick}\n");
-    crate::atomic::write(&dir.join("last.json"), line.as_bytes())
-        .map_err(|error| format!("last.json: {}", error.kind()))?;
+    if tick["mode"] == "act" {
+        let line = format!("{tick}\n");
+        crate::atomic::write(&dir.join("last.json"), line.as_bytes())
+            .map_err(|error| format!("last.json: {}", error.kind()))?;
+    }
     if let Some(report) = shadow {
         append(&dir.join("shadow.jsonl"), &format!("{report}\n"))
             .map_err(|error| format!("shadow.jsonl: {}", error.kind()))?;
@@ -166,12 +168,9 @@ pub(super) fn refusal_times(
     rows: &mut [Value],
     now: i64,
     unreadable: bool,
-    mode: &str,
+    act: bool,
 ) -> Vec<Value> {
-    let last = fs::read(dir.join("last.json"))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
-        .filter(|last| last["mode"] == mode);
+    let last = act.then(|| live_observation(dir)).flatten();
     let previous = last
         .as_ref()
         .into_iter()
@@ -218,4 +217,12 @@ pub(super) fn refusal_times(
             )
         })
         .collect()
+}
+
+/// Read the last live tick, ignoring a shadow observation left by an older version.
+pub(crate) fn live_observation(dir: &Path) -> Option<Value> {
+    fs::read(dir.join("last.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|last| last["mode"] == "act")
 }

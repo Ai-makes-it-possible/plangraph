@@ -15,12 +15,14 @@ even when work time remains.
 A failed start returns its acquired epochs within the original registration
 deadline. Maintenance defers Keeper calls during startup. To release a claim
 based on a writer outcome, maintenance rereads the owner and checkpoint under
-the supervisor lock and checks landing receipts against that owner's current head.
+the supervisor lock. It verifies the checkpoint's saved inputs and digest and
+checks landing receipts against that owner's current head.
 
 Direct `batch-steps` calls resume a saved run with its launcher admission or
 with both its verified checkpoint and bound standalone `batch-steps-claim.json`.
 A standalone resume uses the saved epochs, including when interruption left
-the epoch file in place before the claim step was saved. A fresh direct start records a
+the epoch file in place before the claim step was saved. A timeout or unreachable
+Keeper keeps those epochs available for retry. A fresh direct start records a
 terminal refusal under that run ID. The supervisor lock protects a takeover before the first saved
 step once the pinned starter exits, including after a status read closes the run,
 while its launcher admission and grant remain valid. A resume with caller-supplied
@@ -46,7 +48,8 @@ Before a review, the runner requires the exact-head fast-check stamp and records
 The writer's checkout and origin must match one repository in the local host's validated registry.
 A base conflict, unavailable review seat or Keeper outage stores the wait and
 releases the writer place without spending a review attempt. Claim maintenance
-reopens a due batch when a writer place is available. A move before dispatch
+reopens a due batch when a writer place is available. When routing requires two
+families, the review waits until both seats can be filled. A move before dispatch
 refreshes the same head's checks on the next pass. Once a reviewer has started, the runner collects its answer
 for the exact head and the originally checked basis. The group's earliest seat
 deadline applies to a completed response, whether printed or recovered.

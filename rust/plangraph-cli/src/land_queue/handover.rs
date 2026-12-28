@@ -233,16 +233,6 @@ fn read_run(
             read_error = Some(format!("handover {run} queue receipt: {error}"));
             None
         });
-    if prior.as_ref().is_some_and(|row| {
-        row.common.state == "ended"
-            && row.common.repository == receipt.common.repository
-            && row.common.batch_id == receipt.common.batch_id
-            && row.common.items == receipt.common.items
-            && row.detail.landing.reviewed_head == receipt.detail.reviewed_head
-            && row.detail.landing.number == receipt.detail.number
-    }) {
-        return Ok(None);
-    }
     let picked = if ctx.selection == Selection::Batches {
         chain_record::read_bound::<Pick>(state, run, owner)
             .unwrap_or_else(|error| {

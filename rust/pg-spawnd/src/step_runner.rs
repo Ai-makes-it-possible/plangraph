@@ -18,8 +18,6 @@ pub use ports::{ReviewAttempt, StageSink, StepActions};
 
 pub const BATCH_REVIEW_TOO_LARGE: &str =
     "batch exceeds the limit of one review; split batch review is unavailable";
-pub const BATCH_REVIEW_PAIR_REQUIRED: &str =
-    "batch review policy requires two independent readers; two families are unavailable";
 pub const REVIEW_TRIES: usize = 3;
 
 enum Attempt {
@@ -252,7 +250,7 @@ impl Runner {
             if let Some(reason) = failure(&row.step).filter(|reason| {
                 (matches!(row.step, Step::Review { .. }) && self.review_exhausted(row, reason))
                     || reason.starts_with("gate timed out:")
-                    || matches!(*reason, BATCH_REVIEW_TOO_LARGE | BATCH_REVIEW_PAIR_REQUIRED)
+                    || *reason == BATCH_REVIEW_TOO_LARGE
             }) {
                 return Some(Outcome::Failed {
                     step: step_name(&row.step),

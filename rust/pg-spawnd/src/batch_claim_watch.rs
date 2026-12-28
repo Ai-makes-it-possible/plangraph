@@ -5,6 +5,7 @@ use super::{
     launch_claim::{self, pending},
 };
 use pg_worker_core::{
+    batch_steps::BatchSteps,
     lockfile,
     run::{
         chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
@@ -180,14 +181,13 @@ fn release_reason(
 
 /// The most recent saved step or activation starts the claim's grace period.
 fn last_saved_step(
-    journal: &Value,
+    journal: Option<&BatchSteps>,
     record: &Value,
     admitted: chrono::DateTime<chrono::Utc>,
 ) -> chrono::DateTime<chrono::Utc> {
-    let step = journal["rows"]
-        .as_array()
-        .and_then(|rows| rows.last()?["stage"]["ended_at_ms"].as_i64())
-        .and_then(chrono::DateTime::from_timestamp_millis);
+    let step = journal
+        .and_then(|steps| steps.rows.last())
+        .and_then(|row| chrono::DateTime::from_timestamp_millis(row.stage.ended_at_ms));
     let started = record["started"]
         .as_f64()
         .and_then(|time| chrono::DateTime::from_timestamp_millis((time * 1_000.0) as i64));
@@ -201,7 +201,7 @@ fn last_saved_step(
 /// Read a decision that reached its last durable batch step before the supervisor disappeared.
 fn saved_decision(
     path: &Path,
-    journal: Value,
+    steps: BatchSteps,
     admission: &Receipt<Admission>,
 ) -> Option<pg_spawnd::step_runner::Outcome> {
     use pg_spawnd::step_runner::{Inputs, Runner};
@@ -219,7 +219,6 @@ fn saved_decision(
         base: admission.detail.base_commit.clone(),
         brief: path.with_file_name("batch-brief.md").to_str()?.into(),
     };
-    let steps = serde_json::from_value(journal).ok()?;
     let limits =
         pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
     Runner::resume(inputs, limits, steps).ok()?.terminal()
@@ -229,8 +228,7 @@ fn saved_decision(
 fn writer_state(
     path: &Path,
     row: Option<&Value>,
-    journal: &Value,
-    before_first_step: bool,
+    journal: Option<BatchSteps>,
     admission: &Receipt<Admission>,
 ) -> WriterState {
     let Some(row) = row else {
@@ -247,7 +245,7 @@ fn writer_state(
         || row["status"]
             .as_str()
             .is_some_and(pg_worker_core::run::record::is_terminal_status);
-    if before_first_step && (terminal || interrupted) {
+    if journal.as_ref().is_none_or(|steps| steps.rows.is_empty()) && (terminal || interrupted) {
         return WriterState::Ended;
     }
     if row["status"] == "cancelled" {
@@ -262,11 +260,11 @@ fn writer_state(
                 && head.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
     if interrupted || written {
-        let last_saved = last_saved_step(journal, row, admission.common.time);
+        let last_saved = last_saved_step(journal.as_ref(), row, admission.common.time);
         if written {
             return WriterState::Written(last_saved);
         }
-        return match saved_decision(path, journal.clone(), admission) {
+        return match journal.and_then(|steps| saved_decision(path, steps, admission)) {
             Some(pg_spawnd::step_runner::Outcome::Queued { .. }) => {
                 WriterState::Written(last_saved)
             }
@@ -284,20 +282,6 @@ fn writer_state(
         return WriterState::Ended;
     }
     WriterState::Active
-}
-
-/// Before the first step, a failed start has no saved work to resume.
-fn not_started(journal: &Value) -> bool {
-    journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
-}
-
-/// Missing journals are normal before startup. An unreadable journal cannot prove that fact.
-fn step_journal(path: &Path) -> Result<Value, String> {
-    match pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json")) {
-        Ok(journal) if journal["rows"].is_array() => Ok(journal),
-        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(Value::Null),
-        _ => Err("writer batch step journal unreadable".into()),
-    }
 }
 
 /// Only locally authored admissions can control Keeper epochs on this machine.
@@ -400,8 +384,9 @@ pub(super) fn maintain(
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
-    let reason_to_release = |owner: Option<&Value>, journal: &Value| {
-        let writer = writer_state(path, owner, journal, not_started(journal), &admission);
+    let reason_to_release = |owner: Option<&Value>| -> Result<Option<&'static str>, String> {
+        let journal = pg_spawnd::batch_steps_cli::claim_checkpoint(path, owner, &admission)?;
+        let writer = writer_state(path, owner, journal, &admission);
         let current = owner.and_then(|row| row["final_head"].as_str());
         let landing = landing
             .as_ref()
@@ -409,18 +394,17 @@ pub(super) fn maintain(
         let queue = queue
             .as_ref()
             .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
-        release_reason(writer, &admission, landing, queue, now)
+        Ok(release_reason(writer, &admission, landing, queue, now))
     };
-    if reason_to_release(record.as_ref(), &step_journal(path)?).is_some() {
+    if reason_to_release(record.as_ref())?.is_some() {
         let Some(_supervisor) = crate::writer_control::try_supervisor_guard(path)? else {
             return Ok(());
         };
-        let journal = step_journal(path)?;
         let owner = read_owner()?;
         if !local_owner(owner.as_ref()) {
             return Ok(());
         }
-        if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
+        if let Some(reason) = reason_to_release(owner.as_ref())? {
             release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
@@ -434,7 +418,7 @@ pub(super) fn maintain(
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
+    let live = service.renewed_grants(&items, &grants, None)?;
     if live.len() < grants.len() {
         for grant in live {
             service.release(grant, None)?;
@@ -602,6 +586,7 @@ mod tests {
                 false,
                 true,
             ),
+            ("moved", "completed", true, true, Some("ended"), false, true),
             (
                 "refused",
                 "failed",
@@ -644,6 +629,7 @@ mod tests {
             ("cancelled", "cancelled", true, true, None, false, true),
             ("signalled", "failed", false, false, None, true, false),
             ("failed", "failed", true, false, None, false, true),
+            ("unbound", "failed", true, false, None, false, false),
             ("blocked", "failed", false, false, None, false, true),
             (
                 "repair-rounds-used-up",
@@ -714,6 +700,7 @@ mod tests {
                         + 1
                 });
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
+                    "repo":state, "cwd":dir.join("worktree"),
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
                     "supervisor_pid": starter, "supervisor_pid_start": stale_start,
                     "registration_starter_pid": starter, "registration_starter_start": stale_start,
@@ -725,6 +712,7 @@ mod tests {
                 || matches!(
                     case,
                     "merged"
+                        | "moved"
                         | "refused"
                         | "handed-over"
                         | "finished"
@@ -733,6 +721,7 @@ mod tests {
                         | "no-head"
                         | "cancelled"
                         | "failed"
+                        | "unbound"
                         | "blocked"
                         | "repair-rounds-used-up"
                         | "old-head"
@@ -745,11 +734,10 @@ mod tests {
                 } else {
                     now - chrono::TimeDelta::seconds(31)
                 };
-                fs::write(
-                    dir.join("batch-steps.json"),
-                    json!({"rows":[{"stage":{"ended_at_ms":step.timestamp_millis()}}]}).to_string(),
-                )
-                .unwrap();
+                save_steps_fixture(state, &dir, &base, step.timestamp_millis());
+                if case == "unbound" {
+                    fs::remove_file(dir.join("batch-steps-inputs.json")).unwrap();
+                }
                 fs::create_dir(dir.join("worktree")).unwrap();
                 fs::write(dir.join("worktree/uncommitted"), "writer edit").unwrap();
             }
@@ -778,14 +766,18 @@ mod tests {
             if let Some(queue) = queue {
                 let mut common = admission.common.clone();
                 common.state = queue.into();
-                common.reason = (queue == "refused").then_some("fixture refusal".into());
+                common.reason = match queue {
+                    "refused" => Some("fixture refusal".into()),
+                    "ended" => Some("head-moved".into()),
+                    _ => None,
+                };
                 chain_record::write(
                     state,
                     &Receipt {
                         common,
                         detail: LandingQueue {
                             landing,
-                            replacement_head: None,
+                            replacement_head: (queue == "ended").then(|| "5".repeat(40)),
                         },
                     },
                 )
@@ -850,7 +842,9 @@ esac
             }
             for _ in 0..2 {
                 let result = maintain(state, run, &path, now, service);
-                if case == "keeper-offline" {
+                if case == "unbound" {
+                    assert!(result.unwrap_err().contains("unbound batch checkpoint"));
+                } else if case == "keeper-offline" {
                     assert!(result.unwrap_err().contains("heartbeat-batch"));
                 } else {
                     result.unwrap();
@@ -877,6 +871,9 @@ esac
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
                 }
+            } else if case == "unbound" {
+                assert_eq!(saved, admission);
+                assert!(calls.is_err());
             } else {
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
@@ -886,5 +883,34 @@ esac
                 );
             }
         }
+    }
+
+    /// Bind a real saved claim row so the watcher can use its time and state.
+    fn save_steps_fixture(repo: &Path, dir: &Path, base: &str, ended: i64) {
+        use sha2::{Digest, Sha256};
+        let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+        let brief = dir.join("batch-brief.md");
+        let request = dir.join("native-request.json");
+        let steps = dir.join("batch-steps.json");
+        let origin = "https://example.invalid/demo/repo.git";
+        let prompt = "fixture";
+        let request_bytes = json!({"prompt":prompt,"card":{"batch_steps":{
+            "origin":origin,"batch_key":"fixture"
+        }}})
+        .to_string();
+        let step_bytes = json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":[{
+            "step":{"type":"claim","items":["demo:ONE"],"result":{"status":"completed","output":{"claim":"fixture"}}},
+            "stage":{"step_index":0,"attempt":1,"started_at_ms":ended,"ended_at_ms":ended}
+        }]}).to_string();
+        fs::write(&brief, prompt).unwrap();
+        fs::write(&request, &request_bytes).unwrap();
+        fs::write(&steps, &step_bytes).unwrap();
+        fs::write(dir.join("batch-steps-inputs.json"), json!({
+            "files":{"repo":repo,"request":request,"request_sha256":hash(request_bytes.as_bytes()),
+                "steps":steps,"brief":brief,"brief_sha256":hash(prompt.as_bytes())},
+            "batch_key":"fixture","repo_slug":"demo/repo","origin":origin,"run_id":"run-fixture",
+            "host":"fixture","lane":"refs/heads/lane/fixture","items":["demo:ONE"],"base":base,
+            "worktree":dir.join("worktree"),"steps_sha256":hash(step_bytes.as_bytes())
+        }).to_string()).unwrap();
     }
 }

@@ -165,7 +165,28 @@ impl Actions {
                     .ok_or("created pull request is not visible")?
             }
         };
-        let found = self.verify_pull_request(head, pr)?;
+        let recovered_draft = self.record["pipeline_progress"]
+            == serde_json::json!({"stage":"pushed","head":head})
+            && self.record["pull_request"].is_null();
+        let mut found = self.read_pull(head, pr, recovered_draft)?;
+        if found["draft"] == true {
+            // Version 1 saved the pushed milestone before it published the push row.
+            let slug = self.services.repo.clone();
+            let number = pr.to_string();
+            self.renew()?;
+            self.gh(&["pr", "edit", &number, "--repo", &slug, "--body", body])?;
+            found = self.read_pull(head, pr, true)?;
+            Self::verify_body(pr, &found, body)?;
+            self.renew()?;
+            self.gh(&["pr", "ready", &number, "--repo", &slug])?;
+            found = self.verify_pull_request(head, pr)?;
+        }
+        Self::verify_body(pr, &found, body)?;
+        Ok(Push { pr })
+    }
+
+    /// Confirm that the forge retained all exact item and vote lines.
+    fn verify_body(pr: u64, found: &Value, body: &str) -> Result<(), String> {
         let actual = found["body"].as_str().unwrap_or_default();
         if !body
             .lines()
@@ -175,10 +196,11 @@ impl Actions {
                 "pull request #{pr} is missing exact item or review lines from the batch vote"
             ));
         }
-        Ok(Push { pr })
+        Ok(())
     }
 
-    pub(super) fn verify_pull_request(&mut self, head: &str, pr: u64) -> Result<Value, String> {
+    /// Read back the open pull request bound to the admitted branch, base and head.
+    fn read_pull(&mut self, head: &str, pr: u64, allow_draft: bool) -> Result<Value, String> {
         let detail = self.get(&format!("pulls/{pr}"))?;
         let same_repo = |value: &Value| {
             value
@@ -187,7 +209,7 @@ impl Actions {
         };
         if detail["number"] == pr
             && detail["state"] == "open"
-            && detail["draft"] == false
+            && (detail["draft"] == false || allow_draft && detail["draft"] == true)
             && detail["base"]["ref"] == "main"
             && same_repo(&detail["base"]["repo"]["full_name"])
             && detail["head"]["ref"] == self.shell.config.branch
@@ -196,7 +218,14 @@ impl Actions {
         {
             return Ok(detail);
         }
-        Err(format!("pull request #{pr} does not match the ready admitted repository, main base, branch and head"))
+        Err(format!(
+            "pull request #{pr} does not match the admitted repository, main base, branch and head"
+        ))
+    }
+
+    /// Require that GitHub reports the exact admitted pull request as ready.
+    pub(super) fn verify_pull_request(&mut self, head: &str, pr: u64) -> Result<Value, String> {
+        self.read_pull(head, pr, false)
     }
 
     pub(super) fn wait_for_ci(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {

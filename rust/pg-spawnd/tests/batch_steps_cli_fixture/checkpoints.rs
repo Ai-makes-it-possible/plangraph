@@ -104,70 +104,111 @@ fn standalone_checkpoint_without_its_claim_refuses_before_keeper() {
     assert!(!fixture.root().join("repo/keeper-requested").exists());
 }
 
-/// Retire old checkpoints and return their saved claims without replaying a step.
+/// A bound version 1 resume keeps writer work and asks again only for unbound acceptance.
 #[test]
-fn an_old_steps_file_is_refused_with_its_reason() {
-    use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
+fn version_one_resumes_after_checks_and_repeats_only_the_acceptance() {
+    for mode in ["after-checks", "after-accept"] {
+        let fixture = Fixture::new();
+        fixture.interrupt(mode);
+        let calls = fixture.calls();
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(fixture.steps()).unwrap()).unwrap();
+        saved["version"] = json!(1);
+        // A retired suffix need not be understood in order to resume the checked head.
+        if mode == "after-accept" {
+            saved["rows"].as_array_mut().unwrap().push(json!({
+                "step": {"type":"train_join"}, "stage": {}
+            }));
+        }
+        bind_steps(&fixture, &saved);
+        let receipt = fixture.run("accept");
+        assert_eq!(receipt.json()["outcome"], "queued");
+        let expected = if mode == "after-checks" {
+            &[
+                "review",
+                "fix",
+                "fast_checks",
+                "review",
+                "push",
+                "ci_class",
+                "handover",
+            ][..]
+        } else {
+            &["review", "push", "ci_class", "handover"][..]
+        };
+        assert_eq!(&fixture.calls()[calls.len()..], expected);
+        let resumed = fixture.rows();
+        let retained = if mode == "after-checks" { 4 } else { 7 };
+        assert_eq!(
+            &resumed[..retained],
+            &saved["rows"].as_array().unwrap()[..retained]
+        );
+    }
+}
 
-    const REASON: &str = "saved by an older program version; start the batch again";
-    for launched in [false, true] {
+/// Foreign, damaged, unbound and unreadable-prefix checkpoints leave all grants alone.
+#[test]
+fn an_untrusted_version_one_checkpoint_refuses_without_releasing_claims() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    for (fault, reason) in [
+        ("foreign", "saved batch inputs differ"),
+        ("damaged", "steps file digest differs"),
+        ("unbound", "unbound steps file or intent"),
+        ("prefix", "version 1 checkpoint prefix"),
+    ] {
         let fixture = Fixture::new();
         let (mut command, _) = standalone_resume(&fixture);
-        if launched {
-            super::bind_fixture_admission(&fixture);
-        }
         save_checkpoint(&fixture, 1, true);
         let root = fixture.root();
-        let request = fixture.request();
-        if launched {
-            fs::remove_file(request.with_file_name("batch-steps-claim.json")).unwrap();
+        let binding_path = fixture.steps().with_file_name("batch-steps-inputs.json");
+        let claim_path = fixture.steps().with_file_name("batch-steps-claim.json");
+        let original_claim = fs::read(&claim_path).unwrap();
+        match fault {
+            "foreign" => {
+                let mut binding: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&binding_path).unwrap()).unwrap();
+                binding["run_id"] = json!("run-other");
+                fs::write(binding_path, binding.to_string()).unwrap();
+            }
+            "damaged" => {
+                let mut bytes = fs::read(fixture.steps()).unwrap();
+                bytes.push(b' ');
+                fs::write(fixture.steps(), bytes).unwrap();
+            }
+            "unbound" => fs::remove_file(binding_path).unwrap(),
+            "prefix" => {
+                let mut steps: serde_json::Value =
+                    serde_json::from_slice(&fs::read(fixture.steps()).unwrap()).unwrap();
+                steps["rows"][0]["step"]["type"] = json!("unknown");
+                bind_steps(&fixture, &steps);
+            }
+            _ => unreachable!(),
         }
-        let saved: Vec<_> = [
-            "batch-steps-inputs.json",
-            "batch-steps-claim.json",
-            "native-request.json",
-        ]
-        .iter()
-        .map(|name| request.with_file_name(name))
-        .chain([fixture.steps()])
-        .filter(|path| path.exists())
-        .map(|path| {
-            let bytes = fs::read(&path).unwrap();
-            (path, bytes)
-        })
-        .collect();
-        fs::create_dir(root.join("worktree")).unwrap();
-        fs::write(root.join("worktree/existing"), "unchanged").unwrap();
         write_private_executable(
             root.join("bin/pg"),
-            r#"#!/bin/sh
-test "$1" = release || exit 99
-printf '%s %s\n' "$3" "$PG_EPOCH" >> "$HOME/released"
-printf '{}'
-"#,
+            "#!/bin/sh\ntouch keeper-requested\nexit 99\n",
         );
         let output = command.output().unwrap();
-        assert_eq!(output.status.code(), Some(2), "{launched}: {output:?}");
-        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), REASON);
-        assert_eq!(
-            fs::read_to_string(root.join("released")).unwrap(),
-            "demo:ONE 7\n"
+        assert_eq!(output.status.code(), Some(2), "{fault}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{fault}: {output:?}"
         );
-        for (path, bytes) in saved {
-            assert_eq!(fs::read(path).unwrap(), bytes);
-        }
-        assert_eq!(
-            fs::read_to_string(root.join("worktree/existing")).unwrap(),
-            "unchanged"
-        );
-        assert_eq!(fs::read_dir(root.join("worktree")).unwrap().count(), 1);
-        if launched {
-            let admission = chain_record::read::<chain_record::Admission>(root, "run-fixture")
-                .unwrap()
-                .unwrap();
-            assert_eq!(admission.common.state, "released");
-        }
+        assert!(!root.join("repo/keeper-requested").exists());
+        assert_eq!(fs::read(claim_path).unwrap(), original_claim);
     }
+}
+
+/// Publish fixture bytes with the matching checkpoint digest.
+fn bind_steps(fixture: &Fixture, steps: &serde_json::Value) {
+    use sha2::{Digest, Sha256};
+    let path = fixture.steps().with_file_name("batch-steps-inputs.json");
+    let mut binding: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let bytes = serde_json::to_vec(steps).unwrap();
+    binding["steps_sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+    fs::write(fixture.steps(), bytes).unwrap();
+    fs::write(path, binding.to_string()).unwrap();
 }
 
 /// A checkpoint at the claim boundary ignores obsolete input and uses the saved epoch.

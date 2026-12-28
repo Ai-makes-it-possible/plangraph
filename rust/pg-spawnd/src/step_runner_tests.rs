@@ -593,12 +593,24 @@ fn shell_steps_create_the_worktree_and_publish_its_exact_green_receipt() {
         .unwrap();
     assert!(commit.status.success(), "{commit:?}");
     let head = pg_worker_core::git::git(root, &["rev-parse", "HEAD"]).unwrap();
-    let check = pg_worker_core::fast_check_stamp::Check {
-        label: "fixture-check".into(),
-        rc: 0,
-        seconds: 0.0,
-    };
-    let stamp = pg_worker_core::fast_check_stamp::publish(root, &head, &[check]).unwrap();
+    let checks = [(1, "check-a"), (2, "check-b")].map(|(index, label)| {
+        let started = std::time::Instant::now();
+        let result = pg_worker_core::check::run_check(
+            &format!("printf '%s\\n' '{label}'"),
+            root,
+            std::time::Duration::from_secs(10),
+            10,
+        )
+        .unwrap();
+        assert!(result.passed(), "{result:?}");
+        assert_eq!(result.tail.trim(), label);
+        pg_worker_core::fast_check_stamp::Check {
+            label: format!("{index}-{label}"),
+            rc: result.exit_code.unwrap(),
+            seconds: started.elapsed().as_secs_f64(),
+        }
+    });
+    let stamp = pg_worker_core::fast_check_stamp::publish(root, &head, &checks).unwrap();
     let created = steps.worktree(BASE).unwrap();
     assert_eq!(created.worktree, dir.path().join("wt").to_string_lossy());
     assert!(steps
@@ -618,6 +630,33 @@ fn shell_steps_create_the_worktree_and_publish_its_exact_green_receipt() {
     assert!(log.contains(&format!(
         "git --no-replace-objects push --atomic --no-follow-tags --force-with-lease={designated}: origin {head}:refs/heads/lane/x {oid}:{designated}"
     )));
+    let receipt = std::fs::read_to_string(stamp).unwrap();
+    assert!(receipt.starts_with(&format!("head {head}\nresult green\n")));
+    for label in ["1-check-a", "2-check-b"] {
+        assert!(
+            receipt.contains(&format!("check {label} rc=0 wall=")),
+            "{receipt}"
+        );
+    }
+    let mut created = false;
+    let pr = draft_pr(
+        "lane/x",
+        Some("main"),
+        "fixture",
+        "checked",
+        |argv| match &argv[2..] {
+            [verb, ..] if verb == "view" && created => Ok("42\n".into()),
+            [verb, ..] if verb == "view" => Err("no pull request".into()),
+            [verb, draft, ..] if verb == "create" && draft == "--draft" => {
+                created = true;
+                Ok(String::new())
+            }
+            _ => panic!("{argv:?}"),
+        },
+    )
+    .unwrap();
+    assert!(created);
+    assert_eq!(pr, 42);
 }
 
 #[test]

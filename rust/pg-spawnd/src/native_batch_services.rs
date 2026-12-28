@@ -153,6 +153,11 @@ impl Services {
 
     /// Validate the launcher receipt or use the standalone runner's existing claim checkpoint.
     pub(super) fn claim(&self, items: &[String]) -> Result<Claim, String> {
+        self.claim_until(items, None)
+    }
+
+    /// Check standalone ownership within the supplied deadline before changing the saved grant.
+    fn claim_until(&self, items: &[String], deadline: Option<Instant>) -> Result<Claim, String> {
         if let Some(admission) = self.read_admission()? {
             if admission.common.state != "admitted" {
                 return Err("launcher claim has been released".into());
@@ -168,18 +173,20 @@ impl Services {
             Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
             None => self.claim_standalone(items)?,
         };
-        // Keeper can replay the original grant response after those epochs were returned.
-        let verified = self.verify(items, &grants).and_then(|()| {
-            if needs_checkpoint {
-                self.save_claim(&ClaimRecord::Held {
-                    grants: grants.clone(),
-                })
-                .map_err(|error| format!("cannot save batch claim: {error}"))?;
-            }
+        // An incomplete or unreachable heartbeat leaves ownership unknown. Keep the saved
+        // grant (or the original request key) so the next attempt asks about the same epochs.
+        let live = self.renewed_grants(items, &grants, deadline)?;
+        let verified = if live.len() != grants.len() {
+            Err("Keeper did not renew every saved epoch".into())
+        } else if needs_checkpoint {
+            self.save_claim(&ClaimRecord::Held {
+                grants: grants.clone(),
+            })
+            .map_err(|error| format!("cannot save batch claim: {error}"))
+        } else {
             Ok(())
-        });
+        };
         if let Err(reason) = verified {
-            Self::validate_grants(items, &grants)?;
             return Err(match self.release_claims(&grants, None) {
                 Ok(()) => reason,
                 Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
@@ -390,7 +397,7 @@ impl Services {
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
-        if self.renewed_grants(items, grants)?.len() == grants.len() {
+        if self.renewed_grants(items, grants, None)?.len() == grants.len() {
             Ok(())
         } else {
             Err("Keeper did not renew every saved epoch".into())
@@ -402,13 +409,14 @@ impl Services {
         &self,
         items: &[String],
         grants: &'a [Grant],
+        deadline: Option<Instant>,
     ) -> Result<Vec<&'a Grant>, String> {
         Self::validate_grants(items, grants)?;
         let mut command = self.keeper("heartbeat-batch");
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
-        let (code, answer) = invoke(command, 120, "heartbeat-batch")?;
+        let (code, answer) = invoke_keeper(command, 120, deadline, "heartbeat-batch")?;
         if !matches!(code, 0 | 2) {
             return Err("Keeper did not renew every saved epoch".into());
         }

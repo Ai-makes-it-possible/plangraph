@@ -199,10 +199,9 @@ fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     );
     assert_eq!(record["pulls"][1]["in_queue"], true, "{record}");
     assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
-    for name in ["last.json", "shadow.jsonl"] {
-        let log = fs::read_to_string(fixture.state(name)).unwrap();
-        assert_eq!(serde_json::from_str::<Value>(log.trim()).unwrap(), record);
-    }
+    let log = fs::read_to_string(fixture.state("shadow.jsonl")).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(log.trim()).unwrap(), record);
+    assert!(!fixture.state("last.json").exists());
     assert!(!fixture.state("checks.json").exists());
 
     // A refusal of the deployment guard is a refusal of the head, and leaves no `sent`.
@@ -228,6 +227,32 @@ fn shadow_refusals_do_not_set_live_refusal_times() {
         fixture.run(true).unwrap()["pulls"][0]["refusal_since"]["no-vote"],
         fixture.now
     );
+}
+
+/// A shadow tick between live ticks preserves the first refusal times.
+#[test]
+fn live_refusals_survive_a_shadow_tick() {
+    let mut fixture = Fixture::new();
+    fit(&mut fixture, 1, "src/queued.txt");
+    fixture.pull(2, &[("src/unreviewed.txt", "unreviewed\n")]);
+    fixture.run(true).unwrap();
+    fixture.now += 60;
+    let first = fixture.run(true).unwrap();
+    assert_eq!(refusals(&first, 1), ["queued-before"]);
+    assert_eq!(refusals(&first, 2), ["no-vote"]);
+    let last = fs::read(fixture.state("last.json")).unwrap();
+    fixture.now += 60;
+    fixture.run(false).unwrap();
+    assert_eq!(fs::read(fixture.state("last.json")).unwrap(), last);
+    fixture.now += 60;
+    let next = fixture.run(true).unwrap();
+    for (index, reason) in [(0, "queued-before"), (1, "no-vote")] {
+        assert!(first["pulls"][index]["refusal_since"][reason].is_i64());
+        assert_eq!(
+            next["pulls"][index]["refusal_since"][reason],
+            first["pulls"][index]["refusal_since"][reason]
+        );
+    }
 }
 
 #[test]

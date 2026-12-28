@@ -99,7 +99,10 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
         // A launch error before the runner takes over still belongs to the returned run.
         if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
             let current = commands::read_record(&record_path)?;
-            if current["status"] == "running" && current["ended"].is_null() {
+            if current["status"] == "running"
+                && current["ended"].is_null()
+                && current["batch_steps_file"].is_null()
+            {
                 commands::refuse_start(current, &record_path, 6, error.clone())?;
             }
         }
@@ -551,7 +554,8 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
-    record["batch_review_pair"] = json!(card["required_review_pair"] == true);
+    record["batch_review_pair"] =
+        json!(card["required_review_pair"] == true || record["batch_review_pair"] == true);
     record["batch_review_risk_tags"] = card["risk_tags"].clone();
     record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);

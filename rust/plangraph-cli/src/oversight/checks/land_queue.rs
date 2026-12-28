@@ -6,12 +6,9 @@ pub(super) const ID: &str = "landing.queue";
 /// A tick older than this many seconds means the timer does not run.
 const SILENT: i64 = 600;
 
-/// One alarm while the last tick names an unreadable source or is missing, damaged or old.
+/// One alarm while the last live tick names an unreadable source or is missing, damaged or old.
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
-    let last = crate::land_queue::state::dir(ctx.home).join("last.json");
-    let tick = std::fs::read(&last)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    let tick = crate::land_queue::state::live_observation(&crate::land_queue::state::dir(ctx.home));
     let at = tick.as_ref().and_then(|tick| tick["at"].as_i64());
     let unread: Vec<&str> = tick
         .as_ref()

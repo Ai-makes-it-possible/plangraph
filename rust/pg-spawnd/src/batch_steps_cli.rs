@@ -2,6 +2,7 @@
 
 #[path = "batch_steps_state.rs"]
 mod state;
+pub use state::claim_checkpoint;
 
 use crate::{
     lane_guard::valid_key,

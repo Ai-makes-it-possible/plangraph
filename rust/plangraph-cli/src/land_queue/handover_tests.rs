@@ -304,6 +304,33 @@ fn exercise_moved_handover(fresh_vote: bool) {
     assert_eq!(run_record(&path), ended);
 }
 
+/// A temporarily moved head can use its own saved batch vote again when it returns.
+#[test]
+fn a_returning_reviewed_head_can_use_its_handover_again() {
+    let mut fixture = Fixture::new();
+    let old = fit(&mut fixture, 1);
+    let path = hand_over(&fixture, 1, &old, true);
+    let original = fixture.forge.pulls.clone();
+    fixture.forge.pulls.clear();
+    let new = fixture.pull(1, &[("src/new.txt", "new fixture\n")]);
+    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(tick["pulls"][0]["head"], new);
+    assert_eq!(run_record(&path)["state"], "ended");
+    assert!(applied(&fixture).is_empty());
+
+    fixture.forge.pulls = original;
+    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(old);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(tick["pulls"][0]["head"], old);
+    assert_eq!(tick["pulls"][0]["act"], true);
+    assert_eq!(applied(&fixture), [1]);
+}
+
 /// Unset selection preserves ordinary queueing and invalid selection sends nothing.
 #[test]
 fn act_without_a_selector_queues_all_eligible_heads() {

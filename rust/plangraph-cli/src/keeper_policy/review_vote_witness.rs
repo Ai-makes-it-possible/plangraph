@@ -258,8 +258,8 @@ fn passing_answer(answer: &str, explicit: bool) -> bool {
         LazyLock::new(|| Regex::new(r"(?i)^TEST[_-]GAMING:[ \t]*(.*)$").unwrap());
     static NO_GAMING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^no(?:\s+-\s+[^|]+)?$").unwrap());
-    let verdicts = answer
-        .lines()
+    let lines = || pg_worker_core::changelog_docs::text_lines(answer);
+    let verdicts = lines()
         .enumerate()
         .filter_map(|(index, line)| {
             VERDICT
@@ -274,16 +274,32 @@ fn passing_answer(answer: &str, explicit: bool) -> bool {
         .trim_start_matches(['*', '_', '`'])
         .split(|c: char| !c.is_ascii_alphabetic())
         .next();
-    let mut gaming = answer.lines().filter_map(|line| GAMING.captures(line));
-    answer_verdict(&Value::Null, answer) == Some(SeatVerdict::Pass)
-        && (!explicit || matches!(word, Some("pass" | "accept")))
+    let mut gaming = lines().filter_map(|line| GAMING.captures(line));
+    (!explicit || matches!(word, Some("pass" | "accept")))
         && verdicts.iter().all(|(_, value)| value == verdict)
         && gaming
             .next()
             .is_some_and(|caps| NO_GAMING.is_match(caps[1].trim()))
         && gaming.next().is_none()
-        && answer
-            .lines()
+        && lines()
             .skip(last + 1)
             .all(|line| line.trim().is_empty() || GAMING.is_match(line))
+        && answer_verdict(&Value::Null, &lines().collect::<Vec<_>>().join("\n"))
+            == Some(SeatVerdict::Pass)
+}
+
+#[cfg(test)]
+#[test]
+fn witness_refuses_text_after_the_verdict_at_every_python_line_boundary() {
+    for separator in [
+        "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}",
+        "\u{2029}",
+    ] {
+        let verdict = format!("TEST-GAMING: no\nVERDICT: PASS{separator}");
+        assert!(passing_answer(&verdict, true), "{separator:?}");
+        assert!(
+            !passing_answer(&format!("{verdict}more text"), true),
+            "{separator:?}"
+        );
+    }
 }

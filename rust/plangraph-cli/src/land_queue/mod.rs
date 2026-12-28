@@ -130,7 +130,7 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
     }
     handover::record_unreadable(ctx, &handed.unwrap_or_default(), &unread, &mut pulls);
     let mode = if ctx.act { "act" } else { "shadow" };
-    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty(), mode);
+    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty(), ctx.act);
     let mut record = json!({"at": ctx.now, "mode": mode,
         "unreadable": unread, "pulls": pulls, "stops": stopped});
     if !carried.is_empty() {

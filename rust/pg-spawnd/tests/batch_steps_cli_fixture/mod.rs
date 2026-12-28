@@ -262,7 +262,13 @@ pub fn stub() {
         &mut io::stdout().lock(),
         &mut || {
             tick += 1;
-            if mode == "after-review" && rows(&root).len() == 5 {
+            let pause_at = match mode.as_str() {
+                "after-checks" => 4,
+                "after-review" => 5,
+                "after-accept" => 8,
+                _ => usize::MAX,
+            };
+            if rows(&root).len() == pause_at {
                 eprintln!("{PAUSED}{}", std::process::id());
                 unsafe { libc::raise(libc::SIGSTOP) };
                 panic!("fixture barrier was released");
