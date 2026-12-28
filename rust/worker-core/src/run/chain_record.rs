@@ -399,3 +399,30 @@ pub use transport::{import, owned};
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "chain_record_vote_tests.rs"]
+mod batch_vote_tests;
+
+/// The batch identity attached to a completed entry in the writer's existing review store.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatchVoteBinding {
+    pub repository: String,
+    pub item_keys: Vec<String>,
+}
+
+/// The marked review result and the seats it names.
+pub struct BatchVote<'a> {
+    writer_id: &'a str,
+    result: &'a serde_json::Value,
+    pub binding: BatchVoteBinding,
+    pub seats: &'a [serde_json::Value],
+}
+
+#[path = "chain_record_vote.rs"]
+mod batch_vote_record;
+pub use batch_vote_record::{
+    batch_review_answer, batch_vote, batch_vote_entries, judge_batch_vote, names_high,
+    BatchVoteDecision,
+};

@@ -132,3 +132,12 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` raises one alarm while the last tick names one or `last.json` is older than
 10 minutes, and clears it by itself.
+
+## Stored batch votes
+
+For a pull request with a marked batch vote at its exact head, the tick uses the
+stored result of the batch review. It checks the named completed seats against
+the writer families for the head and takes gate coverage from the seats' saved
+answers. A valid refusal adds `high` even when the review reports only MED
+findings. A head without a marked batch result uses the ordinary review records
+and approvals.

@@ -2,7 +2,7 @@
 use super::{
     checks::{self, Answers, Check},
     git,
-    judge::{Facts, Listed, LostTest, Work},
+    judge::{Facts, Listed, LostTest, Votes, Work},
     pace, parts,
     state::Receipts,
     votes::{self, Records},
@@ -149,6 +149,7 @@ struct Read {
     head: String,
     range: git::Range,
     approval: BTreeSet<String>,
+    batch: bool,
 }
 
 /// Read the range and the stored approval of one head.
@@ -163,6 +164,7 @@ fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Resul
         head: head.to_owned(),
         range,
         approval,
+        batch: false,
     })
 }
 
@@ -173,7 +175,16 @@ fn read_pull(
     number: u64,
     head: &str,
 ) -> Result<(Read, Vec<Read>), String> {
-    let own = read_head(ctx, sources, number, head)?;
+    let own = if sources.records.batch.has(ctx.slug, head) {
+        Read {
+            head: head.to_owned(),
+            range: git::range(ctx.repo, number, &sources.main.tip, head)?,
+            approval: BTreeSet::new(),
+            batch: true,
+        }
+    } else {
+        read_head(ctx, sources, number, head)?
+    };
     let parts = parts::heads(ctx.repo, &sources.main.tip, head)?
         .iter()
         .map(|part| read_head(ctx, sources, number, part))
@@ -203,9 +214,12 @@ fn work(
     answers: &Answers,
     read: &Read,
     body: &str,
+    batch: Option<Votes>,
 ) -> Result<Work, String> {
     let reviews = sources.records.reviews.get(&read.head);
-    let votes = if read.reviewed(&sources.records) {
+    let votes = if let Some(batch) = batch {
+        batch
+    } else if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
         let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
         votes::count(reviews, &read.approval, &writers, canonical)
@@ -233,6 +247,7 @@ fn work(
 
 /// Judgeable facts of one pull request.
 fn facts(
+    ctx: &Ctx<'_>,
     world: &mut World<'_>,
     sources: &Sources,
     canonical: &HashMap<String, String>,
@@ -241,10 +256,21 @@ fn facts(
     (own, parts): &(Read, Vec<Read>),
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let head = work(sources, canonical, answers, own, body)?;
+    let batch = if own.batch {
+        let writers = answers.get(own.check("writers"))?;
+        Some(
+            sources
+                .records
+                .batch
+                .count(ctx.slug, &own.head, &writers, ctx.python)?,
+        )
+    } else {
+        None
+    };
+    let head = work(sources, canonical, answers, own, body, batch)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, ""))
+        .map(|part| work(sources, canonical, answers, part, "", None))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -291,6 +317,7 @@ pub(super) fn candidates(
         .collect();
     let families: BTreeSet<String> = all
         .iter()
+        .filter(|read| !read.batch)
         .flat_map(|read| {
             let seats = sources
                 .records
@@ -312,9 +339,8 @@ pub(super) fn candidates(
     let wanted = all
         .iter()
         .flat_map(|read| {
-            let writers = read
-                .reviewed(&sources.records)
-                .then(|| read.check("writers"));
+            let writers =
+                (read.batch || read.reviewed(&sources.records)).then(|| read.check("writers"));
             writers.into_iter().chain([read.check("lost")])
         })
         .collect();
@@ -332,7 +358,7 @@ pub(super) fn candidates(
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
                 facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                    .and_then(|read| facts(ctx, world, sources, &canonical, &answers, pull, &read)),
             }
         })
         .collect())

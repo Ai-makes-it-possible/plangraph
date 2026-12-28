@@ -2,6 +2,7 @@
 //! (D-7658) into the GitHub merge queue, then stop the test runs nobody needs (D-7745). It acts
 //! only with `PG_LAND_QUEUE_MODE=act`; every other value, and none, is the shadow. It removes no
 //! queue entry and reruns nothing.
+mod batch_votes;
 mod checks;
 #[cfg(all(test, unix))]
 mod checks_tests;
@@ -301,3 +302,6 @@ pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 
         2
     })
 }
+
+#[cfg(all(test, unix))]
+mod batch_vote_tests;

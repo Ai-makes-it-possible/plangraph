@@ -1,0 +1,1 @@
+- Save the batch review vote with the writer's completed review result and use its exact-head seat evidence in the land queue and Keeper merge close (D-7864).

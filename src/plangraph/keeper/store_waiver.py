@@ -416,8 +416,6 @@ class WaiverMixin:
 
     def _merged_backfill(self, item, decision_id, head, now, prs=()):
         try:
-            # No decision row (the automatic merge close): the merge is the proof,
-            # so the witnesses come from the item's own runs and seat evidence.
             decisions = self._ctx(item, now).decisions if decision_id is not None else None
             rows = ([""] if decision_id is None
                     else [decisions.text(p["decision_id"]) for p in prs] if prs
@@ -453,12 +451,14 @@ class WaiverMixin:
                 if not result.ok:
                     raise Refused("evidence_unverified", result.detail)
                 witnessed.append(result.ref["seat"])
-            # Existing spawner citations still fail closed; absence is allowed
-            # only when transcript evidence supplies the review witnesses.
-            if not claude or json.loads(item.get("run_ids") or "[]") or re.search(r"\brun-", text):
-                witnessed.extend(self._adapter("spawner_records").review_seats(
-                    item, heads, text, allow_cli_reported=not self._card_requires_non_anthropic_seats(item),
-                    **({"allow_empty": True} if claude else {})))
+            records, batch = self._adapter("spawner_records"), {"seats": [], "blocked": False}
+            with __import__("contextlib").suppress(OSError, ValueError, TypeError, AttributeError, Refused, __import__("subprocess").SubprocessError):
+                if (getattr(records, "local_runs", None) or getattr(records, "directory", None)) and (policy := __import__("shutil").which(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph")))):
+                    batch = json.loads(__import__("subprocess").run([policy, "keeper-policy", "batch-merge-vote"], input=json.dumps(dict(local_runs=records.local_runs, local_host=records.local_host, mirror=records.directory, uid=records.uid, repo=self._adapter("git").repo_path(self._merge_project(item)), key=item["key"], review_binding=item.get("review_binding"), heads=[h for h in heads if h in ([p["head"] for p in prs] if prs else [head])], writers=sorted(self._merged_writer_families(item, now)), allow_cli_reported=not self._card_requires_non_anthropic_seats(item)), default=str), env=dict(os.environ, PYTHONPATH=os.pathsep.join(__import__("sys").path)), capture_output=True, encoding="utf-8", check=True, timeout=10).stdout)
+            if not (claude or batch["seats"] or batch["blocked"]) or json.loads(item.get("run_ids") or "[]") or re.search(r"\brun-", text):
+                witnessed.extend(records.review_seats(item, heads, text, allow_cli_reported=not self._card_requires_non_anthropic_seats(item), **({"allow_empty": True} if claude or batch["seats"] else {})))
+            if batch["blocked"]: raise Refused("evidence_unverified", f"NO-WITNESS {item['key']}: batch review refused this head")
+            witnessed.extend(seat for seat in batch["seats"] if seat not in witnessed)
             for bound in heads:
                 group = [s for s in witnessed if s["head"] == bound]
                 families = list(dict.fromkeys(model_family(s["model"]) for s in group))

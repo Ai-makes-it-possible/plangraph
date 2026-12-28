@@ -1,10 +1,6 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentences, Votes};
-use pg_worker_core::{
-    review_split::{unquoted_lines, SeatVerdict},
-    review_text,
-    run::review_signal,
-};
+use pg_worker_core::{review_split::SeatVerdict, review_text, run::review_signal};
 use regex::Regex;
 use serde_json::Value;
 use std::{
@@ -34,6 +30,7 @@ pub(crate) struct Review {
 pub(crate) struct Records {
     pub reviews: BTreeMap<String, Vec<Review>>,
     pub damaged: BTreeSet<String>,
+    pub(super) batch: super::batch_votes::Records,
 }
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
@@ -94,6 +91,7 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
                         .or_default()
                         .push(seat);
                 }
+                records.batch.remember(&run, record);
             }
             _ => records
                 .damaged
@@ -133,27 +131,6 @@ pub(crate) fn count(
     }
 }
 
-static HIGH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bHIGH\b").unwrap());
-/// What stands right before a `HIGH` that says there is none.
-static NONE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)(?:^|[^A-Za-z0-9_.])(?:0|zero|without|not",
-        r"|no(?: (?:new|open|remaining|unresolved|other|further))?",
-        r"|(?:no findings?|none|nothing)(?: (?:of|at|rated|rated at))?)",
-        r"(?: a| any)?[\s`*_(]*$",
-    ))
-    .unwrap()
-});
-/// What stands right after it: `HIGH: none`, `HIGH/MED: 0`, `HIGH-free`.
-static NONE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(concat!(
-        r"(?i)^[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*(?: (?:findings?|severity|issues?|count))*",
-        r"[\s:=|*_`]*(?:(?:none|zero|n/a)\b|0(?:[\s,;|)\]*_`]|\.(?:\s|$)|$)",
-        r"|no(?: findings?)?\s*(?:[.,;|)]|$)))",
-    ))
-    .unwrap()
-});
-
 /// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
 /// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
 static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
@@ -166,16 +143,4 @@ static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
     .unwrap()
 });
 
-/// A count of findings right after the word: nothing before it takes that back.
-static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[`*_]*[\s:=|]+[1-9]").unwrap());
-
-/// Whether a review rates something HIGH anywhere outside its quotes: the word, unless the words
-/// around it say that there is none.
-pub(super) fn names_high(answer: &str) -> bool {
-    unquoted_lines(answer).any(|line| {
-        HIGH.find_iter(line).any(|word| {
-            let (before, after) = (&line[..word.start()], &line[word.end()..]);
-            COUNTED.is_match(after) || !NONE_BEFORE.is_match(before) && !NONE_AFTER.is_match(after)
-        })
-    })
-}
+pub(super) use pg_worker_core::run::chain_record::names_high;

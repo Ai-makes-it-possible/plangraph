@@ -120,3 +120,15 @@ The report has one row per pair in run ID order, with `run_id`, `owner_state`
 and `dispatcher_state` columns. The command prints the terminal and still
 running counts. An unset or empty `PLANGRAPH_B16_BUNDLE` skips the replay
 without writing the report.
+
+## Stored batch review votes
+
+The review step of `pg-spawnd batch-steps` marks the completed verdict in the
+writer's existing review result. The mark records the admitted repository and
+ordered item keys. The result already names the exact head and the review runs
+that produced the verdict.
+
+The land queue and Keeper merge close check the named run's stored completion,
+serving identity and answer before using the marked vote. A completed eligible
+seat with a HIGH or a refusal blocks the head. Missing, unreadable, foreign or
+contradictory evidence cannot supply a vote.

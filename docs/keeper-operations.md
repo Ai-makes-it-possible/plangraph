@@ -979,3 +979,12 @@ for the Keeper to answer before `keeper-whoami` fails a rollout.
 
 While the Keeper cannot be read, `plangraph land-queue tick` queues no pull request and names the
 source `keeper-items` ([land queue](land-queue.md)).
+
+## Stored batch review evidence
+
+A merge close can use a completed batch review vote for the exact merged head
+under D-7864. The close consults `plangraph keeper-policy batch-merge-vote` with
+its trusted runs configuration, merged heads, item key and excluded writer
+families. A counted seat must also pass Keeper's existing spawner seat checks.
+Missing or contradictory cited seats still refuse the close. The vote supplies
+review evidence only. The delivery and item proof checks still apply.
