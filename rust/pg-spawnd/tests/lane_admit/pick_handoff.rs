@@ -75,9 +75,16 @@ exec "$FIXTURE_STATE/curl" "$@"
         .to_string(),
     );
 
-    for tool in ["cargo", "codex", "ci-provider", "train-provider"] {
+    for tool in [
+        "cargo",
+        "codex",
+        "ci-provider",
+        "train-provider",
+        "mountpoint",
+    ] {
         feeder.script(tool, "exit 0\n");
     }
+    fs::create_dir_all(feeder.at("drive/plangraph/worktrees")).unwrap();
     feeder.script("ssh", "touch \"$HOME/ssh-called\"\nexit 1\n");
     feeder.script("python3", r#"
 case "$*" in
@@ -101,6 +108,19 @@ code=$?
 exit "$code"
 "#);
     feeder
+}
+
+/// Use the real feeder command with the integration-test build mount probe.
+#[test]
+fn fixture_feeder() {
+    let Ok(args) = env::var("PICK_FEED_ARGS") else {
+        return;
+    };
+    let args: Vec<String> = serde_json::from_str(&args).unwrap();
+    let home = std::path::PathBuf::from(env::var_os("HOME").unwrap());
+    let env_file = std::path::PathBuf::from(env::var_os("PLANGRAPH_ENV_FILE").unwrap());
+    let settings = plangraph_cli::env::load(&env_file, env::vars()).unwrap();
+    std::process::exit(plangraph_cli::feeder::run(&home, &settings, &args));
 }
 
 /// Run the real CLI and its detached bootstrap with inline asyncio callbacks in the test sandbox.
@@ -193,30 +213,40 @@ fn fixture_python_spawner() {
 
 fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
     let python = test_python::command();
-    let mut command = feeder.command_for(feeder.at("bin/plangraph").as_os_str());
+    let test_bin = env::current_exe().unwrap();
+    let module = module_path!().split_once("::").unwrap().1;
+    let args: Vec<_> = std::iter::once("--once")
+        .chain(args.iter().copied())
+        .collect();
+    let mut command = feeder.command_for(test_bin.as_os_str());
     test_python::copy_command_env(&python, &mut command);
     let state = feeder.at(".local/state/plangraph");
     configure_owner(&mut command, &state, KEY);
     let path = std::env::join_paths([feeder.at("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let output = command
-        .args(["feed", "--once"])
-        .args(args)
+        .args([
+            "--exact",
+            &format!("{module}::fixture_feeder"),
+            "--nocapture",
+        ])
+        .env("PICK_FEED_ARGS", json!(args).to_string())
         .env("PATH", path)
         .env("PG_FEEDER_TOKEN_FILE", feeder.at("claim-token"))
         .env("FIXTURE_PYTHON", python.get_program())
-        .env("PICK_TEST_BIN", env::current_exe().unwrap())
+        .env("PICK_TEST_BIN", test_bin)
         .env(
             "PICK_PYTHON_CASE",
-            format!(
-                "{}::fixture_python_spawner",
-                module_path!().split_once("::").unwrap().1
-            ),
+            format!("{module}::fixture_python_spawner"),
         )
         .env("PLANGRAPH_SUPERVISOR_SCOPE", "0")
         .env("XDG_CONFIG_HOME", feeder.at("spawn-config"))
         .env("PLANGRAPH_SPAWN_STATE", state)
         .env("PLANGRAPH_BUILD_MOUNTS", build)
         .env("PG_TEST_BUILD_MOUNT", build)
+        .env(
+            "PLANGRAPH_WORKTREE_MOUNTS",
+            feeder.at("drive").canonicalize().unwrap(),
+        )
         .env(
             "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
             feeder.at("bin/ci-provider"),
@@ -231,7 +261,11 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .output()
         .unwrap();
-    let row = serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    let row = output
+        .stdout
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| serde_json::from_slice(line).ok())
+        .unwrap_or_else(|| panic!("{output:?}"));
     (output.status.code().unwrap(), row)
 }
 

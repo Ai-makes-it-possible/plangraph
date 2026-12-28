@@ -71,16 +71,7 @@ impl ClaimWatch {
                     else {
                         continue;
                     };
-                    let services = |admission: &Receipt<Admission>| {
-                        launch_claim::services(
-                            admission.common.repository.clone(),
-                            &admission.common.batch_id,
-                            admission.detail.base_commit.clone(),
-                            run,
-                            state.clone(),
-                        )
-                    };
-                    if let Err(error) = maintain(&state, run, &path, chrono::Utc::now(), services) {
+                    if let Err(error) = maintain_batch_claim(&state, run, &path) {
                         eprintln!("batch claim alarm for {run}: {error}");
                     }
                 }
@@ -92,6 +83,19 @@ impl ClaimWatch {
             thread: Some(thread),
         })
     }
+}
+
+/// Maintain the saved claim using Keeper under the original writer run identity.
+pub(crate) fn maintain_batch_claim(state: &Path, run: &str, path: &Path) -> Result<(), String> {
+    maintain(state, run, path, chrono::Utc::now(), |admission| {
+        launch_claim::services(
+            admission.common.repository.clone(),
+            &admission.common.batch_id,
+            admission.detail.base_commit.clone(),
+            run,
+            state.into(),
+        )
+    })
 }
 
 /// Reserve maintenance ownership once a launcher or explicit recovery creates state.
@@ -312,6 +316,26 @@ pub(super) fn maintain(
     now: chrono::DateTime<chrono::Utc>,
     services: impl FnOnce(&Receipt<Admission>) -> Services,
 ) -> Result<(), String> {
+    let failure = crate::lane_admit::start_failure(path)?;
+    if let Some(reason) = failure {
+        let cleanup = if let Some(admission) = local_admission(state, run)? {
+            let service = services(&admission);
+            release(state, admission, &service, &reason, now, None, false)
+        } else if let Some(released) = chain_record::read::<Admission>(state, run)
+            .map_err(|error| error.to_string())?
+            .filter(|row| row.common.state == "released")
+        {
+            // An earlier pass may have saved the receipt before its notification stalled.
+            chain_record::write(state, &released).map_err(|error| error.to_string())
+        } else {
+            Ok(())
+        };
+        let publication = crate::lane_admit::settle_failed_start(state, path, &reason);
+        if cleanup.and(publication)?["status"] != "running" {
+            crate::lane_admit::clear_start_failure(path).map_err(|error| error.to_string())?;
+        }
+        return Ok(());
+    }
     if local_admission(state, run)?.is_none() {
         return pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120));
     }
@@ -368,6 +392,14 @@ pub(super) fn maintain(
         return Ok(());
     }
     let service = services(&admission);
+    if let Some(reason) = record
+        .as_ref()
+        .and_then(crate::lane_admit::saved_start_failure)
+        .filter(|reason| *reason != crate::lane_admit::ABANDONED)
+    {
+        // Earlier launchers could leave a failed receipt without the fence or a usable supervisor lock.
+        return release(state, admission, &service, reason, now, None, false);
+    }
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
@@ -385,7 +417,7 @@ pub(super) fn maintain(
             return Ok(());
         }
         if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
-            release(state, admission, &service, reason, now, None)?;
+            release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
             }
@@ -399,7 +431,7 @@ pub(super) fn maintain(
         for grant in live {
             service.release(grant, None)?;
         }
-        save_release(state, admission, KEEPER_CLAIM_ENDED, now)?;
+        save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())
 }
@@ -411,7 +443,7 @@ fn maintenance_lock(state: &Path, run: &str) -> Result<Option<lockfile::LockGuar
         .map_err(|error| error.to_string())
 }
 
-/// A subprocess creation failure ends an admission even before maintenance sees the run.
+/// Return a registration's claim using its admission and the request that obtained it.
 pub(crate) fn abort(
     state: &Path,
     run: &str,
@@ -433,11 +465,43 @@ pub(crate) fn abort(
         return Ok(());
     };
     launch_claim::bind(&admission, card, items)?;
+    abort_admission(state, admission, reason, deadline, false)
+}
+
+/// A fenced start can return its exact saved grants without waiting for any local lock.
+pub(crate) fn abort_failed_start(
+    state: &Path,
+    run: &str,
+    reason: &str,
+    deadline: Instant,
+) -> Result<(), String> {
+    let Some(admission) = local_admission(state, run)? else {
+        return Ok(());
+    };
+    abort_admission(state, admission, reason, deadline, true).or_else(|error| {
+        // The released receipt may already be saved while its lifecycle notification is pending.
+        if local_admission(state, run)?.is_some() {
+            Err(error)
+        } else {
+            eprintln!("batch release publication for {run}: {error}");
+            Ok(())
+        }
+    })
+}
+
+/// Contact Keeper before recording the disposition in the local chain.
+fn abort_admission(
+    state: &Path,
+    admission: Receipt<Admission>,
+    reason: &str,
+    deadline: Instant,
+    defer_notification: bool,
+) -> Result<(), String> {
     let service = launch_claim::services(
         admission.common.repository.clone(),
         &admission.common.batch_id,
         admission.detail.base_commit.clone(),
-        run,
+        &admission.common.writer_run_id,
         state.into(),
     );
     release(
@@ -447,6 +511,7 @@ pub(crate) fn abort(
         reason,
         chrono::Utc::now(),
         Some(deadline),
+        defer_notification,
     )
 }
 
@@ -468,9 +533,10 @@ pub(super) fn release(
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
     deadline: Option<Instant>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     service.release_claims(&admitted_grants(&admission)?, deadline)?;
-    save_release(state, admission, reason, now)
+    save_release(state, admission, reason, now, defer_notification)
 }
 
 /// Retire the local admission after its grants are released.
@@ -479,12 +545,18 @@ fn save_release(
     mut admission: Receipt<Admission>,
     reason: &str,
     now: chrono::DateTime<chrono::Utc>,
+    defer_notification: bool,
 ) -> Result<(), String> {
     admission.common.state = "released".into();
     admission.common.reason = Some(reason.into());
     admission.common.time = now;
     admission.common.attempt += 1;
-    chain_record::write(state, &admission).map_err(|error| error.to_string())
+    if defer_notification {
+        chain_record::write_deferred(state, &admission)
+    } else {
+        chain_record::write(state, &admission)
+    }
+    .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

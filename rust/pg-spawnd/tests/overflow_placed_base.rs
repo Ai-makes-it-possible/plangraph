@@ -112,7 +112,7 @@ for scenario in ('placement', 'pinned', 'incoming', 'queued'):
             if argv[0] in ('ssh', 'scp'):
                 calls['transport'] += 1
                 raise AssertionError(argv)
-            if 'lane-admit' in argv and not json.loads(kwargs['input']).get('placement'):
+            if 'lane-admit' in argv and 'placement' not in json.loads(kwargs['input']):
                 calls['lane_or_claim'] += 1
             return run(argv, **kwargs)
 

@@ -84,7 +84,7 @@ only an overflow flag use terminal metadata from the validated owner page.
 Saved ends survive outages and a later round can replace one with a newer
 owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
-The run journal checks the supervisor's monotonic handoff cutoff while holding its publication lock.
+The journal records a supervisor ownership transfer and advances its watermark before the supervisor confirms a detached start. An explicit start rechecks its monotonic cutoff after publication.
 The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal

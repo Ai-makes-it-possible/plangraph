@@ -35,15 +35,22 @@ Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards
 that carry the destination and placement reason set by older SSH dispatchers.
+The placement probe and registration both use the local registry ID when configured.
+The Python dispatcher requires the placement probe's `["batch-placement-checked"]`
+reply and refuses an older `pg-spawnd` that returns an ordinary lane-admitted card.
 
 The detached caller shares its 180-second admission window with registration.
 Local registration requires `launch.admission_until` in seconds on the host's
 `CLOCK_MONOTONIC` clock, within the next 180 seconds. A capacity wait that ends
 with local admission starts a new work window. Git and Keeper calls stop early
 enough to return a late grant using the original registration deadline.
-The private request carries the state selected by `--state`.
-After publication, the receipt identifies the durable run while the supervisor
-prepares the checkout.
+The private request carries the state selected by `--state`. Rust reserves up to
+155 seconds inside the caller's budget, leaving at least 15 seconds for the caller and
+reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
+ownership on the release channel after the lifecycle watermark is durable. The
+launcher saves a handoff receipt when it sends the release byte on that channel before the work cutoff.
+A replay also acknowledges a run whose saved record is already bound to batch steps.
+An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 
 The local feeder puts `chain_pick` and `pick_digest` on a named batch card.
@@ -58,9 +65,15 @@ The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
 The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
-the native supervisor takes ownership. Capacity reconciliation closes a run
-whose starter exited before that handoff. Retry and daemon maintenance return
-the abandoned run's epochs.
+the native supervisor publishes ownership. EOF before release ends the start.
+The launcher closes the release channel, rechecks ownership and fences a failed
+start before returning the saved admission's epochs. Child exit and journal
+recovery can follow the response. The failure receipt uses the
+original run ID even while publication is pending. A retry or maintenance pass
+retries an unconfirmed release and settles deferred publication under that ID.
+A status read can close a run whose starter exited.
+Direct batch resume can take over that run while its saved admission and Keeper
+grant remain valid. The batch registration lock serializes that takeover with rollback.
 A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
 a refusal. A live supervisor keeps its registration. A late supervisor reads the
 retirement under the same lock and exits with the stored reason before entering a step.
@@ -73,4 +86,4 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
 
-A queued native batch checks ownership and records its roster before waiting for capacity. The journal checks the stored monotonic work cutoff for the current boot before publishing supervisor ownership. Rollback stops and reaps a child that failed to take ownership even if the admission lock remains busy. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
+A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.

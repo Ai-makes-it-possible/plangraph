@@ -111,6 +111,12 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     let Some((dir, id)) = path.parent().zip(owner(path)) else {
         return record;
     };
+    #[cfg(target_os = "linux")]
+    if record["status"] == "running" && record["registration_starter_pid"].is_u64() {
+        if let Ok(Some(reason)) = crate::lane_admit::start_failure(path) {
+            return crate::lane_admit::failed_start_receipt(&record, &reason);
+        }
+    }
     if dead_supervisor(&record, id).is_none() {
         return record;
     }
