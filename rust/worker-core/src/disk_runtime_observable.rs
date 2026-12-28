@@ -1,5 +1,5 @@
 //! Per-process diagnostics and positive evidence for unprivileged cleanup.
-use super::{paths, remaining, HygieneInventory};
+use super::{paths, process_policy::Unreadable, remaining, HygieneInventory};
 use std::{cell::Cell, ffi::OsStr, fs, io, os::unix::ffi::OsStrExt, path::Path, time::Instant};
 
 /// Keep collecting other process fields after a local read failure.
@@ -31,16 +31,10 @@ pub(super) fn observable_owner(pid: &Path) -> Option<u32> {
 pub(super) fn record_unreadable(
     pid: &Path,
     name: Option<String>,
-    blocks: bool,
-    foreign: bool,
+    classification: Unreadable,
     row: &mut HygieneInventory,
 ) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
-        let name = name.or_else(|| {
-            let stat = fs::read_to_string(pid.join("stat")).ok()?;
-            let (_, after_open) = stat.split_once('(')?;
-            Some(after_open.rsplit_once(')')?.0.to_owned())
-        });
         let name = name.map_or_else(
             || "unknown".into(),
             |name| {
@@ -51,11 +45,17 @@ pub(super) fn record_unreadable(
                     .collect()
             },
         );
-        if blocks {
-            row.blocking_processes.insert(id.to_owned());
-        }
-        if foreign {
-            row.foreign_unreadable_processes.insert(id.to_owned());
+        match classification {
+            Unreadable::Blocking => {
+                row.blocking_processes.insert(id.to_owned());
+                row.own_processes_complete = Some(false);
+            }
+            Unreadable::Foreign => {
+                row.foreign_unreadable_processes.insert(id.to_owned());
+            }
+            Unreadable::SessionHelper | Unreadable::Scoped => {
+                row.scoped_unreadable_processes.insert(id.to_owned());
+            }
         }
         row.unreadable_processes.insert(id.to_owned(), name);
     }

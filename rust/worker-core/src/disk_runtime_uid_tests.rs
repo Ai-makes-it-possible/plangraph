@@ -281,15 +281,17 @@ fn hand_writer_inventory_requires_only_live_own_process_fields() {
     fs::remove_dir_all(foreign).unwrap();
 }
 
-/// Hand-writer cleanup recognizes session helpers, while drive pressure still requires their evidence.
+/// Both cleanup modes exempt only verified session helpers and still report their names.
 #[test]
-fn unreadable_session_helpers_allow_hand_writer_cleanup() {
+fn unreadable_session_helpers_require_the_expected_parent_chain() {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
     let temp = tempfile::tempdir().unwrap();
     let proc = temp.path().join("proc");
+    let clone = temp.path().join("clone");
+    fs::create_dir(&clone).unwrap();
     let task = |id: &str, name: &str, parent: u32, owner| {
-        let path = fixture_process(&proc, id, owner, temp.path());
+        let path = fixture_process(&proc, id, owner, &clone);
         fs::write(path.join("comm"), name).unwrap();
         fs::write(
             path.join("stat"),
@@ -298,50 +300,84 @@ fn unreadable_session_helpers_allow_hand_writer_cleanup() {
         .unwrap();
         path
     };
-    for (id, name, owner) in [("1", "systemd", uid), ("2", "sshd", 0)] {
-        let path = task(id, name, 0, owner);
-        for field in ["root", "exe"] {
+    for (id, name, parent, owner) in [
+        ("1", "init", 0, uid + 1),
+        ("2", "sshd", 1, uid + 1),
+        ("9", "shell", 10, uid),
+        ("12", "systemd", 9, uid),
+    ] {
+        let path = task(id, name, parent, owner);
+        fs::remove_file(path.join("cwd")).unwrap();
+        for field in ["cwd", "root", "exe"] {
             symlink(temp.path(), path.join(field)).unwrap();
         }
         fs::write(path.join("maps"), "").unwrap();
     }
-    for (id, name, parent) in [
-        ("3", "(sd-pam)", 1),
+    let helpers = [
+        ("10", "systemd", 1),
+        ("3", "(sd-pam)", 10),
         ("4", "sshd", 2),
-        ("5", "ssh-agent", 1),
-        ("6", "sshd-session", 2),
-    ] {
+        ("5", "ssh-agent", 10),
+        ("6", "sshd-session", 4),
+        ("7", "gpg-agent", 10),
+        ("8", "fusermount3", 9),
+    ];
+    for (id, name, parent) in helpers {
         task(id, name, parent, uid);
     }
     let check = || scan_hygiene_processes(&proc, Instant::now() + Duration::from_secs(2)).unwrap();
-    let clone = temp.path().join("clone");
     let inventory = check();
+    assert_eq!(inventory.pressure_block(&clone), None);
     assert_eq!(
         inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
         None
     );
-    assert_eq!(inventory.unreadable_processes["3"], "(sd-pam)");
-    assert!(!inventory.foreign_unreadable_processes.contains("3"));
-    assert_eq!(
-        inventory.pressure_block(&clone),
-        Some("process_inventory_unreadable")
-    );
+    for (id, name, _) in helpers {
+        assert_eq!(inventory.unreadable_processes[id], name);
+        assert!(!inventory.foreign_unreadable_processes.contains(id));
+    }
     for (name, parent) in [
-        ("cargo", 1),
-        ("unrecognized", 1),
+        ("systemd", 9),
         ("(sd-pam)", 2),
-        ("sshd", 1),
+        ("ssh-agent", 9),
+        ("gpg-agent", 9),
+        ("gpg-agent", 12),
+        ("sshd", 9),
+        ("sshd-session", 9),
+        ("fusermount3", 99),
+        ("cargo", 99),
     ] {
-        let path = task("7", name, parent, uid);
+        let path = task("11", name, parent, uid);
+        fs::write(
+            path.join("cmdline"),
+            [
+                b"worker\0".as_slice(),
+                clone.as_os_str().as_encoded_bytes(),
+                b"\0",
+            ]
+            .concat(),
+        )
+        .unwrap();
         let inventory = check();
+        let reason = if parent == 99 {
+            "process_inventory_unreadable"
+        } else {
+            "busy"
+        };
+        assert_eq!(inventory.pressure_block(&clone), Some(reason), "{name}");
+        let idle = temp.path().join("idle");
+        let scope = if parent == 99 { &idle } else { &clone };
         assert_eq!(
-            inventory.hand_writer_blocking_reason(&clone, Path::new(""), &[]),
-            Some("process_inventory_unreadable"),
+            inventory.hand_writer_blocking_reason(scope, Path::new(""), &[]),
+            Some(reason),
+            "{name}"
         );
-        assert!(inventory
-            .hand_writer_inventory_error()
-            .to_string()
-            .contains(&format!("PID 7 ({name})")));
+        if parent == 99 {
+            assert!(inventory
+                .pressure_inventory_error()
+                .to_string()
+                .contains(&format!("PID 11 ({name})")));
+        }
         fs::remove_dir_all(path).unwrap();
     }
 }

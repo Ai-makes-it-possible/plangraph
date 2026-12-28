@@ -81,7 +81,10 @@ The drive-pressure apply fixture checks that the default scanner reports an
 unreadable child holding an artifact. It checks that an open artifact keeps its
 target and that the default scanner allows removal once the target is idle,
 including when an unreadable foreign process is visible. An injected proc table also
-exercises lost access during the scanner's final read, vanished PIDs and foreign live references.
+exercises lost access during the scanner's final read, vanished PIDs and foreign
+live references. A real non-dumpable child keeps its target while an idle sibling
+is removed when the ancestor cwd or command line identifies its output. Both
+targets stay when the child has neither source of scope.
 
 Each action records the folder, allocated bytes, reason, and outer-drive space
 before and after. A `partially-removed` action credits successful unlinks when

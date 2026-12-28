@@ -253,9 +253,12 @@ or in `~/.local/bin`. The receipt lists lookup failure causes once under
 A usable Linux process inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
 An empty inventory leaves writer output in place even when it claims completeness.
-The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,
-and `ssh-agent` helpers. Other unreadable tasks of the account block cleanup
-with their PID and name. Readable references from every account protect output.
+The shared inventory reports verified session helpers and uses the nearest
+readable ancestor cwd below the user manager, readable children's paths, and
+absolute command-line paths to scope other unreadable own-UID tasks.
+An unreadable task with an unverifiable parent chain or with neither an
+ancestor cwd nor a command-line path blocks cleanup with its PID and name.
+Readable references from every account protect output.
 The output moves atomically into private checkout-local recovery state before the
 pass rechecks the whole checkout, including the parked output. A live reference
 or incomplete process read restores intact output when the old name is free.

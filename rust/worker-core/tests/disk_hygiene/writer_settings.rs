@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "proc_scope.rs"]
+mod proc_scope;
+
 /// Write the service settings file and provide complete process evidence for the CLI.
 fn invalid_settings(home: &Path, writers: &Path) -> (PathBuf, PathBuf) {
     let config = home.join(".config/plangraph");
