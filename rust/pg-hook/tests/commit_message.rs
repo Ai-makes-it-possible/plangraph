@@ -1,5 +1,7 @@
 #![cfg(unix)]
-use std::path::Path;
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Isolate the fixture from the managed writer invoking its test suite.
@@ -26,6 +28,7 @@ fn git(root: &Path, args: &[&str]) -> Output {
     fixture_git(root).args(args).output().unwrap()
 }
 
+/// Install the real hook and validator in an isolated repository for this test run.
 fn repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     assert!(git(dir.path(), &["init", "-b", "main"]).status.success());
@@ -33,9 +36,12 @@ fn repo() -> tempfile::TempDir {
     std::fs::create_dir(&tools).unwrap();
     let hooks = tools.join("hooks");
     std::fs::create_dir(&hooks).unwrap();
+    let hook = std::env::var_os("NEXTEST_BIN_EXE_commit-msg")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_commit-msg")));
     pg_worker_core::executable_test_support::write_ready_executable(
         hooks.join("commit-msg"),
-        std::fs::read(env!("CARGO_BIN_EXE_commit-msg")).unwrap(),
+        std::fs::read(hook).unwrap(),
     );
     assert!(git(
         dir.path(),
@@ -43,11 +49,10 @@ fn repo() -> tempfile::TempDir {
     )
     .status
     .success());
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
-        tools.join("ci_commit_gate.py"),
-    )
-    .unwrap();
+    let validator =
+        std::fs::read(cargo_manifest::manifest_dir().join("../../tools/ci_commit_gate.py"))
+            .unwrap();
+    std::fs::write(tools.join("ci_commit_gate.py"), validator).unwrap();
     dir
 }
 

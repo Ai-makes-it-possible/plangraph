@@ -4,6 +4,8 @@
 mod common;
 #[path = "common/installed_mcp.rs"]
 mod installed_mcp;
+#[path = "common/spawnd_env.rs"]
+mod spawnd_env;
 #[path = "fleet_ps/waits.rs"]
 mod waits;
 
@@ -12,6 +14,7 @@ use installed_mcp::Shim;
 use pg_worker_core::{executable_test_support::write_executable, run::lifecycle};
 use serde_json::{json, Value};
 use std::{
+    ffi::OsStr,
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -25,7 +28,7 @@ fn spawnd_genconfig_serves_remote_checkout_sources() {
     let root = tempfile::tempdir().unwrap();
     let registry = root.path().join("hosts.json");
     fs::write(&registry, r#"{"hosts":[{"id":"fixture","aliases":["worker"],"os":"linux","transport":"ssh","repos":{"plangraph":{"root":"/srv/fixture"}},"caps":{"mem_floor_mb":1}}]}"#).unwrap();
-    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+    let output = Command::new(spawnd_env::spawnd_binary())
         .args(["genconfig", "sources", "--registry"])
         .arg(registry)
         .output()
@@ -112,7 +115,7 @@ esac
     }
 
     /// Use the real binary with a fixture transport and private state.
-    fn command(&self, program: &str) -> Command {
+    fn command(&self, program: impl AsRef<OsStr>) -> Command {
         let mut command = Command::new(program);
         command
             .env_clear()
@@ -153,7 +156,7 @@ esac
     /// Read a command's JSON, including a terminal failure's record.
     fn query(&self, args: &[&str], code: i32) -> Value {
         let output = self
-            .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+            .command(spawnd_env::spawn_binary())
             .args(args)
             .output()
             .unwrap();
@@ -170,8 +173,8 @@ esac
     /// Launch the installed MCP shim against a disposable server.
     fn mcp(&self) -> (ChildGuard, Shim) {
         Shim::start(
-            self.command(env!("CARGO_BIN_EXE_pg-spawnd")),
-            self.command(env!("CARGO_BIN_EXE_plangraph-spawn")),
+            self.command(spawnd_env::spawnd_binary()),
+            self.command(spawnd_env::spawn_binary()),
             &self.root.path().join("spawnd.sock"),
         )
     }
