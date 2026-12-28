@@ -13,8 +13,28 @@ pub(super) fn observe<T>(result: io::Result<T>, unreadable: &Cell<bool>) -> io::
     }
 }
 
-/// Record the PID and the kernel's short process name, if either name source is readable.
-pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut HygieneInventory) {
+/// The effective UID in proc status also identifies a nondumpable task.
+pub(super) fn observable_owner(pid: &Path) -> Option<u32> {
+    let status = fs::read(pid.join("status")).ok()?;
+    let row = status
+        .split(|&byte| byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"Uid:"))?;
+    std::str::from_utf8(row)
+        .ok()?
+        .split_ascii_whitespace()
+        .nth(1)?
+        .parse()
+        .ok()
+}
+
+/// Record the unreadable PID, its short name and the evidence that can exempt it.
+pub(super) fn record_unreadable(
+    pid: &Path,
+    name: Option<String>,
+    blocks: bool,
+    foreign: bool,
+    row: &mut HygieneInventory,
+) {
     if let Some(id) = pid.file_name().and_then(OsStr::to_str) {
         let name = name.or_else(|| {
             let stat = fs::read_to_string(pid.join("stat")).ok()?;
@@ -31,6 +51,12 @@ pub(super) fn record_unreadable(pid: &Path, name: Option<String>, row: &mut Hygi
                     .collect()
             },
         );
+        if blocks {
+            row.blocking_processes.insert(id.to_owned());
+        }
+        if foreign {
+            row.foreign_unreadable_processes.insert(id.to_owned());
+        }
         row.unreadable_processes.insert(id.to_owned(), name);
     }
 }

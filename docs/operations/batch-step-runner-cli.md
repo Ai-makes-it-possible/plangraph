@@ -58,7 +58,7 @@ The `queued` outcome names the PR handed to land-queue. The controller's
 | Exit | Outcome |
 |---|---|
 | 0 | `queued` for handover or `waiting` for review admission |
-| 2 | Usage or binding refusal |
+| 2 | Usage, binding, or fresh-start CPU refusal (`cpu_short` or `cpu_load`) |
 | 3 | `ci_red` |
 | 4 | `failed` |
 | 5 | `fix_rounds_exhausted` |

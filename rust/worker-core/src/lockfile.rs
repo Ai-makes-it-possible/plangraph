@@ -34,6 +34,11 @@ pub struct LockGuard {
 
 #[cfg(target_os = "linux")]
 impl LockGuard {
+    /// Borrow the pinned lock descriptor for exact exclusion during a cleanup process scan.
+    pub(crate) fn file(&self) -> &File {
+        &self.file
+    }
+
     /// Check that this held descriptor belongs to the expected lock anchor.
     pub(crate) fn holds_identity(&self, (device, inode): (u64, u64)) -> bool {
         use std::os::unix::fs::MetadataExt;

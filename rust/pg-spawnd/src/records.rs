@@ -22,6 +22,15 @@ pub(crate) fn valid_item(value: &str) -> bool {
     pg_spawnd::lane_guard::valid_key(value)
 }
 
+/// Keep the card's writer artifact paths on the run, including early refusals.
+pub(crate) fn bind_writer_paths(record: &mut Value, card: &Value) {
+    for field in ["writer_status_path", "writer_slices_path"] {
+        if let Some(path) = card[field].as_str() {
+            record[field] = json!(path);
+        }
+    }
+}
+
 /// Reject the whole list if any key is invalid so a malformed card cannot name a partial batch.
 fn batch_members(card: &Value) -> Option<Vec<Value>> {
     let keys = card["item_keys"].as_array()?;

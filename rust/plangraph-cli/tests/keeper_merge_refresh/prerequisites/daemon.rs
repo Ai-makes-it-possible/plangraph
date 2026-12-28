@@ -42,6 +42,27 @@ impl Keeper {
 
     /// Start with extra settings, a command prefix on PATH, or without the native hooks.
     pub(super) fn start_with(repo: &Path, reference: &str, setup: &Setup) -> Option<Self> {
+        Self::start_prepared(repo, reference, setup, |_| {})
+    }
+
+    /// Seed a versioned projection after Keeper init and before the HTTP daemon starts.
+    pub(super) fn start_prepared(
+        repo: &Path,
+        reference: &str,
+        setup: &Setup,
+        prepare: impl FnOnce(&mut Db),
+    ) -> Option<Self> {
+        Self::try_start_prepared(repo, reference, setup, prepare)
+            .map(|result| result.unwrap_or_else(|err| panic!("native Keeper start failed: {err}")))
+    }
+
+    /// Retain a startup refusal so tests can assert that the daemon never became ready.
+    pub(super) fn try_start_prepared(
+        repo: &Path,
+        reference: &str,
+        setup: &Setup,
+        prepare: impl FnOnce(&mut Db),
+    ) -> Option<std::io::Result<Self>> {
         let postgres = keeper_postgres::command()?;
         let dsn = postgres
             .get_envs()
@@ -53,21 +74,7 @@ impl Keeper {
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("keeper.json");
         keeper_config(&config, repo, &schema, reference, 0, &setup.extra);
-        let admin_cli = |args: &[&str]| {
-            let mut command = Command::new(postgres.get_program());
-            copy_command_env(&postgres, &mut command);
-            command
-                .args(["-m", "plangraph.keeper.cli", "--config"])
-                .arg(&config)
-                .arg("admin")
-                .args(args);
-            test_process::execute(
-                &command,
-                Instant::now() + Duration::from_secs(30),
-                Streams::Capture,
-            )
-            .unwrap()
-        };
+        let admin_cli = |args: &[&str]| admin_cli(&postgres, &config, args);
         let token = mint(admin_cli(&["init", "--router", "fixture-router"]));
         let restricted = mint(admin_cli(&[
             "add-principal",
@@ -89,7 +96,20 @@ impl Keeper {
         admin
             .batch_execute(&format!("SET search_path TO {schema}"))
             .unwrap();
-        // The native daemon writes this file once its hooks are installed.
+        struct Preparing<'a>(&'a mut Db, &'a str);
+        impl Drop for Preparing<'_> {
+            /// Remove the fixture schema when its preparation panics.
+            fn drop(&mut self) {
+                if std::thread::panicking() {
+                    let _ = self
+                        .0
+                        .batch_execute(&format!("DROP SCHEMA {} CASCADE", self.1));
+                }
+            }
+        }
+        let preparing = Preparing(&mut admin, &schema);
+        prepare(&mut *preparing.0);
+        drop(preparing);
         let ready = (!setup.plain).then(|| dir.path().join("ready.json"));
         let mut daemon = if setup.plain {
             let mut daemon = Command::new(postgres.get_program());
@@ -109,6 +129,7 @@ impl Keeper {
             daemon
         };
         copy_command_env(&postgres, &mut daemon);
+        daemon.env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"));
         daemon.env("PLANGRAPH_ENV_FILE", dir.path().join("fixture.env"));
         if let Some(first) = &setup.path {
             let inherited = postgres
@@ -126,12 +147,15 @@ impl Keeper {
             .build()
             .into();
         let configure = |port| keeper_config(&config, repo, &schema, reference, port, &setup.extra);
-        let (daemon, base) = start_daemon(&daemon, configure, &client, &token, ready.as_deref())
-            .unwrap_or_else(|err| {
-                let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
-                panic!("native Keeper start failed: {err}");
-            });
-        Some(Self {
+        let (daemon, base) =
+            match start_daemon(&daemon, configure, &client, &token, ready.as_deref()) {
+                Ok(started) => started,
+                Err(err) => {
+                    let _ = admin.batch_execute(&format!("DROP SCHEMA {schema} CASCADE"));
+                    return Some(Err(err));
+                }
+            };
+        Some(Ok(Self {
             _daemon: daemon,
             admin,
             schema,
@@ -142,7 +166,7 @@ impl Keeper {
             restricted,
             holder,
             client,
-        })
+        }))
     }
 
     /// The router's requests as an owned closure, for a second thread.
@@ -180,6 +204,23 @@ impl Keeper {
         )
     }
 
+    /// Mint another fixture credential through Keeper auth.
+    #[allow(dead_code)] // Only the decision-row tests add principals after startup.
+    pub(super) fn add_principal(&self, name: &str, role: &str, projects: &str) -> String {
+        mint(admin_cli(
+            &self.postgres,
+            &self.dir.path().join("keeper.json"),
+            &[
+                "add-principal",
+                name,
+                "--role",
+                role,
+                "--projects",
+                projects,
+            ],
+        ))
+    }
+
     /// Make an authenticated request and retain the actual HTTP status and body.
     pub(super) fn call(
         &self,
@@ -203,7 +244,7 @@ impl Keeper {
     }
 
     /// Send an authenticated fixture request with the selected credential.
-    fn call_as(
+    pub(super) fn call_as(
         &self,
         path: &str,
         body: Option<&Value>,
@@ -285,6 +326,27 @@ impl Keeper {
             String::from_utf8_lossy(&out.stderr)
         );
     }
+}
+
+/// Run Keeper administration against this fixture's configuration and database.
+fn admin_cli(
+    postgres: &keeper_postgres::KeeperCommand,
+    config: &Path,
+    args: &[&str],
+) -> std::process::Output {
+    let mut command = Command::new(postgres.get_program());
+    copy_command_env(postgres, &mut command);
+    command
+        .args(["-m", "plangraph.keeper.cli", "--config"])
+        .arg(config)
+        .arg("admin")
+        .args(args);
+    test_process::execute(
+        &command,
+        Instant::now() + Duration::from_secs(30),
+        Streams::Capture,
+    )
+    .unwrap()
 }
 
 /// Ensure child construction retains both fixture exports and sanitization.

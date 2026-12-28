@@ -94,6 +94,15 @@ fn shadow_observation_counts_torn_lines_and_uses_the_latest_tick() {
     assert_eq!(observed.signals[0].evidence["at"], 1000);
     assert_eq!(observed.signals[0].evidence["malformed_lines"], 3);
     assert_eq!(observed.data["not_checked"]["malformed_lines"], 3);
+
+    let mut complete = log.to_vec();
+    complete.extend_from_slice(b"\"shadow\",\"at\":1001,\"unreadable\":[\"checks\"]}");
+    let dir = tempfile::tempdir().unwrap();
+    use crate::land_queue::state::{shadow_observation, SHADOW_TICKS};
+    std::fs::write(dir.path().join(SHADOW_TICKS), &complete).unwrap();
+    let (latest, malformed) = shadow_observation(dir.path());
+    assert_eq!(latest.unwrap()["at"], 1001);
+    assert_eq!(malformed, 2);
 }
 
 /// Select the same observation as the service with either file or an override.

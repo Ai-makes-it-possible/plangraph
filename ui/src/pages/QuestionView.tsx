@@ -151,7 +151,7 @@ export function QuestionView({ question, index, plan, groups, owner, answers, no
         <details open={unread}>
           <summary
             onClick={unread ? (event) => event.preventDefault() : undefined}
-            className={`${LINK} min-h-10 ${unread ? "cursor-default" : "cursor-pointer"} py-2.5 text-sm font-semibold`}
+            className={`disclosure ${LINK} min-h-10 ${unread ? "cursor-default" : "cursor-pointer"} py-2.5 text-sm font-semibold`}
           >
             Full description
           </summary>

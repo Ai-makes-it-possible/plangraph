@@ -1,5 +1,6 @@
 //! The fields allowed to supply a landing vote and its guarded-path evidence.
 use crate::{
+    changelog_docs::text_lines,
     review_split::{block_quoted, key_tail},
     review_text::{self, finding_head},
     run::{record, record_file, review_signal},
@@ -75,7 +76,7 @@ pub fn coverage(line: &str) -> Option<Coverage<'_>> {
 pub fn valid_answer(answer: &str, head: &str) -> bool {
     let mut verdict = false;
     let mut named_head = false;
-    for line in crate::changelog_docs::text_lines(answer)
+    for line in text_lines(answer)
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
@@ -182,14 +183,14 @@ pub fn completed_family<'a>(row: &'a Value, head: &str) -> Option<&'a str> {
 
 /// Find an independent HIGH even when the writer has yet to publish its vote.
 pub fn independent_high(
-    state: &Path,
+    runs_dir: &Path,
     head: &str,
     writers: &[String],
     python: &dyn Fn() -> Command,
 ) -> io::Result<Option<String>> {
     use record_file::ReadError;
     let mut findings = Vec::new();
-    for entry in fs::read_dir(state.join("runs"))? {
+    for entry in fs::read_dir(runs_dir)? {
         let entry = entry?;
         let name = entry.file_name();
         let Some(run) = name.to_str().filter(|run| record::valid_run_id(run)) else {

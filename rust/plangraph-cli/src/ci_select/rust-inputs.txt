@@ -247,6 +247,7 @@ skills/plangraph-planning/references/task-contract.md
 src/plangraph/review/writer_brief.md
 tools/claude_usage_policy.json
 tools/ci_commit_gate.py
+rust/pg-spawnd/tests/fixtures/fake-plangraph-fast-checks.txt
 tools/check_push_gate.py
 tools/merge_batch_util.py
 tools/gate_wiring_check.py

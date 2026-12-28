@@ -180,10 +180,13 @@ The tick reads GitHub for each selected handover and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
-live observations of a move end the handover and let claim maintenance release the
-claim. Ended handovers are excluded from duplicate selection. A batch vote still
+live observations of the same replacement head end the handover and let claim
+maintenance release the claim. A refused handover cannot displace a live one
+after a stale forge read. Ended handovers are excluded from duplicate selection. A batch vote still
 needs a live handover for its writer and head, even if the reviewed head returns.
 A replacement head with ordinary review evidence goes through the selected scope's usual checks.
+A complete final shadow or stop-preview JSON record remains valid without a
+trailing newline. Guard coverage uses the same line boundaries as vote metadata.
 A saved merge also settles duplicate
 handovers if a fresh pull request read is unavailable. A failed merge group keeps
 its PR out of the queue and reports the available check or workflow evidence.

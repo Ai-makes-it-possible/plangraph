@@ -18,6 +18,14 @@ based on a writer outcome, maintenance rereads the owner and checkpoint under
 the supervisor lock. It verifies the checkpoint's saved inputs and digest and
 checks landing receipts against that owner's current head.
 
+The batch launcher samples CPU before saving an immediate start. A deferred
+registration takes its first sample at activation, including after a starter
+takeover. The sample runs under the drive reservation lock before choosing drives.
+A CPU refusal returns the saved epochs. An admission already sampled can resume
+under pressure, including before its first saved step. A run with a saved
+checkpoint retains its claim and resumes at the saved step without sampling CPU
+again or starting another writer.
+
 Direct `batch-steps` calls resume a saved run with its launcher admission or
 with both its verified checkpoint and bound standalone `batch-steps-claim.json`.
 A standalone resume uses the saved epochs, including when interruption left
@@ -87,5 +95,7 @@ checks and commit statuses into the handover.
 The final step writes one `chain/landing.json` in the writer run. It binds the
 canonical repository, batch and writer run, ordered item revisions, pull
 request number, reviewed head and CI evidence. The writer supervisor can end
-after reading its handover back. The land queue owns all subsequent forge
+after reading its handover back. A retry of a saved handover completes its
+pending lifecycle notification without publishing another handover or contacting
+the forge. The land queue owns all subsequent forge
 admission and writes `chain/landing-queue.json` on the controller.

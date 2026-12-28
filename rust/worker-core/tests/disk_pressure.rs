@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use pg_worker_core::disk_pressure::{self, Limits};
-use std::{collections::BTreeMap, fs, io};
+use std::{collections::BTreeMap, fs};
 
 const GIB: u64 = 1 << 30;
 
@@ -39,13 +39,12 @@ fn complete_sample_retires_a_device_that_is_no_longer_present() {
     let state = tempfile::tempdir().unwrap();
     let limits = Limits::new(5 * GIB, 10 * GIB, 15 * GIB).unwrap();
     disk_pressure::record(state.path(), 100, BTreeMap::from([(7, 9 * GIB)]), limits).unwrap();
-    let next = disk_pressure::record_with(
+    let next = disk_pressure::record_tick(
         state.path(),
         130,
         BTreeMap::from([(8, 20 * GIB)]),
         limits,
         true,
-        |_| Ok(()),
     )
     .unwrap();
     assert!(!next.cleanup_needed());
@@ -58,17 +57,16 @@ fn pressure_events_reach_the_host_link_outbox_after_a_failed_delivery() {
     let state = tempfile::tempdir().unwrap();
     let limits = Limits::new(5 * GIB, 10 * GIB, 15 * GIB).unwrap();
     let free = BTreeMap::from([(7, 4 * GIB)]);
+    let outbox = state.path().join("watchdog/outbox");
+    fs::create_dir_all(outbox.parent().unwrap()).unwrap();
+    fs::write(&outbox, "unavailable").unwrap();
     let pressure =
-        disk_pressure::record_with(state.path(), 100, free.clone(), limits, true, |_| {
-            Err(io::Error::other("outbox unavailable"))
-        })
-        .unwrap();
+        disk_pressure::record_tick(state.path(), 100, free.clone(), limits, true).unwrap();
     assert!(pressure.cleanup_needed());
     assert!(disk_pressure::require_capacity(state.path()).is_err());
-    disk_pressure::record_with(state.path(), 130, free, limits, true, |snapshot| {
-        snapshot.publish(state.path())
-    })
-    .unwrap();
+    assert!(outbox.is_file());
+    fs::remove_file(&outbox).unwrap();
+    disk_pressure::record_tick(state.path(), 130, free, limits, true).unwrap();
     let mut statuses = Vec::new();
     let mut ids = std::collections::BTreeSet::new();
     for row in fs::read_dir(state.path().join("watchdog/outbox")).unwrap() {

@@ -36,6 +36,8 @@ impl MergeRun {
 pub(in crate::land_queue) struct Forge {
     pub pulls: Vec<Value>,
     pub details: BTreeMap<u64, Value>,
+    /// One out-of-date pull read before the normal detail is visible.
+    pub detail_once: BTreeMap<u64, Value>,
     pub queue: Vec<u64>,
     pub queue_heads: BTreeMap<u64, String>,
     /// The conclusion of the required check per head; a missing head has none.
@@ -141,10 +143,11 @@ impl Github for Forge {
                 {"sha":self.group_parents.get(group)}]}));
         }
         if let Some(number) = endpoint.strip_prefix("pulls/") {
+            let number = number.parse().map_err(|_| "invalid pull request")?;
             return self
-                .details
-                .get(&number.parse().map_err(|_| "invalid pull request")?)
-                .cloned()
+                .detail_once
+                .remove(&number)
+                .or_else(|| self.details.get(&number).cloned())
                 .ok_or_else(|| "missing pull request detail".into());
         }
         self.fails("required-checks")?;

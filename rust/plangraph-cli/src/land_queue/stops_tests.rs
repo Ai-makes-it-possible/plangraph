@@ -360,6 +360,22 @@ fn the_shadow_stops_nothing_and_writes_each_run_once() {
 }
 
 #[test]
+fn a_complete_final_preview_without_a_newline_is_already_logged() {
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    step(&mut forge, home.path(), false).1.unwrap();
+    let path = super::state::dir(home.path()).join("stops.jsonl");
+    let mut saved = fs::read(&path).unwrap();
+    assert_eq!(saved.pop(), Some(b'\n'));
+    fs::write(&path, &saved).unwrap();
+
+    let (rows, read, _) = step(&mut forge, home.path(), false);
+    read.unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
 fn the_stop_switch_is_separate() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();

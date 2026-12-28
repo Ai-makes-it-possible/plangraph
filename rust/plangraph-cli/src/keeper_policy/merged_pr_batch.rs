@@ -170,7 +170,7 @@ pub(crate) fn read_associations(
 #[path = "merged_pr_diagnostics.rs"]
 mod diagnostics;
 use diagnostics::{read_batches, repository_name, Failure};
-pub(crate) use diagnostics::{redirect, telemetry_associations};
+pub(crate) use diagnostics::{redirect, resolve_repository, telemetry_associations};
 
 /// Read the few Git repository facts needed to establish scope.
 fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> Option<String> {

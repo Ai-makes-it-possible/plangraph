@@ -237,6 +237,10 @@ fi
                 "PLANGRAPH_NATIVE_REVIEW_CLI",
                 json!([self.tools.join("review")]).to_string(),
             );
+        let proc = self.home().join("proc");
+        if proc.is_dir() {
+            command.env("PLANGRAPH_PROC_ROOT", proc);
+        }
         command
     }
 
@@ -426,6 +430,8 @@ exec {binary} "$@"
 #[test]
 fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     let site = Site::new();
+    site.write("proc/loadavg", "0.00 0.00 0.00 1/1 1\n");
+    site.write("proc/pressure/cpu", "some avg60=0.00 total=1\n");
     let daemon = site.daemon();
     let card = site.card();
     let mut spawn = site.command(crate::spawnd_env::spawn_binary());
@@ -495,6 +501,7 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     signal(pid);
     site.write("continue-saving", "");
     site.write(".config/plangraph/feeder.off", "");
+    site.write("proc/pressure/cpu", "some avg60=20.00 total=1\n");
     site.until("supervisor lock release", || {
         pg_worker_core::lockfile::try_lock(&run.join("writer-supervisor.lock"))
             .unwrap()
@@ -511,6 +518,12 @@ fn one_card_reaches_the_merged_row_through_two_daemon_restarts() {
     assert_eq!(receipt["number"], NUMBER);
     assert_eq!(receipt["items"][0]["key"], ITEM);
     assert_ne!(record()["supervisor_pid"], pid);
+    let resumed = read_json(&run.join("batch-steps.json"));
+    let saved_rows = steps["rows"].as_array().unwrap();
+    assert_eq!(
+        &resumed["rows"].as_array().unwrap()[..saved_rows.len()],
+        saved_rows
+    );
     let (_controller, controller, controller_run) = site.import_worker_handover(&run, &receipt);
     site.tick(&controller, "batches");
     let queue = controller_run.join("chain/landing-queue.json");

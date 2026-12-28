@@ -12,3 +12,9 @@ Claim maintenance follows a symlinked state directory. Keeper uses one line
 format for the review answer, and shadow observation counts torn log lines while
 keeping the latest readable tick. The gate tests verify exact-head results and
 exercise publication refusal after the second configured check fails.
+Keeper checks the stored review and completion against the bound head and reads
+the configured runs directory. A stale read of a refused handover preserves a
+live replacement. A retry reconciles the lifecycle notification of a saved
+handover. Final complete JSONL records remain readable without a newline.
+Deferred batch activation checks CPU pressure before taking drives. A batch
+with saved steps retains its original claim and continues to landing on restart.

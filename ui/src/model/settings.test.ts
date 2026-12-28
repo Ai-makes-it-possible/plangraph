@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest"
 import { readSettings, type Setting } from "@/data/settings"
-import { groupSettings, stateOf, wishState } from "./settings"
+import { settingSection, settingSections, groupSettings, stateOf, wishState } from "./settings"
 
 const row = (over: Record<string, unknown> = {}) => ({
   id: "deploy/a.toml#max_writers.alpha",
@@ -93,4 +93,32 @@ describe("the page Settings", () => {
     expect(state({ value: "3", running: "4", answered_at: wish.at })).toBe("Waiting")
     expect(state({ running: "4", answered_at: wish.at })).toBe("In force")
   })
+})
+
+test("setting ids identify the computer, provider, model, policy part or program", () => {
+  expect([
+    "hosts.json#hosts.maple.max", "configuration/hosts/maple.toml#limits.disk",
+    "catalog/ai-registry.json#providers.sample.enabled", "catalog/ai-registry.json#models.draft-1.2-plus.name",
+    "policy.toml#policy.dispatch.wait", "deploy/feeder/policy.toml#batch_max_items",
+    "mystery.conf", "unsectioned",
+  ].map(settingSection)).toEqual(["maple", "maple", "sample", "draft-1.2-plus", "Dispatch", "Feeder", "Mystery", "Unsectioned"])
+})
+
+test("every published setting belongs to one section in its original area", () => {
+  const { settings } = readSettings({ settings: [
+    row({ id: "hosts.json#hosts.maple.enabled" }),
+    row({ id: "configuration/hosts/alder.toml#enabled", subject: "Computers" }),
+    row({ id: "unsectioned", subject: "Other" }),
+    row({ id: "mystery.conf#one", subject: "Page" }),
+    row({ id: "mystery.conf#two", subject: "Page" }),
+  ] })
+  const areas = groupSettings(settings, "", false)
+  const sections = areas.flatMap(({ subject, settings }) => [...settingSections(settings)].map(([name, entries]) =>
+    [subject, name, entries.map(({ id }) => id)]))
+  expect(sections).toEqual([
+    ["Places and limits", "maple", ["hosts.json#hosts.maple.enabled"]],
+    ["Computers", "alder", ["configuration/hosts/alder.toml#enabled"]],
+    ["Page", "Mystery", ["mystery.conf#one", "mystery.conf#two"]],
+    ["Other", "Unsectioned", ["unsectioned"]],
+  ])
 })

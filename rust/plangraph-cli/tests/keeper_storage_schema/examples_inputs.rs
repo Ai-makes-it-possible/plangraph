@@ -112,8 +112,7 @@ impl Drop for SchemaGuard<'_> {
 }
 
 /// Run the generator over a copy of the tree and take its reads from the access times.
-#[test]
-fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
+pub(crate) fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
     let Some(server) = available() else {
         return;
     };
@@ -185,8 +184,7 @@ fn every_file_the_examples_generator_reads_selects_the_postgres_suite() {
     );
 }
 
-#[test]
-fn the_guard_drops_its_schema_passed_or_failed() {
+pub(crate) fn the_guard_drops_its_schema_passed_or_failed() {
     let Some(server) = available() else {
         return;
     };
@@ -211,8 +209,7 @@ fn the_guard_drops_its_schema_passed_or_failed() {
     }
 }
 
-#[test]
-fn a_given_dsn_is_used_and_no_local_server_is_started() {
+pub(crate) fn a_given_dsn_is_used_and_no_local_server_is_started() {
     let Some(server) = available() else {
         return;
     };

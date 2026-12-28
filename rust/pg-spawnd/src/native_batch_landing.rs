@@ -87,7 +87,7 @@ impl Actions {
                     .to_owned()
             })?;
         if let Some(run) = pg_worker_core::landing_vote::independent_high(
-            &self.host.state,
+            &self.host.state.join("runs"),
             head,
             &vote.detail.writer_families,
             &|| pg_worker_core::writer_families::python_command(self.host.python_src.as_deref()),
@@ -358,6 +358,8 @@ impl Actions {
                 && previous.detail.number == pr
                 && previous.detail.ci == ci
             {
+                chain_record::notify_deferred::<Landing>(state, id)
+                    .map_err(|error| error.to_string())?;
                 return Ok(Handover { pr });
             }
             if previous.detail.reviewed_head == head
@@ -564,6 +566,10 @@ esac
 }
 
 #[cfg(test)]
+#[path = "native_batch_landing_reply_tests.rs"]
+mod reply_tests;
+
+#[cfg(test)]
 mod fixture_tests {
     use super::{
         super::tests::{args, fixture, git, host, services},
@@ -573,7 +579,7 @@ mod fixture_tests {
     use serde_json::json;
     use std::{fs, path::Path};
 
-    fn setup() -> (tempfile::TempDir, Actions, String) {
+    pub(super) fn setup() -> (tempfile::TempDir, Actions, String) {
         let (root, run, tools) = fixture();
         let repo = root.path().join("repo");
         let base = git(&repo, &["rev-parse", "HEAD"]);

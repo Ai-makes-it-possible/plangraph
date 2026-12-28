@@ -958,8 +958,7 @@ spawn ID. An unwitnessed serving model and unknown usage remain explicit.
 
 `pg --json review-missing --project PROJECT --since RFC3339` reads merged PR
 heads from the Keeper merge scan and lists Plan-Item keys missing evidence.
-For batch writers it counts only owner-bound votes at the exact head, for the
-recorded item, from families outside the writer's. The default is the alert window.
+For batch writers it counts only owner-bound votes at the exact head, for the recorded item, from families outside the writer's. The default is the alert window.
 Repositories named in `unavailable` have incomplete evidence.
 
 `pg alerts --project PROJECT` and `pg digest` expose the most recently observed

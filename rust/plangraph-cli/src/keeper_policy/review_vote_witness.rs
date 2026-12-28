@@ -2,8 +2,11 @@
 use super::Request;
 use pg_worker_core::{
     changelog_docs::text_lines,
-    review_split::{has_files_read, python_whitespace, SeatVerdict},
-    review_text::answer_verdict,
+    review_split::{
+        has_files_read, key_tail, normalize_head_tail, python_whitespace, unquoted_lines,
+        SeatVerdict,
+    },
+    review_text::{answer_verdict, names_high},
     run::chain_record::{Seat, Witness},
     writer_families::resolve_families,
 };
@@ -23,10 +26,13 @@ impl Request {
         seat: &Seat,
         kind: Witness,
     ) -> io::Result<()> {
-        if self.require_diff_head && review["head_sha"] != self.head {
+        let completion = &review["completion"];
+        if !self.names_head(&seat.through)
+            || review["head_sha"] != seat.through
+            || completion["head_sha"] != seat.through
+        {
             return Err(io::Error::other("review diff head mismatch"));
         }
-        let completion = &review["completion"];
         let binding = &review["review_binding"];
         if (!binding.is_null() || !completion["review_binding"].is_null())
             && (!binding.is_object()
@@ -52,9 +58,7 @@ impl Request {
             .rev()
             .find(|row| row.is_object() && row["status"] != "skipped")
             .unwrap_or(&Value::Null);
-        let answer = if attempts.len() > 1 { serving } else { review }["stdout_tail"]
-            .as_str()
-            .map(|text| text_lines(text).collect::<Vec<_>>().join("\n"));
+        let answer = if attempts.len() > 1 { serving } else { review }["stdout_tail"].as_str();
         let model = &review["served_model"];
         let replay = self.replay_finish(review, serving, attempts, seat)?;
         let finish = review
@@ -67,7 +71,6 @@ impl Request {
         let one_attempt = one_serving_attempt(attempts, serving, model)?;
         if cli
             && (!self.allow_cli_reported
-                || review["head_sha"] != completion["head_sha"]
                 || review["verdict"] != "pass"
                 || review["test_gaming"] != false
                 || !one_attempt
@@ -76,9 +79,16 @@ impl Request {
         {
             return Err(io::Error::other(CLI_INCOMPLETE));
         }
-        let required = review["chosen_leg"]["id"]
-            .as_str()
-            .is_some_and(|id| self.required_seat_legs.contains(id));
+        let leg_fields = [
+            leg_id(&review["chosen_leg"]),
+            leg_id(&serving["leg"]),
+            &completion["leg"],
+        ];
+        let leg = leg_fields
+            .iter()
+            .find_map(|field| field.as_str())
+            .filter(|leg| !leg.is_empty());
+        let required = leg.is_some_and(|id| self.required_seat_legs.contains(id));
         if model != &seat.served_model
             || model == "unwitnessed"
             || review
@@ -90,17 +100,28 @@ impl Request {
             || truthy(&review["override_reason"])
             || review["plan"]["p_source"] == "override"
             || !pg_worker_core::review_text::completed_seat(review)
-            || completion["head_sha"] != seat.through
             || !matches!(finish, Some("stop" | "end_turn"))
             || [review, completion]
                 .into_iter()
                 .filter_map(|row| row.get("finish_reason"))
                 .any(|finish| !valid_finish(finish))
             || !one_attempt
-            || !answer.as_deref().is_some_and(|answer| {
-                passing_answer(answer, self.seat_only) && (!required || has_files_read(answer))
+            || !answer.is_some_and(|answer| {
+                passing_answer(review, answer, self.seat_only)
+                    && (!required || has_files_read(answer))
+                    && exact_answer_head(answer, &seat.through)
+                    && !names_high(answer)
             })
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
+            || leg.is_none_or(|leg| leg_fields.into_iter().any(|field| !optional_eq(field, leg)))
+            || !agrees_with_completion(review, completion, serving, seat, finish)
+            || (attempts.len() == 1
+                && serving["stdout_tail"].as_str().is_some_and(|answer| {
+                    !exact_answer_head(answer, &seat.through)
+                        || names_high(answer)
+                        || answer_verdict(&Value::Null, answer)
+                            .is_some_and(|verdict| verdict != SeatVerdict::Pass)
+                }))
         {
             return Err(io::Error::other(NOT_PASSING));
         }
@@ -173,6 +194,73 @@ impl Request {
         }
         Ok(None)
     }
+}
+
+/// Read a routed leg's identifier, including old attempt rows with a bare identifier.
+fn leg_id(leg: &Value) -> &Value {
+    if leg.is_object() {
+        &leg["id"]
+    } else {
+        leg
+    }
+}
+
+/// An optional structured field can corroborate the evidence or be absent.
+fn optional_eq<T>(value: &Value, expected: T) -> bool
+where
+    Value: PartialEq<T>,
+{
+    value.is_null() || *value == expected
+}
+
+/// Reject disagreements in the serving attempt and completion after checking their required fields.
+fn agrees_with_completion(
+    review: &Value,
+    completion: &Value,
+    serving: &Value,
+    seat: &Seat,
+    finish: Option<&str>,
+) -> bool {
+    let passed = |value: &Value| {
+        value.is_null()
+            || value.as_str().is_some_and(|value| {
+                value.eq_ignore_ascii_case("pass") || value.eq_ignore_ascii_case("accept")
+            })
+    };
+    optional_eq(&completion["run_id"], seat.run_id.as_str())
+        && optional_eq(
+            &completion["event_id"],
+            format!("{}:completion", seat.run_id),
+        )
+        && optional_eq(
+            &completion["idempotency_key"],
+            format!("{}:completed", seat.run_id),
+        )
+        && optional_eq(&completion["event"], "DONE")
+        && optional_eq(&completion["status"], "completed")
+        && optional_eq(&completion["rc"], 0)
+        && optional_eq(&serving["exit_code"], 0)
+        && optional_eq(&serving["served_family"], seat.served_family.as_str())
+        && (serving["witness_kind"].is_null() || serving["witness_kind"] == review["witness_kind"])
+        && [
+            &review["finish_reason"],
+            &completion["finish_reason"],
+            &serving["finish_reason"],
+        ]
+        .into_iter()
+        .all(|value| value.is_null() || value.as_str().is_some_and(|reason| Some(reason) == finish))
+        && passed(&review["verdict"])
+        && passed(&serving["verdict"])
+        && [&review["test_gaming"], &serving["test_gaming"]]
+            .into_iter()
+            .all(|value| optional_eq(value, false))
+}
+
+/// When an answer names the reviewed head, every declaration must agree with the receipt.
+fn exact_answer_head(answer: &str, head: &str) -> bool {
+    unquoted_lines(answer)
+        .filter_map(|line| key_tail(line, "HEAD"))
+        .all(|tail| normalize_head_tail(tail) == head)
 }
 
 /// Check the exact lowercase digest shape carried by a completed review binding.
@@ -262,7 +350,7 @@ fn one_serving_attempt(attempts: &[Value], serving: &Value, model: &Value) -> io
 }
 
 /// Require a single clear passing footer and one standalone test-gaming answer on normalized lines.
-fn passing_answer(answer: &str, explicit: bool) -> bool {
+fn passing_answer(review: &Value, answer: &str, explicit: bool) -> bool {
     static VERDICT: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
             r"(?i)^[\s\x1c-\x1f>#*_`-]*verd[iİı]ct[*_`]*(?:[\s\x1c-\x1f*_`]*:[\s\x1c-\x1f*_`]*(.*)|",
@@ -274,7 +362,7 @@ fn passing_answer(answer: &str, explicit: bool) -> bool {
         LazyLock::new(|| Regex::new(r"(?i)^TEST[_-]GAM[iİı]NG:[ \t]*(.*)$").unwrap());
     static NO_GAMING: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)^no(?:[\s\x1c-\x1f]+-[\s\x1c-\x1f]+[^|]+)?$").unwrap());
-    let lines = || answer.lines();
+    let lines = || text_lines(answer);
     let verdicts = lines()
         .enumerate()
         .filter_map(|(index, line)| {
@@ -301,7 +389,7 @@ fn passing_answer(answer: &str, explicit: bool) -> bool {
         && lines()
             .skip(last + 1)
             .all(|line| line.trim_matches(python_whitespace).is_empty() || GAMING.is_match(line))
-        && answer_verdict(&Value::Null, answer) == Some(SeatVerdict::Pass)
+        && answer_verdict(review, answer) == Some(SeatVerdict::Pass)
 }
 
 #[cfg(test)]
@@ -312,10 +400,12 @@ fn witness_refuses_text_after_the_verdict_at_every_python_line_boundary() {
         "\u{2029}",
     ] {
         let verdict = format!("TEST-GAMING: no\nVERDICT: PASS{separator}");
-        let normalized = |text| text_lines(text).collect::<Vec<_>>().join("\n");
-        assert!(passing_answer(&normalized(&verdict), true), "{separator:?}");
         assert!(
-            !passing_answer(&normalized(&format!("{verdict}more text")), true),
+            passing_answer(&Value::Null, &verdict, true),
+            "{separator:?}"
+        );
+        assert!(
+            !passing_answer(&Value::Null, &format!("{verdict}more text"), true),
             "{separator:?}"
         );
     }

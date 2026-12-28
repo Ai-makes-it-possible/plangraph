@@ -149,9 +149,9 @@ pub(super) fn read(
                 let order = |named: &Named| {
                     (
                         named.saved_merge().is_some(),
+                        named.settled().is_none(),
                         pull.as_ref()
                             .is_some_and(|pull| pull["head"]["sha"] == named.head()),
-                        named.settled().is_none(),
                         named.read_error.is_none(),
                         named.picked,
                         named.receipt.common.time,
@@ -182,6 +182,7 @@ pub(super) fn read(
                     selection => selection.allows(number, older.head(), &rows),
                 })
                 && older.settled().is_none()
+                && (older.head() == winner.head() || winner.saved_merge().is_some())
             {
                 if let Err(error) = older.refused(ctx, "superseded") {
                     let _ = older.unreadable(ctx, &error, unread);
@@ -377,9 +378,10 @@ impl Named {
     }
 
     /// Leave a move in the tick so the next live tick can confirm it.
-    fn moved_row(&self) -> Value {
+    fn moved_row(&self, replacement_head: &str) -> Value {
         let mut row = self.row(Some("head-moved"), false);
         row["moved_handover"] = json!(self.receipt.common.writer_run_id);
+        row["replacement_head"] = json!(replacement_head);
         row
     }
 
@@ -732,6 +734,7 @@ pub(super) fn observe(
                         row["pr"] == number
                             && row["head"] == handover.head()
                             && row["moved_handover"] == run.as_str()
+                            && row["replacement_head"] == head
                     });
                 let ended = repeated
                     .then(|| {
@@ -741,13 +744,13 @@ pub(super) fn observe(
                             Some("head-moved"),
                             LandingQueue {
                                 landing: handover.receipt.detail.clone(),
-                                replacement_head: Some(head),
+                                replacement_head: Some(head.clone()),
                             },
                         )
                     })
                     .transpose();
                 match ended {
-                    Ok(_) => handover.moved_row(),
+                    Ok(_) => handover.moved_row(&head),
                     Err(error) => handover.unreadable(ctx, &error, unread),
                 }
             }
@@ -791,8 +794,8 @@ pub(super) fn read_back(
                     *row = observed;
                     continue;
                 }
-                Ok(Observation::Moved(_)) => {
-                    *row = handover.moved_row();
+                Ok(Observation::Moved(head)) => {
+                    *row = handover.moved_row(&head);
                     continue;
                 }
                 Ok(Observation::Pending) => {}

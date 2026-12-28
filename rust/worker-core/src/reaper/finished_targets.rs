@@ -1,7 +1,8 @@
 //! Cache-only reclamation for terminal runs, sharing the automatic reaper's unlink path.
 use crate::{
     automatic_reap::{
-        hand_writer_roots, has_checkout_target, keep, with_cleanup, AutomaticDetails, Cleanup, Mode,
+        hand_writer_apply, hand_writer_roots_for_sampling, has_checkout_target, keep, with_cleanup,
+        AutomaticDetails, Cleanup, Mode,
     },
     cargo_cache, cargo_run_target,
     disk_finished_runs::{checkout, owner},
@@ -18,9 +19,10 @@ use std::{
 #[path = "finished_targets_tests.rs"]
 mod tests;
 
-/// Reclaim reproducible targets of verified inactive runs and opted-in hand-writer clones.
+/// Reclaim verified inactive run caches and report any fault that disabled writer cleanup.
 pub fn reap_finished_targets() -> io::Result<Report> {
-    with_cleanup(Duration::from_secs(90), |cleanup, report| {
+    let (roots, settings_error) = hand_writer_roots_for_sampling();
+    with_cleanup(Duration::from_secs(90), &roots, |cleanup, report| {
         let (builds, _) = crate::cargo_build_target::inventory();
         let mut primaries: Vec<_> = builds.into_iter().map(|build| build.primary).collect();
         match cargo_cache::shared_cache_roots() {
@@ -31,18 +33,25 @@ pub fn reap_finished_targets() -> io::Result<Report> {
         primaries.dedup();
         let managed: Vec<_> = crate::work_disks::configured_roots().collect();
         reap_run_targets(cleanup, &managed, &primaries, report);
-        cleanup.hand_writers(
-            &hand_writer_roots(),
-            Mode::TargetsOnly,
-            &sweep_facts::origin_branch_pulls,
-            report,
-        );
-        if let Err(error) = AutomaticDetails::persist(report, cleanup.state, "host-sync-reap.json")
-        {
-            report
-                .error
-                .get_or_insert_with(|| format!("host-sync reap report unavailable: {error}"));
+        if let Some(error) = settings_error {
+            report.dry_run = !hand_writer_apply();
+            if let Some(other) = report.error.replace(error.to_string()) {
+                report.skipped.push(other);
+            }
+        } else {
+            cleanup.hand_writers(
+                &roots,
+                Mode::TargetsOnly,
+                &sweep_facts::origin_branch_pulls,
+                report,
+            );
         }
+        AutomaticDetails::publish(
+            report,
+            cleanup.state,
+            "host-sync-reap.json",
+            "host-sync reap report",
+        );
     })
 }
 

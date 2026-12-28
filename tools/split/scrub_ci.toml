@@ -1411,3 +1411,9 @@ path = "setup/proxy.Dockerfile"
 rule = "ipv4"
 value_sha256 = "ef1930c7065c8ac80b2cfae931b057d079e032dc9847731abb8155bcf2d8210c"
 why = "Reserved public address ranges that the runner proxy blocks; no host address"
+
+[[scrub.allow_value]]
+path = "rust/plangraph-cli/src/keeper_policy/review_vote_binding_tests.rs"
+rule = "high-entropy"
+value_sha256 = "5546ee2240d0dbdef7d7d4d11955f5aa12430fc95cbe8e526a982c89c0c0160b"
+why = "JSON path to a digest field in a review record test, no secret"

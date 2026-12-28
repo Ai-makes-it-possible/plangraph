@@ -4,6 +4,7 @@ use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
 pub(crate) use crate::native_review_verdict::review_verdict;
 use crate::{late_review, native_writer::Driver};
+use pg_worker_core::changelog_docs::text_lines;
 use pg_worker_core::review_split::REVIEW_OUTPUT_SECTION;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde_json::{json, Value};
@@ -969,7 +970,7 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     let rendered = crate::review_artifacts::review_text(state, record)
         .map_err(|_| "review run record unreadable".to_owned())?;
     let canonical = |text: &str| {
-        text.lines().any(|line| {
+        text_lines(text).any(|line| {
             matches!(
                 line.trim(),
                 "VERDICT: ACCEPT" | "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT"

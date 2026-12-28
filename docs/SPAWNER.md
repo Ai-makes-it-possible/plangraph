@@ -139,6 +139,7 @@ Repository-required reviews that use the existing checkout apply orchestration f
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
 [Placement rules](placement-rules.md) cover native writer capacity and queues. `overflow.py` checks the place limit and host profile. The Rust counterparts are `pg-spawnd native-writer-policy places` and `host-profile`. `agents-view` reports them [per computer](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer). The feeder, native writer, and native batch use `worker-core` to select drives and refuse starts during pressure holds. A launched check that ends, green or red, records `first_check_ended` and releases the [unbuilt writer’s disk reservation](writer-feeder.md#free-disk-for-a-new-start). Pool and infrastructure refusals keep the reservation. Standalone checks add none.
+Ordinary and batch native writer starts check [CPU headroom on the destination](placement-rules.md#cpu-headroom-at-writer-admission). A CPU refusal returns immediately with the measured reason.
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch
@@ -331,9 +332,8 @@ Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned
 scope and the manifest digest. Joined receipts store each seat once and share
-one prior manifest across reused witnesses. Retries use the new plan without
-reusing witnesses from a prior manifest over 40 scopes. The validator also reads older
-receipts with a prior manifest in each witness. Dispatch frees the patch plan before the joined receipt.
+one prior manifest across reused witnesses. Retries use the new plan without reusing witnesses from a prior manifest over 40 scopes.
+The validator also reads older receipts with a prior manifest in each witness. Dispatch frees the patch plan before the joined receipt.
 On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
 Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
 On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.

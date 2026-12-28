@@ -147,6 +147,11 @@ a continuation or another computer's listing names. An absent or damaged index o
 record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
 the index, so the first tick after an install reads every record once.
 
+The native supervisor samples CPU under the drive reservation lock before choosing drives or
+publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
+It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
+and return the start budget.
+
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
 exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spawnd` on `PATH`, else
@@ -403,6 +408,16 @@ qualifies. Configuration files from before the model order retain the previous
 proposal behavior until they declare `writer_models`.
 
 ## Operations
+
+With `PLANGRAPH_BASE_DECISIONS_FILE` unset or empty, the live grant uses the
+site's `keeper.decision_source`. The `log` source holds with
+`decision_log_unconfigured`. The `keeper` source reads `/v1/decision_document`
+and requires a complete document from the Keeper ledger. Configuration or read
+failures, including withheld rows, hold with `decision_unreadable`. The row
+check holds with `decision_missing`, `decision_ambiguous`, or
+`decision_withdrawn` for an absent, duplicate, or retired grant.
+A later withdrawal can retire several grants in one decision. The feeder checks
+every D-id in the list with either source.
 
 See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),

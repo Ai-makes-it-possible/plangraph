@@ -6,6 +6,7 @@ mod support;
 
 use pg_worker_core::{
     disk_pressure::{self, Limits},
+    disk_pressure_tick as pressure,
     disk_runtime::disk_space,
     executable_test_support, host_command,
 };
@@ -137,13 +138,33 @@ fn held_device_pauses_youngest_cargo_and_resumes_it() {
     older.wait_for_stop_state(false);
 }
 
-/// Observe cleanup requests and build control through temporary site settings.
+/// Observe pressure, cleanup requests and build control with healthy and invalid site settings.
 #[test]
 fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
+    const RESUME: &str = "PG_TEST_PRESSURE_RESUME";
+    if std::env::var_os(RESUME).is_some() {
+        let state = pg_worker_core::cleanup_policy::site_state().unwrap();
+        let error = pressure::tick_with_limits(&state, Limits::new(1, 2, 3).unwrap()).unwrap_err();
+        assert!(error
+            .to_string()
+            .contains("hand-writer settings unavailable"));
+        return;
+    }
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path().canonicalize().unwrap();
-    let writers = root.join("writers");
-    fs::create_dir(&writers).unwrap();
+    let checkout = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let checkout_device = checkout.path().metadata().unwrap().dev();
+    let root_device = fs::metadata("/").unwrap().dev();
+    let writer_device =
+        if checkout_device == root.metadata().unwrap().dev() || checkout_device == root_device {
+            tempfile::tempdir_in("/dev/shm").unwrap()
+        } else {
+            checkout
+        };
+    let writers = writer_device.path().canonicalize().unwrap();
+    let device = writers.metadata().unwrap().dev();
+    assert_ne!(device, root.metadata().unwrap().dev());
+    assert_ne!(device, root_device);
     let build = spawn_build(&cargo_fixture(&root), &writers);
     let state = root.join("state");
     let cleanup = root.join("cleanup");
@@ -153,22 +174,26 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
         "#!/bin/sh\n[ \"$*\" = '--user start --no-block pg-disk-hygiene.service' ] || exit 1\nprintf 'cleanup\\n' >> \"$PG_TEST_CLEANUP\"\n",
     );
     // A line above both filesystems' capacity forces a hold regardless of free-space changes.
-    let hold = [Path::new("/"), root.as_path()]
+    let hold = [Path::new("/"), root.as_path(), writers.as_path()]
         .map(|path| disk_space(path).unwrap().total >> 30)
         .into_iter()
         .max()
         .unwrap()
         .max(1)
         + 1;
-    let tick = |pause: Option<&str>| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene"));
+    let sampler = |mut command: Command| {
         command.env_clear();
         support::fixture_environment(&mut command, &root);
         command
             .env("PATH", &root)
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
-            .env("PG_TEST_CLEANUP", &cleanup)
+            .env("PG_TEST_CLEANUP", &cleanup);
+        command
+    };
+    let sample = |pause: Option<&str>, hold: u64| {
+        let mut command = sampler(Command::new(env!("CARGO_BIN_EXE_pg-disk-hygiene")));
+        command
             .env("PG_DISK_FLOOR_GIB", "1")
             .env("PG_DISK_HOLD_GIB", hold.to_string())
             .env("PG_DISK_RESUME_GIB", (hold + 1).to_string())
@@ -176,7 +201,10 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
         if let Some(value) = pause {
             command.env("PG_DISK_PAUSE_BUILDS", value);
         }
-        let output = host_command::capture(&mut command, Duration::from_secs(15)).unwrap();
+        host_command::capture(&mut command, Duration::from_secs(15)).unwrap()
+    };
+    let tick = |pause| {
+        let output = sample(pause, hold);
         assert!(
             output.status.success(),
             "{}",
@@ -191,5 +219,87 @@ fn sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build() {
     build.wait_for_stop_state(true);
     tick(None);
     build.wait_for_stop_state(false);
-    assert_eq!(fs::read_to_string(cleanup).unwrap(), "cleanup\n".repeat(3));
+
+    let snapshot_file = state.join("disk-build-pressure.json");
+    fs::remove_file(&snapshot_file).unwrap();
+    let absent = u64::MAX;
+    let hold_bytes = hold << 30;
+    let resume_bytes = (hold + 1) << 30;
+    disk_pressure::record(
+        &state,
+        1,
+        BTreeMap::from([(absent, hold_bytes)]),
+        Limits::new(1 << 30, hold_bytes, resume_bytes).unwrap(),
+    )
+    .unwrap();
+    let config = root.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("hand-writer-reaper.env"), b"\xff").unwrap();
+
+    let failed_sample = |hold| {
+        let output = sample(Some("1"), hold);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("hand-writer settings unavailable")
+        );
+        serde_json::from_slice::<serde_json::Value>(&fs::read(&snapshot_file).unwrap()).unwrap()
+    };
+    let snapshot = failed_sample(hold);
+    let known = &snapshot["devices"][device.to_string()];
+    assert!(known["free"].as_u64().unwrap() < hold_bytes, "{known}");
+    assert_eq!(known["held_since"], known["at"]);
+    assert_eq!(snapshot["devices"][absent.to_string()]["held_since"], 1);
+    build.wait_for_stop_state(true);
+    assert_eq!(fs::read_to_string(&cleanup).unwrap(), "cleanup\n".repeat(4));
+
+    // Exercise the same sampler with byte limits so a small tmpfs can reach the resume line.
+    let mut resume = sampler(Command::new(std::env::current_exe().unwrap()));
+    resume
+        .args([
+            "--exact",
+            "sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build",
+        ])
+        .env(RESUME, "1")
+        .env("PG_DISK_PAUSE_BUILDS", "1");
+    let output = host_command::capture(&mut resume, Duration::from_secs(15)).unwrap();
+    assert!(
+        output.status.success()
+            && String::from_utf8_lossy(&output.stdout).contains("test result: ok. 1 passed;"),
+        "{output:?}"
+    );
+    let sample: serde_json::Value =
+        serde_json::from_slice(&fs::read(&snapshot_file).unwrap()).unwrap();
+    let known = &sample["devices"][device.to_string()];
+    assert!(known["free"].as_u64().unwrap() > 3, "{known}");
+    assert!(known["held_since"].is_null(), "{known}");
+    assert_eq!(sample["devices"][absent.to_string()]["held_since"], 1);
+    build.wait_for_stop_state(false);
+}
+
+/// The integration harness runs the fixture without registering the sampler's unit tests.
+#[test]
+fn integration_harness_keeps_sampler_units_in_the_library() {
+    let listing = Command::new(std::env::current_exe().unwrap())
+        .arg("--list")
+        .output()
+        .unwrap();
+    assert!(listing.status.success());
+    let listing = String::from_utf8(listing.stdout).unwrap();
+    assert!(listing.contains("sample_pressure_cli_requests_cleanup_and_controls_a_fixture_build"));
+    let sampler_tests = [
+        "samples_a_mount_without_a_worktree_container",
+        "mountpoint_sample_rejects_a_symlink",
+        "changed_build_mount_preserves_the_hold_and_requests_cleanup",
+        "hand_writer_pressure_records_stopped_builds",
+    ];
+    for test in listing
+        .lines()
+        .filter_map(|line| line.strip_suffix(": test"))
+    {
+        let name = test.rsplit("::").next().unwrap();
+        assert!(
+            !sampler_tests.contains(&name),
+            "duplicated sampler test: {test}"
+        );
+    }
 }

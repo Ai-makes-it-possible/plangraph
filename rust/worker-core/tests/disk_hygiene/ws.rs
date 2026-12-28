@@ -234,6 +234,10 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
             let target = idle_writer_target(&repo, &clone);
             if name == "young" {
                 fs::write(target.join("debug/output"), "fresh").unwrap();
+                fs::File::open(&target)
+                    .unwrap()
+                    .set_modified(SystemTime::now())
+                    .unwrap();
             }
             if name == "tracked" {
                 git(&clone, &["add", "-f", "rust/target/debug/output"]);
@@ -246,7 +250,7 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
     let cwd = busy.parent().unwrap().parent().unwrap();
     let references = serde_json::json!({
         "version": 1, "cwds": [cwd.as_os_str().as_encoded_bytes()],
-        "open_paths": [], "cargo_targets": []
+        "open_paths": [], "cargo_targets": [], "own_processes_complete": true
     });
     let reader = pg_worker_core::executable_test_support::write_script(
         tmp.path(),
@@ -256,7 +260,8 @@ fn hand_writer_hygiene_leaves_idle_checkout_clean() {
     let run = |mode| {
         support::capture(
             pressure_cli(tmp.path(), &repo, &roots, &reader, "state", mode)
-                .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers),
+                .env("PLANGRAPH_HAND_WRITER_ROOTS", &writers)
+                .env("PLANGRAPH_HAND_WRITER_APPLY", "1"),
         )
     };
     let checkout = idle.parent().unwrap().parent().unwrap();

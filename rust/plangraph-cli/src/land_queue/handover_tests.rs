@@ -302,6 +302,14 @@ fn a_moved_handover_ends_after_two_ticks_and_needs_a_new_handover() {
         assert_eq!(refusals(&moved, 1), ["head-moved"]);
         assert!(!path.exists());
         assert!(applied(&fixture).is_empty());
+        let divergent = "f".repeat(40);
+        for head in [&divergent, &new] {
+            assert_eq!(
+                refusals(&tick(&mut fixture, head, &replacement), 1),
+                ["head-moved"]
+            );
+            assert!(!path.exists());
+        }
         assert_eq!(
             refusals(&tick(&mut fixture, &new, &replacement), 1),
             ["head-moved"]
@@ -364,6 +372,42 @@ fn an_ended_handover_does_not_displace_the_live_one_or_block_an_ordinary_vote() 
         assert_eq!(run_record(&path), ended);
         assert!(applied(&fixture).is_empty());
     }
+}
+
+/// A stale read of an already refused head leaves the newer run eligible for the next tick.
+#[test]
+fn a_stale_read_of_a_refused_head_cannot_supersede_its_replacement() {
+    let mut fixture = Fixture::new();
+    let old = fit(&mut fixture, 1);
+    let refused = hand_over(&fixture, 1, &old, true);
+    fixture.forge.details.get_mut(&1).unwrap()["draft"] = json!(true);
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    let refusal = run_record(&refused);
+    assert_eq!(refusal["reason"], "draft");
+
+    let stale = fixture.forge.details[&1].clone();
+    fixture.forge.pulls.clear();
+    let new = fit(&mut fixture, 1);
+    let successor = receipt(&fixture, "run-new", 1, &new, true, "2026-12-26T13:00:00Z");
+    batch_vote(&fixture, "run-new", &new);
+    fixture.forge.detail_once.insert(1, stale);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(tick["pulls"][0]["head"], new);
+    assert_eq!(applied(&fixture), [1]);
+    assert!(!successor.exists());
+
+    fixture.forge.queue.push(1);
+    let confirmed = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert_eq!(confirmed["pulls"][0]["in_queue"], true);
+    assert_eq!(applied(&fixture), [1]);
+    assert_eq!(run_record(&successor)["state"], "queued");
+    assert_eq!(run_record(&refused), refusal);
 }
 
 /// Unset selection preserves ordinary queueing and invalid selection sends nothing.

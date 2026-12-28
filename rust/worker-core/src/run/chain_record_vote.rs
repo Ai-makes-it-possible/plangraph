@@ -79,9 +79,7 @@ impl Step for Vote {
                     && Some(seat.from.as_str()) == base
                     && seat.through == self.head
                     && matches!(seat.verdict.as_str(), "ACCEPT" | "REQUEST_CHANGES")
-                    && seat
-                        .guarded_paths
-                        .lines()
+                    && crate::changelog_docs::text_lines(&seat.guarded_paths)
                         .all(|line| crate::landing_vote::coverage(line).is_some())
             })
             && self
@@ -122,15 +120,9 @@ pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vo
 }
 
 /// Read a vote under the same filesystem trust rules as the Keeper's spawner records.
-pub fn trusted_review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+pub fn trusted_review_vote(runs_dir: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
     read_review_vote(writer, |run, owner| {
-        let file = record_file::open_owned(
-            &state.join("runs"),
-            &[run, "chain"],
-            Vote::FILE,
-            false,
-            false,
-        );
+        let file = record_file::open_owned(runs_dir, &[run, "chain"], Vote::FILE, false, false);
         decode_receipt(file, run, Some(owner))
     })
 }
@@ -169,8 +161,6 @@ fn read_review_vote(
 /// The native batch dispatch binds its roster and its parent writer to each seat record.
 pub fn is_batch_seat(record: &Value) -> bool {
     record["role"] == "review"
-        && record["native_writer_run"].is_string()
-        && record["item_keys"]
-            .as_array()
-            .is_some_and(|items| !items.is_empty())
+        && (!record["native_review_ticket"].is_null()
+            || (record["native_writer_run"].is_string() && record["item_keys"].is_array()))
 }

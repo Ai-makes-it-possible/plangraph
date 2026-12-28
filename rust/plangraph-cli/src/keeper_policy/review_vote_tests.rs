@@ -268,7 +268,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
     );
     let review = json!({"run_id":RUN,"host":HOST,"role":"review","item_key":ITEM,"item_keys":[ITEM],
         "head_sha":head,"review_binding":binding,"completion":{"head_sha":head,"review_binding":binding,"finish_reason":"stop"},
-        "status":"completed","exit_code":0,"verdict":"pass","test_gaming":false,
+        "status":"completed","exit_code":0,"verdict":"pass","test_gaming":false,"chosen_leg":{"id":"fixture-leg"},
         "served_model":MODEL,"served_family":"openai","witness_kind":"native_harness",
         "attempts":[{"status":"completed","served_model":MODEL,"witness_kind":"native_harness"}],
         "stdout_tail":"FILES READ: src/lib.rs\nTEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"});
@@ -309,7 +309,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
     .enumerate()
     {
         let mut review = review.clone();
-        let mut request = json!({"state":state,"runs":[RUN],"key":ITEM,"head":head,
+        let mut request = json!({"runs_dir":state.join("runs"),"runs":[RUN],"key":ITEM,"head":head,
             "allow_cli_reported":false,"seat_only":true,"require_diff_head":true});
         let mut kind = "witnessed";
         match case {
@@ -349,7 +349,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
                 request["seat_only"] = json!(false);
                 review["native_writer_run"] = json!(WRITER);
                 save(&state.join("runs"), RUN, &review);
-                review = read_record(state, WRITER).unwrap();
+                review = read_record(&state.join("runs"), WRITER).unwrap();
             }
             case if case.starts_with("cli-") => {
                 kind = "cli_reported";

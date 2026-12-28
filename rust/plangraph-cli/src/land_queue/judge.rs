@@ -1,6 +1,7 @@
 //! The landing rule (D-7658) over the facts of one head. No I/O: every refusal of one pull
 //! request is listed, and a head without any may be queued.
 use super::Items;
+use pg_worker_core::changelog_docs::text_lines;
 use pg_worker_core::landing_vote::{coverage, Coverage};
 use std::collections::BTreeSet;
 
@@ -135,7 +136,7 @@ pub(crate) struct Place {
 pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
     let mut planned = Vec::new();
     let mut lines = Vec::new();
-    for field in answer.lines().filter_map(coverage) {
+    for field in text_lines(answer).filter_map(coverage) {
         match field {
             Coverage::Unweakened(paths) => {
                 lines.push(paths.into_iter().map(str::to_owned).collect())
@@ -158,6 +159,27 @@ pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
             planned: planned.clone(),
         })
         .collect()
+}
+
+/// Guard coverage follows the same boundaries as landing vote metadata.
+#[test]
+fn guard_coverage_uses_every_vote_line_boundary() {
+    let fields = [
+        "NO-CHECK-WEAKENED: src/lib.rs",
+        "PLANNED-ADDITION: demo:ONE src/new.rs",
+    ];
+    let expected = sentences(&fields.join("\n"));
+    assert_eq!(expected[0].names, ["src/lib.rs".into()].into());
+    assert_eq!(
+        expected[0].planned,
+        [("demo:ONE".into(), vec!["src/new.rs".into()])]
+    );
+    for boundary in [
+        "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}",
+        "\u{2029}",
+    ] {
+        assert_eq!(sentences(&fields.join(boundary)), expected, "{boundary:?}");
+    }
 }
 
 /// The refusals that hold without reading anything but the list.

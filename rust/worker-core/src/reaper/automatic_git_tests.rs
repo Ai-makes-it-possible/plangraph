@@ -352,7 +352,7 @@ fn hand_writer_refresh_keeps_a_pin_or_unit_added_at_unlink() {
         "default" => (Mode::TargetsOnly, true),
         _ => panic!("unexpected fixture case {case}"),
     };
-    let roots = hand_writer_roots();
+    let roots = hand_writer_roots().unwrap();
     let state = crate::cleanup_policy::site_state().unwrap();
     let clone = roots[0].join("late-reference");
     let path = if mode == Mode::TargetsOnly {

@@ -48,7 +48,7 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
     };
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited));
-    let output = Command::new(binary::spawnd())
+    let output = super::writer_proc::idle(&mut Command::new(binary::spawnd()))
         .arg(verb)
         .arg(&argument)
         .env("PATH", std::env::join_paths(paths).unwrap())

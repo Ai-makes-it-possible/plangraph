@@ -1,8 +1,11 @@
 # The page Settings
 
 The page `#/settings` shows which settings are in force. Its heading is available while
-the data loads or when `settings.json` is unavailable. The owner's login can request edits to the feeder limits.
-The profile language field controls date and number formatting for the signed-in login.
+the data loads or when `settings.json` is unavailable. The wide layout has an area list with counts and the phone has an area selector. Differs opens first when it has rows. Otherwise the page starts in Places and limits. The address keeps the selected area. Search in the title row can find any area and shows results under their original areas and sections. On a phone the area selector is hidden during a search. The title row shows the publication age.
+
+Sections group IDs by computer, provider, model, policy part or source program. An area with more than five sections initially opens the first section. Areas with five or fewer initially open every section. Within a section, repeated names share a disclosure and keep their individual settings. The area reports how many running values are known. Rows mark in-force and differing values, and mark settings changed from their defaults. Byte counts use readable units in the summary. Open the setting for exact values, its status, scope, source and edit. When publication is off, a muted notice has an info button with the switch name. The profile language field is under Your profile and formats dates and numbers for the signed-in login.
+
+In Differs, a repeated-name group starts open so its setting values and states are visible.
 
 ## Edit a setting
 
@@ -21,8 +24,7 @@ undo proposes the previous value.
 If main already held the requested value and the publisher opened no pull request, undo reports
 that it cannot attribute the change to the request.
 
-If a background refresh fails, the page marks the last readable settings as stale. Search and refresh
-keep drafts and pending retries for settings that remain in the list.
+If a background refresh fails, the page marks the last readable settings as stale. Changing area, searching or refreshing the data keeps drafts and pending retries during the visit.
 
 The existing publisher reconciles requests when `PLANGRAPH_WEB_SETTINGS_WRITE=1` and
 `PLANGRAPH_SETTINGS_TOKEN_FILE` names a readable file containing a dedicated forge token as `GH_TOKEN=…`.
@@ -76,6 +78,8 @@ The landing queue reports its enqueue mode, pull request scope and discarded-run
 The write service's `pass_dir` is a path and is shown as hidden; its `overseer_role` shows the
 default `overseer`. The host profile limit `fleet_share.allowed_cpus` stands with the other fleet
 share limits and shows `no limit` where a host leaves it unset.
+The drive's optional alarm and idle build cleanup limits appear with the drive's
+placement floor in Places and limits.
 
 A computer's own file is read where its service reads it: below `XDG_CONFIG_HOME` for a source with
 `xdg = true`, from the variable of `named_by` where that is set, else from the home.

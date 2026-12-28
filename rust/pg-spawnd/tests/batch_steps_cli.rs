@@ -1,4 +1,6 @@
 #![cfg(target_os = "linux")]
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 #[path = "common/admission_cutoff.rs"]
 mod admission_cutoff;
@@ -11,6 +13,8 @@ mod landing_restart;
 mod spawnd_env;
 #[path = "../../test_support/spawnd_socket.rs"]
 mod spawnd_socket;
+#[path = "batch_steps_cli_fixture/start_pressure.rs"]
+mod start_pressure;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 #[path = "batch_steps_cli_fixture/work_root.rs"]
@@ -21,6 +25,7 @@ use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
 use checkpoints::standalone_resume;
 use serde_json::json;
 use std::{fs, os::unix::fs::symlink, process::Command};
+use test_python::cargo_manifest;
 
 #[test]
 #[ignore = "invoked by the launcher fixture"]
@@ -165,8 +170,7 @@ exit 2
     args[pos + 1] = base;
     let daemon = spawnd_env::spawnd_binary().canonicalize().unwrap();
     let mut command = Command::new(&daemon);
-    command
-        .env_clear()
+    writer_proc::idle(command.env_clear())
         .env("HOME", root)
         .env("PLANGRAPH_SPAWN_STATE", root)
         .env("PLANGRAPH_HOST_NAME", "fixture")
@@ -294,8 +298,8 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     let launch = || {
         let mut request = request.clone();
         request["launch"]["admission_until"] = json!(local_cutoff(180.0));
-        let mut child = Command::new(daemon)
-            .env_clear()
+        let mut command = Command::new(daemon);
+        let mut child = writer_proc::idle(command.env_clear())
             .env("HOME", root)
             .env("B27_FIXTURE_DAEMON", daemon)
             .env("B27_FIXTURE_REPO", &repo)
@@ -635,8 +639,7 @@ esac
     })]});
     let command = || {
         let mut command = Command::new(daemon_setup.get_program());
-        command
-            .env_clear()
+        writer_proc::idle(command.env_clear())
             .env("HOME", root)
             .env(
                 "PATH",

@@ -202,6 +202,12 @@ fn hygiene_inventory_matches_environment_and_fd_per_path() {
     fs::create_dir_all(pid.join("fd")).unwrap();
     let stat = format!("123 (worker ) name) S {} 789\n", "0 ".repeat(18));
     fs::write(pid.join("stat"), stat).unwrap();
+    fs::write(pid.join("comm"), "cargo\n").unwrap();
+    fs::write(
+        pid.join("cmdline"),
+        b"cargo\0build\0--target-dir=/work/command-target\0",
+    )
+    .unwrap();
     symlink(&host, pid.join("root")).unwrap();
     symlink(host.join("work"), pid.join("cwd")).unwrap();
     symlink(target.join("debug/.cargo-lock (deleted)"), pid.join("fd/5")).unwrap();
@@ -224,7 +230,8 @@ fn hygiene_inventory_matches_environment_and_fd_per_path() {
     assert!(rows.blocks(&target));
     assert!(rows.blocks(&host.join("work/target-b")));
     assert!(!rows.blocks(&host.join("work/target-a2")));
-    assert_eq!(rows.cargo_targets.len(), 3);
+    assert!(rows.blocks(&host.join("work/command-target")));
+    assert_eq!(rows.cargo_targets.len(), 4);
     let future = host
         .join("work/future")
         .join(std::ffi::OsString::from_vec(vec![255]));
@@ -249,6 +256,7 @@ fn hygiene_inventory_matches_environment_and_fd_per_path() {
     write_reader("[[],false]");
     assert!(read_hygiene_processes(&reader, deadline).is_err());
     // A surviving PID with failed metadata still contributes its readable paths.
+    fs::remove_file(pid.join("comm")).unwrap();
     fs::remove_file(pid.join("environ")).unwrap();
     fs::create_dir(pid.join("environ")).unwrap();
     let partial = scan_hygiene_processes(&proc, deadline).unwrap();

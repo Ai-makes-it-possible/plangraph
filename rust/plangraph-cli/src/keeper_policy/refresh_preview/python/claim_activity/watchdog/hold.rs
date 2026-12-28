@@ -1,5 +1,7 @@
 //! Read epoch-bound holds from the protected decisions adapter.
 use super::{seconds, Claim, Object, Python, Result};
+use crate::decision_ledger::{is_retired, retired_ids};
+use crate::keeper_policy::claim_activity::hold_fields;
 use crate::keeper_policy::refresh_preview::python::decision_reads::head::{self, Document};
 use std::collections::BTreeMap;
 
@@ -22,29 +24,23 @@ pub(super) fn read<'py>(
         head::read_at_a_commit(py, adapter)?.map_err(|_| "protected decision log is unreadable")?;
     let module = py.module("plangraph.keeper.evidence_decisions")?;
     let rows = module.method("parse_rows", &[&document.text])?;
-    let retired: BTreeMap<String, String> =
-        module.method("superseded_map", &[&rows])?.decode_json()?;
+    let retired = retired_ids(&py.decode(&document.text)?);
     let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
     let mut latest = None;
     for (id, lines) in rows {
-        if retired.contains_key(&id) {
+        if is_retired(&retired, &id) {
             continue;
         }
         for line in &lines {
             let cell = py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)?;
-            let parts: Vec<_> = cell
-                .trim()
-                .trim_matches(['`', '*', '_'])
-                .split_whitespace()
-                .map(|part| part.trim_matches(['`', '*']))
-                .collect();
-            let ["HOLD", "idle-claim", key, tail @ ..] = parts.as_slice() else {
+            let Some(mut fields) = hold_fields(&cell) else {
                 continue;
             };
-            if *key != claim.key {
+            if fields.next() != Some(claim.key.as_str()) {
                 continue;
             }
-            let [epoch, until] = tail else {
+            let (Some(epoch), Some(until), None) = (fields.next(), fields.next(), fields.next())
+            else {
                 return Err("invalid claim hold syntax".into());
             };
             let epoch = epoch

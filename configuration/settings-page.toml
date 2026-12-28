@@ -148,6 +148,8 @@ setting = [
   { key = "drives.*.roles", subject = "Computers", name = "Use of drive {1}" },
   { key = "drives.*.order", subject = "Computers", name = "Place of drive {1} in the order" },
   { key = "drives.*.min_free_gb", subject = "Places and limits", name = "Space kept free on drive {1}, GB" },
+  { key = "drives.*.alarm_free_gb", subject = "Places and limits", name = "Free-space alarm on drive {1}, GiB" },
+  { key = "drives.*.cleanup_free_gb", subject = "Places and limits", name = "Idle build cleanup threshold on drive {1}, GiB" },
   { key = "drives.*.ssd", subject = "Computers", name = "Drive {1} is solid-state" },
   { key = "drives.*.wsl.vhdx", subject = "Computers", name = "Backing file of drive {1}", hidden = true },
   { key = "drives.*.wsl.task", subject = "Computers", name = "Task that attaches drive {1}", hidden = true },

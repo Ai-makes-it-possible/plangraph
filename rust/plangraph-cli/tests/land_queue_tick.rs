@@ -333,6 +333,7 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
     write(site.home(), ".local/state/plangraph/runs/run-reader/record.json", &json!({
         "run_id":"run-reader","host":"fixture-reader","role":"review","status":"completed","exit_code":0,
         "native_writer_run":run,"item_keys":[ITEM],"head_sha":head,"completion":{"head_sha":head,"finish_reason":"stop"},
+        "chosen_leg":{"id":"fixture-leg"},
         "witness_kind":"native_harness","served_model":"gpt-6.2-sol","served_family":"openai",
         "attempts":[{"status":"completed","served_model":"gpt-6.2-sol","witness_kind":"native_harness"}],
         "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"
@@ -355,7 +356,7 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
         keeper.stdin.take().unwrap(),
         "{}",
         json!({
-            "state":state,"runs":["run-reader"],"key":ITEM,"head":head,"require_diff_head":true
+            "runs_dir":state.join("runs"),"runs":["run-reader"],"key":ITEM,"head":head
         })
     )
     .unwrap();

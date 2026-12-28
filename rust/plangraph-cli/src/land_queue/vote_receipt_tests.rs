@@ -365,6 +365,7 @@ fn completed_seat(id: &str, family: &str, model: &str, head: &str, source: &str)
     json!({"run_id":id,"host":"fixture","role":"review","native_writer_run":"run-writer",
         "item_keys":["demo:ONE"],"head_sha":head,"status":"completed","exit_code":0,
         "served_model":model,"served_family":family,"witness_kind":source,"verdict":"pass",
+        "chosen_leg":{"id":"fixture-leg"},
         "test_gaming":false,"completion":{"head_sha":head,"finish_reason":"stop"},
         "attempts":[{"status":"completed","served_model":model,"witness_kind":source}],
         "stdout_tail":"TEST-GAMING: no - searched fixture: 0 hits\nVERDICT: ACCEPT"})

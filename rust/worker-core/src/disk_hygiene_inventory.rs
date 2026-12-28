@@ -20,6 +20,15 @@ pub struct HygieneInventory {
     /// Process IDs and names that the observable inventory could only partially inspect.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub unreadable_processes: BTreeMap<String, String>,
+    /// Unreadable PIDs whose effective user is known to differ from the cleanup user's.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) foreign_unreadable_processes: BTreeSet<String>,
+    /// Unreadable processes that prevent certifying the cleanup account's activity.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) blocking_processes: BTreeSet<String>,
+    /// A reader that omits this field cannot certify all processes of the cleanup user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) own_processes_complete: Option<bool>,
 }
 
 fn paths(bytes: &BTreeSet<Vec<u8>>) -> impl Iterator<Item = &Path> {
@@ -37,18 +46,29 @@ impl Default for HygieneInventory {
             cargo_targets: BTreeSet::new(),
             building: false,
             unreadable_processes: BTreeMap::new(),
+            foreign_unreadable_processes: BTreeSet::new(),
+            blocking_processes: BTreeSet::new(),
+            own_processes_complete: Some(true),
         }
     }
 }
 
 impl HygieneInventory {
+    /// Fold one process's evidence into the whole inventory.
     pub(crate) fn merge(&mut self, mut row: Self) {
         self.cwds.append(&mut row.cwds);
         self.open_paths.append(&mut row.open_paths);
         self.cargo_targets.append(&mut row.cargo_targets);
         self.building |= row.building;
+        self.own_processes_complete = self
+            .own_processes_complete
+            .zip(row.own_processes_complete)
+            .map(|(complete, next)| complete && next);
         self.unreadable_processes
             .append(&mut row.unreadable_processes);
+        self.foreign_unreadable_processes
+            .append(&mut row.foreign_unreadable_processes);
+        self.blocking_processes.append(&mut row.blocking_processes);
     }
 
     /// Decode and validate the path inventory returned by a process reader.
@@ -96,6 +116,45 @@ impl HygieneInventory {
     /// Keep a scope with a known live process reference.
     pub fn blocks(&self, scope: &Path) -> bool {
         self.blocking_reason(scope, Path::new(""), &[]).is_some()
+    }
+
+    /// Under the target and build locks, only verified foreign gaps are admissible.
+    pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
+        if self.own_processes_complete != Some(true)
+            || self
+                .unreadable_processes
+                .keys()
+                .any(|pid| !self.foreign_unreadable_processes.contains(pid))
+        {
+            return Some("process_inventory_unreadable");
+        }
+        self.blocking_reason(scope, Path::new(""), &[])
+    }
+
+    /// A hand-writer output can be reclaimed only with complete evidence for its owner.
+    pub(crate) fn hand_writer_blocking_reason(
+        &self,
+        scope: &Path,
+        lease: &Path,
+        nested: &[PathBuf],
+    ) -> Option<&'static str> {
+        self.blocking_reason(scope, lease, nested).or_else(|| {
+            (self.own_processes_complete != Some(true) || self.cwds.is_empty())
+                .then_some("process_inventory_unreadable")
+        })
+    }
+
+    /// Report the first unreadable task that prevents hand-writer cleanup.
+    pub(crate) fn hand_writer_inventory_error(&self) -> io::Error {
+        let reason = "process_inventory_unreadable";
+        let Some(pid) = self.blocking_processes.first() else {
+            return io::Error::other(reason);
+        };
+        let name = self
+            .unreadable_processes
+            .get(pid)
+            .map_or("unknown", String::as_str);
+        io::Error::other(format!("{reason}: PID {pid} ({name})"))
     }
 
     pub(crate) fn blocking_reason(

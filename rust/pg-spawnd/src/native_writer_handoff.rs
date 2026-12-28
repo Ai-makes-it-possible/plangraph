@@ -312,9 +312,14 @@ fn failure_update(prior: &Value, reason: &str) -> Option<Value> {
 /// Build the terminal receipt of a supervisor that never entered the runner.
 pub(crate) fn failed_record(prior: &Value, reason: &str) -> Value {
     let mut failure = prior.clone();
-    failure["status"] = json!("failed");
+    let capacity = crate::native_writer_cpu::reason(reason).is_some();
+    failure["status"] = json!(if capacity { "refused" } else { "failed" });
     failure["ended"] = json!(pg_worker_core::run::finalize::now());
-    failure["exit_code"] = json!(6);
+    failure["exit_code"] = json!(if capacity {
+        crate::native_writer_cpu::BATCH_EXIT_CODE
+    } else {
+        6
+    });
     failure["reason"] = json!(reason);
     failure["error"] = failure["reason"].clone();
     failure["supervisor_pid"] = failure["registration_starter_pid"].clone();

@@ -253,3 +253,34 @@ fn feeder_backoff_recovers_a_bound_dispatch_without_relaunch() {
     assert!(attempts(&f).is_empty());
     assert!(!f.at("releases").exists(), "a settlement moves no claim");
 }
+
+/// Repeated target CPU refusals release every reservation without spending a start.
+#[test]
+fn feeder_backoff_settles_cpu_receipts_as_capacity() {
+    let f = Feeder::new("dell");
+    for reason in [
+        "cpu_short: some avg60 20.00 >= 20.00 percent",
+        "cpu_load: load 0.90 per cpu >= 0.80",
+        "cpu_short: some avg60 25.00 >= 20.00 percent",
+        "cpu_load: load 1.30 per cpu >= 0.80",
+    ] {
+        let previous = writes(&f).len();
+        let receipt = json!({"run_id":"run-cpu","status":"refused","error":reason});
+        let (_, row) = f.feed(&receipt.to_string(), FIXED_FACTS);
+        assert_eq!(row["decision"], "refused", "{row}");
+        let rows = writes(&f);
+        let attempt = &rows[previous];
+        let settled = &rows[previous + 2..];
+        assert_eq!(settled.len(), 2, "{settled:?}");
+        for row in settled {
+            assert_eq!(row["op"], "settle");
+            assert_eq!(row["attempt"], attempt["attempt"]);
+            assert_eq!(row["outcome"], "capacity");
+            assert_eq!(row["reason"], reason);
+        }
+        assert!(attempts(&f).is_empty());
+    }
+    assert_eq!(f.rows("releases").len(), 8);
+    let (_, row) = f.feed(SPAWNED, FIXED_FACTS);
+    assert_eq!(row["decision"], "spawned", "{row}");
+}

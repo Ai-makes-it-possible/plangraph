@@ -27,6 +27,7 @@ pub(super) fn write(
         .map_or(0, PyListMethods::len);
     note(args.py(), "_batch_changes", count);
     note(args.py(), "_batch_reads", 0);
+    note(args.py(), "_batch_final_ms", 0);
     if count == 0 || !matches!(role.as_str(), "router" | "l1" | "oversight") {
         return original.call(args, kwargs).map(Bound::unbind);
     }
@@ -117,7 +118,7 @@ pub(super) fn count_read(py: Python<'_>) {
 }
 
 /// Timing is advisory and cannot make a write fail.
-fn note(py: Python<'_>, name: &str, count: usize) {
+pub(super) fn note(py: Python<'_>, name: &str, count: usize) {
     let _ = parts(py).and_then(|parts| parts.setattr(name, count));
 }
 
@@ -154,13 +155,19 @@ fn append_counts(parts: &Bound<'_, PyAny>) -> PyResult<()> {
         .getattr("_batch_reads")
         .and_then(|reads| reads.extract::<usize>())
         .unwrap_or(0);
+    let final_ms = parts
+        .getattr("_batch_final_ms")
+        .and_then(|value| value.extract::<usize>())
+        .unwrap_or(0);
     let pending = parts.getattr("pending")?.cast_into::<PyList>()?;
     if let Some(index) = pending.len().checked_sub(1) {
         let line = pending.get_item(index)?.extract::<String>()?;
         if line.starts_with("keeper: request_timing ") && line.contains(" verb=apply_ops ") {
             pending.set_item(
                 index,
-                format!("{line} changes={changes} whole_item_reads={reads}"),
+                format!(
+                    "{line} changes={changes} whole_item_reads={reads} final_check_ms={final_ms}"
+                ),
             )?;
         }
     }

@@ -3,7 +3,12 @@
 use super::display_path;
 use super::{HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
-use crate::host_link::{DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_ZERO_PROGRESS};
+use crate::{
+    disk_hygiene_drive::owning_mount,
+    host_link::{
+        DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_OUTER_PROBE_FAILED, DISK_HYGIENE_ZERO_PROGRESS,
+    },
+};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 
@@ -28,7 +33,7 @@ impl HygieneReport {
 
     /// Keep `path` for `reason`; only Linux names the filesystem it lies on.
     pub fn keep_boundary(&mut self, path: PathBuf, reason: &'static str) {
-        self.summary.alarm |= reason == "root_unavailable";
+        self.summary.alarm |= matches!(reason, "root_unavailable" | "drive_size_unavailable");
         #[cfg(target_os = "linux")]
         let device = path
             .metadata()
@@ -57,27 +62,52 @@ impl HygieneReport {
         }
     }
 
-    /// Detect and route real pressure regardless of the filesystem mutation policy.
+    /// Detect pressure and route kept paths by the same configured boundaries as reclamation.
     #[cfg(target_os = "linux")]
     pub(crate) fn pressure_events(&mut self) -> Vec<Value> {
         let partial = self.partial();
-        let mut alerts = vec![];
-        for row in self.devices.values() {
+        let mut alerts: Vec<_> = self
+            .outer_drive_probe_failures
+            .iter()
+            .map(|failure| {
+                let mut event = json!(failure);
+                event["rule"] = DISK_HYGIENE_OUTER_PROBE_FAILED.into();
+                event["outer_drive"] = true.into();
+                event
+            })
+            .collect();
+        for (row, outer) in self
+            .devices
+            .values()
+            .map(|row| (row, false))
+            .chain(self.outer_drives.iter().map(|row| (row, true)))
+        {
             let Some(free) = row.end_free_bytes else {
                 continue;
             };
             let below_cleanup = free < row.cleanup_floor_bytes;
             let below_alarm = free < row.alarm_floor_bytes;
             self.summary.alarm |= below_alarm;
-            let rule = match (below_cleanup, below_alarm, row.freed_bytes) {
-                (true, _, 0) => Some((DISK_HYGIENE_ZERO_PROGRESS, row.cleanup_floor_bytes)),
-                (_, true, 1..) => Some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes)),
-                _ => None,
+            let rule = if outer {
+                below_alarm.then_some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes))
+            } else {
+                match (below_cleanup, below_alarm, row.freed_bytes) {
+                    (true, _, 0) => Some((DISK_HYGIENE_ZERO_PROGRESS, row.cleanup_floor_bytes)),
+                    (_, true, 1..) => Some((DISK_HYGIENE_BELOW_ALARM, row.alarm_floor_bytes)),
+                    _ => None,
+                }
             };
             let mut kept: Vec<_> = self
                 .kept
                 .iter()
-                .filter(|path| path.device == Some(row.device))
+                .filter(|path| {
+                    path.device == Some(row.device)
+                        && (!outer
+                            || owning_mount(
+                                &path.path,
+                                self.outer_drive_mounts.iter().map(PathBuf::as_path),
+                            ) == Some(row.mount.as_path()))
+                })
                 .collect();
             if kept.is_empty() && (below_cleanup || rule.is_some()) {
                 self.kept.push(KeptPath {
@@ -100,8 +130,12 @@ impl HygieneReport {
                 }
                 kept.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
                 kept.truncate(5);
-                alerts.push(json!({"rule": rule, "device": row.device, "mount": display_path(&row.mount), "end_free_bytes": free,
-                    "floor_bytes": floor, "freed_bytes": row.freed_bytes, "observed_at": row.observed_at, "kept": kept, "process_reader": self.process_reader}));
+                let mut event = json!({"rule": rule, "device": row.device, "mount": display_path(&row.mount), "end_free_bytes": free,
+                    "floor_bytes": floor, "freed_bytes": row.freed_bytes, "observed_at": row.observed_at, "kept": kept, "process_reader": self.process_reader});
+                if outer {
+                    event["outer_drive"] = true.into();
+                }
+                alerts.push(event);
             }
         }
         alerts
@@ -117,6 +151,96 @@ fn unreached(row: &KeptPath) -> bool {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// An observed outer-drive sample per configured mount, even on one device.
+    #[cfg(target_os = "linux")]
+    fn outer_drive(mount: &str, start: u64, end: u64) -> super::super::Device {
+        let mut row = super::super::Device::new(
+            1,
+            mount.into(),
+            Some(start),
+            super::super::Thresholds {
+                alarm_free_bytes: 10,
+                cleanup_free_bytes: 20,
+            },
+        );
+        row.end_free_bytes = Some(end);
+        row.observed_at = Some(123);
+        row
+    }
+
+    /// Only final readings still below the alarm floor produce an outer-volume alert.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_outer_drive_alert_uses_final_sample() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.outer_drives = vec![
+            outer_drive("/recovering", 3, 9),
+            outer_drive("/recovered", 4, 20),
+        ];
+        let alerts = report.pressure_events();
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert_eq!(alerts[0]["mount"], "/recovering");
+        assert_eq!(alerts[0]["end_free_bytes"], 9);
+        assert_eq!(alerts[0]["observed_at"], 123);
+    }
+
+    /// Kept paths and the no-candidate entry belong to their own configured mounts.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_nested_outer_drive_alerts_own_their_kept_paths() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report.outer_drives = vec![
+            outer_drive("/parent", 3, 3),
+            outer_drive("/parent/child", 4, 4),
+        ];
+        report.outer_drive_mounts = vec!["/parent".into(), "/parent/child".into()];
+        let mut child = kept("/parent/child/cargo-target", Some(100), "active");
+        child.device = Some(1);
+        report.kept.push(child);
+        for _ in 0..2 {
+            let alerts = report.pressure_events();
+            assert_eq!(alerts.len(), 2, "{alerts:?}");
+            assert_eq!(alerts[0]["kept"].as_array().unwrap().len(), 1);
+            assert_eq!(alerts[0]["kept"][0]["path"], "/parent");
+            assert_eq!(alerts[0]["kept"][0]["reason"], "no_candidates");
+            assert_eq!(alerts[1]["kept"].as_array().unwrap().len(), 1);
+            assert_eq!(alerts[1]["kept"][0]["path"], "/parent/child/cargo-target");
+        }
+        assert_eq!(report.kept.len(), 2);
+        report.outer_drives.pop();
+        let alerts = report.pressure_events();
+        assert_eq!(alerts.len(), 1);
+        assert_eq!(alerts[0]["kept"].as_array().unwrap().len(), 1);
+        assert_eq!(alerts[0]["kept"][0]["path"], "/parent");
+    }
+
+    /// Two low configured mounts sharing a device each keep a separate outbox receipt.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn review_outer_drive_alerts_persist_for_each_mount() {
+        let state = tempfile::tempdir().unwrap();
+        let mut report = HygieneReport::new(Duration::from_secs(123), true);
+        report.outer_drives = vec![outer_drive("/first", 3, 3), outer_drive("/second", 4, 4)];
+        report.outer_drive_mounts = vec!["/first".into(), "/second".into()];
+        let persist = || Ok("fixture".to_owned());
+        for _ in 0..2 {
+            let (written, queued) = report.persist(state.path(), persist);
+            written.unwrap();
+            queued.unwrap();
+        }
+        let mut mounts: Vec<_> = std::fs::read_dir(state.path().join("watchdog/outbox"))
+            .unwrap()
+            .map(|file| {
+                let bytes = std::fs::read(file.unwrap().path()).unwrap();
+                let event: Value = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(event["kept"][0]["path"], event["mount"]);
+                event["mount"].as_str().unwrap().to_owned()
+            })
+            .collect();
+        mounts.sort();
+        assert_eq!(mounts, ["/first", "/second"]);
+    }
 
     /// A kept row as a stage leaves it.
     fn kept(path: &str, bytes: Option<u64>, reason: &'static str) -> KeptPath {

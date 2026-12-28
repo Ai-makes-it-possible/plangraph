@@ -524,8 +524,17 @@ pub use vote::{is_batch_seat, review_vote, trusted_review_vote, Witness};
 
 /// Detect chain evidence using the same directory rule as all receipt readers.
 pub fn present(state: &Path, run: &str) -> io::Result<bool> {
-    match fs::symlink_metadata(directory(state, run)?) {
-        Ok(_) => Ok(true),
+    present_in_runs(&state.join("runs"), run)
+}
+
+/// Detect chain evidence in the caller's configured runs directory.
+pub fn present_in_runs(runs_dir: &Path, run: &str) -> io::Result<bool> {
+    if !record::valid_run_id(run) {
+        return Err(io::Error::other("invalid run id"));
+    }
+    match fs::symlink_metadata(runs_dir.join(run).join("chain")) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::other("chain path is not a directory")),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(error),
     }

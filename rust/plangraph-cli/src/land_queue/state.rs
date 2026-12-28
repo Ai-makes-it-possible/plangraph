@@ -232,10 +232,9 @@ pub(crate) const SHADOW_TICKS: &str = "shadow.jsonl";
 
 /// Read JSONL records independently, yielding no value for a torn or invalid line.
 pub(super) fn json_lines(bytes: &[u8]) -> impl Iterator<Item = Option<Value>> + '_ {
-    bytes.split_inclusive(|byte| *byte == b'\n').map(|line| {
-        let complete = line.strip_suffix(b"\n")?;
-        serde_json::from_slice(complete).ok()
-    })
+    bytes
+        .split_inclusive(|byte| *byte == b'\n')
+        .map(|line| serde_json::from_slice(line).ok())
 }
 
 /// Read the latest shadow timer tick and count damaged lines independently of valid ticks.
