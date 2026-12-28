@@ -205,6 +205,8 @@ pub struct Landing {
 pub struct LandingQueue {
     #[serde(flatten)]
     pub landing: Landing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_head: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -273,6 +275,15 @@ impl Step for LandingQueue {
 
     fn valid(&self, common: &Common) -> bool {
         self.landing.valid(common)
+            && match self.replacement_head.as_deref() {
+                Some(head) => {
+                    common.state == "ended"
+                        && common.reason.as_deref() == Some("head-moved")
+                        && head != self.landing.reviewed_head
+                        && commit_id(head)
+                }
+                None => common.state != "ended",
+            }
             && (common.state != "merged"
                 || self.landing.merge_commit.as_deref().is_some_and(commit_id)
                     && self

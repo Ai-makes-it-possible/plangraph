@@ -250,7 +250,7 @@ pub fn stub() {
                     items: ITEMS.map(str::to_owned).into(),
                     base: BASE.into(),
                     journal: false,
-                    legacy_checkpoint: false,
+                    standalone_resume: false,
                     _owner: lock(&root)?,
                 },
                 Actions {

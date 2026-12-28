@@ -58,7 +58,9 @@ The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
 the native supervisor publishes ownership. EOF before release ends the start.
 The launcher closes the release channel, rechecks ownership and fences a failed
-start before returning the saved admission's epochs. Child exit and maintenance's
+start before returning the saved admission's epochs. An unreadable record uses
+the original starter identity to fence the same run and return its saved epochs.
+Child exit and maintenance's
 journal recovery follow independently of the response. The failure receipt uses
 the original run ID while publication is pending. A retry or a maintenance pass
 can retry an unconfirmed release under that ID.

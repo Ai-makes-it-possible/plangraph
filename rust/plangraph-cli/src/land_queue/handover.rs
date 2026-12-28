@@ -1,5 +1,8 @@
 //! Reconcile named writer handovers against GitHub, and publish controller-owned outcomes.
-use super::{collect::Sources, Ctx, World};
+use super::{
+    collect::{Candidate, Sources},
+    Ctx, World,
+};
 use crate::{ci_watch::github::Github, pull_requests::listing};
 use chrono::{DateTime, Utc};
 use pg_worker_core::{
@@ -16,6 +19,12 @@ struct GroupFailure {
     run: Option<u64>,
     tests: Vec<String>,
     check: Option<CheckEvidence>,
+}
+
+enum Observation {
+    Pending,
+    Report(Value),
+    Moved(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -219,6 +228,21 @@ fn read_run(
         return Ok(None);
     }
     let mut read_error = None;
+    let prior =
+        chain_record::read_bound::<LandingQueue>(state, run, None).unwrap_or_else(|error| {
+            read_error = Some(format!("handover {run} queue receipt: {error}"));
+            None
+        });
+    if prior.as_ref().is_some_and(|row| {
+        row.common.state == "ended"
+            && row.common.repository == receipt.common.repository
+            && row.common.batch_id == receipt.common.batch_id
+            && row.common.items == receipt.common.items
+            && row.detail.landing.reviewed_head == receipt.detail.reviewed_head
+            && row.detail.landing.number == receipt.detail.number
+    }) {
+        return Ok(None);
+    }
     let picked = if ctx.selection == Selection::Batches {
         chain_record::read_bound::<Pick>(state, run, owner)
             .unwrap_or_else(|error| {
@@ -235,11 +259,6 @@ fn read_run(
     } else {
         false
     };
-    let prior =
-        chain_record::read_bound::<LandingQueue>(state, run, None).unwrap_or_else(|error| {
-            read_error = Some(format!("handover {run} queue receipt: {error}"));
-            None
-        });
     Ok(Some(Named {
         receipt,
         picked,
@@ -303,24 +322,43 @@ impl Named {
         ctx: &Ctx<'_>,
         state: &str,
         reason: Option<&str>,
-        mut detail: Landing,
+        landing: Landing,
+    ) -> Result<DateTime<Utc>, String> {
+        self.publish_queue(
+            ctx,
+            state,
+            reason,
+            LandingQueue {
+                landing,
+                replacement_head: None,
+            },
+        )
+    }
+
+    /// Persist a controller observation of the original handover.
+    fn publish_queue(
+        &self,
+        ctx: &Ctx<'_>,
+        state: &str,
+        reason: Option<&str>,
+        mut detail: LandingQueue,
     ) -> Result<DateTime<Utc>, String> {
         let mut common = self.receipt.common.clone();
         let previous = self.prior.as_ref();
-        detail.since = previous
+        detail.landing.since = previous
             .filter(|row| {
                 row.common.state == state
                     && row.common.reason.as_deref() == reason
-                    && row.detail.landing.reviewed_head == detail.reviewed_head
-                    && row.detail.landing.number == detail.number
+                    && row.detail.landing.reviewed_head == detail.landing.reviewed_head
+                    && row.detail.landing.number == detail.landing.number
             })
             .map_or_else(|| Self::now(ctx), |row| row.detail.landing.since);
         if previous.is_some_and(|row| {
             row.common.state == state
                 && row.common.reason.as_deref() == reason
-                && row.detail.landing == detail
+                && row.detail == detail
         }) {
-            return Ok(detail.since);
+            return Ok(detail.landing.since);
         }
         common.time = Self::now(ctx);
         common.state = state.into();
@@ -328,15 +366,9 @@ impl Named {
         common.attempt = previous
             .map_or(Some(1), |row| row.common.attempt.checked_add(1))
             .ok_or("landing queue attempt overflow")?;
-        let since = detail.since;
-        chain_record::write(
-            ctx.run_state,
-            &Receipt {
-                common,
-                detail: LandingQueue { landing: detail },
-            },
-        )
-        .map_err(|error| error.to_string())?;
+        let since = detail.landing.since;
+        chain_record::write(ctx.run_state, &Receipt { common, detail })
+            .map_err(|error| error.to_string())?;
         Ok(since)
     }
 
@@ -439,13 +471,29 @@ impl Named {
         ctx: &Ctx<'_>,
         world: &mut World<'_>,
         sources: &mut Sources,
-    ) -> Result<Option<Value>, String> {
+    ) -> Result<Observation, String> {
         if let Some(prior) = self.saved_merge() {
             let mut row = self.row(None, false);
             row["merged"] = json!(true);
             row["merge_commit"] = json!(prior.merge_commit);
             row["merge_time"] = json!(prior.merge_time);
-            return Ok(Some(row));
+            return Ok(Observation::Report(row));
+        }
+        let pull = self.git_hub_pull(ctx, world.gh)?;
+        let head = pull["head"]["sha"]
+            .as_str()
+            .ok_or("missing pull request head")?;
+        if head != self.head() {
+            self.publish_queue(
+                ctx,
+                "ended",
+                Some("head-moved"),
+                LandingQueue {
+                    landing: self.receipt.detail.clone(),
+                    replacement_head: Some(head.into()),
+                },
+            )?;
+            return Ok(Observation::Moved(head.into()));
         }
         let number = self.receipt.detail.number;
         if let Some(at) = self.queued_at(self.head()) {
@@ -455,21 +503,17 @@ impl Named {
                     .set(number, self.head(), at, super::state::Sent::Sent)?;
             }
         }
-        let pull = self.git_hub_pull(ctx, world.gh)?;
-        if pull["head"]["sha"] != self.head() {
-            return self.refused(ctx, "head-moved").map(Some);
-        }
         if pull["base"]["ref"] != "main" {
-            return self.refused(ctx, "base").map(Some);
+            return self.refused(ctx, "base").map(Observation::Report);
         }
         if pull["merged"] == true {
-            return self.merged(ctx, world, &pull).map(Some);
+            return self.merged(ctx, world, &pull).map(Observation::Report);
         }
         if pull["state"] == "closed" {
-            return self.refused(ctx, "closed").map(Some);
+            return self.refused(ctx, "closed").map(Observation::Report);
         }
         if pull["draft"] == true {
-            return self.refused(ctx, "draft").map(Some);
+            return self.refused(ctx, "draft").map(Observation::Report);
         }
         if pull["draft"] != false {
             return Err("unreadable pull request draft state".into());
@@ -480,7 +524,7 @@ impl Named {
             }
             let group = entry.group.clone();
             self.queued(ctx, sources, group.as_deref())?;
-            return Ok(Some(self.row(None, true)));
+            return Ok(Observation::Report(self.row(None, true)));
         }
         let observed = sources.receipts.merge_group(number, self.head());
         let observed_result = observed.map_or(Ok(None), |group| {
@@ -490,7 +534,7 @@ impl Named {
         let GroupFailure { run, tests, check } = match (observed_result, replacement_result) {
             (Ok(Some(failure)), _) | (_, Ok(Some(failure))) => failure,
             (Err(error), _) | (_, Err(error)) => return Err(error),
-            (Ok(None), Ok(None)) => return Ok(None),
+            (Ok(None), Ok(None)) => return Ok(Observation::Pending),
         };
         let mut detail = self.receipt.detail.clone();
         detail.merge_run_id = run.map(|id| format!("run-{id}"));
@@ -502,7 +546,7 @@ impl Named {
             row["ci_failure"] = json!(check);
         }
         row["failed_tests"] = json!(tests);
-        Ok(Some(row))
+        Ok(Observation::Report(row))
     }
 
     fn replacement_failure(
@@ -638,6 +682,7 @@ pub(super) fn observe(
     world: &mut World<'_>,
     sources: &mut Sources,
     handed: &Handovers,
+    candidates: &[Candidate],
     rows: &mut Vec<Value>,
     unread: &mut Vec<String>,
 ) -> BTreeSet<u64> {
@@ -660,8 +705,17 @@ pub(super) fn observe(
         }
         let answer = handover.forge_state(ctx, world, sources);
         let row = match answer {
-            Ok(None) => continue,
-            Ok(Some(row)) => row,
+            Ok(Observation::Pending) => continue,
+            Ok(Observation::Report(row)) => row,
+            Ok(Observation::Moved(head)) => {
+                if candidates
+                    .iter()
+                    .any(|candidate| candidate.number == number && candidate.head == head)
+                {
+                    continue;
+                }
+                handover.row(Some("head-moved"), false)
+            }
             Err(error) => handover.unreadable(ctx, &error, unread),
         };
         rows.push(row);
@@ -698,11 +752,15 @@ pub(super) fn read_back(
     for (row, handover) in named {
         match &queue {
             Ok(_) => match handover.forge_state(ctx, world, sources) {
-                Ok(Some(observed)) => {
+                Ok(Observation::Report(observed)) => {
                     *row = observed;
                     continue;
                 }
-                Ok(None) => {}
+                Ok(Observation::Moved(_)) => {
+                    *row = handover.row(Some("head-moved"), false);
+                    continue;
+                }
+                Ok(Observation::Pending) => {}
                 Err(error) => *row = handover.unreadable(ctx, &error, unread),
             },
             Err(error) => row["detail"] = json!(crate::pull_requests::public(error, ctx.home)),

@@ -240,6 +240,9 @@ fn handover_without_a_pick_stays_in_shadow() {
     let out = hand_over(&unpicked, 1, &head, false);
     let landing = out.with_file_name("landing.json");
     let stored = run_record(&landing);
+    unpicked.run(false).unwrap();
+    assert!(!out.exists());
+    assert_eq!(run_record(&landing), stored);
     let tick = unpicked
         .run_selected(true, Selection::Batches, false)
         .unwrap();
@@ -254,6 +257,51 @@ fn handover_without_a_pick_stays_in_shadow() {
         .iter()
         .all(|args| !args.iter().any(|arg| arg == "--apply")));
     assert!(!out.exists());
+}
+
+/// A new head cannot use the review of a finished handover.
+#[test]
+fn moved_handover_without_a_new_vote_is_not_queued() {
+    exercise_moved_handover(false);
+}
+
+/// A fresh vote on a green replacement is judged as an ordinary pull request.
+#[test]
+fn moved_handover_with_a_new_vote_is_queued_normally() {
+    exercise_moved_handover(true);
+}
+
+/// Move both the forge listing and its exact detail without changing the writer's old head.
+fn exercise_moved_handover(fresh_vote: bool) {
+    let mut fixture = Fixture::new();
+    let old = fit(&mut fixture, 1);
+    let path = hand_over(&fixture, 1, &old, true);
+    fixture.forge.pulls.clear();
+    let new = fixture.pull(1, &[("src/new.txt", "new fixture\n")]);
+    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
+    if fresh_vote {
+        fixture.review(&new, "openai", "VERDICT: PASS");
+    }
+    let tick = fixture.run(true).unwrap();
+    assert_eq!(tick["pulls"][0]["head"], new);
+    if fresh_vote {
+        assert_eq!(refusals(&tick, 1), Vec::<String>::new(), "{tick}");
+        assert_eq!(tick["pulls"][0]["queued"], true);
+        assert_eq!(fixture.asked(), [1]);
+        assert!(fixture.calls[0].iter().any(|arg| arg == "--apply"));
+    } else {
+        assert_eq!(refusals(&tick, 1), ["no-vote"], "{tick}");
+        assert!(fixture.asked().is_empty());
+    }
+    let ended = run_record(&path);
+    assert_eq!(ended["state"], "ended");
+    assert_eq!(ended["reason"], "head-moved");
+    assert_eq!(ended["reviewed_head"], old);
+    assert_eq!(ended["replacement_head"], new);
+    fixture.now += 60;
+    let tick = fixture.run(true).unwrap();
+    assert_eq!(tick["pulls"][0]["head"], new);
+    assert_eq!(run_record(&path), ended);
 }
 
 /// Unset selection preserves ordinary queueing and invalid selection sends nothing.

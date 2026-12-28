@@ -96,7 +96,7 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
                 &mut unread,
                 ctx.home,
                 "main-not-fetched",
-                git::fetch_main(ctx.repo, &answer.tip, ctx.act),
+                git::fetch_main(ctx.repo, &answer.tip),
             )
         })
         .map(|()| answer.tip.clone());
@@ -164,7 +164,7 @@ fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Resul
         return Err("a damaged run record names this head".into());
     }
     let tip = &sources.main.tip;
-    let range = git::range(ctx.repo, number, tip, head, ctx.act)?;
+    let range = git::range(ctx.repo, number, tip, head)?;
     let approval = crate::review::gate::exact_families(ctx.repo, head, tip).unwrap_or_default();
     Ok(Read {
         head: head.to_owned(),

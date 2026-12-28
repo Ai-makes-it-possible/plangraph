@@ -49,8 +49,10 @@ reservation. Stale base refusals show the refresh command
 check also records its green stamp. For single-scope review, the checked
 range starts at the admitted base on every round. The review verifies the exact
 head, roster and stamp before asking for a reviewer outside all writer families.
-`required_review_pair` takes precedence over a `review_leg` pin. Heads that need
-a split use the existing split dispatch.
+`required_review_pair` takes precedence over a `review_leg` pin, including when
+the route promotes a single-reader batch to paired dispatch. The dispatch
+receipt preserves the pair requirement across restart. A batch that needs a
+split ends with a reason.
 
 The writer's `chain/vote.json` records the covered range, seat identity, verdict,
 finding counts, serving provenance and any guarded-path declaration. The command saves

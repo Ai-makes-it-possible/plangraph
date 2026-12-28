@@ -47,8 +47,8 @@ pub struct Admitted {
     pub items: Vec<String>,
     pub base: String,
     pub journal: bool,
-    /// Standalone resume requires a bound checkpoint containing a completed claim.
-    pub legacy_checkpoint: bool,
+    /// Standalone resume requires an existing bound checkpoint.
+    pub standalone_resume: bool,
     pub _owner: LockGuard,
 }
 

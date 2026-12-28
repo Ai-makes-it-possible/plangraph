@@ -19,7 +19,8 @@ the supervisor lock and checks landing receipts against that owner's current hea
 
 Direct `batch-steps` calls resume a saved run with its launcher admission or
 with both its verified checkpoint and bound standalone `batch-steps-claim.json`.
-A standalone resume uses the saved epochs. A fresh direct start records a
+A standalone resume uses the saved epochs, including when interruption left
+the epoch file in place before the claim step was saved. A fresh direct start records a
 terminal refusal under that run ID. The supervisor lock protects a takeover before the first saved
 step once the pinned starter exits, including after a status read closes the run,
 while its launcher admission and grant remain valid. A resume with caller-supplied
@@ -63,7 +64,9 @@ A launch error ends the attempt immediately when the launcher could not start.
 A head that needs a split review fails the batch with an explicit reason,
 which lets claim maintenance return its epochs.
 The review card includes the admitted risk tags and changed paths. When
-routing calls for two independent readers, a one-reader batch stops. Stale
+routing calls for two independent readers, the runner sets the requirement
+on the card and previews it again. It uses the same dispatch and vote rules
+as a batch with an explicit pair, or stops if two families are unavailable. Stale
 review bases spend the native writer's three-attempt budget, across restarts.
 
 After acceptance, the push step verifies the outgoing head, publishes it with

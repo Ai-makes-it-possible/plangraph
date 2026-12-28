@@ -342,6 +342,9 @@ fn batch_result(
         }
     };
     result["review_basis"] = basis.clone();
+    if request["pair"] == true {
+        result["batch_review_pair"] = json!(true);
+    }
     result["batch_review_receipt"] = json!(pending);
     Ok(Some(result))
 }

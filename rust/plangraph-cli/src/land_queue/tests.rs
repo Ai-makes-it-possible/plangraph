@@ -179,14 +179,13 @@ fn an_unreadable_head_is_refused_alone() {
 }
 
 #[test]
-fn the_shadow_enqueues_nothing_and_returns_its_judgement_without_writing() {
+fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     let mut fixture = Fixture::new();
     fit(&mut fixture, 1, "src/a.txt");
     fit(&mut fixture, 2, "src/b.txt");
     fixture.pull(3, &[("src/c.txt", "c\n")]);
     fixture.forge.queue = vec![2];
-    let fetch_head = fixture.checkout().join(".git/FETCH_HEAD");
-    let before = fs::read(&fetch_head).unwrap();
+    fixture.advance_main();
     let record = fixture.run(false).unwrap();
     assert_eq!(record["mode"], "shadow");
     assert_eq!(fixture.asked(), [1, 2]);
@@ -200,20 +199,11 @@ fn the_shadow_enqueues_nothing_and_returns_its_judgement_without_writing() {
     );
     assert_eq!(record["pulls"][1]["in_queue"], true, "{record}");
     assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
-    assert_eq!(
-        fs::read(fetch_head).unwrap(),
-        before,
-        "shadow fetched a ref"
-    );
-    for name in [
-        "shadow.jsonl",
-        "last.json",
-        "checks.json",
-        "stops.jsonl",
-        "tick.lock",
-    ] {
-        assert!(!fixture.state(name).exists(), "shadow wrote {name}");
+    for name in ["last.json", "shadow.jsonl"] {
+        let log = fs::read_to_string(fixture.state(name)).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(log.trim()).unwrap(), record);
     }
+    assert!(!fixture.state("checks.json").exists());
 
     // A refusal of the deployment guard is a refusal of the head, and leaves no `sent`.
     fixture.admission = Admission::Refuses;
@@ -221,6 +211,23 @@ fn the_shadow_enqueues_nothing_and_returns_its_judgement_without_writing() {
     assert_eq!(refusals(&record, 1), ["deploy"], "{record}");
     assert_eq!(record["unreadable"], json!([]));
     assert_eq!(receipts(&fixture)[0]["state"], "checking");
+    assert_eq!(record["pulls"][2]["refusal_since"]["no-vote"], fixture.now);
+}
+
+/// The live tick starts its own refusal clock after a shadow observation.
+#[test]
+fn shadow_refusals_do_not_set_live_refusal_times() {
+    let mut fixture = Fixture::new();
+    fixture.pull(1, &[("src/first.txt", "first\n")]);
+    assert_eq!(
+        fixture.run(false).unwrap()["pulls"][0]["refusal_since"]["no-vote"],
+        fixture.now
+    );
+    fixture.now += 60;
+    assert_eq!(
+        fixture.run(true).unwrap()["pulls"][0]["refusal_since"]["no-vote"],
+        fixture.now
+    );
 }
 
 #[test]

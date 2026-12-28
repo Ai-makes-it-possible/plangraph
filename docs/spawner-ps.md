@@ -87,6 +87,8 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
+When a pull request head moves, the controller ends the old handover in its
+queue receipt and records the replacement head alongside the reviewed head.
 Admission maintenance publishes claim release notifications deferred by timed rollback.
 The writer vote carries serving provenance keyed by the seat run ID.
 

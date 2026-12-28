@@ -155,6 +155,7 @@ fn release_reason(
         match queue.common.state.as_str() {
             "merged" => return Some("landing merged"),
             "refused" => return Some("landing refused"),
+            "ended" => return Some("landing handover ended"),
             _ => {}
         }
     }
@@ -782,7 +783,10 @@ mod tests {
                     state,
                     &Receipt {
                         common,
-                        detail: LandingQueue { landing },
+                        detail: LandingQueue {
+                            landing,
+                            replacement_head: None,
+                        },
                     },
                 )
                 .unwrap();

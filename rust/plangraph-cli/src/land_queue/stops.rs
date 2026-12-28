@@ -1,6 +1,6 @@
 //! The tick's second step (D-7745): stop the test runs whose result is thrown away, those of a
 //! merge group that left the queue, of an older head of a pull request and of a closed one. The
-//! shadow reports what it would stop. In act mode one line per run goes to `stops.jsonl`.
+//! shadow reports what it would stop. Previews go once per run and mode to `stops.jsonl`.
 use super::{pace::WORKFLOW, state, Ctx};
 use crate::ci_watch::{
     github::Github,
@@ -148,17 +148,17 @@ pub(super) fn step(
     let dir = state::dir(ctx.home);
     let log = dir.join("stops.jsonl");
     let act = ctx.act && ctx.stops_act;
-    // An act tick logs a preview of each run once with the stop switch off.
+    let mode = if ctx.act { "act" } else { "shadow" };
     let named: BTreeSet<u64> = fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()
         .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|row| row["outcome"] == "would-stop")
+        .filter(|row| row["outcome"] == "would-stop" && row["mode"] == mode)
         .filter_map(|row| row["run"].as_u64())
         .collect();
     let (mut rows, mut unwritten) = (Vec::new(), None);
     let mut tell = |id: u64, run: &Orphan, stop: Stop| {
-        let mut row = json!({"at": ctx.now, "run": id, "pr": run.pr, "head": run.head,
+        let mut row = json!({"at": ctx.now, "mode": mode, "run": id, "pr": run.pr, "head": run.head,
             "reason": run.why});
         row["outcome"] = json!(match &stop {
             Stop::Would => "would-stop",
@@ -168,7 +168,7 @@ pub(super) fn step(
         if let Stop::Failed(error) = stop {
             row["error"] = json!(crate::pull_requests::public(&error, ctx.home));
         }
-        if ctx.act && !(row["outcome"] == "would-stop" && named.contains(&id)) {
+        if !(row["outcome"] == "would-stop" && named.contains(&id)) {
             if let Err(error) = state::append(&log, &format!("{row}\n")) {
                 unwritten = Some(format!("stops.jsonl: {}", error.kind()));
             }

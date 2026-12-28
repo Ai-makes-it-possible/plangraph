@@ -302,7 +302,7 @@ fn run_command_with_clock(
         items: args.items.clone(),
         base: args.base.clone(),
         journal: false,
-        legacy_checkpoint: false,
+        standalone_resume: false,
         _owner: crate::writer_control::supervisor_guard(&actions.host.record_path).unwrap(),
     };
     let mut out = Vec::new();
@@ -632,8 +632,14 @@ fn isolated_actions(
         tools.join("reviewer"),
         r#"#!/bin/sh
 case "$3" in
-    route) case "$PG_BATCH_REVIEW_CASE:$*" in
-        sensitive:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
+    route) printf '%s\n' "$5" >> "$PG_BATCH_CHAIN_FIXTURE/review-routes"
+    case "$PG_BATCH_REVIEW_CASE:$*" in
+        sensitive-unavailable:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
+            printf '%s\n' '{"legs":["fixture-leg"],"review_seats":[{"id":"fixture-leg","family":"anthropic"}],"reasons":["required_review_pair","two distinct review families unavailable"],"error":"two distinct review families unavailable"}'
+            exit 2;;
+        *'"required_review_pair":true'*)
+            printf '%s\n' '{"legs":["fixture-leg","second-leg"],"review_seats":[{"id":"fixture-leg","family":"anthropic"},{"id":"second-leg","family":"google"}],"reasons":["required_review_pair"]}';;
+        sensitive*:*'"paths":["fixture.txt"]'*'"risk_tags":["secrets"]'*)
             printf '%s\n' '{"legs":["fixture-leg"],"reasons":["required_review_pair"]}';;
         *) printf '%s\n' '{"legs":["fixture-leg"]}';;
     esac; exit 0;;
@@ -761,7 +767,7 @@ assert proof and proof['diff_base'] == proof['base'], proof
     let case = std::env::var("PG_BATCH_REVIEW_CASE").unwrap();
     let pair = matches!(
         case.as_str(),
-        "pair" | "pair-deadline" | "pair-live-expired"
+        "pair" | "pair-deadline" | "pair-live-expired" | "sensitive-pair"
     );
     assert_eq!(std::env::var_os("PG_BATCH_REVIEW_SEATS").is_some(), pair);
     assert!(std::env::var_os("PG_BATCH_REVIEW_LEG").is_none());
@@ -820,14 +826,33 @@ assert proof and proof['diff_base'] == proof['base'], proof
         "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6","served_family":"anthropic",
                      "witness_kind":"native_harness","finish_reason":"stop"}],
         "rendered_review_answer":format!("HEAD: {head}\n{text}\n")});
-    if matches!(case.as_str(), "pair-deadline" | "pair-live-expired") {
+    if matches!(
+        case.as_str(),
+        "pair-deadline" | "pair-live-expired" | "sensitive-pair"
+    ) {
         let group = format!("seats-{}", "a".repeat(32));
-        let second_id = "run-earlydeadline";
+        let second_id = if case == "sensitive-pair" {
+            "run-secondseat"
+        } else {
+            "run-earlydeadline"
+        };
         record["seat_group"] = json!(group);
         let mut second = record.clone();
         second["run_id"] = json!(second_id);
-        second["expected_end"] = json!(now - 1.0);
-        second["ended"] = json!(now - 2.0);
+        if case == "sensitive-pair" {
+            record["chosen_leg"]["family"] = json!("anthropic");
+            second["chosen_leg"] = json!({"id":"second-leg","family":"google","tool_mode":"tools"});
+            second["served_model"] = json!("gemini-3.1-pro");
+            second["served_family"] = json!("google");
+            second["attempts"][0]["served_model"] = second["served_model"].clone();
+            second["attempts"][0]["served_family"] = second["served_family"].clone();
+            let plan = json!({"legs":[record["chosen_leg"],second["chosen_leg"]]});
+            record["plan"] = plan.clone();
+            second["plan"] = plan;
+        } else {
+            second["expected_end"] = json!(now - 1.0);
+            second["ended"] = json!(now - 2.0);
+        }
         if case == "pair-live-expired" {
             record["status"] = json!("running");
             record["ended"] = Value::Null;

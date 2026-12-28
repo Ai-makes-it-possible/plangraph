@@ -89,7 +89,7 @@ fn standalone_checkpoint_without_its_claim_refuses_before_keeper() {
 
     let fixture = Fixture::new();
     let (mut command, _) = standalone_resume(&fixture);
-    save_main_format_checkpoint(&fixture);
+    save_checkpoint(&fixture, 2, true);
     fs::remove_file(fixture.request().with_file_name("batch-steps-claim.json")).unwrap();
     write_private_executable(
         fixture.root().join("bin/pg"),
@@ -104,113 +104,159 @@ fn standalone_checkpoint_without_its_claim_refuses_before_keeper() {
     assert!(!fixture.root().join("repo/keeper-requested").exists());
 }
 
-/// A historical acceptance without vote.json resumes at review, after the saved checks.
+/// Retire old checkpoints and return their saved claims without replaying a step.
 #[test]
-fn standalone_v1_acceptance_goes_back_to_review() {
-    use sha2::{Digest, Sha256};
+fn an_old_steps_file_is_refused_with_its_reason() {
+    use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
 
-    let fixture = Fixture::new();
-    let (mut command, _) = standalone_resume(&fixture);
-    save_main_format_checkpoint(&fixture);
-    let path = |name| fixture.request().with_file_name(name);
-    let mut saved = pg_spawnd::record_file::read_json(&fixture.steps()).unwrap();
-    let base = pg_spawnd::record_file::read_json(&path("batch-steps-inputs.json")).unwrap()["base"]
-        .clone();
-    let claim = saved["rows"][0]["step"]["result"]["output"]["claim"].clone();
-    let worktree = fixture.root().join("worktree");
-    let head = "2".repeat(40);
-    for (index, step) in [
-        json!({"type":"worktree","claim":claim,"base":base,"result":{"status":"completed","output":{"worktree":worktree}}}),
-        json!({"type":"write","worktree":worktree,"brief":fixture.brief(),"result":{"status":"completed","output":{"head":head,"session":"session-fixture"}}}),
-        json!({"type":"fast_checks","head":head,"result":{"status":"completed","output":{"stamp":"fixture-stamp"}}}),
-        json!({"type":"review","head":head,"stamp":"fixture-stamp","result":{"status":"completed","output":{"verdict":"accept","review":"run-old-review"}}}),
-    ].into_iter().enumerate() {
-        saved["rows"].as_array_mut().unwrap().push(json!({"step":step,
-            "stage":{"step_index":index+1,"attempt":1,"started_at_ms":index+2,"ended_at_ms":index+3}}));
+    const REASON: &str = "saved by an older program version; start the batch again";
+    for launched in [false, true] {
+        let fixture = Fixture::new();
+        let (mut command, _) = standalone_resume(&fixture);
+        if launched {
+            super::bind_fixture_admission(&fixture);
+        }
+        save_checkpoint(&fixture, 1, true);
+        let root = fixture.root();
+        let request = fixture.request();
+        if launched {
+            fs::remove_file(request.with_file_name("batch-steps-claim.json")).unwrap();
+        }
+        let saved: Vec<_> = [
+            "batch-steps-inputs.json",
+            "batch-steps-claim.json",
+            "native-request.json",
+        ]
+        .iter()
+        .map(|name| request.with_file_name(name))
+        .chain([fixture.steps()])
+        .filter(|path| path.exists())
+        .map(|path| {
+            let bytes = fs::read(&path).unwrap();
+            (path, bytes)
+        })
+        .collect();
+        fs::create_dir(root.join("worktree")).unwrap();
+        fs::write(root.join("worktree/existing"), "unchanged").unwrap();
+        write_private_executable(
+            root.join("bin/pg"),
+            r#"#!/bin/sh
+test "$1" = release || exit 99
+printf '%s %s\n' "$3" "$PG_EPOCH" >> "$HOME/released"
+printf '{}'
+"#,
+        );
+        let output = command.output().unwrap();
+        assert_eq!(output.status.code(), Some(2), "{launched}: {output:?}");
+        assert_eq!(String::from_utf8_lossy(&output.stderr).trim(), REASON);
+        assert_eq!(
+            fs::read_to_string(root.join("released")).unwrap(),
+            "demo:ONE 7\n"
+        );
+        for (path, bytes) in saved {
+            assert_eq!(fs::read(path).unwrap(), bytes);
+        }
+        assert_eq!(
+            fs::read_to_string(root.join("worktree/existing")).unwrap(),
+            "unchanged"
+        );
+        assert_eq!(fs::read_dir(root.join("worktree")).unwrap().count(), 1);
+        if launched {
+            let admission = chain_record::read::<chain_record::Admission>(root, "run-fixture")
+                .unwrap()
+                .unwrap();
+            assert_eq!(admission.common.state, "released");
+        }
     }
-    let bytes = saved.to_string();
-    fs::write(fixture.steps(), &bytes).unwrap();
-    let inputs = path("batch-steps-inputs.json");
-    let mut binding = pg_spawnd::record_file::read_json(&inputs).unwrap();
-    binding["steps_sha256"] = json!(format!("{:x}", Sha256::digest(bytes.as_bytes())));
-    fs::write(inputs, binding.to_string()).unwrap();
-    let record_path = path("record.json");
-    let mut record = pg_spawnd::record_file::read_json(&record_path).unwrap();
-    record["session_id"] = json!("session-fixture");
-    record["batch_review_receipts"]["run-old-review"] =
-        json!({"run_id":"run-old-review","head":head,"verdict":"ACCEPT"});
-    fs::write(record_path, record.to_string()).unwrap();
-    fs::write(
-        path("batch-steps-intent.json"),
-        r#"{"step":"push","step_index":5,"attempt":1}"#,
-    )
-    .unwrap();
-
-    let output = command.output().unwrap();
-    let result: serde_json::Value =
-        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
-    assert_eq!(result["step"], "review", "{result}");
-    assert_eq!(
-        &fixture.rows()[..4],
-        &saved["rows"].as_array().unwrap()[..4]
-    );
-    assert!(!path("chain/vote.json").exists());
 }
 
-/// Resume a pre-handover checkpoint using the old standalone claim file.
+/// A checkpoint at the claim boundary ignores obsolete input and uses the saved epoch.
 #[test]
-fn standalone_resume_reads_the_saved_main_checkpoint_and_claim() {
+fn closing_round_standalone_resume_ignores_obsolete_batch_claims_input() {
+    use pg_worker_core::executable_test_support::write_private_executable;
+
+    let fixture = Fixture::new();
+    let (mut command, mut request) = standalone_resume(&fixture);
+    request["batch_claims"] = json!([{"key":"demo:ONE","epoch":99}]);
+    fs::write(fixture.request(), request.to_string()).unwrap();
+    save_checkpoint(&fixture, 2, false);
+    write_private_executable(
+        fixture.root().join("bin/pg"),
+        r#"#!/bin/sh
+case "$1" in
+    heartbeat-batch)
+        test "$2 $3 $4 $5" = '--json --claim demo:ONE 7' || exit 99
+        touch claim-requested
+        printf '%s' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'
+        exit 2;;
+    release)
+        test "$3 $PG_EPOCH" = 'demo:ONE 7' || exit 99
+        touch saved-epoch-returned
+        printf '{}';;
+    *) exit 99;;
+esac
+"#,
+    );
+    let output = command.output().unwrap();
+    let receipt: serde_json::Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    assert_eq!(receipt["outcome"], "failed", "{receipt}");
+    assert_eq!(receipt["step"], "claim", "{receipt}");
+    assert!(fixture.root().join("repo/claim-requested").exists());
+    assert!(fixture.root().join("repo/saved-epoch-returned").exists());
+}
+
+/// A crash after saving the epoch can recover the claim row without claiming again.
+#[test]
+fn standalone_resume_replays_a_saved_claim_without_a_claim_row() {
     use pg_worker_core::executable_test_support::write_private_executable;
 
     let fixture = Fixture::new();
     let (mut command, _) = standalone_resume(&fixture);
-    let root = fixture.root();
-    if let Some(main) = std::env::var_os("PG_TEST_MAIN_BATCH_STEPS_BIN") {
-        save_checkpoint_with_main(&fixture, &command, &main);
-    } else {
-        save_main_format_checkpoint(&fixture);
-    }
+    save_checkpoint(&fixture, 2, false);
     write_private_executable(
-        root.join("bin/pg"),
+        fixture.root().join("bin/pg"),
         r#"#!/bin/sh
 test "$1 $2 $3 $4 $5" = 'heartbeat-batch --json --claim demo:ONE 7' || exit 99
-touch saved-claim-checked
-printf '%s' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'
-exit 2
+if test -e saved-epoch-renewed; then
+    printf '%s' '{"results":[{"key":"demo:ONE","error":"epoch_stale"}]}'
+    exit 2
+fi
+touch saved-epoch-renewed
+printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
 "#,
     );
     let output = command.output().unwrap();
-    let result: serde_json::Value =
+    let receipt: serde_json::Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
-    assert_eq!(result["outcome"], "failed", "{result}");
-    assert_eq!(result["step"], "worktree", "{result}");
-    assert!(root.join("repo/saved-claim-checked").exists());
-    assert_eq!(fixture.rows()[0]["step"]["type"], "claim");
-    let saved = pg_spawnd::record_file::read_json(&fixture.steps()).unwrap();
-    assert_eq!(saved["version"], 2, "{saved}");
+    assert_eq!(receipt["step"], "worktree", "{receipt}");
+    let rows = fixture.rows();
+    assert_eq!(rows[0]["step"]["type"], "claim");
+    assert_eq!(rows[0]["step"]["result"]["status"], "completed");
+    assert!(fixture.root().join("repo/saved-epoch-renewed").exists());
 }
 
-/// A bound standalone file must contain only supported steps and satisfy the strict schema.
+/// A bound version 2 file must contain supported steps and satisfy the strict schema.
 #[test]
 fn standalone_checkpoint_refuses_retired_steps_and_duplicate_fields() {
     use sha2::{Digest, Sha256};
 
-    for duplicate_version in [false, true] {
+    for (bytes_prefix, reason) in [
+        (r#"{"version":2,"#, "duplicate field `version`"),
+        ("", "unknown variant `train_join`"),
+    ] {
         let fixture = Fixture::new();
         let (mut command, _) = standalone_resume(&fixture);
-        save_main_format_checkpoint(&fixture);
+        save_checkpoint(&fixture, 2, true);
         let steps = fixture.steps();
         let mut saved = pg_spawnd::record_file::read_json(&steps).unwrap();
-        let (bytes, reason) = if duplicate_version {
-            let original = saved.to_string();
-            (
-                format!(r#"{{"version":1,{}"#, original.strip_prefix('{').unwrap()),
-                "duplicate field `version`",
-            )
-        } else {
+        if bytes_prefix.is_empty() {
             saved["rows"][0]["step"]["type"] = json!("train_join");
-            (saved.to_string(), "the old train format cannot be resumed")
-        };
+        }
+        let mut bytes = saved.to_string();
+        if !bytes_prefix.is_empty() {
+            bytes.replace_range(..1, bytes_prefix);
+        }
         fs::write(steps, &bytes).unwrap();
         let inputs = fixture.request().with_file_name("batch-steps-inputs.json");
         let mut binding = pg_spawnd::record_file::read_json(&inputs).unwrap();
@@ -227,8 +273,8 @@ fn standalone_checkpoint_refuses_retired_steps_and_duplicate_fields() {
     }
 }
 
-/// Recreate the version 1 prefix written by main, including its two provider pins.
-fn save_main_format_checkpoint(fixture: &Fixture) {
+/// Save a bound checkpoint and epoch at either side of the claim-row write.
+fn save_checkpoint(fixture: &Fixture, version: u32, claim_row: bool) {
     use sha2::{Digest, Sha256};
 
     let root = fixture.root();
@@ -242,18 +288,18 @@ fn save_main_format_checkpoint(fixture: &Fixture) {
     let sha = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
     let grants = json!([{"key":ITEMS[0],"epoch":7}]);
     let claim = sha(grants.to_string().as_bytes());
-    let saved = json!({"version":1,"repo":"demo/repo","batch_key":"batch-1","rows":[{
+    let rows = claim_row.then(|| json!({
         "step":{"type":"claim","items":[ITEMS[0]],"result":{"status":"completed","output":{"claim":claim}}},
         "stage":{"step_index":0,"attempt":1,"started_at_ms":1,"ended_at_ms":2}
-    }]})
-    .to_string();
+    })).into_iter().collect::<Vec<_>>();
+    let saved =
+        json!({"version":version,"repo":"demo/repo","batch_key":"batch-1","rows":rows}).to_string();
     fs::write(&steps, &saved).unwrap();
     fs::write(
         path("batch-steps-inputs.json"),
         json!({
             "files":{"repo":root.join("repo"),"request":request,"steps":steps,"brief":brief,
-                "request_sha256":sha(&saved_request),"brief_sha256":sha(&fs::read(&brief).unwrap()),
-                "ci_class_command":root.join("bin/provider"),"train_join_command":root.join("bin/provider")},
+                "request_sha256":sha(&saved_request),"brief_sha256":sha(&fs::read(&brief).unwrap())},
             "batch_key":"batch-1","repo_slug":"demo/repo","origin":"https://example.invalid/demo/repo.git",
             "run_id":"run-fixture","host":"fixture","lane":"refs/heads/lane/fixture",
             "items":[ITEMS[0]],"base":base,"worktree":root.join("worktree"),
@@ -267,50 +313,6 @@ fn save_main_format_checkpoint(fixture: &Fixture) {
         json!({"status":"held","grants":grants}).to_string(),
     )
     .unwrap();
-}
-
-/// Let a supplied main build save the claim before its worktree call is interrupted.
-fn save_checkpoint_with_main(fixture: &Fixture, current: &Command, main: &std::ffi::OsStr) {
-    use pg_worker_core::executable_test_support::write_private_executable;
-    use std::os::unix::process::ExitStatusExt;
-
-    let provider = fixture.root().join("bin/provider");
-    let mut request = pg_spawnd::record_file::read_json(&fixture.request()).unwrap();
-    for field in ["ci_class_command", "train_join_command"] {
-        request["card"]["batch_steps"][field] = json!(provider);
-    }
-    fs::write(fixture.request(), request.to_string()).unwrap();
-    write_private_executable(
-        fixture.root().join("bin/pg"),
-        r#"#!/bin/sh
-case "$1" in
-claim-batch) ;;
-heartbeat-batch)
-    if test -e baseline-heartbeat; then kill -KILL "$PPID"; exit 99; fi
-    touch baseline-heartbeat;;
-*) exit 99;;
-esac
-printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
-"#,
-    );
-    let output = Command::new(main)
-        .env_clear()
-        .envs(
-            current
-                .get_envs()
-                .filter_map(|(key, value)| Some((key, value?))),
-        )
-        .args(current.get_args())
-        .arg("--ci-class-command")
-        .arg(&provider)
-        .arg("--train-join-command")
-        .arg(&provider)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.signal(), Some(libc::SIGKILL), "{output:?}");
-    let rows = fixture.rows();
-    assert_eq!(rows.len(), 1, "{rows:?}");
-    assert_eq!(rows[0]["step"]["result"]["status"], "completed", "{rows:?}");
 }
 
 pub(super) fn standalone_resume(fixture: &Fixture) -> (Command, serde_json::Value) {

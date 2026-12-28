@@ -98,11 +98,9 @@ fn present(repo: &Path, commit: &str) -> bool {
         .is_ok_and(|output| output.status.success())
 }
 
-/// Require the tip GitHub named, fetching main only during an act tick.
-pub(crate) fn fetch_main(repo: &Path, tip: &str, act: bool) -> Result<(), String> {
-    if act {
-        text(repo, &["fetch", "--quiet", "origin", "main"])?;
-    }
+/// Fetch main and require the tip GitHub named.
+pub(crate) fn fetch_main(repo: &Path, tip: &str) -> Result<(), String> {
+    text(repo, &["fetch", "--quiet", "origin", "main"])?;
     if !present(repo, tip) {
         return Err("the tip of main is unavailable in the checkout".into());
     }
@@ -123,19 +121,11 @@ pub(crate) struct Range {
     pub since: Option<i64>,
 }
 
-/// Read a pull request's range, fetching a missing head only during an act tick.
-pub(crate) fn range(
-    repo: &Path,
-    number: u64,
-    tip: &str,
-    head: &str,
-    act: bool,
-) -> Result<Range, String> {
+/// Read a pull request's range, fetching its head if needed.
+pub(crate) fn range(repo: &Path, number: u64, tip: &str, head: &str) -> Result<Range, String> {
     if !present(repo, head) {
-        if act {
-            let reference = format!("pull/{number}/head");
-            text(repo, &["fetch", "--quiet", "origin", &reference])?;
-        }
+        let reference = format!("pull/{number}/head");
+        text(repo, &["fetch", "--quiet", "origin", &reference])?;
         if !present(repo, head) {
             return Err("the head is unavailable in the checkout".into());
         }

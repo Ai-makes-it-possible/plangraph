@@ -50,6 +50,9 @@ impl Request {
     /// Verify the writer binding before converting the receipt into Keeper seat evidence.
     fn read_seats(self) -> io::Result<Value> {
         let candidates = self.records.as_deref();
+        if candidates.is_some_and(|rows| rows.len() > 1) {
+            return Err(io::Error::other("ambiguous batch review citation"));
+        }
         let batch = candidates
             .into_iter()
             .flatten()
@@ -69,9 +72,6 @@ impl Request {
             let cited = match (local_chain, candidates) {
                 (true, _) | (_, None) => read_record(state, id)?,
                 (false, Some([(_, candidate)])) => candidate.clone(),
-                (false, Some(_)) if batch => {
-                    return Err(io::Error::other("ambiguous batch review citation"));
-                }
                 (false, Some(_)) => continue,
             };
             let Some(parent) = cited["native_writer_run"]

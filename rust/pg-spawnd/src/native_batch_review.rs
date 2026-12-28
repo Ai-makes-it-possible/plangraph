@@ -185,7 +185,9 @@ impl Actions {
                 Some((reason.to_owned(), next_try))
             }
             _ => {
-                let count = if self.record["batch_review_pair"] == true {
+                let count = if self.record["batch_review_pair"] == true
+                    || result["batch_review_pair"] == true
+                {
                     2
                 } else {
                     1

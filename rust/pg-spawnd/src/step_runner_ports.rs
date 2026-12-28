@@ -20,6 +20,11 @@ pub trait StepActions {
         Ok(())
     }
 
+    /// Return the saved claim of a retired checkpoint without restoring any steps.
+    fn refuse_old_checkpoint(&mut self, _reason: &str) -> Result<(), String> {
+        Ok(())
+    }
+
     /// Confirm that an unfinished action has enough durable evidence to reconcile safely.
     fn recover_attempt(&mut self, _step: &str) -> Result<bool, String> {
         Ok(false)

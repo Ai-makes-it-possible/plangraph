@@ -38,11 +38,10 @@ registered supervisor. The original request and state supply the arguments.
 The resumed supervisor uses the local host registry to verify the review
 repository and the saved run state to recover the pending landing step.
 Checkpoint version 2 stages the exact row bytes before publishing their digest.
-A restart completes an interrupted save from the staged bytes. A digest-bound
-standalone version 1 checkpoint with a saved claim can resume before the old
-CI classifier or train steps. A version 1 acceptance returns to review to
-obtain a chain vote before publication. The next saved step uses version 2. The retired
-provider steps and other unsupported versions are refused.
+A restart completes an interrupted save from the staged bytes. Version 1 is
+refused for both direct and launcher-admitted resumes with the message
+“saved by an older program version; start the batch again”. The runner returns
+the saved claim and leaves the worktree and step checkpoint intact.
 
 A dispatched review can wait for its saved retry time or deadline. Restart
 collects the same review for the saved head while its attempt is pending. An

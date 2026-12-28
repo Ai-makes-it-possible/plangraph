@@ -87,15 +87,11 @@ struct Entry {
 /// Judge one tick and send the fit heads. `None` means another tick holds the lock.
 pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>, String> {
     let dir = state::dir(ctx.home);
-    let _lock = if ctx.act {
-        std::fs::create_dir_all(&dir).map_err(|error| format!("state folder: {}", error.kind()))?;
-        match crate::atomic::try_lock(&dir.join("tick")) {
-            Ok(lock) => Some(lock),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-            Err(error) => return Err(format!("tick lock: {}", error.kind())),
-        }
-    } else {
-        None
+    std::fs::create_dir_all(&dir).map_err(|error| format!("state folder: {}", error.kind()))?;
+    let _lock = match crate::atomic::try_lock(&dir.join("tick")) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+        Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
     if ctx.selection == handover::Selection::Invalid {
@@ -133,13 +129,14 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         stopped = rows;
     }
     handover::record_unreadable(ctx, &handed.unwrap_or_default(), &unread, &mut pulls);
-    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty());
-    let mut record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
+    let mode = if ctx.act { "act" } else { "shadow" };
+    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty(), mode);
+    let mut record = json!({"at": ctx.now, "mode": mode,
         "unreadable": unread, "pulls": pulls, "stops": stopped});
     if !carried.is_empty() {
         record["unobserved_refusals"] = json!(carried);
     }
-    if ctx.act {
+    let preview = if ctx.act {
         let shadow = record["pulls"]
             .as_array()
             .into_iter()
@@ -147,14 +144,16 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
             .filter(|row| row["act"] == false)
             .cloned()
             .collect::<Vec<_>>();
-        let report = (!shadow.is_empty()).then(|| {
+        (!shadow.is_empty()).then(|| {
             let mut report = record.clone();
             report["mode"] = json!("shadow");
             report["pulls"] = json!(shadow);
             report
-        });
-        state::publish(&dir, &record, report.as_ref())?;
-    }
+        })
+    } else {
+        Some(record.clone())
+    };
+    state::publish(&dir, &record, preview.as_ref())?;
     Ok(Some(record))
 }
 
@@ -178,7 +177,8 @@ fn judge_all(
             return;
         }
     };
-    let observations = handover::observe(ctx, world, &mut sources, handed, rows, unread);
+    let observations =
+        handover::observe(ctx, world, &mut sources, handed, &candidates, rows, unread);
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
     let mut shadow_code = queued_code.clone();
     let (mut stopped, mut third, mut shadow_third) = (false, None, None);

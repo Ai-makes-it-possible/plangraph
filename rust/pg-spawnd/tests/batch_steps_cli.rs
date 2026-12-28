@@ -735,16 +735,6 @@ esac
 }
 
 #[test]
-fn an_old_steps_file_is_refused_with_its_reason() {
-    let fixture = Fixture::new();
-    for rows in ["[]", r#"[{"step":{"type":"train_join"}}]"#] {
-        fs::write(fixture.steps(), format!(r#"{{"version":1,"rows":{rows}}}"#)).unwrap();
-        fixture.run("accept").refusal("unsupported batch steps version 1 (expected 2); the old train format cannot be resumed");
-    }
-    assert!(fixture.calls().is_empty());
-}
-
-#[test]
 fn a_registered_batch_does_not_use_the_feeder_hold() {
     let fixture = Fixture::new();
     let command = real_batch_steps_command(&fixture);

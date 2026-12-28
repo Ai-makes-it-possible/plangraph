@@ -207,7 +207,7 @@ pub(super) fn abort_start(
                 "batch start fence for {}: invalid launch run record",
                 prior["run_id"]
             );
-            failed_record(prior, &reason)
+            fail_supervisor_start(state, path, prior, &reason, deadline).0
         }
     };
     reap();

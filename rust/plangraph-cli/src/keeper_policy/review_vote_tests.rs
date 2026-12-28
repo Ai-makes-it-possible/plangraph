@@ -205,6 +205,30 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
             "waiting":[],"witnesses":{(RUN):kind},
         })).unwrap();
         chain_record::write(state, &vote).unwrap();
+        if case == "baseline" {
+            save(&state.join("runs"), RUN, &review);
+            std::fs::create_dir_all(state.join("runs").join(RUN).join("chain")).unwrap();
+            let unique = serde_json::from_value::<Request>(request.clone())
+                .unwrap()
+                .read()
+                .unwrap();
+            assert_eq!(unique[0]["run_id"], RUN);
+            let mut ambiguous = request.clone();
+            ambiguous["records"].as_array_mut().unwrap().push(json!([
+                "fixture-mirror", {"run_id":RUN,"role":"review","host":"fixture-mirror"}
+            ]));
+            let error = serde_json::from_value::<Request>(ambiguous)
+                .unwrap()
+                .read()
+                .unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .ends_with("ambiguous batch review citation"),
+                "{error}"
+            );
+            std::fs::remove_dir(state.join("runs").join(RUN).join("chain")).unwrap();
+        }
         let chain = serde_json::from_value::<Request>(request).unwrap().read();
         if case == "writer-citation" {
             assert_eq!(ordinary, Ok(false), "{case}");

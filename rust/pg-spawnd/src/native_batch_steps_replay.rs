@@ -66,6 +66,16 @@ impl Actions {
                 _ => {}
             }
         }
+        if self.claim.is_none()
+            && self.record["batch_steps_file"].is_string()
+            && !self.services.uses_launcher_admission()
+            && self
+                .services
+                .saved_standalone_grants(&self.items)?
+                .is_none()
+        {
+            return Err("saved batch claim unavailable".into());
+        }
         if self.terminal_replay {
             return Ok(());
         }

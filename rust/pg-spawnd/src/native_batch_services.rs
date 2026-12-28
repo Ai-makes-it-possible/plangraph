@@ -169,18 +169,21 @@ impl Services {
             None => self.claim_standalone(items)?,
         };
         // Keeper can replay the original grant response after those epochs were returned.
-        self.verify(items, &grants)?;
-        if needs_checkpoint {
-            self.save_claim(&ClaimRecord::Held {
-                grants: grants.clone(),
-            })
-            .map_err(|error| {
-                let reason = format!("cannot save batch claim: {error}");
-                match self.release_claims(&grants, None) {
-                    Ok(()) => reason,
-                    Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
-                }
-            })?;
+        let verified = self.verify(items, &grants).and_then(|()| {
+            if needs_checkpoint {
+                self.save_claim(&ClaimRecord::Held {
+                    grants: grants.clone(),
+                })
+                .map_err(|error| format!("cannot save batch claim: {error}"))?;
+            }
+            Ok(())
+        });
+        if let Err(reason) = verified {
+            Self::validate_grants(items, &grants)?;
+            return Err(match self.release_claims(&grants, None) {
+                Ok(()) => reason,
+                Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
+            });
         }
         Self::claim_digest(&grants)
     }
@@ -352,14 +355,25 @@ impl Services {
         items: &[String],
         claim: &Claim,
     ) -> Result<Vec<Grant>, String> {
-        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
-            return Err("saved batch claim unavailable".into());
-        };
+        let grants = self
+            .saved_standalone_grants(items)?
+            .ok_or("saved batch claim unavailable")?;
         if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
-        Self::validate_grants(items, &grants)?;
         Ok(grants)
+    }
+
+    /// Read saved epochs even when the runner stopped before writing the claim row.
+    pub(super) fn saved_standalone_grants(
+        &self,
+        items: &[String],
+    ) -> Result<Option<Vec<Grant>>, String> {
+        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
+            return Ok(None);
+        };
+        Self::validate_grants(items, &grants)?;
+        Ok(Some(grants))
     }
 
     /// Require one positive saved epoch per admitted item, in roster order.

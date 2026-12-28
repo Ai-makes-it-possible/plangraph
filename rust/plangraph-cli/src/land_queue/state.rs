@@ -128,7 +128,7 @@ impl Receipts {
     }
 }
 
-/// Publish the act tick and append its decisions for PRs outside the act selector.
+/// Publish the latest tick and append its shadow decisions.
 pub(crate) fn publish(dir: &Path, tick: &Value, shadow: Option<&Value>) -> Result<(), String> {
     let line = format!("{tick}\n");
     crate::atomic::write(&dir.join("last.json"), line.as_bytes())
@@ -166,10 +166,12 @@ pub(super) fn refusal_times(
     rows: &mut [Value],
     now: i64,
     unreadable: bool,
+    mode: &str,
 ) -> Vec<Value> {
     let last = fs::read(dir.join("last.json"))
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|last| last["mode"] == mode);
     let previous = last
         .as_ref()
         .into_iter()
@@ -180,9 +182,9 @@ pub(super) fn refusal_times(
         })
         .collect::<Vec<_>>();
     for row in rows.iter_mut() {
-        let prior = previous
-            .iter()
-            .find(|prior| prior["pr"] == row["pr"] && prior["head"] == row["head"]);
+        let prior = previous.iter().find(|prior| {
+            prior["pr"] == row["pr"] && prior["head"] == row["head"] && prior["act"] == row["act"]
+        });
         let since = row["refusals"]
             .as_array()
             .into_iter()
@@ -210,8 +212,10 @@ pub(super) fn refusal_times(
         })
         .filter_map(|prior| {
             let at = prior["refusal_since"]["queued-before"].as_i64()?;
-            Some(serde_json::json!({"pr":prior["pr"], "head":prior["head"],
-                "refusal_since":{"queued-before": at}}))
+            Some(
+                serde_json::json!({"pr":prior["pr"], "head":prior["head"], "act":prior["act"],
+                "refusal_since":{"queued-before": at}}),
+            )
         })
         .collect()
 }

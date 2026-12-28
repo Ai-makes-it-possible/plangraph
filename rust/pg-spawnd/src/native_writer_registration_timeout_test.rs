@@ -70,6 +70,36 @@ fn startup_abort_survives_a_stale_projection() {
     assert_eq!(read_json(&path).unwrap()["reason"], result["reason"]);
 }
 
+/// An unreadable projection still leaves a fence and returns the saved epoch before reaping.
+#[test]
+fn unreadable_start_record_fences_and_returns_claim() {
+    let fixture = test_name("unreadable_start_record_fences_and_returns_claim");
+    let Some(state) = keeper_fixture(&fixture) else {
+        return;
+    };
+    let state = Path::new(&state);
+    let run = "run-unreadable";
+    let (path, pending) = admitted_start(state, run, &"1".repeat(40));
+    fs::write(&path, "{").unwrap();
+    let result = abort_start(
+        state,
+        &path,
+        &pending,
+        ADMISSION_TIMEOUT,
+        Instant::now() + Duration::from_secs(5),
+        || {
+            assert!(path.with_file_name("failed-start.json").is_file());
+            assert!(!state.join("held").exists());
+        },
+    );
+    assert_eq!(result["status"], "failed");
+    let saved = chain_record::read::<Admission>(state, run)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.common.state, "released");
+    fs::write(state.join("verified"), []).unwrap();
+}
+
 /// The projected PID does not authorize release when writing the watermark fails.
 #[test]
 fn startup_does_not_confirm_a_failed_watermark_write() {

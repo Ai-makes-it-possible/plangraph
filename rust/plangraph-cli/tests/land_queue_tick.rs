@@ -199,16 +199,13 @@ fn pool_refresh_skips_shadow_ticks() {
         stdout.lines().any(|line| line == "unreadable: []"),
         "{stdout}"
     );
-    for name in ["land-queue", "main-state"] {
-        assert!(
-            !site
-                .home()
-                .join(".local/state/plangraph")
-                .join(name)
-                .exists(),
-            "shadow wrote {name}"
-        );
-    }
+    let state = site.home().join(".local/state/plangraph");
+    assert!(!state.join("main-state").exists());
+    let queue = state.join("land-queue");
+    assert!(queue.join("last.json").is_file());
+    assert!(queue.join("shadow.jsonl").is_file());
+    assert!(!queue.join("queued.json").exists());
+    assert!(!queue.join("checks.json").exists());
     let calls = forge_calls(&site);
     assert!(!calls.contains("variable "), "{calls}");
     assert!(!calls.contains("actions/runners"), "{calls}");

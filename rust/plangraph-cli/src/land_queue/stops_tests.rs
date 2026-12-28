@@ -326,7 +326,7 @@ fn a_refused_stop_is_no_success() {
 }
 
 #[test]
-fn the_shadow_reports_obsolete_runs_without_writing() {
+fn the_shadow_stops_nothing_and_writes_each_run_once() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();
     for _ in 0..2 {
@@ -337,7 +337,14 @@ fn the_shadow_reports_obsolete_runs_without_writing() {
         assert_eq!(waited, 0);
     }
     assert!(forge.cancelled.is_empty());
-    assert!(!super::state::dir(home.path()).join("stops.jsonl").exists());
+    assert_eq!(log(home.path()), 3);
+    let saved = fs::read_to_string(super::state::dir(home.path()).join("stops.jsonl")).unwrap();
+    assert!(saved
+        .lines()
+        .all(|line| serde_json::from_str::<Value>(line).unwrap()["mode"] == "shadow"));
+    let (_, read, _) = step_with_modes(&mut forge, home.path(), true, false);
+    read.unwrap();
+    assert_eq!(log(home.path()), 6);
 }
 
 #[test]

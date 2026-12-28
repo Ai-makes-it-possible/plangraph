@@ -540,19 +540,22 @@ impl Host {
             }
             command
         };
-        let pinned = !pair && self.review_override.is_some();
-        if !pinned || batch {
+        if pair || self.review_override.is_none() || batch {
             let deferred = self.review_preflight(
-                &mut review_command(self.command(&self.review_cli[0])),
+                || review_command(self.command(&self.review_cli[0])),
                 &self.repo,
-                &card,
+                &mut card,
                 &families,
                 head,
             )?;
-            if let Some(deferred) = deferred.filter(|_| !pinned) {
+            if let Some(deferred) = deferred
+                .filter(|_| card["required_review_pair"] == true || self.review_override.is_none())
+            {
                 return Ok(deferred);
             }
         }
+        let pair = card["required_review_pair"] == true;
+        let pinned = !pair && self.review_override.is_some();
         // Fixed prefix, the review skill as rules and the item context of the versioned
         // review brief, from the one renderer; the context carries the actual evidence.
         let mut context = self.brief_context(base, head);

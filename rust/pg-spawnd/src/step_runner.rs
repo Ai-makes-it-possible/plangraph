@@ -19,7 +19,7 @@ pub use ports::{ReviewAttempt, StageSink, StepActions};
 pub const BATCH_REVIEW_TOO_LARGE: &str =
     "batch exceeds the limit of one review; split batch review is unavailable";
 pub const BATCH_REVIEW_PAIR_REQUIRED: &str =
-    "batch review policy requires two independent readers; this batch has one";
+    "batch review policy requires two independent readers; two families are unavailable";
 pub const REVIEW_TRIES: usize = 3;
 
 enum Attempt {
