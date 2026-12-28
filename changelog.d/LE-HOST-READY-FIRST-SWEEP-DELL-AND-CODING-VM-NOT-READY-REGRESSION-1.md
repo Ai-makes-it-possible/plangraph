@@ -1,1 +1,1 @@
-- Worker and WSL hosts refresh their own placement readiness through host sync. The keeper continues to sweep the fleet.
+- The keeper delivers each fleet sweep's readiness reports to their workers for placement, preserving the original probe times and keeping newer reports in place.

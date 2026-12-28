@@ -11,10 +11,12 @@ use serde_json::Value;
 use std::{
     io,
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
 const READ_LIMIT: Duration = Duration::from_secs(6);
+pub(super) const READY_DIR: &str = ".local/state/plangraph/host-ready";
 
 /// Read one peer's private snapshot. The remote end does no measurement on this request.
 pub fn peer(host: &HostEntry) -> io::Result<Observation> {
@@ -22,14 +24,14 @@ pub fn peer(host: &HostEntry) -> io::Result<Observation> {
     serde_json::from_slice(&remote_file(host, &path)?).map_err(io::Error::other)
 }
 
-/// Use the readiness timer's existing results, locally or from the registry's keeper.
+/// Use the local readiness report, with a keeper fallback for evidence about peers.
 /// Keep the original check time so a new collector pass cannot renew old capabilities.
 pub fn readiness(
     home: &Path,
     registry: &HostRegistry,
     host: &HostEntry,
 ) -> Result<Readiness, String> {
-    let relative = format!(".local/state/plangraph/host-ready/{}.json", host.id);
+    let relative = format!("{READY_DIR}/{}.json", host.id);
     let local_error = match read_json(&home.join(&relative)) {
         Ok(row) => match parse_ready(&row, host, Utc::now()) {
             Ok(ready) => return Ok(ready),
@@ -39,6 +41,9 @@ pub fn readiness(
         Err(ReadError::Missing) => "missing host-ready report".into(),
         Err(ReadError::Invalid) => "unreadable host-ready report".into(),
     };
+    if host.id == registry.self_host().id {
+        return Err(local_error);
+    }
     let mut keepers = registry
         .hosts
         .iter()
@@ -90,6 +95,15 @@ fn remote_file(host: &HostEntry, path: &Path) -> io::Result<Vec<u8>> {
 
 /// Apply one hard cap including command startup, and accept only the bounded stdout.
 fn read_ssh(host: &HostEntry, args: &[&str]) -> io::Result<Vec<u8>> {
+    host_command::output_before(
+        ssh_command(host)?.args(args),
+        READ_LIMIT,
+        Some(Instant::now() + READ_LIMIT),
+    )
+}
+
+/// Prepare the existing registry SSH route, including the WSL guest hop when present.
+pub(super) fn ssh_command(host: &HostEntry) -> io::Result<Command> {
     let route = host
         .ssh_route()
         .ok_or_else(|| io::Error::other("no SSH route"))?;
@@ -97,11 +111,7 @@ fn read_ssh(host: &HostEntry, args: &[&str]) -> io::Result<Vec<u8>> {
     if let Some(distro) = host.wsl_distro.as_deref() {
         command.args(host_command::wsl_exec(distro, None)?);
     }
-    host_command::output_before(
-        command.args(args),
-        READ_LIMIT,
-        Some(Instant::now() + READ_LIMIT),
-    )
+    Ok(command)
 }
 
 /// Retain only readiness fields that the shared chooser actually uses as evidence.

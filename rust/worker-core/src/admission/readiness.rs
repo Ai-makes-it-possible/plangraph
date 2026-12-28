@@ -40,6 +40,20 @@ impl std::fmt::Display for HostReadyError {
     }
 }
 
+/// Read the original time for the expected host, even for a failed or expired report.
+pub(crate) fn host_ready_time(
+    row: &Value,
+    host: &str,
+) -> Result<DateTime<FixedOffset>, HostReadyError> {
+    if row["host"] != host {
+        return Err(HostReadyError::WrongHost);
+    }
+    row["checked_at"]
+        .as_str()
+        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        .ok_or(HostReadyError::InvalidTime)
+}
+
 /// Validate the sweep for the expected host. An hourly sampler can bound its own window.
 pub fn check_host_ready(
     row: &Value,
@@ -48,13 +62,7 @@ pub fn check_host_ready(
     window_start: Option<i64>,
 ) -> Result<DateTime<FixedOffset>, HostReadyError> {
     use HostReadyError::*;
-    if row["host"] != host {
-        return Err(WrongHost);
-    }
-    let checked_at = row["checked_at"]
-        .as_str()
-        .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
-        .ok_or(InvalidTime)?;
+    let checked_at = host_ready_time(row, host)?;
     let age = now.signed_duration_since(checked_at);
     if age < TimeDelta::zero() {
         return Err(Future);

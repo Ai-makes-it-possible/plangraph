@@ -501,7 +501,7 @@ When a host entry supplies `state_dir`, the generator includes it in both publis
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run the fleet readiness sweep with
-`python3 -m plangraph.spawner.host_ready --json` on the keeper.
+`systemctl --user start host-ready.service` on the keeper.
 Confirm each host reports a trusted checkout, matching main SHA, working
 tools and login, a pre-push test interpreter (the checkout's `.venv`, else
 `PREFLIGHT_PYTHON`, else `python3`, resolved as the hook does) with `pytest` and `xdist`, the probe process's umask and the `UMask` of the host's
@@ -514,9 +514,9 @@ user units to the keeper role. Install the files from `deploy/host-ready/` in
 the orchestration user's `~/.config/systemd/user/`, run `systemctl --user
 daemon-reload`, then enable `host-ready.timer` with `systemctl --user enable
 --now host-ready.timer`. The timer starts a sweep 30 seconds after boot and
-60 seconds after the previous sweep ends. Each sweep runs
-`python3 -m plangraph.spawner.host_ready` for all registry readiness candidates
-and writes `~/.local/state/plangraph/host-ready/<host>.json`. Check the schedule
+60 seconds after the previous sweep ends. It probes each readiness candidate and
+delivers its report to `~/.local/state/plangraph/host-ready/<host>.json` on that
+host. The keeper keeps the authoritative copy. Check the schedule
 with `systemctl --user list-timers host-ready.timer` and individual results
 with `journalctl --user -u host-ready.service`. Check each host file's `ok` and
 `checked_at` fields before relying on it for placement.

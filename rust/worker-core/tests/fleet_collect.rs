@@ -7,6 +7,10 @@ use pg_worker_core::{
 };
 use serde_json::json;
 
+#[cfg(target_os = "linux")]
+#[path = "fleet_collect/readiness_delivery.rs"]
+mod readiness_delivery;
+
 /// A Linux writer host entry for a local command or a simulated peer.
 fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json::Value {
     json!({"id":id,"aliases":[],"os":"linux","transport":transport,"roles":["implement"],
@@ -304,18 +308,17 @@ case "$6" in
 esac
 "#,
     );
-    let run = |verb| {
+    let sample = || {
         Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
             .env_clear()
             .env("HOME", home.path())
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PATH", &bin)
-            .arg(verb)
+            .arg("sample")
             .output()
             .unwrap()
     };
-    assert_eq!(run("self-id").stdout, b"fern\n");
-    let reply = run("sample");
+    let reply = sample();
     assert!(reply.status.success(), "{reply:?}");
     let output = String::from_utf8(reply.stdout).unwrap();
     let lines: Vec<serde_json::Value> = output
@@ -365,11 +368,8 @@ esac
         .unwrap();
     assert_eq!(row.ts, at);
     assert_eq!(row.cpu_load, Some(2.0));
-    let down = fleet_series::read(&state.join("fleet/juniper.ndjson"))
-        .unwrap()
-        .pop()
-        .unwrap();
-    assert!(!down.reachable);
+    let down = fleet_series::read(&state.join("fleet/juniper.ndjson")).unwrap();
+    assert!(!down.last().unwrap().reachable);
 
     let mut registry: serde_json::Value =
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
@@ -379,7 +379,7 @@ esac
         .unwrap()
         .remove("wsl_distro");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    let posix = run("sample");
+    let posix = sample();
     assert!(posix.status.success(), "{posix:?}");
     let stdout = String::from_utf8(posix.stdout).unwrap();
     let peer: serde_json::Value = serde_json::from_str(stdout.lines().nth(1).unwrap()).unwrap();
@@ -391,7 +391,7 @@ esac
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     fs::remove_file(state.join("fleet/local.json")).unwrap();
     fs::create_dir(state.join("fleet/local.json")).unwrap();
-    let failed = run("sample");
+    let failed = sample();
     assert!(!failed.status.success(), "{failed:?}");
     let outage: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
     assert_eq!(outage["collected"], false);

@@ -293,14 +293,6 @@ env_files = ["plangraph.env"]
 first_run = "systemctl --user start host-ready.service journals a verdict and refreshes the readiness file for each registry candidate"
 
 [[unit]]
-name = "host-ready-self"
-dir = "host-ready-self"
-files = ["host-ready-self.service", "host-ready-self.timer"]
-hosts = ["worker", "wsl"]
-env_files = ["plangraph.env"]
-first_run = "systemctl --user start host-ready-self.service succeeds and the local readiness file has a checked_at after the service started"
-
-[[unit]]
 name = "plangraph-agents-view"
 files = ["plangraph-agents-view.service", "plangraph-agents-view.timer"]
 hosts = ["keeper"]

@@ -28,7 +28,9 @@ candidates recorded under a former computer name share the count and placement h
 
 `pg-fleet-series.timer` publishes a private writer request at
 `placement-shadow/implement.json` in the spawner state directory. It combines
-the minute probes with the existing local or Keeper `host-ready` evidence.
+the minute probes with the Keeper's `host-ready` evidence. A worker's own
+eligibility uses the report [delivered to that worker](fleet-series.md#deliver-readiness-reports).
+Peer readings can still use the Keeper's copy.
 The request uses the same CPU, RAM and swap readings as fleet history.
 The feeder reads a bounded regular file and never waits for the collector.
 Host load expires after 120 seconds. The existing host-ready limit is 600 seconds
