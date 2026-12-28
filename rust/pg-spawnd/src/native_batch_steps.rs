@@ -39,6 +39,12 @@ fn report_exit(result: Result<i32, batch_steps_cli::Refusal>) -> Result<(), Stri
     match result {
         Ok(0) => Ok(()),
         Ok(code) => std::process::exit(code),
+        Err(batch_steps_cli::Refusal::Binding(reason))
+            if crate::native_writer_cpu::reason(&reason).is_some() =>
+        {
+            eprintln!("{reason}");
+            std::process::exit(crate::native_writer_cpu::EXIT_CODE)
+        }
         Err(error) if error.exit_code() == 2 => Err(error.to_string()),
         Err(error) => {
             eprintln!("{error}");
@@ -549,6 +555,21 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
         record["cargo_build"] = json!(placement);
     } else {
+        // An immediate handoff was sampled by its launcher. A deferred or replacement
+        // starter has its own admission boundary.
+        if launched && (request["start"] != true || awaiting_starter) {
+            if let Err(error) = crate::native_writer_cpu::check() {
+                let reason = error.to_string();
+                crate::lane_admit::fail_supervisor_start(
+                    &state,
+                    &path,
+                    &record,
+                    &reason,
+                    crate::lane_admit::supervisor_rollback_deadline(&record),
+                );
+                return Err(reason);
+            }
+        }
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");
         if let Err(reason) =

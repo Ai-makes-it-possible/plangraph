@@ -257,7 +257,7 @@ pub(crate) fn execute(
     }
     if verb.as_deref() == Some("lane-admit") {
         return match crate::lane_admit::execute(&rest, std::io::stdin(), out) {
-            Err(error) if pg_worker_core::admission::writer_capacity_reason(&error).is_some() => {
+            Err(error) if error.starts_with(crate::lane_admit::NO_WRITER_PLACE) => {
                 eprintln!("{error}");
                 std::process::exit(3);
             }
@@ -334,7 +334,13 @@ pub(crate) fn execute(
         return crate::test_inventory::execute(&rest, std::io::stdin(), out);
     }
     if verb.as_deref() == Some("native-writer") {
-        return crate::native_writer_host::execute(rest);
+        return match crate::native_writer_host::execute(rest) {
+            Err(error) if crate::native_writer_cpu::reason(&error).is_some() => {
+                eprintln!("{error}");
+                std::process::exit(crate::native_writer_cpu::EXIT_CODE);
+            }
+            result => result,
+        };
     }
     if verb.as_deref() == Some("writer-stop") {
         return crate::writer_control::stop_cli(rest);

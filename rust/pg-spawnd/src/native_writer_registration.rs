@@ -1,7 +1,6 @@
 //! Register a native writer on the host that will start its supervisor.
 use crate::{errors::ToolError, native_writer_policy::decision_before, placement::Args};
 use pg_spawnd::lane_launch::ADMISSION_TIMEOUT;
-use pg_worker_core::admission::NO_WRITER_PLACE;
 use pg_worker_core::run::{
     lifecycle,
     record::run_dir,
@@ -39,7 +38,7 @@ pub(super) fn register(
     state: &Path,
     request: &Value,
     args: &Args,
-    admit: impl Fn(&Path, &Args, Instant) -> Result<Args, ToolError>,
+    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
     if !request["record"].is_object() {
         return Err("missing or invalid launch record".into());
@@ -56,8 +55,9 @@ pub(super) fn register(
         .transpose()?;
     let now = Instant::now();
     let remaining = registration_remaining(&request["admission_until"])?;
+    let work = work_remaining(remaining)?;
     let deadline = super::AdmissionDeadline {
-        work: now + work_remaining(remaining)?,
+        work: now + work,
         end: now + remaining,
     };
     let mut request = request.clone();
@@ -69,7 +69,7 @@ pub(super) fn register(
     }
     ensure_private_dir(state).map_err(|error| error.to_string())?;
     #[cfg(target_os = "linux")]
-    let batch = crate::native_writer_host::lock_batch_launch(
+    let _batch = crate::native_writer_host::lock_batch_launch(
         state,
         &args["card"],
         args["prompt"].as_str().ok_or("missing launch prompt")?,
@@ -101,7 +101,7 @@ pub(super) fn register(
         response["handed_off"] = json!(handed_off);
     }
     #[cfg(target_os = "linux")]
-    drop(batch);
+    drop(_batch);
     if let Some(wait) = wait.filter(|wait| !wait.is_zero()) {
         let record = &mut response["registration"][0];
         let id = record["run_id"].as_str().expect("registered run");
@@ -174,7 +174,7 @@ fn register_before(
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
     launch_args.insert("registration_starter".into(), seed.clone());
-    let admitted = admit_card(state, &launch_args, deadline, admit)?;
+    let admitted = super::admit_card(state, &launch_args, deadline, admit)?;
     let card = &admitted["card"];
     let saved = (|| {
         let _lock = crate::state::writer_admission_lock_for(
@@ -207,7 +207,8 @@ fn register_before(
         let limit = capacity[1].as_u64().ok_or("missing writer place limit")?;
         if active >= limit {
             return Err(format!(
-                "{NO_WRITER_PLACE}: {active}/{limit} places occupied"
+                "{} {active}/{limit} places occupied",
+                super::NO_WRITER_PLACE
             ));
         }
         policy["places"] = json!(limit);
@@ -220,6 +221,11 @@ fn register_before(
         record["lane_admitted"] = card["lane_admitted"].clone();
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
+        if request["start"] == true {
+            // Main's adapter interprets exit 3 from lane-admit as a place wait.
+            // Return the CPU sentence through ordinary refusal and roll back the claim below.
+            crate::native_writer_cpu::check().map_err(|error| error.to_string())?;
+        }
         if Instant::now() >= deadline.work {
             return Err(ADMISSION_TIMEOUT.into());
         }
@@ -236,24 +242,6 @@ fn register_before(
         .map_err(|cleanup| format!("{error}; claim release failed: {cleanup}"))?;
     }
     saved
-}
-
-/// Apply the lane guard and bind the Keeper claim to a new Linux batch run.
-fn admit_card(
-    state: &Path,
-    args: &Args,
-    deadline: super::AdmissionDeadline,
-    admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
-) -> Result<Args, String> {
-    #[cfg(target_os = "linux")]
-    {
-        crate::native_writer_host::admit_batch_launch_claim(state, args, deadline, admit)
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = (state, args, deadline, admit);
-        Err("launch registration requires a Linux batch without supplied epochs".into())
-    }
 }
 
 /// Preserve the lane-admit roster alongside the registered run and start decision.
@@ -405,7 +393,7 @@ pub(super) fn monotonic_nanos() -> Result<u64, String> {
     u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
 }
 
-/// Reserve caller time after Rust returns, before capping Rust's registration window.
+/// Reserve caller time after Rust returns, then reserve Keeper rollback inside the Rust limit.
 fn registration_remaining(until: &Value) -> Result<Duration, String> {
     #[cfg(target_os = "linux")]
     {

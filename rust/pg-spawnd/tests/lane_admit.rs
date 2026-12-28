@@ -89,7 +89,7 @@ fn lane_request_with(
         if error
             .lines()
             .last()
-            .is_some_and(|line| pg_worker_core::admission::writer_capacity_reason(line).is_some())
+            .is_some_and(|line| line.starts_with("no_writer_place:"))
         {
             assert_eq!(output.status.code(), Some(3));
         } else {
@@ -106,39 +106,6 @@ mod keeper;
 #[path = "lane_admit/registration.rs"]
 #[cfg(target_os = "linux")]
 mod registration;
-
-/// A pressured destination admits the same ordinary card when CPU time returns.
-#[cfg(target_os = "linux")]
-#[test]
-fn cpu_short_refuses_an_ordinary_card_without_admitting_its_lane() {
-    let state = tempfile::tempdir().unwrap();
-    let proc = tempfile::tempdir().unwrap();
-    fs::create_dir(proc.path().join("pressure")).unwrap();
-    fs::write(proc.path().join("loadavg"), "0.00 0.00 0.00 1/1 1\n").unwrap();
-    let cpu = proc.path().join("pressure/cpu");
-    let admit = |start| {
-        lane_request_with(
-            state.path(),
-            json!({"card":{}, "prompt":"Plan item: demo:CPU","start":start}),
-            |command| {
-                command
-                    .env("XDG_CONFIG_HOME", proc.path())
-                    .env("PLANGRAPH_PROC_ROOT", proc.path())
-                    .env("PLANGRAPH_ADMISSION_WAIT_S", "0");
-            },
-        )
-    };
-    fs::write(&cpu, "some avg10=0.00 avg60=20.00 avg300=0.00 total=1\n").unwrap();
-    assert_eq!(admit(false).unwrap()["lane_admitted"], true);
-    let reason = admit(true).unwrap_err();
-    assert!(reason.starts_with("cpu_short:"), "{reason}");
-    assert!(reason.contains("20.00 >= 20.00"), "{reason}");
-    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
-    fs::write(&cpu, "some avg10=99.00 avg60=19.99 avg300=0.00 total=1\n").unwrap();
-    let card = admit(true).unwrap();
-    assert_eq!(card["lane_admitted"], true);
-    assert_eq!(card["item_keys"], json!(["demo:CPU"]));
-}
 
 /// Refuse an unassigned launch even when the launching process has its own item.
 #[test]

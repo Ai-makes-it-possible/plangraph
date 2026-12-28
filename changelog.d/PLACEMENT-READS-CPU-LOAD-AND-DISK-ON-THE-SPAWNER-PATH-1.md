@@ -1,1 +1,1 @@
-- Native writer admission defers new Linux starts when one-minute CPU pressure or load per online processor reaches the destination's limit. CPU refusals use the existing capacity queue and preserve the feeder's start budget. Saved runs can resume under pressure.
+- Native writer starts sample CPU once on the Linux destination. CPU pressure decides when available, with load per online processor as fallback. A refusal returns its measurement immediately, returns any launch claims, and preserves the feeder’s start budget. Saved runs can resume under pressure.

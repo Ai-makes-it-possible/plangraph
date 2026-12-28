@@ -5,6 +5,9 @@ mod spawnd_env;
 #[cfg(test)]
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 use std::{fs, os::unix::fs::symlink, path::Path};
 
@@ -37,8 +40,7 @@ fn merged_review_seats_ignore_native_writers_and_origin_receipts() {
     let path =
         std::env::join_paths(std::iter::once(bin.clone()).chain(std::env::split_paths(&path)))
             .unwrap();
-    command
-        .env_clear()
+    writer_proc::idle(command.env_clear())
         .env("HOME", home.path())
         .env("XDG_CONFIG_HOME", config)
         .env("XDG_STATE_HOME", home.path().join("state"))
@@ -101,6 +103,8 @@ with tempfile.TemporaryDirectory() as tmp:
         with patch('plangraph.spawner.host_ready.build_target',
                    return_value=dict(primary=str(root / 'cargo-target'), mount=None)), \
              patch('plangraph.spawner.host_ready.cargo_lease', return_value=None), \
+             patch('asyncio.to_thread', new_callable=AsyncMock,
+                   side_effect=lambda call, *args, **kwargs: call(*args, **kwargs)), \
              patch('asyncio.create_subprocess_exec', side_effect=[probe, OSError('fixture')]) as spawn:
             record = await native_spawn(service, card, dict(prompt='brief'))
         assert spawn.await_count == 2

@@ -513,24 +513,19 @@ returns a refusal that names where to start the card.
 
 ### CPU headroom at writer admission
 
-On Linux, native writer starts require one-minute load per host online processor below
-the host's `cpu_load_threshold`. A writing or build class also requires CPU PSI
-`some avg60` below `cpu_pressure_avg60_threshold` (20 percent by default).
-Both limits can be set in the local host profile in the trusted configuration
-checkout. Review and research keep their existing limits.
+On Linux, the destination takes one CPU sample just before a fresh writer start.
+CPU PSI `some avg60` at or above `cpu_pressure_avg60_threshold` (20 percent by
+default) produces `cpu_short` with the measured percentage and limit. When the
+pressure file is absent, one-minute load per online processor at or above
+`cpu_load_threshold` produces `cpu_load`. The trusted local host profile supplies
+both limits. An unreadable or malformed pressure file gives a `cpu_short`
+refusal with its read or parse error. Review and research keep their limits.
 
-On kernels without `/proc/pressure/cpu`, load decides. A present CPU pressure
-file with an unreadable or invalid sample produces a `cpu_short` refusal with
-the read or parse error. At the threshold, `cpu_short` gives the measured
-percentage and the limit. The destination samples once per fresh admission
-before any new claim or run record. Opening a queue validates lane ownership
-and keys even under local CPU pressure. The `cpu_short` and `cpu_load` decisions
-both return lane-admit exit code 3, like `no_writer_place`. The existing queue
-preserves the original receipt and resamples at `PLANGRAPH_ADMISSION_POLL_S`
-intervals within `PLANGRAPH_ADMISSION_WAIT_S`. Cancellation ends that wait.
-With a zero wait or a direct call without a queue, admission returns the
-current refusal and measurements immediately. A registered writer can resume
-under CPU pressure.
+The caller receives the typed code and measured reason immediately. Ordinary
+supervisors exit 3. Batch registration exits 2 because the compatibility adapter
+uses registration exit 3 for place waiting. The batch launcher returns any claim
+it acquired for the start. The feeder backs off on both codes and a saved run
+can resume under CPU pressure.
 
 ## Home folders
 

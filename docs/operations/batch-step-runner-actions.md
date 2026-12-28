@@ -7,8 +7,9 @@ A repeated batch ID replays its registration after any in-progress handoff or ro
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs through Keeper's epoch-fenced operations with an l1 or worker login. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. The daemon maintains these successful claims through landing for up to 48 hours without a landing receipt. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 
 The local adapter supplies a monotonic cutoff for registration, including replays.
-A fresh batch registration under CPU pressure returns a capacity refusal before
-claiming. Replaying an admitted registration uses the saved admission.
+The batch launcher takes one CPU sample before an immediate start and returns
+its claim if the sample refuses. An explicit fresh start after registration
+takes its own sample. Replaying an admitted registration uses the saved admission.
 An explicit supervisor checks the cutoff while waiting for the journal and after
 publishing ownership. Expiry fences the start and returns its saved grants.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.

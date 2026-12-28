@@ -889,11 +889,12 @@ def lane_admit(service, card, prompt, **placement):
     target) and every local queueing passes it, and it alone sets the admitted-keys mark that
     the supervisor publishes. Launch options that no host state decides are refused first."""
     from plangraph.fleet_snapshot import _projection_binary
+    from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
                           input=json.dumps(dict(prompt=prompt, card=card, **placement)).encode(),
                           capture_output=True, timeout=60)
     if done.returncode:
-        raise (WriterPlaceUnavailable if done.returncode == 3 else SpawnRefused)(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
+        raise SpawnRefused(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
     return json.loads(done.stdout)
 
 
@@ -932,7 +933,7 @@ async def native_spawn(self, card, options):
     from plangraph.routing_errors import SpawnRefused
     repo, effort = native_launch_checks(card, options)
     binary = _projection_binary()
-    card = card if (batch := sys.platform.startswith('linux') and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {})) else await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''), start=True)
+    card = card if (batch := sys.platform.startswith('linux') and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {})) else await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
     from .host_ready import CARGO_BUILD, cargo_child_env, harness_path, refill_writer_host
     tool_env = dict(os.environ)
     tool_env['PATH'] = harness_path(tool_env, native_writer=True)

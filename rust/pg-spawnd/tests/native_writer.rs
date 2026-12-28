@@ -13,8 +13,6 @@ mod binary;
 mod card_fixture;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
-#[path = "native_writer_fixture/cpu_queue.rs"]
-mod cpu_queue;
 #[path = "native_writer_fixture/records.rs"]
 mod records_fixture;
 #[path = "native_writer_fixture/slices.rs"]
@@ -57,7 +55,7 @@ fn native_build_target_refuses_before_checkout_and_keeps_admitted_pin() {
             input["cargo_build"] = serde_json::json!(pin);
         }
         fs::write(&request, input.to_string()).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        let output = writer_proc::idle(&mut Command::new(env!("CARGO_BIN_EXE_pg-spawnd")))
             .arg("native-writer")
             .arg(&request)
             .env("HOME", temp.path())
@@ -185,41 +183,28 @@ fn hook_git_environment_fixture_child() {
 
 #[test]
 fn native_writer_pushed_base_handshake_review_resume_and_record() {
-    native_writer_fixture(false, false, None, false);
+    native_writer_fixture(false, false, None);
 }
 #[test]
 fn native_writer_ignores_host_admission_policy() {
-    native_writer_fixture(true, false, None, false);
+    native_writer_fixture(true, false, None);
 }
 #[test]
 fn native_writer_spawn_finds_nvm_codex_outside_systemd_path() {
-    native_writer_fixture(false, true, None, false);
+    native_writer_fixture(false, true, None);
 }
 
 #[test]
 fn native_writer_defines_deferred_slices_before_review() {
-    native_writer_fixture(false, true, Some(true), false);
+    native_writer_fixture(false, true, Some(true));
 }
 
 #[test]
 fn native_writer_defines_deferred_slices_without_tcp() {
-    native_writer_fixture(false, true, Some(false), false);
+    native_writer_fixture(false, true, Some(false));
 }
 
-/// Check real admission, the queue receipt and its handoff to a writer process.
-#[cfg(target_os = "linux")]
-#[test]
-fn native_writer_cpu_capacity_queue_cancels_and_recovers() {
-    native_writer_fixture(false, false, None, true);
-}
-
-/// Run the native writer against a fixture repository and scripted model turns.
-fn native_writer_fixture(
-    hostile_policy: bool,
-    systemd_path: bool,
-    slices: Option<bool>,
-    cpu_queue: bool,
-) {
+fn native_writer_fixture(hostile_policy: bool, systemd_path: bool, slices: Option<bool>) {
     let fixture = tempfile::Builder::new()
         .prefix("native-writer-e2e-")
         .tempdir()
@@ -471,7 +456,6 @@ printf '{{"index_identity":"fixture-index","index_commit":"%s","index":"fixture-
         .env("PATH", format!("{}:{inherited_path}", bin.display()))
         .env_remove("NVM_DIR").env_remove("CODEX_HOME").env("FIXTURE_CODEX", &codex)
         .env("FIXTURE_SYSTEMD_PATH", if systemd_path { "1" } else { "0" })
-        .env("FIXTURE_CPU_QUEUE", if cpu_queue { cpu_queue::SCRIPT } else { "" })
         .env("FIXTURE_LEGACY_NAV", legacy_nav)
         .env("FIXTURE_NATIVE_CARD_CMD", card_fixture::command("emit_card"))
         .env("FIXTURE_BATCH_INPUT", include_str!("fixtures/batch-writer-input.txt"))
@@ -638,15 +622,12 @@ async def check():
             # A second member that only the typed batch names: the card carries demo:FIXTURE alone.
             batch['items'].append(dict(key='demo:SECOND', title='second member', brief='Why: second member of the batch'))
             prompt = prefix + '\n' + json.dumps(batch)
-        exec(os.environ['FIXTURE_CPU_QUEUE'], globals())
-        run = await globals().get('spawn_after_cpu_queue', admitted_spawn)(service, dict(card=card, prompt=prompt))
+        run = await admitted_spawn(service, dict(card=card, prompt=prompt))
         assert run.get('base_admitted') or run['status'] != 'running', run
         assert run['run_id'] in service.tasks, run
         await service.tasks[run['run_id']]
     record = service.result(run['run_id'])
     assert record['status'] == 'completed', record
-    if os.environ['FIXTURE_CPU_QUEUE']:
-        return
     # The launch boundary admitted the keys and the supervisor published the mark.
     assert record['item_keys'] == (['demo:FIXTURE', 'demo:SECOND'] if os.environ['FIXTURE_SYSTEMD_PATH'] == '1' else ['demo:FIXTURE']) and record['lane_admitted'] is True, record
     assert record['base_sha'] == os.environ['FIXTURE_BASE'], record
@@ -827,23 +808,7 @@ if os.getenv('FIXTURE_SLICES_CLI'):
     check_slice_handoff()
 else:
     with patch('asyncio.create_subprocess_exec', side_effect=different_supervisor_path), patch('plangraph.spawner.host_ready.disk_free_gb', return_value=10), patch.object(overflow, 'placement_policy', return_value=('fixture', False)), patch.object(overflow, 'local_limits', return_value=(2048, 3000)), patch('plangraph.spawner.host_ready.local_disk_admission', return_value=(None, None)):
-        if os.environ['FIXTURE_CPU_QUEUE']:
-            with patch('plangraph.spawner.host_ready.refill_writer_host'), patch.object(overflow, 'placement_config', return_value={'hosts': {}}):
-                async def bounded_check():
-                    task = asyncio.create_task(check())
-                    deadline = time.monotonic() + 60
-                    # Keep the event loop awake when the sandbox blocks socket wakeups.
-                    while not task.done() and time.monotonic() < deadline:
-                        await asyncio.sleep(.02)
-                    assert task.done(), 'writer admission fixture exceeded its deadline'
-                    await task
-                loop = asyncio.new_event_loop()
-                try:
-                    loop.run_until_complete(bounded_check())
-                finally:
-                    loop.close()
-        else:
-            asyncio.run(check())
+        asyncio.run(check())
 "#]).output().unwrap();
     assert!(
         out.status.success(),
@@ -851,9 +816,6 @@ else:
         String::from_utf8_lossy(&out.stdout),
         String::from_utf8_lossy(&out.stderr)
     );
-    if cpu_queue {
-        return;
-    }
     if let Some(keeper) = keeper {
         keeper.verify();
     }

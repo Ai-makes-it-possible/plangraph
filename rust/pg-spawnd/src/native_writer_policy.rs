@@ -1,5 +1,4 @@
 //! Writer-place accounting for readiness, placement and target admission.
-use pg_worker_core::admission::writer_capacity_reason;
 pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
 use pg_worker_core::{host_profile::HostProfile, run::record::counts_against_writer_cap};
 use serde_json::{json, Value};
@@ -147,10 +146,6 @@ pub(crate) fn decision_before(
     deadline: Option<std::time::Instant>,
 ) -> Result<Value, String> {
     Ok(match action {
-        "capacity-refusal" => json!(["reason", "error", "overflow_reason"]
-            .into_iter()
-            .filter_map(|field| request[field].as_str())
-            .any(|message| writer_capacity_reason(message).is_some())),
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
             &request["profile"],

@@ -197,6 +197,16 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
+    if let Err(error) = crate::native_writer_cpu::check() {
+        let reason = error.to_string();
+        refuse_start(
+            record,
+            &record_path,
+            crate::native_writer_cpu::EXIT_CODE,
+            reason.clone(),
+        )?;
+        return Err(reason);
+    }
     let pin = request.get("cargo_build");
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default)

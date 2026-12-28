@@ -47,7 +47,8 @@ fn class_load_and_pressure_decide_new_starts() {
                 fs::write(proc.path().join("loadavg"), format!("{load} 0.00 0.00\n")).unwrap();
                 let result = limits.check(proc.path(), 1, class);
                 let shortage = shortage.filter(|_| writes_or_builds);
-                match (shortage, busy) {
+                let load_applies = !writes_or_builds || contents.is_none();
+                match (shortage, busy && load_applies) {
                     (Some(detail), _) => {
                         let error = result.unwrap_err().to_string();
                         assert!(

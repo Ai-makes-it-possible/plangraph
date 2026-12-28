@@ -25,38 +25,34 @@ impl Default for StartCpuLimits {
 /// The local measurement that prevented a new start.
 #[derive(Debug, thiserror::Error)]
 pub enum StartCpuRefusal {
-    #[error("{CPU_SHORT}: some avg60 {value:.2} >= {limit:.2} percent")]
+    #[error(
+        "{CPU_SHORT}: CPU pressure is too high (some avg60 {value:.2} >= {limit:.2} percent)."
+    )]
     Pressure { value: f64, limit: f64 },
     #[error("{CPU_SHORT}: {0} (some avg60 limit {1:.2} percent)")]
     PressureUnavailable(io::Error, f64),
-    #[error("{CPU_LOAD}: load {value:.2} per cpu >= {limit:.2}")]
+    #[error("{CPU_LOAD}: CPU load is too high ({value:.2} per CPU >= {limit:.2}).")]
     Load { value: f64, limit: f64 },
     #[error("{CPU_LOAD}: load unknown: {0}")]
     LoadUnavailable(String),
 }
 
-impl StartCpuRefusal {
-    /// The refusal code used by callers of the target's admission boundary.
-    pub fn code(&self) -> &'static str {
-        match self {
-            Self::Pressure { .. } | Self::PressureUnavailable(..) => CPU_SHORT,
-            Self::Load { .. } | Self::LoadUnavailable(_) => CPU_LOAD,
-        }
-    }
-}
-
 impl StartCpuLimits {
-    /// Judge a fresh local sample. Only writers and build classes require CPU PSI when supported.
+    /// Use CPU pressure for writers and builds when supported, and load otherwise.
     pub fn check(self, proc: &Path, cpus: u64, class: RunClass) -> Result<(), StartCpuRefusal> {
         if class == RunClass::Writer || class.builds() {
             let pressure = host_probe::read_pressure(proc, "cpu", "avg60").map_err(|error| {
                 StartCpuRefusal::PressureUnavailable(error, self.pressure_avg60)
             })?;
-            if let Some(value) = pressure.filter(|value| *value >= self.pressure_avg60) {
-                return Err(StartCpuRefusal::Pressure {
-                    value,
-                    limit: self.pressure_avg60,
-                });
+            if let Some(value) = pressure {
+                return if value < self.pressure_avg60 {
+                    Ok(())
+                } else {
+                    Err(StartCpuRefusal::Pressure {
+                        value,
+                        limit: self.pressure_avg60,
+                    })
+                };
             }
         }
         let (load, _, _) = host_probe::read_loadavg(proc).map_err(|error| {

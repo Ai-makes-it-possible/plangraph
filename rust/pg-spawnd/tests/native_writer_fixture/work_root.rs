@@ -85,7 +85,7 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
         let build = root.join("build-drive");
         build_host::configure(&mut command, &root.join("host"), "here", Some(&build));
-        command
+        super::writer_proc::idle(&mut command)
             .arg("native-writer")
             .arg(&request)
             .env("HOME", &root)

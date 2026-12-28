@@ -166,8 +166,7 @@ exit 2
     }
     let daemon = spawnd_env::spawnd_binary().canonicalize().unwrap();
     let mut command = Command::new(&daemon);
-    command
-        .env_clear()
+    writer_proc::idle(command.env_clear())
         .env("HOME", root)
         .env("PLANGRAPH_SPAWN_STATE", root)
         .env("PLANGRAPH_HOST_NAME", "fixture")
@@ -404,45 +403,8 @@ fn admitted_batch_steps_resumes_before_the_first_saved_step() {
         executable_test_support::write_private_executable,
         run::{chain_record, group_unix::proc_start_time},
     };
-    use std::io::Write as _;
-
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
-    let proc = fixture.root().join("proc");
-    fs::create_dir_all(proc.join("pressure")).unwrap();
-    fs::write(proc.join("loadavg"), "0.00 0.00 0.00\n").unwrap();
-    fs::write(
-        proc.join("pressure/cpu"),
-        "some avg10=0.00 avg60=20.00 avg300=0.00 total=1\n",
-    )
-    .unwrap();
-    command.env("PLANGRAPH_PROC_ROOT", &proc);
-    let mut fresh = Command::new(command.get_program())
-        .env_clear()
-        .envs(
-            command
-                .get_envs()
-                .filter_map(|(key, value)| Some((key, value?))),
-        )
-        .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
-        .current_dir(fixture.root().join("repo"))
-        .args(["lane-admit", "--state"])
-        .arg(fixture.root())
-        .stdin(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    writeln!(
-        fresh.stdin.take().unwrap(),
-        "{}",
-        json!({"card":{},"prompt":"Plan item: demo:FRESH","start":true})
-    )
-    .unwrap();
-    let fresh = fresh.wait_with_output().unwrap();
-    assert!(
-        String::from_utf8_lossy(&fresh.stderr).starts_with("cpu_short:"),
-        "{fresh:?}"
-    );
     let token = fixture.root().join("token");
     fs::write(&token, "fixture-token").unwrap();
     command

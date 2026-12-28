@@ -1,6 +1,15 @@
-//! Live CPU admission on the writer's destination, before any new claim or run record.
-/// Native lane admission already requires the implement role, including for batch cards.
-pub(super) fn check_writer() -> Result<(), pg_spawnd::lane_guard::Refusal> {
+//! Live CPU admission at the destination's native writer start.
+use pg_worker_core::admission::{writer_capacity_reason, StartCpuRefusal, CPU_LOAD, CPU_SHORT};
+
+pub(crate) const EXIT_CODE: i32 = 3;
+
+/// Recover the stable CPU code from a refusal carried through a text boundary.
+pub(crate) fn reason(message: &str) -> Option<&'static str> {
+    writer_capacity_reason(message).filter(|code| matches!(*code, CPU_SHORT | CPU_LOAD))
+}
+
+/// Read the destination once, using its configured limits if the host is registered.
+pub(crate) fn check() -> Result<(), StartCpuRefusal> {
     #[cfg(target_os = "linux")]
     {
         use pg_worker_core::{admission::RunClass, host_profile::HostProfile, remote_steps};
@@ -20,12 +29,7 @@ pub(super) fn check_writer() -> Result<(), pg_spawnd::lane_guard::Refusal> {
         let proc = std::env::var_os("PLANGRAPH_PROC_ROOT")
             .map_or_else(|| PathBuf::from("/proc"), PathBuf::from);
         let cpus = u64::from(pg_worker_core::fleet_slice::host_threads());
-        limits
-            .check(&proc, cpus, RunClass::Writer)
-            .map_err(|error| pg_spawnd::lane_guard::Refusal {
-                code: error.code(),
-                message: error.to_string(),
-            })?;
+        limits.check(&proc, cpus, RunClass::Writer)?;
     }
     Ok(())
 }

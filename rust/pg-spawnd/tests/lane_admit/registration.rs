@@ -65,9 +65,9 @@ fn keeper_environment(command: &mut Command, state: &Path, item: &str) {
         .env("FIXTURE_ITEM", item);
 }
 
-/// A fresh batch must pass the local gate before it can claim or publish its admission.
+/// A batch refusal returns the acquired claim without publishing a launch.
 #[test]
-fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry() {
+fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     let fixture = tempfile::tempdir().unwrap();
     let root = fixture.path();
     let state = root.join("state");
@@ -96,7 +96,6 @@ fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry(
             command
                 .env("XDG_CONFIG_HOME", root)
                 .env("PLANGRAPH_PROC_ROOT", &proc)
-                .env("PLANGRAPH_ADMISSION_WAIT_S", "0")
                 .env_remove("PLANGRAPH_PLACED_HOST")
                 .env_remove("PLANGRAPH_PLACEMENT_REASON");
         })
@@ -105,25 +104,132 @@ fn cpu_short_defers_batch_steps_before_claim_and_allows_the_same_start_to_retry(
     let reason = start("run-cpu", true).unwrap_err();
     assert!(reason.starts_with("cpu_short:"), "{reason}");
     assert!(reason.contains("20.00 >= 20.00"), "{reason}");
-    assert!(!root.join("token.claimed").exists());
-    assert!(!state.join("runs/run-cpu").exists());
-
-    pressure("19.99");
-    let admitted = start("run-cpu", false).unwrap();
-    assert_eq!(admitted["registration"][0]["run_id"], "run-cpu");
-    assert_eq!(admitted["registration"][1], true);
     assert_eq!(
         std::fs::read_to_string(root.join("token.claimed")).unwrap(),
         "demo:ONE\n"
     );
+    assert_eq!(
+        std::fs::read_to_string(root.join("token.released")).unwrap(),
+        "demo:ONE\n"
+    );
+    assert!(!state.join("runs/run-cpu/record.json").exists());
+    let released = pg_worker_core::run::chain_record::read::<
+        pg_worker_core::run::chain_record::Admission,
+    >(&state, "run-cpu")
+    .unwrap()
+    .unwrap();
+    assert_eq!(released.common.state, "released");
+
+    pressure("19.99");
+    let admitted = start("run-retry", false).unwrap();
+    assert_eq!(admitted["registration"][0]["run_id"], "run-retry");
+    assert_eq!(admitted["registration"][1], true);
+    assert_eq!(
+        std::fs::read_to_string(root.join("token.claimed")).unwrap(),
+        "demo:ONE\ndemo:ONE\n"
+    );
 
     pressure("20.00");
-    let replay = start("run-cpu", false).unwrap();
-    assert_eq!(replay["registration"][0]["run_id"], "run-cpu");
+    let replay = start("run-retry", false).unwrap();
+    assert_eq!(replay["registration"][0]["run_id"], "run-retry");
     assert_eq!(replay["registration"][1], false);
     assert_eq!(
         std::fs::read_to_string(root.join("token.claimed")).unwrap(),
-        "demo:ONE\n"
+        "demo:ONE\ndemo:ONE\n"
+    );
+}
+
+/// Run the frozen Python acknowledgment path with both real Rust start commands.
+#[test]
+fn main_python_reports_cpu_refusals_without_queueing() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let repo = pg_worker_core::git_test_support::main_checkout();
+    let batch = keeper_batch(root, repo.path());
+    let proc = root.join("proc");
+    std::fs::create_dir_all(proc.join("pressure")).unwrap();
+    std::fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
+    let mut command = test_python::command();
+    local_lane_environment(&mut command);
+    keeper_environment(&mut command, root, "demo:ONE");
+    let output = command
+        .current_dir(repo.path())
+        .env("PYTHONPATH", super::cargo_manifest::manifest_dir().join("../../src"))
+        .env("XDG_CONFIG_HOME", root.join("config"))
+        .env("PLANGRAPH_PROC_ROOT", proc)
+        .env("PLANGRAPH_HOST_NAME", "fixture")
+        .env_remove("PLANGRAPH_PLACED_HOST")
+        .env_remove("PLANGRAPH_PLACEMENT_REASON")
+        .env("FIXTURE_ROOT", root)
+        .env("FIXTURE_BATCH", batch.to_string())
+        .env("FIXTURE_SPAWND", binary::spawnd())
+        .args(["-c", r#"
+import asyncio, json, os, pathlib, subprocess
+from unittest.mock import AsyncMock, patch
+from plangraph.spawner import base_fresh, cli, overflow
+from plangraph.spawner.run_refusal import remote_refusal_fields
+from plangraph.spawner.service import SpawnService
+
+root = pathlib.Path(os.environ['FIXTURE_ROOT'])
+binary = os.environ['FIXTURE_SPAWND']
+
+async def run(*argv, **options):
+    if argv[1] == 'native-tools':
+        child = AsyncMock(returncode=0)
+        child.communicate.return_value = (b'{"tool_path":"/fixture","sandbox_ok":true}', b'')
+        return child
+    assert argv[1] == 'native-writer', argv
+    done = subprocess.run(argv, env=options['env'], capture_output=True, timeout=10)
+    assert done.returncode == 3, done
+    child = AsyncMock(returncode=done.returncode, pid=os.getpid())
+    child.communicate.return_value = (done.stdout, done.stderr)
+    return child
+
+async def local_call(call, *args, **kwargs):
+    return call(*args, **kwargs)
+
+async def check(batch):
+    state = root / ('batch' if batch else 'ordinary')
+    service = SpawnService(state=state)
+    card = dict(run_kind='native-codex', repo=os.getcwd(), item_key='demo:ONE')
+    if batch:
+        card.update(batch_steps=json.loads(os.environ['FIXTURE_BATCH']), push_ref='refs/heads/lane/fixture')
+    payload = dict(card=card, prompt='Plan item: demo:ONE')
+    with patch.object(service, 'admit_spawn', side_effect=[None]) as placement:
+        try:
+            receipt = await base_fresh.admitted_spawn(service, payload)
+        except Exception as error:
+            receipt = cli._exception_record(service, error, 'implement', card)
+        placement.assert_called_once()
+    assert receipt['status'] == 'refused', receipt
+    assert receipt['ended'] is not None and receipt['exit_code'] == (2 if batch else 3), receipt
+    assert receipt['error'] == 'cpu_short: CPU pressure is too high (some avg60 20.00 >= 20.00 percent).', receipt
+    assert remote_refusal_fields(receipt, True, 'sandbox_unavailable')[0] == 'target rejected admission'
+    rows = [json.loads(path.read_text()) for path in (state / 'runs').glob('*/record.json')]
+    assert len(rows) == 1 and rows[0]['status'] == 'refused' and rows[0]['ended'], rows
+    assert not list(state.glob('runs/*/worktree'))
+
+with patch.object(asyncio, 'create_subprocess_exec', run), \
+     patch.object(asyncio, 'to_thread', local_call), \
+     patch('plangraph.fleet_snapshot._projection_binary', return_value=binary), \
+     patch('plangraph.spawner.notify.KeeperSink.identity', return_value={'name': 'fixture'}), \
+     patch('plangraph.spawner.exit_outcome.native_harness_fields', return_value={}), \
+     patch('plangraph.spawner.host_ready.cargo_child_env', dict), \
+     patch.object(overflow, 'registry_caps', return_value={}), \
+     patch.object(overflow, 'placement_config', return_value={}), \
+     patch.object(overflow, 'placement_policy', return_value=('fixture', False)), \
+     patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}):
+    asyncio.run(check(False))
+    assert not (root / 'token.claimed').exists()
+    asyncio.run(check(True))
+    assert (root / 'token.claimed').read_text() == (root / 'token.released').read_text() == 'demo:ONE\n'
+"#])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
 }
 

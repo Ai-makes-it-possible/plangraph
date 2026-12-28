@@ -5,9 +5,6 @@ mod binary;
 mod common;
 #[path = "../../test_support/python.rs"]
 mod test_python;
-use test_python::cargo_manifest;
-#[path = "../../test_support/writer_proc.rs"]
-mod writer_proc;
 use common::{ChildGuard, McpClient, TempDir};
 use serde_json::{json, Value};
 use std::{
@@ -49,7 +46,7 @@ impl Fixture {
         fs::create_dir_all(&run).unwrap();
         fs::write(run.join("record.json"), record.to_string()).unwrap();
         let socket = state.path().join("socket");
-        let child = writer_proc::idle(&mut Command::new(binary::spawnd()))
+        let child = Command::new(binary::spawnd())
             .args(["serve", "--no-scope", "--socket"])
             .arg(&socket)
             .arg("--state")
