@@ -9,7 +9,6 @@ use serde_json::{json, Value};
 use std::{path::Path, ptr};
 
 const HOSTED: &str = "https://github.com/demo/alpha\n";
-static LIST_READS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 static FORGE: MethodDef = keywords(c"fake_forge_run", forge);
 static ORIGIN: MethodDef = keywords(c"fake_origin_url", origin);
@@ -34,11 +33,6 @@ unsafe extern "C" fn forge(state: Raw, args: Raw, kwargs: Raw) -> Raw {
         if words.first() != Some(&json!("gh")) {
             let original = state.method("__getitem__", &[&py.int(0)?])?;
             return original.forward_keywords(&args, kwargs);
-        }
-        if words.starts_with(
-            &["gh", "pr", "list", "--state", "open", "--limit", "10000"].map(|arg| json!(arg)),
-        ) {
-            LIST_READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let listing = state.method("__getitem__", &[&py.int(1)?])?;
         completed(py, &command, &listing).map(Some)
@@ -118,7 +112,7 @@ fn commit(repo: &Path, file: &str, trailer: Option<&str>) -> String {
 /// Merge one commit that delivers `key` into main.
 fn land(repo: &Path, key: &str, number: u32) {
     git(repo, &["checkout", "-qb", "work"]);
-    commit(repo, &format!("delivery-{number}.rs"), Some(key));
+    commit(repo, "delivered.rs", Some(key));
     git(repo, &["checkout", "-q", "main"]);
     let subject = format!("Merge pull request #{number} from demo/work");
     git(repo, &["merge", "--no-ff", "-qm", &subject, "work"]);
@@ -270,41 +264,11 @@ fn a_lagging_or_unread_pull_ref_stops_only_the_items_that_landed_there() {
             &[&py.int(1).unwrap(), &py.text(&listing(&head)).unwrap()],
         )
         .unwrap();
-    super::reuse::expire();
     let report = harness.pass_scanned(&items, false);
     assert_eq!(report["scan_errors"], json!({}), "{report}");
     assert_eq!(
         keys(&report["would_close"]),
         ["demo:LANDED", "peer:PEERITEM"],
         "{report}"
-    );
-
-    harness.pass_scanned(&items, false);
-    let warmed = harness.store.attr("_warmed").unwrap();
-    let index = warmed
-        .method("__getitem__", &[&py.text("demo").unwrap()])
-        .unwrap();
-    assert!(index
-        .method("__getitem__", &[&py.text("prs_unverified").unwrap()])
-        .unwrap()
-        .truth()
-        .unwrap());
-
-    state
-        .method(
-            "__setitem__",
-            &[&py.int(1).unwrap(), &py.text("[]").unwrap()],
-        )
-        .unwrap();
-    super::reuse::expire();
-    let before = LIST_READS.load(std::sync::atomic::Ordering::Relaxed);
-    harness.pass_scanned(&items, false);
-    land(&alpha, "demo:SECOND", 8);
-    git(&alpha, &["push", "-q", "origin", "main"]);
-    let second = harness.pass_scanned(&[row("demo:SECOND")], false);
-    assert_eq!(keys(&second["would_close"]), ["demo:SECOND"], "{second}");
-    assert_eq!(
-        LIST_READS.load(std::sync::atomic::Ordering::Relaxed),
-        before + 1
     );
 }

@@ -92,7 +92,7 @@ pub(super) fn warm_scan(py: &Python, scan: &Object<'_>, candidates: &Object<'_>)
     let index_window = warm_time(py)?.min(55.);
     let ready = with_budget(py, index_window, || {
         let sources = py.module("plangraph.keeper.context_sources")?;
-        let read = pr_list::work_index(py, &sources.attr("work_index")?)?;
+        let read = sources.attr("work_index")?;
         let yes = builtins.attr("True")?;
         let mut ready = Vec::new();
         for (position, (project, name)) in refreshed.iter().enumerate() {
@@ -177,12 +177,10 @@ fn read_once<'py>(
     yes: &Object<'py>,
     incremental: &Object<'py>,
 ) -> Result<std::result::Result<Object<'py>, (String, Option<Object<'py>>)>> {
-    pr_list::take_reuse();
     let read = read.call(
         &[git, name],
         &[("fresh", yes), ("incremental", incremental)],
     );
-    let reuse = pr_list::take_reuse();
     if observations::timeout(py, 1.)? <= 0. {
         return Ok(Err((INDEX_DEADLINE.into(), None)));
     }
@@ -193,19 +191,9 @@ fn read_once<'py>(
     let stale = index.method("get", &[&py.text("stale")?])?.truth()?;
     let origin_stale = index.method("get", &[&py.text("origin_stale")?])?.truth()?;
     if !stale && !origin_stale {
-        if reuse == Some(pr_list::Reuse::Listed) {
-            index.method("__setitem__", &[&py.text("prs_unverified")?, yes])?;
-        }
         return Ok(Ok(index));
     }
     let reason: Option<String> = index.method("get", &[&py.text("reason")?])?.decode_json()?;
-    // The current Git topology can still prove a landing. Leave PR coverage unknown.
-    if reuse == Some(pr_list::Reuse::Empty)
-        && !origin_stale
-        && reason.as_deref() == Some("open PR inventory unavailable")
-    {
-        return Ok(Ok(index));
-    }
     let reason = match reason {
         Some(reason) if reason.contains("origin fetch failed or timed out") => FAILED.into(),
         Some(reason) => reason,

@@ -243,7 +243,8 @@ fn units(env: BTreeMap<String, String>) -> Result<Vec<Incident>, String> {
 /// Use CI Watch's open-head query and existing fix-task links for failing jobs.
 fn ci(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
     let mut gh = open_heads::github()?;
-    open_heads::failed_jobs(&mut gh, &state.join("ci-watch"), |at| {
+    let repo = gh.repo.clone();
+    open_heads::failed_jobs(&mut gh, &repo, &state.join("ci-watch"), |at| {
         event_time(at).map(|time| recent(now, time))
     })
 }

@@ -1,1 +1,1 @@
-Reuse completed GitHub attempt jobs and CI Watch logs, bound diagnostic check-run reuse, and throttle Keeper's open pull request inventory while keeping merge evidence live.
+Reuse complete GitHub attempt jobs and scrubbed CI Watch logs, share concurrent cache misses, and refresh diagnostic check-runs when an open head's workflow run changes.

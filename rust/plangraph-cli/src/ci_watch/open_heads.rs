@@ -66,7 +66,8 @@ pub(crate) fn open_heads(gh: &mut impl Github) -> Result<Vec<Value>> {
 
 /// Pair each recent failing job with existing CI Watch fix keys for that job.
 pub(crate) fn failed_jobs(
-    gh: &mut Gh,
+    gh: &mut impl Github,
+    repo: &str,
     ci_state: &Path,
     recent: impl Fn(&Value) -> Result<bool>,
 ) -> Result<Vec<(String, Vec<String>)>> {
@@ -77,25 +78,12 @@ pub(crate) fn failed_jobs(
     if pulls.is_empty() {
         return Ok(failed_jobs);
     }
-    let answers = crate::github_answers::Store::from_ci_watch(ci_state, &gh.repo);
-    let observed = gh.page("actions/runs?per_page=100", Some("workflow_runs"));
+    let answers = crate::github_answers::Store::from_ci_watch(ci_state, repo);
     for pull in pulls {
         let pr = pull["number"].as_u64().ok_or("missing pull number")?;
         let head = pull["head"]["sha"].as_str().ok_or("missing pull head")?;
-        let checks = if let Ok(runs) = &observed {
-            let markers: Vec<_> = runs
-                .iter()
-                .filter(|run| run["head_sha"] == head)
-                .map(|run| serde_json::json!([run["id"], run["run_attempt"], run["status"]]))
-                .collect();
-            let marker = serde_json::json!([pull["updated_at"], markers]);
-            answers.checks(gh, head, &marker)?
-        } else {
-            gh.pages(
-                &format!("commits/{head}/check-runs?filter=latest&per_page=100"),
-                Some("check_runs"),
-            )?
-        };
+        let marker = rerun_marker(gh, head, &pull);
+        let checks = answers.checks(gh, head, marker.as_ref())?;
         for check in checks {
             if !failed(&check) || check["head_sha"] != head || !recent(&check["completed_at"])? {
                 continue;
@@ -118,10 +106,116 @@ pub(crate) fn failed_jobs(
     Ok(failed_jobs)
 }
 
+/// Use the complete per-head run inventory so repository history cannot hide a rerun.
+fn rerun_marker(gh: &mut impl Github, head: &str, pull: &Value) -> Option<Value> {
+    let updated = pull["updated_at"].as_str()?;
+    let runs = gh
+        .inventory(
+            &format!("actions/runs?head_sha={head}&per_page=100"),
+            "workflow_runs",
+        )
+        .ok()?;
+    let mut markers = runs
+        .iter()
+        .map(|run| {
+            if run["head_sha"] != head {
+                return None;
+            }
+            let id = run["id"].as_u64().filter(|id| *id > 0)?;
+            let attempt = run["run_attempt"].as_u64().filter(|attempt| *attempt > 0)?;
+            let status = run["status"].as_str().filter(|status| !status.is_empty())?;
+            Some((id, attempt, status))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    markers.sort_unstable();
+    Some(serde_json::json!([updated, markers]))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ci_watch::{save_tasks, Sighting, Task};
+    use serde_json::json;
+
+    struct Forge {
+        attempt: u64,
+        check_reads: usize,
+    }
+
+    impl Github for Forge {
+        fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>> {
+            if endpoint == "pulls?state=open&base=main&per_page=100" {
+                return Ok(vec![json!({"number":7,"base":{"ref":"main"},
+                    "head":{"sha":"older-head"},"updated_at":"unchanged"})]);
+            }
+            self.inventory(endpoint, field.unwrap())
+        }
+
+        fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>> {
+            assert_eq!(endpoint, "actions/runs?per_page=100");
+            assert_eq!(field, Some("workflow_runs"));
+            Ok((2..=101)
+                .map(|id| json!({"id":id,"head_sha":"newer-head","run_attempt":1,"status":"completed"}))
+                .collect())
+        }
+
+        fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>> {
+            if field == "workflow_runs" {
+                assert_eq!(endpoint, "actions/runs?head_sha=older-head&per_page=100");
+                return Ok(vec![json!({"id":1,"head_sha":"older-head",
+                    "run_attempt":self.attempt,"status":"completed"})]);
+            }
+            assert_eq!(field, "check_runs");
+            assert_eq!(
+                endpoint,
+                "commits/older-head/check-runs?filter=latest&per_page=100"
+            );
+            self.check_reads += 1;
+            let conclusion = if self.attempt == 2 {
+                "success"
+            } else {
+                "failure"
+            };
+            Ok(vec![
+                json!({"id":200,"name":"Tests","head_sha":"older-head",
+                "completed_at":"2026-01-01T00:00:00Z","status":"completed","conclusion":conclusion}),
+            ])
+        }
+
+        fn log(&mut self, _: u64) -> Result<String> {
+            unreachable!()
+        }
+
+        fn rerun(&mut self, _: u64) -> Result<()> {
+            unreachable!()
+        }
+    }
+
+    /// An attempt outside the repository's first page can clear or reintroduce a failure.
+    #[test]
+    fn failed_jobs_refreshes_a_rerun_outside_the_first_workflow_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("ci-watch");
+        let mut gh = Forge {
+            attempt: 1,
+            check_reads: 0,
+        };
+        let observe =
+            |gh: &mut Forge| failed_jobs(gh, "example/repo", &state, |_| Ok(true)).unwrap();
+        assert_eq!(observe(&mut gh), [("CI job Tests failed".into(), vec![])]);
+        assert_eq!(observe(&mut gh).len(), 1);
+        assert_eq!(gh.check_reads, 1);
+        gh.attempt = 2;
+        assert!(observe(&mut gh).is_empty());
+        gh.attempt = 0;
+        assert_eq!(observe(&mut gh).len(), 1);
+        gh.attempt = 2;
+        assert!(observe(&mut gh).is_empty());
+        assert_eq!(gh.check_reads, 3);
+        gh.attempt = 3;
+        assert_eq!(observe(&mut gh).len(), 1);
+        assert_eq!(gh.check_reads, 4);
+    }
 
     #[test]
     fn part_failure_owners_require_a_named_test_at_the_frozen_pr_head_in_the_same_repo() {

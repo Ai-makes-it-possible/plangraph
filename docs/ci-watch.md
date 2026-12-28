@@ -39,7 +39,10 @@ Job failures without a test ID use the job name. Later failures update the same 
 which keeps up to 20 deduplicated `sightings`. A repeat failure on a new run logs
 `sighting: <key> run <id>`. The `reruns.json` ledger records rerun reservations and the
 newest completed selections so an in-flight rerun cannot revive older completed failures.
-The `recurrences.jsonl` ledger records known flake sightings and keeper keys. The shared [GitHub answer store](land-queue.md#state) reuses whole, nonempty logs for completed job IDs for up to seven days.
+The `recurrences.jsonl` ledger records known flake sightings and keeper keys.
+The shared [GitHub answer store](land-queue.md#state) reuses complete, nonempty logs
+for completed job IDs for up to seven days. It scrubs each log before writing a
+private cache file with mode `0600`.
 Concurrent writers are refused by a file lock (a busy lock is retried for up to 2 s first, so a fork that briefly holds the fd does not flake it). State replacement is atomic.
 An active keeper lane is reused on later runs. A regression after that lane
 closes gets a deterministic run-suffixed successor; `keeper_key` tracks that
