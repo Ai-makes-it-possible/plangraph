@@ -89,15 +89,17 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
-For a native writer, the owner page exposes `supervisor_started` after release.
+For a native writer, the owner page exposes `supervisor_started` after release,
+including on a terminal row written before the start mark was saved.
 Pick recovery uses that evidence with the
 local owner's `pick.json` and admission receipts to settle a lost launch response.
 A terminal row with an end time and no supervisor start can identify an
 unstarted dispatch. The next pick authorization records that run's ID in
 `previous_unstarted_run`. The pick receipt binds the batch-step configuration
 and a digest of the complete Keeper item content. The claimant checks the digest
-after claiming. Claim state, times and activity are excluded. A retry also checks
-the previous run's released admission and the succeeding epoch.
+after claiming and compares the first grant to the epoch saved at selection.
+Claim state, times and activity are excluded from the content digest. A retry
+checks the previous run's released admission and the succeeding epoch.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

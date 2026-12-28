@@ -66,6 +66,9 @@ pub struct Pick {
     /// The Keeper inputs that must still agree when a returned claim is retried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_start_digest: Option<String>,
+    /// The Keeper epoch at selection, before the first grant advances it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_epoch: Option<u64>,
     /// The canonical batch-step configuration saved before dispatch.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_steps_digest: Option<String>,

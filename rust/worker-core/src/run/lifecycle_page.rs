@@ -21,15 +21,23 @@ pub fn page(state: &Path, mut cursor: u64) -> io::Result<Value> {
         let mut row = projection(&entry.record);
         // A launcher may have committed the release receipt before either process
         // published the next journal snapshot.
-        if row["phase"] == "queued"
-            && entry.record["status"] == "running"
+        let awaiting_start = row["phase"] == "queued" && row["status"] == "running";
+        let ended_without_mark = row["phase"] == "ended"
+            && row["ended"].is_number()
+            && row["supervisor_started"] != true;
+        if (awaiting_start || ended_without_mark)
+            && row["role"] == "implement"
+            && row["run_kind"] == "native-codex"
+            && entry.record["registration_starter_pid"].is_u64()
             && entry.record["supervisor_pid"].is_u64()
             && (entry.record["supervisor_pid"] != entry.record["registration_starter_pid"]
                 || entry.record["supervisor_pid_start"]
                     != entry.record["registration_starter_start"])
             && native_handoff_released(&state.join(&entry.path))
         {
-            row["phase"] = json!("started");
+            if awaiting_start {
+                row["phase"] = json!("started");
+            }
             row["supervisor_started"] = json!(true);
         }
         if let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) {

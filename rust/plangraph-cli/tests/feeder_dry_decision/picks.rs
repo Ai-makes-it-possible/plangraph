@@ -36,7 +36,7 @@ fn trial_feeder() -> Feeder {
 }
 
 fn item() -> Value {
-    json!({"key":"plangraph:AAA-1", "state":"open", "priority":20,
+    json!({"key":"plangraph:AAA-1", "state":"open", "priority":20,"epoch":10,
            "updated_at":REVISION, "note":format!("wish: \"{WISH}\"")})
 }
 
@@ -75,8 +75,6 @@ fn start_pick_command(feeder: &Feeder, id: &str) -> Command {
     let mut command = feeder.command();
     command
         .args(["feed", "--once", "--start-pick", id])
-        .env("PG_TOKEN_FILE", feeder.at("claim-token"))
-        .env("PG_FEEDER_TOKEN_FILE", feeder.at("token"))
         .env(
             "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
             feeder.at("bin/ci-provider"),

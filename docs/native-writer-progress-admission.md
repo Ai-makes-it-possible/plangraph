@@ -21,10 +21,9 @@ A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
 receipt and its digest to the local launcher. The launcher matches the receipt to
 the sealed dispatch in the feeder store and checks the digest, brief, roster and
 batch steps before taking an admission lock. The Linux native launcher enforces
-the carried feeder cap under that lock. Keeper advances `updated_at` on a claim,
-so the owner compares the selected inputs across the claim and checks the
-item's latest activity when the Keeper cursor advances over other events. An
-edit during the claim returns the launcher's epoch and names the item. Native
+the carried feeder cap under that lock. The owner compares item content across
+the claim and checks the granted epoch against the pick. A mismatch returns
+the launcher's claim and names the item. Native
 registration writes the run's `chain/pick.json` before exposing the run to
 lifecycle readers.
 
@@ -205,8 +204,9 @@ refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
 
 For a named feeder start, the claimant compares the complete item content digest
-after claiming. A retry after an unstarted run also requires the previous run's
-released admission and the next epoch on the same item.
+after claiming. The first grant must follow the epoch saved at selection. A retry
+after an unstarted run requires the previous run's released admission and the
+next epoch on the same item.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.

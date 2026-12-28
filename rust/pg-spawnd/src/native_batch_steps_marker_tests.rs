@@ -103,3 +103,48 @@ fn a_saved_step_retries_supervisor_start_publication() {
     assert_eq!(actions.record["supervisor_started"], true);
     assert!(!actions.publish_start_at_step);
 }
+
+/// A refusal before the first saved step still projects the launcher's durable release.
+#[test]
+fn an_ended_supervisor_uses_the_release_receipt_when_start_publication_fails() {
+    use super::super::batch_steps::{fail_next_start_publication, publish_supervisor_start};
+    use pg_worker_core::run::lifecycle;
+
+    let (_root, mut actions, _) = red_batch();
+    actions.record["role"] = json!("implement");
+    actions.record["registration_starter_pid"] = json!(1);
+    actions.record["supervisor_pid"] = json!(std::process::id());
+    actions.record["supervisor_started"] = json!(false);
+    actions.host.save(&actions.record).unwrap();
+    fail_next_start_publication();
+    assert!(!publish_supervisor_start(
+        &actions.host.state,
+        &actions.host.record_path
+    ));
+    commands::refuse_start(
+        actions.record,
+        &actions.host.record_path,
+        8,
+        "no drive room".into(),
+    )
+    .unwrap();
+    // The launcher can save its release receipt after the supervisor has already ended.
+    fs::write(
+        actions
+            .host
+            .record_path
+            .with_file_name(lifecycle::NATIVE_HANDOFF_RECEIPT),
+        "true",
+    )
+    .unwrap();
+
+    let page = lifecycle::page(&actions.host.state, 0).unwrap();
+    let rows = page["rows"].as_array().unwrap();
+    assert!(rows
+        .iter()
+        .any(|row| row["phase"] == "started" && row["supervisor_started"] == true));
+    let ended = rows.last().unwrap();
+    assert_eq!(ended["phase"], "ended", "{ended}");
+    assert_eq!(ended["status"], "refused", "{ended}");
+    assert_eq!(ended["supervisor_started"], true, "{ended}");
+}

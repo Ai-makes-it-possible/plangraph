@@ -148,6 +148,7 @@ fn fixture_pick(id: &str, at: i64) -> Saved {
                 expires: created + Duration::hours(1),
                 start_given_by: String::new(),
                 item_start_digest: None,
+                item_epoch: None,
                 batch_steps_digest: None,
                 previous_unstarted_run: None,
             },

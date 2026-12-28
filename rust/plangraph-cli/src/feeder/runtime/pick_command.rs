@@ -10,10 +10,7 @@ use crate::feeder::{
     },
     places, start_record, TICK_DEADLINE_SECS, TICK_LAUNCH_SECS,
 };
-use pg_worker_core::{
-    host_launch::feeder_off,
-    run::chain_record::{PICK_NOT_STORED, SUPERVISOR_START_FAILED},
-};
+use pg_worker_core::{host_launch::feeder_off, run::chain_record::PICK_NOT_STORED};
 use serde_json::{json, Value};
 use std::{
     path::Path,
@@ -57,10 +54,10 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
     }
     let _tick = super::state::lock(state)?;
     let spawner = places::spawner_state(env, home);
-    let keeper = Keeper { env };
+    let claiming = claim_env(env);
     let adapter = Adapters {
-        keeper,
-        env,
+        keeper: Keeper { env: &claiming },
+        env: &claiming,
         repo: o.repo.clone(),
         state: state.into(),
         host: String::new(),
@@ -140,8 +137,7 @@ fn start(home: &Path, env: &Env, o: &Options, state: &Path, id: &str) -> Result<
         return Err("pick_digest_changed".into());
     }
 
-    let reading = claim_env(env);
-    let giver = (Keeper { env: &reading })
+    let giver = (Keeper { env })
         .call_before("whoami?fmt=json", None, work_deadline())
         .map_err(|_| "start_giver_unavailable")?;
     let giver = giver["name"].as_str().ok_or("start_giver_unavailable")?;
@@ -256,17 +252,6 @@ fn settle_refusal(
 
 /// Record the owner-verified result before settling the pick receipt or linking the run.
 fn settle(state: &Path, pick: &mut Saved, found: PickAdmission, at: i64) -> Result<Value, String> {
-    if !found.started {
-        let reason = SUPERVISOR_START_FAILED;
-        start_record::verified_unstarted(state, at, pick.status_path()?, &found.run, reason)?;
-        pick.defer_unstarted(state, found.run, reason)?;
-        return Err(reason.into());
-    }
-    start_record::result(
-        state,
-        at,
-        pick.status_path()?,
-        Ok(&json!({"run_id":found.run,"status":"started"})),
-    )?;
-    pick.link(state, &found.run, &found.computer)
+    pick.settle(state, found, at)?
+        .ok_or_else(|| pg_worker_core::run::chain_record::SUPERVISOR_START_FAILED.into())
 }

@@ -54,6 +54,10 @@ fn local_feeder() -> Feeder {
         "whoami-claim.json",
         r#"{"name":"fixture-holder","role":"worker","projects":["plangraph"]}"#,
     );
+    feeder.write(
+        "whoami.json",
+        r#"{"name":"fixture-coordinator","role":"reader","projects":[]}"#,
+    );
     feeder.write(".local/state/plangraph/before", inventory.to_string());
     fs::rename(feeder.at("bin/curl"), feeder.at("bin/feeder-curl")).unwrap();
     feeder.script(
@@ -234,12 +238,9 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
     test_python::copy_command_env(&python, &mut command);
     let state = feeder.at(".local/state/plangraph");
     configure_owner(&mut command, &state, KEY);
-    let reading_token = if args.contains(&"--start-pick") {
-        feeder.at("token")
-    } else {
-        command.env("PG_TOKEN_FILE", feeder.at("token"));
-        feeder.at("claim-token")
-    };
+    command
+        .env("PG_TOKEN_FILE", feeder.at("token"))
+        .env("PG_FEEDER_TOKEN_FILE", state.join("token"));
     let path = std::env::join_paths([feeder.at("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let output = command
         .args([
@@ -249,7 +250,6 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
         ])
         .env("PICK_FEED_ARGS", json!(args).to_string())
         .env("PATH", path)
-        .env("PG_FEEDER_TOKEN_FILE", reading_token)
         .env("FIXTURE_PYTHON", python.get_program())
         .env("PICK_TEST_BIN", test_bin)
         .env(
@@ -371,6 +371,7 @@ fn a_named_local_start_runs_the_stored_batch_steps_once() {
         .unwrap()
         .unwrap();
     assert_eq!(owned.common.batch_id, id);
+    assert_eq!(owned.detail.start_given_by, "fixture-coordinator");
     assert_eq!(owned.detail.start_given_by, stored["start_given_by"]);
     assert_eq!(owned.detail.brief_digest, stored["brief_digest"]);
     let request = read_json(&directory.join("native-request.json")).unwrap();

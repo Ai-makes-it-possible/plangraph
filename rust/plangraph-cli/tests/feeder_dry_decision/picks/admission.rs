@@ -628,6 +628,92 @@ fn a_complete_empty_owner_read_finalizes_an_expired_dispatch_once() {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
+/// A registration interrupted before pick publication blocks only until cleanup completes.
+#[test]
+fn a_released_registration_without_a_pick_unblocks_the_timer() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    age_dispatch(&feeder, &id);
+
+    let run = "run-incomplete";
+    let dir = format!("{SPAWNER_STATE}/runs/{run}");
+    fs::create_dir_all(feeder.at(&format!("{dir}/chain"))).unwrap();
+    let mut row = json!({"run_id":run,"role":"implement","status":"failed",
+        "ended":1,"reason":"batch claim cleanup pending",
+        "chain":{"admission.json":admission_row(&feeder, &id, run, HOST)}});
+    let publish = |row: &Value| {
+        feeder.write(&format!("{dir}/record.json"), row.to_string());
+        feeder.write(
+            &format!("{dir}/chain/admission.json"),
+            row["chain"]["admission.json"].to_string(),
+        );
+        owner_page(&feeder, std::slice::from_ref(row));
+    };
+    publish(&row);
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+    let receipt =
+        || serde_json::from_slice::<Value>(&fs::read(feeder.at(&pick_path(&id))).unwrap()).unwrap();
+    assert_eq!(receipt()["state"], "dispatching");
+
+    row["chain"]["admission.json"]["state"] = json!("released");
+    row["chain"]["admission.json"]["reason"] = json!("claim returned");
+    publish(&row);
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+    assert_eq!(receipt()["state"], "not started");
+    assert_ne!(pending(&feeder), id);
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// The timer settles a lost reply for a released owner run without dispatching again.
+#[test]
+fn the_timer_links_an_expired_dispatch_to_its_ended_owner() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    age_dispatch(&feeder, &id);
+
+    let run = "run-ended";
+    let dir = format!("{SPAWNER_STATE}/runs/{run}");
+    let mut row = owner_row(&feeder, &id, run, HOST);
+    let saved: pg_worker_core::run::chain_record::Receipt<pg_worker_core::run::chain_record::Pick> =
+        serde_json::from_slice(&fs::read(feeder.at(&pick_path(&id))).unwrap()).unwrap();
+    row["chain"]["pick.json"] = json!(saved.for_run(run));
+    row["chain"]["admission.json"]["state"] = json!("released");
+    row["chain"]["admission.json"]["reason"] = json!("claim returned");
+    row["status"] = json!("refused");
+    row["ended"] = json!(1);
+    fs::create_dir_all(feeder.at(&format!("{dir}/chain"))).unwrap();
+    for name in ["pick.json", "admission.json"] {
+        feeder.write(
+            &format!("{dir}/chain/{name}"),
+            row["chain"][name].to_string(),
+        );
+    }
+    feeder.write(&format!("{dir}/record.json"), row.to_string());
+    owner_page(&feeder, &[row]);
+
+    trial(&feeder);
+    let answer: Value = serde_json::from_slice(
+        &fs::read(feeder.at(&format!("{STATE}/runs/{id}/pick-run.json"))).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(answer["run_id"], run);
+    let starts = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
+    assert_eq!(starts.matches(r#""event":"result""#).count(), 1, "{starts}");
+    assert!(starts.contains(r#""run_id":"run-ended""#), "{starts}");
+    assert_ne!(pending(&feeder), id);
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
 #[test]
 fn an_incomplete_owner_read_keeps_an_expired_dispatch_waiting() {
     let feeder = trial_feeder();

@@ -2,7 +2,10 @@
 use super::{adapters::Adapters, receipts, selection::Prerequisites, specs, Transport};
 use chrono::{DateTime, Duration, Utc};
 use pg_worker_core::run::{
-    chain_record::{self, Common, Item, Pick, Receipt, PICK_NOT_STORED, PICK_REASON as REASON},
+    chain_record::{
+        self, Common, Item, Pick, Receipt, PICK_NOT_STORED, PICK_REASON as REASON,
+        SUPERVISOR_START_FAILED,
+    },
     record::{new_run_id, run_dir, valid_run_id},
     record_file::{self, ReadError},
 };
@@ -43,11 +46,8 @@ pub(super) enum OwnerPick {
 #[derive(Deserialize, Serialize)]
 pub(super) struct OwnerScan {
     attempt: u64,
-    #[serde(default)]
-    tracks_registration: bool,
     pub cursor: u64,
     pub found: Option<PickAdmission>,
-    pub registered: bool,
 }
 
 pub(super) struct Saved {
@@ -349,6 +349,12 @@ impl Saved {
             if revision(row).is_none()
                 || !self.receipt.detail.matches_item(row)
                 || json!(wish(row)) != self.receipt.detail.wish
+                || (self.receipt.detail.previous_unstarted_run.is_none()
+                    && self
+                        .receipt
+                        .detail
+                        .item_epoch
+                        .is_none_or(|epoch| row["epoch"] != epoch))
             {
                 return Err("item_changed");
             }
@@ -476,6 +482,34 @@ impl Saved {
         self.defer(state, retry, reason)
     }
 
+    /// Book the verified owner outcome and return the linked answer if a supervisor started.
+    pub(super) fn settle(
+        &mut self,
+        state: &Path,
+        found: PickAdmission,
+        at: i64,
+    ) -> Result<Option<Value>, String> {
+        use super::start_record;
+
+        if !found.started {
+            let reason = SUPERVISOR_START_FAILED;
+            start_record::verified_unstarted(state, at, self.status_path()?, &found.run, reason)?;
+            if self.expired(at) {
+                self.defer(state, false, reason)?;
+            } else {
+                self.defer_unstarted(state, found.run, reason)?;
+            }
+            return Ok(None);
+        }
+        start_record::result(
+            state,
+            at,
+            self.status_path()?,
+            Ok(&json!({"run_id":found.run,"status":"started"})),
+        )?;
+        self.link(state, &found.run, &found.computer).map(Some)
+    }
+
     /// Keep the definitive refusal while checking whether the owner registered an unstarted run.
     pub(super) fn remember_refusal(&mut self, state: &Path, reason: &str) -> Result<(), String> {
         self.receipt.common.state = REFUSAL_PENDING_OWNER.into();
@@ -545,9 +579,8 @@ impl Saved {
     /// Resume only a scan that saved evidence and cursor together for this attempt.
     pub(super) fn owner_scan(&self, state: &Path) -> Result<OwnerScan, String> {
         let attempt = self.receipt.common.attempt;
-        // Older scans did not preserve evidence of incomplete registration.
         match record_file::read_json(&file(state, self.id(), CURSOR)?) {
-            Ok(row) if row["attempt"] == attempt && row["tracks_registration"] == true => {
+            Ok(row) if row["attempt"] == attempt => {
                 if row.get("found").is_none() {
                     return Err("pick admission cursor unreadable".into());
                 }
@@ -557,10 +590,8 @@ impl Saved {
             }
             Ok(_) | Err(ReadError::Missing) => Ok(OwnerScan {
                 attempt,
-                tracks_registration: true,
                 cursor: 0,
                 found: None,
-                registered: false,
             }),
             Err(ReadError::Invalid) => Err("pick admission cursor unreadable".into()),
         }
@@ -677,8 +708,13 @@ pub(super) fn record(
                 },
                 None if at >= saved.receipt.detail.expires.timestamp() => {
                     if let Ok(Some(_owner)) = saved.lock_owner(spawner) {
-                        if matches!(owner.recover_pick(spawner, &saved), Ok(OwnerPick::Missing)) {
-                            saved.not_started(state, at)?;
+                        match owner.recover_pick(spawner, &saved) {
+                            Ok(OwnerPick::Found(found)) => {
+                                let _tick = super::runtime::state::lock(state)?;
+                                saved.settle(state, found, at)?;
+                            }
+                            Ok(OwnerPick::Missing) => saved.not_started(state, at)?,
+                            _ => (),
                         }
                     }
                     return Ok(Value::Null);
@@ -752,10 +788,8 @@ pub(super) fn record(
         .pin(&id, &json!(String::from_utf8_lossy(&base.stdout).trim()))
         .ok_or("pick input unavailable")?;
     let (card_digest, brief_digest) = input.digests();
-    let item_start_digest = snapshot
-        .member(&items[0].key)
-        .map(Pick::item_start_digest)
-        .ok_or("item_changed")?;
+    let item = snapshot.member(&items[0].key).ok_or("item_changed")?;
+    let item_epoch = item["epoch"].as_u64().ok_or("item_changed")?;
     let receipt = Receipt {
         common: Common {
             schema: chain_record::SCHEMA,
@@ -775,7 +809,8 @@ pub(super) fn record(
             created,
             expires: created + Duration::hours(1),
             start_given_by: String::new(),
-            item_start_digest: Some(item_start_digest),
+            item_start_digest: Some(Pick::item_start_digest(item)),
+            item_epoch: Some(item_epoch),
             batch_steps_digest: None,
             previous_unstarted_run: None,
         },

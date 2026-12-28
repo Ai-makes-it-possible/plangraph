@@ -104,13 +104,6 @@ impl<T: Transport> Adapters<'_, T> {
                 .as_array()
                 .ok_or("pick_admission_unavailable")?;
             for row in rows {
-                if row["chain"][Admission::FILE]["batch_id"] == pick.id()
-                    && !is_origin_copy(row)
-                    && row["run_id"].as_str()
-                        != pick.receipt.detail.previous_unstarted_run.as_deref()
-                {
-                    scan.registered = true;
-                }
                 if let Some(result) = admission(row, pick)? {
                     if scan.found.as_ref().is_some_and(|old| old != &result) {
                         return Err("pick_admission_conflict".into());
@@ -124,8 +117,7 @@ impl<T: Transport> Adapters<'_, T> {
             if page["more"] == false {
                 return if let Some(found) = scan.found {
                     Ok(OwnerPick::Found(found))
-                } else if scan.registered
-                    || unpublished_claim(state, pick, end)?
+                } else if unpublished_claim(state, pick, end)?
                     || self.claim_unresolved(pick, end)?
                 {
                     Ok(OwnerPick::Pending)
@@ -188,14 +180,18 @@ fn unpublished_claim(state: &Path, pick: &Saved, end: Instant) -> Result<bool, S
             Err(ReadError::Missing) => (),
             _ => return Err(unavailable.into()),
         }
-        if chain_record::read::<Admission>(state, run)
+        let Some(admission) = chain_record::read::<Admission>(state, run)
             .map_err(|_| unavailable)?
-            .is_some_and(|row| {
-                row.common.batch_id == pick.id()
-                    && (row.common.state == "admitted"
-                        || (Some(run) != pick.receipt.detail.previous_unstarted_run.as_deref()
-                            && dir.path().join("record.json").exists()))
-            })
+            .filter(|row| row.common.batch_id == pick.id())
+        else {
+            continue;
+        };
+        if admission.common.state == "admitted"
+            || (Some(run) != pick.receipt.detail.previous_unstarted_run.as_deref()
+                && dir.path().join("record.json").exists()
+                && chain_record::read::<Pick>(state, run)
+                    .map_err(|_| unavailable)?
+                    .is_some())
         {
             return Ok(true);
         }
@@ -228,7 +224,11 @@ fn admission(row: &Value, pick: &Saved) -> Result<Option<PickAdmission>, String>
     }
     let receipt = &row["chain"][Pick::FILE];
     if receipt.is_null() {
-        return Ok(None);
+        return if supervisor_started {
+            Err("pick_admission_conflict".into())
+        } else {
+            Ok(None)
+        };
     }
     let observed: Receipt<Pick> =
         serde_json::from_value(receipt.clone()).map_err(|_| "pick_admission_conflict")?;
@@ -239,7 +239,7 @@ fn admission(row: &Value, pick: &Saved) -> Result<Option<PickAdmission>, String>
         && admission.common.state == "released"
         && row["ended"].is_number()
         && row["status"].as_str().is_some_and(is_terminal_status);
-    if !unstarted && (row["status"] == "refused" || !supervisor_started) {
+    if !unstarted && !supervisor_started {
         return Ok(None);
     }
     Ok(Some(PickAdmission {

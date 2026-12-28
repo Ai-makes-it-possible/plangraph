@@ -39,15 +39,13 @@ pub(super) fn decision_for_pick(
                              "host":canonical_host(host, &policy),"refusals":[]}));
         }
     }
-    let feeder_reading = named.map(|_| claim_env(env));
-    let reads = feeder_reading.as_ref().unwrap_or(env);
     let sources::Inventory {
         runs: running,
         mut ready,
         snapshot,
         writers_unread,
     } = sources::runs(
-        reads,
+        env,
         &o.repo,
         state,
         home,
@@ -57,7 +55,7 @@ pub(super) fn decision_for_pick(
         computer.as_deref().map(|computer| (computer, &policy)),
     )?;
     let claiming = claim_env(env);
-    let keeper = Logins::new(reads, if named.is_some() { env } else { &claiming });
+    let keeper = Logins::new(env, &claiming);
     let picking = o.trial_pick;
     if named.is_some() {
         policy.batch_max_items = 1;
@@ -130,8 +128,8 @@ pub(super) fn decision_for_pick(
         let proposal = trial.as_ref().unwrap_or(&row);
         let spawner = places::spawner_state(env, home);
         let owner = Adapters {
-            keeper: super::super::adapters::Keeper { env },
-            env,
+            keeper: super::super::adapters::Keeper { env: &claiming },
+            env: &claiming,
             repo: o.repo.clone(),
             state: state.into(),
             host: String::new(),

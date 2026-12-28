@@ -161,7 +161,8 @@ impl LocalPick {
             "reason":chain_record::PICK_REASON,
             "card_digest":"1".repeat(64), "brief_digest":format!("{:x}",Sha256::digest(PROMPT)),
             "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z",
-            "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0])
+            "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0]),
+            "item_epoch":snapshot["items"][0]["epoch"]
         })).unwrap();
         let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH,"writer_cap":1});
         pick.pin_batch_steps(&steps).unwrap();
@@ -359,6 +360,26 @@ fn refused_content_edit(field: &str, value: Value) {
 #[test]
 fn a_changed_host_returns_the_claim() {
     refused_content_edit("host", json!("fixture-other"));
+}
+
+/// A claim and return after selection invalidates the first grant even with unchanged content.
+#[test]
+fn a_first_pick_refuses_an_intervening_claim_epoch() {
+    let launch = LocalPick::new();
+    let home = launch.state.path();
+    for (file, epoch) in [("before", 7), ("after", 8)] {
+        let mut snapshot: Value =
+            serde_json::from_slice(&fs::read(home.join(file)).unwrap()).unwrap();
+        snapshot["items"][0]["epoch"] = json!(epoch);
+        fs::write(home.join(file), snapshot.to_string()).unwrap();
+    }
+    fs::write(home.join("epoch"), "8").unwrap();
+
+    let error = launch.register(RUN, &launch.card).unwrap_err();
+    assert!(error.contains("pick revision changed"), "{error}");
+    assert!(home.join("released").exists());
+    assert!(!home.join("held").exists());
+    assert!(!home.join("runs").join(RUN).join("chain/pick.json").exists());
 }
 
 #[test]

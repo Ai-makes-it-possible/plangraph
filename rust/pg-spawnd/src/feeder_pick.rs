@@ -117,6 +117,13 @@ pub(crate) fn revision(
         {
             return Err(changed());
         }
+    } else if pick
+        .detail
+        .item_epoch
+        .and_then(|epoch| epoch.checked_add(1))
+        .is_none_or(|epoch| row["epoch"] != epoch)
+    {
+        return Err(changed());
     }
     Ok(vec![item.revision.clone()])
 }

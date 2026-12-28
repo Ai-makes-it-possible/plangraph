@@ -198,6 +198,10 @@ impl Receipt<Pick> {
         if let Some(item) = &self.detail.item_start_digest {
             digest.update(item);
         }
+        if let Some(epoch) = self.detail.item_epoch {
+            digest.update(b"item_epoch:");
+            digest.update(epoch.to_be_bytes());
+        }
         if let Some(steps) = &self.detail.batch_steps_digest {
             digest.update(b"batch_steps:");
             digest.update(steps);

@@ -386,10 +386,11 @@ recording that the spawner may be called. If `feeder.off` appears while that
 receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
 An interrupted preparation known to be unsent gives back its own booking and
 ends as `not started`. Once the spawner may have been called, the feeder checks
-the owner's receipts. The local Linux native spawner uses its configured Keeper
-login to claim, renew and return the item. The feeder's separate login is used for
-reads. Before dispatch the feeder checks with Keeper that the spawner login may
-claim the project. The spawner enforces the effective feeder writer cap under
+the owner's receipts. `PG_TOKEN_FILE` supplies the fleet reader for both the
+timer and the named start. `PG_FEEDER_TOKEN_FILE` supplies the worker login for
+feeder writes and for the local Linux spawner to claim and return the item.
+Before dispatch the feeder checks that same launch login's project access.
+The spawner enforces the effective feeder writer cap under
 its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
 identify installed executables on the computer that runs the batch.
@@ -397,18 +398,21 @@ identify installed executables on the computer that runs the batch.
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
 The same command returns the saved run ID while the exact epoch is claimed with
-a live lease or held in review. The timer waits for the claim to be returned.
-An expired dispatch with a complete owner read showing neither a run nor a claim
-ends once as `not started`. The timer can then store a new pick. An incomplete
-read or unresolved owner claim keeps the dispatch pending, even after a launcher refusal.
+a live lease or held in review. The timer settles an expired dispatch from a
+verified owner outcome and waits for any remaining claim to be returned.
+With a complete owner read showing no pick receipt and no unresolved claim, an
+expired dispatch ends once as `not started`, even after a failed registration.
+The timer can then store a new pick. An incomplete read or unresolved owner
+claim keeps the dispatch pending, even after a launcher refusal.
 Recovery uses the remaining feeder deadline.
 Once a dispatch is in doubt, repeating its ID checks for the existing admission.
 The feeder saves a definitive refusal before reading owner pages and reports
 that refusal while the pages are unavailable.
 It records the launch result once per dispatch before settling the pick.
-After claiming, the launcher reads the item once as its claimant and compares the
-content digest, excluding ownership, timestamps and activity. A change returns
-its own claim. The launcher publishes
+After claiming, the launcher reads the item once as its claimant. It checks that
+the first grant is the epoch immediately after the one saved at selection and
+compares the content digest, excluding ownership, timestamps and activity.
+A mismatch returns its own claim. The launcher publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
 receipt and durable evidence that the launcher released the supervisor. Oversight
@@ -422,7 +426,9 @@ Document headings delimit the spec's open questions section. The check also
 reads apparent headings inside HTML and unclosed code fences. A question above a
 line of dashes still holds the item. A trial pick requires the Markdown and card
 files to match the pinned `origin/main` tree. The card supplies the write set
-and declared work on secrets still holds the pick. Keeper assignment fields go
+and declared work on secrets still holds the pick. Landed specs already passed
+the repository credential scan on main, which is why the feeder skips a second scan.
+Keeper assignment fields go
 through the shared record redactor. The pick refuses text the redactor would
 mask, while commit IDs and digests remain readable.
 
