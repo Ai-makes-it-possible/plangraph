@@ -19,7 +19,6 @@ fn run(key: &str, files: &[&str]) -> Run {
         leg_id: String::new(),
         files: files.iter().map(|s| (*s).into()).collect(),
         item_keys: vec![],
-        keeper_owned_epochs: Value::Null,
         writer_place_released: false,
         capacity_wait: Value::Null,
         cwd: Value::Null,

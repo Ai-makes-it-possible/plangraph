@@ -385,7 +385,6 @@ fn an_active_batch_run_excludes_open_items_of_every_family_it_holds() {
         started: Some(900.0),
         item_key: "plangraph:ALPHA-1".into(),
         item_keys: vec!["plangraph:ALPHA-1".into(), "plangraph:BETA-1".into()],
-        keeper_owned_epochs: Value::Null,
         host: "dell".into(),
         status: "running".into(),
         role: "implement".into(),

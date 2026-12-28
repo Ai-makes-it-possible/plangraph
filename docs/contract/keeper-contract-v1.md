@@ -227,7 +227,7 @@ States: `open`, `claimed`, `in_review`, `done`, `cancelled`.
 
 | from | to | verb (who) | guard |
 | --- | --- | --- | --- |
-| open | claimed | `claim` (l1, worker, enabled spawner) | all dependencies `done`; epoch +1; lease 60..86400 s (default 7200); spawner supplies its run ID |
+| open | claimed | `claim` (l1, worker, phase-worker, enabled spawner) | all dependencies `done`; epoch +1; lease 60..86400 s (default 7200); spawner supplies its run ID |
 | open | open | `add_evidence` (kind `deploy`) | l1/worker scoped to the project, no run token; a Plan-Item trailer commit of the item is on the default branch; current epoch; writes one `evidence_added` event with `merged_open` |
 | claimed | claimed | `heartbeat`, `delegate`, `add_evidence` | claimant/delegate, current epoch; heartbeat only extends the lease |
 | claimed | open | `release` (claimant, router); lease expiry (system) | current epoch |

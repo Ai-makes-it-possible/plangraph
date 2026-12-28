@@ -32,7 +32,6 @@ const METADATA: &[&str] = &[
     "head_sha",
     "resume_number",
     "reason",
-    "keeper_owned_epochs",
 ];
 
 #[derive(Default, Deserialize, Serialize)]
@@ -309,36 +308,6 @@ pub(crate) fn settled(row: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A current remote owner's published epochs reach both forms of fleet ps row.
-    #[test]
-    fn fleet_ps_preserves_the_owners_claim_epochs() {
-        use pg_worker_core::run::lifecycle;
-        let remote = tempfile::tempdir().unwrap();
-        let epochs = json!({"fixture:ONE":7});
-        let run = json!({"run_id":"run-fixture","status":"running","role":"implement",
-            "keeper_owned_epochs":epochs});
-        let path = remote.path().join("runs/run-fixture/record.json");
-        lifecycle::publish(remote.path(), &path, &run).unwrap();
-        let mut owner = Owner::default();
-        let page = lifecycle::page(remote.path(), 0).unwrap();
-        assert_eq!(
-            owner.apply(&page, |seq| panic!("skipped {seq}")),
-            Some(false)
-        );
-        let view = View {
-            snapshot: Snapshot {
-                hosts: BTreeMap::from([("fixture-owner".into(), owner)]),
-                ..Snapshot::default()
-            },
-            known: BTreeSet::from(["fixture-owner".into()]),
-            current: BTreeSet::from(["fixture-owner".into()]),
-        };
-        assert_eq!(view.fleet()[0]["keeper_owned_epochs"], epochs);
-        let mirror = json!({"run_id":"run-fixture","status":"running","role":"implement",
-            "origin_receipt":true,"host":"fixture-owner","keeper_owned_epochs":{"fixture:ONE":6}});
-        assert_eq!(view.project(mirror)["keeper_owned_epochs"], epochs);
-    }
 
     #[test]
     /// A bad row cannot prevent later rows or the page cursor from advancing.

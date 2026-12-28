@@ -27,9 +27,6 @@ pub struct Run {
     /// Every item of a batch run; empty for a run of one item.
     #[serde(default, deserialize_with = "null_default")]
     pub item_keys: Vec<String>,
-    /// Epochs acquired by this run, as opposed to claims supplied by the caller.
-    #[serde(default)]
-    pub keeper_owned_epochs: Value,
     /// The writer still owns its items while waiting without a host place.
     #[serde(default, deserialize_with = "null_default")]
     pub writer_place_released: bool,

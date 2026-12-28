@@ -1428,7 +1428,7 @@ jobs:
             export PATH="$PWD/target/debug:$PATH"
             read -ra source <<< "$FIXTURE_SOURCE"
             ${FIXTURE_NAMESPACE:-} cargo nextest run "${source[@]}" --no-tests=fail \
-              -E 'kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))'
+              -E '(kind(test) & (package(plangraph-cli) | binary(=keeper_placement_report))) | (package(plangraph-cli) & kind(lib) & test(~keeper_rules::claim_activity_tests::spawner_claims::))'
       # A database of its own: the keeper tests above leave their tables in the first one.
       - name: Spawner integration fixture on PostgreSQL
         timeout-minutes: 10

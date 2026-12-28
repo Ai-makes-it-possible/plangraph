@@ -308,7 +308,7 @@ files, in launch order. Every item is claimed on its own, then checked against t
 items of every host (the keeper snapshot, queued runs included): a claim whose files overlap
 another live claim outside the batch is released by its own epoch and skipped as
 `files_reserved_by:<key>`, so two hosts that claim at once never both keep overlapping files
-(both may yield; the next tick retries). A failed launch releases only its own batch's claims. The claim heartbeat uses live run records containing acquired epochs when renewing claims held by the spawner login.
+(both may yield; the next tick retries). A failed launch releases only its own batch's claims.
 Multi-item cards list every key as `item_keys` and carry the union of the files.
 For a roster below five items, the feeder requests the `no-related-ready-item`
 exception and Keeper checks the relationship against its current ready set.

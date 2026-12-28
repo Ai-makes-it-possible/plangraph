@@ -8,7 +8,7 @@ use crate::keeper_policy::claim_activity::Claim;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
 
-/// Keep the configured review reconciler from changing an item reserved for lease writes.
+/// Refuse claimant writes on a run-bound spawner lease.
 pub(in super::super) fn legacy_item(
     py: &Python,
     store: &Object<'_>,

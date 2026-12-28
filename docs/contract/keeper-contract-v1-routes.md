@@ -246,6 +246,8 @@ approval.
 The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
+The spawner uses this right for native batch launches. Fleet sessions and
+standalone writer launches send no run ID when taking a claim.
 
 For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
 the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
@@ -264,16 +266,25 @@ non-string or invalid `run_id` on a request that requires it returns `403 forbid
 
 The stored claim grants only lease rights. Keeper refuses delegation,
 claimant evidence, submission, decision closes and part review credit on that basis.
+An independently authorized part review dispatcher can deliver protected review
+for the item.
 Merge locks, landing stage telemetry and other established writes continue
 through their existing authorization checks.
 
 ### `POST /v1/claim`
-l1 or worker scoped to the project. The spawner supplies `run_id` when
-Keeper enables new grants for the spawner.
+l1, worker, or phase-worker scoped to the project. When `spawner_claims_enabled`
+is on, a scoped spawner can also claim with a valid `run_id`.
 `{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
 exactly one of concurrent claimers wins), `403`.
+
+### `POST /v1/claim_batch`
+l1 or worker scoped to the project. When `spawner_claims_enabled` is on, a
+scoped spawner can also claim with a valid `run_id`.
+`{keys: [key][, lease_s, force_stale]}` accepts up to 200 keys in one
+transaction. `200 {results: [...]}` contains a grant or `{key, error, msg}`
+for each key in request order.
 
 ### `POST /v1/delegate`
 The claimant. `{key, worker}` where `worker` is a worker principal scoped to the
@@ -282,12 +293,15 @@ Errors: `400 bad_state` (not claimed), `403`.
 
 ### `POST /v1/heartbeat`
 Claimant, delegate, or the item's writer run token. `{key, epoch}`.
+The spawner claimant must include its stored `run_id` and current `epoch`.
 `200 {key, epoch, lease_until[, idle_hours]}` [Heartbeat]. The lease only grows. `400 bad_state`
 unless `claimed`.
 
 ### `POST /v1/heartbeat_batch`
-Claimant, delegate, or the item's writer run token. `{claims: [{key, epoch}]}`
-returns `200 {results: [...]}` in request order. Each successful row uses
+l1 or worker, subject to the existing holder checks on each item. The spawner
+can renew only its own claims with the stored `run_id` and current epoch for
+each item, including when new spawner claims are disabled.
+`{claims: [{key, epoch}]}` returns `200 {results: [...]}` in request order. Each successful row uses
 [Heartbeat]. A refused row contains `{key, error, msg}`.
 The native Keeper includes `idle_hours` on successful renewals after two hours
 without observed work in the current claim window.
@@ -301,6 +315,7 @@ Once both recipients accept, `{delivery: {accepted: id}}` records an idempotent 
 
 ### `POST /v1/release`
 Claimant or router. `{key, epoch}`. `200 {key}` [KeyOnly]; the item is `open`.
+The spawner claimant must include its stored `run_id` and current `epoch`.
 
 ### `POST /v1/add_evidence`
 Claimant, delegate or writer run token. `{key, epoch, kind, ref}` (`kind`

@@ -24,14 +24,6 @@ use std::{
 /// The claims a run took, beside its record: its resume uses them again.
 const FILE: &str = "lane-claim.json";
 
-/// Read the epochs the run itself acquired and saved beside its record.
-pub fn saved_epochs(directory: &Path) -> BTreeMap<String, u64> {
-    read_json(&directory.join(FILE))
-        .ok()
-        .and_then(|value| presented(&value).ok())
-        .unwrap_or_default()
-}
-
 /// The Keeper requests of the guard.
 pub enum Verb<'a> {
     Claim(&'a str),
@@ -303,7 +295,10 @@ pub fn for_run(
             .map_err(|refusal| refusal.message)?
             .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
-        own: saved_epochs(directory),
+        own: read_json(&file)
+            .ok()
+            .and_then(|value| presented(&value).ok())
+            .unwrap_or_default(),
         parent,
     };
     let reason = card["lane_override_reason"]
@@ -316,11 +311,9 @@ pub fn for_run(
         record["lane_override"] = json!(reason);
     }
     if !claims.held.is_empty() {
-        let epochs = json!(claims.epochs());
-        atomic_write_private(&file, epochs.to_string().as_bytes())
+        atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
             .map_err(|error| format!("lane claim could not be saved: {error}"))?;
         claims.file = Some(file);
-        record["keeper_owned_epochs"] = epochs;
     }
     Ok(claims)
 }

@@ -109,9 +109,7 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
     let Some(database) = keeper_postgres::command() else {
         return;
     };
-    let Some(listener) = loopback() else {
-        return;
-    };
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind PostgreSQL batch lease fixture");
     let root = tempfile::tempdir().unwrap();
     // Keeper's lane guard needs a known branch inventory for demo. Give that
     // checkout no remote so claim preflight stays local.

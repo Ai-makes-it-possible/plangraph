@@ -195,22 +195,23 @@ fn from_env(deadline: Option<Instant>) -> Option<Fetch> {
     }))
 }
 
-/// Use the configured login and include the acquiring run for supervised leases.
-pub fn login(run_id: Option<&str>) -> Option<Call> {
+/// The claim requests of this process's login; `None` is local-only (PG_URL unset).
+pub fn login() -> Option<Call> {
     let login = Login::from_env()?;
-    let run_id = run_id.map(str::to_owned);
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
         let timeout = Duration::from_secs(15);
-        let (name, mut body) = match verb {
-            Verb::Show(key) => return show(url, token_file, key, timeout, false),
-            Verb::Claim(key) => ("claim", json!({"key":key})),
-            Verb::Release(key, epoch) => ("release", json!({"key":key,"epoch":epoch})),
-        };
-        if let Some(run_id) = &run_id {
-            body["run_id"] = json!(run_id);
+        match verb {
+            Verb::Show(key) => show(url, token_file, key, timeout, false),
+            Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
+            Verb::Release(key, epoch) => post(
+                url,
+                token_file,
+                "release",
+                &json!({"key":key,"epoch":epoch}),
+                timeout,
+            ),
         }
-        post(url, token_file, name, &body, timeout)
     }))
 }
 

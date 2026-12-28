@@ -2,7 +2,7 @@
 use super::{job_dir, parameter, report, save, Ports, ToolError};
 use pg_worker_core::run::{
     chain_record::{self, Admission},
-    record::{run_dir, valid_run_id},
+    record::valid_run_id,
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -63,6 +63,7 @@ fn enqueue_return_job(
     Ok(true)
 }
 
+/// Resolve legacy epochs and the leases the original batch launcher acquired.
 fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
     let missing = || parameter("replan_claims_unbound: no verified original run claim receipts");
     let batch = crate::round_progress::ledger_identity(job)
@@ -89,17 +90,11 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         .as_str()
         .filter(|run| valid_run_id(run))
         .ok_or_else(missing)?;
-    let acquiring_run = original["keeper_claim_run_id"].as_str().unwrap_or(run_id);
-    if !valid_run_id(acquiring_run) {
-        return Err(missing());
-    }
-    let directory = run_dir(state, run_id).map_err(|_| missing())?;
-    let mut owned = pg_spawnd::lane_claim::saved_epochs(&directory);
-    owned.extend(
-        pg_spawnd::lane_claim::presented(&original["keeper_owned_epochs"])
-            .map_err(|_| missing())?,
-    );
-    let mut bound: std::collections::BTreeSet<_> = owned.keys().cloned().collect();
+    let mut receipts = original["claim_epochs"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    let mut bound = std::collections::BTreeSet::new();
     if let Some(admission) =
         chain_record::read::<Admission>(state, run_id).map_err(|_| missing())?
     {
@@ -112,17 +107,10 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
                 .ok_or_else(missing)?;
             if admission.detail.run_bound {
                 bound.insert(key.clone());
-            } else {
-                bound.remove(&key);
             }
-            owned.insert(key, epoch);
+            receipts.insert(key, json!(epoch));
         }
     }
-    let mut receipts = original["claim_epochs"]
-        .as_object()
-        .cloned()
-        .unwrap_or_default();
-    receipts.extend(owned.iter().map(|(key, epoch)| (key.clone(), json!(epoch))));
     if receipts.is_empty() {
         return Err(missing());
     }
@@ -131,7 +119,7 @@ fn original_receipts(state: &Path, job: &Value) -> Result<Value, ToolError> {
         if !crate::records::valid_item(&key) || !epoch.as_u64().is_some_and(|e| e > 0) {
             return Err(missing());
         }
-        let owner = bound.contains(&key).then_some(acquiring_run);
+        let owner = bound.contains(&key).then_some(run_id);
         let previous = &job["claims"][&key];
         claims.insert(
             key,

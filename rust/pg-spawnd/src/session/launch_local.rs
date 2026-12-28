@@ -256,11 +256,10 @@ pub(super) fn local(
         }
     }
     let _lease = cargo_env::lease(pin.as_ref())?;
-    let run_id = pg_worker_core::run::record::new_run_id();
     let recheck = if args.respawn {
         Ok(Default::default())
     } else {
-        external_run::recheck(Path::new(&args.cwd), &mut admitted, &run_id)
+        external_run::recheck(Path::new(&args.cwd), &mut admitted)
     };
     // A launch that does not start a writer drops the claims, which releases them.
     let mut claims = match recheck {
@@ -275,7 +274,7 @@ pub(super) fn local(
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted, &run_id)?;
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;

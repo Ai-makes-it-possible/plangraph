@@ -10,7 +10,6 @@ Keep this file private and outside the repository. Names are public display
 labels; targets and transport stderr never appear in replies.
 The installed view uses the bounded `runs --changed-since` transport. Each
 owner needs `pg-spawnd` available to its SSH shell.
-Current owner rows carry the acquiring run's `keeper_owned_epochs` for spawner claim renewal.
 
 The local listing skips unreadable records. Native batch admission requires a
 readable ownership inventory and refuses if a run record or its relevant
@@ -56,8 +55,6 @@ expose reasons.
 The shared roster merger gives the owning host's observation priority when
 several rows carry the same run ID. The mirror can supply missing batch
 metadata. Process and host measurements come from the owning observation.
-Claim heartbeat uses the acquired item epochs on live run records to prove
-ownership for a spawner renewal.
 
 ## Owner projection
 
@@ -70,6 +67,7 @@ the dispatcher free to try the next host or settle the request locally.
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.
+Imported batch admissions retain the run binding on claims acquired by the launcher.
 A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.

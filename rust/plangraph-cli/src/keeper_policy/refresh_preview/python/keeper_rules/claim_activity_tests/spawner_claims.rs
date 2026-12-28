@@ -122,6 +122,11 @@ fn dispatch_extra(
 
 /// Run the daemon's ready callback with the optional write routes enabled.
 fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
+    ready_routes_with_dispatcher(py, fixture, "fixture-dispatcher");
+}
+
+/// Bind the production routes with a specified review dispatcher.
+fn ready_routes_with_dispatcher(py: &super::Python, fixture: &Fixture<'_>, dispatcher: &str) {
     let handler = keeper_handler(py, fixture);
     let server = handler.attr("server").unwrap();
     let types = py.module("types").unwrap();
@@ -139,7 +144,7 @@ fn ready_routes(py: &super::Python, fixture: &Fixture<'_>) {
             "_data",
             &py.json(&json!({
                 "lift":{"owner_login":"fixture-owner"},
-                "part_review_reconciliation":{"dispatcher":"fixture-dispatcher","proof_root":proof},
+                "part_review_reconciliation":{"dispatcher":dispatcher,"proof_root":proof},
             }))
             .unwrap(),
         )
@@ -365,6 +370,7 @@ fn exercise(fixture: &Fixture<'_>) {
     assert!(send(&outside, "claim", json!({"key":KEY,"run_id":FIRST}))
         .unwrap_err()
         .contains("forbidden"));
+    let before = regressions::snapshot(fixture);
     for (verb, body) in [
         ("claim", json!({"key":KEY})),
         ("claim_batch", json!({"keys":[KEY]})),
@@ -372,6 +378,7 @@ fn exercise(fixture: &Fixture<'_>) {
     ] {
         assert!(send(&token, verb, body).unwrap_err().contains("forbidden"));
     }
+    assert_eq!(regressions::snapshot(fixture), before);
     let old = fixture.call("claim", "lead", &[json!(KEY)]).unwrap();
     let old_epoch = &old["epoch"];
     assert_foreign_claim_refused(fixture, |verb, body| send(&token, verb, body), old_epoch);
