@@ -49,6 +49,24 @@ struct Binding {
     worktree: PathBuf,
 }
 
+impl Binding {
+    /// Use the admitted paths and roster when replaying the saved steps.
+    fn runner_inputs(&self) -> Result<Inputs, String> {
+        Ok(Inputs {
+            repo: self.repo_slug.clone(),
+            batch_key: self.batch_key.clone(),
+            items: self.items.clone(),
+            base: self.base.clone(),
+            brief: self
+                .files
+                .brief
+                .to_str()
+                .ok_or("brief path is not UTF-8")?
+                .into(),
+        })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Checkpoint<I> {
     #[serde(flatten)]
@@ -207,25 +225,14 @@ impl Files {
             base: args.base.clone(),
             worktree: admitted.worktree.clone(),
         };
-        let inputs = Inputs {
-            repo: binding.repo_slug.clone(),
-            batch_key: args.batch_key.clone(),
-            items: args.items.clone(),
-            base: args.base.clone(),
-            brief: binding
-                .files
-                .brief
-                .to_str()
-                .ok_or("brief path is not UTF-8")?
-                .into(),
-        };
+        let inputs = binding.runner_inputs()?;
         let log = StepLog {
             path: binding.files.steps.clone(),
             journal_repo: admitted.journal.then(|| inputs.repo.clone()),
             item_keys: inputs.items.clone(),
             base: inputs.base.clone(),
         };
-        let saved = read_checkpoint(&log.path)?;
+        let saved = read_checkpoint(&log.path, || read_json(&binding_path, "saved batch inputs"))?;
         let intent = read_json::<Intent>(&intent_path, "step intent")?;
         let mut sink = BatchSink {
             log,
@@ -281,23 +288,24 @@ struct SavedCheckpoint {
 }
 
 /// Read the published or staged bytes that match the durable checkpoint digest.
-fn read_checkpoint(path: &Path) -> Result<Option<SavedCheckpoint>, String> {
+fn read_checkpoint(
+    path: &Path,
+    binding: impl FnOnce() -> Result<Option<Checkpoint<Binding>>, String>,
+) -> Result<Option<SavedCheckpoint>, String> {
     let published = read_optional(path, "steps file")?;
     if let Some(bytes) = published.as_deref() {
         refuse_old_version(bytes, path)?;
     }
-    let checkpoint =
-        match read_json::<Checkpoint<Binding>>(&path.with_file_name(INPUTS), "saved batch inputs")?
-        {
-            Some(checkpoint) => checkpoint,
-            None if published.is_none() => return Ok(None),
-            None => {
-                return Err(format!(
-                    "missing or unbound batch checkpoint for {}",
-                    path.display()
-                ))
-            }
-        };
+    let checkpoint = match binding()? {
+        Some(checkpoint) => checkpoint,
+        None if published.is_none() => return Ok(None),
+        None => {
+            return Err(format!(
+                "missing or unbound batch checkpoint for {}",
+                path.display()
+            ))
+        }
+    };
     let matches = |bytes: &[u8]| digest(bytes) == checkpoint.steps_sha256;
     let had_published = published.is_some();
     let (bytes, staged) = if let Some(bytes) = published.filter(|bytes| matches(bytes)) {
@@ -344,9 +352,27 @@ pub fn claim_checkpoint(
     record_path: &Path,
     owner: Option<&Value>,
     admission: &Receipt<Admission>,
-) -> Result<Option<BatchSteps>, String> {
-    let steps = record_path.with_file_name("batch-steps.json");
-    let Some(saved) = read_checkpoint(&steps)? else {
+    limits: Limits,
+) -> Result<Option<Runner>, String> {
+    let checkpoint = read_json::<Checkpoint<Binding>>(
+        &record_path.with_file_name(INPUTS),
+        "saved batch inputs",
+    )?;
+    let pinned = owner
+        .and_then(|row| row["batch_steps_file"].as_str())
+        .map(Path::new);
+    let steps = checkpoint
+        .as_ref()
+        .map(|saved| saved.inputs.files.steps.clone())
+        .or_else(|| pinned.map(Path::to_path_buf))
+        .unwrap_or_else(|| record_path.with_file_name("batch-steps.json"));
+    if pinned.is_some_and(|pinned| pinned != steps) {
+        return Err("writer run is bound to a different steps file".into());
+    }
+    if steps.parent() != record_path.parent() {
+        return Err("batch checkpoint steps are outside the admitted run directory".into());
+    }
+    let Some(saved) = read_checkpoint(&steps, || Ok(checkpoint))? else {
         return if owner.is_none_or(|row| row["batch_steps_file"].is_null()) {
             Ok(None)
         } else {
@@ -357,12 +383,6 @@ pub fn claim_checkpoint(
     let owner = owner
         .filter(|row| row["run_id"] == *run_id)
         .ok_or("batch checkpoint does not belong to the writer run")?;
-    if owner["batch_steps_file"]
-        .as_str()
-        .is_some_and(|saved| Path::new(saved) != steps)
-    {
-        return Err("writer run is bound to a different steps file".into());
-    }
     if record_path
         .parent()
         .and_then(Path::file_name)
@@ -391,7 +411,7 @@ pub fn claim_checkpoint(
             .map(|item| item.key.clone())
             .collect(),
         base: admission.detail.base_commit.clone(),
-        brief: record_path.with_file_name("batch-brief.md"),
+        brief: saved.checkpoint.inputs.files.brief.clone(),
         steps,
         request,
     };
@@ -408,9 +428,9 @@ pub fn claim_checkpoint(
         worktree: text(owner, "cwd")?.into(),
     };
     saved.checkpoint.verify(&binding)?;
-    saved.steps.validate()?;
-    verify_worktree(&saved.steps, &binding.worktree)?;
-    Ok(Some(saved.steps))
+    let runner = Runner::resume(binding.runner_inputs()?, limits, saved.steps)?;
+    verify_worktree(runner.steps(), &binding.worktree)?;
+    Ok(Some(runner))
 }
 
 fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {

@@ -390,15 +390,24 @@ pub fn read_bound<T: Step>(
     read_receipt(state, run, Some(fetched_owner))
 }
 
-/// Parse the same bounded bytes for both the typed receipt and optional owner check.
+/// Open the named receipt before decoding its contents and provenance.
 fn read_receipt<T: Step>(
     state: &Path,
     run: &str,
     owner: Option<Option<&str>>,
 ) -> io::Result<Option<Receipt<T>>> {
-    use std::io::Read;
     let path = directory(state, run)?.join(T::FILE);
-    let file = match record_file::open_record(&path) {
+    decode_receipt(record_file::open_record(&path), run, owner)
+}
+
+/// Parse the same bounded bytes for both the typed receipt and optional provenance check.
+fn decode_receipt<T: Step>(
+    file: io::Result<fs::File>,
+    run: &str,
+    owner: Option<Option<&str>>,
+) -> io::Result<Option<Receipt<T>>> {
+    use std::io::Read;
+    let file = match file {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
@@ -511,7 +520,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
 
 #[path = "chain_record_vote.rs"]
 mod vote;
-pub use vote::{is_batch_seat, review_vote, Witness};
+pub use vote::{is_batch_seat, review_vote, trusted_review_vote, Witness};
 
 /// Detect chain evidence using the same directory rule as all receipt readers.
 pub fn present(state: &Path, run: &str) -> io::Result<bool> {

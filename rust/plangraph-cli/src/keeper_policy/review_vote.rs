@@ -94,7 +94,7 @@ impl Request {
             if writer["run_id"] != parent {
                 return Err(io::Error::other("writer run id mismatch"));
             }
-            let Some(row) = chain_record::review_vote(state, &writer)? else {
+            let Some(row) = chain_record::trusted_review_vote(state, &writer)? else {
                 return Err(io::Error::other("no bound vote for the cited batch seat"));
             };
             let head = &row.detail.head;
@@ -189,12 +189,20 @@ impl Request {
     }
 }
 
-/// Load one local run without mistaking a missing mirror for a corrupt record.
+/// Load one local run through the Keeper's filesystem trust boundary.
 fn read_record(state: &Path, run: &str) -> io::Result<Value> {
-    let directory = record::run_dir(state, run).map_err(io::Error::other)?;
-    match record_file::read_json(&directory.join("record.json")) {
-        Ok(record) => Ok(record),
-        Err(record_file::ReadError::Missing) => Ok(Value::Null),
-        Err(record_file::ReadError::Invalid) => Err(io::Error::other("run record unreadable")),
+    if !record::valid_run_id(run) {
+        return Err(io::Error::other("invalid run id"));
     }
+    let file =
+        match record_file::open_owned(&state.join("runs"), &[run], "record.json", false, false) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
+            Err(error) => return Err(io::Error::other(format!("run record unreadable: {error}"))),
+        };
+    let row: Value = serde_json::from_slice(&record_file::read_opened(file)?)?;
+    if !row.is_object() {
+        return Err(io::Error::other("run record is not a JSON object"));
+    }
+    Ok(row)
 }

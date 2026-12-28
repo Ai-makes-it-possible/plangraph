@@ -4,6 +4,7 @@ use super::{
     batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
 };
+use pg_spawnd::step_runner::{Outcome, Runner};
 use pg_worker_core::{
     batch_steps::BatchSteps,
     lockfile,
@@ -198,37 +199,10 @@ fn last_saved_step(
         .unwrap_or(admitted)
 }
 
-/// Read a decision that reached its last durable batch step before the supervisor disappeared.
-fn saved_decision(
-    path: &Path,
-    steps: BatchSteps,
-    admission: &Receipt<Admission>,
-) -> Option<pg_spawnd::step_runner::Outcome> {
-    use pg_spawnd::step_runner::{Inputs, Runner};
-    let request =
-        pg_spawnd::record_file::read_json(&path.with_file_name("native-request.json")).ok()?;
-    let inputs = Inputs {
-        repo: admission.common.repository.clone(),
-        batch_key: request["card"]["batch_steps"]["batch_key"].as_str()?.into(),
-        items: admission
-            .common
-            .items
-            .iter()
-            .map(|item| item.key.clone())
-            .collect(),
-        base: admission.detail.base_commit.clone(),
-        brief: path.with_file_name("batch-brief.md").to_str()?.into(),
-    };
-    let limits =
-        pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
-    Runner::resume(inputs, limits, steps).ok()?.terminal()
-}
-
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
 fn writer_state(
-    path: &Path,
     row: Option<&Value>,
-    journal: Option<BatchSteps>,
+    runner: Option<&Runner>,
     admission: &Receipt<Admission>,
 ) -> WriterState {
     let Some(row) = row else {
@@ -245,7 +219,8 @@ fn writer_state(
         || row["status"]
             .as_str()
             .is_some_and(pg_worker_core::run::record::is_terminal_status);
-    if journal.as_ref().is_none_or(|steps| steps.rows.is_empty()) && (terminal || interrupted) {
+    let journal = runner.map(Runner::steps);
+    if journal.is_none_or(|steps| steps.rows.is_empty()) && (terminal || interrupted) {
         return WriterState::Ended;
     }
     if row["status"] == "cancelled" {
@@ -260,14 +235,12 @@ fn writer_state(
                 && head.bytes().all(|byte| byte.is_ascii_hexdigit())
         });
     if interrupted || written {
-        let last_saved = last_saved_step(journal.as_ref(), row, admission.common.time);
+        let last_saved = last_saved_step(journal, row, admission.common.time);
         if written {
             return WriterState::Written(last_saved);
         }
-        return match journal.and_then(|steps| saved_decision(path, steps, admission)) {
-            Some(pg_spawnd::step_runner::Outcome::Queued { .. }) => {
-                WriterState::Written(last_saved)
-            }
+        return match runner.and_then(Runner::terminal) {
+            Some(Outcome::Queued { .. }) => WriterState::Written(last_saved),
             Some(_) => WriterState::Ended,
             None => WriterState::Interrupted(last_saved),
         };
@@ -385,8 +358,10 @@ pub(super) fn maintain(
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
     let reason_to_release = |owner: Option<&Value>| -> Result<Option<&'static str>, String> {
-        let journal = pg_spawnd::batch_steps_cli::claim_checkpoint(path, owner, &admission)?;
-        let writer = writer_state(path, owner, journal, &admission);
+        let limits = pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS)
+            .map_err(|error| error.to_string())?;
+        let runner = pg_spawnd::batch_steps_cli::claim_checkpoint(path, owner, &admission, limits)?;
+        let writer = writer_state(owner, runner.as_ref(), &admission);
         let current = owner.and_then(|row| row["final_head"].as_str());
         let landing = landing
             .as_ref()
@@ -642,6 +617,7 @@ mod tests {
             ),
             ("interrupted", "orphaned", false, false, None, true, false),
             ("staged", "orphaned", false, false, None, true, false),
+            ("custom-paths", "orphaned", false, false, None, true, false),
             ("resume-owner", "running", false, false, None, false, true),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
@@ -735,7 +711,22 @@ mod tests {
                 } else {
                     now - chrono::TimeDelta::seconds(31)
                 };
-                save_steps_fixture(state, &dir, &base, step.timestamp_millis());
+                let steps = if case == "custom-paths" {
+                    let steps = dir.join("alternate-steps.json");
+                    let mut owner: Value =
+                        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                    owner["batch_steps_file"] = json!(steps);
+                    fs::write(&path, owner.to_string()).unwrap();
+                    steps
+                } else {
+                    dir.join("batch-steps.json")
+                };
+                let brief = if case == "custom-paths" {
+                    state.join("alternate-brief.md")
+                } else {
+                    dir.join("batch-brief.md")
+                };
+                save_steps_fixture(state, &dir, &steps, &brief, &base, step.timestamp_millis());
                 if case == "unbound" {
                     fs::remove_file(dir.join("batch-steps-inputs.json")).unwrap();
                 }
@@ -901,12 +892,17 @@ esac
     }
 
     /// Bind a real saved claim row so the watcher can use its time and state.
-    fn save_steps_fixture(repo: &Path, dir: &Path, base: &str, ended: i64) {
+    fn save_steps_fixture(
+        repo: &Path,
+        dir: &Path,
+        steps: &Path,
+        brief: &Path,
+        base: &str,
+        ended: i64,
+    ) {
         use sha2::{Digest, Sha256};
         let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
-        let brief = dir.join("batch-brief.md");
         let request = dir.join("native-request.json");
-        let steps = dir.join("batch-steps.json");
         let origin = "https://example.invalid/demo/repo.git";
         let prompt = "fixture";
         let request_bytes = json!({"prompt":prompt,"card":{"batch_steps":{
@@ -917,9 +913,9 @@ esac
             "step":{"type":"claim","items":["demo:ONE"],"result":{"status":"completed","output":{"claim":"fixture"}}},
             "stage":{"step_index":0,"attempt":1,"started_at_ms":ended,"ended_at_ms":ended}
         }]}).to_string();
-        fs::write(&brief, prompt).unwrap();
+        fs::write(brief, prompt).unwrap();
         fs::write(&request, &request_bytes).unwrap();
-        fs::write(&steps, &step_bytes).unwrap();
+        fs::write(steps, &step_bytes).unwrap();
         fs::write(dir.join("batch-steps-inputs.json"), json!({
             "files":{"repo":repo,"request":request,"request_sha256":hash(request_bytes.as_bytes()),
                 "steps":steps,"brief":brief,"brief_sha256":hash(prompt.as_bytes())},

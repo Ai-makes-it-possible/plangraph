@@ -43,6 +43,97 @@ pub fn open_record(path: &Path) -> std::io::Result<std::fs::File> {
     Ok(file)
 }
 
+/// Open an owned file beneath a configured directory, checking each opened descriptor.
+/// Configuration readers may also require an owned root or a file with private permissions.
+#[cfg(unix)]
+pub fn open_owned(
+    root: &Path,
+    directories: &[&str],
+    name: &str,
+    check_root: bool,
+    private: bool,
+) -> std::io::Result<std::fs::File> {
+    use std::{
+        ffi::CString,
+        fs::{File, OpenOptions},
+        io,
+        os::{
+            fd::{AsRawFd, FromRawFd},
+            unix::fs::{MetadataExt, OpenOptionsExt},
+        },
+    };
+
+    const NO_LINK: i32 = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: geteuid takes no arguments.
+    let owner = unsafe { libc::geteuid() };
+    let check = |file: &File, mask| -> io::Result<()> {
+        let metadata = file.metadata()?;
+        if metadata.uid() != owner || metadata.mode() & mask != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "untrusted file owner or permissions",
+            ));
+        }
+        Ok(())
+    };
+    let open_at = |parent: &File, name: &str, flags| -> io::Result<File> {
+        if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+            return Err(io::Error::other("invalid file component"));
+        }
+        let name = CString::new(name)?;
+        // SAFETY: the parent descriptor and terminated filename stay live for the call.
+        let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), NO_LINK | flags) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: openat returned an owned descriptor.
+        Ok(unsafe { File::from_raw_fd(fd) })
+    };
+
+    let mut parent = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(root)?;
+    if check_root {
+        check(&parent, 0o022)?;
+    }
+    for component in directories {
+        parent = open_at(&parent, component, libc::O_DIRECTORY)?;
+        check(&parent, 0o022)?;
+    }
+    let file = open_at(&parent, name, libc::O_NONBLOCK)?;
+    check(&file, if private { 0o077 } else { 0o022 })?;
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("invalid file type"));
+    }
+    Ok(file)
+}
+
+/// Refuse owned evidence if its filesystem permissions cannot be verified.
+#[cfg(not(unix))]
+pub fn open_owned(
+    _: &Path,
+    _: &[&str],
+    _: &str,
+    _: bool,
+    _: bool,
+) -> std::io::Result<std::fs::File> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "file ownership cannot be verified",
+    ))
+}
+
+/// Read a record from an already checked file descriptor within the record size limit.
+pub fn read_opened(file: std::fs::File) -> std::io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    file.take(MAX_RECORD_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_RECORD_BYTES {
+        return Err(std::io::Error::other("run record exceeds size limit"));
+    }
+    Ok(bytes)
+}
+
 /// The JSON value of a record file, read within `MAX_RECORD_BYTES`.
 pub fn read_json(path: &Path) -> Result<Value, ReadError> {
     serde_json::from_slice(&read_bytes(path)?).map_err(|_| ReadError::Invalid)
@@ -55,23 +146,15 @@ pub fn read_bytes(path: &Path) -> Result<Vec<u8>, ReadError> {
         if !metadata.is_file() || metadata.len() > MAX_RECORD_BYTES {
             return Err(std::io::Error::other("invalid run record"));
         }
-        let mut bytes = Vec::new();
-        open_record(path)?
-            .take(MAX_RECORD_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
+        read_opened(open_record(path)?)
     };
-    let bytes = read().map_err(|error| {
+    read().map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             ReadError::Missing
         } else {
             ReadError::Invalid
         }
-    })?;
-    if bytes.len() as u64 > MAX_RECORD_BYTES {
-        return Err(ReadError::Invalid);
-    }
-    Ok(bytes)
+    })
 }
 
 /// The top-level `head_sha` of a record, also of one that is damaged after it.

@@ -70,6 +70,8 @@ The review citation filter skips implementation runs and origin receipts. Keeper
 A citation with review records on more than one candidate host is refused before any seat is credited, even when one candidate has a local chain directory.
 Each accepted seat carries serving provenance. Cards that require a witnessed seat reject CLI-reported identities, and votes without serving provenance supply no Keeper evidence.
 Keeper reports when the adapter cannot read an accepted writer vote for the batch.
+Local chain evidence requires regular writer and vote files owned by the Keeper user.
+The checked files and directories below the runs root reject symlinks and writes by group or other users.
 Ordinary and chain citations use the same serving-attempt check for quota-refused fallbacks.
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)

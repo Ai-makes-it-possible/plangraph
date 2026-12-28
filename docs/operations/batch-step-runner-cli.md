@@ -38,7 +38,9 @@ registered supervisor. The original request and state supply the arguments.
 The resumed supervisor uses the local host registry to verify the review
 repository and the saved run state to recover the pending landing step.
 Checkpoint version 2 stages the exact row bytes before publishing their digest.
-The supervisor and claim watcher read the published or staged bytes that
+The claim watcher uses the steps and brief paths from the admitted checkpoint,
+including paths supplied on the command line. The supervisor and claim watcher
+validate the same replay inputs and read the published or staged bytes that
 match the checkpoint digest. A restart finishes publishing staged bytes.
 The checkpoint must match the run ID and saved inputs. A version 1
 checkpoint is refused with its filename and an instruction to start a new

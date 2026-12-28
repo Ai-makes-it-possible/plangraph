@@ -118,6 +118,21 @@ fn run_record(path: &std::path::Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
+/// Save a witnessed batch vote from the fixture writer's host.
+fn batch_vote(fixture: &Fixture, run: &str, head: &str) {
+    let state = fixture.home().join(".local/state/plangraph");
+    let vote = json!({
+        "schema":1,"batch_id":"pick-fixture","writer_run_id":run,"repository":SLUG,
+        "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
+        "state":"accepted","head":head,"basis":{"head":head,"base":fixture.tip},
+        "writer_families":["anthropic"],"waiting":[],"witnesses":{"run-review":"witnessed"},
+        "seats":[{"computer":"fixture-origin","run_id":"run-review","served_family":"openai",
+            "served_model":"gpt-6.2-sol","from":fixture.tip,"through":head,"verdict":"ACCEPT",
+            "high":0,"med":0,"low":0,"guarded_paths":""}]
+    });
+    chain_record::import(&state, run, "fixture-origin", "vote.json", &vote, false).unwrap();
+}
+
 #[test]
 fn only_the_named_pull_request_is_queued() {
     let mut fixture = Fixture::new();
@@ -147,8 +162,6 @@ fn only_the_named_pull_request_is_queued() {
 /// A batch vote needs its own handover in every queueing mode.
 #[test]
 fn batch_vote_requires_the_same_run_head_and_pull() {
-    use chain_record::Vote;
-
     for selection in [Selection::None, Selection::Pull(1), Selection::Batches] {
         for case in ["missing", "other-run", "other-head", "other-pr", "exact"] {
             let mut fixture = Fixture::new();
@@ -171,15 +184,6 @@ fn batch_vote_requires_the_same_run_head_and_pull() {
                 .to_string(),
             )
             .unwrap();
-            let vote = json!({
-                "schema":1,"batch_id":"pick-fixture","writer_run_id":"run-batch","repository":SLUG,
-                "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1,
-                "state":"accepted","head":head,"basis":{"head":head,"base":fixture.tip},
-                "writer_families":["anthropic"],"waiting":[],"witnesses":{"run-review":"witnessed"},
-                "seats":[{"computer":"fixture-origin","run_id":"run-review","served_family":"openai",
-                    "served_model":"gpt-6.2-sol","from":fixture.tip,"through":head,"verdict":"ACCEPT",
-                    "high":0,"med":0,"low":0,"guarded_paths":""}]
-            });
             if case != "missing" {
                 let pr = if case == "other-pr" { 2 } else { 1 };
                 let handover_head = if case == "other-head" {
@@ -206,15 +210,7 @@ fn batch_vote_requires_the_same_run_head_and_pull() {
                 "number":1,"state":"open","merged":false,"draft":false,
                 "head":{"sha":head,"repo":{"full_name":SLUG}},"base":{"ref":"main","repo":{"full_name":SLUG}}
             }));
-            chain_record::import(
-                &state,
-                "run-batch",
-                "fixture-origin",
-                <Vote as chain_record::Step>::FILE,
-                &vote,
-                false,
-            )
-            .unwrap();
+            batch_vote(&fixture, "run-batch", &head);
             let tick = fixture.run_selected(true, selection, false).unwrap();
             let applied: Vec<_> = fixture
                 .calls
@@ -314,17 +310,59 @@ fn a_moved_handover_ends_after_two_ticks_and_needs_a_new_handover() {
         assert_eq!(ended["state"], "ended");
         assert_eq!(ended["reviewed_head"], old);
         assert_eq!(ended["replacement_head"], new);
+        batch_vote(&fixture, "run-batch", &old);
         assert_eq!(
             refusals(&tick(&mut fixture, &old, &original), 1),
-            ["head-moved"]
+            ["missing-handover"]
         );
         assert_eq!(run_record(&path), ended);
         assert!(applied(&fixture).is_empty());
 
         receipt(&fixture, "run-new", 1, &old, true, "2026-12-26T13:00:00Z");
+        batch_vote(&fixture, "run-new", &old);
         tick(&mut fixture, &old, &original);
         assert_eq!(applied(&fixture), [1]);
         assert_eq!(run_record(&path), ended);
+    }
+}
+
+/// An ended handover gives no authority over a newer head or a different run.
+#[test]
+fn an_ended_handover_does_not_displace_the_live_one_or_block_an_ordinary_vote() {
+    for selection in [Selection::None, Selection::Pull(1), Selection::Batches] {
+        let mut fixture = Fixture::new();
+        let old = fit(&mut fixture, 1);
+        let path = hand_over(&fixture, 1, &old, true);
+        let original = std::mem::take(&mut fixture.forge.pulls);
+        let new = fixture.pull(1, &[("src/replacement.txt", "replacement fixture\n")]);
+        fixture.review(&new, "openai", "VERDICT: PASS");
+        fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
+        for _ in 0..2 {
+            let moved = fixture.run_selected(true, selection, false).unwrap();
+            assert_eq!(refusals(&moved, 1), ["head-moved"]);
+        }
+        let ended = run_record(&path);
+        assert_eq!(ended["state"], "ended");
+
+        fixture.admission = Admission::Refuses;
+        let ordinary = fixture.run_selected(true, selection, false).unwrap();
+        assert_eq!(ordinary["pulls"][0]["head"], new);
+        assert_eq!(refusals(&ordinary, 1), ["deploy"]);
+        assert_eq!(
+            applied(&fixture).contains(&1),
+            selection != Selection::Batches
+        );
+        fixture.calls.clear();
+
+        let successor = receipt(&fixture, "run-new", 1, &new, true, "2026-12-26T13:00:00Z");
+        fixture.forge.pulls = original;
+        fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(old);
+        let returned = fixture.run_selected(true, selection, false).unwrap();
+        assert_eq!(returned["pulls"][0]["head"], new);
+        assert_eq!(refusals(&returned, 1), ["head-moved"]);
+        assert!(!successor.exists());
+        assert_eq!(run_record(&path), ended);
+        assert!(applied(&fixture).is_empty());
     }
 }
 

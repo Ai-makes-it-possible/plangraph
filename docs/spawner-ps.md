@@ -91,6 +91,7 @@ When a pull request head moves, the controller ends the old handover in its
 queue receipt and records the replacement head alongside the reviewed head.
 Admission maintenance publishes claim release notifications deferred by timed rollback.
 The writer vote carries serving provenance keyed by the seat run ID.
+For Keeper evidence, the local run and chain directories and the vote file must be owned by the Keeper user with group and other writes disabled.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

@@ -571,8 +571,9 @@ A `feed --once` that stops at a refused `plangraph.env` is recorded there too, a
 `oversight` still runs on the lines of that file that the reader accepts.
 
 On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) that cannot
-read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
-once two hourly runs see it.
+read a source or does not run. It follows the service's `render.env` and `land-queue.env`
+precedence. `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md) once two
+hourly runs see it.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl` and the status files kept from aged-out rows in

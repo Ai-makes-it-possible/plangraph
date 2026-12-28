@@ -153,7 +153,8 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 `queued-json`, `order-file`, `gate-paths`, `writer-families`, `token` or `enqueue`. `merge-runs`
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
 `landing.queue` reads `last.json` in act mode and the last timer tick in
-`shadow.jsonl` in shadow mode. It raises one alarm for an unreadable source or
+`shadow.jsonl` in shadow mode. It reads the mode from `render.env` and then
+applies `land-queue.env`, in service order. It raises one alarm for an unreadable source or
 a missing or stale tick. Live ticks own the refusal history.
 
 ## Native batch handovers
@@ -178,7 +179,9 @@ each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
 live observations of a move end the handover and let claim maintenance release the
-claim. A head needs a new handover after that, even if the reviewed head returns.
+claim. Ended handovers are excluded from duplicate selection. A batch vote still
+needs a live handover for its writer and head, even if the reviewed head returns.
+A replacement head with ordinary review evidence goes through the selected scope's usual checks.
 A saved merge also settles duplicate
 handovers if a fresh pull request read is unavailable. A failed merge group keeps
 its PR out of the queue and reports the available check or workflow evidence.

@@ -62,6 +62,64 @@ fn ordinary(root: &Path, request: &Value, review: &Value) -> Result<bool, String
     .map_err(|error| error.to_string())
 }
 
+/// Refuse untrusted evidence and every untrusted directory between it and the runs root.
+fn check_evidence_files(state: &Path, request: &Value) {
+    use pg_worker_core::executable_test_support::set_fixture_write_mode;
+    use std::{
+        fs,
+        os::unix::fs::{chown, symlink, MetadataExt},
+    };
+
+    let read = || {
+        serde_json::from_value::<Request>(request.clone())
+            .unwrap()
+            .read()
+    };
+    let writer = state.join("runs").join(WRITER);
+    let reader = state.join("runs").join(RUN);
+    for path in [
+        writer.join("record.json"),
+        writer.join("chain/vote.json"),
+        reader.join("record.json"),
+        reader,
+        writer.join("chain"),
+        writer,
+    ] {
+        let file = fs::File::open(&path).unwrap();
+        let info = file.metadata().unwrap();
+        let write_bits = info.mode() & 0o022;
+        for mask in [0o002, 0o020] {
+            set_fixture_write_mode(&file, write_bits | mask).unwrap();
+            assert!(read().is_err(), "group or other write access: {path:?}");
+            set_fixture_write_mode(&file, write_bits).unwrap();
+        }
+
+        let foreign = u32::from(info.uid() == 0);
+        match chown(&path, Some(foreign), None) {
+            Ok(()) => {
+                assert!(read().is_err(), "foreign owner: {path:?}");
+                chown(&path, Some(info.uid()), None).unwrap();
+            }
+            // A user namespace may have no mapping for the foreign UID.
+            Err(error) => assert!(
+                matches!(
+                    error.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::InvalidInput
+                ),
+                "cannot set fixture owner: {error}"
+            ),
+        }
+
+        let moved = path.with_extension("original");
+        fs::rename(&path, &moved).unwrap();
+        symlink(&moved, &path).unwrap();
+        assert!(read().is_err(), "symlink: {path:?}");
+        fs::remove_file(&path).unwrap();
+        fs::rename(&moved, &path).unwrap();
+        assert_eq!(read().unwrap()[0]["run_id"], RUN);
+    }
+}
+
 /// Read one live seat through both paths with each refusal independently applied.
 #[test]
 fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
@@ -213,6 +271,7 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
                 .read()
                 .unwrap();
             assert_eq!(unique[0]["run_id"], RUN);
+            check_evidence_files(state, &request);
             let mut ambiguous = request.clone();
             ambiguous["records"].as_array_mut().unwrap().push(json!([
                 "fixture-mirror", {"run_id":RUN,"role":"review","host":"fixture-mirror"}

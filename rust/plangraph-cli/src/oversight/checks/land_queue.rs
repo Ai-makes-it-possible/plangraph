@@ -7,15 +7,22 @@ pub(super) const ID: &str = "landing.queue";
 /// A tick older than this many seconds means the timer does not run.
 const SILENT: i64 = 600;
 
-/// Read a setting from the landing timer's override file or the shared environment.
+/// Resolve the landing service environment in the order of its EnvironmentFile entries.
 pub(super) fn settings(ctx: &Context<'_>) -> std::collections::BTreeMap<String, String> {
-    let file = ctx.home.join(".config/plangraph/land-queue.env");
-    ctx.probe
-        .read_file(&file)
-        .ok()
-        .flatten()
-        .and_then(|bytes| crate::env::parse(std::str::from_utf8(&bytes).ok()?).ok())
-        .unwrap_or_default()
+    let directory = ctx.home.join(".config/plangraph");
+    let mut settings = ctx.env.clone();
+    for name in ["render.env", "land-queue.env"] {
+        if let Some(file) = ctx
+            .probe
+            .read_file(&directory.join(name))
+            .ok()
+            .flatten()
+            .and_then(|bytes| crate::env::parse(std::str::from_utf8(&bytes).ok()?).ok())
+        {
+            settings.extend(file);
+        }
+    }
+    settings
 }
 
 /// Raise one alarm when the configured timer is silent or names an unreadable source.
@@ -23,7 +30,6 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let settings = settings(ctx);
     let act = settings
         .get("PG_LAND_QUEUE_MODE")
-        .or_else(|| ctx.env.get("PG_LAND_QUEUE_MODE"))
         .is_some_and(|mode| mode == "act");
     let dir = state::dir(ctx.home);
     let (file, tick) = if act {

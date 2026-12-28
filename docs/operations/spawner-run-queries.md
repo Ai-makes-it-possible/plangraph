@@ -62,7 +62,8 @@ refuses scoped fetches sent directly to its socket. Ordinary status, wait
 and run-result metadata queries need no result grant.
 
 The Unix owner reads trust and grant files relative to one verified directory
-descriptor. Unsupported permission models hold owner authorization. Retry a
+descriptor, using the same owner and symlink checks as Keeper's local evidence reader.
+Unsupported permission models hold owner authorization. Retry a
 signature-verifier availability error. An invalid assertion requires a fresh
 valid request. The checked answer has one unquoted HEAD field. Its verdict
 and head are verified again after redaction and on owner read-back.

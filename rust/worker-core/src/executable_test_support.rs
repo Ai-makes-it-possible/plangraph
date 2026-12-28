@@ -30,6 +30,19 @@ pub fn write_executable_with_mode(path: impl AsRef<Path>, body: impl AsRef<[u8]>
     publish(path.as_ref(), body.as_ref(), mode);
 }
 
+/// Set only group and other write bits on an open permission fixture.
+#[cfg(unix)]
+pub fn set_fixture_write_mode(file: &std::fs::File, write_bits: u32) -> io::Result<()> {
+    let mode = file.metadata()?.permissions().mode();
+    set_mode(file, (mode & !0o022) | (write_bits & 0o022))
+}
+
+/// Apply the fixture mode to its open descriptor.
+#[cfg(unix)]
+fn set_mode(file: &std::fs::File, mode: u32) -> io::Result<()> {
+    file.set_permissions(std::fs::Permissions::from_mode(mode))
+}
+
 /// Publish a script that can run without arguments or side effects, and probe its startup.
 pub fn write_ready_script(dir: &Path, name: &str, body: &str) -> PathBuf {
     let path = dir.join(name);
@@ -195,8 +208,7 @@ fn publish(path: &Path, body: &[u8], mode: u32) {
         .into_parts();
     file.write_all(body).unwrap();
     #[cfg(unix)]
-    file.set_permissions(std::fs::Permissions::from_mode(mode))
-        .unwrap();
+    set_mode(&file, mode).unwrap();
     #[cfg(not(unix))]
     let _ = mode;
     file.sync_all().unwrap();

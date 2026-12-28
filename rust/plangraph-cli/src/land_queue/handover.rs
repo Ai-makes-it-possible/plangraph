@@ -114,11 +114,11 @@ pub(super) fn read(
             .map_err(|error| error.to_string())
             .and_then(|entry| read_run(ctx, state, &entry.path()));
         match result {
-            Ok(Some(named)) => by_pr
+            Ok(Some(named)) if !named.ended() => by_pr
                 .entry(named.receipt.detail.number)
                 .or_default()
                 .push(named),
-            Ok(None) => {}
+            Ok(_) => {}
             Err(error) => {
                 eprintln!(
                     "land-queue: unreadable handover: {}",
@@ -278,6 +278,12 @@ impl Named {
     fn settled(&self) -> Option<&Receipt<LandingQueue>> {
         self.prior_for_head(self.head())
             .filter(|row| matches!(row.common.state.as_str(), "merged" | "refused" | "ended"))
+    }
+
+    /// An ended handover has no authority over the pull request or a replacement run.
+    fn ended(&self) -> bool {
+        self.settled()
+            .is_some_and(|row| row.common.state == "ended")
     }
 
     /// Recover the original enqueue time for the exact head.
@@ -701,55 +707,51 @@ pub(super) fn observe(
             continue;
         }
         let settled = handover.settled();
-        let row = if settled.is_some_and(|prior| prior.common.state == "ended") {
-            handover.row(Some("head-moved"), false)
-        } else {
-            match handover.forge_state(ctx, world, sources) {
-                Ok(Observation::Pending) => {
-                    let refusal = settled
-                        .and_then(|prior| prior.common.reason.as_deref())
-                        .or_else(|| {
-                            candidates
-                                .iter()
-                                .any(|row| row.number == number && row.head != handover.head())
-                                .then_some("head-moved")
-                        });
-                    let Some(refusal) = refusal else { continue };
-                    handover.row(Some(refusal), false)
-                }
-                Ok(Observation::Report(row)) => row,
-                Ok(Observation::Moved(head)) => {
-                    let run = &handover.receipt.common.writer_run_id;
-                    let repeated = last
-                        .as_ref()
-                        .and_then(|last| last["pulls"].as_array())
-                        .into_iter()
-                        .flatten()
-                        .any(|row| {
-                            row["pr"] == number
-                                && row["head"] == handover.head()
-                                && row["moved_handover"] == run.as_str()
-                        });
-                    let ended = repeated
-                        .then(|| {
-                            handover.publish_queue(
-                                ctx,
-                                "ended",
-                                Some("head-moved"),
-                                LandingQueue {
-                                    landing: handover.receipt.detail.clone(),
-                                    replacement_head: Some(head),
-                                },
-                            )
-                        })
-                        .transpose();
-                    match ended {
-                        Ok(_) => handover.moved_row(),
-                        Err(error) => handover.unreadable(ctx, &error, unread),
-                    }
-                }
-                Err(error) => handover.unreadable(ctx, &error, unread),
+        let row = match handover.forge_state(ctx, world, sources) {
+            Ok(Observation::Pending) => {
+                let refusal = settled
+                    .and_then(|prior| prior.common.reason.as_deref())
+                    .or_else(|| {
+                        candidates
+                            .iter()
+                            .any(|row| row.number == number && row.head != handover.head())
+                            .then_some("head-moved")
+                    });
+                let Some(refusal) = refusal else { continue };
+                handover.row(Some(refusal), false)
             }
+            Ok(Observation::Report(row)) => row,
+            Ok(Observation::Moved(head)) => {
+                let run = &handover.receipt.common.writer_run_id;
+                let repeated = last
+                    .as_ref()
+                    .and_then(|last| last["pulls"].as_array())
+                    .into_iter()
+                    .flatten()
+                    .any(|row| {
+                        row["pr"] == number
+                            && row["head"] == handover.head()
+                            && row["moved_handover"] == run.as_str()
+                    });
+                let ended = repeated
+                    .then(|| {
+                        handover.publish_queue(
+                            ctx,
+                            "ended",
+                            Some("head-moved"),
+                            LandingQueue {
+                                landing: handover.receipt.detail.clone(),
+                                replacement_head: Some(head),
+                            },
+                        )
+                    })
+                    .transpose();
+                match ended {
+                    Ok(_) => handover.moved_row(),
+                    Err(error) => handover.unreadable(ctx, &error, unread),
+                }
+            }
+            Err(error) => handover.unreadable(ctx, &error, unread),
         };
         rows.push(row);
         observed.insert(number);

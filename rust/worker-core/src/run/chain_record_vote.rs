@@ -118,14 +118,37 @@ impl Step for Vote {
 
 /// Read an owner-bound vote, checking any head already observed on the writer record.
 pub fn review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+    read_review_vote(writer, |run, owner| read_bound::<Vote>(state, run, owner))
+}
+
+/// Read a vote under the same filesystem trust rules as the Keeper's spawner records.
+pub fn trusted_review_vote(state: &Path, writer: &Value) -> io::Result<Option<Receipt<Vote>>> {
+    read_review_vote(writer, |run, owner| {
+        let file = record_file::open_owned(
+            &state.join("runs"),
+            &[run, "chain"],
+            Vote::FILE,
+            false,
+            false,
+        );
+        decode_receipt(file, run, Some(owner))
+    })
+}
+
+/// Apply the same provenance and exact-head checks to every vote reader.
+fn read_review_vote(
+    writer: &Value,
+    read: impl FnOnce(&str, Option<&str>) -> io::Result<Option<Receipt<Vote>>>,
+) -> io::Result<Option<Receipt<Vote>>> {
     if writer["role"] != "implement" {
         return Err(io::Error::other("chain vote requires a writer run"));
     }
     let run = writer["run_id"]
         .as_str()
-        .ok_or_else(|| io::Error::other("writer run id is missing"))?;
+        .filter(|run| record::valid_run_id(run))
+        .ok_or_else(|| io::Error::other("writer run id is invalid"))?;
     let owner = writer_owner(writer)?;
-    let vote = read_bound::<Vote>(state, run, owner)?;
+    let vote = read(run, owner)?;
     let head = writer["final_head"]
         .as_str()
         .or(writer["head_sha"].as_str());
