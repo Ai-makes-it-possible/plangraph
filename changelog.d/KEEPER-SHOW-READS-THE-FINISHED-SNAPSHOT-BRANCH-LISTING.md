@@ -1,0 +1,1 @@
+- Keeper checks every local and remote-tracking branch in large checkouts and refuses merge closes when the post-fetch listing fails or an unmerged matching branch name is outside its accepted syntax.

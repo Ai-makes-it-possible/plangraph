@@ -13,6 +13,11 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
+Merge-close lane evidence uses a branch listing taken after the close's fetch.
+The listing covers all local and remote-tracking branches. Malformed or failed
+listings leave lane evidence unknown. A matching branch name outside Keeper's
+accepted ref syntax also leaves the item's lanes unknown when its tip is unmerged.
+
 ## Plain merges without a pull request
 
 A peer project can let its plain merges land items. See

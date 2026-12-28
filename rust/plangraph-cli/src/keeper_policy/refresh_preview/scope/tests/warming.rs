@@ -69,10 +69,15 @@ def landings(self, project, commits, **kwargs):
 def refs(git, repo, *_args, **_kwargs):
     lane_reads[repo] += 1
     names = ("refs/heads/lane/item-00", "refs/remotes/origin/lane/item-00")
-    # The legacy reader resolves a branch lacking an object ID in the listing.
-    if repo == repos["demo"]:
+    # Native warming supports the legacy partial listing. The close checks get full listings.
+    if repo == repos["demo"] and lane_reads[repo] == 1:
         return names[:1], {"origin"}, {}, {}
-    return names, {"origin"}, {names[1]: git.ref_commit(repo, names[0])}, {}
+    if repo == repos["demo"]:
+        return names[:1], {"origin"}, {names[0]: git.ref_commit(repo, names[0])}, {}
+    shas = {names[1]: git.ref_commit(repo, names[0])}
+    if lane_reads[repo] > 1:
+        shas[names[0]] = shas[names[1]]
+    return names, {"origin"}, shas, {}
 def origin(git, repo, args):
     if lane_reads[repo] and args == ["remote", "get-url", "origin"]:
         return "https://github.com/fixture/repo"

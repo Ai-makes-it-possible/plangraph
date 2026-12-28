@@ -27,7 +27,8 @@ pub(super) fn warm<'py>(
     };
     let reference = repo_ref.tuple_at(1)?;
     let reference = py.decode(&reference)?;
-    let refs = sources.method("_refs", &[git, &repo])?;
+    let fresh = py.module("builtins")?.attr("True")?;
+    let refs = sources.method("_refs", &[git, &repo, &fresh])?;
     if !refs.truth()? {
         return Ok(());
     }

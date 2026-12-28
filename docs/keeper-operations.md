@@ -38,6 +38,9 @@ the [lift reference](keeper/lift.md).
 [incidents on done items](keeper/regression-items.md).
 `plangraph keeper-policy question-report` lists the open questions that lack a part.
 
+The native merge scan warms hosted lane evidence from a fresh branch listing
+after its repository fetch.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
