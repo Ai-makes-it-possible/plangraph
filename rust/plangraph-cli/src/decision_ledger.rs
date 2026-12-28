@@ -1,4 +1,4 @@
-//! Import and export the decision log through the Keeper's append-only ledger.
+//! Select an authority for decisions and transfer the protected log through the Keeper.
 pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets};
 use crate::{keeper_events::Client, land::finish_row};
 use serde::{Deserialize, Serialize};
@@ -8,10 +8,11 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
+mod text;
 pub(crate) mod transfer;
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
-const USAGE: &str = "usage: plangraph decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial]";
+const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial]";
 
 /// A physical row, with its identifier and project cell exactly where the log puts them.
 pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {
@@ -62,12 +63,13 @@ pub(crate) struct Import {
     pub next_id: i64,
 }
 
-/// Dispatch the three decision CLI verbs.
+/// Dispatch the decision CLI verbs.
 pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
     let result = match args.split_first() {
         Some((verb, _)) if verb == "record" => return crate::decision_record::run(env, args),
         Some((verb, rest)) if verb == "import" => transfer::import(env, rest),
         Some((verb, rest)) if verb == "export" => transfer::export(env, rest),
+        Some((verb, rest)) if verb == "text" => text::run(env, rest),
         _ => Err(USAGE.into()),
     };
     match result {
@@ -134,6 +136,12 @@ pub(crate) fn read_response(
     let result: Value = client
         .get_bounded(&format!("v1/decision_document{query}"), DOCUMENT_LIMIT)
         .map_err(|error| format!("Keeper decision source, profile {profile}: {error}"))?;
+    validate_response(&result, profile, partial)?;
+    Ok(result)
+}
+
+/// Check a ledger reply's source and visibility before using any of its fields.
+fn validate_response(result: &Value, profile: &str, partial: bool) -> Result<(), String> {
     if result["source"] != "keeper" {
         return Err(format!("Keeper decision source, profile {profile}: Keeper is not serving the ledger as its decision source"));
     }
@@ -144,7 +152,7 @@ pub(crate) fn read_response(
     {
         return Err(format!("Keeper decision source, profile {profile}: decision document is partial or missing visibility information"));
     }
-    Ok(result)
+    Ok(())
 }
 
 /// Load decisions for an authority check, refusing a stale, partial or unreadable Keeper.

@@ -745,8 +745,9 @@ writers = 2                    # at the same time, parked writers included
 projects = ["plangraph"]
 ```
 
-The number alone permits nothing. The row of that decision in the log named by
-`PLANGRAPH_BASE_DECISIONS_FILE` (set it in `plangraph.env`) must hold
+The number alone permits nothing. The row comes from the protected log named by
+`PLANGRAPH_BASE_DECISIONS_FILE` with the log source, or from the complete Keeper
+document with the Keeper source. It must hold
 `Feeder-Live: <host id> <full commit id>` for this computer, and the installed
 release must be that commit or a later one on main. See
 [live starts](../../docs/writer-feeder.md#live-starts).

@@ -12,6 +12,7 @@ Get lane owners and merge targets from the lane handoff or keeper item.
 # Router core (`ROUTER_SESSION_NAME`, L0)
 
 You route, judge and log. You never do project work. Rules in force: `DECISIONS.md` (read §1–§5, §9 once per session).
+Read cited rows with `plangraph decision text --data-repo "$ROUTER_HOME/.." D-ID`.
 The order of the projects is the one `plangraph owner order` prints, first is most important.
 
 ## For every incoming item, pick ONE row
@@ -61,12 +62,18 @@ reply that lists what was applied and what was refused.
    `plangraph router go-row INPUT.json`. It refuses, naming the part, when a head is not 40
    hex, CI is not green, a part has fewer than two seats, a family is missing, a reviewer family
    is the writer's or two seats share one (families compare as keeper families: gpt and openai are one) or share a review file, or a review file is missing, names another head than
-   the part's, does not end in `VERDICT: ACCEPT` or has no `FILES READ` line naming files. It prints the one GO row in the decisions-log columns (`| ID | project |
+   the part's, does not end in `VERDICT: ACCEPT` or has no `FILES READ` line naming files. It prints the one GO row in the decision table columns (`| ID | project |
    decision | by | why |`, the GO and its `GO-HEAD` in the decision cell, the per-part evidence table in
-   the why cell); add that row to the decisions file in one commit.
-3. **Grants for several lanes.** `plangraph router grant-rows INPUT.json OUT` writes one decisions-log row per
-   grant (lane, grantee, scope; the input names the project) under one D-id into one row file; the grants land in one
-   decision PR. A lane listed twice refuses the file.
+   the why cell). With the log source, land that row in one decision PR. With the
+   Keeper source, submit its project, decision, by and why cells as
+   `project`, `text`, `by` and `why` to `POST /v1/decision_rows` as the router
+   with `kind = "go"`, and use the returned D-id.
+3. **Grants for several lanes.** `plangraph router grant-rows INPUT.json OUT` validates the
+   batch and writes one row per grant (lane, grantee, scope; the input names the project).
+   A lane listed twice refuses the file. With the log source, land the rows under
+   one D-id in one decision PR. With the Keeper source, publication of this
+   shared-ID grant format requires a separate implementation. Hold that batch
+   before publication.
 4. **Asks to plan-order.** Related asks go as one group: `plangraph router ask-group INPUT.json`
    prints one numbered message (`ASK-GROUP <to> | <topic> | N item(s)`, one line per item).
    Send it as one message, not N.
@@ -75,7 +82,7 @@ Single items stay single: this section is for two or more. Read each command's r
 answer; never edit its output to pass.
 
 ## Logging (after every decision)
-1. Row in `docs/decisions-log.md` (newest first): id, project, decision, by, why/evidence.
+1. Record ordinary rulings with `plangraph decision record --data-repo "$ROUTER_HOME/.." --project PROJECT --by AUTHOR --text DECISION --why EVIDENCE`. Use the returned D-id.
 2. Matching rule edit in `DECISIONS.md` if a rule changes.
 3. One `CHANGELOG.md` line.
 4. Operator steps → `QUESTIONS.md` (open only); done/answered → `ANSWERS.md` (never delete).

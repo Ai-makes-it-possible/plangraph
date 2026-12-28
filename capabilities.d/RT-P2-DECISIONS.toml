@@ -1,3 +1,6 @@
+["plangraph decision text"]
+documentation = "docs/decision-record.md#read-decision-text"
+
 ["plangraph decision import"]
 documentation = "docs/decision-record.md#import-and-export"
 

@@ -15,7 +15,7 @@ use repo::{first_line, Repo};
 
 pub const USAGE: &str = "usage: plangraph decision record --project NAME --by NAME --text TEXT [--why TEXT] [--data-repo DIR]";
 /// The environment's data repository, when `--data-repo` is absent.
-const DATA_REPO_ENV: &str = "PLANGRAPH_DATA_REPO";
+pub(crate) const DATA_REPO_ENV: &str = "PLANGRAPH_DATA_REPO";
 const WORKFLOW_ENV: &str = "PG_LAND_DATA_WORKFLOW";
 /// How long one call waits for the checks of its pull request.
 const DEADLINE: Duration = Duration::from_secs(30 * 60);

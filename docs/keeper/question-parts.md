@@ -30,7 +30,7 @@ beside it. An entry of `choices.refs` is read as written, without space around i
 | Form | Opens when |
 |---|---|
 | `item:project:ID`, `item:ID`, `project:ID` | the item exists (old names count; an item does not count for itself) |
-| `decision:D-12`, `D-12` | the decisions log holds the row |
+| `decision:D-12`, `D-12` | the configured decision source holds the row |
 | `doc:path`, `doc:repository:path` | the file is on origin's default branch, or on the local one where the clone has none of origin's |
 | `pr:12`, `#12`, `pr:repository#12` | the repository's remote has the pull request head |
 

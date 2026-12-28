@@ -368,10 +368,9 @@ want short prompts (TPM caps), sambanova legs are $5-credit overflow.
 omniroute simulate --combo l1-orchestrator            # shows the resolved fallback tree
 ```
 
-The ref must name an artefact that EXISTS — a decisions-log line, a QUESTIONS/ANSWERS
-item, a worker record — not merely look like one; `--go-offline` waives the lookup and
-logs it. What each shape is checked against is in
-[the GO reference](../configuration/README.md#the-go-reference).
+The verifier checks a D-id against the configured decision source, an OS item
+against QUESTIONS/ANSWERS or a run ID against its worker record. `--go-offline`
+waives the lookup and logs it. See the [OmniRoute deployment guide](../README.md).
 
 ```powershell
 .\deploy\omniroute\apply.ps1

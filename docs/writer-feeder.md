@@ -403,9 +403,9 @@ proposal behavior until they declare `writer_models`.
 
 ## Operations
 
-With `PLANGRAPH_BASE_DECISIONS_FILE` unset or empty, the live grant uses the
-site's `keeper.decision_source`. The `log` source holds with
-`decision_log_unconfigured`. The `keeper` source reads `/v1/decision_document`
+The live grant uses the site's `keeper.decision_source`. The `log` source holds
+with `decision_log_unconfigured` when `PLANGRAPH_BASE_DECISIONS_FILE` is unset
+or empty. The `keeper` source reads `/v1/decision_document`
 and requires a complete document from the Keeper ledger. Configuration or read
 failures, including withheld rows, hold with `decision_unreadable`. The row
 check holds with `decision_missing`, `decision_ambiguous`, or

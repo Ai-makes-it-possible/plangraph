@@ -76,6 +76,17 @@ pub(crate) fn remote_floor(repo: &Path, timeout: Duration) -> Result<u64, String
 
 /// Read the data origin with the caller's credential helpers and bounded, private diagnostics.
 pub(crate) fn data_origin(repo: &Path, args: &[&str], timeout: Duration) -> Result<String, String> {
+    String::from_utf8(data_origin_bytes(repo, args, timeout)?)
+        .map(|stdout| stdout.trim().to_owned())
+        .map_err(|_| "data origin returned an unreadable answer".into())
+}
+
+/// Read exact bytes through the same bounded Git command used for origin metadata.
+pub(crate) fn data_origin_bytes(
+    repo: &Path,
+    args: &[&str],
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
     let mut git = remote_auth::git_command(repo, None);
     git.env("LC_ALL", "C")
         .env_remove("SSH_ASKPASS")
@@ -103,9 +114,7 @@ pub(crate) fn data_origin(repo: &Path, args: &[&str], timeout: Duration) -> Resu
     if !output.status.success() {
         return Err(origin_failure(output.status.code(), &output.stderr).into());
     }
-    String::from_utf8(output.stdout)
-        .map(|stdout| stdout.trim().to_owned())
-        .map_err(|_| "data origin returned an unreadable answer".into())
+    Ok(output.stdout)
 }
 
 /// Translate Git's transport diagnostics without returning server text, URLs or credentials.

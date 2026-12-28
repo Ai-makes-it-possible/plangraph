@@ -1,12 +1,30 @@
 # Decision rows
 
+## Read decision text
+
+```
+plangraph decision text [--data-repo DIR] [D-ID...]
+```
+
+Read the complete decision document from the configured source. With `log`,
+the command fetches protected main from the data repository's origin using the
+caller's noninteractive Git credentials. `--data-repo` defaults to
+`PLANGRAPH_DATA_REPO`. With `keeper`, the command reads the complete document
+from the Keeper and accepts `--data-repo` for compatibility.
+
+Pass exact IDs, such as `D-209`, to print only those rows, once each in document
+order. The output preserves the original bytes, including withdrawn rows and
+line endings. A missing or ambiguous ID, a partial document or an unavailable
+source fails with a diagnostic and empty stdout. Use the relevant GO or waiver
+gate to check whether a row still authorizes an action.
+
 ## Decision record
 
 ```
 plangraph decision record --project NAME --by NAME --text TEXT [--why TEXT] [--data-repo DIR]
 ```
 
-One row `| D-N | project | text | by | why |` becomes the newest entry of
+With the default `log` source, one row `| D-N | project | text | by | why |` becomes the newest entry of
 `router/docs/decisions-log.md` in the data repository. `--data-repo` defaults to
 `PLANGRAPH_DATA_REPO`; an empty value is refused. The command prints `D-N on main <commit>` and exits 0, or
 `D-N not on main: <reason>` and exits 1.
@@ -16,7 +34,7 @@ The values are refused, never escaped (exit 2): each is one line without `|`, `G
 written by the landing commands only. A row the readers of the log would not count, for
 example one inside a code fence, is refused before an id is taken.
 
-## Ids and repeated calls
+## Ids and repeated calls with the log source
 
 An id is reserved by creating `refs/decision-ids/D-N` on the data remote, which succeeds
 for one caller only. The reservation holds a digest of the four values without the space
@@ -72,7 +90,7 @@ use a credential with full decision visibility for a landing authority check.
    `decision_source = "keeper"` under `[keeper]` in every client's `site.toml`.
    The Keeper checks each row on origin's main against the ledger before serving.
    The Keeper document supplies decision evidence and rule 3.37.
-   Feeder grants, owner incidents, oversight and OmniRoute use the Keeper even when
+   Feeder grants, owner incidents, oversight's operator-order check and OmniRoute use the Keeper even when
    `PLANGRAPH_BASE_DECISIONS_FILE`, `PG_OVERSIGHT_DECISIONS_LOG` or `AUTOOS_DECISIONS_LOG`
    is set. The Python spawn-base waiver gate still reads the protected Git log.
    After cutover it can use an existing waiver for the exact base and origin commits

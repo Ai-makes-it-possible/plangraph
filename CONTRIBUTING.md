@@ -420,7 +420,9 @@ Unset or empty `PG_DATA_DIR` refuses with `PG_DATA_DIR_UNSET`; no path is guesse
 The TSV's first two columns are decision id and source (`OPERATOR`, case insensitive);
 headers and extra columns are allowed. Missing or unreadable authority refuses the
 exception. Explicit pin flags still refuse, and the served model must be witnessed
-and the completion HEAD bound (D-5874). Rust regressions:
+and the completion HEAD bound (D-5874). Move this lookup to the configured
+decision source before relying on new operator orders or withdrawals after
+cutover. Rust regressions:
 `cargo test --manifest-path rust/Cargo.toml -p pg-policy --test seat_operator_order`.
 Seat records bind manual `tools/seat_verdict.py --key` posting to their recorded `item_key`; a different key or an explicit null is refused before token reads or network I/O. Historical records without a proven admission binding can be inspected and are surfaced for routing recovery before delivery. A review record with a checkout `head_sha` can use the head-bound record path even when response artifacts are present. Card/environment identity validation never infers a target from prompt text. Record-derived review text uses a completed OpenCode step or Claude result from `live.log` and also accepts plain-text logs. The verifier refuses fabricated tool-call markup in replies from tool-less seats with `toolless_tool_markup`. The final `VERDICT` line follows the ending rules in F8 (D-3420). Lifecycle events decide event mode: at least one JSON object with `type` equal to `step_start` or `step_finish` and an object-valued `part` is required; `text`/`tool_use` lines, quoted JSON and other typed objects alone leave a plain-text log unchanged. `codex` names the openai family in both family tables (`tools/seat_verdict.py` and `src/plangraph/review/family.py`, kept equal by a test).
 The `evidence.json` path applies the same refusal to every supplied `item_key` or `key`, including explicit nulls and conflicting aliases; evidence without either identity field retains the legacy manual path. Reviewer tokens belong to the seat's model family, not the `--writer-family` being reviewed.

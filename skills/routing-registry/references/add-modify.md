@@ -126,10 +126,9 @@ bash deploy/omniroute/apply.sh --go <ref> --go-sha <sha>
   (`YYYYMMDD-HHMMSS-…`), a decision id (`D-<n>`), or an OS-`<n>` item.
 - `--go-sha <sha>` is this checkout's `git rev-parse HEAD`, so the GO covers
   the exact code being applied.
-- The gate also proves the ref **exists** (decisions log, QUESTIONS/ANSWERS for
-  OS items, a worker record for a run id) via
-  `plangraph omniroute-go verify-ref` — one implementation every gate on
-  this rule calls. `--go-offline` is the operator's declared exception
+- `plangraph omniroute-go verify-ref` checks a D-id against the configured
+  decision source, an OS item against QUESTIONS/ANSWERS or a run id against its
+  worker record. `--go-offline` is the operator's declared exception
   (`GO-OFFLINE: <ref> unverified`; the sha is still verified).
 - `--dry-run` and `--drift` need no GO; a `--go` there is only echoed. The
   first line a gated run prints is `GO: <ref> sha=<sha>`.

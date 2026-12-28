@@ -20,13 +20,15 @@ Proof rules (D-5053): fetch and immutable proof outside the write transaction; o
 * Matching `decision` evidence (`ref.id` equals the requested D-id) must be
   attached to the item's current epoch. The authoritative row is checked
   directly, rather than trusting the evidence's cached verification flag.
-* The verifier resolves the configured `decisions` repository, fetches
-  `origin main`, resolves its commit SHA, and reads `SHA:router/docs/decisions-log.md`.
+* With the log source, the verifier fetches the configured `decisions`
+  repository's `origin main` and pins its decision log to a commit. With the
+  Keeper source it reads the ledger at a pinned import and sequence.
   Exactly one line must begin `| D-5024 |`, and that row must contain the exact,
   case-sensitive whole token `CLOSE project:ID` for this item. For example,
   `CLOSE demo:AB` cannot close `demo:A`. Local edits and other branches do not count;
   the legacy `Closes:` syntax is not this form's proof.
-* The row's SHA-256 (UTF-8 bytes, without its line ending) binds to that fetched commit (D-5053), even if origin/main later moves; no in-lock Git re-read. Authorization, epoch, unlocked state and eligible evidence/tier
+* The row's SHA-256 (UTF-8 bytes, without its line ending) binds to the fetched
+  commit, base import or Keeper row sequence. Authorization, epoch, unlocked state and eligible evidence/tier
   are rechecked under the lock. Mixed evidence is refused even when its commit proof passes.
 
 Success sets `state=done`, records the caller as `reviewer`, and appends the
@@ -74,7 +76,7 @@ The item's project supplies the default repository. A `Merge-Repo: <project>`
 line in the item's note or description selects another registered repository.
 For that repository, a GO row that names the item can also prove the PR directly
 by matching its number and second-parent head to a merge on the default ref.
-The existing decisions index must verify the D-id; only its DECISION cell
+The configured decision source must verify the D-id. Its DECISION cell
 authorizes, beginning with `GO <head>` (8+ hex prefix, optional backticks) or
 `GO #PR ... GO-HEAD <sha40>`, optionally prefixed by `(HH:MMZ, date -u)`.
 The PR number may be backticked or followed by punctuation (for example,

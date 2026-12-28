@@ -224,9 +224,10 @@ those bindings changes.
 
 Run `plangraph land-train go-collect` with the proof arguments from `land-train verify` and
 `--pr N --ci-run ID --attempt N --data-repo DIR --evidence-out FILE`. The repository comes from the
-train checkout's origin. The data checkout supplies the decisions log at its forge's current main
-commit. The collector fetches the pinned object if the local checkout lacks it and rechecks the
-forge tip after reading. With `--item KEY --review-run ID`, the collector
+train checkout's origin. With the log source, the collector reads the protected
+log at the forge's current main commit, fetching the object as needed, and
+rechecks the tip after reading. With the Keeper source, it reads the authoritative
+document and authenticated GO IDs together. With `--item KEY --review-run ID`, the collector
 checks the delta seat with the same verifier as `land-train admit`. Without a review run it records
 the missing admission so failed or pending CI can still be inspected.
 
@@ -391,10 +392,10 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    twin contributes only the qualified key. A surviving bare key without a twin refuses the close
    and names the commit to inspect.
 2. It writes the GO row `GO #<pr> GO-HEAD <head> merged as <merge> (CI <run> green[; note])
-   GO-KEYS [...]` with the next free `D-<n>` (the highest in the data repository's decisions log
-   and changelog, plus one) and checks the cell with the keeper's `go-row check --repo --head
+   GO-KEYS [...]` and checks the cell with the keeper's `go-row check --repo --head
    --exclude <previous main>`, which must answer `accept`.
-3. With `--apply` and the default source, it commits the row and changelog on `land/d<n>-go-<pr>`
+3. With `--apply` and the default source, it assigns the highest ID in the
+   decision log and changelog plus one, then commits the row and changelog on `land/d<n>-go-<pr>`
    in a temporary data worktree and merges the pull request after `--data-workflow` turns green.
    With the Keeper source, it confirms the active row or appends it and reads it back.
    A later withdrawal or supersession removes the earlier GO from finish selection in either source.

@@ -37,5 +37,5 @@ A quiet beat is ONE line (thin router, D-228). Never read whole inbox files.
    - gateway steps: the gateway's owning L1 (DECISIONS 4.5).
    - server, tailnet, firewall: the remote-host L1 named in the fleet inventory.
    - Questions: skill `route-question`.
-4. **Log**: a verified outcome goes into docs/decisions-log.md (D-NNN, newest first) and, if it changes a rule, into DECISIONS.md, a CHANGELOG.md line, and the card line it changes. Run `bin/sync-memory-graph --load`. Commit and push.
+4. **Log** the verified outcome with `plangraph decision record --data-repo "$ROUTER_HOME/.." --project PROJECT --by AUTHOR --text DECISION --why EVIDENCE`. Use its D-id. If it changes a rule, update DECISIONS.md, CHANGELOG.md and the affected card line. Run `bin/sync-memory-graph --load`. Commit and push those file edits.
 5. A classifier refusal is never relayed or worked around. It becomes an OS-NN step with the exact line for the operator to type in the acting session.

@@ -2,6 +2,7 @@
 use super::accept::{self, AcceptGate};
 use super::finish::{self, Finish, Host, RealHost};
 use super::finish_row::{self as rows, DECISIONS_LOG};
+use super::go_publish_snapshot::{decision_snapshot, decision_tip, DATA_GIT_TIMEOUT};
 use super::go_verify::{self, Computed, Evidence, Pins, Replay};
 use super::tick_forge::{Forge, LandingForge};
 use super::train::{Manifest, PartIn};
@@ -12,13 +13,6 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::Duration;
-
-const DATA_GIT_TIMEOUT: Duration = Duration::from_secs(60);
-
-#[path = "go_publish_snapshot.rs"]
-mod snapshot;
-use snapshot::{decision_snapshot, decision_tip};
 
 /// Collect actual READY, replay, CI and item evidence and publish through the existing data PR path.
 pub(super) fn run(

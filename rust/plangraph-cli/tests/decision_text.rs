@@ -1,0 +1,243 @@
+use serde_json::{json, Value};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    net::{Ipv4Addr, TcpListener},
+    path::Path,
+    process::{Command, Output},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LOG: &str = "router/docs/decisions-log.md";
+const ROW: &str = "| D-42 | demo |  original  | router |  \n";
+const DOCUMENT: &str = concat!(
+    "# Decisions\n\n| id | project | decision | by | why |\n|---|---|---|---|---|\n",
+    "| D-43 | demo | Withdraws D-42 | router | |\n",
+    "| D-42 | demo |  original  | router |  \n",
+    "| D-41b | demo | historical suffix |\n",
+    "~~~\n| D-42 | demo | example only |\n~~~\n",
+    "| D-41 | demo | older |"
+);
+
+/// Run the real CLI with isolated site and login settings.
+fn cli(home: &Path, settings: &[(&str, &str)], args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_plangraph"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap())
+        .env("HOME", home)
+        .envs(settings.iter().copied())
+        .args(["decision", "text"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// Create a local protected remote whose clone has stale tracking and worktree bytes.
+fn data_repo(root: &Path, document: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+    let git = |dir: &Path, args: &[&str]| {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@example.invalid",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+    };
+    git(root, &["init", "--bare", "origin.git"]);
+    git(root, &["init", "-b", "main", "data"]);
+    let repo = root.join("data");
+    fs::create_dir_all(repo.join(LOG).parent().unwrap()).unwrap();
+    fs::write(repo.join(LOG), "stale\n").unwrap();
+    git(&repo, &["add", LOG]);
+    git(&repo, &["commit", "-m", "stale"]);
+    git(&repo, &["remote", "add", "origin", "../origin.git"]);
+    git(&repo, &["push", "origin", "main"]);
+    git(
+        &repo,
+        &["clone", "-b", "main", "../origin.git", "../reader"],
+    );
+    fs::write(repo.join(LOG), document).unwrap();
+    git(&repo, &["commit", "-am", "protected bytes"]);
+    git(&repo, &["push", "origin", "main"]);
+    (root.join("reader"), root.join("origin.git"))
+}
+
+/// Run the CLI against the selected Keeper endpoint.
+fn keeper_cli(root: &Path, url: &str, args: &[&str]) -> Output {
+    let token = root.join("token");
+    let site = root.join("site.toml");
+    fs::write(&token, "fixture-token").unwrap();
+    fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+    cli(
+        root,
+        &[
+            ("PG_URL", url),
+            ("PG_TOKEN_FILE", token.to_str().unwrap()),
+            ("PLANGRAPH_SITE_CONFIG", site.to_str().unwrap()),
+        ],
+        args,
+    )
+}
+
+/// Serve one isolated response to the real client's document route.
+fn keeper(root: &Path, response: Value, args: &[&str]) -> Output {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let end = Instant::now() + Duration::from_secs(3);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(Instant::now() < end, "no decision document request");
+                    thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => panic!("{error}"),
+            }
+        };
+        stream.set_nonblocking(false).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut reader = BufReader::new(&mut stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        assert_eq!(line.trim_end(), "GET /v1/decision_document HTTP/1.1");
+        loop {
+            line.clear();
+            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let body = response.to_string();
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    });
+    let output = keeper_cli(root, &url, args);
+    server.join().unwrap();
+    output
+}
+
+/// Fixture for a view with explicit visibility information.
+fn document(text: &str, partial: bool) -> Value {
+    json!({"source":"keeper", "document":text, "partial":partial, "withheld":0})
+}
+
+/// Check the failure never emits any of the requested bytes.
+fn refused(output: Output, reason: &str) {
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains(reason), "{stderr}");
+}
+
+const ROW_CASES: &[(&[&str], &str)] = &[
+    (&[], DOCUMENT),
+    (&["D-42", "D-42"], ROW),
+    (
+        &["D-41b", "D-42"],
+        concat!(
+            "| D-42 | demo |  original  | router |  \n",
+            "| D-41b | demo | historical suffix |\n"
+        ),
+    ),
+    (&["D-41"], "| D-41 | demo | older |"),
+];
+
+/// Read exact origin bytes, including an original row named by a withdrawal.
+#[test]
+fn origin_preserves_exact_document_and_selected_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, _) = data_repo(root.path(), DOCUMENT);
+    let path = repo.to_str().unwrap();
+    for &(ids, expected) in ROW_CASES {
+        let args = [&["--data-repo", path][..], ids].concat();
+        let log = cli(root.path(), &[], &args);
+        assert!(log.status.success(), "{log:?}");
+        assert_eq!(log.stdout, expected.as_bytes());
+    }
+    let log = cli(root.path(), &[("PLANGRAPH_DATA_REPO", path)], &[]);
+    assert!(log.status.success(), "{log:?}");
+    assert_eq!(log.stdout, DOCUMENT.as_bytes());
+}
+
+/// Check the same exact byte expectations through the real Keeper document client.
+#[test]
+fn keeper_preserves_exact_document_and_selected_rows() {
+    let root = tempfile::tempdir().unwrap();
+    for &(ids, expected) in ROW_CASES {
+        let view = keeper(root.path(), document(DOCUMENT, false), ids);
+        assert!(view.status.success(), "{view:?}");
+        assert_eq!(view.stdout, expected.as_bytes());
+    }
+}
+
+/// A missing requested ID reports its name even when another row exists.
+#[test]
+fn missing_id_refuses_without_printing_matching_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, _) = data_repo(root.path(), DOCUMENT);
+    let ids = ["D-42", "D-999"];
+    let args = [&["--data-repo", repo.to_str().unwrap()][..], &ids].concat();
+    refused(cli(root.path(), &[], &args), "D-999");
+}
+
+/// A Keeper response also refuses a missing ID before emitting matching rows.
+#[test]
+fn missing_keeper_id_refuses_without_printing_matching_rows() {
+    let root = tempfile::tempdir().unwrap();
+    refused(
+        keeper(root.path(), document(DOCUMENT, false), &["D-42", "D-999"]),
+        "D-999",
+    );
+}
+
+/// A partial or empty source never counts as a complete document.
+#[test]
+fn incomplete_keeper_document_refuses_without_output() {
+    let root = tempfile::tempdir().unwrap();
+    refused(
+        keeper(root.path(), document(DOCUMENT, true), &[]),
+        "partial",
+    );
+    refused(keeper(root.path(), document("", false), &[]), "empty");
+}
+
+/// An exact lookup cannot choose between repeated IDs in the source.
+#[test]
+fn ambiguous_id_refuses_without_output() {
+    let root = tempfile::tempdir().unwrap();
+    let text = format!("{ROW}{ROW}");
+    let (repo, _) = data_repo(root.path(), &text);
+    refused(
+        cli(
+            root.path(),
+            &[],
+            &["--data-repo", repo.to_str().unwrap(), "D-42"],
+        ),
+        "D-42",
+    );
+}
+
+/// Neither authority falls back to a locally available stale document.
+#[test]
+fn unreachable_sources_refuse_without_output() {
+    let root = tempfile::tempdir().unwrap();
+    let (repo, origin) = data_repo(root.path(), DOCUMENT);
+    fs::rename(origin, root.path().join("offline.git")).unwrap();
+    let args = ["--data-repo", repo.to_str().unwrap()];
+    refused(cli(root.path(), &[], &args), "data origin");
+    refused(
+        keeper_cli(root.path(), "http://127.0.0.1:0", &args),
+        "Keeper decision source",
+    );
+}

@@ -7,9 +7,9 @@
   gateway or live store change behind -Go <ref> / -GoSha <sha>. This front end
   runs plangraph omniroute-go verify-ref and returns its result to the caller.
 
-  The reference must not only look like a judge GO but name something that EXISTS: a
-  line with that exact id in the routing decisions log (AUTOOS_DECISIONS_LOG, else
-  AUTOOS_ROUTING_DIR/docs/decisions-log.md and .../DECISIONS.md), the same in
+  The verifier checks a D-id against the configured source. With Keeper it
+  requires an active router or protected-log decision. With the log source it
+  checks AUTOOS_DECISIONS_LOG or the routing checkout. It checks
   QUESTIONS.md / ANSWERS.md for an OS-<n> item, or a worker record
   (AUTOOS_WORKERS_DIR/<id>.json, else logs/workers and logs/agents under -Root) for a
   judge run id. An absent id AND an unreadable source both refuse; -GoOffline is the
