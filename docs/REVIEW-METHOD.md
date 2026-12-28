@@ -50,6 +50,10 @@ scope (argument or stamped `card["review_scope"]`) is refused.
 
 ## Enforcement boundaries
 
+Review fields follow Python line boundaries. The last file-read declaration
+determines whether file evidence is present. A declaration in a list quote can
+invalidate the evidence. It cannot establish that files were read.
+
 `source` is the most-specific contributing layer label (not a filename), not
 per-field provenance. It never exposes an absolute settings path.
 Policies are deliberately read per call: edits take effect without restart.

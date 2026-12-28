@@ -6,7 +6,7 @@ use crate::oversight::{
 };
 
 /// Read the configured mode even when the other mode has a healthy record.
-fn observe(mode: &str, record: Option<&str>, now: i64, files: &[(&str, &str)]) -> Observation {
+fn observe(mode: &str, record: Option<&[u8]>, now: i64, files: &[(&str, &str)]) -> Observation {
     let home = tempfile::tempdir().unwrap();
     let dir = crate::land_queue::state::dir(home.path());
     std::fs::create_dir_all(&dir).unwrap();
@@ -15,14 +15,14 @@ fn observe(mode: &str, record: Option<&str>, now: i64, files: &[(&str, &str)]) -
         if let Some(contents) = if source == mode {
             record
         } else {
-            Some(healthy.as_str())
+            Some(healthy.as_bytes())
         } {
             let suffix = if source == "shadow" {
-                "\n{\"mode\":\"preview\"}\n"
+                &b"\n{\"mode\":\"preview\"}\n"[..]
             } else {
-                ""
+                &[][..]
             };
-            std::fs::write(dir.join(path), format!("{contents}{suffix}")).unwrap();
+            std::fs::write(dir.join(path), [contents, suffix].concat()).unwrap();
         }
     }
     let config = Config::parse(BUILTIN).unwrap();
@@ -57,7 +57,7 @@ fn one_alarm_for_an_unreadable_source_or_a_silent_tick() {
         let good = json!({"at":1000,"mode":mode,"unreadable":[]}).to_string();
         let blind =
             json!({"at":1000,"mode":mode,"unreadable":["merge-queue","keeper-items"]}).to_string();
-        let cleared = observe(mode, Some(&good), 1600, &files);
+        let cleared = observe(mode, Some(good.as_bytes()), 1600, &files);
         assert!(cleared.signals.is_empty() && cleared.complete, "{mode}");
 
         for (record, now, expected) in [
@@ -70,7 +70,7 @@ fn one_alarm_for_an_unreadable_source_or_a_silent_tick() {
             (Some("{"), 1000, "no readable record"),
             (None, 1000, "no readable record"),
         ] {
-            let observed = observe(mode, record, now, &files);
+            let observed = observe(mode, record.map(str::as_bytes), now, &files);
             assert_eq!(observed.signals.len(), 1, "{mode}: {expected}");
             assert!(
                 observed.signals[0].summary.contains(expected),
@@ -80,6 +80,20 @@ fn one_alarm_for_an_unreadable_source_or_a_silent_tick() {
             assert!(observed.complete);
         }
     }
+}
+
+/// A torn UTF-8 line and a partial JSON write leave later shadow ticks readable.
+#[test]
+fn shadow_observation_counts_torn_lines_and_uses_the_latest_tick() {
+    let log = b"{\"mode\":\"shadow\",\"at\":900}\n{\"text\":\"\xe2\x82\n\
+                {\"mode\":\"shadow\",\"at\":1000,\"unreadable\":[\"merge-queue\"]}\n\
+                {\"mode\":\"shadow\"}\n{\"mode\":";
+    let observed = observe("shadow", Some(log), 1000, &[]);
+    assert_eq!(observed.signals.len(), 1);
+    assert!(observed.signals[0].summary.contains("merge-queue"));
+    assert_eq!(observed.signals[0].evidence["at"], 1000);
+    assert_eq!(observed.signals[0].evidence["malformed_lines"], 3);
+    assert_eq!(observed.data["not_checked"]["malformed_lines"], 3);
 }
 
 /// Select the same observation as the service with either file or an override.

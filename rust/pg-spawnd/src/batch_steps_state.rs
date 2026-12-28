@@ -366,10 +366,19 @@ pub fn claim_checkpoint(
         .map(|saved| saved.inputs.files.steps.clone())
         .or_else(|| pinned.map(Path::to_path_buf))
         .unwrap_or_else(|| record_path.with_file_name("batch-steps.json"));
-    if pinned.is_some_and(|pinned| pinned != steps) {
-        return Err("writer run is bound to a different steps file".into());
+    let parent = |path: &Path| {
+        path.parent()
+            .ok_or_else(|| "batch checkpoint path has no run directory".to_owned())
+            .and_then(|dir| canonical(dir, "run directory"))
+    };
+    let steps_dir = parent(&steps)?;
+    if let Some(pinned) = pinned {
+        if pinned.file_name() != steps.file_name() || parent(pinned)? != steps_dir {
+            return Err("writer run is bound to a different steps file".into());
+        }
     }
-    if steps.parent() != record_path.parent() {
+    let record_dir = parent(record_path)?;
+    if steps_dir != record_dir {
         return Err("batch checkpoint steps are outside the admitted run directory".into());
     }
     let Some(saved) = read_checkpoint(&steps, || Ok(checkpoint))? else {
@@ -383,11 +392,12 @@ pub fn claim_checkpoint(
     let owner = owner
         .filter(|row| row["run_id"] == *run_id)
         .ok_or("batch checkpoint does not belong to the writer run")?;
-    if record_path
-        .parent()
-        .and_then(Path::file_name)
-        .and_then(|name| name.to_str())
-        != Some(run_id.as_str())
+    if [
+        record_path.parent().and_then(Path::file_name),
+        record_dir.file_name(),
+    ]
+    .into_iter()
+    .any(|name| name.and_then(|name| name.to_str()) != Some(run_id.as_str()))
     {
         return Err("batch checkpoint directory differs from the admitted run ID".into());
     }

@@ -348,6 +348,15 @@ fn the_shadow_stops_nothing_and_writes_each_run_once() {
     let (_, read, _) = step_with_modes(&mut forge, home.path(), true, false);
     read.unwrap();
     assert_eq!(log(home.path()), 6);
+
+    let path = super::state::dir(home.path()).join("stops.jsonl");
+    let mut torn = fs::read(&path).unwrap();
+    torn.extend_from_slice(b"{\"reason\":\"\xe2\x82");
+    fs::write(&path, &torn).unwrap();
+    let (rows, read, _) = step(&mut forge, home.path(), false);
+    read.unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(fs::read(path).unwrap(), torn);
 }
 
 #[test]

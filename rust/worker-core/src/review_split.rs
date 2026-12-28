@@ -289,8 +289,20 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
     if block_quoted(line) {
         return None;
     }
+    decorated_key_tail(line, key, false)
+}
+
+/// Match Python's whitespace classification for review fields.
+pub fn python_whitespace(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\x1c'..='\x1f')
+}
+
+/// Parse a field after the caller has applied its quote policy.
+fn decorated_key_tail<'a>(line: &'a str, key: &str, quote_marker: bool) -> Option<&'a str> {
     let stripped = line.trim_start_matches(|c: char| {
-        c.is_whitespace() || matches!(c, '#' | '*' | '_' | '`' | '-')
+        python_whitespace(c)
+            || matches!(c, '#' | '*' | '_' | '`' | '-')
+            || (quote_marker && c == '>')
     });
     if !stripped.get(..key.len())?.eq_ignore_ascii_case(key) {
         return None;
@@ -305,7 +317,7 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 /// Recognize a blockquote at the start of a line or inside a Markdown list.
 pub fn block_quoted(mut line: &str) -> bool {
     loop {
-        line = line.trim_start();
+        line = line.trim_start_matches(python_whitespace);
         if line.starts_with('>') {
             return true;
         }
@@ -322,10 +334,15 @@ pub fn block_quoted(mut line: &str) -> bool {
     }
 }
 
-/// Yield review lines outside Markdown fences and block quotes.
+/// Yield review lines outside Markdown fences and block quotes at Python line boundaries.
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
+    unfenced_lines(crate::changelog_docs::text_lines(text)).filter(|raw| !block_quoted(raw))
+}
+
+/// Ignore example fences while leaving quote handling to the caller.
+fn unfenced_lines<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = &'a str> {
     let mut fence: Option<(char, usize)> = None;
-    text.lines().filter(move |raw| {
+    lines.filter(move |raw| {
         if let Some((ch, min_len)) = fence {
             let trimmed = raw.trim_end_matches([' ', '\t']);
             if let Some((c, len)) = fence_marker(trimmed) {
@@ -339,7 +356,7 @@ pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
             fence = Some(marker);
             return false;
         }
-        !block_quoted(raw)
+        true
     })
 }
 
@@ -350,21 +367,20 @@ fn last_unquoted_key_tail(text: &str, keys: &[&str]) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Return the last repository-read declaration outside quoted material.
+/// Return the last repository-read declaration. A list quote cannot supply a path or hide a refusal.
 pub fn files_read_text(text: &str) -> Option<String> {
-    let files = last_unquoted_key_tail(text, &["FILES READ"])?;
-    let files = files.trim();
-    let lower = files.to_ascii_lowercase();
-    if files.is_empty()
-        || lower == "diff"
-        || ["none", "diff only", "inline diff"]
-            .into_iter()
-            .any(|marker| {
-                lower.strip_prefix(marker).is_some_and(|tail| {
-                    tail.is_empty() || tail.starts_with(|c: char| c.is_whitespace() || c == '(')
-                })
-            })
-    {
+    let (line, files) = unfenced_lines(crate::changelog_docs::text_lines(text))
+        .filter(|line| !line.trim_start_matches(python_whitespace).starts_with('>'))
+        .filter_map(|line| decorated_key_tail(line, "FILES READ", true).map(|files| (line, files)))
+        .last()?;
+    let files = files.trim_matches(python_whitespace);
+    static NO_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(
+            r"(?i)^(?:(?:none|d[iİı]ff only|[iİı]nl[iİı]ne d[iİı]ff)(?:$|[\s\x1c-\x1f(])|d[iİı]ff$)",
+        )
+        .unwrap()
+    });
+    if files.is_empty() || key_tail(line, "FILES READ").is_none() || NO_FILES.is_match(files) {
         return None;
     }
     Some(files.to_owned())
@@ -375,7 +391,11 @@ pub fn has_files_read(text: &str) -> bool {
     static PATH: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     files_read_text(text).is_some_and(|files| {
         PATH.get_or_init(|| {
-            regex::Regex::new(r"(?:[\w.-]+/)+[\w.-]+|[\w-]+\.[\w.-]+|[\w.-]+:[1-9][0-9]*").unwrap()
+            regex::Regex::new(concat!(
+                r"(?:[\p{L}\p{N}_.-]+/)+[\p{L}\p{N}_.-]+|",
+                r"[\p{L}\p{N}_-]+\.[\p{L}\p{N}_.-]+|[\p{L}\p{N}_.-]+:[1-9][0-9]*"
+            ))
+            .unwrap()
         })
         .is_match(&files)
     })
@@ -384,19 +404,19 @@ pub fn has_files_read(text: &str) -> bool {
 /// Parse the last unquoted verdict token before applying run-level guards.
 pub(crate) fn parse_verdict_text(text: &str) -> Option<SeatVerdict> {
     let tail = last_unquoted_key_tail(text, &["VERDICT"])?;
-    let tail_trim = tail.trim();
+    let tail_trim = tail.trim_matches(python_whitespace);
     let lower = tail_trim.to_ascii_lowercase();
     if lower.starts_with("request_changes")
         || lower.starts_with("request changes")
         || lower.starts_with("request-changes")
     {
         let after = &lower["request_changes".len()..];
-        let after_clean = after.trim_start();
+        let after_clean = after.trim_start_matches(python_whitespace);
         if after_clean.starts_with('|') || after_clean.starts_with('/') || after.starts_with('?') {
             return None;
         }
         if after.is_empty()
-            || after.starts_with(|c: char| c.is_whitespace() || ".,;:!)*_`—–-".contains(c))
+            || after.starts_with(|c: char| python_whitespace(c) || ".,;:!)*_`—–-".contains(c))
         {
             return Some(SeatVerdict::RequestChanges);
         }
@@ -411,11 +431,15 @@ pub(crate) fn parse_verdict_text(text: &str) -> Option<SeatVerdict> {
     }
     let word = &lower[..word_len];
     let after = &lower[word_len..];
-    if after.starts_with('?') || after.trim_start().starts_with(['|', '/']) {
+    if after.starts_with('?')
+        || after
+            .trim_start_matches(python_whitespace)
+            .starts_with(['|', '/'])
+    {
         return None;
     }
     if !after.is_empty()
-        && !after.starts_with(|c: char| c.is_whitespace() || ".,;:!)*_`—–".contains(c))
+        && !after.starts_with(|c: char| python_whitespace(c) || ".,;:!)*_`—–".contains(c))
     {
         return None;
     }

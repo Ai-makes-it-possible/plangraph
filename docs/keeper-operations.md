@@ -73,6 +73,8 @@ Keeper reports when the adapter cannot read an accepted writer vote for the batc
 Local chain evidence requires regular writer and vote files owned by the Keeper user.
 The checked files and directories below the runs root reject symlinks and writes by group or other users.
 Ordinary and chain citations use the same serving-attempt check for quota-refused fallbacks.
+Chain citations normalize the serving answer at Python line boundaries before checking the
+verdict, test-gaming declaration and last file-read declaration.
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 

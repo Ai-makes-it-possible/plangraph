@@ -32,10 +32,11 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .get("PG_LAND_QUEUE_MODE")
         .is_some_and(|mode| mode == "act");
     let dir = state::dir(ctx.home);
-    let (file, tick) = if act {
-        (state::LIVE_TICK, state::live_observation(&dir))
+    let (file, tick, malformed) = if act {
+        (state::LIVE_TICK, state::live_observation(&dir), 0)
     } else {
-        (state::SHADOW_TICKS, state::shadow_observation(&dir))
+        let (tick, malformed) = state::shadow_observation(&dir);
+        (state::SHADOW_TICKS, tick, malformed)
     };
     let at = tick.as_ref().and_then(|tick| tick["at"].as_i64());
     let unread: Vec<&str> = tick
@@ -60,15 +61,19 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     let signals = summary
         .map(|summary| {
             let mut signal = Signal::new("", Severity::Warn, &summary);
-            signal.evidence =
-                json!({"at": at, "unreadable": unread, "file": format!("land-queue/{file}")});
+            signal.evidence = json!({"at": at, "unreadable": unread, "file": format!("land-queue/{file}"),
+                "malformed_lines": malformed});
             signal
         })
         .into_iter()
         .collect();
     Ok(Observation {
         signals,
-        data: Value::Null,
+        data: if malformed == 0 {
+            Value::Null
+        } else {
+            json!({"not_checked":{"malformed_lines": malformed}})
+        },
         complete: true,
         blind: None,
     })

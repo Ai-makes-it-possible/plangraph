@@ -155,7 +155,9 @@ is named when the runs of the queue cannot be read; only the third entry then wa
 `landing.queue` reads `last.json` in act mode and the last timer tick in
 `shadow.jsonl` in shadow mode. It reads the mode from `render.env` and then
 applies `land-queue.env`, in service order. It raises one alarm for an unreadable source or
-a missing or stale tick. Live ticks own the refusal history.
+a missing or stale tick. Shadow observation skips damaged log lines, reports their count,
+and keeps the latest readable timer tick. The stop log retains previously recorded
+preview IDs even when a write ends mid-line. Live ticks own the refusal history.
 
 ## Native batch handovers
 

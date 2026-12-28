@@ -230,14 +230,27 @@ pub(crate) fn live_observation(dir: &Path) -> Option<Value> {
 pub(crate) const LIVE_TICK: &str = "last.json";
 pub(crate) const SHADOW_TICKS: &str = "shadow.jsonl";
 
-/// Read the latest shadow timer tick, skipping previews from live ticks.
-pub(crate) fn shadow_observation(dir: &Path) -> Option<Value> {
-    let log = fs::read_to_string(dir.join(SHADOW_TICKS)).ok()?;
-    for line in log.lines().rev() {
-        let tick = serde_json::from_str::<Value>(line).ok()?;
-        if tick["mode"] != "preview" {
-            return (tick["mode"] == "shadow").then_some(tick);
+/// Read JSONL records independently, yielding no value for a torn or invalid line.
+pub(super) fn json_lines(bytes: &[u8]) -> impl Iterator<Item = Option<Value>> + '_ {
+    bytes.split_inclusive(|byte| *byte == b'\n').map(|line| {
+        let complete = line.strip_suffix(b"\n")?;
+        serde_json::from_slice(complete).ok()
+    })
+}
+
+/// Read the latest shadow timer tick and count damaged lines independently of valid ticks.
+pub(crate) fn shadow_observation(dir: &Path) -> (Option<Value>, usize) {
+    let Ok(log) = fs::read(dir.join(SHADOW_TICKS)) else {
+        return (None, 0);
+    };
+    let mut latest = None;
+    let mut malformed = 0;
+    for tick in json_lines(&log) {
+        match tick {
+            Some(tick) if tick["mode"] == "shadow" && tick["at"].is_i64() => latest = Some(tick),
+            Some(tick) if tick["mode"] == "preview" => {}
+            _ => malformed += 1,
         }
     }
-    None
+    (latest, malformed)
 }

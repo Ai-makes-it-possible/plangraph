@@ -1,7 +1,8 @@
 //! Apply the Keeper seat checks to the completed record named by a chain vote.
 use super::Request;
 use pg_worker_core::{
-    review_split::{has_files_read, SeatVerdict},
+    changelog_docs::text_lines,
+    review_split::{has_files_read, python_whitespace, SeatVerdict},
     review_text::answer_verdict,
     run::chain_record::{Seat, Witness},
     writer_families::resolve_families,
@@ -51,6 +52,9 @@ impl Request {
             .rev()
             .find(|row| row.is_object() && row["status"] != "skipped")
             .unwrap_or(&Value::Null);
+        let answer = if attempts.len() > 1 { serving } else { review }["stdout_tail"]
+            .as_str()
+            .map(|text| text_lines(text).collect::<Vec<_>>().join("\n"));
         let model = &review["served_model"];
         let replay = self.replay_finish(review, serving, attempts, seat)?;
         let finish = review
@@ -60,7 +64,7 @@ impl Request {
         let finish = replay.or_else(|| finish.as_str());
         let valid_finish = |finish: &Value| matches!(finish.as_str(), Some("stop" | "end_turn"));
         let cli = kind == Witness::CliReported || review["witness_kind"] == "cli_reported";
-        let one_attempt = one_serving_attempt(attempts, model)?;
+        let one_attempt = one_serving_attempt(attempts, serving, model)?;
         if cli
             && (!self.allow_cli_reported
                 || review["head_sha"] != completion["head_sha"]
@@ -72,11 +76,6 @@ impl Request {
         {
             return Err(io::Error::other(CLI_INCOMPLETE));
         }
-        let text = if attempts.len() > 1 {
-            &serving["stdout_tail"]
-        } else {
-            &review["stdout_tail"]
-        };
         let required = review["chosen_leg"]["id"]
             .as_str()
             .is_some_and(|id| self.required_seat_legs.contains(id));
@@ -98,7 +97,7 @@ impl Request {
                 .filter_map(|row| row.get("finish_reason"))
                 .any(|finish| !valid_finish(finish))
             || !one_attempt
-            || !text.as_str().is_some_and(|answer| {
+            || !answer.as_deref().is_some_and(|answer| {
                 passing_answer(answer, self.seat_only) && (!required || has_files_read(answer))
             })
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
@@ -206,7 +205,7 @@ fn truthy(value: &Value) -> bool {
 }
 
 /// Use the ordinary Keeper witness predicate when earlier attempts may contain quota evidence.
-fn one_serving_attempt(attempts: &[Value], model: &Value) -> io::Result<bool> {
+fn one_serving_attempt(attempts: &[Value], serving: &Value, model: &Value) -> io::Result<bool> {
     use std::{
         io::Seek,
         process::Stdio,
@@ -223,6 +222,19 @@ fn one_serving_attempt(attempts: &[Value], model: &Value) -> io::Result<bool> {
         _ => {}
     }
     let mut input = tempfile::tempfile()?;
+    // The quota predicate reads only failed attempts. Give it serving identity without answer text.
+    let identity =
+        serde_json::json!({"status":serving["status"], "served_model":serving["served_model"]});
+    let attempts: Vec<_> = attempts
+        .iter()
+        .map(|row| {
+            if std::ptr::eq(row, serving) {
+                &identity
+            } else {
+                row
+            }
+        })
+        .collect();
     serde_json::to_writer(&mut input, &(attempts, model))?;
     input.rewind()?;
     let mut python = pg_worker_core::writer_families::python_command(None);
@@ -249,22 +261,27 @@ fn one_serving_attempt(attempts: &[Value], model: &Value) -> io::Result<bool> {
     serde_json::from_slice(&output.stdout).map_err(io::Error::other)
 }
 
-/// Require a single clear passing footer and one standalone test-gaming answer.
+/// Require a single clear passing footer and one standalone test-gaming answer on normalized lines.
 fn passing_answer(answer: &str, explicit: bool) -> bool {
     static VERDICT: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^[\s>#*_`-]*verdict[*_`]*(?:[\s*_`]*:[\s*_`]*|[ \t]+)(.*)$").unwrap()
+        Regex::new(concat!(
+            r"(?i)^[\s\x1c-\x1f>#*_`-]*verd[iİı]ct[*_`]*(?:[\s\x1c-\x1f*_`]*:[\s\x1c-\x1f*_`]*(.*)|",
+            r"[ \t]+([*_`]*(?:[a-zİı]+|request[ _-]+changes|no[ -]+go)[*_`]*[.,;:!]*[ \t]*))$"
+        ))
+        .unwrap()
     });
     static GAMING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^TEST[_-]GAMING:[ \t]*(.*)$").unwrap());
+        LazyLock::new(|| Regex::new(r"(?i)^TEST[_-]GAM[iİı]NG:[ \t]*(.*)$").unwrap());
     static NO_GAMING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^no(?:\s+-\s+[^|]+)?$").unwrap());
-    let lines = || pg_worker_core::changelog_docs::text_lines(answer);
+        LazyLock::new(|| Regex::new(r"(?i)^no(?:[\s\x1c-\x1f]+-[\s\x1c-\x1f]+[^|]+)?$").unwrap());
+    let lines = || answer.lines();
     let verdicts = lines()
         .enumerate()
         .filter_map(|(index, line)| {
-            VERDICT
-                .captures(line)
-                .map(|caps| (index, caps[1].trim().to_ascii_lowercase()))
+            VERDICT.captures(line).map(|caps| {
+                let tail = caps.get(1).or_else(|| caps.get(2)).unwrap().as_str();
+                (index, tail.trim_matches(python_whitespace).to_lowercase())
+            })
         })
         .collect::<Vec<_>>();
     let Some((last, verdict)) = verdicts.last() else {
@@ -279,13 +296,12 @@ fn passing_answer(answer: &str, explicit: bool) -> bool {
         && verdicts.iter().all(|(_, value)| value == verdict)
         && gaming
             .next()
-            .is_some_and(|caps| NO_GAMING.is_match(caps[1].trim()))
+            .is_some_and(|caps| NO_GAMING.is_match(caps[1].trim_matches(python_whitespace)))
         && gaming.next().is_none()
         && lines()
             .skip(last + 1)
-            .all(|line| line.trim().is_empty() || GAMING.is_match(line))
-        && answer_verdict(&Value::Null, &lines().collect::<Vec<_>>().join("\n"))
-            == Some(SeatVerdict::Pass)
+            .all(|line| line.trim_matches(python_whitespace).is_empty() || GAMING.is_match(line))
+        && answer_verdict(&Value::Null, answer) == Some(SeatVerdict::Pass)
 }
 
 #[cfg(test)]
@@ -296,9 +312,10 @@ fn witness_refuses_text_after_the_verdict_at_every_python_line_boundary() {
         "\u{2029}",
     ] {
         let verdict = format!("TEST-GAMING: no\nVERDICT: PASS{separator}");
-        assert!(passing_answer(&verdict, true), "{separator:?}");
+        let normalized = |text| text_lines(text).collect::<Vec<_>>().join("\n");
+        assert!(passing_answer(&normalized(&verdict), true), "{separator:?}");
         assert!(
-            !passing_answer(&format!("{verdict}more text"), true),
+            !passing_answer(&normalized(&format!("{verdict}more text")), true),
             "{separator:?}"
         );
     }

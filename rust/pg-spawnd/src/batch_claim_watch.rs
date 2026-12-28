@@ -616,6 +616,18 @@ mod tests {
                 true,
             ),
             ("interrupted", "orphaned", false, false, None, true, false),
+            #[cfg(unix)]
+            ("symlink-renew", "orphaned", false, false, None, true, false),
+            #[cfg(unix)]
+            (
+                "symlink-release",
+                "orphaned",
+                false,
+                false,
+                None,
+                true,
+                true,
+            ),
             ("staged", "orphaned", false, false, None, true, false),
             ("custom-paths", "orphaned", false, false, None, true, false),
             ("resume-owner", "running", false, false, None, false, true),
@@ -623,7 +635,20 @@ mod tests {
             ("registration-failed", "", false, false, None, false, true),
         ] {
             let root = tempfile::tempdir().unwrap();
-            let state = root.path();
+            let physical = root.path().join("state");
+            fs::create_dir(&physical).unwrap();
+            let physical = physical.canonicalize().unwrap();
+            #[cfg(unix)]
+            let link = root.path().join("linked-state");
+            #[cfg(unix)]
+            let state = if case.starts_with("symlink-") {
+                std::os::unix::fs::symlink(&physical, &link).unwrap();
+                link.as_path()
+            } else {
+                physical.as_path()
+            };
+            #[cfg(not(unix))]
+            let state = physical.as_path();
             let run = "run-fixture";
             let dir = run_dir(state, run).unwrap();
             let path = dir.join("record.json");
@@ -677,7 +702,7 @@ mod tests {
                         + 1
                 });
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
-                    "repo":state, "cwd":dir.join("worktree"),
+                    "repo":physical, "cwd":dir.canonicalize().unwrap().join("worktree"),
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
                     "supervisor_pid": starter, "supervisor_pid_start": stale_start,
                     "registration_starter_pid": starter, "registration_starter_start": stale_start,
@@ -706,27 +731,42 @@ mod tests {
             {
                 let step = if case == "landing-expired" {
                     now - chrono::TimeDelta::hours(48)
-                } else if case == "expired" {
+                } else if matches!(case, "expired" | "symlink-release") {
                     now - chrono::TimeDelta::hours(6)
                 } else {
                     now - chrono::TimeDelta::seconds(31)
                 };
-                let steps = if case == "custom-paths" {
-                    let steps = dir.join("alternate-steps.json");
+                let filename = if case == "custom-paths" {
+                    "alternate-steps.json"
+                } else {
+                    "batch-steps.json"
+                };
+                let steps = dir.join(filename);
+                if case == "custom-paths" || case.starts_with("symlink-") {
                     let mut owner: Value =
                         serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
                     owner["batch_steps_file"] = json!(steps);
                     fs::write(&path, owner.to_string()).unwrap();
-                    steps
-                } else {
-                    dir.join("batch-steps.json")
-                };
+                }
                 let brief = if case == "custom-paths" {
                     state.join("alternate-brief.md")
                 } else {
                     dir.join("batch-brief.md")
                 };
-                save_steps_fixture(state, &dir, &steps, &brief, &base, step.timestamp_millis());
+                let saved_dir = dir.canonicalize().unwrap();
+                save_steps_fixture(
+                    &physical,
+                    &saved_dir,
+                    &saved_dir.join(steps.file_name().unwrap()),
+                    &brief
+                        .parent()
+                        .unwrap()
+                        .canonicalize()
+                        .unwrap()
+                        .join(brief.file_name().unwrap()),
+                    &base,
+                    step.timestamp_millis(),
+                );
                 if case == "unbound" {
                     fs::remove_file(dir.join("batch-steps-inputs.json")).unwrap();
                 }

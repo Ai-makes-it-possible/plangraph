@@ -8,3 +8,7 @@ previews are recorded once per run. The claim watcher honors the saved steps and
 brief paths. Ended handovers leave replacement heads eligible for ordinary review
 and queue checks. Oversight applies the service's two environment files in order,
 and Keeper checks the owner and permissions of local chain evidence.
+Claim maintenance follows a symlinked state directory. Keeper uses one line
+format for the review answer, and shadow observation counts torn log lines while
+keeping the latest readable tick. The gate tests verify exact-head results and
+exercise publication refusal after the second configured check fails.

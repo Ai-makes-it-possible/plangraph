@@ -64,6 +64,9 @@ The fast-check plan tests verify the selected steps and whether affected pytest
 already includes the bare-Python subprocess guard.
 For an owned checkout with a CI selector, a refused build mount leaves no check
 state or slot lease.
+The owned-check fixtures run the configured checks through the production gate,
+verify the results against the exact head, and exercise the lane transport refusal
+when the second check fails.
 
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.

@@ -9,6 +9,137 @@ const ITEM: &str = "demo:ONE";
 const MODEL: &str = "gpt-6.2-sol";
 const NOT_PASSING: &str = "review is not a passing witnessed seat";
 const CLI_INCOMPLETE: &str = "CLI seat is not permitted or complete";
+const REQUIRED_LEG: &str = "opencode-go-muse-ember";
+
+/// Use the ordinary Keeper reader as the oracle for every Python line boundary.
+#[test]
+fn witness_checks_match_python_at_each_line_boundary() {
+    use chain_record::{Seat, Witness};
+
+    let root = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let request = json!({"runs":[RUN],"key":ITEM,"head":head,"seat_only":true,
+        "require_diff_head":true,"required_seat_legs":[REQUIRED_LEG]});
+    let gate = serde_json::from_value::<Request>(request.clone()).unwrap();
+    let seat: Seat = serde_json::from_value(json!({"computer":HOST,"run_id":RUN,
+        "served_family":"openai","served_model":MODEL,"from":"b".repeat(40),"through":head,
+        "verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""}))
+    .unwrap();
+    for separator in [
+        "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}",
+        "\u{2029}",
+    ] {
+        let good = [
+            "fIlEs ReAd:\t src/lib.rs",
+            "test-gaming: NO\t",
+            "Verdict: AcCePt\u{a0}",
+        ];
+        for (case, lines) in [
+            ("baseline", good.to_vec()),
+            (
+                "last files declaration refuses",
+                vec![good[0], "FILES READ: NoNe (src/lib.rs)", good[1], good[2]],
+            ),
+            (
+                "last files declaration accepts",
+                vec!["FILES READ: none", good[0], good[1], good[2]],
+            ),
+            (
+                "Python also trims the unit separator",
+                vec![
+                    good[0],
+                    "\x1fFILES READ: none\x1f(src/lib.rs)",
+                    good[1],
+                    good[2],
+                ],
+            ),
+            (
+                "quoted files refusal ignored",
+                vec![good[0], "> FILES READ: none", good[1], good[2]],
+            ),
+            (
+                "list declaration follows Keeper quoting",
+                vec![
+                    good[0],
+                    "- > FILES READ: none (src/lib.rs)",
+                    good[1],
+                    good[2],
+                ],
+            ),
+            (
+                "fenced files refusal ignored",
+                vec![good[0], "```", "FILES READ: none", "```", good[1], good[2]],
+            ),
+            (
+                "same verdict twice",
+                vec![good[0], good[1], "VERDICT: accept", good[2]],
+            ),
+            (
+                "any conflicting verdict refuses",
+                vec!["VERDICT: FIX", good[0], good[1], good[2]],
+            ),
+            (
+                "verdict word boundary",
+                vec![good[0], good[1], "VERDICT: ACCEPT \x1f| FIX"],
+            ),
+            (
+                "content after verdict refuses",
+                vec![good[0], good[1], good[2], "more text"],
+            ),
+            (
+                "second gaming declaration refuses",
+                vec![good[0], good[1], "TEST-GAMING: no", good[2]],
+            ),
+            (
+                "gaming alternative refuses",
+                vec![good[0], "TEST-GAMING: no - fixture | yes", good[2]],
+            ),
+            (
+                "gaming reason becomes empty after stripping",
+                vec![good[0], "TEST-GAMING: no - \x1f", good[2]],
+            ),
+            ("serving attempt", good.to_vec()),
+            ("earlier quota evidence", good.to_vec()),
+            (
+                "head comes from metadata",
+                vec!["HEAD: wrong", good[0], good[1], good[2]],
+            ),
+            (
+                "model comes from metadata",
+                vec!["MODEL: unwitnessed", good[0], good[1], good[2]],
+            ),
+            (
+                "leg comes from metadata",
+                vec!["LEG: other", "FILES READ: none", good[1], good[2]],
+            ),
+        ] {
+            let mut review = json!({"run_id":RUN,"host":HOST,"role":"review","item_key":ITEM,
+                "head_sha":head,"completion":{"head_sha":head,"finish_reason":"stop"},
+                "status":"completed","exit_code":0,"served_model":MODEL,"served_family":"openai",
+                "witness_kind":"native_harness","chosen_leg":{"id":REQUIRED_LEG},
+                "attempts":[{"status":"completed","served_model":MODEL}],"stdout_tail":lines.join(separator)});
+            match case {
+                "serving attempt" | "earlier quota evidence" => {
+                    let prior = if case == "earlier quota evidence" {
+                        format!("prose{separator}HTTP 429")
+                    } else {
+                        "HTTP 429".into()
+                    };
+                    review["attempts"] = json!([{"status":"limited","stderr_tail":prior},
+                        {"status":"completed","served_model":MODEL,"stdout_tail":review["stdout_tail"]}]);
+                    review["stdout_tail"] = json!("VERDICT: FIX");
+                }
+                "head comes from metadata" => review["head_sha"] = json!("b".repeat(40)),
+                "model comes from metadata" => review["served_family"] = json!("other"),
+                "leg comes from metadata" => review["chosen_leg"]["id"] = json!("other"),
+                _ => {}
+            }
+            let expected = matches!(ordinary(root.path(), &request, &review), Ok(true));
+            let actual = gate.check_witness(&review, &seat, Witness::Witnessed);
+            assert_eq!(actual.is_ok(), expected, "{separator:?} {case}: {actual:?}");
+        }
+    }
+}
 
 /// Save a record where each reader expects to find it.
 fn save(root: &Path, run: &str, record: &Value) {

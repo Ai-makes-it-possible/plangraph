@@ -75,12 +75,42 @@ fn losing_the_claim_at_publication_stops_the_batch() {
 /// Each failed check path leaves no green receipt and prevents either push or PR creation.
 #[test]
 fn unchecked_batch_heads_cannot_publish() {
-    for case in ["stale", "dirty", "failed-check"] {
+    for case in ["stale", "dirty", "failed-check", "second-preflight"] {
         let (root, run, tools) = fixture();
         let repo = root.path().join("repo");
         let brief = root.path().join("brief.md");
         fs::write(&brief, "fixture prompt\n").unwrap();
+        let preflight = tools.join("preflight.log");
+        if case == "second-preflight" {
+            fs::create_dir(repo.join("tools")).unwrap();
+            for name in ["check_file_size.py", "ci_commit_gate.py"] {
+                fs::write(repo.join("tools").join(name), []).unwrap();
+            }
+            git(&repo, &["add", "tools"]);
+            git(&repo, &["commit", "-qm", "configure two preflight checks"]);
+            write_private_executable(
+                tools.join("python3"),
+                r#"#!/bin/sh
+case "$1" in
+    */check_file_size.py|*/ci_commit_gate.py)
+        printf '%s %s\n' "${1##*/}" "$(git rev-parse HEAD)" >> "${0%/*}/preflight.log"
+        test "${1##*/}" = check_file_size.py ;;
+    *) exec /usr/bin/python3 "$@" ;;
+esac
+"#,
+            );
+        }
         let base = git(&repo, &["rev-parse", "HEAD"]);
+        if case == "second-preflight" {
+            git(
+                &repo,
+                &[
+                    "update-ref",
+                    "refs/plangraph/native/run-fixture/base",
+                    &base,
+                ],
+            );
+        }
         seed_write_admission(root.path(), &run, &base);
         let args = args(&run, &repo, &brief, &base);
         let record = json!({"run_id":"run-fixture","role":"implement",
@@ -116,6 +146,16 @@ fn unchecked_batch_heads_cannot_publish() {
         if case == "failed-check" {
             assert!(error.contains("plangraph fast-checks failed"), "{error}");
             assert_eq!(fs::read_to_string(&launches).unwrap(), "started\n");
+        } else if case == "second-preflight" {
+            assert!(
+                error.contains("ci_commit_gate.py: command failed"),
+                "{error}"
+            );
+            assert_eq!(
+                fs::read_to_string(&preflight).unwrap(),
+                format!("check_file_size.py {head}\nci_commit_gate.py {head}\n")
+            );
+            assert!(!launches.exists());
         } else {
             assert!(
                 error.contains("differs from the clean batch head"),

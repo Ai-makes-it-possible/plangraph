@@ -139,7 +139,7 @@ fn reading(gh: &mut dyn Github, slug: &str) -> Result<Reading, String> {
 }
 
 /// Stop, or in the shadow name, every run nobody needs. The rows are also returned when a later
-/// read fails.
+/// read fails. Damaged log lines do not erase previously recorded preview IDs.
 pub(super) fn step(
     ctx: &Ctx<'_>,
     gh: &mut dyn Github,
@@ -149,10 +149,9 @@ pub(super) fn step(
     let log = dir.join("stops.jsonl");
     let act = ctx.act && ctx.stops_act;
     let mode = if ctx.act { "act" } else { "shadow" };
-    let named: BTreeSet<u64> = fs::read_to_string(&log)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+    let logged = fs::read(&log).unwrap_or_default();
+    let named: BTreeSet<u64> = state::json_lines(&logged)
+        .flatten()
         .filter(|row| row["outcome"] == "would-stop" && row["mode"] == mode)
         .filter_map(|row| row["run"].as_u64())
         .collect();

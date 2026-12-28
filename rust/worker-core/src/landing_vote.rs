@@ -71,12 +71,11 @@ pub fn coverage(line: &str) -> Option<Coverage<'_>> {
     })
 }
 
-/// A complete answer has one verdict and can carry an exact head, evidence and findings.
+/// A complete answer has one verdict and can carry an exact head, evidence and findings at Python line boundaries.
 pub fn valid_answer(answer: &str, head: &str) -> bool {
     let mut verdict = false;
     let mut named_head = false;
-    for line in answer
-        .lines()
+    for line in crate::changelog_docs::text_lines(answer)
         .map(str::trim)
         .filter(|line| !line.is_empty())
     {
@@ -249,6 +248,27 @@ mod tests {
         assert!(!valid_answer("> TESTS: example\nVERDICT: PASS", "head"));
         assert!(!valid_answer("- > VERDICT: PASS", "head"));
         assert!(!valid_answer("1. - > VERDICT: PASS", "head"));
+    }
+
+    /// Head and verdict declarations use the same boundaries as the parsed findings.
+    #[test]
+    fn landing_vote_checks_metadata_at_python_line_boundaries() {
+        for separator in [
+            "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}",
+            "\u{2029}",
+        ] {
+            for (lines, allowed) in [
+                (["HEAD: head", "VERDICT: PASS"], true),
+                (["HEAD: wrong", "VERDICT: PASS"], false),
+                (["VERDICT: FIX", "VERDICT: PASS"], false),
+            ] {
+                assert_eq!(
+                    valid_answer(&lines.join(separator), "head"),
+                    allowed,
+                    "{separator:?} {lines:?}"
+                );
+            }
+        }
     }
 
     #[test]
