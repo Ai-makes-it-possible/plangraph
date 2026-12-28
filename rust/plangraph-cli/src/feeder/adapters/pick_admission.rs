@@ -105,8 +105,13 @@ impl<T: Transport> Adapters<'_, T> {
                 .ok_or("pick_admission_unavailable")?;
             for row in rows {
                 if let Some(result) = admission(row, pick)? {
-                    if scan.found.as_ref().is_some_and(|old| old != &result) {
-                        return Err("pick_admission_conflict".into());
+                    if let Some(old) = &scan.found {
+                        if old.run != result.run || old.computer != result.computer {
+                            return Err("pick_admission_conflict".into());
+                        }
+                        if old.started {
+                            continue;
+                        }
                     }
                     scan.found = Some(result);
                 }
@@ -149,8 +154,9 @@ impl<T: Transport> Adapters<'_, T> {
         let holder = current["claimed_by"]
             .as_str()
             .ok_or("pick_admission_unavailable")?;
-        let owner = self
-            .keeper
+        let claiming =
+            spawner_env(self.env, Some(end)).map_err(|_| "pick_admission_unavailable")?;
+        let owner = (Keeper { env: &claiming })
             .call_before("whoami?fmt=json", None, Some(end))
             .map_err(|_| "pick_admission_unavailable")?;
         Ok(owner["name"].as_str().ok_or("pick_admission_unavailable")? == holder)

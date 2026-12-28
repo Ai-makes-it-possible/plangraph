@@ -196,6 +196,52 @@ pub(super) fn claim_env(env: &Env) -> Env {
     }
     claiming
 }
+
+/// Inherit the running local spawner's Keeper settings for a launch and its maintenance.
+pub(super) fn spawner_env(env: &Env, end: Option<Instant>) -> Result<Env, String> {
+    use crate::host_sync::host_profile::{main_pid_before, process_environment};
+
+    let unavailable = "Keeper could not verify the local spawner login.";
+    let pid = main_pid_before(
+        Command::new("systemctl").envs(env),
+        "pg-spawnd-serve.service",
+        end,
+    )
+    .ok()
+    .flatten()
+    .ok_or(unavailable)?;
+    let proc = Path::new("/proc").join(pid.to_string());
+    let bytes = fs::read(proc.join("environ")).map_err(|_| unavailable)?;
+    let settings = process_environment(&bytes);
+    let get = |key: &str| {
+        settings
+            .get(key.as_bytes())
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .filter(|value| !value.is_empty())
+            .ok_or(unavailable)
+    };
+    let url = get("PG_URL")?;
+    if env.get("PG_URL").map(|reader| reader.trim_end_matches('/'))
+        != Some(url.trim_end_matches('/'))
+    {
+        return Err("The feeder and the local spawner point to different Keepers.".into());
+    }
+    let token = Path::new(get("PG_TOKEN_FILE")?);
+    let token = if token.is_absolute() {
+        token.to_owned()
+    } else {
+        fs::read_link(proc.join("cwd"))
+            .map_err(|_| unavailable)?
+            .join(token)
+    };
+    let mut launch = env.clone();
+    launch.insert("PG_URL".into(), url.into());
+    launch.insert(
+        "PG_TOKEN_FILE".into(),
+        token.to_str().ok_or(unavailable)?.into(),
+    );
+    Ok(launch)
+}
 /// The feeder's two logins: claims and reservations go to `claims`, every other read to `reads`.
 pub(super) struct Logins<'a> {
     reads: Keeper<'a>,

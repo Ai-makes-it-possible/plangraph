@@ -13,14 +13,26 @@ pub const JOURNAL: &str = ".local/state/plangraph/feeder/events.jsonl";
 pub const FIXED_FACTS: &[&str] = &["--facts", "facts.json"];
 
 pub struct Feeder {
+    service: Option<std::process::Child>,
     home: tempfile::TempDir,
     now: i64,
     host: &'static str,
 }
 
+impl Drop for Feeder {
+    /// Reap the process that provides the fixture's systemd service settings.
+    fn drop(&mut self) {
+        if let Some(service) = &mut self.service {
+            let _ = service.kill();
+            let _ = service.wait();
+        }
+    }
+}
+
 impl Feeder {
     pub fn new(host: &'static str) -> Self {
         let f = Self {
+            service: None,
             home: checkout::checkout_with_cards(&[
                 ("AAA-1", "src/one.rs"),
                 ("AAA-2", "src/two.rs"),
@@ -294,6 +306,24 @@ esac
             self.at(&format!("bin/{name}")),
             format!("#!/bin/sh\n{body}"),
         );
+    }
+
+    /// Point the systemd probe at a live process with the fixture service's Keeper settings.
+    #[allow(dead_code)] // Only named pick suites use the service login fixture.
+    pub fn with_spawner_login(mut self, token_file: &str) -> Self {
+        let service = Command::new("/bin/sleep")
+            .arg("600")
+            .env_clear()
+            .env("PG_URL", "http://fixture.invalid")
+            .env("PG_TOKEN_FILE", self.at(token_file))
+            .spawn()
+            .unwrap();
+        self.script(
+            "systemctl",
+            &format!("printf 'LoadState=loaded\\nMainPID={}\\n'", service.id()),
+        );
+        self.service = Some(service);
+        self
     }
 
     /// Use the CLI Cargo builds for the plangraph integration tests.

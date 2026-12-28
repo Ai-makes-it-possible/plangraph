@@ -62,6 +62,37 @@ fn owner_page(feeder: &Feeder, rows: &[Value]) {
     );
 }
 
+/// Pass Git origins through the launch card unless a URL contains user information.
+#[test]
+fn named_pick_checks_origin_url_user_information() {
+    for (origin, allowed) in [
+        ("https://example.invalid/demo/project", true),
+        ("git@example.invalid:demo/project", true),
+        ("https://sample@example.invalid/demo/project", false),
+        ("https://:sample@example.invalid/demo/project", false),
+    ] {
+        let feeder = trial_feeder();
+        assert!(pg_worker_core::git_test_support::command(&feeder.at(""))
+            .args(["remote", "set-url", "origin", origin])
+            .status()
+            .unwrap()
+            .success());
+        let id = pending(&feeder);
+        fake_launcher(&feeder, "exit 1");
+        if allowed {
+            assert_eq!(
+                start_pick(&feeder, &id).1["reason"],
+                "pick_launch_outcome_unknown"
+            );
+            let card: Value =
+                serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
+            assert_eq!(card["batch_steps"]["origin"], origin);
+        } else {
+            refuses_pick(&feeder, &id, "touches_secrets");
+        }
+    }
+}
+
 /// A launch reply and admission alone cannot stand in for the owner's pick receipt.
 #[test]
 fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
@@ -530,11 +561,56 @@ fn a_local_admission_for_the_wrong_revision_conflicts() {
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 2, "{row}");
     assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
+    write_owner_run(&feeder, &owner);
+    feeder.write("show-plangraph:AAA-1", r#"{"key":"plangraph:AAA-1","state":"claimed","claimed_by":"fixture","epoch":11,"lease_until":"2099-01-01T00:00:00Z"}"#);
     owner_page(&feeder, &[owner]);
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
     assert_eq!(row["run"]["run_id"], run, "{row}");
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// A lost reply cannot acknowledge a start after the owner returned its claim.
+#[test]
+fn a_recovered_start_with_a_returned_claim_is_refused_on_every_request() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    let run = "run-released";
+    let mut owner = owner_row(&feeder, &id, run, HOST);
+    owner["status"] = json!("failed");
+    owner["ended"] = json!(1);
+    owner["chain"]["admission.json"]["state"] = json!("released");
+    owner["chain"]["admission.json"]["reason"] = json!("claim returned");
+    write_owner_run(&feeder, &owner);
+    owner_page(&feeder, &[owner]);
+    for _ in 0..2 {
+        let (code, row) = start_pick(&feeder, &id);
+        assert_eq!(code, 2, "{row}");
+        assert_eq!(row["reason"], "This pick has already started.");
+    }
+    assert!(feeder
+        .at(&format!("{STATE}/runs/{id}/pick-run.json"))
+        .is_file());
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// Save the owner record and its chain files alongside a matching page fixture.
+fn write_owner_run(feeder: &Feeder, owner: &Value) {
+    let run = owner["run_id"].as_str().unwrap();
+    let chain = format!("{SPAWNER_STATE}/runs/{run}/chain");
+    fs::create_dir_all(feeder.at(&chain)).unwrap();
+    for name in ["pick.json", "admission.json"] {
+        feeder.write(&format!("{chain}/{name}"), owner["chain"][name].to_string());
+    }
+    feeder.write(
+        &format!("{SPAWNER_STATE}/runs/{run}/record.json"),
+        owner.to_string(),
+    );
 }
 
 /// A lost final CLI reply is replayed while the exact owner epoch remains live.
@@ -550,24 +626,17 @@ fn a_lost_start_answer_is_replayed_for_the_held_claim() {
     let run = "run-replay";
     let owner = owner_row(&feeder, &id, run, HOST);
     owner_page(&feeder, std::slice::from_ref(&owner));
+    write_owner_run(&feeder, &owner);
     let chain = format!("{SPAWNER_STATE}/runs/{run}/chain");
-    fs::create_dir_all(feeder.at(&chain)).unwrap();
-    for name in ["pick.json", "admission.json"] {
-        feeder.write(&format!("{chain}/{name}"), owner["chain"][name].to_string());
-    }
-    feeder.write(
-        &format!("{SPAWNER_STATE}/runs/{run}/record.json"),
-        owner.to_string(),
-    );
+    let show = "show-plangraph:AAA-1";
+    let mut live = json!({"key":"plangraph:AAA-1","state":"claimed","claimed_by":"fixture","epoch":11,
+        "lease_until":"2099-01-01T00:00:00Z"});
+    feeder.write(show, live.to_string());
     let lost = start_pick_command(&feeder, &id)
         .stdout(std::process::Stdio::null())
         .status()
         .unwrap();
     assert!(lost.success());
-    let show = "show-plangraph:AAA-1";
-    let mut live = json!({"key":"plangraph:AAA-1","state":"claimed","claimed_by":"fixture","epoch":11,
-        "lease_until":"2099-01-01T00:00:00Z"});
-    feeder.write(show, live.to_string());
     let (code, row) = start_pick(&feeder, &id);
     assert_eq!(code, 0, "{row}");
     assert_eq!(row["run"]["run_id"], run);
@@ -606,6 +675,12 @@ fn age_dispatch(feeder: &Feeder, id: &str) {
 #[test]
 fn a_complete_empty_owner_read_finalizes_an_expired_dispatch_once() {
     let feeder = trial_feeder();
+    let policy_path = "deploy/feeder/policy.toml";
+    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    feeder.write(
+        policy_path,
+        format!("token_budget_per_hour = 1000\nestimate_tokens = 1000\n{policy}"),
+    );
     let id = pending(&feeder);
     fake_launcher(&feeder, "exit 1");
     assert_eq!(
@@ -616,7 +691,22 @@ fn a_complete_empty_owner_read_finalizes_an_expired_dispatch_once() {
     age_dispatch(&feeder, &id);
 
     assert!(trial(&feeder)["waiting_pick"].is_null());
-    assert_ne!(pending(&feeder), id);
+    let settled = trial(&feeder);
+    assert_eq!(settled["limits"]["tokens_last_hour"], 0, "{settled}");
+    assert_eq!(settled["live"]["starts_last_hour"], 1, "{settled}");
+    assert_ne!(settled["waiting_pick"]["id"].as_str().unwrap(), id);
+    let journal = fs::read_to_string(feeder.at(&format!("{STATE}/starts.jsonl"))).unwrap();
+    assert_eq!(
+        journal.matches(r#""event":"start""#).count(),
+        1,
+        "{journal}"
+    );
+    assert_eq!(
+        journal.matches(r#""event":"result""#).count(),
+        1,
+        "{journal}"
+    );
+    assert!(!journal.contains(r#""event":"withdrawn""#), "{journal}");
     let path = pick_path(&id);
     let final_receipt = fs::read(feeder.at(&path)).unwrap();
     assert_eq!(

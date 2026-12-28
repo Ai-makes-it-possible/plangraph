@@ -336,6 +336,7 @@ asynchronous spawner. The card names the epochs the feeder holds in `claim_epoch
 [lane guard](native-writer-progress-admission.md#claim-before-start) starts under them. If the launcher never starts, or returns a definitive
 refusal or final failure, the feeder releases only the epochs this attempt
 claimed. Failed compensation is recorded in the event.
+The feeder sends the card and the brief as before; the rules file is the operator's own setting and holds no credentials.
 Receipts are parsed before exit codes. Valid queued (exit 5) and unknown (exit 1)
 receipts with a run ID retain their claims and produce `pending`. If the
 launcher starts and produces no readable receipt, the feeder can recover an
@@ -376,8 +377,10 @@ claimed, or when the current proposal for the item no longer matches the pick.
 reason and age. Give the start for that ID with
 `plangraph feed --once --start-pick ID`. A new named start requires a valid
 setting with `live = false` and records `live_setting_hold: setting_off` in the
-start journal. The shadow records the normal batch proposal. The trial routes its
-one item by its own files using the same readings and reports the items it leaves out.
+start journal. The shadow records the normal batch proposal. The trial routes
+candidates by their own files in priority order, up to `batch_max_items`. It
+reports item route refusals and tries the next candidate. A hold on the computer
+stops the trial.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,
@@ -386,10 +389,15 @@ recording that the spawner may be called. If `feeder.off` appears while that
 receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
 An interrupted preparation known to be unsent gives back its own booking and
 ends as `not started`. Once the spawner may have been called, the feeder checks
-the owner's receipts. `PG_TOKEN_FILE` supplies the fleet reader for both the
-timer and the named start. `PG_FEEDER_TOKEN_FILE` supplies the worker login for
-feeder writes and for the local Linux spawner to claim and return the item.
-Before dispatch the feeder checks that same launch login's project access.
+the owner's receipts. The feeder uses its fleet reader for the timer and the
+named start's inventory and authorization. A local start through
+`plangraph-spawn` inherits `PG_URL` and `PG_TOKEN_FILE`. For a named start, the
+feeder takes those settings from the running local spawner service so one
+worker login claims, renews, and returns the run. Configure the service with a
+worker that has access to the item and point the reader at the same Keeper.
+When `PG_FEEDER_TOKEN_FILE` is set, it must identify the same worker as the
+service. A different worker, different Keeper, or unverified service login
+refuses the start before dispatch.
 The spawner enforces the effective feeder writer cap under
 its admission lock. Its native batch card uses the absolute provider paths from
 `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`. These paths
@@ -397,11 +405,13 @@ identify installed executables on the computer that runs the batch.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
-The same command returns the saved run ID while the exact epoch is claimed with
-a live lease or held in review. The timer settles an expired dispatch from a
+The same command returns the recovered or saved run ID while the exact epoch is
+claimed with a live lease or held in review. The timer settles an expired dispatch from a
 verified owner outcome and waits for any remaining claim to be returned.
 With a complete owner read showing no pick receipt and no unresolved claim, an
 expired dispatch ends once as `not started`, even after a failed registration.
+The verified result clears its estimated tokens and keeps its dispatch in the
+hourly start count.
 The timer can then store a new pick. An incomplete read or unresolved owner
 claim keeps the dispatch pending, even after a launcher refusal.
 Recovery uses the remaining feeder deadline.
@@ -426,11 +436,9 @@ Document headings delimit the spec's open questions section. The check also
 reads apparent headings inside HTML and unclosed code fences. A question above a
 line of dashes still holds the item. A trial pick requires the Markdown and card
 files to match the pinned `origin/main` tree. The card supplies the write set
-and declared work on secrets still holds the pick. Landed specs already passed
-the repository credential scan on main, which is why the feeder skips a second scan.
-Keeper assignment fields go
-through the shared record redactor. The pick refuses text the redactor would
-mask, while commit IDs and digests remain readable.
+and declared work on secrets still holds the pick. The named-start origin check
+refuses URLs with a username or password. HTTPS without user information,
+scp-style SSH addresses and local paths pass this check.
 
 The feeder reads one day of ended writer attempts from Keeper. Until that
 history includes a successful writer on the host, the feeder admits one writer

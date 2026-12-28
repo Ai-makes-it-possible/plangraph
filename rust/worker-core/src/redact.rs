@@ -101,7 +101,7 @@ pub fn redact_source(text: &str) -> String {
 }
 
 /// Redact structured credentials while preserving long identifiers in a structural field.
-pub fn redact_record_field(text: &str) -> String {
+pub(crate) fn redact_record_field(text: &str) -> String {
     redact_inner(text, Mode::RecordField, &BTreeSet::new(), &BTreeSet::new())
 }
 

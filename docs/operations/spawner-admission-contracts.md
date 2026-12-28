@@ -49,6 +49,8 @@ The private request carries the state selected by `--state`. Rust reserves up to
 reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
 ownership on the release channel after the lifecycle watermark is durable. The
 launcher saves a handoff receipt when it sends the release byte on that channel before the work cutoff.
+If the supervisor has already ended when the launcher records the release, the
+journal publishes the ended record with the start marker at a new sequence.
 A replay also acknowledges a run whose saved record is already bound to batch steps.
 An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.

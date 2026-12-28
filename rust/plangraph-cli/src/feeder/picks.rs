@@ -128,49 +128,6 @@ fn revision(row: &Value) -> Option<&str> {
         .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
 }
 
-/// Check Keeper strings in their original form and structured assignments as rendered JSON.
-fn has_credential(value: &Value) -> bool {
-    use pg_worker_core::redact::redact_record_field;
-    let masked = |text: &str| redact_record_field(text) != text;
-    match value {
-        Value::String(text) => masked(text),
-        Value::Array(rows) => rows.iter().any(has_credential),
-        Value::Object(fields) => {
-            masked(&value.to_string())
-                || fields
-                    .iter()
-                    .any(|(key, value)| masked(key) || has_credential(value))
-        }
-        _ => false,
-    }
-}
-
-/// Refuse Keeper text that would be masked in the brief or the pick's wish.
-fn check_item_text(item: &Value) -> Result<(), &'static str> {
-    if [
-        "key",
-        "title",
-        "description",
-        "note",
-        "done_criteria",
-        "wish",
-        "serves",
-    ]
-    .into_iter()
-    .any(|field| has_credential(&item[field]))
-    {
-        return Err("touches_secrets");
-    }
-    let task = super::decode_task(item).map_err(|_| "item_changed")?;
-    if super::BRIEF_METADATA
-        .iter()
-        .any(|field| task.fields.get(*field).is_some_and(has_credential))
-    {
-        return Err("touches_secrets");
-    }
-    Ok(())
-}
-
 /// Apply the trial gates to the authoritative Keeper item and its selected write set.
 fn item_hold(
     repo: &Path,
@@ -199,7 +156,6 @@ fn item_hold(
     if !matches!(item["state"].as_str(), Some("open" | "ready")) {
         return Err("item_changed");
     }
-    check_item_text(item)?;
     specs::pick_refusal(repo, item, files)
 }
 
@@ -312,16 +268,6 @@ impl Saved {
                             .any(|row| row["key"] == item.key && revision(row) == Some(current))
                     })
             })
-    }
-
-    /// Check the ready view as well as the authoritative copy of the stored roster.
-    pub(super) fn check_ready_text(&self, ready: &Value) -> Result<(), &'static str> {
-        ready["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|row| self.keys().any(|key| row["key"] == key))
-            .try_for_each(check_item_text)
     }
 
     fn matches_input(&self, input: &Input) -> bool {
@@ -455,6 +401,21 @@ impl Saved {
         write_receipt(state, &self.receipt)
     }
 
+    /// Keep the dispatch count and settle its tokens before finalizing an absent launch.
+    pub(super) fn finish_missing_dispatch(&mut self, state: &Path, at: i64) -> Result<(), String> {
+        let reason = if self.receipt.common.state == REFUSAL_PENDING_OWNER {
+            self.receipt
+                .common
+                .reason
+                .as_deref()
+                .ok_or("pick_state_invalid")?
+        } else {
+            NOT_STARTED
+        };
+        super::start_record::verified_unstarted(state, at, self.status_path()?, None, reason)?;
+        self.not_started(state, at)
+    }
+
     /// Hold the local owner's registration lock while proving the absence of a launch.
     pub(super) fn lock_owner(
         &self,
@@ -493,7 +454,13 @@ impl Saved {
 
         if !found.started {
             let reason = SUPERVISOR_START_FAILED;
-            start_record::verified_unstarted(state, at, self.status_path()?, &found.run, reason)?;
+            start_record::verified_unstarted(
+                state,
+                at,
+                self.status_path()?,
+                Some(&found.run),
+                reason,
+            )?;
             if self.expired(at) {
                 self.defer(state, false, reason)?;
             } else {
@@ -632,7 +599,6 @@ pub(super) fn eligible_item<'a>(
     let key = ready["key"].as_str().ok_or("item_changed")?;
     let row = snapshot.member(key).ok_or("item_changed")?;
     item_hold(repo, snapshot, row, files)?;
-    check_item_text(ready)?;
     let rev = revision(row).ok_or("item_changed")?;
     if revision(ready) != Some(rev) {
         return Err("item_changed");
@@ -713,7 +679,10 @@ pub(super) fn record(
                                 let _tick = super::runtime::state::lock(state)?;
                                 saved.settle(state, found, at)?;
                             }
-                            Ok(OwnerPick::Missing) => saved.not_started(state, at)?,
+                            Ok(OwnerPick::Missing) => {
+                                let _tick = super::runtime::state::lock(state)?;
+                                saved.finish_missing_dispatch(state, at)?;
+                            }
                             _ => (),
                         }
                     }
@@ -729,15 +698,11 @@ pub(super) fn record(
             let expired = if saved.expired(at) {
                 Some("pick_expired")
             } else {
-                saved
-                    .validate(repo, snapshot)
-                    .and_then(|()| saved.check_ready_text(ready))
-                    .err()
-                    .or_else(|| {
-                        saved
-                            .proposal_changed(decision)
-                            .then_some("pick_digest_changed")
-                    })
+                saved.validate(repo, snapshot).err().or_else(|| {
+                    saved
+                        .proposal_changed(decision)
+                        .then_some("pick_digest_changed")
+                })
             };
             match expired {
                 None => return Ok(saved.summary(at)),

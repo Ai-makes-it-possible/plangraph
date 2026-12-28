@@ -79,9 +79,23 @@ case "$1" in
     touch "$FIXTURE_STATE/held"
     printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3" "$epoch"
     ;;
+  heartbeat-batch)
+    test "$2" = --claim && test "$3" = "$FIXTURE_ITEM" && test "$4" = "$epoch" && test -f "$FIXTURE_STATE/held" || exit 95
+    if [ "$FIXTURE_CLAIM_SERVICE" = 1 ]; then
+      touch "$FIXTURE_STATE/service-renewed"
+    elif [ -f "$FIXTURE_STATE/wait-for-service-renew" ]; then
+      for attempt in $(seq 150); do
+        [ -f "$FIXTURE_STATE/service-renewed" ] && break
+        sleep .1
+      done
+      test -f "$FIXTURE_STATE/service-renewed" || exit 95
+    fi
+    printf '{"results":[{"key":"%s","epoch":%s,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3" "$epoch"
+    ;;
   release)
     test "$3" = "$FIXTURE_ITEM" && test "$PG_EPOCH" = "$epoch" && rm "$FIXTURE_STATE/held" || exit 95
     touch "$FIXTURE_STATE/released"
+    if [ "$FIXTURE_CLAIM_SERVICE" = 1 ]; then touch "$FIXTURE_STATE/service-returned"; fi
     printf '{}'
     ;;
   *) exit 96 ;;

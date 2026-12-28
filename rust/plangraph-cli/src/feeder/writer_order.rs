@@ -107,6 +107,17 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    /// Identify a failed route for this item when at least one writer passed the quota checks.
+    pub(super) fn item_refusal(&self) -> Option<&str> {
+        if self.writer.is_some() {
+            return None;
+        }
+        self.skipped
+            .iter()
+            .filter_map(|row| row["reason"].as_str())
+            .find(|reason| matches!(*reason, "no_route" | "no_independent_reviewer"))
+    }
+
     /// Record model identity and every preceding skip, including when no model was chosen.
     pub(super) fn report(&self) -> Value {
         json!({

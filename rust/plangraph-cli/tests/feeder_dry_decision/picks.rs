@@ -6,7 +6,7 @@ const WISH: &str = "WISH-TRIAL-WRITER";
 
 /// Set up the checkout policy, house rules, and inventory for a trial pick.
 fn trial_feeder() -> Feeder {
-    let feeder = Feeder::new(HOST);
+    let feeder = Feeder::new(HOST).with_spawner_login("claim-token");
     let repo = feeder.at("");
     let remote = pg_worker_core::git_test_support::command(&repo)
         .args([
@@ -249,6 +249,47 @@ esac
     refuses_pick(&feeder, &id, "pick_digest_changed");
 }
 
+/// Trial routing can skip a candidate's refusal within the configured bound.
+#[test]
+fn trial_routes_the_next_item_after_an_item_route_refusal() {
+    let feeder = trial_feeder();
+    let mut second = item();
+    second["key"] = json!("plangraph:AAA-2");
+    second["priority"] = json!(10);
+    let roster = json!({"items":[item(),second]}).to_string();
+    for file in ["ready.json", "snapshot.json"] {
+        feeder.write(file, &roster);
+    }
+    let policy_path = "deploy/feeder/policy.toml";
+    let policy = fs::read_to_string(feeder.at(policy_path)).unwrap();
+    let policy = format!("{policy}\n[[writer_models]]\nmodel = 'gpt-6.2-sol'\nquota_provider = 'codex'\nremaining_floor_percent = 10.0\n");
+    fs::rename(feeder.at("bin/python3"), feeder.at("bin/base-python3")).unwrap();
+    feeder.script("python3", r#"
+case "$*" in
+    *'cli route'*'AAA-1'*'--role review'*) printf '{"legs":[]}' ;;
+    *'cli route'*'AAA-2'*'--role review'*) printf 'routed\n' >> "$HOME/second-route"; printf '{"legs":[{"family":"independent"}]}' ;;
+    *) exec "$HOME/bin/base-python3" "$@" ;;
+esac
+"#);
+    feeder.write(policy_path, format!("batch_max_items = 1\n{policy}"));
+    assert!(trial(&feeder)["waiting_pick"].is_null());
+    assert!(!feeder.at("second-route").exists());
+
+    feeder.write(policy_path, format!("batch_max_items = 2\n{policy}"));
+    let row = trial(&feeder);
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-2"]),
+        "{row}"
+    );
+    assert!(
+        row["skipped"].as_array().unwrap().iter().any(|skip| {
+            skip["item_key"] == "plangraph:AAA-1" && skip["reason"] == "no_independent_reviewer"
+        }),
+        "{row}"
+    );
+}
+
 /// A higher-priority item that cannot be picked leaves the one slot available.
 #[test]
 fn an_ineligible_item_leaves_the_only_pick_slot_available() {
@@ -331,47 +372,6 @@ fn a_claimed_item_refuses_the_start() {
     row["updated_at"] = json!("2026-01-02T00:00:00Z");
     inventory(&feeder, row);
     refuses_pick(&feeder, &id, "item_claimed");
-    assert!(trial(&feeder)["waiting_pick"].is_null());
-}
-
-#[test]
-fn a_secret_item_is_never_picked() {
-    let feeder = trial_feeder();
-    let token = ["fixture", "sensitive"].join("-");
-    let bearer = json!(format!("Bearer {token}"));
-    for (field, value) in [
-        ("title", bearer.clone()),
-        ("description", bearer),
-        (
-            "note",
-            json!(format!(r#"ci_fix: {{"detail":"Bearer\u0020{token}"}}"#)),
-        ),
-        (
-            "done_criteria",
-            json!([{"detail":format!("PASSWORD={token}")}]),
-        ),
-        ("ci_fix", json!({"token":token})),
-    ] {
-        let mut row = item();
-        row[field] = value;
-        feeder.write("ready.json", json!({"items":[row]}).to_string());
-        let decision = trial(&feeder);
-        assert!(decision["waiting_pick"].is_null(), "{decision}");
-        assert!(
-            decision["skipped"].as_array().unwrap().iter().any(|row| {
-                row["item_key"] == "plangraph:AAA-1" && row["reason"] == "touches_secrets"
-            }),
-            "{decision}"
-        );
-        assert!(!decision.to_string().contains(&token));
-        assert!(!feeder.at(&format!("{STATE}/runs")).exists());
-    }
-    inventory(&feeder, item());
-    let id = pending(&feeder);
-    let mut changed = item();
-    changed["description"] = json!(format!("Bearer {token}"));
-    feeder.write("ready.json", json!({"items":[changed]}).to_string());
-    refuses_pick(&feeder, &id, "touches_secrets");
     assert!(trial(&feeder)["waiting_pick"].is_null());
 }
 
@@ -517,21 +517,6 @@ fn unlanded_spec_changes_refuse_a_pick() {
         let row = trial(&feeder);
         assert!(row["waiting_pick"].is_null(), "{row}");
     }
-}
-
-/// The Keeper brief can name a commit and a digest as evidence.
-#[test]
-fn keeper_commit_and_digest_leave_the_item_eligible() {
-    let feeder = trial_feeder();
-    let commit = "ab".repeat(20);
-    let digest = "cd".repeat(32);
-    let mut row = item();
-    row["description"] = json!(format!("Compare commit {commit} to digest {digest}."));
-    inventory(&feeder, row);
-    let id = pending(&feeder);
-    let input =
-        fs::read_to_string(feeder.at(&format!("{STATE}/runs/{id}/pick-input.json"))).unwrap();
-    assert!(input.contains(&commit) && input.contains(&digest));
 }
 
 /// A landed card's estimate and generated map paths are valid pick inputs.

@@ -16,6 +16,15 @@ enum Start<'a> {
     Pick(&'a Path, &'a mut Receipt<Pick>),
 }
 
+/// Check explicit Git URL authorities for a username or password.
+fn origin_has_userinfo(origin: &str) -> bool {
+    origin.contains("://")
+        && url::Url::parse(origin).is_ok_and(|url| {
+            // Git treats a single-letter prefix followed by a slash as a drive path.
+            url.scheme().len() > 1 && (!url.username().is_empty() || url.password().is_some())
+        })
+}
+
 pub(super) fn pin_local(cmd: &mut Command, dir: &Path) -> io::Result<()> {
     let path = dir.join("placement.json");
     crate::atomic::write(&path, br#"{"hosts":{},"public_repos":[]}"#)
@@ -469,7 +478,7 @@ impl<T: Transport> Adapters<'_, T> {
             return Err("pick_digest_changed".into());
         }
         let origin = git(&["remote", "get-url", "origin"])?;
-        if pg_worker_core::redact::redact(&origin) != origin {
+        if origin_has_userinfo(&origin) {
             return Err("touches_secrets".into());
         }
         let provider = |name| {
@@ -499,5 +508,22 @@ impl<T: Transport> Adapters<'_, T> {
             "train_join_command": provider("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND")?,
         });
         Ok(card)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::origin_has_userinfo;
+
+    /// A local Git path can contain an at sign, including after a drive prefix.
+    #[test]
+    fn local_git_origins_allow_at_signs() {
+        for origin in [
+            "/tmp/fixture@local/demo/project",
+            "./fixture@local/demo/project",
+            "C://fixture@local/demo/project",
+        ] {
+            assert!(!origin_has_userinfo(origin), "{origin}");
+        }
     }
 }

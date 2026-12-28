@@ -94,7 +94,26 @@ fn systemctl(args: &[&str]) -> io::Result<Vec<u8>> {
 
 /// Read the unit's current main process. Inactive timer services apply the new file on launch.
 fn main_pid(unit: &str) -> io::Result<Option<u32>> {
-    let bytes = systemctl(&["show", "--property=LoadState", "--property=MainPID", unit])?;
+    main_pid_before(&mut Command::new("systemctl"), unit, None)
+}
+
+/// Read a running service's PID within the caller's deadline.
+pub(crate) fn main_pid_before(
+    command: &mut Command,
+    unit: &str,
+    deadline: Option<std::time::Instant>,
+) -> io::Result<Option<u32>> {
+    let bytes = pg_worker_core::host_command::output_before(
+        command.args([
+            "--user",
+            "show",
+            "--property=LoadState",
+            "--property=MainPID",
+            unit,
+        ]),
+        Duration::from_secs(45),
+        deadline,
+    )?;
     let text = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     if text.lines().any(|line| line == "LoadState=not-found") {
         return Ok(None);
@@ -104,6 +123,17 @@ fn main_pid(unit: &str) -> io::Result<Option<u32>> {
         .and_then(|value| value.parse::<u32>().ok())
         .map(|pid| (pid != 0).then_some(pid))
         .ok_or_else(|| io::Error::other("systemd did not report a main process"))
+}
+
+/// Split a kernel process environment into byte strings without exposing values in diagnostics.
+pub(crate) fn process_environment(bytes: &[u8]) -> BTreeMap<&[u8], &[u8]> {
+    bytes
+        .split(|&byte| byte == 0)
+        .filter_map(|entry| {
+            let index = entry.iter().position(|&byte| byte == b'=')?;
+            Some((&entry[..index], &entry[index + 1..]))
+        })
+        .collect()
 }
 
 /// Compare only profile-owned keys in the running process. Environment values stay private.
@@ -122,13 +152,7 @@ fn changed_keys(
         }
         Err(error) => return Err(error),
     };
-    let mut actual = BTreeMap::new();
-    for entry in bytes.split(|&byte| byte == 0) {
-        let Some(index) = entry.iter().position(|&byte| byte == b'=') else {
-            continue;
-        };
-        actual.insert(&entry[..index], &entry[index + 1..]);
-    }
+    let actual = process_environment(&bytes);
     Ok(expected
         .iter()
         .filter(|(key, value)| {

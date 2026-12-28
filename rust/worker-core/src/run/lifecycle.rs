@@ -199,6 +199,34 @@ pub fn native_handoff_released(path: &Path) -> bool {
         .is_ok_and(|receipt| receipt == true)
 }
 
+/// Publish the launcher's release on the current run, which may have already ended.
+pub fn publish_native_handoff_release(state: &Path, path: &Path, owned: &Value) -> io::Result<()> {
+    let relative = path
+        .strip_prefix(state)
+        .map_err(|_| invalid("record outside state root"))?;
+    let journal = Journal::open(state)?;
+    let published = journal.recover()?;
+    let mut current =
+        super::record_file::read_json(path).map_err(|_| invalid("invalid lifecycle record"))?;
+    if [
+        "run_id",
+        "supervisor_pid",
+        "supervisor_pid_start",
+        "registration_starter_pid",
+        "registration_starter_start",
+    ]
+    .iter()
+    .any(|key| current[*key] != owned[*key])
+    {
+        return Err(invalid("writer ownership changed after handoff"));
+    }
+    if !native_supervisor_started(&current) {
+        current["supervisor_started"] = json!(true);
+        journal.append(published, relative, &current)?;
+    }
+    durable_write(&path.with_file_name(NATIVE_HANDOFF_RECEIPT), b"true")
+}
+
 /// Project bounded execution metadata, distinguishing native registration from a started supervisor.
 fn projection(record: &Value) -> Value {
     let native_writer = record["run_kind"] == "native-codex" && record["role"] == "implement";

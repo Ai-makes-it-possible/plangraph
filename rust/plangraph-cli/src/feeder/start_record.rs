@@ -78,7 +78,7 @@ pub(super) fn starts_last_hour(rows: &[Value], now: i64) -> usize {
     last_hour(rows, now).len()
 }
 
-/// Estimate the last hour's unreported starts, excluding verified unstarted supervisors.
+/// Estimate the last hour's unreported starts, excluding verified unstarted dispatches.
 pub(super) fn outstanding_tokens(rows: &[Value], now: i64, reported: &BTreeSet<String>) -> u64 {
     last_hour(rows, now)
         .into_iter()
@@ -124,7 +124,10 @@ pub(super) fn append(state: &Path, row: Value) -> Result<(), String> {
             .rposition(|old| old["status_path"] == row["status_path"])
             .filter(|&last| rows[last]["event"] == "result")
         {
-            if row["supervisor_unstarted"] == true && rows[last]["run_id"].is_null() {
+            if row["supervisor_unstarted"] == true
+                && rows[last]["run_id"].is_null()
+                && (rows[last]["supervisor_unstarted"] != true || row["run_id"].is_string())
+            {
                 // A replay can finish a result written by an older feeder before it saved the receipt.
                 rows[last] = row;
             } else {
@@ -210,7 +213,7 @@ pub(super) fn verified_unstarted(
     state: &Path,
     at: i64,
     status: &str,
-    run: &str,
+    run: Option<&str>,
     error: &str,
 ) -> Result<(), String> {
     append(

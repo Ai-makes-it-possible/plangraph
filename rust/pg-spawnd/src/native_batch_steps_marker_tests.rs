@@ -122,19 +122,22 @@ fn an_ended_supervisor_uses_the_release_receipt_when_start_publication_fails() {
         &actions.host.record_path
     ));
     commands::refuse_start(
-        actions.record,
+        actions.record.clone(),
         &actions.host.record_path,
         8,
         "no drive room".into(),
     )
     .unwrap();
+    let before = lifecycle::page(&actions.host.state, 0).unwrap();
+    let ended_before = before["rows"].as_array().unwrap().last().unwrap();
+    assert_eq!(ended_before["phase"], "ended", "{before}");
+    assert_ne!(ended_before["supervisor_started"], true, "{before}");
+    let cursor = before["next_cursor"].as_u64().unwrap();
     // The launcher can save its release receipt after the supervisor has already ended.
-    fs::write(
-        actions
-            .host
-            .record_path
-            .with_file_name(lifecycle::NATIVE_HANDOFF_RECEIPT),
-        "true",
+    lifecycle::publish_native_handoff_release(
+        &actions.host.state,
+        &actions.host.record_path,
+        &actions.record,
     )
     .unwrap();
 
@@ -147,4 +150,9 @@ fn an_ended_supervisor_uses_the_release_receipt_when_start_publication_fails() {
     assert_eq!(ended["phase"], "ended", "{ended}");
     assert_eq!(ended["status"], "refused", "{ended}");
     assert_eq!(ended["supervisor_started"], true, "{ended}");
+    let update = lifecycle::page(&actions.host.state, cursor).unwrap();
+    let released = update["rows"].as_array().unwrap().last().unwrap();
+    assert_eq!(released["seq"], cursor + 1, "{update}");
+    assert_eq!(released["phase"], "ended", "{update}");
+    assert_eq!(released["supervisor_started"], true, "{update}");
 }

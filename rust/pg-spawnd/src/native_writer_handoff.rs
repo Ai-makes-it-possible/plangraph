@@ -113,7 +113,7 @@ pub(super) fn handoff(
     match result {
         Ok(mut owned) => {
             // Registration still holds the batch lock, so replay cannot precede this receipt.
-            match save_start_marker(path, lifecycle::NATIVE_HANDOFF_RECEIPT, &json!(true)) {
+            match lifecycle::publish_native_handoff_release(state, path, &owned) {
                 Ok(()) => owned["supervisor_started"] = json!(true),
                 Err(error) => eprintln!("batch handoff for {}: {error}", owned["run_id"]),
             }
@@ -245,7 +245,7 @@ fn owns_unreleased_start(current: &Value, prior: &Value) -> bool {
                 && current["supervisor_pid_start"] == prior["supervisor_pid_start"]))
 }
 
-/// Make the private handoff or fence durable before allowing registration to return.
+/// Make the private start fence durable before allowing registration to return.
 fn save_start_marker(path: &Path, name: &str, value: &Value) -> io::Result<()> {
     write(&path.with_file_name(name), value).map_err(io::Error::other)?;
     File::open(

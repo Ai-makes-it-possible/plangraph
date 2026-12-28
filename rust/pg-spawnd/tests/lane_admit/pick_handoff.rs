@@ -13,6 +13,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+use binary::spawnd_env;
+
 const HOST: &str = "fixture-owner";
 const KEY: &str = "plangraph:AAA-1";
 
@@ -49,7 +51,8 @@ fn local_feeder() -> Feeder {
     }
     let state = feeder.at(".local/state/plangraph");
     install_keeper(&state, KEY);
-    feeder.write(".local/state/plangraph/token", "fixture-claim-token");
+    let owner_input = state.join("token");
+    fs::write(&owner_input, "fixture-claim-token").unwrap();
     feeder.write(
         "whoami-claim.json",
         r#"{"name":"fixture-holder","role":"worker","projects":["plangraph"]}"#,
@@ -70,7 +73,7 @@ exec "$FIXTURE_STATE/curl" "$@"
 "#,
     );
     std::os::unix::fs::symlink(state.join("pg"), feeder.at("bin/pg")).unwrap();
-    std::os::unix::fs::symlink(binary::spawnd(), feeder.at("bin/pg-spawnd")).unwrap();
+    std::os::unix::fs::symlink(spawnd_env::spawnd_binary(), feeder.at("bin/pg-spawnd")).unwrap();
     let cli = test_python::cargo_binary("plangraph").expect("build the feeder CLI");
     std::os::unix::fs::symlink(cli, feeder.at("bin/plangraph")).unwrap();
     fs::create_dir_all(feeder.at("spawn-config/plangraph")).unwrap();
@@ -123,7 +126,7 @@ code=$?
 /bin/sed -n '/^{/p' "$HOME/supervisor.stdout"
 exit "$code"
 "#);
-    feeder
+    feeder.with_spawner_login(owner_input.to_str().unwrap())
 }
 
 /// Use the real feeder command with the integration-test build mount probe.
@@ -238,9 +241,14 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
     test_python::copy_command_env(&python, &mut command);
     let state = feeder.at(".local/state/plangraph");
     configure_owner(&mut command, &state, KEY);
-    command
-        .env("PG_TOKEN_FILE", feeder.at("token"))
-        .env("PG_FEEDER_TOKEN_FILE", state.join("token"));
+    command.env("PG_TOKEN_FILE", feeder.at("token")).env(
+        "PG_FEEDER_TOKEN_FILE",
+        if feeder.at("use-other-claim-login").exists() {
+            feeder.at("token")
+        } else {
+            state.join("token")
+        },
+    );
     let path = std::env::join_paths([feeder.at("bin"), "/usr/bin".into(), "/bin".into()]).unwrap();
     let output = command
         .args([
@@ -316,8 +324,46 @@ fn spawn_diagnostic(feeder: &Feeder) -> String {
         .join("\n")
 }
 
+/// Run one fresh service maintenance pass with the ordinary local spawner settings.
+fn claim_service(feeder: &Feeder, socket: &str, outcome: &str) {
+    let state = feeder.at(".local/state/plangraph");
+    let directory = feeder.at(socket);
+    pg_worker_core::run::record_io::create_private_dir(&directory).unwrap();
+    let mut command = feeder.command_for(spawnd_env::spawnd_binary().as_os_str());
+    configure_owner(&mut command, &state, KEY);
+    command
+        .args(["serve", "--state"])
+        .arg(&state)
+        .arg("--socket")
+        .arg(directory.join("sock"))
+        .env("FIXTURE_CLAIM_SERVICE", "1");
+    let mut daemon =
+        pg_worker_core::test_process::start(&command, pg_worker_core::test_process::Streams::Live)
+            .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !state.join(outcome).is_file() {
+        assert!(
+            !daemon.exited().unwrap() && Instant::now() < deadline,
+            "missing {outcome}; {}",
+            spawn_diagnostic(feeder)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_named_local_start_runs_the_stored_batch_steps_once() {
+    check_named_local_start(false);
+}
+
+/// The service's Keeper login can maintain and return the epoch acquired by the named launch.
+#[test]
+fn a_named_local_start_uses_the_services_keeper_login_through_release() {
+    check_named_local_start(true);
+}
+
+/// Exercise the recorded start, optionally driving its epoch through real daemon maintenance.
+fn check_named_local_start(maintain: bool) {
     let feeder = local_feeder();
     let build = tempfile::tempdir().unwrap();
     let (code, trial) = feed(
@@ -344,6 +390,29 @@ fn a_named_local_start_runs_the_stored_batch_steps_once() {
     assert!(!feeder.at("spawns").exists());
     fs::remove_file(feeder.at(".config/plangraph/feeder.off")).unwrap();
 
+    // Give the feeder a different worker login while retaining the service's original login.
+    feeder.write("use-other-claim-login", []);
+    feeder.write(
+        "whoami.json",
+        r#"{"name":"fixture-different","role":"worker","projects":["plangraph"]}"#,
+    );
+    let (code, refused) = feed(&feeder, build.path(), &args);
+    assert_eq!(code, 2, "{refused}");
+    assert_eq!(
+        refused["reason"],
+        "The feeder and the local spawner are configured with different Keeper worker logins."
+    );
+    assert!(!feeder.at(".local/state/plangraph/claims").exists());
+    assert!(!feeder.at("spawns").exists());
+    fs::remove_file(feeder.at("use-other-claim-login")).unwrap();
+    feeder.write(
+        "whoami.json",
+        r#"{"name":"fixture-coordinator","role":"reader","projects":[]}"#,
+    );
+
+    if maintain {
+        feeder.write(".local/state/plangraph/wait-for-service-renew", []);
+    }
     let (code, answer) = feed(&feeder, build.path(), &args);
     assert_eq!(code, 0, "{answer}; {}", spawn_diagnostic(&feeder));
     assert_eq!(answer["decision"], "started_pick");
@@ -357,6 +426,9 @@ fn a_named_local_start_runs_the_stored_batch_steps_once() {
     let run = answer["run"]["run_id"].as_str().unwrap();
     let state = feeder.at(".local/state/plangraph");
     let directory = state.join("runs").join(run);
+    if maintain {
+        claim_service(&feeder, "renew.sock", "service-renewed");
+    }
     let deadline = Instant::now() + Duration::from_secs(25);
     loop {
         let row = read_json(&directory.join("record.json")).unwrap();
@@ -392,6 +464,10 @@ fn a_named_local_start_runs_the_stored_batch_steps_once() {
         "{page}"
     );
 
+    if maintain {
+        claim_service(&feeder, "return.sock", "service-returned");
+        assert!(!state.join("held").exists());
+    }
     let (code, refused) = feed(&feeder, build.path(), &args);
     assert_eq!(code, 2, "{refused}");
     assert_eq!(refused["reason"], "This pick has already started.");

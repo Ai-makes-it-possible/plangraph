@@ -68,7 +68,6 @@ pub(super) fn decision_for_pick(
     let inventory = selection::Prerequisites::read(&snapshot)?;
     if let Some(pick) = named {
         pick.validate(&o.repo, &inventory)?;
-        pick.check_ready_text(&ready)?;
         let items = ready["items"].as_array_mut().expect("validated items");
         items.retain(|row| pick.keys().any(|key| row["key"] == key));
         for row in items {
@@ -189,7 +188,7 @@ pub(super) fn decision_for_pick(
     Ok(row)
 }
 
-/// Evaluate the singleton against the same readings as the full shadow tick.
+/// Route bounded single-item candidates against the same readings as the full shadow tick.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn trial_proposal(
     eligible: &BTreeSet<String>,
@@ -201,7 +200,7 @@ pub(super) fn trial_proposal(
     repo: &Path,
     reviews: &Path,
     adapter: &mut impl Launch,
-    route: impl FnOnce(&[Task]) -> Option<writer_order::Selection>,
+    route: impl Fn(&[Task]) -> Option<writer_order::Selection>,
     mut reasons: Vec<String>,
 ) -> Result<Value, String> {
     let mut trial = ready.clone();
@@ -213,6 +212,7 @@ pub(super) fn trial_proposal(
                 .as_str()
                 .is_some_and(|key| eligible.contains(key))
         });
+    let limit = policy.batch_max_items.min(MAX_BATCH_ITEMS);
     let mut policy = policy.clone();
     policy.batch_max_items = 1;
     policy.one_start = true;
@@ -225,19 +225,42 @@ pub(super) fn trial_proposal(
         repo,
         &facts.host,
     );
-    let candidate = pick_batch(&trial, runs, &policy);
-    let selection = route(&candidate);
-    super::apply_writer_route(&mut reasons, selection.as_ref());
-    if candidate.is_empty() || !reasons.is_empty() {
+    let mut chosen = None;
+    if reasons.iter().all(|reason| reason == "provider_quota") {
+        for item in selection::eligible(&trial, runs)
+            .unwrap_or_default()
+            .into_iter()
+            .take(limit)
+        {
+            if !adapter.time_left() {
+                reasons.push("tick_budget".into());
+                break;
+            }
+            let selection = route(std::slice::from_ref(&item));
+            super::apply_writer_route(&mut reasons, selection.as_ref());
+            if let Some(reason) = selection
+                .as_ref()
+                .and_then(writer_order::Selection::item_refusal)
+            {
+                skipped.push(json!({"item_key":item.key,"reason":reason,"trial_pick":true}));
+                continue;
+            }
+            if reasons.is_empty() {
+                chosen = Some((item.key, selection));
+            }
+            break;
+        }
+    }
+    let Some((key, selection)) = chosen else {
         return Ok(
             json!({"reason":reasons.first().map_or("no_eligible_item", String::as_str),
             "skipped":skipped}),
         );
-    }
+    };
     trial["items"]
         .as_array_mut()
         .expect("validated items")
-        .retain(|row| row["key"] == candidate[0].key);
+        .retain(|row| row["key"] == key);
     let writer = selection
         .as_ref()
         .and_then(|selection| selection.writer.as_ref());
