@@ -92,9 +92,6 @@ pub(super) unsafe extern "C" fn show(original: Raw, args: Raw) -> Raw {
         };
         let store = args.tuple_at(0)?;
         let key = args.tuple_at(1)?;
-        if super::super::snapshot_cache::reads::project_show(&store, &row, &key)? {
-            return Ok(Some(row));
-        }
         let projection = projection(py, &store, &row, &key)?;
         let _ = project_row(py, &row, projection.as_ref())?;
         super::super::deployment_graph::show(py, &store, &row, &key)?;
@@ -188,11 +185,8 @@ pub(super) unsafe extern "C" fn snapshot(original: Raw, args: Raw, kwargs: Raw) 
 /// Expose the readiness rows and their completion counts using the same committed view.
 pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        use super::super::snapshot_cache::reads;
-
         let store = args.tuple_at(0)?;
-        let cached = reads::requirements(&store, false);
-        let direct = cached.is_none().then(|| ReadyScope::enter(&store));
+        let direct = ReadyScope::enter(&store);
         let Some(reply) = original.forward_keywords_then(&args, kwargs, || Ok(()))? else {
             return Ok(None);
         };
@@ -221,28 +215,17 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
             }
             _ => None,
         };
-        let (requirements, counts) = if let Some(scope) = direct {
-            let facts = scope.finish(py, &store)?;
-            (
-                facts.all,
-                facts
-                    .completed
-                    .scoped(project.decode_json()?, owner.decode_json()?, projects),
-            )
-        } else {
-            (
-                cached.ok_or("missing cached deployment requirements")?,
-                reads::completed(&store, &project, &owner, projects)?
-                    .ok_or("missing cached deployment counts")?,
-            )
-        };
+        let facts = direct.finish(py, &store)?;
+        let counts = facts
+            .completed
+            .scoped(project.decode_json()?, owner.decode_json()?, projects);
         for group in ["items", "needs_reconcile", "in_progress", "unknown"] {
             let rows = get(py, &reply, group)?;
             for index in 0..rows.method("__len__", &[])?.decode_json::<i64>()? {
                 let row = rows.method("__getitem__", &[&py.int(index as _)?])?;
                 let key = py.decode(&get(py, &row, "key")?)?;
                 put(py, &row, "effective_state", &get(py, &row, "state")?)?;
-                if let Some(targets) = requirements.get(&key) {
+                if let Some(targets) = facts.all.get(&key) {
                     super::super::deployment_graph::project(py, &row, Some(targets))?;
                 }
             }

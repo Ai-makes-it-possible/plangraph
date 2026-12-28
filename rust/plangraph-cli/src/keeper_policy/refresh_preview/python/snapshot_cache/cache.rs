@@ -22,7 +22,6 @@ pub(in crate::keeper_policy) struct Generation {
     pub file: Vec<u8>,
     pub signature: Option<Vec<u8>>,
     pub(in crate::keeper_policy) views: Views,
-    pub(super) reads: super::reads::Reads,
 }
 
 /// The first head one request saw, which every generation it takes must reach.
@@ -136,11 +135,6 @@ impl Cache {
         })
     }
 
-    /// A direct reader can reuse only a finished artifact for its own committed view.
-    pub(super) fn finished(&self, head: &Head) -> Option<Arc<Generation>> {
-        self.kept(head, |value| &value.head == head)
-    }
-
     /// The kept generation, when it is new enough for the request.
     pub(in crate::keeper_policy) fn completed(
         &self,
@@ -246,6 +240,7 @@ impl Drop for Build<'_> {
 
 use super::{
     bridge::{Exception, SnapshotResult},
+    timing::measured,
     Object, Python, Raw, Result as BridgeResult,
 };
 use std::ffi::CStr;
@@ -324,22 +319,21 @@ pub(super) fn capture<'py>(
     conn: &Object<'py>,
     now: &Object<'py>,
     head: &Head,
-) -> SnapshotResult<'py, super::reads::Captured<'py>> {
+) -> SnapshotResult<'py, (Object<'py>, Object<'py>)> {
     Exception::call(&publication.attr("validate_reader")?, &[conn], &[])?;
-    let captures_trains = head
-        .2
-        .as_deref()
-        .is_some_and(|mark| mark.starts_with("read:"));
-    let (graph, reads) = super::reads::capture(store, now, captures_trains)?;
+    let graph = Exception::call(
+        &measured(&store.attr("_snapshot")?, "build_ms")?,
+        &[now],
+        &[],
+    )?;
     let field = |name| graph.method("__getitem__", &[&store.python.text(name)?]);
     if field("head_seq")?.decode_json::<u64>()? != head.0
         || field("head")?.decode_json::<Option<String>>()? != head.1
     {
         return Err("snapshot capture does not match the committed head".into());
     }
-    Ok(super::reads::Captured {
+    Ok((
         graph,
-        reads,
-        hosts: Exception::call(&store.attr("list_bus_hosts")?, &[], &[])?,
-    })
+        Exception::call(&store.attr("list_bus_hosts")?, &[], &[])?,
+    ))
 }

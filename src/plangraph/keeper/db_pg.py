@@ -325,7 +325,7 @@ def _connect(dsn, busy_ms):
     except psycopg.Error as exc:
         raise RuntimeError("cannot connect to the keeper database: "
                            + redact(type(exc).__name__)) from None
-    raw.execute(f"SET lock_timeout = {int(busy_ms)}; SET jit = off")
+    raw.execute(f"SET lock_timeout = {int(busy_ms)}")
     return raw
 
 

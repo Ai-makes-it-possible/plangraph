@@ -16,7 +16,7 @@ mod record;
 mod retry;
 mod undeployed;
 
-pub(super) use readiness::{ready_requirements, CompletionCounts, DEPLOYED};
+pub(super) use readiness::{ready_requirements, DEPLOYED};
 
 // Match keeper_current_deployment for one current done item using the
 // (key, epoch, close_seq) primary key in descending close order.
@@ -124,37 +124,16 @@ pub(in super::super) fn installed(py: &Python, store: &Object<'_>) -> Result<boo
     select(py, store, INSTALLED, &[])
 }
 
-/// Select the revision source available in this reader's schema.
-pub(super) enum Revision {
-    Tracked(String),
-    Legacy,
-    Absent,
-}
-
-/// Find the revision without scanning the deployment tables.
-pub(super) fn revision<E>(
+/// Identify the deployment rows a cached snapshot was built from; `None` before the migration.
+/// `value` runs one statement and returns its single text value with the caller's own errors.
+pub(super) fn mark<E>(
     mut value: impl FnMut(&str) -> std::result::Result<String, E>,
-) -> std::result::Result<Revision, E> {
-    match value(
-        "SELECT CASE WHEN to_regclass('keeper_snapshot_read_revision') IS NOT NULL THEN 'revision'
-        WHEN to_regclass('keeper_current_deployment') IS NOT NULL THEN 'legacy' ELSE 'absent' END",
-    )?
-    .as_str()
-    {
-        "revision" => value(
-            "SELECT 'read:' || revision::text FROM keeper_snapshot_read_revision WHERE singleton",
-        )
-        .map(Revision::Tracked),
-        "legacy" => Ok(Revision::Legacy),
-        _ => Ok(Revision::Absent),
+) -> std::result::Result<Option<String>, E> {
+    if value(INSTALLED)? != "true" {
+        return Ok(None);
     }
-}
-
-/// Version pre-32 snapshots using the committed row identities of both deployment tables.
-pub(super) fn legacy_mark<E>(
-    mut value: impl FnMut(&str) -> std::result::Result<String, E>,
-) -> std::result::Result<String, E> {
-    // The audit table misses the edge triggers and direct updates.
+    // Each committed row version has its own (ctid, xmin), so the hash sum moves with every
+    // insert, update and delete. The audit table misses the edge triggers and direct updates.
     value(
         "SELECT concat_ws(':',
             (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
@@ -162,6 +141,7 @@ pub(super) fn legacy_mark<E>(
             (SELECT concat_ws(',', count(*), sum(hashtextextended(concat(ctid, xmin), 0)))
              FROM keeper_deployed_edges))",
     )
+    .map(Some)
 }
 
 /// Summarize the effective states of the rows a snapshot returns.

@@ -18,7 +18,6 @@ pub(super) struct Samples {
     pub dispatch: Option<Duration>,
     pub dispatch_statements: usize,
     pub explain: bool,
-    pub server_jit: bool,
 }
 
 pub(super) struct Statement {
@@ -104,27 +103,10 @@ pub(super) fn observe_statements(trace: &Trace) {
                 return original.call(args, kwargs).map(Bound::unbind);
             }
             let query = args.get_item(1)?;
-            let mut sql = query
+            let sql = query
                 .extract::<String>()
                 .or_else(|_| query.call_method0("as_string")?.extract())?;
-            let (server_jit, explain) = {
-                let samples = trace.lock().unwrap();
-                (samples.server_jit, samples.explain)
-            };
-            // Compare the server default in the existing setup round trip.
-            let call_args = match sql
-                .strip_suffix("; SET jit = off")
-                .filter(|prefix| server_jit && prefix.starts_with("SET lock_timeout = "))
-            {
-                Some(prefix) => {
-                    sql = format!("{prefix}; SET jit TO DEFAULT");
-                    let mut values =
-                        vec![args.get_item(0)?, sql.clone().into_pyobject(py)?.into_any()];
-                    values.extend(args.iter().skip(2));
-                    PyTuple::new(py, values)?
-                }
-                None => args.clone(),
-            };
+            let explain = trace.lock().unwrap().explain;
             let query = sql.trim_start();
             let explainable = (query.starts_with("SELECT") || query.starts_with("WITH"))
                 && !query.contains("pg_advisory_");
@@ -148,7 +130,7 @@ pub(super) fn observe_statements(trace: &Trace) {
                     None
                 };
             let started = Instant::now();
-            let result = original.call(call_args, kwargs);
+            let result = original.call(args, kwargs);
             trace.lock().unwrap().statements.push(Statement {
                 sql,
                 elapsed: started.elapsed(),

@@ -78,13 +78,17 @@ length of a nonempty note) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). Errors: `404`.
 
-On a configured native Keeper, ready and show reuse a snapshot that has finished
-for their committed read view. A cache miss uses the direct read in that view
-while snapshot generation follows its usual schedule. A recoverable cache probe
-error uses the same direct path. Before migration 32, both verbs dispatch
-directly. A direct show resolves deployment history for the requested item.
-A direct JSON ready shares the current deployment rows between eligibility
-and the completion counts. Both paths use the same text and JSON formats.
+Keeper reads these verbs in a committed PostgreSQL view. Show resolves deployment
+history for the requested item. JSON ready shares the current deployment rows
+between eligibility and completion counts.
+
+When a GET consults the Git-backed decisions log, `Keeper-Decisions-Commit`
+identifies the commit used for the response. `Keeper-Decisions-Status` reports
+whether the first refresh is pending, a refresh is running, or a refresh failed.
+A failed refresh retains the last successful commit. Until the first success,
+decision context is unavailable. `Keeper-Work-Index` indicates when a repository's
+first work-index refresh is pending. Decision-backed writes keep their fresh
+authority checks.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open

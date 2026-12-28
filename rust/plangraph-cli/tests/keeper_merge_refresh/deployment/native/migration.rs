@@ -4,8 +4,6 @@ use pg_worker_core::executable_test_support::write_executable_with_mode;
 use postgres::{Client, NoTls};
 #[path = "migration/ledger.rs"]
 mod ledger;
-#[path = "migration/replay.rs"]
-mod replay;
 #[path = "migration/tools.rs"]
 mod tools;
 pub(super) use tools::{migration_tools, prepend_tools, role_dsn, write_dsn};
@@ -364,10 +362,34 @@ fn migration_checks(check_ledger_go: bool) {
         "restart after the committed migration failed"
     );
     assert!(String::from_utf8_lossy(&result.stdout).contains("already_installed"));
-    replay::restore_version_30(&mut admin, &keeper.schema, &runtime.backup_role);
+    admin
+        .batch_execute(&format!(
+            "SET search_path TO {}; DROP TABLE decision_import_lines, decision_imports,
+        decision_import_parts,decision_rows; DROP FUNCTION keeper_immutable_decision();
+        DELETE FROM schema_migrations WHERE version={latest};
+        GRANT SELECT ON ALL TABLES IN SCHEMA {0} TO {backup_role};
+        GRANT SELECT ON ALL SEQUENCES IN SCHEMA {0} TO {backup_role}",
+            keeper.schema,
+            backup_role = runtime.backup_role
+        ))
+        .unwrap();
     let result = apply("D-42", &backup_dsn_file, false, false);
     assert!(result.status.success(), "{result:?}");
     assert!(String::from_utf8_lossy(&result.stdout).contains("\"outcome\":\"installed\""));
 
-    replay::check_runtime_access(&mut reader, &keeper.schema);
+    reader
+        .batch_execute(&format!("SET search_path TO {}; BEGIN", keeper.schema))
+        .unwrap();
+    for query in [
+        "INSERT INTO decision_imports(commit_sha,blob_sha256,line_count,next_id,imported_by)
+         VALUES ('fixture','fixture',1,9000,'fixture') RETURNING id",
+        "INSERT INTO decision_import_lines(import_id,line_no,line)
+         SELECT id,1,'fixture line' FROM decision_imports WHERE blob_sha256='fixture' RETURNING line_no",
+        "INSERT INTO decision_import_parts VALUES ('fixture',1,1,'fixture line') RETURNING part",
+        "INSERT INTO decision_rows(id,project,line,kind,recorded_by)
+         VALUES (45,'fixture','fixture','decision','fixture') RETURNING seq",
+    ] {
+        reader.query_one(query, &[]).unwrap();
+    }
+    reader.batch_execute("ROLLBACK").unwrap();
 }

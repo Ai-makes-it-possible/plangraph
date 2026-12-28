@@ -222,7 +222,7 @@ fn check_verified_dependency(py: &Python) -> Result<()> {
         &[json!("demo:DEP")],
         "demo:LANE",
         req,
-        Some(&py.json(&json!({"demo:DEP":"open"}))?),
+        Some(&BTreeMap::from([("demo:DEP".into(), "open".into())])),
     )?;
     assert_eq!(
         reasons,

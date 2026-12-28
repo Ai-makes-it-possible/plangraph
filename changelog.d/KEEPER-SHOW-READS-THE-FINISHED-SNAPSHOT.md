@@ -1,4 +1,3 @@
-- Keeper `ready` and `show` reuse the finished snapshot for their committed head and use the direct read while a snapshot is unavailable. Migration 32 makes the deployment and landing-train revision a row lookup.
-- Keeper preserves empty and null notes in cached show JSON, uses cached prerequisite states for ready, and falls back in the same read view after a recoverable probe error. Schemas 30 and 31 take the direct path, and migration 32 ignores train changes outside the open inputs used by ready.
-- Direct Keeper show selects the latest close by item and epoch. Direct JSON ready shares one deployment projection for eligibility and completion counts. The live-size fixture reports SQL plans, statement timings, and phase totals with a modeled 1 ms round trip per statement.
-- Keeper sessions disable PostgreSQL JIT during connection setup. The live-size fixture compares both JIT settings and reports the planner cost and compilation time. Ready and show use direct reads before migration 32.
+- Keeper GET requests use the last refreshed decision commit and report freshness in HTTP headers. Decision-backed writes still check the current authority.
+- Ready starts a cold work-index refresh in the background and reports unknown delivery information until the collector finishes.
+- Show uses a keyed deployment lookup, and JSON ready shares one deployment projection across eligibility and completion counts. A live-size PostgreSQL fixture exercises the reads with a delayed local decisions origin.

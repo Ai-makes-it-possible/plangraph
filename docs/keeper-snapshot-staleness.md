@@ -57,24 +57,19 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
-Configured committed `ready` and `show` requests reuse a finished generation when
-its head and deployment revision match their PostgreSQL read view. A cache miss
-uses the direct read in the same view, including during a concurrent generation
-build. The cache probe rolls back recoverable errors to a savepoint before
-dispatching the direct read. Both paths check authorization, evaluate work-index
-freshness and decision-book context, and record the audit. Before migration 32,
-these routes dispatch directly because the snapshot head cannot track all ready
-inputs. Migration 32 versions the open landing-train inputs. On a ready cache hit,
-spec prerequisites use item states from that same finished generation.
+`ready` and `show` read their item and deployment data in a committed
+PostgreSQL view. Show looks up the latest close in the item's current epoch.
+JSON ready shares one deployment projection between eligibility and completion
+counts. The live-size PostgreSQL fixture reports phase timings and statement
+plans. A second case measures p95 with a delayed local decision origin and a
+cold work-index collector.
 
-Direct show finds a done item's latest close in its current epoch through the
-deployment primary key. Direct JSON ready shares one deployment projection
-between its eligibility check and completion counts. The PostgreSQL phase
-fixture reports individual statements, plans, and phase timings with one
-additional millisecond per SQL statement. It compares the server's JIT setting
-with JIT disabled and reports each read's estimated cost, JIT presence, and
-compilation time. If the server's JIT library is missing, it reports that and
-continues with JIT disabled.
+Git-backed decision context uses the last successful background refresh. A
+request that consults it can start a new refresh 15 seconds after the previous
+attempt ends. Each attempt has up to 20 seconds within the configured adapter
+budget. The response reports the pinned commit and refresh status in HTTP
+headers. Decisions used to authorize writes are checked against the fresh
+authority on the write path.
 
 ## HTTP compression
 

@@ -176,9 +176,7 @@ unsafe extern "C" fn claim_facts(original: Raw, args: Raw) -> Raw {
 unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
-        let edges = if let Some(edges) = super::snapshot_cache::reads::requirements(&store, true) {
-            edges
-        } else if let Some(edges) = ready_requirements(py, &store)? {
+        let edges = if let Some(edges) = ready_requirements(py, &store)? {
             edges
         } else {
             Arc::new(requirements(py, &store, true, None)?)

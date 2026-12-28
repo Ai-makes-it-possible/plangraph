@@ -31,7 +31,7 @@ SELECT n,'demo','| D-'||n||' | fixture | Fixture decision for demo:K'||n||'. |',
 
 -- The close writer uses the same proof in evidence and in the deployment projection.
 CREATE TEMP TABLE fixture_landings ON COMMIT DROP AS
-SELECT n, 'demo:K'||n AS key, lpad(to_hex(n),40,'0') AS head,
+SELECT 'demo:K'||n AS key, lpad(to_hex(n),40,'0') AS head,
        lpad(to_hex(n+10000),40,'0') AS merge_sha,
        jsonb_build_object('pr',n,'head',lpad(to_hex(n),40,'0'),
                           'merge_sha',lpad(to_hex(n+10000),40,'0'),
@@ -70,7 +70,7 @@ SELECT step*6738+n,i.key,'2023-11-14T00:00:00Z','router',
 FROM generate_series(0,6) AS step
 CROSS JOIN generate_series(1,6738) AS n
 JOIN items i ON i.key='demo:K'||n
-LEFT JOIN fixture_landings l ON l.n=n
+LEFT JOIN (SELECT key,proof FROM fixture_landings) l ON l.key=i.key
 WHERE step*6738+n<=47114
 ORDER BY step,n;
 

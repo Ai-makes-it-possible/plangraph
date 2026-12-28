@@ -13,11 +13,9 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
-On a configured native Keeper, ready and show reuse the finished snapshot for
-their committed read view or read delivery data directly on a cache miss.
-Migration 32 tracks deployment, deployed-edge and open landing-train changes
-with a revision row. Before migration 32, ready and show read delivery data
-directly. Snapshot generation checks the legacy revision on schemas 30 and 31.
+The first work-index refresh for a repository runs off the read path. Until it
+finishes, ready marks that repository's delivery information as unknown. Later
+refreshes serve the last built index while the collector updates it.
 
 ## Plain merges without a pull request
 

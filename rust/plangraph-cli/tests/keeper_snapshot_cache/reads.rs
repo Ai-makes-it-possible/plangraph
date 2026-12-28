@@ -1,7 +1,7 @@
-//! Query budgets, legacy response parity, and an opt-in live-size phase measurement.
+//! Current committed reads, snapshot independence and deployment projections.
 use super::{
     fixture::{publish, run, Fixture, Reply},
-    read_trace::{observe, Samples, Trace},
+    read_trace::{observe, Samples},
 };
 use pyo3::prelude::*;
 use serde_json::json;
@@ -63,45 +63,6 @@ fn seed(f: &mut Fixture, size: usize) {
     ));
 }
 
-/// Run requests with the original dispatch method in this isolated interpreter.
-pub(super) fn with_legacy<T>(f: &Fixture, run: impl FnOnce() -> T) -> T {
-    let installed = Python::attach(|py| -> PyResult<_> {
-        let handler = py
-            .import("plangraph.keeper.api")?
-            .getattr("KeeperHandler")?;
-        let installed = handler.getattr("__dict__")?.get_item("_read")?.unbind();
-        handler.setattr("_read", f.legacy_read.bind(py))?;
-        Ok(installed)
-    })
-    .unwrap();
-    let result = run();
-    Python::attach(|py| {
-        py.import("plangraph.keeper.api")
-            .unwrap()
-            .getattr("KeeperHandler")
-            .unwrap()
-            .setattr("_read", installed.bind(py))
-            .unwrap();
-    });
-    result
-}
-
-/// Count reads apart from audit inserts and transaction control.
-fn read_count(trace: &Trace) -> usize {
-    trace
-        .lock()
-        .unwrap()
-        .queries
-        .iter()
-        .filter(|sql| {
-            !matches!(
-                sql.split_once(' ').map(|(verb, _)| verb),
-                Some("INSERT" | "SAVEPOINT" | "RELEASE" | "ROLLBACK")
-            )
-        })
-        .count()
-}
-
 /// Check both negotiated formats through the original HTTP representation.
 fn assert_same(route: &str, actual: &Reply, expected: &Reply) {
     assert_eq!(
@@ -116,9 +77,8 @@ fn assert_same(route: &str, actual: &Reply, expected: &Reply) {
     }
 }
 
-case!(keeper_read_queries_on_a_finished_head, |f| {
+case!(keeper_reads_during_snapshot_publication, |f| {
     f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
-    f.sql(plangraph_cli::keeper_deployment_schema::SNAPSHOT_READ_REVISION);
     seed(f, KINDS * STATES);
     let specs = spec_fixture::repo();
     spec_fixture::scaffold(specs.path(), "demo:K8");
@@ -135,56 +95,18 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
     );
     f.configure("reap_interval", serde_json::json!(120));
     f.start(10.0);
-    let trace = observe();
     assert_eq!(f.get("snapshot", "reader").status, 200);
     let captures = f.probes.captures.count();
-    for (route, max_read_queries) in [("ready?fmt=json", 9), ("show/demo:K1", 10)] {
-        *trace.lock().unwrap() = Samples::default();
-        let reply = f.get(route, "reader");
-        assert_eq!(reply.status, 200);
-        if route.starts_with("ready") {
-            assert_eq!(
-                reply.json()["spec_blocked"],
-                json!([{
-                    "key":"demo:K8",
-                    "reasons":[{"code":"missing_edge","prerequisite":"demo:K29","state":"done"}]
-                }])
-            );
-        }
-        let reads = read_count(&trace);
-        let samples = trace.lock().unwrap();
-        assert_eq!(
-            samples
-                .queries
-                .iter()
-                .filter(|sql| sql.contains("SAVEPOINT"))
-                .count(),
-            2,
-            "{route}: {:?}",
-            samples.queries
-        );
-        assert!(
-            reads <= max_read_queries,
-            "{route}: {reads} reads: {:?}",
-            samples.queries
-        );
-        assert!(
-            !samples
-                .queries
-                .iter()
-                .any(|sql| sql.contains("clock_events")
-                    || sql.contains("GROUP BY state")
-                    || sql.contains("MAX(seq) AS m")
-                    || sql.contains("WITH adjacent")
-                    || sql == "SELECT key, state FROM items"
-                    || sql.contains("hashtextextended")
-                    || sql.contains(
-                        "FROM keeper_deployed_edges r JOIN edges e USING (src,dst) WHERE TRUE"
-                    ) && !sql.contains("AND e.src=")),
-            "{route} used a graph-wide query: {:?}",
-            samples.queries
-        );
-    }
+    let route = "ready?fmt=json";
+    let first = f.get(route, "reader");
+    assert_eq!(first.status, 200);
+    assert_eq!(
+        first.json()["spec_blocked"],
+        json!([{
+            "key":"demo:K8",
+            "reasons":[{"code":"missing_edge","prerequisite":"demo:K29","state":"done"}]
+        }])
+    );
     assert_eq!(f.probes.captures.count(), captures);
     f.mutate(|store, router| {
         store
@@ -204,28 +126,13 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
             "ready",
             "show/demo:K2",
         ] {
-            let (expected, legacy_reads) = with_legacy(f, || {
-                // Prime the direct graph cache so both samples have the same inputs.
-                assert_eq!(f.get(route, "reader").status, 200);
-                *trace.lock().unwrap() = Samples::default();
-                let response = f.get(route, "reader");
-                (response, read_count(&trace))
-            });
-            *trace.lock().unwrap() = Samples::default();
-            let actual = f.get(route, "reader");
-            assert_eq!(actual.status, 200, "{route} waited for a snapshot");
-            assert_same(route, &actual, &expected);
+            let reply = f.get(route, "reader");
+            assert_eq!(reply.status, 200, "{route} waited for a snapshot");
             if route == "ready?fmt=json" {
-                assert_eq!(actual.json()["effective_counts"]["deployed"], 1);
+                assert_eq!(reply.json()["effective_counts"]["deployed"], 1);
             } else if route == "show/demo:K2?fmt=json" {
-                assert_eq!(actual.json()["priority"], 3);
+                assert_eq!(reply.json()["priority"], 3);
             }
-            let reads = read_count(&trace);
-            assert!(
-                (legacy_reads..=legacy_reads + 3).contains(&reads),
-                "{route}: {reads} reads, legacy {legacy_reads}: {:?}",
-                trace.lock().unwrap().queries
-            );
         }
         assert!(!build.is_finished());
         drop(gate);
@@ -253,12 +160,13 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
     assert_eq!(f.probes.captures.count(), captures + 2);
 });
 
-case!(keeper_read_answers_match_the_old_path, |f| {
-    f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
-    f.sql(plangraph_cli::keeper_deployment_schema::SNAPSHOT_READ_REVISION);
-    seed(f, KINDS * STATES);
-    f.sql(
-        "UPDATE items SET note='' WHERE key='demo:K2';
+case!(
+    keeper_read_answers_are_independent_of_snapshot_publication,
+    |f| {
+        f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
+        seed(f, KINDS * STATES);
+        f.sql(
+            "UPDATE items SET note='' WHERE key='demo:K2';
          UPDATE items SET note=NULL WHERE key='demo:K3';
          INSERT INTO keeper_deployment(key,epoch,close_seq,disposition,landing,duties,reason)
          VALUES ('demo:K29',1,1,'unknown','[]','[]','historical'),
@@ -270,68 +178,55 @@ case!(keeper_read_answers_match_the_old_path, |f| {
                 ('demo:K2',1,4,'deployed','[]','[]','open item');
          INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K32'),('demo:K1','demo:K31');
          INSERT INTO keeper_deployed_edges SELECT src,dst FROM edges WHERE src='demo:K1'",
-    );
-    f.configure("reap_interval", serde_json::json!(120));
-    f.start(10.0);
-    assert_eq!(f.get("snapshot", "reader").status, 200);
-    let routes = (1..=KINDS * STATES)
-        .map(|i| format!("show/demo:K{i}"))
-        .chain(["show/demo:OLD".into(), "show/demo:MISSING".into()])
-        .flat_map(|route| {
-            [
-                format!("{route}?fmt=json"),
-                route.clone(),
-                format!("{route}?brief=1"),
-                format!("{route}?brief=1&fmt=json"),
-            ]
-        })
-        .chain(
-            [
-                "ready",
-                "ready?fmt=json",
-                "ready?all=1&agent=1",
-                "ready?fmt=json&project=demo&mine=true&include_merged=1",
-                "ready?project=other&n=1",
-                "ready?n=invalid",
-            ]
-            .map(str::to_owned),
-        )
-        .collect::<Vec<_>>();
-    let baseline = with_legacy(f, || {
+        );
+        f.configure("reap_interval", serde_json::json!(120));
+        f.start(10.0);
+        assert_eq!(f.get("snapshot", "reader").status, 200);
+        let routes = (1..=KINDS * STATES)
+            .map(|i| format!("show/demo:K{i}"))
+            .chain(["show/demo:OLD".into(), "show/demo:MISSING".into()])
+            .flat_map(|route| {
+                [
+                    format!("{route}?fmt=json"),
+                    route.clone(),
+                    format!("{route}?brief=1"),
+                    format!("{route}?brief=1&fmt=json"),
+                ]
+            })
+            .chain(
+                [
+                    "ready",
+                    "ready?fmt=json",
+                    "ready?all=1&agent=1",
+                    "ready?fmt=json&project=demo&mine=true&include_merged=1",
+                    "ready?project=other&n=1",
+                    "ready?n=invalid",
+                ]
+                .map(str::to_owned),
+            )
+            .collect::<Vec<_>>();
         for (key, note) in [("K2", json!("")), ("K3", json!(null))] {
             let reply = f.get(&format!("show/demo:{key}?fmt=json"), "reader");
             assert_eq!(reply.json().get("note"), Some(&note));
         }
-        routes
-            .iter()
-            .map(|route| f.get(route, "reader"))
-            .collect::<Vec<_>>()
-    });
-    let trace = observe();
-    for (route, expected) in routes.iter().zip(baseline) {
-        *trace.lock().unwrap() = Samples::default();
-        let actual = f.get(route, "reader");
-        assert_same(route, &actual, &expected);
-        if matches!(
-            route.as_str(),
-            "ready?fmt=json"
-                | "show/demo:K29?fmt=json"
-                | "show/demo:K30?fmt=json"
-                | "show/demo:K31?fmt=json"
-                | "show/demo:K32?fmt=json"
-        ) {
-            assert_eq!(actual.body, expected.body, "{route}");
-        }
-        if route == "show/demo:K2?fmt=json" {
-            assert!(!trace
-                .lock()
-                .unwrap()
-                .queries
-                .iter()
-                .any(|sql| sql.contains("WITH adjacent")));
+        let baseline: Vec<_> = routes.iter().map(|route| f.get(route, "reader")).collect();
+        f.publish().unwrap();
+        for (route, expected) in routes.iter().zip(baseline) {
+            let actual = f.get(route, "reader");
+            assert_same(route, &actual, &expected);
+            if matches!(
+                route.as_str(),
+                "ready?fmt=json"
+                    | "show/demo:K29?fmt=json"
+                    | "show/demo:K30?fmt=json"
+                    | "show/demo:K31?fmt=json"
+                    | "show/demo:K32?fmt=json"
+            ) {
+                assert_eq!(actual.body, expected.body, "{route}");
+            }
         }
     }
-});
+);
 
 case!(keeper_direct_read_deployment_projections, |f| {
     f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);

@@ -4,7 +4,6 @@ pub(in crate::keeper_policy) mod cache;
 mod gzip;
 mod projection;
 mod publish;
-pub(in crate::keeper_policy) mod reads;
 mod timing;
 use bridge::{forward, keyword, keywords, run_gate, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
@@ -12,7 +11,6 @@ mod writer;
 
 use super::{
     batch::{invoke, method},
-    deployment::{legacy_mark, revision, Revision},
     MethodDef, Object, Python, Raw, Result,
 };
 use cache::{Admission, Generation, Head, Required, HTTP_WAIT};
@@ -46,7 +44,7 @@ impl Python {
             &READ_STORE,
         )?;
         timing::install(self, &handler)?;
-        reads::install(self)?;
+        super::decision_reads::install_read_cache(self)?;
         let writer = self.scoped_callable(&WRITE, &api.attr("write_snapshot")?)?;
         api.set("write_snapshot", &writer)?;
         self.module("plangraph.keeper.snapshot_writer")?
@@ -78,7 +76,7 @@ unsafe extern "C" fn read_store(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         if !kwargs.is_null() {
             return Ok(forward(&original, &args, kwargs));
         }
-        let Some(handler) = timing::snapshot_handler(py) else {
+        let Some(handler) = timing::handler(py) else {
             return Ok(forward(&original, &args, kwargs));
         };
         let yes = py.module("builtins")?.attr("True")?;
@@ -93,11 +91,9 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let handler = args.tuple_at(0)?;
         let server = handler.attr("server")?;
-        let verb = py.decode(&args.tuple_at(1)?)?;
-        if matches!(verb.as_str(), "ready" | "show") {
-            return read_finished(py, &handler, &server, &original, &args, kwargs, &verb);
-        }
-        if verb != "snapshot" || !server.attr_or_none("read_path")?.truth()? {
+        if py.decode(&args.tuple_at(1)?)? != "snapshot"
+            || !server.attr_or_none("read_path")?.truth()?
+        {
             return Ok(forward(&original, &args, kwargs));
         }
         let principal = args.tuple_at(4)?;
@@ -204,27 +200,7 @@ pub(in crate::keeper_policy) struct Ask {
     required: Option<Required>,
 }
 
-/// Identify the event head in the request's committed reader.
-fn event_head<'py>(
-    py: &'py Python,
-    conn: &Object<'py>,
-) -> SnapshotResult<'py, (u64, Option<String>)> {
-    let anchor = py.module("plangraph.keeper.anchor")?;
-    Ok(Exception::call(&anchor.attr("_head")?, &[conn], &[])?.decode_json()?)
-}
-
-/// Run a revision lookup while retaining Keeper's typed connection-loss exception.
-fn revision_value<'py>(
-    py: &'py Python,
-    conn: &Object<'py>,
-    sql: &str,
-) -> SnapshotResult<'py, String> {
-    let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
-    let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
-    Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
-}
-
-/// Resolve a snapshot request or publication, closing its reader before encoding or waiting.
+/// Close the read view in every branch before building bytes, waiting, or sending.
 fn resolve<'py>(
     py: &'py Python,
     server: &Object<'py>,
@@ -238,13 +214,14 @@ fn resolve<'py>(
     let cache = owner.cache();
     let publication = server.attr("snapshot_publication")?;
     let conn = store.attr("conn")?;
-    let (seq, hash) = event_head(py, &conn)?;
-    let value = |sql: &str| revision_value(py, &conn, sql);
-    let mark = match revision(value)? {
-        Revision::Tracked(mark) => Some(mark),
-        Revision::Legacy => Some(legacy_mark(value)?),
-        Revision::Absent => None,
-    };
+    let anchor = py.module("plangraph.keeper.anchor")?;
+    let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[&conn], &[])?.decode_json()?;
+    // Keeps a lost reader session as Keeper's own exception, which answers 503.
+    let mark = super::deployment::mark(|sql| -> SnapshotResult<'py, String> {
+        let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
+        let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
+        Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
+    })?;
     let head = Head(seq, hash, mark);
     if cache.regressed(&head, costs.reader_start) {
         close()?;
@@ -255,7 +232,6 @@ fn resolve<'py>(
         .observed()
         .filter(|prior| prior.0 > 0 && prior.0 < head.0)
     {
-        let anchor = py.module("plangraph.keeper.anchor")?;
         let prior_hash: Option<String> = Exception::call(
             &anchor.attr("_hash_at")?,
             &[&conn, &py.json(&prior.0)?],
@@ -294,7 +270,8 @@ fn resolve<'py>(
             let captured = cache::capture(store, &publication, &conn, now, &head);
             close()?;
             costs.build += started.elapsed();
-            let generation = views::prepare(py, server, &publication, head, captured?, costs)?;
+            let (graph, hosts) = captured?;
+            let generation = views::prepare(py, server, &publication, head, &graph, &hosts, costs)?;
             Ok(Resolution::Ready(build.finish(generation)))
         }
         Admission::Wait(flight) => {
@@ -325,64 +302,4 @@ fn resolve<'py>(
             Ok(Resolution::Unavailable)
         }
     }
-}
-
-/// Use finished facts from this MVCC view or run the direct read in that view.
-fn read_finished<'py>(
-    py: &'py Python,
-    handler: &Object<'py>,
-    server: &Object<'py>,
-    original: &Object<'py>,
-    args: &Object<'py>,
-    kwargs: Raw,
-    verb: &str,
-) -> Result<Option<Object<'py>>> {
-    let Some(store) = keyword(py, kwargs, c"store") else {
-        return Ok(forward(original, args, kwargs));
-    };
-    if timing::handler(py).is_none_or(|current| current.value != handler.value) {
-        return Ok(forward(original, args, kwargs));
-    }
-    let conn = store.attr("conn")?;
-    let finished = probe(py, &conn, || {
-        let Revision::Tracked(mark) = revision(|sql| revision_value(py, &conn, sql))? else {
-            // Compatibility schemas can change ready's inputs without an event.
-            return Ok(None);
-        };
-        let (seq, hash) = event_head(py, &conn)?;
-        let owner = cache::owner(py, server)?;
-        Ok(owner.cache().finished(&Head(seq, hash, Some(mark))))
-    });
-    let generation = match finished {
-        Ok(Some(generation)) => generation,
-        Ok(None) => return Ok(forward(original, args, kwargs)),
-        Err(error) => return error.raise(),
-    };
-    let view = py.module("copy")?.method("copy", &[&store])?;
-    let _scope = generation.reads.configure(&view, verb)?;
-    let options = py.dict()?;
-    options.method("__setitem__", &[&py.text("store")?, &view])?;
-    Ok(forward(original, args, options.value))
-}
-
-/// Fence speculative SQL errors inside the request's existing repeatable-read transaction.
-fn probe<'py, T>(
-    py: &'py Python,
-    conn: &Object<'py>,
-    lookup: impl FnOnce() -> SnapshotResult<'py, Option<T>>,
-) -> SnapshotResult<'py, Option<T>> {
-    let execute = conn.attr("execute")?;
-    let control = |sql: &str| Exception::call(&execute, &[&py.text(sql)?], &[]);
-    // The PG adapter exposes this internal savepoint. A committed reader has no writer batch.
-    control("SAVEPOINT keeper_batch_op")?;
-    let result = match lookup() {
-        Ok(result) => result,
-        Err(error) if error.connection_lost(py)? => return Err(error),
-        Err(_) => {
-            control("ROLLBACK TO SAVEPOINT keeper_batch_op")?;
-            None
-        }
-    };
-    control("RELEASE SAVEPOINT keeper_batch_op")?;
-    Ok(result)
 }

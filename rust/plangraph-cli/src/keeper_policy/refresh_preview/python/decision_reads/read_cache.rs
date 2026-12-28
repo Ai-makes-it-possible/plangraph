@@ -1,0 +1,272 @@
+//! Give diagnostic GETs a pinned decision log without fetching on the request thread.
+mod context;
+
+use super::{head, wrap, Object, Python, Raw, Result};
+use crate::keeper_policy::refresh_preview::python::{
+    batch::{invoke, method},
+    Api, MethodDef,
+};
+use pyo3::prelude::*;
+use std::{
+    cell::RefCell,
+    ffi::CStr,
+    marker::PhantomData,
+    ptr,
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+
+const CACHE: &str = "_native_decisions_read_cache";
+const STATE: &CStr = c"keeper.decisions-read-cache";
+const INSTALLED: &str = "_native_get_context_bound";
+const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
+const REFRESH_LIMIT: i64 = 20;
+
+static HANDLE: MethodDef = method(c"native_decision_get", handle);
+static HEADERS: MethodDef = method(c"native_decision_headers", headers);
+static DOCUMENT: MethodDef = head::keywords(c"native_cached_decision_document", document);
+
+struct Commit {
+    sha: String,
+    text: String,
+}
+
+#[derive(Clone, Default)]
+struct View {
+    commit: Option<Arc<Commit>>,
+    failed: Option<&'static str>,
+    refreshing: bool,
+}
+
+#[derive(Default)]
+struct State {
+    view: View,
+    next_attempt: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Request {
+    decisions: Option<View>,
+    work_index_pending: bool,
+}
+
+thread_local! {
+    static REQUEST: RefCell<Option<Request>> = const { RefCell::new(None) };
+}
+
+pub(in super::super) fn install(py: &Python) -> Result<()> {
+    let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
+    if handler.attr_or_none(INSTALLED)?.truth()? {
+        return Ok(());
+    }
+    let adapter = py
+        .module("plangraph.keeper.evidence_decisions")?
+        .attr("DecisionsAdapter")?;
+    wrap(py, &adapter, "_read_document", &DOCUMENT)?;
+    wrap(py, &handler, "_handle", &HANDLE)?;
+    wrap(py, &handler, "end_headers", &HEADERS)?;
+    context::install(py)?;
+    handler.set(INSTALLED, &py.module("builtins")?.attr("True")?)
+}
+
+unsafe extern "C" fn handle(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        if py.decode(&args.tuple_at(1)?)? != "GET" {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
+        REQUEST.set(Some(Request::default()));
+        let reply = original.forward_keywords(&args, ptr::null_mut());
+        REQUEST.set(None);
+        reply
+    })
+}
+
+unsafe extern "C" fn headers(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let (decisions, work_index_pending) = REQUEST
+            .with_borrow(|request| {
+                request
+                    .as_ref()
+                    .map(|request| (request.decisions.clone(), request.work_index_pending))
+            })
+            .unwrap_or_default();
+        let handler = args.tuple_at(0)?;
+        let send = |name: &str, value: &str| {
+            handler.method("send_header", &[&py.text(name)?, &py.text(value)?])
+        };
+        if let Some(view) = decisions {
+            if let Some(commit) = &view.commit {
+                send("Keeper-Decisions-Commit", &commit.sha)?;
+            }
+            let status = match (view.commit.is_some(), view.failed, view.refreshing) {
+                (true, Some(_), _) => "stale; refresh failed",
+                (false, Some(_), _) => "unavailable; refresh failed",
+                (true, None, true) => "refreshing",
+                (true, None, false) => "current",
+                (false, None, _) => "unavailable; first refresh pending",
+            };
+            send("Keeper-Decisions-Status", status)?;
+        }
+        if work_index_pending {
+            send("Keeper-Work-Index", "unavailable; first refresh pending")?;
+        }
+        original.forward_keywords(&args, ptr::null_mut())
+    })
+}
+
+unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let adapter = args.tuple_at(0)?;
+        if !REQUEST.with_borrow(Option::is_some)
+            || !adapter.attr("_from_origin")?.truth()?
+            || !adapter.attr("_path")?.truth()?
+        {
+            return original.forward_keywords(&args, kwargs);
+        }
+        let pinned = REQUEST.with_borrow(|request| {
+            request
+                .as_ref()
+                .and_then(|request| request.decisions.clone())
+        });
+        let view = match pinned {
+            Some(view) => view,
+            None => {
+                let view = cached(&adapter)?;
+                REQUEST.with_borrow_mut(|request| {
+                    request.as_mut().unwrap().decisions = Some(view.clone());
+                });
+                view
+            }
+        };
+        match view.commit {
+            Some(commit) => py.text(&commit.text).map(Some),
+            None => head::unreadable(py, view.failed.unwrap_or(head::FETCH_FAILED)),
+        }
+    })
+}
+
+/// One adapter is shared by the writer and its shallow committed-read views.
+fn cached(adapter: &Object<'_>) -> Result<View> {
+    let capsule = storage(adapter, CACHE, STATE, || {
+        Ok(Arc::new(Mutex::new(State::default())))
+    })?;
+    // This capsule name is used only for Arc<Mutex<State>>.
+    let state = unsafe { state_at::<Arc<Mutex<State>>>(&capsule, STATE)? };
+    let mut shared = state.lock().unwrap();
+    if !shared.view.refreshing
+        && shared
+            .next_attempt
+            .is_none_or(|next| Instant::now() >= next)
+    {
+        let shared_state = Arc::clone(state);
+        let adapter = pyo3::Python::attach(|attached| adapter.to_bound(attached).unbind());
+        shared.view.refreshing = true;
+        if thread::Builder::new()
+            .name("keeper-decision-refresh".into())
+            .spawn(move || {
+                let refreshed = refresh(adapter);
+                finish(&mut shared_state.lock().unwrap(), refreshed);
+            })
+            .is_err()
+        {
+            finish(&mut shared, Err(head::FETCH_FAILED));
+        }
+    }
+    Ok(shared.view.clone())
+}
+
+fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str>) {
+    match refreshed {
+        Ok(commit) => {
+            state.view.commit = Some(Arc::new(commit));
+            state.view.failed = None;
+        }
+        Err(reason) => state.view.failed = Some(reason),
+    }
+    state.view.refreshing = false;
+    state.next_attempt = Some(Instant::now() + REFRESH_INTERVAL);
+}
+
+/// Reuse the fresh reader's isolated credentials, exact fetch result and pinned blob.
+fn refresh(adapter: Py<PyAny>) -> std::result::Result<Commit, &'static str> {
+    pyo3::Python::attach(|attached| {
+        let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+        let adapter = py.object(
+            adapter.into_bound(attached).into_ptr().cast(),
+            "refresh decisions",
+        )?;
+        let limit = py.int(REFRESH_LIMIT)?;
+        head::within(&py, &limit, |_| match head::read_origin(&py, &adapter)? {
+            Ok(doc) => Ok(Ok(Commit {
+                sha: doc.head,
+                text: py.decode(&doc.text)?,
+            })),
+            Err(reason) => Ok(Err(reason)),
+        })
+    })
+    .unwrap_or(Err(head::UNREAD))
+}
+
+/// Tie a worker's Rust state to its Python adapter's lifetime.
+fn storage<'py, T: Send + 'static>(
+    owner: &Object<'py>,
+    attr: &str,
+    name: &'static CStr,
+    init: impl FnOnce() -> Result<T>,
+) -> Result<Object<'py>> {
+    let existing = owner.attr_or_none(attr)?;
+    let py = owner.python;
+    if existing.value != py.module("builtins")?.attr("None")?.value {
+        return Ok(existing);
+    }
+    let value = init()?;
+    let capsule = pyo3::Python::attach(|attached| {
+        pyo3::types::PyCapsule::new(attached, value, Some(name.to_owned()))
+            .map(|capsule| capsule.into_ptr().cast())
+            .map_err(|_| "cannot allocate Keeper refresh state")
+    })?;
+    let capsule = py.object(capsule, "Keeper refresh state")?;
+    owner.set(attr, &capsule)?;
+    Ok(capsule)
+}
+
+/// The caller must supply the type originally stored under this unique capsule name.
+unsafe fn state_at<'a, T>(capsule: &'a Object<'_>, name: &CStr) -> Result<&'a T> {
+    let raw = unsafe { (capsule.python.0.capsule_pointer)(capsule.value, name.as_ptr()) };
+    unsafe { raw.cast::<T>().as_ref() }
+        .ok_or_else(|| capsule.python.error("read Keeper refresh state"))
+}
+
+#[cfg(test)]
+#[test]
+fn failed_decision_refresh_preserves_the_last_success() {
+    let mut state = State::default();
+    finish(&mut state, Err(head::FETCH_FAILED));
+    assert!(state.view.commit.is_none());
+    assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
+
+    finish(
+        &mut state,
+        Ok(Commit {
+            sha: "first".into(),
+            text: "first document".into(),
+        }),
+    );
+    let first = Arc::clone(state.view.commit.as_ref().unwrap());
+    state.view.refreshing = true;
+    finish(&mut state, Err(head::FETCH_FAILED));
+    assert!(Arc::ptr_eq(&first, state.view.commit.as_ref().unwrap()));
+    assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
+    assert!(!state.view.refreshing);
+
+    finish(
+        &mut state,
+        Ok(Commit {
+            sha: "second".into(),
+            text: "second document".into(),
+        }),
+    );
+    assert_eq!(state.view.commit.as_ref().unwrap().sha, "second");
+    assert_eq!(state.view.failed, None);
+}
