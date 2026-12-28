@@ -14,9 +14,11 @@ commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
 The first work-index refresh for a repository with an origin runs off the ready
-and show read path. Until it finishes, ready marks that repository's delivery
-information as unknown. A local-only repository builds its first index during
-the read. Later refreshes serve the last built index while the collector updates it.
+and show read path. Until all scanned repositories have an index, ready marks
+potentially delivered rows unknown and names the pending repositories. A
+qualified item key can record delivery outside the item's own project. A
+local-only repository builds its first index during the read. Later refreshes
+serve the last built index while the collector updates it.
 
 ## Plain merges without a pull request
 

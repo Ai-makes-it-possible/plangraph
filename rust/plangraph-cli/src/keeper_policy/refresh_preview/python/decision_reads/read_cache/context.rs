@@ -1,7 +1,7 @@
 //! Queue cold diagnostic work indexes and use the existing warm cache.
 use super::{state_at, storage, Object, Python, Raw, Result, REQUEST};
 use crate::keeper_policy::refresh_preview::python::batch::{invoke, method};
-use pyo3::prelude::*;
+use pyo3::{prelude::*, types::PyDict};
 use std::{
     collections::BTreeSet,
     ptr,
@@ -11,6 +11,7 @@ use std::{
 
 const COLLECTOR: &str = "_native_cold_work_index_collector";
 const STATE: &std::ffi::CStr = c"keeper.cold-work-index-collector";
+const PENDING: &str = "work index first refresh pending";
 type Key = (String, String);
 
 struct Job {
@@ -66,15 +67,22 @@ impl Collector {
     }
 }
 
+/// Bind the cold index collector and propagate its pending sources to ready rows.
 pub(super) fn install(py: &Python) -> Result<()> {
     static INDEX: super::MethodDef = method(c"native_read_work_index", index);
+    static INDEXES: super::MethodDef = super::head::keywords(c"native_read_work_indexes", indexes);
     let sources = py.module("plangraph.keeper.context_sources")?;
     sources.set(
         "work_index_cached",
         &py.scoped_callable(&INDEX, &sources.attr("work_index_cached")?)?,
-    )
+    )?;
+    let context = py
+        .module("plangraph.keeper.store_context")?
+        .attr("ContextMixin")?;
+    super::wrap(py, &context, "_work_indexes", &INDEXES)
 }
 
+/// Schedule the first origin fetch off the diagnostic request thread.
 unsafe extern "C" fn index(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if !REQUEST.with_borrow(Option::is_some) {
@@ -103,12 +111,65 @@ unsafe extern "C" fn index(original: Raw, args: Raw) -> Raw {
         py.json(&serde_json::json!({
             "origin_stale": true,
             "stale": true,
-            "reason": "work index first refresh pending",
+            "reason": PENDING,
         }))
         .map(Some)
     })
 }
 
+/// Mark all home projects uncertain while a scanned source could still reveal a delivery.
+unsafe extern "C" fn indexes(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let indexes = original.forward_keywords(&args, kwargs)?;
+        if let Some(indexes) = indexes.as_ref().filter(|_| {
+            REQUEST.with_borrow(|request| request.as_ref().is_some_and(|r| r.work_index_pending))
+        }) {
+            if let Err(err) = pyo3::Python::attach(|py| mark_pending(&indexes.to_bound(py))) {
+                pyo3::Python::attach(|py| err.restore(py));
+                return Err(py.error("mark pending Keeper delivery sources"));
+            }
+        }
+        Ok(indexes)
+    })
+}
+
+/// Preserve known delivery facts, and annotate only request-local copies of the indexes.
+fn mark_pending(indexes: &Bound<'_, PyAny>) -> PyResult<()> {
+    let indexes = indexes.cast::<PyDict>()?;
+    let mut pending = Vec::new();
+    for (name, index) in indexes.iter() {
+        if let Ok(index) = index.cast::<PyDict>() {
+            if index
+                .get_item("reason")?
+                .map(|reason| reason.eq(PENDING))
+                .transpose()?
+                .unwrap_or_default()
+            {
+                pending.push(name.extract::<String>()?);
+            }
+        }
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let reason = format!("{PENDING}: {}", pending.join(", "));
+    let original = indexes.copy()?;
+    for (name, index) in original.iter() {
+        let copy = if index.is_none() {
+            let copy = PyDict::new(index.py());
+            copy.set_item("origin_stale", true)?;
+            copy
+        } else {
+            index.cast::<PyDict>()?.copy()?
+        };
+        copy.set_item("stale", true)?;
+        copy.set_item("reason", &reason)?;
+        indexes.set_item(name, copy)?;
+    }
+    Ok(())
+}
+
+/// Queue a collector job held by the shared Git adapter.
 fn schedule(git: &Object<'_>, project: &Object<'_>, key: Key) -> Result<()> {
     let capsule = storage(git, COLLECTOR, STATE, || {
         Collector::start().map_err(|_| "cannot start work index collector".into())

@@ -247,13 +247,18 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
     read_origin(py, adapter)
 }
 
+/// Apply the configured adapter limit and any tighter request deadline.
+pub(super) fn read_budget<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Object<'py>> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])
+}
+
 /// Pin the Git log at the tip returned by the current fetch.
 pub(super) fn read_origin<'py>(
     py: &'py Python,
     adapter: &Object<'py>,
 ) -> Result<std::result::Result<Document<'py>, &'static str>> {
-    let timing = py.module("plangraph.keeper.timing")?;
-    let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
+    let limit = read_budget(py, adapter)?;
     within(py, &limit, |over| {
         let at = Beside::new(py, adapter)?;
         if at.git(&["rev-parse", "--show-toplevel"], 30.0)?.is_none() {
@@ -279,23 +284,6 @@ pub(super) fn read_origin<'py>(
 }
 
 const TRACKING_MAIN: &str = "refs/remotes/origin/main";
-
-/// Read the last fetched log from this clone without contacting origin.
-pub(super) fn read_tracking(py: &Python, adapter: &Object<'_>) -> Result<Option<(String, String)>> {
-    within(py, &py.int(2)?, |_| {
-        let at = Beside::new(py, adapter)?;
-        let Some(head) = at.git(&["rev-parse", "--verify", TRACKING_MAIN], 2.0)? else {
-            return Ok(None);
-        };
-        let head = py.decode(&head)?.trim_end().to_owned();
-        if !crate::land::chain::full_sha(&head) {
-            return Ok(None);
-        }
-        at.blob(&head)?
-            .map(|text| Ok((head, py.decode(&text)?)))
-            .transpose()
-    })
-}
 
 impl<'py> Beside<'py> {
     /// Trust the tip reported by this fetch even if a concurrent fetch moves the tracking ref.

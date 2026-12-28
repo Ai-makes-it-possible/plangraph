@@ -31,6 +31,8 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     read_origin::keeper_live_reads_do_not_wait_for_origin,
     read_origin::keeper_close_fetches_past_the_last_read_head,
     read_origin::keeper_close_refuses_a_failed_fresh_fetch,
+    read_delivery::keeper_ready_withholds_rows_for_a_cold_second_repository,
+    read_delivery::keeper_claim_refuses_a_just_superseded_decision,
     read_revision::keeper_reads_bypass_snapshot_revision_scans,
 ];
 
@@ -51,6 +53,7 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
+mod read_delivery;
 pub(super) mod read_origin;
 mod read_profile;
 mod read_revision;

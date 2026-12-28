@@ -1,4 +1,4 @@
-//! Give diagnostic GETs a pinned decision log without fetching on the request thread.
+//! Give diagnostic GETs a pinned decision log with a bounded age.
 mod context;
 #[cfg(test)]
 #[path = "read_tests.rs"]
@@ -15,7 +15,7 @@ use std::{
     ffi::CStr,
     marker::PhantomData,
     ptr,
-    sync::{Arc, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -24,7 +24,8 @@ const CACHE: &str = "_native_decisions_read_cache";
 const STATE: &CStr = c"keeper.decisions-read-cache";
 const INSTALLED: &str = "_native_get_context_bound";
 const REFRESH_INTERVAL: Duration = Duration::from_secs(15);
-const REFRESH_LIMIT: i64 = 20;
+const MAX_AGE: Duration = Duration::from_secs(60);
+const BACKGROUND_LIMIT: Duration = Duration::from_secs(20);
 
 static HANDLE: MethodDef = method(c"native_decision_get", handle);
 static HEADERS: MethodDef = method(c"native_decision_headers", headers);
@@ -41,22 +42,30 @@ struct View {
     last_success: Option<Instant>,
     failed: Option<&'static str>,
     refreshing: bool,
+    current: bool,
 }
 
 impl View {
+    /// Measure from the successful origin look that supplied the document.
+    fn age(&self, now: Instant) -> Option<Duration> {
+        self.last_success
+            .map(|seen| now.saturating_duration_since(seen))
+    }
+
     /// Report freshness of the pinned commit using the time the response is sent.
     fn status(&self, now: Instant) -> String {
-        let age = self
-            .last_success
-            .map(|seen| now.saturating_duration_since(seen));
-        let status = match (self.commit.is_some(), self.failed) {
-            (true, Some(reason)) => format!("stale; text may be old; refresh failed: {reason}"),
-            (false, Some(reason)) => format!("unavailable; refresh failed: {reason}"),
-            (true, None) if age.is_some_and(|age| age < REFRESH_INTERVAL) => "current".into(),
-            (true, None) if self.refreshing => "refreshing; text may be old".into(),
-            (true, None) => "stale; text may be old".into(),
-            (false, None) => "unavailable; first refresh pending".into(),
+        let age = self.age(now);
+        let mut status = match (self.current, self.commit.as_ref(), age) {
+            (true, _, _) => "current".into(),
+            (false, Some(_), Some(age)) => format!("checked {} seconds ago", age.as_secs()),
+            _ => "unavailable".into(),
         };
+        if self.refreshing {
+            status.push_str("; refreshing");
+        }
+        if let Some(reason) = self.failed {
+            status.push_str(&format!("; refresh failed: {reason}"));
+        }
         let sha = self
             .commit
             .as_ref()
@@ -70,6 +79,31 @@ impl View {
 struct State {
     view: View,
     next_attempt: Option<Instant>,
+    inflight: Option<Arc<Look>>,
+}
+
+#[derive(Default)]
+struct Look {
+    result: Mutex<Option<View>>,
+    finished: Condvar,
+}
+
+impl Look {
+    /// Wait for this attempt, even if another attempt starts before the waiter wakes.
+    fn wait(&self, deadline: Instant, last_success: Option<Instant>) -> View {
+        let timeout = deadline.saturating_duration_since(Instant::now());
+        let (result, _) = self
+            .finished
+            .wait_timeout_while(self.result.lock().unwrap(), timeout, |result| {
+                result.is_none()
+            })
+            .unwrap();
+        result.clone().unwrap_or_else(|| View {
+            last_success,
+            failed: Some(head::UNREAD),
+            ..View::default()
+        })
+    }
 }
 
 #[derive(Default)]
@@ -163,9 +197,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let view = match pinned {
             Some(view) => view,
             None => {
-                let Some(view) = cached(&adapter)? else {
-                    return original.forward_keywords(&args, kwargs);
-                };
+                let view = cached(&adapter)?;
                 REQUEST.with_borrow_mut(|request| {
                     request.as_mut().unwrap().decisions = Some(view.clone());
                 });
@@ -180,49 +212,86 @@ unsafe extern "C" fn document(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 }
 
 /// One adapter is shared by the writer and its shallow committed-read views.
-fn cached(adapter: &Object<'_>) -> Result<Option<View>> {
+fn cached(adapter: &Object<'_>) -> Result<View> {
     let capsule = storage(adapter, CACHE, STATE, || {
         Ok(Arc::new(Mutex::new(State::default())))
     })?;
     // This capsule name is used only for Arc<Mutex<State>>.
     let state = unsafe { state_at::<Arc<Mutex<State>>>(&capsule, STATE)? };
-    let cold = state.lock().unwrap().view.commit.is_none();
-    let seed = if cold {
-        head::read_tracking(adapter.python, adapter)?
-    } else {
-        None
-    };
-    let mut shared = state.lock().unwrap();
-    if shared.view.commit.is_none() {
-        // If the checkout has never fetched the log, use the existing reader.
-        let Some((sha, text)) = seed else {
-            return Ok(None);
-        };
-        shared.view.commit = Some(Arc::new(Commit { sha, text }));
-    }
-    if !shared.view.refreshing
-        && shared
-            .next_attempt
-            .is_none_or(|next| Instant::now() >= next)
     {
-        let shared_state = Arc::clone(state);
-        let adapter = pyo3::Python::attach(|attached| adapter.to_bound(attached).unbind());
-        shared.view.refreshing = true;
-        if thread::Builder::new()
-            .name("keeper-decision-refresh".into())
-            .spawn(move || {
-                let refreshed = refresh(adapter);
-                finish(&mut shared_state.lock().unwrap(), refreshed);
-            })
-            .is_err()
+        let shared = state.lock().unwrap();
+        if shared
+            .view
+            .age(Instant::now())
+            .is_some_and(|age| age < REFRESH_INTERVAL)
         {
-            finish(&mut shared, Err(head::FETCH_FAILED));
+            return Ok(shared.view.clone());
         }
     }
-    Ok(Some(shared.view.clone()))
+    // Calculate the fresh reader's budget on the request thread, where its deadline lives.
+    let now = Instant::now();
+    let seconds = head::read_budget(adapter.python, adapter)?.decode_json::<f64>()?;
+    let deadline = Duration::try_from_secs_f64(seconds)
+        .ok()
+        .and_then(|limit| now.checked_add(limit))
+        .ok_or("invalid Keeper decision read budget")?;
+    let mut shared = state.lock().unwrap();
+    let now = Instant::now();
+    let must_wait = shared.view.age(now).is_none_or(|age| age >= MAX_AGE);
+    if shared.inflight.is_none()
+        && (must_wait || shared.next_attempt.is_none_or(|next| now >= next))
+    {
+        let refresh_deadline = if must_wait {
+            deadline
+        } else {
+            deadline.min(now + BACKGROUND_LIMIT)
+        };
+        start(state, &mut shared, adapter, refresh_deadline);
+    }
+    if must_wait {
+        if let Some(look) = shared.inflight.clone() {
+            let last_success = shared.view.last_success;
+            drop(shared);
+            return Ok(pyo3::Python::attach(|py| {
+                py.detach(|| look.wait(deadline, last_success))
+            }));
+        }
+    }
+    let mut view = shared.view.clone();
+    view.refreshing = shared.inflight.is_some();
+    if must_wait {
+        view.commit = None;
+    }
+    Ok(view)
 }
 
-/// Publish the latest attempt while preserving the commit and its age on error.
+/// Run one origin look for the adapter and publish its result to all waiting requests.
+fn start(state: &Arc<Mutex<State>>, shared: &mut State, adapter: &Object<'_>, deadline: Instant) {
+    let state = Arc::clone(state);
+    let adapter = pyo3::Python::attach(|py| adapter.to_bound(py).unbind());
+    let look = Arc::new(Look::default());
+    shared.inflight = Some(Arc::clone(&look));
+    if thread::Builder::new()
+        .name("keeper-decision-refresh".into())
+        .spawn(move || {
+            let refreshed = refresh(adapter, deadline);
+            let mut state = state.lock().unwrap();
+            finish(&mut state, refreshed);
+            let mut view = state.view.clone();
+            view.current = view.failed.is_none();
+            if !view.current {
+                view.commit = None;
+            }
+            *look.result.lock().unwrap() = Some(view);
+            look.finished.notify_all();
+        })
+        .is_err()
+    {
+        finish(shared, Err(head::FETCH_FAILED));
+    }
+}
+
+/// Publish the latest attempt while preserving the last successful look for bounded reuse.
 fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str>) {
     let now = Instant::now();
     match refreshed {
@@ -233,19 +302,23 @@ fn finish(state: &mut State, refreshed: std::result::Result<Commit, &'static str
         }
         Err(reason) => state.view.failed = Some(reason),
     }
-    state.view.refreshing = false;
+    state.inflight = None;
     state.next_attempt = Some(now + REFRESH_INTERVAL);
 }
 
 /// Reuse the fresh reader's isolated credentials, exact fetch result and pinned blob.
-fn refresh(adapter: Py<PyAny>) -> std::result::Result<Commit, &'static str> {
+fn refresh(adapter: Py<PyAny>, deadline: Instant) -> std::result::Result<Commit, &'static str> {
     pyo3::Python::attach(|attached| {
         let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
         let adapter = py.object(
             adapter.into_bound(attached).into_ptr().cast(),
             "refresh decisions",
         )?;
-        let limit = py.int(REFRESH_LIMIT)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Ok(Err(head::UNREAD));
+        }
+        let limit = py.json(&remaining.as_secs_f64())?;
         head::within(&py, &limit, |_| match head::read_origin(&py, &adapter)? {
             Ok(doc) => Ok(Ok(Commit {
                 sha: doc.head,
@@ -306,12 +379,12 @@ fn failed_decision_refresh_preserves_the_last_success() {
     );
     let first = Arc::clone(state.view.commit.as_ref().unwrap());
     let first_success = state.view.last_success.unwrap();
-    state.view.refreshing = true;
+    state.inflight = Some(Arc::new(Look::default()));
     finish(&mut state, Err(head::FETCH_FAILED));
     assert!(Arc::ptr_eq(&first, state.view.commit.as_ref().unwrap()));
     assert_eq!(state.view.last_success, Some(first_success));
     assert_eq!(state.view.failed, Some(head::FETCH_FAILED));
-    assert!(!state.view.refreshing);
+    assert!(state.inflight.is_none());
 
     finish(
         &mut state,

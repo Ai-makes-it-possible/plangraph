@@ -1,5 +1,9 @@
 # Decision rows
 
+Keeper ready and show report the pinned Git decision text's age in seconds.
+Their first read and reads at the 60-second limit check origin, while claims,
+closes, and other decision-backed writes always check the fresh authority.
+
 ## Decision record
 
 ```

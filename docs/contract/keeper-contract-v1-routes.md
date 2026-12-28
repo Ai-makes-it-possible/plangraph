@@ -82,16 +82,21 @@ Keeper reads these verbs in a committed PostgreSQL view. Show resolves deploymen
 history for the requested item. JSON ready shares the current deployment rows
 between eligibility and completion counts.
 
-When ready or show serves a pinned Git-backed decision log,
-`Keeper-Decisions-Commit` identifies its commit and `Keeper-Decisions-Status`
-reports the same `commit` and `origin_age_seconds`, measured since the last
-successful origin refresh, or `unknown` before one succeeds. The status is
-`current` after a successful refresh for less than 15 seconds. A failed
-refresh names the error and warns that the last readable text may be old.
-The first read uses the checkout's fetched log when available and otherwise
-reads from origin. `Keeper-Work-Index` indicates when a repository with
-an origin is still building its first work index. Decision-backed writes keep
-their fresh authority checks.
+Ready and show may serve Git-backed decision text up to 60 seconds old.
+`Keeper-Decisions-Commit` identifies the pinned commit, and
+`Keeper-Decisions-Status` names its age in `origin_age_seconds` since the last
+successful origin check. `current` means the request received a new origin
+check. Cached reads say `checked N seconds ago`. At 15 seconds, a read can
+start a background check. The first read after startup or once the text
+reaches 60 seconds waits for a shared origin check. A failed check at that
+point uses the standard unreadable-origin response. Claims, closes, and
+other decision-backed writes always check the fresh authority.
+
+`Keeper-Work-Index` indicates a repository's first work index is pending.
+Ready marks potentially delivered rows `unknown` and names the pending
+sources, including sources outside the item's own project. Finished-snapshot
+integration for show and the hourly figures remain open under
+`KEEPER-SHOW-READS-THE-FINISHED-SNAPSHOT`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open

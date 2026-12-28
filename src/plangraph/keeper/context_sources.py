@@ -688,15 +688,15 @@ def _refs(git, repo, fresh=False):
         hit = _REFS.get(repo)
         if not fresh and hit is not None and now - hit[0] < _REFS_TTL:
             return hit[1]
-    out = _ok(git, repo, ["for-each-ref",
-                          "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"])
+    out = _ok(git, repo, ["for-each-ref", "--format=%(objectname) %(refname)", "refs/heads", "refs/remotes"])
     remotes = _ok(git, repo, ["remote"])
     if out is None or remotes is None:
         return None
-    lines = [line.split() for line in out.splitlines() if line.strip()]
-    names = [line[0] for line in lines]
-    shas = {line[0]: line[1] for line in lines if len(line) > 1 and valid_commit_ref(line[1]) and len(line[1]) >= 40}
-    snapshot = (tuple(names), frozenset(remotes.split()), shas, {})
+    lines = [line.partition(" ") for line in out.removesuffix("\n").split("\n")] if out else []
+    if any(not valid_commit_ref(sha) or not name.startswith(("refs/heads/", "refs/remotes/")) or name.endswith("/") or " " in name for sha, _, name in lines):
+        return None
+    shas = {name: sha for sha, _, name in lines}
+    snapshot = (tuple(shas), frozenset(remotes.split()), shas, {})
     with _REFS_LOCK:
         _REFS[repo] = (time.monotonic(), snapshot)
     return snapshot
@@ -783,16 +783,15 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
         name = full.removeprefix("refs/remotes/" if remote_ref else "refs/heads/")
         if slug not in name.lower() or ref in (name, full):
             continue
-        if not valid_ref(full): return None
-        if len(lanes) >= _LANE_LIMIT: continue
         head, _, rest = name.partition("/")
         short = rest if remote_ref and head in remotes and rest else name
         code, _ = _git(git, repo, ["merge-base", "--is-ancestor",
-                                   "--end-of-options", shas.get(full, full), target])
+                                   "--end-of-options", shas[full], target])
         if code == 0:            # already on the ref: finished, not open
             continue
-        if code != 1:            # git error: the whole answer is unknown
+        if code != 1 or not valid_ref(full):
             return None
+        if len(lanes) >= _LANE_LIMIT: continue
         if not remote_ref or head == "origin":
             if origin is None:
                 origin = _ok(git, repo, ["remote", "get-url", "origin"]) if "origin" in remotes else ""
@@ -800,10 +799,7 @@ def open_lanes(git, project, key, fresh=False, *, closed=None, cache=None, froze
                     return None
             hosted = _github_repo(origin.strip())
             if hosted:
-                tip = shas.get(full) or _ok(git, repo, ["rev-parse", "--verify", "--end-of-options", full])
-                if tip is None or not valid_commit_ref(tip.strip()):
-                    return None
-                identity = (repo, hosted, short, tip.strip())  # a cache is shared between checkouts and their origins
+                identity = (repo, hosted, short, shas[full])  # a cache is shared between checkouts and their origins
                 if identity not in verified:
                     if frozen:        # a warm answer that no longer matches is unknown, never a forge call
                         return None

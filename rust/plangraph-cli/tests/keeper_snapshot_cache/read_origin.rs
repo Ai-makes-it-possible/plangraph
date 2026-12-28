@@ -1,4 +1,7 @@
 //! Exercise live-size reads and authoritative closes against a delayed local origin.
+mod lanes;
+pub(crate) use lanes::keeper_show_lists_lanes_in_a_large_checkout;
+
 use super::fixture::{create_with_goal, run, Fixture};
 use pyo3::{prelude::*, types::PyCFunction};
 use serde_json::{json, Value};
@@ -12,17 +15,17 @@ use std::{
     time::{Duration, Instant},
 };
 
-const LOG: &str = "router/docs/decisions-log.md";
+pub(super) const LOG: &str = "router/docs/decisions-log.md";
 /// Longer than any cold read, so a read that waits for the origin exceeds it.
 const FETCH_DELAY: Duration = Duration::from_secs(5);
 
-struct Remote {
-    origin: PathBuf,
-    checkout: PathBuf,
+pub(super) struct Remote {
+    pub(super) origin: PathBuf,
+    pub(super) checkout: PathBuf,
 }
 
 impl Remote {
-    fn new(f: &Fixture, log: &str) -> Self {
+    pub(super) fn new(f: &Fixture, log: &str) -> Self {
         let origin = f.root.path().join("origin");
         let checkout = f.root.path().join("decisions");
         fs::create_dir(&origin).unwrap();
@@ -33,7 +36,7 @@ impl Remote {
         result
     }
 
-    fn publish(&self, log: &str) -> String {
+    pub(super) fn publish(&self, log: &str) -> String {
         let path = self.origin.join(LOG);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, log).unwrap();
@@ -43,7 +46,7 @@ impl Remote {
     }
 }
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .arg("-C")
         .arg(dir)
@@ -62,145 +65,8 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
-/// Distinguish empty, open and unknown lanes in a 5,001-branch checkout.
-pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
-    const CASES: [(&str, Option<&[&str]>); 4] = [
-        ("demo:NO-LANE", Some(&[])),
-        ("demo:HAS-LANE", Some(&["zz/has-lane"])),
-        ("demo:INVALID-LANE", None),
-        ("demo:CAPPED-LANES", None),
-    ];
-    let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path();
-    git(repo, &["init", "--initial-branch=main"]);
-    git(repo, &["commit", "--allow-empty", "-m", "Main"]);
-    let main = git(repo, &["rev-parse", "HEAD"]);
-    git(repo, &["commit", "--allow-empty", "-m", "Lane"]);
-    let lane = git(repo, &["rev-parse", "HEAD"]);
-    git(repo, &["update-ref", "refs/heads/main", &main]);
-    let mut refs: String = (0..4_993)
-        .map(|n| format!("{main} refs/heads/filler/{n:04}\n"))
-        .collect();
-    for n in 0..5 {
-        refs.push_str(&format!("{lane} refs/heads/aa/capped-lanes/{n}\n"));
-    }
-    refs.push_str(&format!("{lane} refs/heads/zz/has-lane\n"));
-    refs.push_str(&format!("{lane} refs/heads/zz/invalid-lane+capped-lanes\n"));
-    fs::write(repo.join(".git/packed-refs"), refs).unwrap();
-    assert_eq!(
-        git(repo, &["for-each-ref", "refs/heads"]).lines().count(),
-        5_001
-    );
-
-    let repos = json!({"demo":{"path":repo,"ref":"refs/heads/main"}});
-    // The production store's lane lookup only needs Git, so exercise it even without PostgreSQL.
-    Python::attach(|py| -> PyResult<()> {
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
-        py.import("sys")?
-            .getattr("path")?
-            .call_method1("insert", (0, source.to_str().unwrap()))?;
-        let repos = py
-            .import("json")?
-            .call_method1("loads", (repos.to_string(),))?;
-        let git = py
-            .import("plangraph.keeper.evidence_git")?
-            .call_method1("GitAdapter", (repos,))?;
-        let ctx = pyo3::types::PyDict::new(py);
-        ctx.set_item("git", &git)?;
-        let args = pyo3::types::PyDict::new(py);
-        args.set_item("ctx", ctx)?;
-        let store = py
-            .import("plangraph.keeper.store")?
-            .getattr("Store")?
-            .call((py.None(),), Some(&args))?;
-        let item = |key: &str| -> PyResult<_> {
-            let item = pyo3::types::PyDict::new(py);
-            item.set_item("key", key)?;
-            item.set_item("project", "demo")?;
-            item.set_item("_close_head", &main)?;
-            Ok(item)
-        };
-        let lanes = |key: &str| -> PyResult<Option<Vec<String>>> {
-            let work = store.call_method1("_work", (item(key)?, false, true))?;
-            work.get_item("lanes")?.extract()
-        };
-        for (key, expected) in CASES {
-            assert_eq!(
-                lanes(key)?,
-                expected.map(|names| names.iter().map(ToString::to_string).collect()),
-                "{key}"
-            );
-        }
-        let invalid = item("demo:INVALID-LANE")?;
-        let refusals = [
-            store.call_method1("_merged_work_commits", (&invalid,)),
-            store.call_method1("_merged_open_prs_checked", (&invalid, "D-1", &main, 0)),
-        ];
-        for refusal in refusals {
-            let error = refusal.unwrap_err();
-            assert_eq!(
-                error.value(py).getattr("code")?.extract::<String>()?,
-                "evidence_unverified"
-            );
-            assert_eq!(
-                error.value(py).getattr("msg")?.extract::<String>()?,
-                "unmerged_work_or_lanes_unknown"
-            );
-        }
-
-        let run = git.getattr("_run")?.unbind();
-        let fail_listing = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
-            let run = run.bind(args.py());
-            let command = args.get_item(1)?.extract::<Vec<String>>()?;
-            if command.first().is_some_and(|arg| arg == "for-each-ref") {
-                return run
-                    .call1((
-                        args.get_item(0)?,
-                        ["for-each-ref", "--fixture-invalid-option"],
-                    ))
-                    .map(Bound::unbind);
-            }
-            run.call(args, kwargs).map(Bound::unbind)
-        })?;
-        git.setattr("_run", fail_listing)?;
-        assert_eq!(lanes("demo:NO-LANE")?, None, "failed ref listing");
-        Ok(())
-    })
-    .unwrap();
-
-    run(
-        concat!(
-            module_path!(),
-            "::keeper_show_lists_lanes_in_a_large_checkout"
-        ),
-        |f| {
-            f.configure("repos", repos);
-            f.start(10.0);
-            f.mutate(|store, router| {
-                let py = store.py();
-                let defn = py.import("keeper_util")?.getattr("defn")?;
-                let options = pyo3::types::PyDict::new(py);
-                options.set_item("kind", "goal")?;
-                let children = CASES.map(|(key, _)| key.split_once(':').unwrap().1);
-                let mut items = children
-                    .into_iter()
-                    .map(|key| defn.call1((key,)))
-                    .collect::<PyResult<Vec<_>>>()?;
-                let goal = defn.call(("GOAL", children), Some(&options))?;
-                items.push(goal);
-                store.call_method1("create_items", (router, items))?;
-                Ok(())
-            });
-            for (key, lanes) in CASES {
-                let reply = f.get(&format!("show/{key}?fmt=json"), "reader");
-                assert_eq!(reply.status, 200, "{key}: {}", reply.json());
-                assert_eq!(reply.json()["work_exists"]["lanes"], json!(lanes), "{key}");
-            }
-        },
-    );
-}
-
-fn delay_fetches() -> Arc<AtomicUsize> {
+/// Observe and delay the demo collector's origin fetch in isolation.
+fn delay_demo_fetches(repo: PathBuf) -> Arc<AtomicUsize> {
     let count = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&count);
     Python::attach(|py| -> PyResult<()> {
@@ -208,10 +74,16 @@ fn delay_fetches() -> Arc<AtomicUsize> {
         let run = subprocess.getattr("run")?.unbind();
         let slow = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
             let py = args.py();
-            if args.get_item(0)?.extract::<Vec<String>>().is_ok_and(|cmd| {
-                cmd.first().is_some_and(|program| program == "git")
-                    && cmd.iter().skip(1).any(|arg| arg == "fetch")
-            }) {
+            if kwargs
+                .and_then(|kw| kw.get_item("cwd").ok().flatten())
+                .and_then(|cwd| cwd.extract::<PathBuf>().ok())
+                .as_ref()
+                == Some(&repo)
+                && args.get_item(0)?.extract::<Vec<String>>().is_ok_and(|cmd| {
+                    cmd.first().is_some_and(|program| program == "git")
+                        && cmd.iter().skip(1).any(|arg| arg == "fetch")
+                })
+            {
                 observed.fetch_add(1, Ordering::SeqCst);
                 py.detach(|| thread::sleep(FETCH_DELAY));
             }
@@ -228,17 +100,24 @@ case!(keeper_live_reads_do_not_wait_for_origin, |f| {
     let text = fs::read_to_string(f.root.path().join("decisions.md")).unwrap();
     let remote = Remote::new(f, &text);
     git(f.root.path(), &["clone", "origin", "demo"]);
+    let delivery = git_delivery(&remote.origin, "demo:DELIVERED");
+    let demo = f.root.path().join("demo");
     f.configure(
         "repos",
         json!({
             "decisions":{"path":remote.checkout,"ref":"origin/main"},
-            "demo":{"path":f.root.path().join("demo"),"ref":"origin/main"}
+            "demo":{"path":demo,"ref":"origin/main"}
         }),
     );
     f.configure("decisions_file", json!(remote.checkout.join(LOG)));
     f.configure("reap_interval", json!(3600));
-    let fetches = delay_fetches();
+    let fetches = delay_demo_fetches(demo);
     f.start(10.0);
+    create_ready(
+        f,
+        "DELIVERED",
+        "The delivery is indexed by the demo collector.",
+    );
 
     let routes = [
         "ready",
@@ -261,9 +140,10 @@ case!(keeper_live_reads_do_not_wait_for_origin, |f| {
         }
     }
     assert!(
-        fetches.load(Ordering::SeqCst) >= 2,
-        "the decision and work-index origins must both be exercised"
+        fetches.load(Ordering::SeqCst) >= 1,
+        "the demo origin must be fetched"
     );
+    wait_for_delivery(f, &delivery);
     let final_reply = f.get("show/demo:K1?fmt=json", "reader");
     assert_eq!(final_reply.status, 200);
     let head = git(&remote.origin, &["rev-parse", "HEAD"]);
@@ -292,6 +172,62 @@ case!(keeper_live_reads_do_not_wait_for_origin, |f| {
         );
     }
 });
+
+/// Write a qualified delivery after cloning the fixture's repositories.
+pub(super) fn git_delivery(origin: &Path, key: &str) -> String {
+    fs::write(origin.join("delivery.txt"), "Fixture delivery\n").unwrap();
+    git(origin, &["add", "delivery.txt"]);
+    git(
+        origin,
+        &[
+            "commit",
+            "-m",
+            "Deliver fixture",
+            "-m",
+            &format!("Plan-Item: {key}"),
+        ],
+    );
+    git(origin, &["rev-parse", "HEAD"])
+}
+
+/// Add an open row that would be claimable without its delivery or a retired premise.
+pub(super) fn create_ready(f: &Fixture, id: &str, description: &str) {
+    f.mutate(|store, router| {
+        let py = store.py();
+        let options = pyo3::types::PyDict::new(py);
+        options.set_item("description", description)?;
+        let item = py
+            .import("keeper_util")?
+            .getattr("defn")?
+            .call((id,), Some(&options))?;
+        create_with_goal(store, router, id, item)
+    });
+}
+
+/// Require ready to name the exact delivery discovered by the collector.
+pub(super) fn wait_for_delivery(f: &Fixture, sha: &str) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let ready = f.get("ready?fmt=json&include_merged=1", "reader").json();
+        if ready["needs_reconcile"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| {
+                row["key"] == "demo:DELIVERED"
+                    && row["merged_on_default"] == true
+                    && row["context"]["work_exists"]["commits"][0]["sha"] == sha
+            })
+        {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "ready did not find delivery {sha}"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+}
 
 fn close(f: &Fixture, key: &str, decision: &str) -> (u16, Value) {
     let request = super::hooks::http_agent()
@@ -339,24 +275,10 @@ fn prepare_close(f: &mut Fixture, text: &str) -> Remote {
         FROM items WHERE key='demo:CLOSE'",
     );
     let head = git(&remote.origin, &["rev-parse", "HEAD"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let reply = f.get("show/demo:CLOSE?fmt=json", "reader");
-        assert_eq!(reply.status, 200);
-        if reply.decisions_commit.as_deref() == Some(&head)
-            && reply
-                .decisions_status
-                .as_deref()
-                .is_some_and(|status| status.starts_with("current;"))
-        {
-            break;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the background refresh never published {head}"
-        );
-        thread::sleep(Duration::from_millis(20));
-    }
+    let reply = f.get("show/demo:CLOSE?fmt=json", "reader");
+    assert_eq!(reply.status, 200);
+    assert_eq!(reply.decisions_commit.as_deref(), Some(head.as_str()));
+    assert!(reply.decisions_status.unwrap().starts_with("current;"));
     remote
 }
 
