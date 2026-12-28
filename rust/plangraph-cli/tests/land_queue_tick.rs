@@ -310,7 +310,7 @@ fn a_vote_fetched_from_the_writer_counts_in_the_queue_and_keeper_reader() {
         keeper.stdin.take().unwrap(),
         "{}",
         json!({
-            "state":state,"runs":[run],"key":ITEM,"head":head,"require_diff_head":true
+            "state":state,"runs":["run-reader"],"key":ITEM,"head":head,"require_diff_head":true
         })
     )
     .unwrap();

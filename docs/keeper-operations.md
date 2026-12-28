@@ -66,10 +66,10 @@ holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.s
 `ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
 row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
-A cited writer with no current accepted vote contributes zero review seats.
-Each cited batch seat must have an eligible witness in its writer's exact-head
-vote, including when Keeper reads the seat from an origin copy. Keeper keeps
-that requirement when transcript evidence is also supplied.
+The review citation filter skips implementation runs and origin receipts. Keeper binds each batch review citation to the named seat in the writer-owned exact-head vote and requires an eligible witness, including for seats read from an origin copy or host mirror and when transcript evidence is supplied.
+Each accepted seat carries serving provenance. Cards that require a witnessed seat reject CLI-reported identities, and votes without serving provenance supply no Keeper evidence.
+Keeper reports when the adapter cannot read an accepted writer vote for the batch.
+Ordinary and chain citations use the same serving-attempt check for quota-refused fallbacks.
 
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
@@ -205,13 +205,6 @@ The landing, launch and placement adopters name the receipt model's verbs in
 [external-action receipts: adopters](ext-action-receipts-adopters.md).
 
 ### Seat verdict receipts
-
-Keeper binds a batch review citation to the named seat in the writer-owned vote.
-Each accepted seat carries its serving provenance. Cards that require a witnessed
-seat reject CLI-reported identities, and votes without serving provenance supply
-no Keeper evidence.
-The same rule applies to a raw seat cited from a host mirror. Keeper reports
-when the adapter cannot read an accepted writer vote for that batch.
 
 The spawner registers the item, claim epoch, review round, verified head, and seat run before
 launch. The reviewer binds its boolean verdict and reason once. Direct delivery and replay

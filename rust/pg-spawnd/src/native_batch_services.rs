@@ -342,14 +342,19 @@ impl Services {
             }
             return self.confirm(&admission.detail.claimant, &grants);
         }
+        let grants = self.standalone_grants(claim)?;
+        self.verify(items, &grants)
+    }
+
+    /// Bind the persisted runner claim to the standalone epoch file.
+    pub(super) fn standalone_grants(&self, claim: &Claim) -> Result<Vec<Grant>, String> {
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
-        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
-        if claim.claim != key(&encoded) {
+        if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
-        self.verify(items, &grants)
+        Ok(grants)
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {

@@ -140,13 +140,25 @@ fn only_the_named_pull_request_is_queued() {
         .run_selected(true, Selection::Batches, false)
         .unwrap();
     assert_eq!(run_record(&path)["state"], "queued");
+}
 
+/// A directly started worker's handover remains available in shadow until a pick is supplied.
+#[test]
+fn handover_without_a_pick_stays_in_shadow() {
     let mut unpicked = Fixture::new();
     let head = fit(&mut unpicked, 1);
     let out = hand_over(&unpicked, 1, &head, false);
-    unpicked
+    let landing = out.with_file_name("landing.json");
+    let stored = run_record(&landing);
+    let tick = unpicked
         .run_selected(true, Selection::Batches, false)
         .unwrap();
+    let row = &tick["pulls"][0];
+    assert_eq!(row["head"], head);
+    assert_eq!(row["act"], false);
+    assert_eq!(row["queued"], false);
+    assert_eq!(row["refusals"], json!(["missing-pick"]));
+    assert_eq!(run_record(&landing), stored);
     assert!(unpicked
         .calls
         .iter()

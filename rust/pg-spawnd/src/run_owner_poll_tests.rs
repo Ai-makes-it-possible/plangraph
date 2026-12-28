@@ -240,7 +240,6 @@ fn daemon_imports_a_worker_only_batch_and_refuses_a_foreign_row() {
     let root = PathBuf::from(std::env::var_os(CHILD).unwrap());
     let worker = root.join("worker");
     let controller = root.join("controller");
-    pg_worker_core::git_test_support::host_registry(&root.join("config"), &root, &root);
     let run = "run-workeronly";
     let head = "a".repeat(40);
     let base = "b".repeat(40);
@@ -284,10 +283,15 @@ fn daemon_imports_a_worker_only_batch_and_refuses_a_foreign_row() {
             true,
         );
     };
+    let mut snapshot = Snapshot::default();
+    accept(&mut snapshot, page.clone());
+    assert_eq!(snapshot.hosts["a"].cursor, 0);
+    assert!(snapshot.hosts["a"].current_at.is_none());
+    assert!(!controller.join(relative).exists());
+    pg_worker_core::git_test_support::host_registry(&root.join("config"), &root, &root);
     accept(&mut Snapshot::default(), forged);
     assert!(!controller.join("runs").exists());
     fs::create_dir_all(&lock).unwrap();
-    let mut snapshot = Snapshot::default();
     accept(&mut snapshot, page.clone());
     assert_eq!(snapshot.hosts["a"].cursor, 0);
     assert!(!controller.join(relative).exists());

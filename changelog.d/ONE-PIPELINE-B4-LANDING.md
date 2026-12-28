@@ -8,6 +8,8 @@
 - The queue carries forward prior sends and refuses a completed independent HIGH even before the writer publishes its vote.
 - The settings page names the landing queue's pull request scope and test run cancellation mode.
 - A deferred review releases its writer place, preserves its checked head and resumes on the next eligible pass. Review recovery settles expired launches and reuses a saved verdict across step attempts.
-- Historical Writer trailers with model aliases and run notes remain readable in review and landing. A direct batch invocation requires saved launcher admission and a saved run.
+- Historical Writer trailers with model aliases and run notes remain readable in review and landing. A direct invocation resumes its saved standalone claim and compatible version 1 checkpoint, or its launcher admission. A fresh direct refusal ends the run.
 - Direct worker starts reach the controller's queue through owner-bound chain receipts. Act mode queues eligible heads with an unset selector and pauses when an unreadable handover could affect the selection.
 - Fresh batch registration honors the feeder hold. Batch reviews carry changed paths and risk tags, count stale bases against the retry budget, and expose Keeper votes only after the completed witness passes the citation checks.
+- Owner polling retries failed registry reads without discarding handovers. Without a feeder pick, a handover stays in shadow and reports why.
+- Keeper applies the ordinary witness quota checks to chain reviews and skips writer citations. Ready pull request bodies retain partial item attribution.

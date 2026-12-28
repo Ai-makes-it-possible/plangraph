@@ -80,6 +80,38 @@ fn decode<T: DeserializeOwned>(bytes: &[u8], path: &Path, kind: &str) -> Result<
     serde_json::from_slice(bytes).map_err(|error| format!("{kind} {}: {error}", path.display()))
 }
 
+/// Read a compatible standalone prefix while refusing the retired provider steps.
+fn check_checkpoint_version(
+    bytes: &[u8],
+    path: &Path,
+    legacy_checkpoint: bool,
+) -> Result<(), String> {
+    use pg_worker_core::batch_steps::VERSION;
+
+    let value: serde_json::Value = decode(bytes, path, "steps file")?;
+    if value["version"] == VERSION {
+        return Ok(());
+    }
+    let compatible = value["version"] == 1
+        && value["rows"].as_array().is_some_and(|rows| {
+            rows.iter().all(|row| {
+                matches!(
+                    row["step"]["type"].as_str(),
+                    Some(
+                        "claim" | "worktree" | "write" | "fast_checks" | "review" | "fix" | "push"
+                    )
+                )
+            })
+        });
+    if legacy_checkpoint && compatible {
+        return Ok(());
+    }
+    Err(format!(
+        "unsupported batch steps version {} (expected {VERSION}); the old train format cannot be resumed",
+        value["version"]
+    ))
+}
+
 fn read_json<T: DeserializeOwned>(path: &Path, kind: &str) -> Result<Option<T>, String> {
     read_optional(path, kind)?
         .map(|bytes| decode(&bytes, path, kind))
@@ -209,13 +241,6 @@ impl Files {
             base: inputs.base.clone(),
         };
         let mut saved = read_optional(&log.path, "steps file")?;
-        if let Some(bytes) = &saved {
-            let preview: serde_json::Value = decode(bytes, &log.path, "steps file")?;
-            if preview["version"] != pg_worker_core::batch_steps::VERSION {
-                return Err(format!("unsupported batch steps version {} (expected {}); the old train format cannot be resumed",
-                    preview["version"], pg_worker_core::batch_steps::VERSION));
-            }
-        }
         let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;
         let mut restored_staged = false;
         if let Some(checkpoint) = &previous {
@@ -231,6 +256,13 @@ impl Files {
                     saved = Some(bytes);
                 }
             }
+        }
+        if let Some(bytes) = &saved {
+            check_checkpoint_version(
+                bytes,
+                &log.path,
+                admitted.legacy_checkpoint && previous.is_some(),
+            )?;
         }
         let intent = read_json::<Intent>(&intent_path, "step intent")?;
         let mut sink = BatchSink {
@@ -259,7 +291,9 @@ impl Files {
                         path.display()
                     ));
                 }
-                let runner = Runner::resume(inputs, limits, decode(&saved, path, "steps file")?)
+                let mut steps: BatchSteps = decode(&saved, path, "steps file")?;
+                steps.version = pg_worker_core::batch_steps::VERSION;
+                let runner = Runner::resume(inputs, limits, steps)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if restored_staged {

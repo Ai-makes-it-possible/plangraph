@@ -63,7 +63,6 @@ impl Request {
                 Ok(Value::Null)
             };
         };
-        let mut found = false;
         let (mut seats, mut seen) = (Vec::new(), BTreeSet::new());
         for id in &self.runs {
             let local_chain = chain_record::present(state, id)?;
@@ -75,11 +74,14 @@ impl Request {
                 }
                 (false, Some(_)) => continue,
             };
-            let parent = cited["native_writer_run"].as_str();
-            let parent_chain = match parent.filter(|run| record::valid_run_id(run)) {
-                Some(run) => chain_record::present(state, run)?,
-                None => false,
+            let Some(parent) = cited["native_writer_run"]
+                .as_str()
+                .filter(|_| cited["role"] == "review" && cited["origin_receipt"] != true)
+            else {
+                continue;
             };
+            let parent_chain =
+                record::valid_run_id(parent) && chain_record::present(state, parent)?;
             let batch_seat = chain_record::is_batch_seat(&cited);
             if !local_chain && !parent_chain && !batch_seat {
                 continue;
@@ -88,28 +90,12 @@ impl Request {
             {
                 return Err(io::Error::other("record identity mismatch"));
             }
-            let parent_record = parent.map(|run| read_record(state, run)).transpose()?;
-            let writer = parent_record.as_ref().unwrap_or(&cited);
-            if writer["run_id"] != parent.unwrap_or(id) {
+            let writer = read_record(state, parent)?;
+            if writer["run_id"] != parent {
                 return Err(io::Error::other("writer run id mismatch"));
             }
-            if !batch_seat
-                && parent.is_none()
-                && (self.seat_only
-                    || writer["final_head"]
-                        .as_str()
-                        .or(writer["head_sha"].as_str())
-                        .is_some_and(|head| !self.names_head(head)))
-            {
-                continue;
-            }
-            let Some(row) = chain_record::review_vote(state, writer)? else {
-                // A raw batch seat still requires its writer's vote. A writer
-                // citation alone is also used for runs that never reach a vote.
-                if parent.is_some() {
-                    return Err(io::Error::other("no bound vote for the cited batch seat"));
-                }
-                continue;
+            let Some(row) = chain_record::review_vote(state, &writer)? else {
+                return Err(io::Error::other("no bound vote for the cited batch seat"));
             };
             let head = &row.detail.head;
             if self.names_head(head)
@@ -130,62 +116,43 @@ impl Request {
                 && row.common.state == "accepted"
                 && row.common.items.iter().any(|item| item.key == self.key);
             if !applicable {
-                if parent.is_some() {
-                    return Err(io::Error::other(
-                        "cited batch review has no accepted vote for this item and head",
-                    ));
-                }
-                continue;
+                return Err(io::Error::other(
+                    "cited batch review has no accepted vote for this item and head",
+                ));
             }
-            let mut eligible = false;
-            for seat in &row.detail.seats {
-                if let Some(kind) = row.detail.counting_witness(seat, true) {
-                    if parent.is_some_and(|_| seat.run_id != *id) {
-                        continue;
-                    }
-                    if parent.is_none()
-                        && kind == chain_record::Witness::CliReported
-                        && !self.allow_cli_reported
-                    {
-                        continue;
-                    }
-                    let stored;
-                    let review = if parent.is_some() {
-                        &cited
-                    } else {
-                        stored = read_record(state, &seat.run_id)?;
-                        &stored
-                    };
-                    if review["run_id"] != seat.run_id
-                        || review["host"] != seat.computer
-                        || review["role"] != "review"
-                        || review["native_writer_run"] != writer["run_id"]
-                        || !self.names_item(review)
-                    {
-                        return Err(io::Error::other("record identity mismatch"));
-                    }
-                    self.check_witness(review, seat, kind)?;
-                    eligible = true;
-                    if seen.insert(seat.run_id.clone()) {
-                        seats.push(json!({"model":seat.served_model,"verdict":"pass",
-                            "run_id":seat.run_id,"head":head,"witness_kind":kind}));
-                    }
-                }
-            }
-            if parent.is_some() && !eligible {
+            let Some((seat, kind)) = row
+                .detail
+                .seats
+                .iter()
+                .find(|seat| seat.run_id == *id)
+                .and_then(|seat| {
+                    row.detail
+                        .counting_witness(seat, true)
+                        .map(|kind| (seat, kind))
+                })
+            else {
                 return Err(io::Error::other(
                     "cited batch seat has no eligible serving witness",
                 ));
+            };
+            if cited["run_id"] != seat.run_id
+                || cited["host"] != seat.computer
+                || cited["native_writer_run"] != writer["run_id"]
+                || !self.names_item(&cited)
+            {
+                return Err(io::Error::other("record identity mismatch"));
             }
-            found |= eligible;
+            self.check_witness(&cited, seat, kind)?;
+            if seen.insert(seat.run_id.clone()) {
+                seats.push(json!({"model":seat.served_model,"verdict":"pass",
+                    "run_id":seat.run_id,"head":head,"witness_kind":kind}));
+            }
         }
-        if !found {
-            return Ok(Value::Null);
-        }
-        if seats.is_empty() {
-            return Err(io::Error::other("no eligible seat for this item and head"));
-        }
-        Ok(json!(seats))
+        Ok(if seats.is_empty() {
+            Value::Null
+        } else {
+            json!(seats)
+        })
     }
 
     fn names_head(&self, head: &str) -> bool {

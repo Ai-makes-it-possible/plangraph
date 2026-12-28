@@ -10,7 +10,7 @@ use std::{fs, io::Write, path::Path, process::Stdio};
 const HOST: &str = "fixture-host";
 const ITEM: &str = "demo:H-1";
 
-/// Exercise the Python adapter through the real Rust vote command for both citation forms.
+/// Only a review citation reaches the real Rust vote command through the Python adapter.
 #[test]
 fn batch_review_citations_preserve_the_witness_policy() {
     use pg_worker_core::run::{chain_record, record_io::atomic_write_private};
@@ -32,7 +32,12 @@ fn batch_review_citations_preserve_the_witness_policy() {
         (
             "run-cli",
             json!({"role":"review","run_id":"run-cli","native_writer_run":"run-writer",
-            "head_sha":head,"item_keys":[ITEM],"host":HOST}),
+            "head_sha":head,"item_keys":[ITEM],"host":HOST,"status":"completed","exit_code":0,
+            "verdict":"pass","test_gaming":false,"witness_kind":"cli_reported",
+            "served_model":"gemini-3.1-pro","served_family":"google",
+            "completion":{"head_sha":head,"finish_reason":"stop"},
+            "attempts":[{"status":"completed","served_model":"gemini-3.1-pro","witness_kind":"cli_reported"}],
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"}),
         ),
         (
             "run-unaccepted",
@@ -91,7 +96,7 @@ def read(run_id, cli, exact=False):
     return adapter.review_seats({'key': key, 'run_ids': json.dumps([run_id])}, head, '',
                                 allow_empty=True, allow_cli_reported=cli, require_diff_head=True,
                                 require_explicit_accept=exact)
-assert [(s['run_id'], s['witness_kind']) for s in read('run-writer', False)] == [('run-witnessed', 'witnessed')]
+assert read('run-writer', False) == []
 assert read('run-writer', True, exact=True) == []
 assert [(s['run_id'], s['witness_kind']) for s in read('run-cli', True, exact=True)] == [('run-cli', 'cli_reported')]
 for run, cli in [('run-cli', False), ('run-unaccepted', True), ('run-no-roster', True)]:

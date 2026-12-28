@@ -55,6 +55,14 @@ impl Selection {
         }
     }
 
+    /// Explain why a named handover remains in shadow under the batch selector.
+    pub(super) fn missing_pick(&self, number: u64, head: &str, handed: &Handovers) -> bool {
+        *self == Self::Batches
+            && handed
+                .get(&number)
+                .is_some_and(|row| !row.picked && row.receipt.detail.reviewed_head == head)
+    }
+
     /// A numbered trial can proceed only when every unreadable handover names another PR.
     pub(super) fn blocked_by_handover(self, unread: &[String]) -> bool {
         unread.iter().any(|source| {

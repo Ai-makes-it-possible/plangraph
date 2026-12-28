@@ -39,26 +39,21 @@ impl Actions {
         let upstream = git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
             .ok()
             .map(|sha| format!("^{sha}"));
-        let mut args = vec![
-            "log",
-            "--format=%(trailers:key=Plan-Item,valueonly,unfold)",
-            &range,
-        ];
-        args.extend(upstream.as_deref());
-        args.push("--");
-        let trailers = git(&args)?;
         let mut lines = Vec::new();
-        for key in trailers
-            .lines()
-            .map(str::trim)
-            .filter(|key| !key.is_empty())
-        {
-            if !self.items.iter().any(|item| item == key) {
-                return Err(format!(
-                    "pull request item {key} is outside the admitted roster"
-                ));
+        for trailer in ["Plan-Item", "Plan-Item-Part"] {
+            let format = format!("--format=%(trailers:key={trailer},valueonly,unfold)");
+            let mut args = vec!["log", &format, &range];
+            args.extend(upstream.as_deref());
+            args.push("--");
+            let values = git(&args)?;
+            for key in values.lines().map(str::trim).filter(|key| !key.is_empty()) {
+                if !self.items.iter().any(|item| item == key) {
+                    return Err(format!(
+                        "pull request item {key} is outside the admitted roster"
+                    ));
+                }
+                lines.push(format!("{trailer}: {key}"));
             }
-            lines.push(format!("Plan-Item: {key}"));
         }
         lines.sort();
         lines.dedup();
@@ -618,36 +613,46 @@ mod fixture_tests {
                 "-p",
                 base,
                 "-m",
-                "Upstream\n\nPlan-Item: demo:FOREIGN",
+                "Upstream\n\nPlan-Item: demo:FOREIGN\nPlan-Item-Part: demo:FOREIGN",
             ],
         );
         git(repo, &["update-ref", "refs/remotes/origin/main", &main]);
-        let refreshed = git(
-            repo,
-            &[
-                "commit-tree",
-                &tree,
-                "-p",
-                &head,
-                "-p",
-                &main,
-                "-m",
-                "Refresh\n\nPlan-Item: demo:ONE",
-            ],
-        );
         let mut vote = chain_record::read::<Vote>(&actions.host.state, "run-fixture")
             .unwrap()
             .unwrap();
-        vote.common.attempt += 1;
-        vote.detail.head = refreshed.clone();
-        vote.detail.basis["head"] = json!(refreshed);
-        vote.detail.seats[0].through.clone_from(&refreshed);
-        chain_record::write(&actions.host.state, &vote).unwrap();
-        actions.record["final_head"] = json!(refreshed);
-        assert_eq!(
-            actions.pull_request_body(&refreshed).unwrap(),
-            format!("Plan-Item: demo:ONE\nReview-Run: demo:ONE run-review {refreshed}")
-        );
+        for (part, allowed) in [("demo:ONE", true), ("demo:FOREIGN", false)] {
+            let refreshed = git(
+                repo,
+                &[
+                    "commit-tree",
+                    &tree,
+                    "-p",
+                    &head,
+                    "-p",
+                    &main,
+                    "-m",
+                    &format!("Refresh\n\nPlan-Item: demo:ONE\nPlan-Item-Part: {part}"),
+                ],
+            );
+            vote.common.attempt += 1;
+            vote.detail.head = refreshed.clone();
+            vote.detail.basis["head"] = json!(refreshed);
+            vote.detail.seats[0].through.clone_from(&refreshed);
+            chain_record::write(&actions.host.state, &vote).unwrap();
+            actions.record["final_head"] = json!(refreshed);
+            let body = actions.pull_request_body(&refreshed);
+            if allowed {
+                assert_eq!(
+                    body.unwrap(),
+                    format!("Plan-Item-Part: demo:ONE\nPlan-Item: demo:ONE\nReview-Run: demo:ONE run-review {refreshed}")
+                );
+            } else {
+                assert_eq!(
+                    body.unwrap_err(),
+                    "pull request item demo:FOREIGN is outside the admitted roster"
+                );
+            }
+        }
     }
 
     /// The native gate still requires a full item trailer even when the part names the assigned item.

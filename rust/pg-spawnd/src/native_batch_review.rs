@@ -137,7 +137,7 @@ impl Actions {
         let mut vote = Receipt {
             common: match write {
                 Some(write) => write.common,
-                None => self.admitted_common()?,
+                None => self.admitted_common(None)?,
             },
             detail: Vote {
                 head: head.into(),

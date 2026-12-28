@@ -36,6 +36,7 @@ impl Site {
         let controller = self.home().join("controller-state");
         let controller_run = controller.join("runs").join(run.file_name().unwrap());
         let socket = self.home().join("controller.sock");
+        // The feeder supplies this receipt through ONE-PIPELINE-H1-FEEDER-PICK-IS-HANDED-OVER.
         let mut pick = receipt.clone();
         pick["state"] = json!("picked");
         pick["wish"] = json!("demo:WISH-FIXTURE");

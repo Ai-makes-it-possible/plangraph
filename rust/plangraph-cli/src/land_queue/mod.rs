@@ -196,7 +196,10 @@ fn judge_all(
             &mut shadow_code
         };
         let third = if act { &mut third } else { &mut shadow_third };
-        let entry = match &candidate.facts {
+        let missing_pick = ctx
+            .selection
+            .missing_pick(candidate.number, &candidate.head, handed);
+        let mut entry = match &candidate.facts {
             Err(cause) => {
                 let mut refusals = judge::listed_refusals(&candidate.listed);
                 refusals.push("unreadable");
@@ -240,7 +243,10 @@ fn judge_all(
                 // A queued head needs no send; the shadow still asks about it.
                 if act && blocked_by_handover {
                     entry.refusals.push("unreadable");
-                } else if entry.refusals.is_empty() && !(act && (queued.is_some() || stopped)) {
+                } else if entry.refusals.is_empty()
+                    && !missing_pick
+                    && !(act && (queued.is_some() || stopped))
+                {
                     let sent =
                         send::send(ctx, world, &mut sources, candidate, &mut entry, unread, act);
                     stopped |= sent.stop;
@@ -251,6 +257,9 @@ fn judge_all(
                 entry
             }
         };
+        if missing_pick {
+            entry.refusals.push("missing-pick");
+        }
         let mut row = json!({"pr": candidate.number, "head": candidate.head,
             "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue, "act": act});
         if let Some(detail) = entry.detail {

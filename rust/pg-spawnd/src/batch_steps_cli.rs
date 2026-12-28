@@ -47,6 +47,7 @@ pub struct Admitted {
     pub items: Vec<String>,
     pub base: String,
     pub journal: bool,
+    pub legacy_checkpoint: bool,
     pub _owner: LockGuard,
 }
 

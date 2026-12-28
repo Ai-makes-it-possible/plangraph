@@ -93,7 +93,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     let writers = BTreeSet::from(["openai".into()]);
     let keeper = |head: &str| {
         serde_json::from_value::<Request>(json!({
-            "state":state,"runs":["run-writer"],"key":"demo:ONE","head":head
+            "state":state,"runs":["run-review"],"key":"demo:ONE","head":head
         }))
         .unwrap()
         .read()
@@ -125,7 +125,10 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     .read()
     .unwrap();
     assert_eq!(keeper_with_empty, keeper(&head).unwrap());
-    assert!(keeper(&base).unwrap().is_null());
+    assert!(keeper(&base)
+        .unwrap_err()
+        .to_string()
+        .contains("cited batch review has no accepted vote for this item and head"));
     for broken in [
         json!({"schema":2}),
         json!({"head":base}),
@@ -317,7 +320,7 @@ fn keeper_chain_vote_binds_each_citation_and_witness() {
     assert_eq!(second.as_array().unwrap().len(), 1);
     assert_eq!(second[0]["run_id"], "run-second");
     assert_eq!(second[0]["witness_kind"], "cli_reported");
-    assert_eq!(keeper("run-writer", false).unwrap(), first);
+    assert!(keeper("run-writer", false).unwrap().is_null());
 }
 
 /// Store one run in the local fixture mirror.

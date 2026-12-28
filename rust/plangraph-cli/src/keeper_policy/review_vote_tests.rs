@@ -19,7 +19,8 @@ fn save(root: &Path, run: &str, record: &Value) {
 
 /// Invoke the actual legacy reader through its embedded interpreter with an ordinary citation.
 fn ordinary(root: &Path, request: &Value, review: &Value) -> Result<bool, String> {
-    save(root, RUN, review);
+    let citation = request["runs"][0].as_str().unwrap();
+    save(root, citation, review);
     Python::attach(|python| -> PyResult<bool> {
         let path = crate::test_python::cargo_manifest::manifest_dir()
             .join("../../src")
@@ -37,13 +38,14 @@ fn ordinary(root: &Path, request: &Value, review: &Value) -> Result<bool, String
         let adapter = module
             .getattr("SpawnerRecordAdapter")?
             .call((python.None(),), Some(&adapter_options))?;
-        let item = loads.call1((json!({"key":ITEM,"run_ids":json!([RUN]).to_string(),
+        let item = loads.call1((json!({"key":ITEM,"run_ids":request["runs"].to_string(),
             "review_binding":request["expected_binding"]})
         .to_string(),))?;
         let options = PyDict::new(python);
         options.set_item("allow_cli_reported", request["allow_cli_reported"] == true)?;
         options.set_item("require_diff_head", true)?;
         options.set_item("require_explicit_accept", true)?;
+        options.set_item("allow_empty", true)?;
         options.set_item(
             "train_delta",
             loads.call1((request["train_delta"].to_string(),))?,
@@ -107,6 +109,9 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
         ("cli-gaming", CLI_INCOMPLETE),
         ("answer-gaming", NOT_PASSING),
         ("completion-status", NOT_PASSING),
+        ("quota-provider-402", NOT_PASSING),
+        ("quota-policy-filtered", ""),
+        ("writer-citation", ""),
         ("cli-permitted", ""),
         ("train-permitted", ""),
     ]
@@ -135,6 +140,23 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
             "p-source" => review["plan"]["p_source"] = json!("override"),
             "answer-gaming" => review["stdout_tail"] = json!("TEST-GAMING: yes\nVERDICT: ACCEPT"),
             "completion-status" => review["exit_code"] = json!(1),
+            "quota-provider-402" | "quota-policy-filtered" => {
+                let mut serving = review["attempts"][0].clone();
+                serving["stdout_tail"] = review["stdout_tail"].clone();
+                let refusal = if case == "quota-provider-402" {
+                    r#"{"type":"error","error":{"type":"provider.go-limit","status":402,"message":"OpenCode Go monthly usage limit reached."}}"#
+                } else {
+                    "quota policy filtered 2 accounts"
+                };
+                review["attempts"] = json!([{"status":"limited","stderr_tail":refusal}, serving]);
+            }
+            "writer-citation" => {
+                request["runs"] = json!([WRITER]);
+                request["seat_only"] = json!(false);
+                review["native_writer_run"] = json!(WRITER);
+                save(&state.join("runs"), RUN, &review);
+                review = read_record(state, WRITER).unwrap();
+            }
             case if case.starts_with("cli-") => {
                 kind = "cli_reported";
                 review["witness_kind"] = json!(kind);
@@ -164,7 +186,11 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
         }
         let ordinary = ordinary(&ordinary_runs, &request, &review);
         review["native_writer_run"] = json!(WRITER);
-        request["records"] = json!([[HOST, review]]);
+        if case == "writer-citation" {
+            request["records"] = json!([]);
+        } else {
+            request["records"] = json!([[HOST, review]]);
+        }
         let vote = serde_json::from_value::<chain_record::Receipt<chain_record::Vote>>(json!({
             "schema":1,"batch_id":WRITER,"writer_run_id":WRITER,"repository":"demo/repo",
             "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":index+1,
@@ -175,7 +201,10 @@ fn chain_witness_enforces_the_same_refusals_as_an_ordinary_witness() {
         })).unwrap();
         chain_record::write(state, &vote).unwrap();
         let chain = serde_json::from_value::<Request>(request).unwrap().read();
-        if expected.is_empty() {
+        if case == "writer-citation" {
+            assert_eq!(ordinary, Ok(false), "{case}");
+            assert!(chain.unwrap().is_null(), "{case}");
+        } else if expected.is_empty() {
             assert_eq!(ordinary, Ok(true), "{case}");
             assert_eq!(chain.unwrap()[0]["run_id"], RUN, "{case}");
         } else {

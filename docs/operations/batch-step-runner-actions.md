@@ -17,13 +17,16 @@ deadline. Maintenance defers Keeper calls during startup. To release a claim
 based on a writer outcome, maintenance rereads the owner and checkpoint under
 the supervisor lock and checks landing receipts against that owner's current head.
 
-Direct `batch-steps` calls require a saved run and its launcher admission
-receipt. The supervisor lock protects a direct takeover before the first saved
+Direct `batch-steps` calls resume a saved run with its launcher admission or
+its bound standalone `batch-steps-claim.json`. A fresh direct start records a
+terminal refusal under that run ID. The supervisor lock protects a takeover before the first saved
 step once the pinned starter exits, including after a status read closes the run,
 while its launcher admission and grant remain valid. A resume with caller-supplied
 batch epochs ends the matching local run with the refusal reason and leaves the
 epochs with the caller.
 The batch registration lock serializes takeover with rollback.
+For resumed standalone runs, the first chain write uses item revisions from a
+live Keeper snapshot of the saved grants.
 
 The worktree step checks the 5 GB native writer floor before and after creation. It verifies and reuses an existing registered detached worktree, including after interruption before the worktree step was saved. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt, and reuses that reservation when the forge still advertises both.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically. For claims acquired at launch, the runner checks Keeper directly before reserving or pushing a branch, creating its pull request, and storing the merge queue handover. A refusal ends the step with Keeper's reason.
@@ -65,9 +68,9 @@ review bases spend the native writer's three-attempt budget, across restarts.
 After acceptance, the push step verifies the outgoing head, publishes it with
 the green receipt, and finds or creates one ready pull request against main.
 It reads the number, repository, base branch, topic branch, head, and draft
-status back from GitHub. The pull request body carries `Plan-Item` trailers
-from writer-owned commits and one `Review-Run: KEY RUN HEAD` line per item
-covered by the batch vote.
+status back from GitHub. The pull request body carries `Plan-Item` and
+`Plan-Item-Part` trailers from writer-owned commits for keys in the admitted
+roster, plus one `Review-Run: KEY RUN HEAD` line per item covered by the batch vote.
 
 The CI step reads the exact head through the same required-check classifier as
 land-queue. Pending checks and temporary read failures keep the step polling within its deadline. A failed

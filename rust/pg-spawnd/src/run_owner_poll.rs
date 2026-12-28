@@ -2,6 +2,7 @@
 use super::{settled, valid_label, Snapshot, View, QUERY_BUDGET};
 use crate::{adapter::Adapter, records};
 use pg_worker_core::{
+    hosts::HostRegistry,
     lockfile::{lock_for, try_lock, LockGuard},
     run::{
         lifecycle,
@@ -16,7 +17,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -389,6 +390,19 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
         chain_record,
         record::{run_dir, valid_run_id},
     };
+    // Stay on the same registry snapshot for the page. A failed read leaves it retryable.
+    let registry = OnceLock::new();
+    let registry = || {
+        registry
+            .get_or_init(crate::worker_liveness::registry)
+            .as_ref()
+            .map_err(Clone::clone)
+    };
+    let from_owner = |row: &Value| match row["host"].as_str() {
+        Some(owner) if owner == host => Ok(true),
+        Some(owner) => Ok(same_registered_host(registry()?, owner, host)),
+        None => Ok::<_, String>(false),
+    };
     for row in page["rows"].as_array().into_iter().flatten() {
         let Some(files) = row["chain"].as_object() else {
             continue;
@@ -400,16 +414,25 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
             continue;
         };
         let controller = is_origin_copy(row);
-        let polled = BTreeSet::from([host.into()]);
-        if !controller && super::owner_label(row, &polled).is_none() {
+        if !controller && !from_owner(row)? {
             continue;
         }
         let local = match pg_spawnd::record_file::read_json(&dir.join("record.json")) {
             Ok(local) => local,
             Err(pg_spawnd::record_file::ReadError::Missing) => {
-                let Some(copy) = initial_origin_copy(row, host, controller) else {
+                if controller
+                    || row["role"] != "implement"
+                    || row["status"].as_str().is_none_or(str::is_empty)
+                {
+                    continue;
+                }
+                let Some(owner) = row["host"].as_str() else {
                     continue;
                 };
+                if !same_registered_host(registry()?, owner, host) {
+                    continue;
+                }
+                let copy = initial_origin_copy(row, owner);
                 records::save_initial_receipt(state, &dir, &copy, Duration::from_millis(250))
                     .map_err(|error| format!("{run}: could not save origin receipt: {error}"))?
             }
@@ -421,13 +444,13 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
             !is_origin_copy(&local)
                 && row["host"].is_string()
                 && row["host"] == local["host"]
-                && is_controller(host)
+                && is_controller(registry()?, host)
         } else {
             is_origin_copy(&local)
                 && row["role"] == local["role"]
                 && super::same_generation(row, &local)
                 && !super::older(row, &local)
-                && super::owner_label(&local, &polled).is_some()
+                && from_owner(&local)?
         };
         if authorised {
             let source = if controller {
@@ -445,35 +468,32 @@ fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
 }
 
 /// Create an origin receipt from a registered writer's own bounded projection.
-fn initial_origin_copy(row: &Value, host: &str, controller: bool) -> Option<Value> {
-    if controller || row["role"] != "implement" || row["status"].as_str().is_none_or(str::is_empty)
-    {
-        return None;
-    }
-    let registry = crate::worker_liveness::registry().ok()?;
-    let owner = row["host"].as_str()?;
-    if registry.resolve(owner)?.id != registry.resolve(host)?.id {
-        return None;
-    }
+fn initial_origin_copy(row: &Value, owner: &str) -> Value {
     let binding = json!({"run_id":row["run_id"],"host":owner,"origin_receipt":true,
         "role":row["role"],"run_kind":row["run_kind"],"item_key":row["item_key"],
         "generation":row["generation"]});
-    Some(View::project_from(binding, |_| Some(row)))
+    View::project_from(binding, |_| Some(row))
+}
+
+/// Resolve both labels through the same registry before trusting an alias or a new owner.
+fn same_registered_host(registry: &HostRegistry, owner: &str, host: &str) -> bool {
+    registry
+        .resolve(owner)
+        .zip(registry.resolve(host))
+        .is_some_and(|(owner, polled)| owner.id == polled.id)
 }
 
 /// Queue and outcome evidence comes from the unique configured orchestration computer.
-fn is_controller(host: &str) -> bool {
-    crate::worker_liveness::registry().is_ok_and(|registry| {
-        let mut controllers = registry
-            .hosts
-            .iter()
-            .filter(|entry| entry.orchestration_only);
-        controllers.next().is_some_and(|controller| {
-            controllers.next().is_none()
-                && registry
-                    .resolve(host)
-                    .is_some_and(|entry| entry.id == controller.id)
-        })
+fn is_controller(registry: &HostRegistry, host: &str) -> bool {
+    let mut controllers = registry
+        .hosts
+        .iter()
+        .filter(|entry| entry.orchestration_only);
+    controllers.next().is_some_and(|controller| {
+        controllers.next().is_none()
+            && registry
+                .resolve(host)
+                .is_some_and(|entry| entry.id == controller.id)
     })
 }
 

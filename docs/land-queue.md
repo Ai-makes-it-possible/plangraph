@@ -156,6 +156,8 @@ Set `PG_LAND_QUEUE_MODE=act` and `PG_LAND_QUEUE_ACT_PR=batches` to queue
 exact heads in a writer's `chain/landing.json` when its `chain/pick.json`
 identifies who gave the start. A single positive pull request number selects
 that PR for a named trial. Other pull requests still receive shadow decisions.
+A saved handover without a qualifying feeder pick stays in shadow with the
+`missing-pick` refusal. The controller keeps the worker's handover for later ticks.
 With the selector unset, act mode queues every eligible pull request. An
 invalid selector prevents queue writes and is recorded in `last.json`.
 

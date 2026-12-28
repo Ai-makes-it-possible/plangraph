@@ -3,6 +3,8 @@
 #[path = "common/admission_cutoff.rs"]
 mod admission_cutoff;
 mod batch_steps_cli_fixture;
+#[path = "batch_steps_cli_fixture/checkpoints.rs"]
+mod checkpoints;
 #[path = "batch_steps_cli_fixture/landing_restart.rs"]
 mod landing_restart;
 #[path = "../../test_support/spawnd_socket.rs"]
@@ -14,6 +16,7 @@ mod work_root;
 
 use admission_cutoff::local_cutoff;
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
+use checkpoints::standalone_resume;
 use serde_json::json;
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
@@ -208,28 +211,62 @@ fn registered_batch_steps_command(direct: &Command, fixture: &Fixture) -> Comman
 }
 
 #[test]
-/// A direct command cannot take the first step of a run that has no pinned starter.
-fn fresh_direct_batch_is_refused_before_selecting_a_build_drive() {
-    let fixture = Fixture::new();
-    let mut command = real_batch_steps_command(&fixture);
-    let mut request = bind_fixture_admission(&fixture);
-    let record = fixture.request().with_file_name("record.json");
-    let before = fs::read(&record).unwrap();
-    for epochs in [serde_json::Value::Null, json!({"demo:ONE":7})] {
-        request["card"]["claim_epochs"] = epochs;
-        fs::write(fixture.request(), request.to_string()).unwrap();
-        let output = command.output().unwrap();
+/// A fresh direct invocation ends under its own run ID before taking a step.
+fn fresh_direct_batch_is_refused_and_ended() {
+    for bind_admission in [false, true] {
+        let fixture = Fixture::new();
+        let mut command = real_batch_steps_command(&fixture);
+        if bind_admission {
+            bind_fixture_admission(&fixture);
+        }
+        let mount = fixture.root().join("build-mount");
+        fs::create_dir(&mount).unwrap();
+        let output = command
+            .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+            .env("PG_TEST_BUILD_MOUNT", &mount)
+            .output()
+            .unwrap();
         assert_eq!(output.status.code(), Some(2), "{output:?}");
         assert!(output.stdout.is_empty(), "{output:?}");
-        assert!(
-            String::from_utf8_lossy(&output.stderr).contains("launcher admission missing"),
-            "{output:?}"
-        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("launcher admission missing"));
+        let record = fixture.request().with_file_name("record.json");
+        let row = pg_spawnd::record_file::read_json(&record).unwrap();
+        assert_eq!(row["run_id"], "run-fixture", "{row}");
+        assert_eq!(row["status"], "refused", "{row}");
+        assert_eq!(row["exit_code"], 5, "{row}");
+        assert_eq!(row["reason"], "launcher admission missing", "{row}");
+        assert!(row["ended"].is_number(), "{row}");
+        assert!(!fixture.steps().exists());
+        assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
+        assert!(!fixture.request().with_file_name("worktree").exists());
     }
+}
+
+/// A missing build drive is a terminal refusal and does not retain a drive reservation.
+#[test]
+fn native_batch_steps_refuses_legacy_target_without_configured_build_drive() {
+    use pg_worker_core::run::record::counts_against_writer_cap;
+
+    let fixture = Fixture::new();
+    let mut command = real_batch_steps_command(&fixture);
+    let path = fixture.request().with_file_name("record.json");
+    let before = pg_spawnd::record_file::read_json(&path).unwrap();
+    assert!(counts_against_writer_cap(&before), "{before}");
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains(
+        "disk_low: host fixture: missing build drives in host profile or PLANGRAPH_BUILD_MOUNTS"
+    ));
+    let row = pg_spawnd::record_file::read_json(&path).unwrap();
+    assert_eq!(row["status"], "refused", "{row}");
+    assert_eq!(row["exit_code"], 8, "{row}");
+    assert!(row["ended"].is_number(), "{row}");
+    assert!(!counts_against_writer_cap(&row), "{row}");
+    assert!(row["cargo_build"].is_null(), "{row}");
     assert!(!fixture.steps().exists());
     assert!(!fixture.root().join("repo/fixture-keeper-calls").exists());
     assert!(!fixture.request().with_file_name("worktree").exists());
-    assert_eq!(fs::read(record).unwrap(), before);
 }
 
 #[test]
@@ -346,221 +383,6 @@ fn direct_batch_steps_refuses_pending_supervisor_handoff() {
     assert!(fixture.rows().is_empty());
     assert!(!fixture.steps().exists());
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), record);
-}
-
-/// A direct refusal finalizes the saved run and preserves the caller's matching grants.
-#[test]
-fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grants() {
-    use pg_worker_core::{executable_test_support::write_private_executable, run::chain_record};
-
-    const REASON: &str = "batch-steps cannot resume with caller-supplied claim epochs";
-    let fixture = Fixture::new();
-    let root = fixture.root();
-    let (mut command, mut request) = standalone_resume(&fixture);
-    command.args(["--item", ITEMS[1]]);
-    let epochs = json!({"demo:ONE":7,"demo:TWO":8});
-    request["card"]["item_keys"] = json!(ITEMS);
-    request["card"]["claim_epochs"] = epochs.clone();
-    request["card"]["admission_run_id"] = json!("run-fixture");
-    fs::write(fixture.request(), request.to_string()).unwrap();
-
-    let receipt: chain_record::Receipt<chain_record::Admission> = serde_json::from_value(json!({
-        "schema":1, "batch_id":"run-fixture", "writer_run_id":"run-fixture", "repository":"demo/repo",
-        "time":chrono::Utc::now(), "attempt":1, "state":"admitted", "epochs":epochs,
-        "items":[{"key":"demo:ONE","revision":"r1"},{"key":"demo:TWO","revision":"r2"}],
-        "launch_claimed":[], "claimant":"fixture-claimant", "computer":"fixture",
-        "branch":request["card"]["push_ref"], "base_commit":request["card"]["batch_steps"]["base"],
-    })).unwrap();
-    chain_record::write(root, &receipt).unwrap();
-    write_private_executable(
-        root.join("bin/pg"),
-        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{}'",
-    );
-    let output = command.output().unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains(REASON),
-        "{output:?}"
-    );
-    assert!(!root.join("repo/released").exists());
-    let saved = chain_record::read::<chain_record::Admission>(root, "run-fixture")
-        .unwrap()
-        .unwrap();
-    assert_eq!(saved, receipt);
-    let record_path = fixture.request().with_file_name("record.json");
-    let record = fs::read(&record_path).unwrap();
-    let row: serde_json::Value = serde_json::from_slice(&record).unwrap();
-    assert_eq!(row["status"], "failed", "{row}");
-    assert_eq!(row["exit_code"], 2, "{row}");
-    assert_eq!(row["reason"], REASON, "{row}");
-    assert_eq!(row["error"], REASON, "{row}");
-    assert!(row["ended"].is_number(), "{row}");
-    assert!(!root.join("worktree").exists());
-    assert!(!fixture.steps().exists());
-
-    let replay = command.output().unwrap();
-    assert_eq!(replay.status.code(), Some(2), "{replay:?}");
-    assert!(String::from_utf8_lossy(&replay.stderr).contains(REASON));
-    assert_eq!(fs::read(&record_path).unwrap(), record);
-    assert!(!root.join("repo/released").exists());
-}
-
-#[test]
-fn standalone_resume_cannot_reach_the_writer_without_launcher_admission() {
-    use pg_worker_core::executable_test_support::write_private_executable;
-
-    let fixture = Fixture::new();
-    let (mut command, mut request) = standalone_resume(&fixture);
-    request["batch_claims"] = json!([{"key":"demo:ONE","epoch":99}]);
-    fs::write(fixture.request(), request.to_string()).unwrap();
-    write_private_executable(
-        fixture.root().join("bin/pg"),
-        r#"#!/bin/sh
-test "$1" = claim-batch || exit 99
-touch claim-requested
-printf '%s' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
-exit 2
-"#,
-    );
-    let output = command.output().unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("launcher admission missing"));
-    assert!(!fixture.root().join("repo/claim-requested").exists());
-    assert!(fixture.rows().is_empty());
-}
-
-fn standalone_resume(fixture: &Fixture) -> (Command, serde_json::Value) {
-    let mut command = real_batch_steps_command(fixture);
-    let mount = fixture.root().join("build-mount");
-    fs::create_dir(&mount).unwrap();
-    command
-        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
-        .env("PG_TEST_BUILD_MOUNT", &mount);
-    let request_path = fixture.request();
-    let request: serde_json::Value =
-        serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
-    let mut record = request["record"].clone();
-    record["batch_steps_file"] = json!(fixture.steps());
-    record["cargo_build"] = request["cargo_build"].clone();
-    record["cwd"] = json!(fixture.root().join("worktree"));
-    fs::write(
-        request_path.with_file_name("record.json"),
-        record.to_string(),
-    )
-    .unwrap();
-    (command, request)
-}
-
-#[test]
-fn killed_batch_steps_resumes_with_original_session() {
-    let fixture = Fixture::new();
-    fixture.interrupt("after-review");
-    let saved = fs::read(fixture.steps()).unwrap();
-    let prefix = fixture.rows();
-    let calls = fixture.calls();
-    assert_eq!(
-        calls,
-        ["claim", "worktree", "write", "fast_checks", "review"]
-    );
-    // Simulate a death after the review row was published but before its intent was cleared.
-    fixture.intent(json!({"step":"review","step_index":4,"attempt":1}));
-    let finished = fixture.run("accept");
-    assert_eq!(finished.stdout.lines().next(), Some("fixture launch began"));
-    assert_eq!(finished.stdout.lines().last(), Some("fixture launch ended"));
-    let expected = json!({"batch_key":"batch-1", "steps":fixture.steps(),
-        "outcome":"queued", "head":format!("{:040x}", 2), "pr":7});
-    finished.receipt(0, expected.clone());
-    assert_eq!(&fixture.rows()[..prefix.len()], prefix);
-    let resumed = fs::read(fixture.steps()).unwrap();
-    let saved_rows = saved.strip_suffix(b"\n  ]\n}").unwrap();
-    assert_eq!(
-        resumed.strip_prefix(saved_rows).unwrap().first(),
-        Some(&b',')
-    );
-    assert_eq!(
-        &fixture.calls()[calls.len()..],
-        [
-            "fix",
-            "fast_checks",
-            "review",
-            "push",
-            "ci_class",
-            "handover"
-        ]
-    );
-    let joined = fixture.rows();
-    fixture.run("accept").receipt(0, expected);
-    assert_eq!(fixture.rows(), joined);
-    assert_eq!(fixture.calls().len(), 11);
-}
-
-#[test]
-/// The dispatcher clears a wait intent and reuses the saved head in a fresh process.
-fn batch_steps_waits_then_reviews_once_without_another_write() {
-    let fixture = Fixture::new();
-    let waiting = fixture.run("no-seat");
-    assert_eq!(waiting.code, Some(0));
-    assert_eq!(waiting.json()["outcome"], "waiting");
-    let head = waiting.json()["head"].clone();
-    assert_eq!(fixture.rows().len(), 4);
-    assert!(!fixture
-        .steps()
-        .with_file_name("batch-steps-intent.json")
-        .exists());
-
-    let resumed = fixture.run("accept");
-    assert_eq!(resumed.code, Some(0));
-    assert_eq!(resumed.json()["outcome"], "queued");
-    assert_eq!(fixture.rows()[4]["step"]["head"], head);
-    assert_eq!(fixture.rows()[4]["stage"]["attempt"], 1);
-    assert_eq!(
-        fixture.calls(),
-        [
-            "claim",
-            "worktree",
-            "write",
-            "fast_checks",
-            "wait-for-seat",
-            "review",
-            "push",
-            "ci_class",
-            "handover",
-        ]
-    );
-}
-
-#[test]
-fn batch_steps_refuses_mismatched_or_uncertain_resume() {
-    let fixture = Fixture::new();
-    fixture.interrupt("after-review");
-    let rows = fixture.rows();
-    let calls = fixture.calls();
-    let mut wrong_base = fixture.args();
-    let base = wrong_base.iter_mut().find(|arg| *arg == BASE).unwrap();
-    *base = "f".repeat(40);
-    fixture.run_args("accept", &wrong_base).refusal("base");
-    let mut wrong_request = fixture.args();
-    let request = wrong_request
-        .iter_mut()
-        .find(|arg| Path::new(arg.as_str()) == fixture.request())
-        .unwrap();
-    *request = fixture
-        .root()
-        .join("other/native-request.json")
-        .to_str()
-        .unwrap()
-        .into();
-    fixture
-        .run_args("accept", &wrong_request)
-        .refusal("request");
-    fs::write(fixture.brief(), "edited\n").unwrap();
-    fixture.run("accept").refusal("brief");
-    fs::write(fixture.brief(), "fixture prompt\n").unwrap();
-    fixture.intent(json!({"step":"fix","step_index":5,"attempt":1}));
-    fixture.run("accept").refusal("uncertain");
-    assert_eq!(fixture.rows(), rows);
-    assert_eq!(fixture.calls(), calls);
-    assert!(fixture.root().join("calls").is_file());
 }
 
 #[test]

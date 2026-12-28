@@ -458,9 +458,6 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     let card = &request["card"];
     let pins = &card["batch_steps"];
     let resume = record["batch_steps_file"].is_string();
-    if !registered_start && !resume && !awaiting_starter {
-        return Err("launcher admission missing".into());
-    }
     if let Some(epochs) =
         pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
     {
@@ -475,30 +472,13 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
         }
         return Err(reason.into());
     }
-    if !super::launch_claim::registered(card) {
+    let launched = super::launch_claim::registered(card);
+    if !launched && (awaiting_starter || registered_start && !resume) {
         return Err("launcher admission missing".into());
     }
-    let admission = chain_record::read_bound::<Admission>(&state, id, None)
-        .map_err(|error| error.to_string())?
-        .filter(|receipt| {
-            super::batch_services::launch_owned(&receipt.detail)
-                && (!awaiting_starter || receipt.common.state == "admitted")
-        })
-        .ok_or("launcher admission missing")?;
-    super::launch_claim::bind(&admission, card, &args.items)?;
-    let placed = record["host"].as_str().ok_or("writer computer missing")?;
-    let same_host = admission.detail.computer == placed
-        || crate::worker_liveness::registry().is_ok_and(|registry| {
-            registry
-                .resolve(placed)
-                .is_some_and(|entry| entry.id == admission.detail.computer)
-        });
-    if card["admission_run_id"] != id
-        || !same_host
-        || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
-    {
-        return Err("launcher admission differs from the placed writer identity".into());
-    }
+    let admission = launched
+        .then(|| bound_admission(&state, id, card, &record, &args.items, awaiting_starter))
+        .transpose()?;
     if pins["base"] != args.base || pins["batch_key"] != args.batch_key {
         return Err("batch base or key differs from the admitted card".into());
     }
@@ -547,8 +527,8 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
     }
     // Both the API and PR command must address the host validated for origin.
     std::env::set_var("GH_HOST", &destination.host);
-    if let Some(previous) = stale_owner {
-        take_over_starter(&state, &path, &admission, &previous, &mut record)?;
+    if let (Some(previous), Some(admission)) = (stale_owner, admission.as_ref()) {
+        take_over_starter(&state, &path, admission, &previous, &mut record)?;
     }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
@@ -563,6 +543,11 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
             commands::refuse_start(record, &path, 8, reason.clone())?;
             return Err(reason);
         }
+    }
+    if !resume && (!launched || !registered_start && !awaiting_starter) {
+        let reason = "launcher admission missing".to_owned();
+        commands::refuse_start(record, &path, 5, reason.clone())?;
+        return Err(reason);
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
@@ -586,8 +571,13 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
         run_id: id.into(),
         repo_dir: args.repo.clone(),
         tool_path: tools,
-        claim_path: directory.join("chain/admission.json"),
+        claim_path: directory.join(if launched {
+            "chain/admission.json"
+        } else {
+            "batch-steps-claim.json"
+        }),
     };
+    let legacy_checkpoint = resume && !launched && services.claim_path.is_file();
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((
         Admitted {
@@ -600,10 +590,44 @@ fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), Str
             items: args.items.clone(),
             base,
             journal: true,
+            legacy_checkpoint,
             _owner: owner,
         },
         actions,
     ))
+}
+
+/// Bind a launcher receipt to the original run, roster and placed computer.
+fn bound_admission(
+    state: &Path,
+    id: &str,
+    card: &Value,
+    record: &Value,
+    items: &[String],
+    awaiting_starter: bool,
+) -> Result<Receipt<Admission>, String> {
+    let admission = chain_record::read_bound::<Admission>(state, id, None)
+        .map_err(|error| error.to_string())?
+        .filter(|receipt| {
+            super::batch_services::launch_owned(&receipt.detail)
+                && (!awaiting_starter || receipt.common.state == "admitted")
+        })
+        .ok_or("launcher admission missing")?;
+    super::launch_claim::bind(&admission, card, items)?;
+    let placed = record["host"].as_str().ok_or("writer computer missing")?;
+    let same_host = admission.detail.computer == placed
+        || crate::worker_liveness::registry().is_ok_and(|registry| {
+            registry
+                .resolve(placed)
+                .is_some_and(|entry| entry.id == admission.detail.computer)
+        });
+    if card["admission_run_id"] != id
+        || !same_host
+        || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
+    {
+        return Err("launcher admission differs from the placed writer identity".into());
+    }
+    Ok(admission)
 }
 
 /// Transfer a departed starter's saved admission while excluding registration rollback.
@@ -696,7 +720,11 @@ fn resume_batches(state: &Path, waiting_only: bool) {
             continue;
         }
         let request = path.with_file_name("native-request.json");
-        if crate::native_writer_scope::read_verified_request(&record, &request).is_err() {
+        if !crate::native_writer_scope::read_verified_request(&record, &request).is_ok_and(
+            |saved| {
+                saved["state_root"].is_string() && super::launch_claim::registered(&saved["card"])
+            },
+        ) {
             continue;
         }
         drop(lock);

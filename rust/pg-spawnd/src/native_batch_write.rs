@@ -222,9 +222,9 @@ impl Actions {
     ) -> Result<(), String> {
         let state = &self.host.state;
         let run = &self.host.run_id;
-        let admission = self.admitted_common()?;
         let previous = chain_record::read_bound::<Write>(state, run, None)
             .map_err(|error| error.to_string())?;
+        let admission = self.admitted_common(previous.as_ref().map(|row| &row.common))?;
         if previous.as_ref().is_some_and(|row| {
             row.common.batch_id != admission.batch_id
                 || row.common.repository != admission.repository
@@ -253,18 +253,58 @@ impl Actions {
         chain_record::write(state, &Receipt { common, detail }).map_err(|error| error.to_string())
     }
 
-    pub(super) fn admitted_common(&self) -> Result<chain_record::Common, String> {
+    /// Get the roster for a new receipt from the launcher or the old bound claim.
+    pub(super) fn admitted_common(
+        &self,
+        saved_write: Option<&chain_record::Common>,
+    ) -> Result<chain_record::Common, String> {
         let admission =
             chain_record::read_bound::<Admission>(&self.host.state, &self.host.run_id, None)
-                .map_err(|error| error.to_string())?
-                .ok_or("launcher admission missing")?;
-        let common = admission.common;
-        if common.state != "admitted"
-            || common.repository != self.services.repo
+                .map_err(|error| error.to_string())?;
+        let common = match admission {
+            Some(row) if row.common.state == "admitted" => row.common,
+            Some(_) => return Err("launcher admission no longer holds the roster".into()),
+            None if self.services.uses_launcher_admission() => {
+                return Err("launcher admission missing".into())
+            }
+            None => match saved_write {
+                Some(common) if common.batch_id == self.host.run_id => common.clone(),
+                Some(_) => return Err("saved write receipt names another standalone batch".into()),
+                None => self.standalone_common()?,
+            },
+        };
+        if common.repository != self.services.repo
             || !common.items.iter().map(|item| &item.key).eq(&self.items)
         {
             return Err("launcher admission differs from the active repository or roster".into());
         }
         Ok(common)
+    }
+
+    /// Seed the first chain receipt for a saved standalone batch from its live Keeper epochs.
+    fn standalone_common(&self) -> Result<chain_record::Common, String> {
+        let claim = self.claim.as_ref().ok_or("saved batch claim unavailable")?;
+        let grants = self.services.standalone_grants(claim)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let claimant = self.services.principal(Some(deadline))?;
+        let revisions =
+            super::Services::admission_revisions(&self.items, &claimant, &grants, deadline)?;
+        Ok(chain_record::Common {
+            schema: chain_record::SCHEMA,
+            batch_id: self.host.run_id.clone(),
+            writer_run_id: self.host.run_id.clone(),
+            repository: self.services.repo.clone(),
+            items: self
+                .items
+                .iter()
+                .cloned()
+                .zip(revisions)
+                .map(|(key, revision)| chain_record::Item { key, revision })
+                .collect(),
+            time: chrono::Utc::now(),
+            attempt: 1,
+            state: "admitted".into(),
+            reason: None,
+        })
     }
 }

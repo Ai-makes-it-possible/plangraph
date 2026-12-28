@@ -119,6 +119,9 @@ turn retains the milestones verified on its starting head. A changed head after
 a relaunch starts at `admitted` or `committed`.
 The batch run record pins a completed turn to its input head and session so
 the runner can retry publishing its write receipt after the commit is saved.
+A stale review basis that persists through the retry budget ends the run at
+review. A stale head, a dirty checkout or a failed check cannot issue the
+green stamp required to push.
 A first turn interrupted at the launch marker can start again when the harness
 log has no output and the checkout still matches its clean input head.
 

@@ -30,6 +30,68 @@ fn losing_the_claim_at_publication_stops_the_batch() {
     try_publication(false, Some("pr-view"));
 }
 
+/// Each failed check path leaves no green receipt and prevents either push or PR creation.
+#[test]
+fn unchecked_batch_heads_cannot_publish() {
+    for case in ["stale", "dirty", "failed-check"] {
+        let (root, run, tools) = fixture();
+        let repo = root.path().join("repo");
+        let brief = root.path().join("brief.md");
+        fs::write(&brief, "fixture prompt\n").unwrap();
+        let base = git(&repo, &["rev-parse", "HEAD"]);
+        seed_write_admission(root.path(), &run, &base);
+        let args = args(&run, &repo, &brief, &base);
+        let record = json!({"run_id":"run-fixture","role":"implement",
+            "run_kind":"native-codex","host":"fixture","cwd":repo});
+        let _stand_ins = test_seam::install(Some(node("turn_stand_in")));
+        let mut actions = Actions::new(
+            host(root.path(), &run, &repo, &tools),
+            record,
+            services(root.path(), &run, &tools, &base),
+            &args,
+            "lane/fixture".into(),
+        );
+        actions.claim(&args.items).unwrap();
+        actions.activate().unwrap();
+        let written = actions.write(repo.to_str().unwrap(), "").unwrap();
+        let head = match case {
+            "stale" => &base,
+            "dirty" => {
+                fs::write(repo.join("untracked.txt"), "fixture\n").unwrap();
+                &written.head
+            }
+            _ => {
+                fs::write(repo.join(".git/info/exclude"), "/fixture-red\n").unwrap();
+                fs::write(repo.join("fixture-red"), "").unwrap();
+                &written.head
+            }
+        };
+        let error = actions.fast_checks(head).unwrap_err();
+        if case == "failed-check" {
+            assert!(error.contains("plangraph fast-checks failed"), "{error}");
+        } else {
+            assert!(
+                error.contains("differs from the clean batch head"),
+                "{error}"
+            );
+        }
+        let stamp = pg_worker_core::worktree::fast_check_stamp(&repo, head).unwrap();
+        assert!(!stamp.exists(), "{case}");
+        assert!(actions
+            .push(head, stamp.to_str().unwrap(), "run-accept1")
+            .unwrap_err()
+            .contains("no matching green fast-check stamp"));
+        assert!(
+            git(
+                &root.path().join("origin.git"),
+                &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/",]
+            )
+            .is_empty(),
+            "{case}"
+        );
+    }
+}
+
 /// Drive the same accepted Actions boundary with and without a protected policy refusal.
 fn try_publication(refuse: bool, lose_claim: Option<&str>) {
     let (root, run, tools) = fixture();

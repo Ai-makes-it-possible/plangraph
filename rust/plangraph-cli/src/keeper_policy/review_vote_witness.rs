@@ -3,10 +3,7 @@ use super::Request;
 use pg_worker_core::{
     review_split::{has_files_read, SeatVerdict},
     review_text::answer_verdict,
-    run::{
-        chain_record::{Seat, Witness},
-        review_quota,
-    },
+    run::chain_record::{Seat, Witness},
 };
 use regex::Regex;
 use serde_json::Value;
@@ -62,7 +59,7 @@ impl Request {
         let finish = replay.or_else(|| finish.as_str());
         let valid_finish = |finish: &Value| matches!(finish.as_str(), Some("stop" | "end_turn"));
         let cli = kind == Witness::CliReported || review["witness_kind"] == "cli_reported";
-        let one_attempt = one_serving_attempt(attempts, model);
+        let one_attempt = one_serving_attempt(attempts, model)?;
         if cli
             && (!self.allow_cli_reported
                 || review["head_sha"] != completion["head_sha"]
@@ -196,33 +193,48 @@ fn truthy(value: &Value) -> bool {
     }
 }
 
-/// Earlier attempts can precede the serving attempt only when the provider refused quota.
-fn one_serving_attempt(attempts: &[Value], model: &Value) -> bool {
-    if matches!(attempts, [row] if row.as_object().is_some_and(serde_json::Map::is_empty)) {
-        return true;
+/// Use the ordinary Keeper witness predicate when earlier attempts may contain quota evidence.
+fn one_serving_attempt(attempts: &[Value], model: &Value) -> io::Result<bool> {
+    use std::{
+        io::Seek,
+        process::Stdio,
+        time::{Duration, Instant},
+    };
+
+    match attempts {
+        [] => return Ok(false),
+        [row] => {
+            return Ok(row.as_object().is_some_and(|fields| {
+                fields.is_empty() || row["status"] == "completed" && row["served_model"] == *model
+            }))
+        }
+        _ => {}
     }
-    if !attempts.iter().all(Value::is_object) {
-        return false;
+    let mut input = tempfile::tempfile()?;
+    serde_json::to_writer(&mut input, &(attempts, model))?;
+    input.rewind()?;
+    let mut python = pg_worker_core::writer_families::python_command(None);
+    #[cfg(test)]
+    if std::env::var_os("PG_SPAWND_PYTHON").is_none() {
+        python = crate::test_python::command();
     }
-    let mut real = attempts
-        .iter()
-        .rev()
-        .filter(|attempt| attempt["status"] != "skipped");
-    real.next()
-        .is_some_and(|last| last["status"] == "completed" && last["served_model"] == *model)
-        && real.all(|attempt| {
-            let stdout = &attempt["stdout_tail"];
-            let stderr = &attempt["stderr_tail"];
-            matches!(attempt["status"].as_str(), Some("failed" | "limited"))
-                && [stdout, stderr]
-                    .iter()
-                    .all(|tail| !truthy(tail) || tail.is_string())
-                && review_quota::reason(
-                    stdout.as_str().unwrap_or_default(),
-                    stderr.as_str().unwrap_or_default(),
-                )
-                .is_some()
-        })
+    python
+        .args([
+            "-c",
+            concat!(
+        "import json, sys; from plangraph.keeper.evidence_spawner import _one_serving_attempt; ",
+        "sys.stdout.write(json.dumps(_one_serving_attempt(*json.load(sys.stdin))))"
+    ),
+        ])
+        .stdin(Stdio::from(input));
+    let output = pg_worker_core::host_command::capture_with_stdin(
+        &mut python,
+        Instant::now() + Duration::from_secs(4),
+    )?;
+    if !output.status.success() {
+        return Err(io::Error::other("Keeper serving-attempt check failed"));
+    }
+    serde_json::from_slice(&output.stdout).map_err(io::Error::other)
 }
 
 /// Require a single clear passing footer and one standalone test-gaming answer.
