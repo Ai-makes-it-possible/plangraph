@@ -12,7 +12,7 @@ pub const UNWEAKENED: &str = "NO-CHECK-WEAKENED:";
 const PLANNED: &str = "PLANNED-ADDITION:";
 
 /// Output instructions for reviews that publish a landing vote.
-pub const INSTRUCTIONS: &str = "\nReturn only labeled vote fields. Use one line per finding, starting with HIGH, MED or LOW. Use FILES READ, TESTS and TEST-GAMING for evidence, and one HEAD and one VERDICT. For unchanged guard strength, use NO-CHECK-WEAKENED followed by the gate paths or test names. For a planned addition, use PLANNED-ADDITION followed by the item key and gate paths. Separate coverage identifiers with commas.\n";
+pub const INSTRUCTIONS: &str = "\nReturn only labeled vote fields. Use one line per finding, starting with HIGH, MED or LOW. Use FILES READ, TESTS and TEST-GAMING for evidence, and one HEAD and one VERDICT. For unchanged guard strength, use NO-CHECK-WEAKENED followed by the gate paths or test names. For a planned addition, use PLANNED-ADDITION followed by the item key and gate paths. Separate coverage identifiers with spaces or commas.\n";
 
 pub enum Coverage<'a> {
     Unweakened(Vec<&'a str>),
@@ -30,7 +30,7 @@ fn reference(path: &str) -> bool {
         && !path.replace("::", "").contains(':')
 }
 
-/// Read one coverage field. Each entry is a path or Rust test name.
+/// Read a coverage field. The queue resolves its identifiers against the reviewed changes.
 pub fn coverage(line: &str) -> Option<Coverage<'_>> {
     let line = line.trim().trim_start_matches(['-', '*', ' ']);
     let (planned, value) = if let Some(value) = line.strip_prefix(UNWEAKENED) {
@@ -53,10 +53,10 @@ pub fn coverage(line: &str) -> Option<Coverage<'_>> {
         let entries = group
             .split_whitespace()
             .map(|entry| entry.trim_matches(['`', '*']).trim_end_matches('.'));
-        let multiple = entries.clone().count() > 1;
+        let planned_group = planned && entries.clone().count() > 1;
         for entry in entries {
             if !reference(entry)
-                || (multiple && !entry.contains(['/', '.']) && !entry.contains("::"))
+                || (planned_group && !entry.contains(['/', '.']) && !entry.contains("::"))
             {
                 return None;
             }
@@ -208,8 +208,8 @@ pub fn independent_high(
             _ => return Err(unreadable()),
         };
         if let Some(family) = completed_family(&row, head) {
-            if review_text::record_answer(&row)
-                .is_some_and(|answer| review_text::names_high(&answer))
+            if review_text::consistent_record_answers(&row, head, family)
+                .is_some_and(|(answer, _)| review_text::names_high(&answer))
             {
                 if row["run_id"] != run {
                     return Err(unreadable());
@@ -237,9 +237,15 @@ pub fn independent_high(
 mod tests {
     use super::*;
 
+    /// Preserve every token for the queue to resolve against its changed paths and lost tests.
     #[test]
     fn coverage_cannot_turn_unlabeled_prose_into_paths() {
-        assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service is a high finding").is_none());
+        let Some(Coverage::Unweakened(names)) =
+            coverage("NO-CHECK-WEAKENED: deploy/unit.service is a high finding")
+        else {
+            panic!("expected lexical identifiers for the queue to resolve");
+        };
+        assert_eq!(names, ["deploy/unit.service", "is", "a", "high", "finding"]);
         assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service Final decision: FAIL").is_none());
         assert!(coverage("NO-CHECK-WEAKENED: deploy/unit.service, loses_a_test").is_some());
     }

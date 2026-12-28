@@ -77,10 +77,14 @@ impl Records {
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
 /// another host's run and a run without a witnessed family: the declared leg never stands in.
-fn review(record: &Value) -> Option<Review> {
-    let head = record["head_sha"].as_str()?;
-    let family = landing_vote::completed_family(record, head)?;
-    let answer = review_text::record_answer(record).unwrap_or_default();
+fn review(record: &Value) -> Result<Option<Review>, ()> {
+    let Some((head, family)) = record["head_sha"]
+        .as_str()
+        .and_then(|head| landing_vote::completed_family(record, head).map(|family| (head, family)))
+    else {
+        return Ok(None);
+    };
+    let (answer, _) = review_text::consistent_record_answers(record, head, family).ok_or(())?;
     let verdict = landing_vote::valid_answer(&answer, head)
         .then(|| review_text::completed_seat_verdict(record, &answer))
         .flatten()
@@ -89,10 +93,10 @@ fn review(record: &Value) -> Option<Review> {
     let high = names_high(&answer);
     let batch = chain_record::is_batch_seat(record);
     if batch && !high {
-        return None;
+        return Ok(None);
     }
     let passed = !batch && verdict == Some(SeatVerdict::Pass);
-    Some(Review {
+    Ok(Some(Review {
         family: family.to_owned(),
         batch_run: None,
         part: record["review_group"].is_object(),
@@ -101,7 +105,7 @@ fn review(record: &Value) -> Option<Review> {
             || !batch && verdict == Some(SeatVerdict::RequestChanges) && (high || has_findings),
         high,
         answer,
-    })
+    }))
 }
 
 /// Read every run record once. A missing or unlistable run folder is an unreadable source.
@@ -114,6 +118,7 @@ pub(super) fn read(
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
     let mut batch_votes = Vec::new();
+    let mut invalid_batch_answers = BTreeSet::new();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
         let path = run.path().join("record.json");
@@ -132,12 +137,16 @@ pub(super) fn read(
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(record) if record.is_object() => {
                 let head = record["head_sha"].as_str().unwrap_or_default();
-                if let Some(seat) = review(&record) {
-                    records
+                match review(&record) {
+                    Ok(Some(seat)) => records
                         .reviews
                         .entry(head.to_owned())
                         .or_default()
-                        .push(seat);
+                        .push(seat),
+                    Err(()) if chain_record::is_batch_seat(&record) => {
+                        invalid_batch_answers.insert(run.file_name());
+                    }
+                    _ => {}
                 }
                 let writer_head = record["final_head"]
                     .as_str()
@@ -179,18 +188,24 @@ pub(super) fn read(
     };
     for row in batch_votes {
         let votes = records.reviews.entry(row.detail.head.clone()).or_default();
-        votes.extend(row.detail.seats.iter().map(|seat| Review {
-            family: seat.served_family.clone(),
-            batch_run: Some(row.common.writer_run_id.clone()),
-            part: false,
-            passed: seat.verdict == "ACCEPT",
-            decided: row.common.state == "accepted"
-                && row.detail.counting_witness(seat, true).is_some()
-                && families.get(&seat.served_model).and_then(Option::as_deref)
-                    == Some(seat.served_family.as_str()),
-            high: seat.high != 0,
-            answer: seat.guarded_paths.clone(),
-        }));
+        votes.extend(
+            row.detail
+                .seats
+                .iter()
+                .filter(|seat| !invalid_batch_answers.contains(std::ffi::OsStr::new(&seat.run_id)))
+                .map(|seat| Review {
+                    family: seat.served_family.clone(),
+                    batch_run: Some(row.common.writer_run_id.clone()),
+                    part: false,
+                    passed: seat.verdict == "ACCEPT",
+                    decided: row.common.state == "accepted"
+                        && row.detail.counting_witness(seat, true).is_some()
+                        && families.get(&seat.served_model).and_then(Option::as_deref)
+                            == Some(seat.served_family.as_str()),
+                    high: seat.high != 0,
+                    answer: seat.guarded_paths.clone(),
+                }),
+        );
     }
     Ok(records)
 }

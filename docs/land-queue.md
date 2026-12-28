@@ -60,7 +60,8 @@ severity line. A `REQUEST_CHANGES` answer must name a finding to count. An answe
 with extra fields or prose cannot vote. Existing HIGH evidence still blocks entry.
 
 The gate sentence is one line in the answer of a counting review, naming every changed gate path
-and every lost test. Separate identifiers with commas when listing bare test names.
+and every lost test. Separate identifiers with spaces, commas or semicolons. Every identifier
+must name a changed gate path or a test lost from that head.
 
 ```
 NO-CHECK-WEAKENED: deploy/manifest.toml, tests::refuses_an_empty_head
@@ -176,7 +177,7 @@ An unreadable handover pauses queue writes for an unrestricted tick or a
 batch-selected tick. A numbered trial can still queue its selected PR when
 every unreadable handover identifies a different PR.
 
-The tick reads GitHub for each selected handover and records the first time
+The tick reads GitHub for all live handovers in scope and records the first time
 each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
@@ -184,6 +185,8 @@ live observations of the same replacement head end the handover and let claim
 maintenance release the claim. A refused handover cannot displace a live one
 after a stale forge read. Ended handovers are excluded from duplicate selection. A batch vote still
 needs a live handover for its writer and head, even if the reviewed head returns.
+Observations of superseded heads are saved in `handover_moves` in the live tick.
+They leave the selected head's queue decision independent of claim retirement.
 A replacement head with ordinary review evidence goes through the selected scope's usual checks.
 A complete final shadow or stop-preview JSON record remains valid without a
 trailing newline. Guard coverage uses the same line boundaries as vote metadata.

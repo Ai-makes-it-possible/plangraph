@@ -954,17 +954,30 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
+    let rendered = if record["rendered_review_answer"].is_null() {
+        None
+    } else {
+        let head = record["head_sha"].as_str().unwrap_or_default();
+        let family = record["served_family"].as_str().unwrap_or_default();
+        let (answer, _) =
+            pg_worker_core::review_text::consistent_record_answers(record, head, family)
+                .ok_or("stored review answers disagree or are unreadable")?;
+        Some(answer)
+    };
     if crate::checked_run_result::requires_checked(record) {
         return crate::result_owner::review_answer(state, record)
             .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
     }
-    if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
-        (record["overflow_remote"] == true)
-            .then(|| record["stdout_tail"].as_str().unwrap_or_default())
+    if let Some(tail) = rendered.or_else(|| {
+        (record["overflow_remote"] == true).then(|| {
+            record["stdout_tail"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()
+        })
     }) {
         return Ok(crate::review_artifacts::with_sandbox_test_status(
-            record,
-            tail.to_owned(),
+            record, tail,
         ));
     }
     let rendered = crate::review_artifacts::review_text(state, record)

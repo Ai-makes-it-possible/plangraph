@@ -588,6 +588,10 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
         review_verdict(&text, &head, &[])["verdict"],
         "REQUEST_CHANGES"
     );
+    let mut contradictory = record;
+    contradictory["head_sha"] = json!(head);
+    contradictory["rendered_review_answer"] = json!("VERDICT: ACCEPT");
+    assert!(review_run_text(&state, &contradictory).is_err());
     fs::write(state.join("inline-seat"), "").unwrap();
     let inline = host.review(&head, None).unwrap();
     assert_eq!(inline["verdict"], "no_verdict", "{inline}");

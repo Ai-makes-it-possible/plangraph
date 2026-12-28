@@ -80,6 +80,19 @@ fn chain_review_facts_agree_on_merge_close_and_train_replay() {
             assert_eq!(result.is_ok_and(|rows| rows[0]["run_id"] == RUN), expected);
         };
         check(&review, &vote, true);
+        let mut rendered = review.clone();
+        rendered["rendered_review_answer"] = review["stdout_tail"].clone();
+        check(&rendered, &vote, true);
+        for answer in [
+            "TEST-GAMING: no\nVERDICT: REQUEST_CHANGES".into(),
+            "HIGH: unresolved finding\nTEST-GAMING: no\nVERDICT: ACCEPT".into(),
+            format!("HEAD: {OTHER}\nTEST-GAMING: no\nVERDICT: ACCEPT"),
+            "FAMILY: anthropic\nTEST-GAMING: no\nVERDICT: ACCEPT".into(),
+            "TEST-GAMING: no".into(),
+        ] {
+            rendered["rendered_review_answer"] = json!(answer);
+            check(&rendered, &vote, false);
+        }
         let mut unbound = review.clone();
         unbound.as_object_mut().unwrap().remove("review_binding");
         unbound["completion"]

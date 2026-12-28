@@ -52,6 +52,67 @@ fn a_gate_path_or_renamed_test_needs_the_sentence() {
     assert_eq!(fixture.asked(), [3]);
 }
 
+/// Space-separated attestations cover bare removed tests and refuse unlisted entries.
+#[test]
+fn space_separated_guard_entries_must_name_the_actual_changes() {
+    use super::judge::{sentences, Facts, Listed, LostTest, Place, Votes, Work};
+    let listed = Listed {
+        base_is_main: true,
+        ..Listed::default()
+    };
+    let known = [(ITEM.into(), None)].into();
+    for (extra, expected) in [
+        ("", &[][..]),
+        (" unknown_entry", &["gate-sentence"][..]),
+        (" src/unknown.rs", &["gate-sentence"][..]),
+    ] {
+        let answer = format!("NO-CHECK-WEAKENED: deploy/unit.service also{extra}\n{PASS}");
+        assert!(pg_worker_core::landing_vote::valid_answer(
+            &answer,
+            "fixture-head"
+        ));
+        let facts = Facts {
+            head: Work {
+                keys: vec![ITEM.into()],
+                gate_paths: vec!["deploy/unit.service".into()],
+                lost_tests: vec![LostTest {
+                    path: "rust/demo/src/lib.rs".into(),
+                    name: "also".into(),
+                }],
+                votes: Votes {
+                    counting: true,
+                    sentences: sentences(&answer),
+                    ..Votes::default()
+                },
+                ..Work::default()
+            },
+            ci_green: true,
+            ..Facts::default()
+        };
+        assert_eq!(
+            super::judge::judge(&listed, &facts, Place::default(), &known),
+            expected,
+            "{answer}"
+        );
+    }
+}
+
+/// A rendered pass cannot conceal a conflicting decision in the serving tail.
+#[test]
+fn contradictory_answer_forms_supply_no_queue_vote() {
+    let mut fixture = Fixture::new();
+    for (number, tail) in [(1, "VERDICT: FIX"), (2, PASS)] {
+        let head = fixture.pull(number, &[("src/fixture.txt", "fixture\n")]);
+        let mut record = seat(&head, "openai", tail);
+        record["rendered_review_answer"] = json!(PASS);
+        fixture.record(record);
+    }
+    let record = fixture.run(true).unwrap();
+    assert_eq!(refusals(&record, 1), ["no-vote"], "{record}");
+    assert!(refusals(&record, 2).is_empty(), "{record}");
+    assert_eq!(fixture.asked(), [2]);
+}
+
 #[test]
 fn a_fourth_code_pull_request_waits_and_a_spec_one_does_not() {
     let mut fixture = Fixture::new();

@@ -6,7 +6,7 @@ use pg_worker_core::{
         has_files_read, key_tail, normalize_head_tail, python_whitespace, unquoted_lines,
         SeatVerdict,
     },
-    review_text::{answer_verdict, names_high},
+    review_text::{answer_verdict, consistent_record_answers, names_high},
     run::chain_record::{Seat, Witness},
     writer_families::resolve_families,
 };
@@ -58,7 +58,7 @@ impl Request {
             .rev()
             .find(|row| row.is_object() && row["status"] != "skipped")
             .unwrap_or(&Value::Null);
-        let answer = if attempts.len() > 1 { serving } else { review }["stdout_tail"].as_str();
+        let answers = consistent_record_answers(review, &seat.through, &seat.served_family);
         let model = &review["served_model"];
         let replay = self.replay_finish(review, serving, attempts, seat)?;
         let finish = review
@@ -106,11 +106,12 @@ impl Request {
                 .filter_map(|row| row.get("finish_reason"))
                 .any(|finish| !valid_finish(finish))
             || !one_attempt
-            || !answer.is_some_and(|answer| {
-                passing_answer(review, answer, self.seat_only)
-                    && (!required || has_files_read(answer))
-                    && exact_answer_head(answer, &seat.through)
-                    && !names_high(answer)
+            || !answers.is_some_and(|(answer, tail)| {
+                std::iter::once(&answer).chain(tail.iter()).all(|answer| {
+                    passing_answer(review, answer, self.seat_only)
+                        && (!required || has_files_read(answer))
+                        && !names_high(answer)
+                })
             })
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
             || leg.is_none_or(|leg| leg_fields.into_iter().any(|field| !optional_eq(field, leg)))

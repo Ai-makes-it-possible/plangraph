@@ -36,9 +36,13 @@ pub(crate) struct LostTest {
 }
 
 impl LostTest {
-    /// Whether a sentence names this test, alone or with its file.
-    fn named(&self, names: &BTreeSet<String>) -> bool {
-        names.contains(&self.name) || names.contains(&format!("{}::{}", self.path, self.name))
+    /// Whether an attestation names this test, alone or with its file.
+    fn named(&self, name: &str) -> bool {
+        name == self.name
+            || name
+                .strip_prefix(&self.path)
+                .and_then(|tail| tail.strip_prefix("::"))
+                == Some(self.name.as_str())
     }
 }
 
@@ -76,10 +80,17 @@ impl Work {
                     let mut lines = sentence.planned.iter().filter(|(item, _)| older(item));
                     lines.any(|(_, paths)| paths.contains(path))
                 };
-                self.gate_paths
+                names.iter().all(|name| {
+                    self.gate_paths.contains(name)
+                        || self.lost_tests.iter().any(|test| test.named(name))
+                }) && self
+                    .gate_paths
                     .iter()
                     .all(|path| names.contains(path) || planned(path))
-                    && self.lost_tests.iter().all(|test| test.named(names))
+                    && self
+                        .lost_tests
+                        .iter()
+                        .all(|test| names.iter().any(|name| test.named(name)))
             })
     }
 }
@@ -179,6 +190,33 @@ fn guard_coverage_uses_every_vote_line_boundary() {
         "\u{2029}",
     ] {
         assert_eq!(sentences(&fields.join(boundary)), expected, "{boundary:?}");
+    }
+}
+
+/// Reject prose even when it follows a real gate path on a coverage line.
+#[test]
+fn coverage_cannot_turn_unlabeled_prose_into_paths() {
+    for (answer, expected) in [
+        ("deploy/unit.service loses_a_test is a high finding", false),
+        (
+            "deploy/unit.service loses_a_test Final decision: FAIL",
+            false,
+        ),
+        ("deploy/unit.service, loses_a_test", true),
+    ] {
+        let work = Work {
+            gate_paths: vec!["deploy/unit.service".into()],
+            lost_tests: vec![LostTest {
+                path: "src/lib.rs".into(),
+                name: "loses_a_test".into(),
+            }],
+            votes: Votes {
+                sentences: sentences(&format!("NO-CHECK-WEAKENED: {answer}")),
+                ..Votes::default()
+            },
+            ..Work::default()
+        };
+        assert_eq!(work.covered(&Items::new()), expected, "{answer}");
     }
 }
 

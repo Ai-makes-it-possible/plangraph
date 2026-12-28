@@ -94,10 +94,11 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
+    let mut handover_moves = Vec::new();
     if ctx.selection == handover::Selection::Invalid {
         unread.push(handover::INVALID_SELECTION.into());
     }
-    let handed = match handover::read(ctx, world.gh, &mut unread, &mut pulls) {
+    let handed = match handover::read(ctx, world.gh, &mut unread, &mut pulls, &mut handover_moves) {
         Ok(handed) => Some(handed),
         Err(error) => {
             eprintln!(
@@ -133,6 +134,9 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
     let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty(), ctx.act);
     let mut record = json!({"at": ctx.now, "mode": mode,
         "unreadable": unread, "pulls": pulls, "stops": stopped});
+    if !handover_moves.is_empty() {
+        record["handover_moves"] = json!(handover_moves);
+    }
     if !carried.is_empty() {
         record["unobserved_refusals"] = json!(carried);
     }

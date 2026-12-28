@@ -262,6 +262,11 @@ reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
 results. Read it with `plangraph fast-checks --stamp-green <head>`. The worker
 records passing fast checks only after validating the receipt for that head.
+The batch runner creates the linked checkout before checking its committed
+head, then publishes the head and its green receipt together before opening
+the ready pull request. A failed gate may retain local diagnostics.
+Stored serving and rendered review answers must agree before the writer
+can publish a batch vote.
 A missing or invalid receipt makes the fast-check result fail. A gate process that exceeds its deadline runs once more on the same head and reports a gate timeout if it expires again. Native receipts
 also enumerate named live checks that the worker skipped.
 

@@ -1,5 +1,7 @@
 //! Render review output from the stored answer or the harness event stream.
-use crate::review_split::{key_tail, parse_verdict_text, unquoted_lines, SeatVerdict};
+use crate::review_split::{
+    key_tail, normalize_head_tail, parse_verdict_text, unquoted_lines, SeatVerdict,
+};
 use regex::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
@@ -153,14 +155,93 @@ pub fn record_answer(record: &Value) -> Option<String> {
     let raw = record["stdout_tail"]
         .as_str()
         .filter(|s| !s.trim().is_empty())?;
+    tail_answer(record, raw)
+}
+
+/// Render a stored tail with the harness that served the review.
+fn tail_answer(record: &Value, raw: &str) -> Option<String> {
     if review_leg(record)["harness"] == "muse" && raw.trim_start().starts_with('{') {
         return crate::muse::answer(raw);
     }
     if raw.trim_start().starts_with('{') {
-        extract_review_text_from_live_log(raw)
+        render_review(record, raw).or_else(|| extract_review_text_from_live_log(raw))
     } else {
         Some(raw.to_owned())
     }
+}
+
+/// Return the preferred vote answer and its corroborating serving tail, when present.
+/// A multi-attempt run's top-level tail can include output from earlier attempts.
+pub fn consistent_record_answers(
+    record: &Value,
+    head: &str,
+    family: &str,
+) -> Option<(String, Option<String>)> {
+    let attempts = record["attempts"].as_array();
+    let serving = attempts
+        .into_iter()
+        .flatten()
+        .rev()
+        .find(|row| row.is_object() && row["status"] != "skipped");
+    if serving.is_some_and(|row| {
+        (!row["head_sha"].is_null() && row["head_sha"] != head)
+            || (!row["served_family"].is_null() && row["served_family"] != family)
+    }) {
+        return None;
+    }
+    let multiple_attempts = attempts.is_some_and(|rows| rows.len() > 1);
+    let tail_source = if multiple_attempts { serving? } else { record };
+    let tail = saved_tail(record, tail_source)?;
+    let matches_identity = |answer: &str| {
+        unquoted_lines(answer).all(|line| {
+            key_tail(line, "HEAD").is_none_or(|tail| normalize_head_tail(tail) == head)
+                && ["FAMILY", "SERVED-FAMILY", "SERVED_FAMILY"]
+                    .iter()
+                    .all(|key| {
+                        key_tail(line, key).is_none_or(|tail| normalize_head_tail(tail) == family)
+                    })
+        })
+    };
+    match &record["rendered_review_answer"] {
+        Value::Null => Some((tail.filter(|answer| matches_identity(answer))?, None)),
+        Value::String(answer) if !answer.trim().is_empty() && matches_identity(answer) => {
+            let attempt_tail = if let Some(serving) = serving.filter(|_| !multiple_attempts) {
+                saved_tail(record, serving)?
+            } else {
+                None
+            };
+            for raw in tail.iter().chain(attempt_tail.iter()) {
+                if !unambiguous_verdict(answer)
+                    .is_some_and(|verdict| unambiguous_verdict(raw) == Some(verdict))
+                    || high_findings(answer) != high_findings(raw)
+                    || !matches_identity(raw)
+                {
+                    return None;
+                }
+            }
+            Some((answer.clone(), tail.or(attempt_tail)))
+        }
+        _ => None,
+    }
+}
+
+/// Distinguish an omitted tail from a stored tail that cannot be read.
+fn saved_tail(record: &Value, source: &Value) -> Option<Option<String>> {
+    match &source["stdout_tail"] {
+        Value::Null => Some(None),
+        Value::String(raw) if raw.trim().is_empty() => Some(None),
+        Value::String(raw) => tail_answer(record, raw).map(Some),
+        _ => None,
+    }
+}
+
+/// Every verdict declaration in a corroborating answer must state the same decision.
+fn unambiguous_verdict(answer: &str) -> Option<SeatVerdict> {
+    let verdict = answer_verdict(&Value::Null, answer)?;
+    unquoted_lines(answer)
+        .filter(|line| key_tail(line, "VERDICT").is_some())
+        .all(|line| parse_verdict_text(line) == Some(verdict))
+        .then_some(verdict)
 }
 
 /// The leg selected for the completed run and the harness that rendered its answer.

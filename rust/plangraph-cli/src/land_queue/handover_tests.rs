@@ -114,6 +114,35 @@ fn duplicate_handovers_settle_individually_and_leave_other_pulls_eligible() {
             && args.iter().any(|arg| arg == "--apply")));
 }
 
+/// A blocked replacement still allows two live observations to retire the previous handover.
+#[test]
+fn a_nonselected_live_handover_ends_while_its_replacement_is_blocked() {
+    for selection in [Selection::None, Selection::Pull(1), Selection::Batches] {
+        let mut fixture = Fixture::new();
+        let old = fit(&mut fixture, 1);
+        let prior = hand_over(&fixture, 1, &old, true);
+        fixture.forge.pulls.clear();
+        let new = fixture.pull(1, &[("src/replacement.txt", "replacement\n")]);
+        fixture.review(&new, "openai", "VERDICT: PASS");
+        fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
+        assert_ne!(old, new);
+        let active = receipt(&fixture, "run-new", 1, &new, true, "2026-12-26T13:00:00Z");
+        fixture.admission = Admission::Refuses;
+
+        let first = fixture.run_selected(true, selection, false).unwrap();
+        assert_eq!(refusals(&first, 1), ["deploy"]);
+        assert!(!prior.exists());
+        fixture.now += 60;
+        let second = fixture.run_selected(true, selection, false).unwrap();
+        assert_eq!(refusals(&second, 1), ["deploy"]);
+        let ended = run_record(&prior);
+        assert_eq!(ended["state"], "ended");
+        assert_eq!(ended["reviewed_head"], old);
+        assert_eq!(ended["replacement_head"], new);
+        assert!(!active.exists());
+    }
+}
+
 fn run_record(path: &std::path::Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }

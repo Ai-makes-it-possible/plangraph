@@ -16,7 +16,7 @@ fn gate_reason_does_not_vote(reason: &str) {
     let record = json!({"role":"review","status":"completed","exit_code":0,
         "head_sha":head,"served_family":"anthropic","stdout_tail":answer});
     let votes = count(
-        &review(&record).into_iter().collect::<Vec<_>>(),
+        &review(&record).unwrap().into_iter().collect::<Vec<_>>(),
         &BTreeSet::new(),
         &BTreeSet::from(["openai".into()]),
         &HashMap::new(),
@@ -117,6 +117,36 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
     assert!(!votes.high);
     assert_eq!(keeper(&head).unwrap()[0]["run_id"], "run-review");
     assert_eq!(keeper(&head).unwrap()[0]["witness_kind"], "witnessed");
+    let mut matching = completed_seat(
+        "run-review",
+        "anthropic",
+        "claude-sonnet-5-6",
+        &head,
+        "native_harness",
+    );
+    matching["rendered_review_answer"] = matching["stdout_tail"].clone();
+    matching["attempts"][0]["stdout_tail"] = matching["stdout_tail"].clone();
+    for field in ["/rendered_review_answer", "/attempts/0/stdout_tail"] {
+        let mut contradictory = matching.clone();
+        *contradictory.pointer_mut(field).unwrap() = json!("TEST-GAMING: no\nVERDICT: FIX");
+        save_record(&state, &contradictory);
+        assert!(
+            !read(&state, "demo/repo")
+                .unwrap()
+                .for_head(
+                    &head,
+                    Some("run-writer"),
+                    &BTreeSet::new(),
+                    &writers,
+                    &HashMap::new(),
+                )
+                .unwrap()
+                .counting,
+            "{field}"
+        );
+        assert!(keeper(&head).is_err(), "{field}");
+    }
+    save_record(&state, &matching);
     assert!(
         read(&state, "Demo/Repo")
             .unwrap()

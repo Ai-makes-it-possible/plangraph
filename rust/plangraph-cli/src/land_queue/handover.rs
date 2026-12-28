@@ -100,6 +100,7 @@ pub(super) fn read(
     gh: &mut dyn Github,
     unread: &mut Vec<String>,
     failures: &mut Vec<Value>,
+    moves: &mut Vec<Value>,
 ) -> Result<Handovers, String> {
     let state = ctx.run_state;
     let mut rows = Handovers::new();
@@ -128,23 +129,24 @@ pub(super) fn read(
             }
         }
     }
+    let last = last_live_tick(ctx);
     for (number, mut handovers) in by_pr {
-        if handovers.len() > 1
+        let compare = handovers.len() > 1
             && ctx.act
             && ctx.unread.is_empty()
-            && (ctx.selection == Selection::Batches || ctx.selection.allows(number, "", &rows))
-        {
-            let pull = if handovers.iter().any(|named| named.saved_merge().is_some()) {
-                None
-            } else {
-                match handovers[0].git_hub_pull(ctx, gh) {
-                    Ok(pull) => Some(pull),
-                    Err(error) => {
-                        failures.push(handovers[0].unreadable(ctx, &error, unread));
-                        continue;
-                    }
+            && (ctx.selection == Selection::Batches || ctx.selection.allows(number, "", &rows));
+        let pull = if compare && !handovers.iter().any(|named| named.saved_merge().is_some()) {
+            match handovers[0].git_hub_pull(ctx, gh) {
+                Ok(pull) => Some(pull),
+                Err(error) => {
+                    failures.push(handovers[0].unreadable(ctx, &error, unread));
+                    continue;
                 }
-            };
+            }
+        } else {
+            None
+        };
+        if compare {
             handovers.sort_by(|a, b| {
                 let order = |named: &Named| {
                     (
@@ -175,17 +177,24 @@ pub(super) fn read(
                 let _ = older.unreadable(ctx, error, unread);
                 continue;
             }
-            if ctx.act
-                && ctx.unread.is_empty()
-                && (match ctx.selection {
+            if !compare || older.settled().is_some() {
+                continue;
+            }
+            if let Some(head) = pull
+                .as_ref()
+                .and_then(|pull| pull["head"]["sha"].as_str())
+                .filter(|head| *head != older.head())
+            {
+                moves.push(older.observe_move(ctx, head, last.as_ref(), unread));
+            } else if older.head() == winner.head() || winner.saved_merge().is_some() {
+                let enabled = match ctx.selection {
                     Selection::Batches => older.picked,
                     selection => selection.allows(number, older.head(), &rows),
-                })
-                && older.settled().is_none()
-                && (older.head() == winner.head() || winner.saved_merge().is_some())
-            {
-                if let Err(error) = older.refused(ctx, "superseded") {
-                    let _ = older.unreadable(ctx, &error, unread);
+                };
+                if enabled {
+                    if let Err(error) = older.refused(ctx, "superseded") {
+                        let _ = older.unreadable(ctx, &error, unread);
+                    }
                 }
             }
         }
@@ -383,6 +392,42 @@ impl Named {
         row["moved_handover"] = json!(self.receipt.common.writer_run_id);
         row["replacement_head"] = json!(replacement_head);
         row
+    }
+
+    /// End this run only when the previous live tick saw the same replacement.
+    fn observe_move(
+        &self,
+        ctx: &Ctx<'_>,
+        head: &str,
+        last: Option<&Value>,
+        unread: &mut Vec<String>,
+    ) -> Value {
+        let run = self.receipt.common.writer_run_id.as_str();
+        let repeated = ["pulls", "handover_moves"]
+            .into_iter()
+            .filter_map(|key| last.and_then(|tick| tick[key].as_array()))
+            .flatten()
+            .any(|row| {
+                row["pr"] == self.receipt.detail.number
+                    && row["head"] == self.head()
+                    && row["moved_handover"] == run
+                    && row["replacement_head"] == head
+            });
+        if repeated {
+            let result = self.publish_queue(
+                ctx,
+                "ended",
+                Some("head-moved"),
+                LandingQueue {
+                    landing: self.receipt.detail.clone(),
+                    replacement_head: Some(head.into()),
+                },
+            );
+            if let Err(error) = result {
+                return self.unreadable(ctx, &error, unread);
+            }
+        }
+        self.moved_row(head)
     }
 
     fn unreadable(&self, ctx: &Ctx<'_>, error: &str, unread: &mut Vec<String>) -> Value {
@@ -678,6 +723,14 @@ fn merge_run(gh: &mut dyn Github, group: &str) -> Result<Option<Value>, String> 
     Ok(super::pace::merge_run(gh, group)?.filter(|run| run["head_sha"] == group))
 }
 
+/// Load the preceding live tick for handover confirmations in act mode.
+fn last_live_tick(ctx: &Ctx<'_>) -> Option<Value> {
+    ctx.act
+        .then(|| super::state::live_observation(&super::state::dir(ctx.home)))
+        .flatten()
+}
+
+/// Observe the selected handovers before judging candidates for admission.
 pub(super) fn observe(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
@@ -688,10 +741,7 @@ pub(super) fn observe(
     unread: &mut Vec<String>,
 ) -> BTreeSet<u64> {
     let mut observed: BTreeSet<_> = rows.iter().filter_map(|row| row["pr"].as_u64()).collect();
-    let last = ctx
-        .act
-        .then(|| super::state::live_observation(&super::state::dir(ctx.home)))
-        .flatten();
+    let last = last_live_tick(ctx);
     for (&number, handover) in handed {
         if let Some(error) = handover
             .read_error
@@ -724,35 +774,7 @@ pub(super) fn observe(
             }
             Ok(Observation::Report(row)) => row,
             Ok(Observation::Moved(head)) => {
-                let run = &handover.receipt.common.writer_run_id;
-                let repeated = last
-                    .as_ref()
-                    .and_then(|last| last["pulls"].as_array())
-                    .into_iter()
-                    .flatten()
-                    .any(|row| {
-                        row["pr"] == number
-                            && row["head"] == handover.head()
-                            && row["moved_handover"] == run.as_str()
-                            && row["replacement_head"] == head
-                    });
-                let ended = repeated
-                    .then(|| {
-                        handover.publish_queue(
-                            ctx,
-                            "ended",
-                            Some("head-moved"),
-                            LandingQueue {
-                                landing: handover.receipt.detail.clone(),
-                                replacement_head: Some(head.clone()),
-                            },
-                        )
-                    })
-                    .transpose();
-                match ended {
-                    Ok(_) => handover.moved_row(&head),
-                    Err(error) => handover.unreadable(ctx, &error, unread),
-                }
+                handover.observe_move(ctx, &head, last.as_ref(), unread)
             }
             Err(error) => handover.unreadable(ctx, &error, unread),
         };

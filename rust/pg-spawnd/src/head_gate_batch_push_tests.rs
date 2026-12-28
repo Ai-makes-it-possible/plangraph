@@ -55,6 +55,155 @@ fn accepted_review_reaches_the_lane_push() {
     );
 }
 
+/// A batch creates its checkout, checks the written head and publishes only its green receipt.
+#[cfg(unix)]
+#[test]
+fn batch_steps_check_the_new_worktree_and_publish_its_ready_pull_request() {
+    use pg_worker_core::{
+        fast_check_stamp,
+        run::chain_record::{self, Vote, Write},
+    };
+
+    let name = concat!(
+        module_path!(),
+        "::batch_steps_check_the_new_worktree_and_publish_its_ready_pull_request"
+    );
+    let name = name.split_once("::").unwrap().1;
+    let cases = [
+        "publish-green",
+        "publish-stale",
+        "publish-dirty",
+        "publish-red",
+    ];
+    let selected = std::env::var("PG_BATCH_REVIEW_CASE").ok();
+    for case in cases
+        .into_iter()
+        .filter(|case| selected.as_deref().is_none_or(|selected| selected == *case))
+    {
+        super::chain_tests::isolated_actions(name, case, |mut actions, args| {
+            let state = actions.host.state.clone();
+            let tools = state.join("tools");
+            let checkout = state.join("writer");
+            let record_path = actions.host.record_path.clone();
+            let published = state.join("origin.git");
+            let push_ref = "refs/heads/lane/fixture";
+            let receipt_ref = fast_check_stamp::receipt_ref_for("lane/fixture");
+            assert!(!checkout.exists());
+            actions.host.cwd.clone_from(&checkout);
+            actions.record["cwd"] = json!(checkout);
+            actions.shell.config.worktree_dir.clone_from(&checkout);
+            actions.host.fast_checks_stand_in = None;
+            let plangraph =
+                crate::test_python::cargo_binary("plangraph").expect("build the fast-check CLI");
+            std::os::unix::fs::symlink(plangraph, tools.join("plangraph")).unwrap();
+
+            let mut written_head = None;
+            let mut forge_ready = false;
+            let outcome = super::chain_tests::run_command_with_clock(actions, &args, &mut || {
+                let write = chain_record::read::<Write>(&state, "run-fixture").unwrap();
+                if let Some(write) =
+                    write.filter(|write| written_head.is_none() && write.common.state == "saved")
+                {
+                    assert!(checkout.join(".git").is_file());
+                    let head = write.detail.head;
+                    assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), head);
+                    let stamp =
+                        pg_worker_core::worktree::fast_check_stamp(&checkout, &head).unwrap();
+                    assert!(!stamp.exists());
+                    match case {
+                        "publish-stale" => {
+                            git(&checkout, &["reset", "--hard", &args.base]);
+                        }
+                        "publish-dirty" => {
+                            fs::write(checkout.join("dirty.txt"), "dirty\n").unwrap()
+                        }
+                        _ => {}
+                    }
+                    written_head = Some(head);
+                }
+                if !forge_ready {
+                    let vote = chain_record::read::<Vote>(&state, "run-fixture").unwrap();
+                    if let Some(vote) = vote.filter(|vote| vote.common.state == "accepted") {
+                        let head = vote.detail.head;
+                        assert_eq!(Some(&head), written_head.as_ref());
+                        assert_eq!(
+                            fs::read_to_string(state.join("check-heads")).unwrap(),
+                            format!("{head}\n")
+                        );
+                        let stamp =
+                            pg_worker_core::worktree::fast_check_stamp(&checkout, &head).unwrap();
+                        let receipt = fs::read_to_string(stamp).unwrap();
+                        assert!(
+                            fast_check_stamp::text_is_green(&receipt, &head),
+                            "{receipt}"
+                        );
+                        assert!(
+                            receipt.contains("check repository-check rc=0 wall="),
+                            "{receipt}"
+                        );
+                        super::landing::fixture_github(
+                            &tools,
+                            &head,
+                            &format!(
+                                "Plan-Item: demo:ONE\nReview-Run: demo:ONE run-accepted {head}"
+                            ),
+                        );
+                        forge_ready = true;
+                    }
+                }
+                chrono::Utc::now().timestamp_millis()
+            });
+            let head =
+                written_head.expect("runner created a checkout and committed the writer's work");
+            let stamp = pg_worker_core::worktree::fast_check_stamp(&checkout, &head).unwrap();
+            let local_receipt = fast_check_stamp::local_receipt_ref(&head);
+            let record = commands::read_record(&record_path).unwrap();
+            if case == "publish-green" {
+                assert_eq!(outcome["outcome"], "queued", "{outcome}");
+                assert_eq!(record["pull_request"]["reviewed_head"], head);
+                assert_eq!(record["pull_request"]["number"], 7);
+                assert_eq!(git(&published, &["rev-parse", push_ref]), head);
+                assert_eq!(
+                    git(&published, &["rev-parse", &receipt_ref]),
+                    git(&checkout, &["rev-parse", &local_receipt])
+                );
+                fast_check_stamp::notes_commit_green(&published, &receipt_ref, Some(&head))
+                    .unwrap();
+                let created = fs::read_to_string(tools.join("fixture-pr-created")).unwrap();
+                assert_eq!(created.matches("pr create ").count(), 1);
+                assert!(!created.contains("--draft"));
+            } else {
+                assert_eq!(outcome["step"], "fast_checks", "{case}: {outcome}");
+                assert!(!forge_ready);
+                assert!(record["pull_request"].is_null());
+                assert!(!tools.join("fixture-pr-created").exists());
+                assert!(git(&published, &["for-each-ref", push_ref, &receipt_ref]).is_empty());
+                assert!(fast_check_stamp::notes_commit_green(
+                    &checkout,
+                    &local_receipt,
+                    Some(&head)
+                )
+                .is_err());
+                let write = chain_record::read::<Write>(&state, "run-fixture")
+                    .unwrap()
+                    .unwrap();
+                assert!(write.detail.check_stamp.is_empty());
+                if case == "publish-red" {
+                    let checks = fs::read_to_string(state.join("check-heads")).unwrap();
+                    assert!(!checks.is_empty() && checks.lines().all(|checked| checked == head));
+                    let red = fs::read_to_string(stamp).unwrap();
+                    assert!(red.contains("check repository-check rc=17 wall="), "{red}");
+                    assert!(!fast_check_stamp::text_is_green(&red, &head));
+                } else {
+                    assert!(!state.join("check-heads").exists());
+                    assert!(!stamp.exists());
+                    assert!(git(&checkout, &["for-each-ref", &local_receipt]).is_empty());
+                }
+            }
+        });
+    }
+}
+
 /// Protected policy refusal happens before both Git transport and draft PR creation.
 #[test]
 fn writer_provenance_batch_push_refuses_before_transport() {

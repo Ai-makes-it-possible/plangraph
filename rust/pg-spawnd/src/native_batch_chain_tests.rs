@@ -618,6 +618,9 @@ pub(super) fn isolated_actions(
     let (root, _, tools) = fixture();
     let root = root.path();
     let repo = root.join("repo");
+    if case.starts_with("publish-") {
+        prepare_publication_check(&repo);
+    }
     if matches!(
         case,
         "pending" | "pending-resume" | "pending-dead" | "invalid-command" | "push-restart"
@@ -762,6 +765,31 @@ exec "$PG_BATCH_REVIEW_TEST" --exact "$PG_BATCH_REVIEW_NODE" --nocapture
         output.status.success() && stdout.contains("1 passed; 0 failed"),
         "{stdout}\n{}",
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Give the publication cases a base-owned check that records the commit it evaluated.
+fn prepare_publication_check(repo: &Path) {
+    let declaration = repo.join(".plangraph/fast-checks");
+    fs::create_dir_all(declaration.parent().unwrap()).unwrap();
+    write_private_executable(
+        declaration,
+        r#"#!/bin/sh
+set -eu
+git rev-parse HEAD >> "$PG_BATCH_CHAIN_FIXTURE/check-heads"
+if [ "$PG_BATCH_REVIEW_CASE" = publish-red ]; then exit 17; fi
+"#,
+    );
+    git(repo, &["add", ".plangraph/fast-checks"]);
+    git(repo, &["commit", "-qm", "configure the fixture check"]);
+    git(repo, &["push", "-q", "origin", "main"]);
+    git(
+        repo,
+        &[
+            "update-ref",
+            "refs/plangraph/native/run-fixture/base",
+            "HEAD",
+        ],
     );
 }
 

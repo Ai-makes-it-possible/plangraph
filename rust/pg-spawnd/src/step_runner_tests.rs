@@ -582,35 +582,11 @@ fn stamp_of(steps: &ShellSteps<Fake>, head: &str) -> std::path::PathBuf {
     pg_worker_core::worktree::fast_check_stamp(&steps.config.worktree_dir, head).unwrap()
 }
 
+/// The shell adapter requests the lane worktree and the lab draft targets that lane.
 #[test]
-fn shell_steps_create_the_worktree_and_publish_its_exact_green_receipt() {
+fn shell_steps_create_the_worktree_and_the_lab_draft_targets_its_branch() {
     let dir = tempfile::tempdir().unwrap();
     let mut steps = shell(dir.path(), Fake::default());
-    let root = &steps.config.worktree_dir;
-    let commit = pg_worker_core::git_test_support::command(root)
-        .args(["commit", "--allow-empty", "-qm", "fixture"])
-        .output()
-        .unwrap();
-    assert!(commit.status.success(), "{commit:?}");
-    let head = pg_worker_core::git::git(root, &["rev-parse", "HEAD"]).unwrap();
-    let checks = [(1, "check-a"), (2, "check-b")].map(|(index, label)| {
-        let started = std::time::Instant::now();
-        let result = pg_worker_core::check::run_check(
-            &format!("printf '%s\\n' '{label}'"),
-            root,
-            std::time::Duration::from_secs(10),
-            10,
-        )
-        .unwrap();
-        assert!(result.passed(), "{result:?}");
-        assert_eq!(result.tail.trim(), label);
-        pg_worker_core::fast_check_stamp::Check {
-            label: format!("{index}-{label}"),
-            rc: result.exit_code.unwrap(),
-            seconds: started.elapsed().as_secs_f64(),
-        }
-    });
-    let stamp = pg_worker_core::fast_check_stamp::publish(root, &head, &checks).unwrap();
     let created = steps.worktree(BASE).unwrap();
     assert_eq!(created.worktree, dir.path().join("wt").to_string_lossy());
     assert!(steps
@@ -618,36 +594,22 @@ fn shell_steps_create_the_worktree_and_publish_its_exact_green_receipt() {
         .log
         .iter()
         .any(|line| line.starts_with("git worktree add -b lane/x ")));
-    assert_eq!(stamp, stamp_of(&steps, &head));
-    steps
-        .publish(&head, &stamp.to_string_lossy(), || Ok(()))
-        .unwrap();
-    let log = steps.runner.log.join("\n");
-    let designated = pg_worker_core::fast_check_stamp::receipt_ref_for("lane/x");
-    let receipt_ref = pg_worker_core::fast_check_stamp::local_receipt_ref(&head);
-    let oid =
-        pg_worker_core::git::git(&steps.config.worktree_dir, &["rev-parse", &receipt_ref]).unwrap();
-    assert!(log.contains(&format!(
-        "git --no-replace-objects push --atomic --no-follow-tags --force-with-lease={designated}: origin {head}:refs/heads/lane/x {oid}:{designated}"
-    )));
-    let receipt = std::fs::read_to_string(stamp).unwrap();
-    assert!(receipt.starts_with(&format!("head {head}\nresult green\n")));
-    for label in ["1-check-a", "2-check-b"] {
-        assert!(
-            receipt.contains(&format!("check {label} rc=0 wall=")),
-            "{receipt}"
-        );
-    }
     let mut forge = Vec::new();
-    let pr = draft_pr("lane/x", Some("main"), "fixture", "checked", |argv| {
-        forge.push(argv.join(" "));
-        match &argv[2..] {
-            [verb, ..] if verb == "view" && forge.len() == 3 => Ok("42\n".into()),
-            [verb, ..] if verb == "view" => Err("no pull request".into()),
-            [verb, ..] if verb == "create" => Ok(String::new()),
-            _ => panic!("{argv:?}"),
-        }
-    })
+    let pr = draft_pr(
+        &steps.config.branch,
+        Some("main"),
+        "fixture",
+        "checked",
+        |argv| {
+            forge.push(argv.join(" "));
+            match &argv[2..] {
+                [verb, ..] if verb == "view" && forge.len() == 3 => Ok("42\n".into()),
+                [verb, ..] if verb == "view" => Err("no pull request".into()),
+                [verb, ..] if verb == "create" => Ok(String::new()),
+                _ => panic!("{argv:?}"),
+            }
+        },
+    )
     .unwrap();
     assert!(
         forge[1].contains("pr create --draft --head lane/x"),
