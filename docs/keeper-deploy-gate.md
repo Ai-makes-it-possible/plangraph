@@ -110,7 +110,9 @@ at `·`, at the next named field (such as `Waives:`) or at the end of the cell, 
 nothing else. Write one field per `host` and `unit` pair. The row counts only when the
 header of its own table has `decision` as its third column and as many columns as the row;
 the table ends at the first line that does not start with `|`. Prose, a quoted field, a
-field with any other word and a row inside a code block give no hold. A hold ends when its day passes or when a later row
+field with any other word and a row inside a code block give no hold. Rows and
+retirement markers use the same Markdown fence rules, including the fence
+character and length. A hold ends when its day passes or when a later row
 supersedes, corrects, withdraws or replaces its decision, written with the number directly
 after the verb (`Supersedes D-12`). The same list rule applies to GO approvals
 (`Withdraws D-12 and D-14` retires both earlier decisions). Other wording, such

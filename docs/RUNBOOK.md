@@ -186,16 +186,16 @@ and an option whose id differs from its label slug is written `label {id}` and p
 a generated file back plans no choices edits on unchanged items. Cells are single-line and credential-masked. Status file: `{ts, mode: "archive",
 archived, written, error}`. Turning the switch on in the timer unit is a later live step.
 
-Substitute the deployed checkout path consistently in the command and unit
-examples. Use a private directory for the decision snapshot and a stable
+Substitute the root of the data repository checkout for `/path/to/data-checkout`
+in the command and unit examples. Use a private directory for the decision snapshot and a stable
 filename for md-sync's diagnostic deduplication. A failed refresh must stop
 the run before it uses the previous snapshot.
 
     umask 077
     plangraph decision text --data-repo /path/to/data-checkout > /path/md-sync.decisions.md.new &&
     mv -f /path/md-sync.decisions.md.new /path/md-sync.decisions.md &&
-    python3 tools/md_sync.py --questions /path/to/data-checkout/QUESTIONS.md \
-        --answers /path/to/data-checkout/ANSWERS.md \
+    python3 tools/md_sync.py --questions /path/to/data-checkout/router/QUESTIONS.md \
+        --answers /path/to/data-checkout/router/ANSWERS.md \
         --decisions /path/md-sync.decisions.md \
         --url http://127.0.0.1:8765 --token-file ~/keeper/router.token \
         [--dry-run | --apply] [--status-file /path/md-sync.status.json]
@@ -229,7 +229,7 @@ directory for the status file:
     UMask=0077
     ExecStartPre=/bin/sh -ec '"%h/.local/bin/plangraph" decision text --data-repo /path/to/data-checkout > "%h/.local/share/plangraph/md-sync.decisions.md.new" && mv -f "%h/.local/share/plangraph/md-sync.decisions.md.new" "%h/.local/share/plangraph/md-sync.decisions.md"'
     ExecStart=/usr/bin/python3 %h/code/plangraph/tools/md_sync.py \
-      --questions /path/to/data-checkout/QUESTIONS.md --answers /path/to/data-checkout/ANSWERS.md \
+      --questions /path/to/data-checkout/router/QUESTIONS.md --answers /path/to/data-checkout/router/ANSWERS.md \
       --decisions %h/.local/share/plangraph/md-sync.decisions.md \
       --url http://127.0.0.1:8765 --token-file %h/keeper/router.token --apply \
       --status-file %h/.local/share/plangraph/md-sync.status.json
@@ -247,8 +247,8 @@ directory for the status file:
     [Unit]
     Description=plangraph markdown import on change
     [Path]
-    PathChanged=/path/to/data-checkout/QUESTIONS.md
-    PathChanged=/path/to/data-checkout/ANSWERS.md
+    PathChanged=/path/to/data-checkout/router/QUESTIONS.md
+    PathChanged=/path/to/data-checkout/router/ANSWERS.md
     PathChanged=/path/to/data-checkout/router/docs/decisions-log.md
     [Install]
     WantedBy=default.target

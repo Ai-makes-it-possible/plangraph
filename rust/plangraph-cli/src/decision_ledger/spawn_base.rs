@@ -1,6 +1,6 @@
 //! Check whether one active decision waives a specific stale base.
 use super::transfer::capture_origin;
-use super::{home, read_document, retired_ids, row_cells, source, Source};
+use super::{home, id_key, read_document, retired_ids, row_cells, source, Source};
 use crate::land::{git, go_publish_snapshot::decision_snapshot_at};
 use pg_worker_core::{host_command, remote_auth, review_split::unquoted_lines};
 use std::{
@@ -15,18 +15,20 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
     let [id, base, origin] = args else {
         return Err("usage: plangraph decision check-spawn-base D-ID BASE ORIGIN".into());
     };
-    let number = id
+    let digits = id
         .strip_prefix("D-")
         .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
-        .and_then(|digits| digits.parse::<u64>().ok())
         .ok_or("spawn-base waiver requires a numeric D-ID")?;
+    let number = digits
+        .parse::<u64>()
+        .map_err(|_| "spawn-base waiver requires a numeric D-ID")?;
     let check = || {
         let home = home(env);
         let document = match source(&home, env)? {
             Source::Log => protected_log(env)?,
             Source::Keeper => read_document(&home, env)?,
         };
-        authorize(&document, number, base, origin)
+        authorize(&document, id_key(digits), number, base, origin)
     };
     check().map_err(|reason| format!("{id} spawn-base waiver refused: {reason}"))
 }
@@ -107,7 +109,13 @@ fn global_credentials() -> Vec<(String, String)> {
 }
 
 /// Require one physical row before checking retirement and the three exact decision fields.
-fn authorize(document: &str, number: u64, base: &str, origin: &str) -> Result<(), String> {
+fn authorize(
+    document: &str,
+    key: &str,
+    number: u64,
+    base: &str,
+    origin: &str,
+) -> Result<(), String> {
     if document.trim().is_empty() {
         return Err("decision document is empty".into());
     }
@@ -115,7 +123,7 @@ fn authorize(document: &str, number: u64, base: &str, origin: &str) -> Result<()
         return Err("decision document contains NUL".into());
     }
     let mut rows = unquoted_lines(document)
-        .filter(|line| row_cells(line).is_some_and(|(id, _)| id.parse::<u64>() == Ok(number)));
+        .filter(|line| row_cells(line).is_some_and(|(id, _)| id_key(id) == key));
     let row = rows.next().ok_or("decision row is missing")?;
     if rows.next().is_some() {
         return Err("decision row is ambiguous".into());

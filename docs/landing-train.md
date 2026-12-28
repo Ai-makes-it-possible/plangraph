@@ -402,7 +402,8 @@ A paged GitHub observation requires a JSON page, including an empty array when t
    With the Keeper source, it confirms the active row or appends it and reads it back.
    A later withdrawal or supersession removes the earlier GO from finish selection in either source.
    The [decision source configuration](decision-record.md) also controls `decision record`
-   and the computed GO publisher.
+   and the computed GO publisher. With the log source, the publisher refuses a non-fast-forward
+   update to the protected decisions `main`.
 4. It writes one deploy evidence row per key and `--deploy` (l1 role). It then runs
    `plangraph merge-close --project <project>` once with the system Keeper credentials.
    The pass reports closed and outstanding items using the standing merge-close decision.

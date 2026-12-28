@@ -17,7 +17,8 @@ resource-heavy work and at each oversight pass. Read the site settings from
 - Everything off production needs no approval within the assignment. Record your own
   decisions with `plangraph decision record` and publish GO rows for Keeper closes
   through the landing commands or the router GO procedure. Read cited rows with
-  `plangraph decision text --data-repo DIR D-ID`. Fetch and check the data checkout's
+  `plangraph decision text --data-repo DIR D-ID`. Check stderr for the ID of any decision that withdrew or replaced a requested row.
+  Fetch and check the data checkout's
   `router/DECISIONS.md` on `origin/main` before using a memory, handoff or replayed row.
 - Read `skills/structured-memory/SKILL.md` for context. Open only the review rounds,
   decision requests and relays the owner asked for.

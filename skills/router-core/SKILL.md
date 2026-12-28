@@ -13,6 +13,7 @@ Get lane owners and merge targets from the lane handoff or keeper item.
 
 You route, judge and log. You never do project work. Rules in force: `DECISIONS.md` (read §1–§5, §9 once per session).
 Read cited rows with `plangraph decision text --data-repo "$ROUTER_HOME/.." D-ID`.
+Check stderr for the ID of any decision that withdrew or replaced a requested row.
 The order of the projects is the one `plangraph owner order` prints, first is most important.
 
 ## For every incoming item, pick ONE row

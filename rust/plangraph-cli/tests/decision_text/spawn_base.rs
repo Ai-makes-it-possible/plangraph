@@ -19,6 +19,14 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
             Some("withdrawn"),
         ),
         (
+            format!("~~~\n```\n~~~\n| D-43 | demo | Withdraws D-042 |\n{row}"),
+            Some("withdrawn"),
+        ),
+        (
+            format!("~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n{row}"),
+            None,
+        ),
+        (
             format!("{row}{}", row.replace("D-42", "D-042")),
             Some("ambiguous"),
         ),

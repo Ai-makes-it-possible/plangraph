@@ -12,10 +12,13 @@ caller's noninteractive Git credentials. `--data-repo` defaults to
 `PLANGRAPH_DATA_REPO`. With `keeper`, the command reads the complete document
 from the Keeper and accepts `--data-repo` for compatibility.
 
-Pass exact IDs, such as `D-209`, to print only those rows, once each in document
-order. The output preserves the original bytes, including withdrawn rows and
-line endings. A missing or ambiguous ID, a partial document or an unavailable
-source fails with a diagnostic and empty stdout. Use the relevant GO or waiver
+Pass IDs, such as `D-209`, to print only those rows, once each in document order.
+ID matching ignores leading zeros and compares letter suffixes exactly. The
+output preserves the original row bytes and line endings. For a requested row
+that has been withdrawn or superseded, stderr names the row and the retiring
+decision while stdout still includes the requested row. A missing or ambiguous
+ID, a partial document or an unavailable source fails with a diagnostic and
+empty stdout. Use the relevant GO or waiver
 gate to check whether a row still authorizes an action.
 
 ## Check a spawn-base waiver

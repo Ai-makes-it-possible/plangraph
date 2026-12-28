@@ -6,7 +6,7 @@
 //! this reader fetches and writes nothing and has no effect on merge-to-done.
 use crate::deploy_manifest::retired_unit;
 use chrono::NaiveDate;
-use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::{hosts::HostRegistry, review_split::unquoted_lines};
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -49,8 +49,10 @@ fn regex(cell: &'static OnceLock<Regex>, form: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(form).expect("a fixed expression"))
 }
 
+#[derive(Clone, Copy)]
 struct Row<'a> {
     id: u64,
+    spelling: &'a str,
     cell: &'a str,
     /// Whether the row's own table has a decision header with this many columns.
     tabled: bool,
@@ -59,18 +61,18 @@ struct Row<'a> {
 /// Decision rows outside fenced and indented code. A table ends at the first line that is not a
 /// row of it, and its header ends with it.
 fn rows(text: &str) -> Vec<Row<'_>> {
-    let mut fenced = false;
+    let mut prose = unquoted_lines(text).peekable();
     let mut columns = None;
     let mut rows = Vec::new();
     for line in text.lines() {
         let body = line.trim_start_matches(' ');
-        let indent = line.len() - body.len();
-        if indent <= 3 && (body.starts_with("```") || body.starts_with("~~~")) {
-            fenced = !fenced;
-            columns = None;
-            continue;
-        }
-        if fenced || indent >= 4 || line.starts_with('\t') || !body.starts_with('|') {
+        // Each skipped physical line ends the table, even if its bytes match a later prose line.
+        if prose
+            .next_if(|next| next.as_ptr() == line.as_ptr())
+            .is_none()
+            || line.len() - body.len() >= 4
+            || !body.starts_with('|')
+        {
             columns = None;
             continue;
         }
@@ -80,13 +82,16 @@ fn rows(text: &str) -> Vec<Row<'_>> {
             let unique = names.iter().collect::<BTreeSet<_>>().len() == names.len();
             columns = unique.then_some(names.len());
         }
-        let number = line
+        let Some((spelling, _)) = line
             .strip_prefix("| D-")
             .and_then(|rest| rest.split_once(" |"))
-            .and_then(|(id, _)| id.parse().ok());
-        if let Some(id) = number {
+        else {
+            continue;
+        };
+        if let Ok(id) = spelling.parse() {
             rows.push(Row {
                 id,
+                spelling,
                 cell: line.split('|').nth(3).map_or("", str::trim),
                 tabled: columns == Some(cells.len()),
             });
@@ -112,30 +117,40 @@ pub(crate) fn retirement_targets(cell: &str) -> impl Iterator<Item = &str> {
 
 /// Resolve retirement against the decision cells outside code blocks in this document.
 pub(crate) fn retired_ids(text: &str) -> BTreeSet<u64> {
-    retired(&rows(text))
+    retirements(text).map(|(target, _)| target).collect()
 }
 
-/// The decisions a later row supersedes, corrects, withdraws or replaces.
-fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
+/// Yield each retired number with the later decision ID that retired it.
+pub(crate) fn retirements(text: &str) -> impl Iterator<Item = (u64, &str)> {
+    retirement_pairs(rows(text).into_iter())
+}
+
+/// Read retirement markers once for both list and self-retirement forms.
+fn retirement_pairs<'a>(
+    rows: impl Iterator<Item = Row<'a>>,
+) -> impl Iterator<Item = (u64, &'a str)> {
     static OWN: OnceLock<Regex> = OnceLock::new();
     let own = regex(
         &OWN,
         r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-([0-9]+)\b",
     );
-    let mut retired = BTreeSet::new();
-    for &Row { id, cell, .. } in rows {
-        if let Some(found) = own.captures(cell) {
-            if found[1].parse().is_ok_and(|newer: u64| newer > id) {
-                retired.insert(id);
-            }
-        }
-        retired.extend(
-            retirement_targets(cell)
+    rows.flat_map(
+        move |Row {
+                  id, spelling, cell, ..
+              }| {
+            let named_by_target = own
+                .captures(cell)
+                .and_then(|found| found.get(1))
+                .map(|newer| newer.as_str())
+                .filter(|newer| newer.parse().is_ok_and(|number: u64| number > id))
+                .map(|newer| (id, newer));
+            let named_by_later = retirement_targets(cell)
                 .filter_map(|older| older.parse::<u64>().ok())
-                .filter(|older| *older < id),
-        );
-    }
-    retired
+                .filter(move |older| *older < id)
+                .map(move |older| (older, spelling));
+            named_by_target.into_iter().chain(named_by_later)
+        },
+    )
 }
 
 /// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
@@ -228,7 +243,9 @@ pub fn lookup(
         return Disposition::NotHeld;
     };
     let rows = rows(&snapshot.text);
-    let retired = retired(&rows);
+    let retired: BTreeSet<_> = retirement_pairs(rows.iter().copied())
+        .map(|(target, _)| target)
+        .collect();
     let mut count = BTreeMap::<u64, usize>::new();
     for row in &rows {
         *count.entry(row.id).or_default() += 1;

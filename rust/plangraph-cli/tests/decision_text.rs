@@ -13,10 +13,13 @@ const LOG: &str = "router/docs/decisions-log.md";
 const ROW: &str = "| D-42 | demo |  original  | router |  \n";
 const DOCUMENT: &str = concat!(
     "# Decisions\n\n| id | project | decision | by | why |\n|---|---|---|---|---|\n",
+    "| D-45 | demo | Replaces D-40 | router | |\n",
     "| D-43 | demo | Withdraws D-42 | router | |\n",
     "| D-42 | demo |  original  | router |  \n",
+    "| D-42b | demo | distinct suffix |\n",
     "| D-41b | demo | historical suffix |\n",
-    "~~~\n| D-42 | demo | example only |\n~~~\n",
+    "~~~\n```\n| D-44 | demo | Withdraws D-41 |\n| D-42 | demo | example only |\n~~~\n",
+    "| D-40 | demo | replaced |\n",
     "| D-41 | demo | older |"
 );
 
@@ -175,7 +178,32 @@ const ROW_CASES: &[(&[&str], &str)] = &[
         ),
     ),
     (&["D-41"], "| D-41 | demo | older |"),
+    (&["D-042b"], "| D-42b | demo | distinct suffix |\n"),
+    (
+        &["D-040", "D-42", "D-042"],
+        concat!(
+            "| D-42 | demo |  original  | router |  \n",
+            "| D-40 | demo | replaced |\n"
+        ),
+    ),
 ];
+
+/// Selected retired rows retain their stdout bytes and name the retiring row on stderr.
+fn selected_result(output: Output, ids: &[&str], expected: &str) {
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, expected.as_bytes());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    let mut warnings: Vec<_> = stderr.lines().collect();
+    warnings.sort_unstable();
+    let mut expected = Vec::new();
+    if ids.contains(&"D-040") {
+        expected.push("decision: D-40 is withdrawn or superseded by D-45");
+    }
+    if ids.contains(&"D-42") {
+        expected.push("decision: D-42 is withdrawn or superseded by D-43");
+    }
+    assert_eq!(warnings, expected);
+}
 
 /// Read exact origin bytes, including an original row named by a withdrawal.
 #[test]
@@ -185,9 +213,7 @@ fn origin_preserves_exact_document_and_selected_rows() {
     let path = repo.to_str().unwrap();
     for &(ids, expected) in ROW_CASES {
         let args = [&["--data-repo", path][..], ids].concat();
-        let log = cli(root.path(), &[], &args);
-        assert!(log.status.success(), "{log:?}");
-        assert_eq!(log.stdout, expected.as_bytes());
+        selected_result(cli(root.path(), &[], &args), ids, expected);
     }
     let log = cli(root.path(), &[("PLANGRAPH_DATA_REPO", path)], &[]);
     assert!(log.status.success(), "{log:?}");
@@ -199,9 +225,11 @@ fn origin_preserves_exact_document_and_selected_rows() {
 fn keeper_preserves_exact_document_and_selected_rows() {
     let root = tempfile::tempdir().unwrap();
     for &(ids, expected) in ROW_CASES {
-        let view = keeper(root.path(), document(DOCUMENT, false), ids);
-        assert!(view.status.success(), "{view:?}");
-        assert_eq!(view.stdout, expected.as_bytes());
+        selected_result(
+            keeper(root.path(), document(DOCUMENT, false), ids),
+            ids,
+            expected,
+        );
     }
 }
 
@@ -239,17 +267,19 @@ fn incomplete_keeper_document_refuses_without_output() {
 /// An exact lookup cannot choose between repeated IDs in the source.
 #[test]
 fn ambiguous_id_refuses_without_output() {
-    let root = tempfile::tempdir().unwrap();
-    let text = format!("{ROW}{ROW}");
-    let (repo, _) = data_repo(root.path(), &text);
-    refused(
-        cli(
-            root.path(),
-            &[],
-            &["--data-repo", repo.to_str().unwrap(), "D-42"],
-        ),
-        "D-42",
-    );
+    for duplicate in [ROW.to_owned(), ROW.replace("D-42", "D-042")] {
+        let root = tempfile::tempdir().unwrap();
+        let text = format!("{ROW}{duplicate}");
+        let (repo, _) = data_repo(root.path(), &text);
+        refused(
+            cli(
+                root.path(),
+                &[],
+                &["--data-repo", repo.to_str().unwrap(), "D-42"],
+            ),
+            "decision D-42 is ambiguous",
+        );
+    }
 }
 
 /// Neither authority falls back to a locally available stale document.

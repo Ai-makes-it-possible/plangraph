@@ -1,5 +1,5 @@
 //! Select an authority for decisions and transfer the protected log through the Keeper.
-pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets};
+pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets, retirements};
 use crate::{keeper_events::Client, land::finish_row};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,6 +14,16 @@ pub(crate) mod transfer;
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
 const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial] | decision check-spawn-base D-ID BASE ORIGIN";
+
+/// Ignore numeric padding while preserving the letter suffix and at least one digit.
+fn id_key(id: &str) -> &str {
+    let unpadded = id.trim_start_matches('0');
+    if unpadded.len() < id.len() && !unpadded.starts_with(|ch: char| ch.is_ascii_digit()) {
+        &id[id.len() - unpadded.len() - 1..]
+    } else {
+        unpadded
+    }
+}
 
 /// A physical row, with its identifier and project cell exactly where the log puts them.
 pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {

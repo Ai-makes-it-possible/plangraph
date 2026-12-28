@@ -9,7 +9,7 @@ Git revisions. Newly added allowlist entries require a D-id marked OPERATOR in
 the merge-base snapshot `tools/new_code_decisions_index.txt`. An index addition
 cannot authorize the same PR; merge that authority separately. D-5840 and the
 superseded D-5830 never authorize additions. Removals need no decision. The
-snapshot records D-5912. Read a candidate with `plangraph decision text D-ID`
+snapshot records D-5912. Read a candidate with `plangraph decision text --data-repo DIR D-ID`
 and verify its operator authority before maintaining the snapshot under the
 normal independent review and merge gates.
 

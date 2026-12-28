@@ -52,6 +52,24 @@ impl Host for RowHost {
     }
 }
 
+/// A rewritten protected main cannot supply the snapshot used to publish a GO.
+#[test]
+fn publication_refuses_rewritten_decisions_main() {
+    let fx = Fx::new();
+    let root = fx.path();
+    let base = fx.base();
+    std::fs::create_dir_all(root.join("router/docs")).unwrap();
+    let first = fx.commit(&base, DECISIONS_LOG, "| D-41 | fixture | first |\n");
+    std::fs::create_dir_all(root.join("router/docs")).unwrap();
+    let rewritten = fx.commit(&base, DECISIONS_LOG, "| D-42 | fixture | rewritten |\n");
+    g(root, &["remote", "add", "origin", "."]);
+    g(root, &["update-ref", "refs/heads/main", &first]);
+    assert_eq!(decision_snapshot(root).unwrap().0, first);
+    g(root, &["update-ref", "refs/heads/main", &rewritten]);
+    assert!(decision_snapshot(root).is_err());
+    assert_eq!(g(root, &["rev-parse", "refs/remotes/origin/main"]), first);
+}
+
 /// Start a row on old main, then merge the newer protected decisions main into the row branch.
 #[test]
 fn computed_publication_handles_row_branches_updated_from_main() {

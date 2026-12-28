@@ -31,7 +31,7 @@ pub(crate) fn decision_snapshot(repo: &Path) -> Result<(String, String), String>
     })
 }
 
-/// Read a configured decision document at the fetched protected tip.
+/// Read a configured decision document at the protected tip using a fast-forward-only fetch.
 pub(crate) fn decision_snapshot_at(
     repo: &Path,
     log: &str,
@@ -41,7 +41,7 @@ pub(crate) fn decision_snapshot_at(
         "fetch",
         "--quiet",
         "origin",
-        "+refs/heads/main:refs/remotes/origin/main",
+        "refs/heads/main:refs/remotes/origin/main",
     ])?;
     let tip = git::out(repo, &["rev-parse", "refs/remotes/origin/main"])?;
     if observed_tip(&read)? != tip {
