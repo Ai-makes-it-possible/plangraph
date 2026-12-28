@@ -138,6 +138,8 @@ const PROGRAMS: [Program; 5] = [
 pub(super) struct Agent {
     pub(super) program: &'static str,
     pub(super) model: Option<String>,
+    /// Claude's explicit session ID, used only to join a process to its job.
+    pub(super) session: Option<String>,
     /// The program runs as a script of an interpreter, which may start the program itself.
     pub(super) wrapper: bool,
 }
@@ -197,8 +199,48 @@ pub(super) fn classify(argv: &[String]) -> Option<Agent> {
     Some(Agent {
         program: program.name,
         model: model(rest),
+        session: (program.name == "claude")
+            .then(|| claude_session(rest, program.valued))
+            .flatten(),
         wrapper,
     })
+}
+
+/// Only an explicit UUID identifies a session. A fork starts a different session.
+fn claude_session(words: &[&str], valued: &[&str]) -> Option<String> {
+    static UUID: OnceLock<Regex> = OnceLock::new();
+    let uuid = UUID.get_or_init(|| {
+        Regex::new(r"(?i)^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$").expect("session ID shape")
+    });
+    let (mut explicit, mut resumed, mut fork) = (None, None, false);
+    let mut words = words
+        .iter()
+        .copied()
+        .take_while(|&word| word != "--")
+        .peekable();
+    while let Some(word) = words.next() {
+        let (flag, inline) = word
+            .split_once('=')
+            .map_or((word, None), |(flag, value)| (flag, Some(value)));
+        match flag {
+            "--session-id" | "--resume" | "-r" => {
+                let value = inline
+                    .or_else(|| words.next_if(|value| !value.starts_with('-')))
+                    .filter(|value| uuid.is_match(value));
+                if flag == "--session-id" {
+                    explicit = value;
+                } else {
+                    resumed = value;
+                }
+            }
+            "--fork-session" => fork = true,
+            _ if inline.is_none() && valued.contains(&flag) => {
+                words.next();
+            }
+            _ => {}
+        }
+    }
+    explicit.or(resumed.filter(|_| !fork)).map(str::to_owned)
 }
 
 /// The model that the flags name, when it has the shape of a model and of nothing else.

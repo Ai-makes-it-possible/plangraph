@@ -1,0 +1,1 @@
+- Now uses live process and session evidence to show Claude jobs. It keeps unresolved jobs visible as unknown with their work and wait details, and counts a manual resume of a dead worker's session as a separate agent started by hand.

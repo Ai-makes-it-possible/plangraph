@@ -167,7 +167,7 @@ fn a_writer_that_never_printed_is_silent_since_its_launch() {
             &state,
             HERE,
             now,
-            Some(Ok(Vec::new())),
+            Some(Ok(Default::default())),
         );
         view["agents"][0].clone()
     };

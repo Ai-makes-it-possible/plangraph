@@ -144,9 +144,14 @@ fn a_blocked_job_keeps_why_it_waits_without_a_readable_roster() {
         if invalid {
             put(path, ".claude/daemon/roster.json", "{");
         }
-        let data = view(path, "/nonexistent", &["--json", "--local"]);
+        let mut collect = command(path, "/nonexistent");
+        collect
+            .env("PLANGRAPH_AGENTS_PROC", path.join("missing-process-table"))
+            .args(["agents-view", "--json", "--local"]);
+        let data = printed(collect);
         let host = &data["hosts"][0];
         assert_eq!(failed(host, "claude-roster", "invalid"), invalid, "{host}");
+        assert!(failed(host, "processes", "missing"), "{host}");
         let rows = host["agents"].as_array().unwrap();
         assert_eq!(rows.len(), 3, "{host}");
         assert_eq!(row(rows, "asker")["state"], "unknown", "{host}");

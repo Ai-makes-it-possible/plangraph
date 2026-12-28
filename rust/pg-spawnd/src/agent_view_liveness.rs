@@ -183,15 +183,11 @@ fn recorded(record: &Value) -> Life {
     }
 }
 
-/// Whether the run or session behind `record` is over (`Dead`, not listed), alive or undecided.
+/// What recorded identities and the roster tell us before the process scan is considered.
 pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &Roster) -> Life {
     match source {
-        // The process decides, not the state word: a session between two passes says `done`
-        // and lives on. Where nothing proves a process, a job that says it is over is over.
-        Source::ClaudeJob => match roster.life(job, record["sessionId"].as_str()) {
-            Life::Unknown if ended(record) => Life::Dead,
-            life => life,
-        },
+        // The inventory checks process evidence before it uses a job's terminal state.
+        Source::ClaudeJob => roster.life(job, record["sessionId"].as_str()),
         _ if ended(record) => Life::Dead,
         Source::Run | Source::Lane => recorded(record),
         Source::Session => match record["session_id"].as_str() {

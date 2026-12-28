@@ -20,7 +20,13 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ## Call paths
 
-`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one.
+`pg-spawnd agents-view` calls `agent_view.rs::execute`, scans the process table in `agent_view_processes.rs`, and assembles rows in `agent_view_inventory.rs::local`. Now reads these rows through the existing `agents.json` fields, including `started_by` for its count of agents started by hand.
+
+### Claude job identity
+
+- The roster's PID and process start time establish whether the recorded worker still lives. When the roster rules out that worker, a Claude process that resumes the same session has its own row and counts as started by hand if it has no other record.
+- When roster evidence is inconclusive, a matching process identity or Claude session links a job to its process. The collector uses the session file for that PID when its start time matches. An explicit UUID from `--session-id` or `--resume` can supply the session when the file cannot. A fork's resume argument names its source session.
+- A complete scan can rule out an unmatched job when every possible Claude process can be identified. A live Claude process with no usable session ID, an unreadable process entry, or a failed scan leaves an otherwise unproven job `unknown` and keeps its work and wait details. A confirmed live job stays visible between passes when its job state says `done`.
 
 ## Reuse
 
@@ -32,7 +38,7 @@ A row holds program, model, item key, start, the last name of the folder, and a 
 
 ## Tests
 
-`agent_view_processes_tests.rs` on a made process tree through `agent_view_inventory.rs::local`: one row per agent for claude, codex, opencode, gemini with and without a record; helpers and servers give no row; a secret in an argument is not published. `ui/tests/now.spec.ts`: the hand-started row and the count of places taken by hand. All fail on the base.
+`agent_view_processes_tests.rs` uses a synthetic process tree through `agent_view_inventory.rs::local`. It covers every supported program, agent records, helper exclusion and command-line privacy. `agent_view_job_tests.rs` covers UUID arguments, incomplete scans, unresolved Claude identities and manual resumes after a worker dies. `ui/tests/now.spec.ts` covers the hand-started row and count.
 
 ## Non-goals
 
