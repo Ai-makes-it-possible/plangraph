@@ -157,6 +157,11 @@ pub(super) fn launch_text(
     let native = native_trailer(&card);
     if writer.is_native() {
         let rules = rules.replace("{{writer_trailer}}", &native);
+        let rules = if policy.pick_input {
+            step_runner_rules(&rules)
+        } else {
+            rules
+        };
         return (
             card,
             batch_brief(
@@ -194,6 +199,21 @@ pub(super) fn launch_text(
         writer.family
     );
     (card, instructions)
+}
+
+/// Leave the shipped manual check and review section to the named pick's batch runner.
+fn step_runner_rules(rules: &str) -> String {
+    let shipped = include_str!("../../../../deploy/feeder/house-rules.md");
+    let Some(start) =
+        shipped.find("Run $HOME/.local/share/plangraph/handoffs/plan-order/bin/fast-checks.sh")
+    else {
+        return rules.to_owned();
+    };
+    let section = &shipped[start..];
+    let Some(end) = section.find("Final message:") else {
+        return rules.to_owned();
+    };
+    rules.replace(&section[..end], "")
 }
 
 /// The shared batch writer input (`PLANGRAPH-BATCH-INPUT-V1`) that pg-spawnd renders into the

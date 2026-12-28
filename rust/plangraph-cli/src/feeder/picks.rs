@@ -43,6 +43,15 @@ pub(super) struct PickAdmission {
     pub run: String,
     pub computer: String,
     pub started: bool,
+    #[serde(default)]
+    pub finished: bool,
+}
+
+impl PickAdmission {
+    /// Registration alone cannot settle a start that is still waiting for its supervisor.
+    pub(super) fn settleable(&self) -> bool {
+        self.started || self.finished
+    }
 }
 
 pub(super) enum OwnerPick {
@@ -621,6 +630,118 @@ pub(super) fn waiting(state: &Path, at: i64) -> Result<Value, String> {
         .map_or(Value::Null, |saved| saved.summary(at)))
 }
 
+#[derive(Debug)]
+pub(super) enum TrialPick {
+    Empty,
+    Waiting(Value),
+    Dispatching(String),
+}
+
+/// Read an existing dispatch before the trial spends its budget on new candidates.
+pub(super) fn trial_dispatch(
+    state: &Path,
+    spawner: &Path,
+    at: i64,
+    owner: &Adapters<'_, impl Transport>,
+) -> Result<Option<TrialPick>, String> {
+    let Some(saved) = current(state)?.filter(recovering_dispatch) else {
+        return Ok(None);
+    };
+    let guard = crate::atomic::lock_available(&state.join(CURRENT))
+        .unwrap_or(false)
+        .then(|| lock(state).ok())
+        .flatten();
+    let Some(_guard) = guard else {
+        let observed = owner.observe_pick(spawner, &saved).ok();
+        let run = match &observed {
+            Some(OwnerPick::Found(found)) => Some(found.run.as_str()),
+            _ => None,
+        };
+        return Ok(Some(dispatching(&saved, run)));
+    };
+    match current(state)?.filter(recovering_dispatch) {
+        Some(mut saved) => reconcile_trial_dispatch(state, spawner, at, owner, &mut saved),
+        None => Ok(None),
+    }
+}
+
+/// Identify saved picks that must be reconciled with the owner before reuse of the slot.
+fn recovering_dispatch(saved: &Saved) -> bool {
+    matches!(
+        saved.receipt.common.state.as_str(),
+        "dispatching" | REFUSAL_PENDING_OWNER
+    )
+}
+
+/// Report the known owner run even before the supervisor reaches its first step.
+fn dispatching(saved: &Saved, run: Option<&str>) -> TrialPick {
+    let id = saved.id();
+    TrialPick::Dispatching(match run {
+        Some(run) => format!("pick_in_dispatch: {id} {run}"),
+        None => format!("pick_in_dispatch: {id}"),
+    })
+}
+
+/// A prior answer frees the trial slot once the owner released the exact Keeper epoch.
+fn returned_claim(
+    owner: &Adapters<'_, impl Transport>,
+    spawner: &Path,
+    saved: &Saved,
+    answer: &Value,
+) -> Result<bool, String> {
+    Ok(saved
+        .answered_admission(spawner, answer)?
+        .is_some_and(|admission| {
+            admission.common.state == "released"
+                && matches!(owner.admission_holds_claim(spawner, &admission), Ok(false))
+        }))
+}
+
+/// Under the pick lock, settle an ended owner or hold the slot for the existing dispatch.
+fn reconcile_trial_dispatch(
+    state: &Path,
+    spawner: &Path,
+    at: i64,
+    owner: &Adapters<'_, impl Transport>,
+    saved: &mut Saved,
+) -> Result<Option<TrialPick>, String> {
+    if let Some(answer) = saved.answer(state)? {
+        if returned_claim(owner, spawner, saved, &answer)? {
+            return Ok(None);
+        }
+        return Ok(Some(dispatching(saved, answer["run_id"].as_str())));
+    }
+    let expired = at >= saved.receipt.detail.expires.timestamp();
+    if !expired && saved.receipt.common.state == REFUSAL_PENDING_OWNER {
+        return Ok(Some(TrialPick::Empty));
+    }
+    let owner_lock = if expired {
+        saved.lock_owner(spawner).ok().flatten()
+    } else {
+        None
+    };
+    match owner.recover_pick(spawner, saved) {
+        Ok(OwnerPick::Found(found)) if found.finished => {
+            let _tick = super::runtime::state::lock(state)?;
+            let answer = saved.settle(state, found, at)?;
+            if let Some(answer) = answer {
+                if returned_claim(owner, spawner, saved, &answer)? {
+                    return Ok(None);
+                }
+                return Ok(Some(dispatching(saved, answer["run_id"].as_str())));
+            }
+            Ok(Some(TrialPick::Empty))
+        }
+        Ok(OwnerPick::Found(found)) => Ok(Some(dispatching(saved, Some(&found.run)))),
+        Ok(OwnerPick::Missing) if owner_lock.is_some() => {
+            let _tick = super::runtime::state::lock(state)?;
+            saved.finish_missing_dispatch(state, at)?;
+            Ok(Some(TrialPick::Empty))
+        }
+        _ => Ok(Some(dispatching(saved, None))),
+    }
+}
+
 /// Require a pickable item and the same revision in ready and the authoritative snapshot.
 pub(super) fn eligible_item<'a>(
     repo: &Path,
@@ -659,7 +780,7 @@ pub(super) fn record(
     decision: &Value,
     selected: Option<(String, Candidate<'_>)>,
     owner: &Adapters<'_, impl Transport>,
-) -> Result<Value, String> {
+) -> Result<TrialPick, String> {
     fs::create_dir_all(state).map_err(|_| "pick state unavailable")?;
     let pointer = state.join(CURRENT);
     let _guard = lock(state)?;
@@ -671,39 +792,11 @@ pub(super) fn record(
             let _tick = super::runtime::state::lock(state)?;
             saved.withdraw_unsent(state, at)?;
             saved.not_started(state, at)?;
-            return Ok(Value::Null);
+            return Ok(TrialPick::Empty);
         }
-        if matches!(
-            saved.receipt.common.state.as_str(),
-            "dispatching" | REFUSAL_PENDING_OWNER
-        ) {
-            let returned = match saved.answer(state)? {
-                Some(answer) => match saved.answered_admission(spawner, &answer)? {
-                    Some(admission) if admission.common.state == "released" => {
-                        matches!(owner.admission_holds_claim(spawner, &admission), Ok(false))
-                    }
-                    _ => false,
-                },
-                None if at >= saved.receipt.detail.expires.timestamp() => {
-                    if let Ok(Some(_owner)) = saved.lock_owner(spawner) {
-                        match owner.recover_pick(spawner, &saved) {
-                            Ok(OwnerPick::Found(found)) => {
-                                let _tick = super::runtime::state::lock(state)?;
-                                saved.settle(state, found, at)?;
-                            }
-                            Ok(OwnerPick::Missing) => {
-                                let _tick = super::runtime::state::lock(state)?;
-                                saved.finish_missing_dispatch(state, at)?;
-                            }
-                            _ => (),
-                        }
-                    }
-                    return Ok(Value::Null);
-                }
-                None => false,
-            };
-            if !returned {
-                return Ok(Value::Null);
+        if recovering_dispatch(&saved) {
+            if let Some(result) = reconcile_trial_dispatch(state, spawner, at, owner, &mut saved)? {
+                return Ok(result);
             }
         }
         if saved.receipt.common.state == "picked" {
@@ -718,7 +811,7 @@ pub(super) fn record(
                     .or_else(|| saved.trial_outcome(decision))
             };
             match outcome {
-                None => return Ok(saved.summary(at)),
+                None => return Ok(TrialPick::Waiting(saved.summary(at))),
                 Some((outcome, reason)) => {
                     saved.receipt.common.attempt += 1;
                     saved.receipt.common.state = outcome.into();
@@ -730,20 +823,20 @@ pub(super) fn record(
         }
     }
     if decision["error"] == true {
-        return Ok(Value::Null);
+        return Ok(TrialPick::Empty);
     }
     let Some((base, Candidate { item, wish, .. })) = selected else {
-        return Ok(Value::Null);
+        return Ok(TrialPick::Empty);
     };
     let row = &decision["would_start"][0];
     let Some(mut input) = Input::eligible(row) else {
-        return Ok(Value::Null);
+        return Ok(TrialPick::Empty);
     };
     if row["item_keys"] != json!([item.key])
         || !receipts::roster(&input.card["item_keys"], &input.card["item_key"])
             .is_some_and(|roster| roster.len() == 1 && roster.contains(item.key.as_str()))
     {
-        return Ok(Value::Null);
+        return Ok(TrialPick::Empty);
     }
     let repository = pg_worker_core::lane_repo::destination_before(
         repo,
@@ -786,7 +879,7 @@ pub(super) fn record(
     write_receipt(state, &receipt)?;
     write_json(&file(state, &id, INPUT)?, &input)?;
     write_json(&pointer, &id)?;
-    Ok(Saved { receipt, input }.summary(at))
+    Ok(TrialPick::Waiting(Saved { receipt, input }.summary(at)))
 }
 
 /// Serialize explicit starts with changes to the waiting pick.

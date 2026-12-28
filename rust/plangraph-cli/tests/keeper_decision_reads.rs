@@ -25,6 +25,39 @@ include!("keeper_decision_reads/guard.rs");
 const UNREADABLE: &str = "could not read the decisions file (DecisionsFetchFailed)";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
 
+/// A snapshot fingerprint survives a real claim.
+#[test]
+fn a_pick_digest_preserves_a_real_keeper_claim() {
+    use pg_worker_core::run::chain_record::Pick;
+
+    let Some(world) = World::start(false) else {
+        return;
+    };
+    world.seed(&["A"]);
+    let row = || {
+        let snapshot = world.keeper.json("snapshot?fmt=json", None);
+        snapshot["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["key"] == "demo:OTHER")
+            .unwrap()
+            .clone()
+    };
+    let before = row();
+    assert_eq!(before["effective_state"], "open");
+    let (code, reply) = world
+        .keeper
+        .post_as_holder("claim", json!({"key":"demo:OTHER"}));
+    assert_eq!(code, 200, "{reply}");
+    let after = row();
+    assert_eq!(after["effective_state"], "claimed");
+    assert_eq!(
+        Pick::item_start_digest(&before),
+        Pick::item_start_digest(&after)
+    );
+}
+
 /// Hold the first fetch of `verb`, answer a second locked request, then let the first finish.
 fn while_the_fetch_is_held(world: &World, verb: &'static str, body: Value) -> (u16, Value) {
     world.set("hold");

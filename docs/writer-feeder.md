@@ -424,13 +424,19 @@ The card names `refs/heads/main` and the steps pin the commit selected by the
 trial. The worktree starts at that commit even when main has advanced. If the
 commit has left main's history, the worktree step refuses the pick. The placed
 run stores the writer report at `reviews/status.txt` and renders the brief with
-that path.
+that path. The batch step runner performs the checks and review for these cards.
 
 Repeat the same command if the launch reply is lost. The feeder checks the
 local run journal and settles after a complete scan without conflicting receipts.
+If it reports `pick_launch_outcome_unknown`, `retry_safe` confirms that a repeat
+can recover the same dispatch. The response includes a known `run_id` and its
+current `wait_reason` when available.
 The same command returns the recovered or saved run ID while the exact epoch is
-claimed with a live lease or held in review. The timer settles an expired dispatch from a
-verified owner outcome and waits for any remaining claim to be returned.
+claimed with a live lease or held in review. The trial reads the owner record
+before proposing another pick. It reports `pick_in_dispatch: PICK RUN` while
+the dispatch is unresolved and includes the run ID once known. It settles an
+ended run from the verified owner outcome and waits for any remaining claim to
+be returned.
 With a complete owner read showing no pick receipt and no unresolved claim, an
 expired dispatch ends once as `not started`, even after a failed registration.
 The verified result clears its estimated tokens and keeps its dispatch in the
@@ -450,6 +456,8 @@ with the owner run so the claimant can settle refused and ended starts.
 The launcher also checks that
 the first grant is the epoch immediately after the one saved at selection and
 compares the content digest, excluding ownership, timestamps and activity.
+The digest also excludes Keeper's computed state, priority and deployment views
+while retaining the declared priority and dependencies.
 A mismatch returns its own claim. The launcher publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's

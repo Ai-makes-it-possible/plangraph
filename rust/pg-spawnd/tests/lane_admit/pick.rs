@@ -24,7 +24,7 @@ fn install_keeper(home: &Path, item: &str) {
     fs::write(home.join("token"), "fixture-token").unwrap();
     fs::write(
         home.join("before"),
-        json!({"items":[{"key":item,"state":"open","epoch":6,"updated_at":EDITED,"priority":20,
+        json!({"items":[{"key":item,"state":"open","effective_state":"open","epoch":6,"updated_at":EDITED,"priority":20,
                   "note":"wish: WISH-FIXTURE"}]})
         .to_string(),
     )
@@ -32,7 +32,7 @@ fn install_keeper(home: &Path, item: &str) {
     fs::write(
         home.join("after"),
         json!({"items":[{"key":item,
-        "state":"claimed","epoch":7,"claimed_by":"fixture-holder",
+        "state":"claimed","effective_state":"claimed","epoch":7,"claimed_by":"fixture-holder",
         "lease_until":"2099-01-01T00:00:00Z","updated_at":CLAIMED,"priority":20,
         "note":"wish: WISH-FIXTURE"}]})
         .to_string(),
@@ -527,6 +527,12 @@ fn a_first_pick_refuses_an_intervening_claim_epoch() {
 #[test]
 fn a_changed_description_returns_the_claim() {
     refused_content_edit("description", json!("New instructions"));
+}
+
+/// A change to the done criterion invalidates the pick and returns the claim.
+#[test]
+fn a_changed_done_criterion_returns_the_claim() {
+    refused_content_edit("done_criteria", json!("A different result is required."));
 }
 
 #[test]

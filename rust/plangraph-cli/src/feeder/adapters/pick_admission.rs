@@ -89,6 +89,20 @@ impl<T: Transport> Adapters<'_, T> {
         state: &Path,
         pick: &Saved,
     ) -> Result<OwnerPick, String> {
+        self.scan_pick(state, pick, true)
+    }
+
+    /// Inspect an in-flight dispatch without writing its scan checkpoint.
+    pub(in crate::feeder) fn observe_pick(
+        &self,
+        state: &Path,
+        pick: &Saved,
+    ) -> Result<OwnerPick, String> {
+        self.scan_pick(state, pick, false)
+    }
+
+    /// Verify the unique owner run across all available journal pages.
+    fn scan_pick(&self, state: &Path, pick: &Saved, checkpoint: bool) -> Result<OwnerPick, String> {
         let cap = Instant::now() + Duration::from_secs(30);
         let end = source_deadline().map_or(cap, |hard| hard.min(cap));
         let mut scan = pick.owner_scan(&self.state)?;
@@ -104,14 +118,12 @@ impl<T: Transport> Adapters<'_, T> {
                 .as_array()
                 .ok_or("pick_admission_unavailable")?;
             for row in rows {
-                if let Some(result) = admission(row, pick)? {
+                if let Some(mut result) = admission(row, pick)? {
                     if let Some(old) = &scan.found {
                         if old.run != result.run || old.computer != result.computer {
                             return Err("pick_admission_conflict".into());
                         }
-                        if old.started {
-                            continue;
-                        }
+                        result.started |= old.started;
                     }
                     scan.found = Some(result);
                 }
@@ -134,7 +146,9 @@ impl<T: Transport> Adapters<'_, T> {
                 .as_u64()
                 .filter(|next| *next > scan.cursor)
                 .ok_or("pick_admission_unavailable")?;
-            pick.save_owner_scan(&self.state, &scan)?;
+            if checkpoint {
+                pick.save_owner_scan(&self.state, &scan)?;
+            }
         }
     }
 
@@ -241,16 +255,13 @@ fn admission(row: &Value, pick: &Saved) -> Result<Option<PickAdmission>, String>
     if observed != pick.record_for_run(run) || receipt.get("fetched_from").is_some() {
         return Err("pick_admission_conflict".into());
     }
-    let unstarted = !supervisor_started
-        && admission.common.state == "released"
+    let finished = admission.common.state == "released"
         && row["ended"].is_number()
         && row["status"].as_str().is_some_and(is_terminal_status);
-    if !unstarted && !supervisor_started {
-        return Ok(None);
-    }
     Ok(Some(PickAdmission {
         run: run.into(),
         computer: admission.detail.computer,
-        started: !unstarted,
+        started: supervisor_started,
+        finished,
     }))
 }

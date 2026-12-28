@@ -102,7 +102,8 @@ unstarted dispatch. The next pick authorization records that run's ID in
 including the exact commit separately from the run record's `base_ref`,
 and a digest of the complete Keeper item content. The claimant checks the digest
 after claiming and compares the first grant to the epoch saved at selection.
-Claim state, times and activity are excluded from the content digest. A retry
+Claim state, times, activity and computed Keeper views are excluded from the
+content digest. A retry
 checks the previous run's released admission and the succeeding epoch.
 
 Before a configured RSS replacement, the daemon checks local ownership records

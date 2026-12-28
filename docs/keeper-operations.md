@@ -374,6 +374,9 @@ wait ends below the CLI's 15 second request timeout. See the
 [snapshot staleness contract](keeper-snapshot-staleness.md) for file
 publication, idle inputs and render age.
 
+Keeper's `effective_state` projection follows the item's claim and deployment
+state. Named feeder picks check the stored definition across their own claim.
+
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.

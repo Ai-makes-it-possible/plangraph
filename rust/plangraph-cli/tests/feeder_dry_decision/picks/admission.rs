@@ -97,6 +97,12 @@ fn named_pick_checks_origin_url_user_information() {
 #[test]
 fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
     let feeder = trial_feeder();
+    let rules = "deploy/feeder/house-rules.md";
+    feeder.write(
+        rules,
+        include_str!("../../../../../deploy/feeder/house-rules.md"),
+    );
+    land_files(&feeder.at(""), &[rules]);
     let id = pending(&feeder);
     let run = "run-admitted";
     let dir = format!("{SPAWNER_STATE}/runs/{run}");
@@ -124,6 +130,9 @@ fn the_named_pick_sends_its_card_and_requires_the_owners_receipt() {
         .unwrap();
     assert_eq!(typed.items.len(), 1);
     assert_eq!(typed.items[0].key, "plangraph:AAA-1");
+    assert!(!typed.items[0].brief.contains("fast-checks.sh"));
+    assert!(!typed.items[0].brief.contains("agy-review.sh"));
+    assert!(typed.items[0].brief.contains("Final message:"));
     assert!(card["claim_epochs"].is_null());
     assert_eq!(card["batch_id"], id);
     assert_eq!(card["item_keys"], json!(["plangraph:AAA-1"]));
@@ -162,6 +171,99 @@ fn a_named_dispatch_books_one_start_even_when_replayed() {
             .count(),
         1
     );
+}
+
+/// A lost reply and its retry report the same pending owner without dispatching twice.
+#[test]
+fn a_waiting_named_dispatch_reports_the_owner_run_when_its_reply_is_lost() {
+    use std::time::{Duration, Instant};
+
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(
+        &feeder,
+        r#"
+attempt=0
+while [ ! -f "$HOME/owner-ready" ] && [ "$attempt" -lt 500 ]; do
+    /bin/sleep .02
+    attempt=$((attempt + 1))
+done
+exit 1
+"#,
+    );
+    let run = "run-waiting";
+    let reason = "cpu_short fixture pressure";
+    let first = std::thread::scope(|scope| {
+        let starter = scope.spawn(|| start_pick(&feeder, &id));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !feeder.at("spawns").exists() {
+            assert!(!starter.is_finished() && Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut owner = owner_row(&feeder, &id, run, HOST);
+        owner["supervisor_started"] = json!(false);
+        owner["phase"] = json!("queued");
+        owner["capacity_wait"] = json!({"phase":"writer-start","reason":reason});
+        write_owner_run(&feeder, &owner);
+        owner_page(&feeder, &[owner]);
+        feeder.write("owner-ready", "");
+        starter.join().unwrap()
+    });
+
+    for (code, row) in [first, start_pick(&feeder, &id)] {
+        assert_eq!(code, 2, "{row}");
+        assert_eq!(row["reason"], "pick_launch_outcome_unknown", "{row}");
+        assert_eq!(row["run_id"], run, "{row}");
+        assert_eq!(row["wait_reason"], reason, "{row}");
+        assert_eq!(row["retry_safe"], true, "{row}");
+    }
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
+}
+
+/// A trial observes the owner before expiry and frees the slot after the run returns its claim.
+#[test]
+fn trial_reports_a_dispatch_and_settles_its_ended_run() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    fake_launcher(&feeder, "exit 1");
+    assert_eq!(
+        start_pick(&feeder, &id).1["reason"],
+        "pick_launch_outcome_unknown"
+    );
+    let run = "run-indispatch";
+    let mut owner = owner_row(&feeder, &id, run, HOST);
+    write_owner_run(&feeder, &owner);
+    owner_page(&feeder, std::slice::from_ref(&owner));
+    let row = trial(&feeder);
+    assert_eq!(
+        row["trial_reason"],
+        format!("pick_in_dispatch: {id} {run}"),
+        "{row}"
+    );
+    assert!(row["waiting_pick"].is_null(), "{row}");
+    assert!(!feeder
+        .at(&format!("{STATE}/runs/{id}/pick-run.json"))
+        .exists());
+
+    owner["status"] = json!("failed");
+    owner["ended"] = json!(1);
+    owner["chain"]["admission.json"]["state"] = json!("released");
+    owner["chain"]["admission.json"]["reason"] = json!("claim returned");
+    write_owner_run(&feeder, &owner);
+    owner_page(&feeder, &[owner]);
+    let mut other = item();
+    other["key"] = json!("plangraph:AAA-2");
+    inventory(&feeder, other);
+    let row = trial(&feeder);
+    assert_eq!(
+        row["waiting_pick"]["items"],
+        json!(["plangraph:AAA-2"]),
+        "{row}"
+    );
+    assert!(feeder
+        .at(&format!("{STATE}/runs/{id}/pick-run.json"))
+        .exists());
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
 /// A refusal remains definitive across an owner-page outage with no admission.

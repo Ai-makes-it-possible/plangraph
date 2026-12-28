@@ -139,6 +139,15 @@ pub(super) fn trial_pass(
         hard: end,
     }
     .install();
+    if adapter.time_left() {
+        if let Some(result) =
+            picks::trial_dispatch(&adapter.state, spawner, at, adapter).transpose()
+        {
+            publish_trial_pick(row, result);
+            picks::omit_inputs(row);
+            return;
+        }
+    }
     let mut skipped = Vec::new();
     let repo = adapter.repo.clone();
     let attempt = if !adapter.time_left() {
@@ -170,8 +179,8 @@ pub(super) fn trial_pass(
         skipped.append(skips);
     }
     proposal["skipped"] = json!(skipped);
-    let pick = if adapter.time_left() {
-        picks::record(
+    if adapter.time_left() {
+        let pick = picks::record(
             &adapter.state,
             spawner,
             &repo,
@@ -180,18 +189,14 @@ pub(super) fn trial_pass(
             &proposal,
             selected,
             adapter,
-        )
-    } else {
-        picks::waiting(&adapter.state, at)
-    };
-    if !adapter.time_left() {
-        row["trial_reason"] = json!("trial_budget");
-        row["waiting_pick"] = pick.unwrap_or(Value::Null);
-    } else {
-        match pick {
-            Ok(pick) => row["waiting_pick"] = pick,
-            Err(error) => row["pick_state_error"] = json!(error),
+        );
+        if !adapter.time_left() {
+            row["trial_reason"] = json!("trial_budget");
         }
+        publish_trial_pick(row, pick);
+    } else {
+        row["trial_reason"] = json!("trial_budget");
+        row["waiting_pick"] = picks::waiting(&adapter.state, at).unwrap_or(Value::Null);
     }
     if !skipped.is_empty() {
         let mut all = row["skipped"].as_array().cloned().unwrap_or_default();
@@ -200,6 +205,19 @@ pub(super) fn trial_pass(
     }
     // The timer journals stdout, so only the private pick retains the launch inputs.
     picks::omit_inputs(row);
+}
+
+/// Surface a blocked dispatch separately from an authorization that is still waiting.
+fn publish_trial_pick(row: &mut Value, pick: Result<picks::TrialPick, String>) {
+    match pick {
+        Ok(picks::TrialPick::Empty) => row["waiting_pick"] = Value::Null,
+        Ok(picks::TrialPick::Waiting(pick)) => row["waiting_pick"] = pick,
+        Ok(picks::TrialPick::Dispatching(reason)) => {
+            row["trial_reason"] = json!(reason);
+            row["waiting_pick"] = Value::Null;
+        }
+        Err(error) => row["pick_state_error"] = json!(error),
+    }
 }
 
 /// Bind each inspected candidate and the selected proposal to the same launch commit.

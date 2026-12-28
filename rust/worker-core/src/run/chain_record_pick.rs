@@ -28,12 +28,13 @@ pub fn batch_admission_lock_path(state: &Path, batch: &str, implicit: Option<&st
 }
 
 impl Pick {
-    /// Fingerprint all item content, omitting only live ownership, times and activity.
+    /// Fingerprint the item definition across Keeper reads and claim lifecycle changes.
     pub fn item_start_digest(row: &Value) -> String {
         let mut inputs = row.clone();
         if let Some(fields) = inputs.as_object_mut() {
             for field in [
                 "state",
+                "effective_state",
                 "epoch",
                 "claimed_by",
                 "delegate",
@@ -55,12 +56,41 @@ impl Pick {
                 "attempt_cost",
                 "worker_run",
                 "reviewer_run",
+                "writer_model",
+                "seat_models",
                 "run_ids",
+                "exec_run_id",
                 "reviewed",
                 "merged",
                 "merged_on_default",
+                "deployment",
+                "effective_priority",
+                "priority_via",
+                "waits_on_operator",
+                "answer",
+                "corrected_by",
+                "fixed_by",
+                "unblocks",
+                "dep_states",
+                "dependents",
+                "linked_decisions",
+                "superseded_premises",
+                "newer_decisions",
+                "superseded_contract",
+                "work_exists",
+                "stale",
+                "jev_shadow",
+                "jev_agreement",
             ] {
                 fields.remove(field);
+            }
+            // Show annotates each dependency with live state, while snapshot returns its key.
+            if let Some(dependencies) = fields.get_mut("depends_on").and_then(Value::as_array_mut) {
+                for dependency in dependencies {
+                    if let Some(key) = dependency["key"].as_str() {
+                        *dependency = json!(key);
+                    }
+                }
             }
         }
         inputs.sort_all_objects();
