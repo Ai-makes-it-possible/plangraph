@@ -1,4 +1,4 @@
 - Simplify the web pages with single titles, compact Now cards, grouped Telemetry with per-card exports, settings areas, and project wish panels. Telemetry uses five-minute history for short ranges when available. Settings folds repeated names and keeps exact values in details.
 - Group published fix runs with writers and suspend keyboard access to project panels covered by wishes.
-- Use one title on Questions history and decision details. Show project names on Now runs, retain old runs without an unread computer’s provider summary, and label the resource readings in Details.
+- Use one title on Questions history and decision details. Show project names on Now runs, retain old runs without an unread computer’s provider summary, and label the resource readings in Details, with GiB throughout the disk readings.
 - Give model-only Telemetry series distinct palette positions and label partial daily sums. Open repeated names in Differs and count open wishes in the project header.

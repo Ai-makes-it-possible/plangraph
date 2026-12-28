@@ -91,10 +91,11 @@ test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page 
 
 test("Differs opens groups of settings with the same name", async ({ app, page }) => {
   app.files["settings.json"] = { ...settings(), settings: [
-    row("first", { name: "Writers", in_force: "no", value: "3", running: "2" }),
-    row("second", { name: "Writers", in_force: "no", value: "5", running: "4" }),
+    row("x.toml#first", { name: "Writers", in_force: "no", value: "3", running: "2" }),
+    row("x.toml#second", { name: "Writers", in_force: "no", value: "5", running: "4" }),
   ] }
   await app.open("#/settings")
+  await expect(page.getByText("Writers (2)", { exact: true })).toBeVisible()
   const rows = page.getByTestId("setting").filter({ visible: true })
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(0).locator("summary")).toContainText("3")

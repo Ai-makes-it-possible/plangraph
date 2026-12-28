@@ -201,7 +201,7 @@ test("WEB-NOW-EVERY-DISK: a computer with five disks lists them with their numbe
   await card.getByTestId("host-details").locator("summary").click()
   const rows = card.getByTestId("disk-detail")
   await expect(rows).toHaveCount(5)
-  await expect(rows.nth(0)).toContainText("400 GB used, 550.5 GB free of 1,007 GB")
+  await expect(rows.nth(0)).toContainText("400 GiB used, 550.5 GiB free of 1,007 GiB")
   await expect(rows.nth(0)).toContainText("watched by admission")
   await expect(rows.nth(1)).not.toContainText("watched")
   await expect(rows.nth(4)).toContainText("Reading a file or folder of it is not allowed.")

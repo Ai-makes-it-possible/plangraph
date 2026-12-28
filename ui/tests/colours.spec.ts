@@ -54,7 +54,7 @@ test("a project has one colour on every page, with its name beside it", async ({
   await noSidewaysOverflow(page)
   await app.open("#/now")
   await openAgentRows(page)
-  const work = page.getByTestId("run").getByRole("link")
+  const work = page.getByTestId("run").getByRole("link").filter({ hasText: "orchard" })
   await expect(work.getByText("orchard", { exact: true })).toBeVisible()
   seen.push(await colourIn(work, "orchard"))
   await app.open("#/pulls")

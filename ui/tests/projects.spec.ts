@@ -199,6 +199,7 @@ test("wide-screen wishes block keyboard access to the covered panel", async ({ a
     await expect(page.getByTestId("unsorted")).not.toBeFocused()
 
     await page.keyboard.press("Escape")
+    await expect(page.getByRole("button", { name: "Close wishes" })).toHaveCount(0)
     await expect(page.getByRole("button", { name: "Wishes (1)" })).toBeFocused()
     await coveredClose.focus()
     await expect(coveredClose).toBeFocused()

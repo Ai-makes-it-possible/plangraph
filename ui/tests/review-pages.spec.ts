@@ -104,7 +104,7 @@ test("WEB-NEXT-NOW: what each host uses and may use, and when it was last reache
   const cards = page.getByTestId("host-card")
   await expect(cards).toHaveCount(2)
   const alpha = cards.filter({ has: page.getByRole("heading", { name: "alpha" }) })
-  for (const text of ["3.5 of 6 cores, machine has 12", "10 of 24 GB memory, machine has 32", "400 of 700 GB disk, machine has 900", "2 of 3 places", "Last contact 5 min ago"]) {
+  for (const text of ["3.5 of 6 cores, machine has 12", "10 of 24 GB memory, machine has 32", "400 of 700 GiB disk, machine has 900 GiB", "2 of 3 places", "Last contact 5 min ago"]) {
     await expect(alpha).toContainText(text)
   }
   await alpha.getByTestId("host-details").locator("summary").click()

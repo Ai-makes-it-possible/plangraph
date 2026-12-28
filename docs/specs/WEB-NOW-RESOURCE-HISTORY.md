@@ -22,11 +22,14 @@ Each frame also holds, per computer, the listed agents with the role `implement`
 The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route and Telemetry opens when a short resource range can use it. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.
 The connection audit reads `last_observed_at`, the newest included frame's Unix timestamp, to check history freshness.
 
-Now draws each track beside its current reading and shows a bar when history is absent. Used and total storage each use TB from 1,000 GB and GB below it, as in “861 GB of 1.01 TB”. A reading at or above 90 percent of allowance uses the warning colour. Details formats each track's lowest, median and highest values using the signed-in reader's profile language, with up to two fractional digits. If the profile has no supported language, the browser's default locale supplies the number format.
+## Card and Details
+
+Now draws each track beside its current reading and shows a bar when history is absent. Used and total storage each use TB from 1,000 GB and GB below it, as in “861 GB of 1.01 TB”. A reading at or above 90 percent of allowance uses the warning colour.
+
+Details labels each track's lowest, median and highest values in cores for processor use and GiB for memory and disk use. Disk totals and free space in Details also use GiB. Details formats the extents using the signed-in reader's profile language, with up to two fractional digits. If the profile has no supported language, the browser's default locale supplies the number format.
 
 ## Reuse
 
-Details includes the unit on all three readings of each track. Processor use is in cores, while memory and disk readings are in GiB.
 Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same palette of metric kinds and gap-aware trend component as Telemetry.
 
 ## Tests

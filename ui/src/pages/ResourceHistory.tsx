@@ -1,6 +1,6 @@
 import { Trend } from "@/components/Trend"
 import { observedRange, type HostHistory } from "@/data/resourceHistory"
-import { compactStorage } from "@/lib/format"
+import { bytes, compactStorage } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { diskColour, metricInk, type MetricColour } from "@/model/metricColours"
 import { meters, type HostCard, type Meter } from "@/model/now"
@@ -18,7 +18,8 @@ export function hostMetrics(card: HostCard, history: HostHistory | undefined, { 
   metrics[0]!.label = "Processor load"
   metrics[1]!.label = "Memory used"
   if (!card.disks?.length) {
-    metrics.push({ label: "Disk", text: card.load.disk ? `${card.load.disk} free` : "not measured", share: null, ...disk, colour: diskColour(0), values: [], unit: "GiB" })
+    const free = card.load.diskFreeBytes
+    metrics.push({ label: "Disk", text: free === null ? "not measured" : `${bytes(free, number)} free`, share: null, ...disk, colour: diskColour(0), values: [], unit: "GiB" })
   } else {
     const values = new Map(history?.disks.map(({ index, values }) => [index, values]))
     card.disks.forEach((drive, index) => {

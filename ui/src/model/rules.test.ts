@@ -135,14 +135,14 @@ describe("tables of a file", () => {
 test("each of CPU, memory and disk comes from the resources, else the fleet sample, else is not measured", () => {
   const none = { used: null, allowed: null, total: null }
   const resources = { cores: { used: null, allowed: 6, total: 12 }, memoryGb: none, diskGb: { used: 400, allowed: 700, total: 900 }, places: none }
-  const texts = (load: { cpu: string | null; ram: string | null; disk: string | null }) => (meters as (...a: unknown[]) => { text: string }[])(resources, load).map((m) => m.text)
-  expect(texts({ cpu: "40 %", ram: "12.0 GB", disk: "200.0 GB" })).toEqual([
+  const texts = (load: Parameters<typeof meters>[1]) => meters(resources, load).map((m) => m.text)
+  expect(texts({ cpu: "40 %", ram: "12.0 GB", diskFreeBytes: 2e11 })).toEqual([
     "older sample: 40 % of CPU in use, 6 cores allowed, machine has 12",
     "older sample: 12.0 GB free, machine size not measured",
-    "400 of 700 GB disk, machine has 900",
+    "400 of 700 GiB disk, machine has 900 GiB",
     "not measured",
   ])
-  expect(texts({ cpu: null, ram: null, disk: null })[1]).toBe("not measured")
+  expect(texts({ cpu: null, ram: null, diskFreeBytes: null })[1]).toBe("not measured")
 })
 
 describe("times with an offset", () => {
