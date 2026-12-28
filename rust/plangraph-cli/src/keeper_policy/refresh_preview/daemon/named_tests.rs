@@ -19,7 +19,7 @@ fn named_close_hold_requires_authority_for_exact_scope() {
     let decisions = home.path().join("decisions.md");
     fs::write(
         &decisions,
-        "| D-41 | fixture | Closes: demo:A |\n| D-42 | fixture | Closes: demo:A demo:B |\n| D-43 | fixture | Closes: demo:C |\n| D-44 | fixture | withdraws D-41 |\n",
+        "| D-41 | fixture | Closes: demo:A |\n| D-42 | fixture | Closes: demo:A demo:B |\n| D-43 | fixture | Closes: demo:C |\n| D-44 | fixture | withdraws D-40 and D-41 |\n",
     )
     .unwrap();
     let adapter = py

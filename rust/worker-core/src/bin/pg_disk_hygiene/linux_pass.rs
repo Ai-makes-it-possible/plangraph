@@ -9,7 +9,7 @@ use options::Options;
 use pg_worker_core::{
     cargo_build_target::{BuildRoot, Sample},
     disk_hygiene::{self, Candidate, Guards, HygieneInventory, ReclaimChecks},
-    hygiene_watchdog as watchdog,
+    disk_hygiene_drive, hygiene_watchdog as watchdog,
 };
 use std::cell::{Cell, RefCell};
 
@@ -26,7 +26,7 @@ pub(super) fn execute_with(
     budget: &Budget<'_>,
     started: Duration,
     inventory: impl Fn(Instant) -> io::Result<HygieneInventory>,
-    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace>,
+    sample: impl Fn(&Path) -> io::Result<disk_runtime::DiskSpace> + Send + Sync + 'static,
     caches: impl FnOnce() -> io::Result<(Vec<PathBuf>, Vec<PathBuf>, Option<PathBuf>)>,
     build: (Vec<BuildRoot>, Vec<Sample>),
 ) -> io::Result<HygieneReport> {
@@ -42,6 +42,8 @@ pub(super) fn execute_with(
     } = Options::parse(args)?;
     let apply = apply && release.permits_delete(state)?;
     let mut report = HygieneReport::new(started, !apply);
+    let drives = disk_hygiene_drive::configured()?;
+    let mut pressure_targets = disk_hygiene_drive::Targets::for_drives(&drives);
     let (mounted, skipped) = build;
     for row in &skipped {
         let name = row.mount.display();
@@ -82,6 +84,9 @@ pub(super) fn execute_with(
         true
     });
     let (mut scratch, mut shared, mut shm) = caches()?;
+    if let Some(targets) = &mut pressure_targets {
+        targets.include_shared(&shared, &mounted, &skipped);
+    }
     let legacy_primary = shared.first().cloned();
     let affected = mounted
         .iter()
@@ -139,6 +144,7 @@ pub(super) fn execute_with(
         legacy_primary.as_deref(),
         Some(state),
         writer_roots,
+        pressure_targets.as_mut(),
     )?;
     let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
     for candidate in &mut candidates {
@@ -151,12 +157,13 @@ pub(super) fn execute_with(
         cutoff,
         apply,
         run_folders: stages::run_folders(state),
+        writer_roots,
     };
     candidates.retain(|item| !stage.goes_with_run(&item.path));
-    let free = |path: &Path| sample(path).map(|space| space.free);
+    let free = move |path: &Path| Ok(sample(path)?.validate()?.free);
     let readable = initial.as_ref().err();
     if readable.is_none_or(|error| error.kind() == io::ErrorKind::TimedOut) {
-        stage.work_copies(&mut report, inventory, free);
+        stage.work_copies(&mut report, inventory, &free);
     }
     let initial = RefCell::new(Some(initial));
     let first_then_fresh = |end| {
@@ -181,7 +188,11 @@ pub(super) fn execute_with(
                 .collect(),
             live: vec![],
         };
-        if guards.pin_protects(&item.scope) || unit_pins.pin_protects(&item.scope) {
+        if !item.is_hand_writer_output()
+            && pg_worker_core::automatic_reap::overlaps_hand_writer_root(&item.path, writer_roots)
+        {
+            Some("hand_writer_root")
+        } else if guards.pin_protects(&item.scope) || unit_pins.pin_protects(&item.scope) {
             Some("pinned")
         } else if guards.protects(&item.scope) {
             Some("busy")
@@ -213,6 +224,22 @@ pub(super) fn execute_with(
         }
         Ok(is_protected(item, &load()?))
     };
+    if let Some(targets) = pressure_targets {
+        watchdog::stage("drive_pressure");
+        let checks = ReclaimChecks {
+            protection: &final_protection,
+            inventory: &inventory,
+            space: &free,
+        };
+        let handled = targets.reclaim(&drives, &mut report, state, budget, &checks);
+        candidates.retain(|item| {
+            !handled.iter().any(|root| item.path.starts_with(root))
+                && (apply || !report.summary.projected.covers(&item.path))
+        });
+        if apply {
+            report.sample_devices(&free);
+        }
+    }
     let checks = ReclaimChecks {
         protection: &protection,
         inventory: &first_then_fresh,
@@ -236,7 +263,7 @@ pub(super) fn execute_with(
                 }
                 .pin_protects(tree))
             };
-            finished = stage.finished_runs(report, inventory, &managed, in_unit, free);
+            finished = stage.finished_runs(report, inventory, &managed, in_unit, &free);
             watchdog::stage("reclaim");
         },
     );
@@ -245,9 +272,9 @@ pub(super) fn execute_with(
     report
         .stage_durations
         .insert("inventory", inventory_seconds);
-    report.sample_devices(free);
     let end = budget.start + budget.pass_for;
     if usable.get() {
+        report.sample_devices(&free);
         stage.maintenance(
             &mut report,
             &repo,
@@ -256,9 +283,13 @@ pub(super) fn execute_with(
             &usable,
             first_then_fresh,
             final_protection,
-            free,
+            &free,
         )?;
     }
+    report.sample_devices(&free);
+    // Reserve half the watchdog grace to finish the normal receipt.
+    let (_, grace) = watchdog::times(budget.pass_for);
+    disk_hygiene_drive::sample_final(&drives, &mut report, end + grace / 2, free);
     report.keep_timed_out();
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();

@@ -52,6 +52,11 @@ suite runs the check of the committed examples, in the test
 `keeper_storage_schema/examples_inputs.rs`, which also fails when the generator
 reads a file whose change would not select the suite.
 
+Pull requests also select the PostgreSQL suite for changes to the Keeper batch
+graph (`batch_graph.rs` and `batch_graph/`), its hook installer (`daemon.rs`),
+or the storage-schema integration tests (`tests/keeper_storage_schema.rs`,
+`tests/keeper_storage_schema/`, and `tests/keeper_batch_graph/` in `plangraph-cli`).
+
 The run summary lists suite jobs left outside the pull request selection.
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
@@ -67,6 +72,8 @@ job, or compiles itself when that job was skipped. A failed build job skips
 `postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
+Keeper's storage-schema target lists database-dependent daemon fixtures using
+the DSN available to the Nextest run, including when using an archived build.
 
 ### Interface checks
 
@@ -474,6 +481,9 @@ The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#en
 lists the accepted forms. Cargo help and version flags before the child delimiter
 use the ordinary caller deadline, including after the verb.
 
+For Cargo started from a hand-writer checkout, [`plangraph rust-build env`](setup.md#cargo-from-a-hand-writer-clone)
+uses the host's writer placement and exports the admitted shared target.
+
 `plangraph ci data preflight-policy-command` plans the policy build for a
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
@@ -628,6 +638,9 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
+
+Worker-core covers Cargo's mounted admission floor and the hygiene cleanup limits
+read from the same host profile.
 
 
 ## Catalog limits
@@ -816,4 +829,4 @@ The policy check rejects new whole-file content reads by `pytest_ignore_collect`
 including hooks defined conditionally and reads delegated to module-level helpers.
 Use individually named skips with reasons for tests that need an exception.
 
-A specification file that a Rust test includes, such as the landed example of the feeder pick test, stands in `rust-inputs.txt`. A change to it then runs the Rust tests instead of the text-only checks.
+Register files that Rust tests embed in `rust-inputs.txt`, including the feeder pick's landed specification and card and the lane-admit writer input. A change to an embedded file selects the Rust tests.

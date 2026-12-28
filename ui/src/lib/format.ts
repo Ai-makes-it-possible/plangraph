@@ -35,8 +35,42 @@ export function day(stamp: string | null): string | null {
 /** `day`, named as UTC; a stamp that cannot be read stays as it is. */
 export const stamp = (at: string) => (day(at) ? `${day(at)} UTC` : at)
 
+/** Format related GB amounts in one unit, using the largest to select the unit. */
+export function storage(values: readonly number[], number = basicNumber) {
+  const scale = Math.max(...values) >= 1000 ? 1000 : 1
+  return { unit: scale === 1000 ? "TB" : "GB", amounts: values.map((value) => {
+    const amount = value / scale
+    return number(amount >= 100 ? Math.round(amount) : amount, amount < 100 && !Number.isInteger(amount) ? 1 : undefined)
+  }) }
+}
+
+export const GIB = "GiB"
+export const BYTES_PER_GIB = 2 ** 30
+
+/** Keep fractional storage readings legible, including small nonzero samples. */
+export const storageNumber = (locale?: string) => new Intl.NumberFormat(locale, {
+  maximumFractionDigits: 2, maximumSignificantDigits: 3, roundingPriority: "morePrecision",
+}).format
+
+const formatStorage = storageNumber()
+
+/** Format each published GiB amount independently, sharing a unit only when it matches. */
+export function compactStorage(used: number, total: number | null, format = formatStorage): string {
+  const amount = (gib: number) => gib >= 1024
+    ? { text: format(gib / 1024), unit: "TiB" }
+    : { text: format(gib), unit: GIB }
+  const first = amount(used)
+  if (total === null) return `${first.text} ${first.unit}`
+  const last = amount(total)
+  return `${first.text}${first.unit === last.unit ? "" : ` ${first.unit}`} of ${last.text} ${last.unit}`
+}
+
+/** Display bytes at a human scale while callers retain the exact number. */
 export function bytes(value: number, number = basicNumber): string {
-  if (value >= 1e12) return `${number(value / 1e12, 1)} TB`
+  if (value >= 100e9) {
+    const { unit, amounts } = storage([value / 1e9], number)
+    return `${amounts[0]} ${unit}`
+  }
   if (value >= 1e9) return `${number(value / 1e9, 1)} GB`
   return `${number(Math.round(value / 1e6))} MB`
 }

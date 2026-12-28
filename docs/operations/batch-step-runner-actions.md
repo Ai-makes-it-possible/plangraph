@@ -9,6 +9,11 @@ For a trial pick the local spawner uses its Keeper login for the claim and clean
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs through Keeper's epoch-fenced operations with an l1 or worker login. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. The daemon maintains these successful claims through landing for up to 48 hours without a landing receipt. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 
 The local adapter supplies a monotonic cutoff for registration, including replays.
+The batch launcher samples CPU before saving an immediate start. A deferred
+registration takes its first sample at activation, including after a starter
+takeover. The sample runs under the drive reservation lock before choosing drives.
+A CPU refusal returns the saved epochs. An admission already sampled can resume
+under pressure, including before its first saved step.
 An explicit supervisor checks the cutoff while waiting for the journal and after
 publishing ownership. Expiry fences the start and returns its saved grants.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.

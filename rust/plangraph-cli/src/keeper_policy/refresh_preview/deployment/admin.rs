@@ -1,6 +1,9 @@
 //! Protected Keeper schema administration and backup verification.
 use super::super as refresh;
 use std::{collections::BTreeMap, path::Path};
+mod database;
+pub(super) use database::{backup_database, MigrationDatabase};
+use database::{connection_field, redact_connection};
 
 /// Use the same configured interpreter for native administration as for the Keeper daemon.
 pub(super) fn admin_python() -> refresh::Result<refresh::Python> {
@@ -57,146 +60,34 @@ fn exception_class(printed: &str) -> Option<String> {
     exception_line(printed).map(|line| line.split(':').next().unwrap_or_default().to_owned())
 }
 
-/// Use the same owner, file mode and libpq format checks for both DSN files.
-fn read_dsn<'py>(
-    py: &'py refresh::Python,
-    path: &Path,
-    login: &str,
-) -> refresh::Result<refresh::Object<'py>> {
-    let path = py.text(path.to_str().ok_or("invalid DSN file path")?)?;
-    py.module("plangraph.keeper.cli_admin")?.method("_migration_dsn", &[&path])
-        .map_err(|_| format!("cannot read {login} DSN file (expected valid connection settings in a regular file owned by the caller with mode 0600)"))
-}
-
-/// Keep the validated database, schema and backup environment together.
-pub(super) struct MigrationDatabase<'py> {
-    admin: refresh::Object<'py>,
-    runtime_user: String,
-    schema: String,
-    backup_env: Vec<(&'static str, String)>,
-    /// Names and passwords of the migration and runtime logins, masked in every printed reason.
-    other_logins: Vec<String>,
-}
-
-const TARGET_FIELDS: [(&str, &str); 3] =
-    [("host", "host"), ("port", "port"), ("dbname", "database")];
-
-impl<'py> MigrationDatabase<'py> {
-    /// Check the backup login and establish the migration connection before changing the schema.
-    pub(super) fn connect(
-        py: &'py refresh::Python,
-        cfg: &refresh::Object<'py>,
-        dsn_file: &Path,
-        backup_dsn_file: &Path,
-    ) -> refresh::Result<Self> {
-        privately(py, exception_class, || {
-            let db = py.module("plangraph.keeper.db")?;
-            let opts = cfg.attr("db_options")?;
-            let pg = py.module("plangraph.keeper.db_pg")?;
-            let none = py.module("builtins")?.attr("None")?;
-            let schema = db.method(
-                "_pg_schema",
-                &[&opts.method("get", &[&py.text("schema")?])?],
-            )?;
-            let schema = if schema.truth()? {
-                schema
-            } else {
-                pg.method("derive_schema", &[&cfg.attr("db")?])?
-            };
-            let schema = py.decode(&pg.method("check_schema", &[&schema])?)?;
-            let runtime_dsn = db.method(
-                "_pg_dsn",
-                &[&opts.method("get", &[&py.text("dsn")?, &none])?],
-            )?;
-            let migration_dsn = read_dsn(py, dsn_file, "migration")?;
-            let backup_dsn = read_dsn(py, backup_dsn_file, "backup")?;
-            let connect = |dsn: &refresh::Object<'py>, login| {
-                pg.method("_connect", &[dsn, &py.int(5000)?])
-                    .map_err(|_| format!("cannot connect with the {login} login"))
-            };
-            let runtime = connect(&runtime_dsn, "runtime")?;
-            let admin = connect(&migration_dsn, "migration")?;
-            let admin_info = admin.attr("info")?;
-            let runtime_info = runtime.attr("info")?;
-            let declared: BTreeMap<String, String> = py
-                .module("psycopg.conninfo")?
-                .method("conninfo_to_dict", &[&backup_dsn])?
-                .decode_json()?;
-            for (field, name) in TARGET_FIELDS {
-                let expected = connection_field(py, &admin_info, field)?;
-                if connection_field(py, &runtime_info, field)? != expected {
-                    return Err(format!(
-                        "migration and runtime connections name a different {name}"
-                    ));
-                }
-                if let Some(value) = declared.get(field).filter(|value| !value.is_empty()) {
-                    let matches = match field {
-                        "port" => value.split(',').any(|port| {
-                            port.is_empty()
-                                || port.parse::<u16>().ok() == expected.parse::<u16>().ok()
-                        }),
-                        "host" => value
-                            .split(',')
-                            .any(|host| host.is_empty() || host == expected),
-                        _ => *value == expected,
-                    };
-                    if !matches {
-                        return Err(format!("backup DSN names a different {name}"));
-                    }
-                }
-            }
-            let backup = connect(&backup_dsn, "backup")?;
-            let info = backup.attr("info")?;
-            for (field, name) in TARGET_FIELDS {
-                if connection_field(py, &info, field)? != connection_field(py, &admin_info, field)?
-                {
-                    return Err(format!("backup DSN names a different {name}"));
-                }
-            }
-            let can_create: bool = scalar(
-                py, &backup,
-                "SELECT rolcreatedb OR rolsuper FROM pg_catalog.pg_roles WHERE rolname = session_user",
-            )?;
-            if !can_create {
-                return Err(
-                    "backup login cannot create a database for restore verification".into(),
-                );
-            }
-            let mut backup_env = Vec::with_capacity(6);
-            for (name, attr) in [
-                ("PGHOST", "host"),
-                ("PGPORT", "port"),
-                ("PGUSER", "user"),
-                ("PGDATABASE", "dbname"),
-                ("PGPASSWORD", "password"),
-            ] {
-                backup_env.push((name, connection_field(py, &info, attr)?));
-            }
-            let parameters: BTreeMap<String, String> =
-                info.method("get_parameters", &[])?.decode_json()?;
-            backup_env.push((
-                "PGSSLMODE",
-                parameters
-                    .get("sslmode")
-                    .map(String::as_str)
-                    .unwrap_or("prefer")
-                    .to_owned(),
-            ));
-            let mut other_logins = Vec::with_capacity(4);
-            for info in [&admin_info, &runtime_info] {
-                for attr in ["user", "password"] {
-                    other_logins.push(connection_field(py, info, attr)?);
-                }
-            }
-            Ok(Self {
-                admin,
-                runtime_user: connection_field(py, &runtime_info, "user")?,
-                schema,
-                backup_env,
-                other_logins,
-            })
-        })
+/// Require the authenticated author of the selected native GO to have the router role.
+fn require_router_author(
+    py: &refresh::Python,
+    conn: &refresh::Object<'_>,
+    number: u64,
+    line: &str,
+) -> refresh::Result<()> {
+    use refresh::python::decision_rows::store;
+    let refusal = "migration GO must be recorded by a router principal";
+    let author: Option<String> = store::select(
+        py,
+        conn,
+        "SELECT COALESCE((SELECT to_json(recorded_by)::text FROM decision_rows
+        WHERE id=? AND line=? AND kind='go'),'null')",
+        &[&py.json(&number)?, &py.text(line)?],
+    )?;
+    let author = author.filter(|name| !name.is_empty()).ok_or(refusal)?;
+    let principal = py
+        .module("plangraph.keeper.auth")?
+        .method("get_principal", &[conn, &py.text(&author)?])?;
+    if !principal.truth()? {
+        return Err(refusal.into());
     }
+    py.module("plangraph.keeper.store")?
+        .attr("Store")?
+        .method("_require_role", &[&principal, &py.text("router")?])
+        .map(|_| ())
+        .map_err(|_| refusal.into())
 }
 
 /// Validate the protected GO and install the native schema under the existing Keeper locks.
@@ -209,7 +100,7 @@ pub(crate) fn migrate(
     backup: &Path,
 ) -> refresh::Result<serde_json::Value> {
     use crate::{
-        keeper_deployment_schema::{INSTALL, VERSION},
+        keeper_deployment_schema::{grants, INSTALLS, LATEST, VERSION},
         land::git,
     };
     use serde_json::{json, Value};
@@ -251,24 +142,54 @@ pub(crate) fn migrate(
     let py = admin_python()?;
     let cfg = load_config(&py, config)?;
     let database = MigrationDatabase::connect(&py, &cfg, dsn_file, backup_dsn_file)?;
+    use refresh::python::decision_rows::{self, store};
+    let from_ledger = decision_rows::source(&py, &cfg)? == "keeper";
     let ctx = py
         .module("plangraph.keeper.config")?
         .method("verifier_context", &[&cfg])?;
     let decisions = ctx.attr("decisions")?;
     let decision = py.text(decision)?;
-    py.with(&decisions.method("snapshot", &[])?, |_| {
+    let check_go = |ledger: Option<&refresh::Object<'_>>| {
         let rows = decisions.method("_rows_strict", &[])?;
         let canonical = decisions.method("_canonical", &[&decision])?;
-        if refresh::daemon::named::retired_decision(&py, &rows, &canonical)? {
+        let id: Option<String> = canonical.decode_json()?;
+        let id = id.ok_or("migration GO must identify one protected decision")?;
+        let document = py.decode(&decisions.method("_document", &[])?)?;
+        let number = id
+            .strip_prefix("D-")
+            .and_then(|digits| digits.parse().ok())
+            .ok_or("migration GO must identify one protected decision")?;
+        if crate::decision_ledger::retired_ids(&document).contains(&number) {
             return Err("migration GO has been superseded or withdrawn".into());
         }
-        let fields: BTreeMap<String, String> =
-            decisions.method("fields", &[&decision])?.decode_json()?;
-        let cell = fields
-            .get("decision")
-            .ok_or("migration GO must identify one protected decision")?;
-        crate::land::migration_declaration(cell, slug, pr, head, VERSION)
-    })?;
+        let cell = if let Some(conn) = ledger {
+            let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
+            let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
+                return Err("migration GO must identify one protected decision".into());
+            };
+            require_router_author(&py, conn, number, line)?;
+            let project = slug.rsplit('/').next().unwrap_or(slug);
+            if !crate::decision_ledger::row_cells(line)
+                .is_some_and(|(_, scope)| scope == slug || scope == project)
+            {
+                return Err("migration GO must belong to the repository project".into());
+            }
+            py.decode(
+                &py.module("plangraph.keeper.evidence_decisions")?
+                    .method("_decision_cell", &[&py.text(line)?])?,
+            )?
+        } else {
+            let mut fields: BTreeMap<String, String> =
+                decisions.method("fields", &[&decision])?.decode_json()?;
+            fields
+                .remove("decision")
+                .ok_or("migration GO must identify one protected decision")?
+        };
+        crate::land::migration_declaration(cell.trim(), slug, pr, head, LATEST)
+    };
+    if !from_ledger {
+        py.with(&decisions.method("snapshot", &[])?, |_| check_go(None))?;
+    }
     let pg = py.module("plangraph.keeper.db_pg")?;
     let admin = &database.admin;
     let schema = &database.schema;
@@ -298,14 +219,33 @@ pub(crate) fn migrate(
                     return Err(format!("Keeper {var} lock is active"));
                 }
             }
+            if from_ledger {
+                let conn = pg.method("PgConnection", &[admin, &py.text(schema)?])?;
+                if !store::installed(&py, &conn)? {
+                    return Err("decision ledger migration is missing; set decision_source=log and use a protected migration GO to install it".into());
+                }
+                let document = store::document(&py, &conn, &store::head(&py, &conn)?)?;
+                py.with(&decisions.method("snapshot", &[])?, |_| {
+                    decisions
+                        .attr("_local")?
+                        .attr("snapshot")?
+                        .method("__setitem__", &[&py.text("text")?, &py.text(&document)?])?;
+                    check_go(Some(&conn))
+                })?;
+            }
             let before = scalar("SELECT COALESCE(MAX(seq),0) FROM events")?;
-            let version = scalar("SELECT COALESCE(MAX(version),0) FROM schema_migrations")?;
-            if version == VERSION {
+            let version = scalar("SELECT COALESCE(MAX(version),0) FROM schema_migrations")?
+                .as_u64()
+                .and_then(|v| u32::try_from(v).ok())
+                .ok_or("invalid Keeper schema version")?;
+            if version == LATEST {
                 return Ok(
-                    json!({"migration":VERSION,"outcome":"already_installed","event_seq":before}),
+                    json!({"migration":LATEST,"outcome":"already_installed","event_seq":before}),
                 );
             }
-            if version != VERSION - 1 {
+            if version != VERSION - 1
+                && !INSTALLS.iter().any(|(installed, ..)| *installed == version)
+            {
                 return Err(
                     "native migration requires a Keeper at the preceding schema version".into(),
                 );
@@ -324,22 +264,18 @@ pub(crate) fn migrate(
                     "verified backup does not match the Keeper event high-water mark".into(),
                 );
             }
-            command(INSTALL)?;
             let role = format!("\"{}\"", role.replace('"', "\"\""));
-            command(&format!(
-                "GRANT SELECT ON keeper_current_deployment TO {role};
-             GRANT SELECT,INSERT,UPDATE ON keeper_deployment TO {role};
-             GRANT SELECT,INSERT ON keeper_deployment_audit TO {role};
-             GRANT SELECT,INSERT,UPDATE,DELETE ON keeper_deployed_edges TO {role};
-             GRANT USAGE ON SEQUENCE keeper_deployment_audit_id_seq TO {role}"
-            ))?;
-            command(&format!("INSERT INTO schema_migrations (version,name,applied_at) VALUES
-            ({VERSION},'native_deployment_state',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))"))?;
+            for &(target, name, sql) in INSTALLS.iter().filter(|entry| entry.0 > version) {
+                command(sql)?;
+                command(&grants(target, &role)?)?;
+                command(&format!("INSERT INTO schema_migrations (version,name,applied_at) VALUES
+                ({target},'{name}',to_char(now() AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))"))?;
+            }
             if scalar("SELECT COALESCE(MAX(seq),0) FROM events")? != before {
                 return Err("Keeper event high-water mark changed during migration".into());
             }
             Ok(
-                json!({"migration":VERSION,"outcome":"installed","event_seq":before,
+                json!({"migration":LATEST,"outcome":"installed","event_seq":before,
                 "backup": output.trim()}),
             )
         })();
@@ -371,111 +307,4 @@ fn scalar<T: serde::de::DeserializeOwned>(
         .method("fetchone", &[])?
         .method("__getitem__", &[&py.int(0)?])?
         .decode_json()
-}
-
-/// Read libpq fields uniformly, including psycopg's integer port.
-fn connection_field<'py>(
-    py: &'py refresh::Python,
-    info: &refresh::Object<'py>,
-    field: &str,
-) -> refresh::Result<String> {
-    let value = info.attr(field)?;
-    py.decode(&py.module("builtins")?.method("str", &[&value])?)
-}
-
-/// Use the same verified backup operation for rehearsal and protected installation.
-pub(super) fn backup_database(
-    database: &MigrationDatabase<'_>,
-    destination: &Path,
-) -> refresh::Result<String> {
-    use std::process::Command;
-    let output = Command::new("pg-keeper-backup")
-        .args(["dump", "--verify", "--schema", &database.schema, "--keep"])
-        .arg(usize::MAX.to_string())
-        .arg("--dir")
-        .arg(destination)
-        .env_remove("PG_DSN")
-        .env_remove("PGHOSTADDR")
-        .env_remove("PGSERVICE")
-        .envs(
-            database
-                .backup_env
-                .iter()
-                .map(|(name, value)| (name, value)),
-        )
-        .output()
-        .map_err(|_| "pg-keeper-backup is unavailable")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let reason = redact_connection(database, stderr.trim());
-        return Err(if reason.is_empty() {
-            format!("pg-keeper-backup failed ({})", output.status)
-        } else {
-            reason
-        });
-    }
-    let receipt = String::from_utf8(output.stdout).map_err(|_| "invalid Keeper backup receipt")?;
-    if !receipt
-        .split_whitespace()
-        .any(|word| word == "verified=yes")
-    {
-        return Err("Keeper backup did not confirm the isolated restore".into());
-    }
-    Ok(receipt)
-}
-
-/// Retain an error text while masking any libpq fields and login names it echoes.
-fn redact_connection(database: &MigrationDatabase<'_>, text: &str) -> String {
-    let mut values: Vec<_> = database
-        .backup_env
-        .iter()
-        .map(|(_, value)| value)
-        .chain(&database.other_logins)
-        .map(String::as_str)
-        .filter(|value| !value.is_empty())
-        .collect();
-    values.sort_unstable_by_key(|value| std::cmp::Reverse(value.len()));
-    values.into_iter().fold(text.to_owned(), |text, value| {
-        text.replace(value, "[REDACTED]")
-    })
-}
-
-/// Verify the additive relations with the runtime role before starting the HTTP daemon.
-pub(in super::super) fn verify_startup(py: &refresh::Python, config: &Path) -> refresh::Result<()> {
-    if std::env::var_os("PG_KEEPER_REQUIRE_DEPLOYMENT_SCHEMA").is_none() {
-        return Ok(());
-    }
-    let cfg = load_config(py, config)?;
-    let options = cfg.attr("db_options")?;
-    let none = py.module("builtins")?.attr("None")?;
-    let schema = options.method("get", &[&py.text("schema")?, &none])?;
-    let dsn = options.method("get", &[&py.text("dsn")?, &none])?;
-    let manager = py
-        .module("plangraph.keeper.db")?
-        .attr("read_transaction")?
-        .call(&[&cfg.attr("db")?], &[("schema", &schema), ("dsn", &dsn)])?;
-    py.with(&manager, |conn| {
-        let version = conn
-            .method(
-                "execute",
-                &[&py.text("SELECT COALESCE(MAX(version),0) FROM schema_migrations")?],
-            )?
-            .method("fetchone", &[])?
-            .method("__getitem__", &[&py.int(0)?])?
-            .decode_json::<u32>()?;
-        if version < crate::keeper_deployment_schema::VERSION {
-            return Err("Keeper deployment migration must run before native startup".into());
-        }
-        for relation in [
-            "keeper_current_deployment",
-            "keeper_deployed_edges",
-            "keeper_deployment_audit",
-        ] {
-            conn.method(
-                "execute",
-                &[&py.text(&format!("SELECT 1 FROM {relation} LIMIT 0"))?],
-            )?;
-        }
-        Ok(())
-    })
 }

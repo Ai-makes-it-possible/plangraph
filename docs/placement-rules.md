@@ -51,6 +51,10 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 ### Native writer places
 
+A hand-writer shell can use `plangraph rust-build env` to request the same
+admitted shared Cargo target as a native writer when it runs under a configured
+hand-writer root.
+
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
 [Settings](settings-page.md) reads the profile through the same `worker-core::hosts::trusted_checkout`.
@@ -137,8 +141,9 @@ snapshot and always serializes the field, including error plans. Without a
 snapshot, plans and route previews explicitly report
 `{host: null, reason: "placement_not_evaluated", free_mb: null}`; `route()` never
 performs readiness/health probing or reads local memory/swap for placement.
-Placement does not read the [host load counters](host-tools.md#host-load-counters); they only
-feed the `host.load` oversight check.
+The saved [host load counters](host-tools.md#host-load-counters) feed the `host.load`
+oversight check. The destination samples live [CPU headroom](#cpu-headroom-at-writer-admission)
+at writer admission.
 
 ### Linux workers reached through Windows SSH (D-6967)
 
@@ -430,6 +435,7 @@ After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
 Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
+Hosts can configure independent disk hygiene limits for their build output in the drive profile.
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout
@@ -503,10 +509,25 @@ the last complete pass, unless the stop came while this pass was already writing
 
 A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
 checks live run records, unmerged remote branches and the Keeper's open lanes. The
-supervisor takes the Keeper claim before starting. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
+ordinary supervisor and the batch launcher take their claims before starting work. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
 Batch-step cards start on the calling computer. A foreign placement or pin
 returns a refusal that names where to start the card.
+
+### CPU headroom at writer admission
+
+On Linux, the destination takes one CPU sample just before a fresh writer start.
+CPU PSI `some avg60` at or above `cpu_pressure_avg60_threshold` (20 percent by
+default) produces `cpu_short` with the measured percentage and limit. When the
+pressure file is absent, one-minute load per online processor at or above
+`cpu_load_threshold` produces `cpu_load`. The trusted local host profile supplies
+both limits. An unreadable or malformed pressure file gives a `cpu_short`
+refusal with its read or parse error. Review and research keep their limits.
+
+The caller receives the typed code and measured reason immediately. Ordinary
+supervisors exit 3. Batch starts exit 2 and return any claim they acquired for
+the start. The feeder backs off on both CPU reason codes. A saved admission can
+resume under CPU pressure, including before the first batch step is saved.
 
 ## Home folders
 

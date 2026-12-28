@@ -292,10 +292,14 @@ fn run() -> i32 {
     let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
-    // A writer launch hands on only what is configured, so it gets no built-in defaults.
-    if launch || args.first().is_some_and(|arg| arg == "spawn-writer") {
-        return match env::configured(&env_path, std::env::vars()) {
+    let decision = args.first().is_some_and(|arg| arg == "decision");
+    let grant_row = matches!(args.as_slice(), [command, verb, ..] if command == "feed" && verb == "decision-row");
+    // Launches pass on configured values, and decision verbs can select a site profile.
+    if launch || decision || grant_row || args.first().is_some_and(|arg| arg == "spawn-writer") {
+        return match env::configured_process() {
             Ok(settings) if launch => plangraph_cli::plan_order_launch::run(&settings, &args[1..]),
+            Ok(settings) if decision => plangraph_cli::decision_ledger::run(&settings, &args[1..]),
+            Ok(settings) if grant_row => feeder::run(&home, &settings, &args[1..]),
             Ok(settings) => writer_launch::run(&settings, &args[1..]),
             Err(error) => {
                 eprintln!("{error}");
@@ -442,9 +446,6 @@ fn run() -> i32 {
     if args.first().is_some_and(|s| s == "land-queue") {
         return plangraph_cli::land_queue::run(&home, &effective, &args[1..]);
     }
-    if args.first().is_some_and(|s| s == "decision") {
-        return plangraph_cli::decision_record::run(&effective, &args[1..]);
-    }
     if args.first().is_some_and(|s| s == "landing") {
         return plangraph_cli::landing::run(&effective, &args[1..]);
     }
@@ -463,7 +464,19 @@ fn run() -> i32 {
     if let [name, sub, rest @ ..] = args.as_slice() {
         if name == "rust-build" && sub == "env" {
             let primary = rest.first().map(std::path::Path::new);
-            for line in pg_worker_core::rust_build::RustBuild::current().env_lines(primary) {
+            let lines = match pg_worker_core::rust_build::RustBuild::current().env_for_directory(
+                &home,
+                primary,
+                &effective,
+                pg_worker_core::disk_runtime::disk_space,
+            ) {
+                Ok(lines) => lines,
+                Err(error) => {
+                    eprintln!("rust-build env: {error}");
+                    return 2;
+                }
+            };
+            for line in lines {
                 println!("{line}");
             }
             return 0;

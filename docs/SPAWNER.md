@@ -92,8 +92,7 @@ Plain `ps` and its `--all-hosts` alias share the MCP merged listing, normalize c
 Denied-tool OpenCode reviews exiting 1 preserve exact final verdicts from pending text without a stop frame, but not after an explicit non-stop finish; other transport-completion checks remain strict.
 Isolated OpenCode Go reviews accept credential rows with `active = 1` (legacy)
 or `active IS NULL` (v2 in use), never `active = 0`. Only the most recently updated
-eligible row is copied; ties prefer the most recently created row, then the smallest
-credential ID. This selection also applies to mixed legacy/v2 stores. A failed query or install reports
+eligible row is copied; ties prefer the most recently created row, then the smallest credential ID. This selection also applies to mixed legacy/v2 stores. A failed query or install reports
 `no row / inactive or store error`, not a login instruction; credentials stay out of logs and events.
 ### Doctor host source checks
 
@@ -139,6 +138,7 @@ Repository-required reviews that use the existing checkout apply orchestration f
 health thresholds. In-worker native reviews with a disposable checkout can run locally
 without host registration if worker placement is allowed and the host meets disk and RAM limits.
 [Placement rules](placement-rules.md) cover native writer capacity and queues. `overflow.py` checks the place limit and host profile. The Rust counterparts are `pg-spawnd native-writer-policy places` and `host-profile`. `agents-view` reports them [per computer](specs/WEB-DATA-AGENTS-ALL-HOSTS.md#hardware-numbers-per-computer). The feeder, native writer, and native batch use `worker-core` to select drives and refuse starts during pressure holds. A launched check that ends, green or red, records `first_check_ended` and releases the [unbuilt writer’s disk reservation](writer-feeder.md#free-disk-for-a-new-start). Pool and infrastructure refusals keep the reservation. Standalone checks add none.
+Ordinary and batch native writer starts check [CPU headroom on the destination](placement-rules.md#cpu-headroom-at-writer-admission). A CPU refusal returns immediately with the measured reason.
 An explicit checkout launch validates the requested leg before forwarding it.
 A null checkout field uses normal spawn admission.
 Overflow placements carry the transferred checkout ref when one exists. The launch
@@ -573,8 +573,7 @@ Local Codex review cancellation [waits for checkout cleanup](native-codex-writer
 Review login and sandbox initialization failures use the recorded reason from [refused dispatch](spawner-operations.md#refused-dispatch-d-3605-a). A clean checkout lets the dispatcher try the next eligible leg.
 The [host executable resolver](lean-review-harness.md#harness-lookup) is shared by planning, discovery, probes and native launch preparation. Host bootstrap can supply installed tools even when the service starts with an empty PATH.
 Repository review prompts state the build allowance for the seat. A verified test archive supplies the replay without rebuilding.
-The served-model probe cache has a five-minute freshness bound,
-not a five-minute completion or delivery SLA; see the operations guide for details.
+The served-model probe cache has a five-minute freshness bound, not a five-minute completion or delivery SLA; see the operations guide for details.
 
 Cross-host ps: see [site configuration and transport](spawner-ps.md); [host readiness](placement-rules.md#host-readiness-consumer-contract) requires a matching ps entry and string source paths. Its ps `target` and overflow `ssh` must be the same string, even for aliases of one machine; mismatch lines name both values. A malformed run inventory reports `runs: invalid_response` and leaves the live-run count unknown. Ordinary malformed host/probe and state-write errors emit per-host failure lines rather than aborting the fan-out; resource exhaustion (`MemoryError`, `RecursionError`) and process-control exceptions propagate instead.
 # Remote ps protocol
@@ -592,8 +591,7 @@ an interpreter; CRLF checkouts cannot break the doctor's deadline-limit checks.
 
 OOM wrapper lines are recognized by their known event shape, including `wrapper:` prefixes and extra metadata. The known event is retained in `events`; extra metadata is redacted into an `oom_telemetry_detail` event. Unknown or diagnostic-bearing envelopes remain in stderr. These untrusted telemetry events confer no provider identity or authorization. OpenCode structured `type=error` messages survive display-text decoding and supply attempt diagnostics. When all legs fail, the run reason selects the last real attempt before accumulated errors or stderr. The three Dell incident captures are replayed by `tests/test_spawner_oom_reason.py` using `tests/fixtures/spawner_dell_oom.json`. Failure classification also uses the route harness for jobs without command metadata and filters progress from a stored final-attempt reason.
 
-Batch supervisors continue after release when the lifecycle start write fails and retry publication at the next saved step.
-See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup. [Writer batch admission](operations/spawner-admission-contracts.md#writer-batch-admission) covers local placement, supervisor confirmation and claim recovery under the original run ID.
+Batch supervisors continue after release if the lifecycle start write fails and retry publication at the next saved step. See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup. [Writer batch admission](operations/spawner-admission-contracts.md#writer-batch-admission) covers local placement, supervisor confirmation and claim recovery under the original run ID.
 
 Quota polling considers only the newest request of a session, including a 429 without text. Timestamp-less pool observations keep their first-seen hold until recovery; database reads select the latest row per window. Gateway session tags retain the full per-launch UUID to avoid truncated-ID collisions across retries or parallel runs; see the [witness-share alert](spawner-reliability.md#witnessed-share-alerts).
 

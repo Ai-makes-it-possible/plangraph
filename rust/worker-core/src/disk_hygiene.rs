@@ -17,6 +17,8 @@ pub use crate::sweep_runs::RunIndex;
 pub use finished_targets::reap_finished_targets;
 #[cfg(target_os = "linux")]
 pub(crate) use hygiene_report::display_path;
+#[cfg(target_os = "linux")]
+pub(crate) use hygiene_report::OuterDriveProbeFailure;
 #[cfg(any(target_os = "linux", windows))]
 pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
@@ -118,7 +120,7 @@ mod hygiene_report {
         #[serde(serialize_with = "serialize_path")]
         pub mount: PathBuf,
         #[serde(skip)]
-        pub(super) observed_at: u64,
+        pub(super) observed_at: Option<u64>,
     }
 
     impl Device {
@@ -134,7 +136,44 @@ mod hygiene_report {
                 projected_bytes: 0,
                 mount: root.clone(),
                 root,
-                observed_at: 0,
+                observed_at: None,
+            }
+        }
+
+        /// Store the outcome of an actual sample, including an unavailable reading.
+        pub(crate) fn observe(&mut self, free: Option<u64>, observed_at: u64) {
+            self.end_free_bytes = free;
+            self.observed_at = Some(observed_at);
+        }
+
+        /// Timestamp a successful reading at the point it is recorded.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn observe_now(&mut self, free: u64) {
+            let now = std::time::UNIX_EPOCH
+                .elapsed()
+                .unwrap_or_default()
+                .as_secs();
+            self.observe(Some(free), now);
+        }
+
+        /// Clear the current sample and return any timestamped free-space reading.
+        #[cfg(target_os = "linux")]
+        pub(crate) fn take_observation(&mut self) -> Option<(u64, u64)> {
+            self.end_free_bytes.take().zip(self.observed_at.take())
+        }
+
+        /// Use the newest sample for apply and include earlier projections in a preview.
+        #[cfg(target_os = "linux")]
+        pub(super) fn reclaim_free_bytes(&self, apply: bool) -> Option<u64> {
+            if apply {
+                if self.observed_at.is_some() {
+                    self.end_free_bytes
+                } else {
+                    self.start_free_bytes
+                }
+            } else {
+                self.start_free_bytes
+                    .map(|free| free.saturating_add(self.projected_bytes))
             }
         }
     }
@@ -147,6 +186,18 @@ mod hygiene_report {
         pub bytes: Option<u64>,
         pub bytes_is_lower_bound: bool,
         pub reason: &'static str,
+    }
+
+    /// A failed final probe and any earlier reading retained for that mount.
+    #[cfg(target_os = "linux")]
+    #[derive(Debug, Serialize)]
+    pub(crate) struct OuterDriveProbeFailure {
+        #[serde(serialize_with = "serialize_path")]
+        pub mount: PathBuf,
+        pub device: Option<u64>,
+        pub timed_out: bool,
+        pub last_free_bytes: Option<u64>,
+        pub observed_at: Option<u64>,
     }
 
     /// Preserve non-UTF-8 bytes in hygiene diagnostics on Linux.
@@ -174,6 +225,13 @@ mod hygiene_report {
     pub struct HygieneReport {
         pub summary: Report,
         pub devices: BTreeMap<u64, Device>,
+        /// Separate readings for the volumes that back opted-in profile drives.
+        pub outer_drives: Vec<Device>,
+        #[cfg(target_os = "linux")]
+        pub(crate) outer_drive_probe_failures: Vec<OuterDriveProbeFailure>,
+        /// Configured drive boundaries, including ones without a sample on this pass.
+        #[cfg(target_os = "linux")]
+        pub(crate) outer_drive_mounts: Vec<PathBuf>,
         pub kept: Vec<KeptPath>,
         pub started_at: Duration,
         pub time_to_first_removal: Option<f64>,
@@ -230,6 +288,13 @@ mod hygiene_report {
                 .as_object_mut()
                 .unwrap()
                 .append(extra.as_object_mut().unwrap());
+            if !self.outer_drives.is_empty() {
+                report["outer_drives"] = json!(self.outer_drives);
+            }
+            #[cfg(target_os = "linux")]
+            if !self.outer_drive_probe_failures.is_empty() {
+                report["outer_drive_probe_failures"] = json!(self.outer_drive_probe_failures);
+            }
             self.add_partial(&mut report);
             Ok(report)
         }
@@ -237,8 +302,7 @@ mod hygiene_report {
         /// Record a device's final sample. A failed sample contributes no available bytes.
         pub fn sample_end(&mut self, device: u64, free: io::Result<u64>, observed_at: u64) {
             let row = self.devices.get_mut(&device).expect("registered device");
-            row.observed_at = observed_at;
-            row.end_free_bytes = free
+            let free = free
                 .inspect_err(|error| {
                     self.summary.alarm = true;
                     self.summary.error.get_or_insert_with(|| {
@@ -249,6 +313,7 @@ mod hygiene_report {
                     });
                 })
                 .ok();
+            row.observe(free, observed_at);
         }
     }
 }

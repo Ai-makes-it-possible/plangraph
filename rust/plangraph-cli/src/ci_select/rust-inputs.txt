@@ -18,6 +18,8 @@ src/plangraph/catalog_data.py
 src/plangraph/review/prompt.py
 # Rust review tests read the brief text.
 src/plangraph/review/review_brief.md
+# The lane-admit integration test embeds the batch writer's input.
+rust/pg-spawnd/tests/fixtures/batch-writer-input.txt
 # pg-hook shadow tests replay the Python guard.
 tools/hooks/bash_guard.py
 tools/hooks/context_guard.py

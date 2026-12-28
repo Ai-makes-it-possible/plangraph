@@ -70,6 +70,7 @@ mod native_batch_admission;
 mod native_review_verdict;
 mod native_steer;
 mod native_writer;
+mod native_writer_cpu;
 mod native_writer_host;
 mod native_writer_policy;
 #[cfg(unix)]

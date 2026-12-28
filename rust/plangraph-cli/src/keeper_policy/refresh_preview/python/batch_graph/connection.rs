@@ -1,66 +1,41 @@
 //! Keep SQL as the source of truth, including writes since the last graph read.
-use super::{baseline::Validated, borrow, graph::Graph, sql::untracked_write, ACTIVE};
-#[cfg(test)]
-use pyo3::types::{PyCFunction, PyString};
+mod hooks;
+
+use super::{
+    baseline::Validated,
+    borrow,
+    edge_edit::{EdgeEdit, Rewrite},
+    graph::Graph,
+    sql::untracked_write,
+};
+pub(super) use hooks::postgres_execute;
 use pyo3::{
     prelude::*,
     types::{PyDict, PyTuple},
 };
 use std::{
-    collections::BTreeSet,
-    sync::{Arc, Mutex},
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
 };
 
-/// Whether the original connection uses the Postgres adapter.
-#[cfg(test)]
-pub(super) fn postgres(conn: &Bound<'_, PyAny>) -> bool {
-    conn.getattr("backend")
-        .and_then(|value| value.extract::<String>())
-        .is_ok_and(|kind| kind == "postgres")
-}
-
-/// Return the position only if the backend can answer it.
-pub(super) fn position(conn: &Bound<'_, PyAny>) -> Option<String> {
-    #[cfg(test)]
-    if !postgres(conn) {
-        return sqlite_position(conn);
-    }
+/// Check whether the connection can supply a PostgreSQL snapshot position.
+pub(super) fn position_readable(conn: &Bound<'_, PyAny>) -> bool {
     conn.call_method1("execute", ("SELECT pg_current_snapshot()::text",))
         .and_then(|cursor| cursor.call_method0("fetchone"))
         .and_then(|row| row.get_item(0))
-        .and_then(|value| value.extract())
-        .ok()
-}
-
-/// Include writes made through both the fixture connection and a second connection.
-#[cfg(test)]
-fn sqlite_position(conn: &Bound<'_, PyAny>) -> Option<String> {
-    let version = conn
-        .call_method1("execute", ("PRAGMA data_version",))
-        .and_then(|cursor| cursor.call_method0("fetchone"))
-        .and_then(|row| row.get_item(0))
-        .and_then(|value| value.extract::<i64>())
-        .ok()?;
-    let own = conn
-        .getattr("total_changes")
-        .and_then(|value| value.extract::<i64>())
-        .ok()?;
-    Some(format!("{version}:{own}"))
+        .and_then(|value| value.extract::<String>())
+        .is_ok()
 }
 
 /// Recover from a failed position read without leaving Postgres's transaction aborted.
-fn position_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<Option<String>> {
-    #[cfg(test)]
-    if !postgres(conn) {
-        return Ok(position(conn));
-    }
+fn position_readable_in_transaction(conn: &Bound<'_, PyAny>) -> PyResult<bool> {
     conn.call_method1("execute", ("SAVEPOINT keeper_batch_op",))?;
-    let observed = position(conn);
-    if observed.is_none() {
+    let readable = position_readable(conn);
+    if !readable {
         conn.call_method1("execute", ("ROLLBACK TO SAVEPOINT keeper_batch_op",))?;
     }
     conn.call_method1("execute", ("RELEASE SAVEPOINT keeper_batch_op",))?;
-    Ok(observed)
+    Ok(readable)
 }
 
 #[derive(Default)]
@@ -70,6 +45,9 @@ struct State {
     dirty: BTreeSet<String>,
     saved: Option<BTreeSet<String>>,
     baseline: Option<Validated>,
+    aliases: BTreeMap<String, String>,
+    unlocked: BTreeSet<String>,
+    edges: Option<EdgeEdit>,
     active: bool,
 }
 
@@ -91,58 +69,17 @@ impl BatchConnection {
         }
     }
 
-    /// Postgres executes through the native class hook, on its original instance.
-    #[cfg(test)]
-    pub(super) fn postgres(&self, py: Python<'_>) -> bool {
-        let conn = self.conn.bind(py);
-        py.import("plangraph.keeper.db_pg")
-            .and_then(|module| module.getattr("PgConnection"))
-            .and_then(|class| conn.is_instance(&class))
-            .unwrap_or(false)
-    }
-
-    /// Install one execute callable on a proxy over the original DB connection.
-    #[cfg(test)]
-    pub(super) fn proxy(self: &Arc<Self>, store: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
-        let py = store.py();
-        let proxy = store.getattr("_native_batch_connection_type")?.call0()?;
-        proxy.setattr("_conn", self.conn.bind(py))?;
-        let adapter = Arc::clone(self);
-        let execute = PyCFunction::new_closure(py, None, None, move |args, _| {
-            let sql = args.get_item(0)?.extract::<String>()?;
-            let params = (args.len() > 1).then(|| args.get_item(1)).transpose()?;
-            let run = |statement: &str| {
-                let conn = adapter.conn.bind(args.py());
-                if let Some(params) = params {
-                    conn.call_method1("execute", (statement, params))
-                } else {
-                    conn.call_method1("execute", (statement,))
-                }
-            };
-            let owner = ACTIVE.with(|scope| {
-                scope
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|(_, current)| Arc::ptr_eq(current, &adapter))
-            });
-            if owner {
-                adapter.execute(&sql, run)
-            } else {
-                run(&sql).map(Bound::unbind)
-            }
-        })?;
-        proxy.setattr("execute", execute)?;
-        Ok(proxy.unbind())
-    }
-
     /// Borrow prefetched rows without consuming the later transaction baseline.
-    pub(super) fn early_items(&self, py: Python<'_>) -> PyResult<Option<Py<PyAny>>> {
+    pub(super) fn early_items(&self, store: &Bound<'_, PyAny>) -> PyResult<Option<Py<PyAny>>> {
         let state = self.state.lock().unwrap();
         state
             .early
             .as_ref()
             .filter(|_| !state.active)
-            .map(|graph| graph.copy(py, borrow::Rows::ReadOnly))
+            .map(|graph| match &graph.prepared {
+                Some((before, _)) => Ok(before.clone_ref(store.py())),
+                None => graph.copy(store, borrow::Rows::ReadOnly),
+            })
             .transpose()
     }
 
@@ -153,13 +90,49 @@ impl BatchConnection {
         }
         self.with_graph(store, |graph| {
             let py = store.py();
-            let copy = graph.copy(py, borrow::mode())?;
-            if let Some(problems) = graph.problems.take() {
-                self.state.lock().unwrap().baseline = Some((copy.clone_ref(py), problems));
+            if let Some((before, problems)) = graph.prepared.take() {
+                self.state.lock().unwrap().baseline = Some((before.clone_ref(py), problems));
+                return Ok(before);
             }
-            Ok(copy)
+            graph.copy(store, borrow::mode())
         })
         .map(Some)
+    }
+
+    /// A keyed read uses the reconciled graph, including writes from earlier operations.
+    pub(super) fn item(&self, store: &Bound<'_, PyAny>, key: &str) -> PyResult<Py<PyAny>> {
+        self.with_graph(store, |graph| graph.item(store.py(), key))
+    }
+
+    /// Return the final rows or the verified original list if validation fields stayed equal.
+    pub(super) fn final_items(&self, store: &Bound<'_, PyAny>) -> PyResult<Py<PyAny>> {
+        let before = self.baseline(store.py());
+        self.with_graph(store, |graph| {
+            if let Some((before, _)) = before.filter(|_| !graph.validation_changed) {
+                return Ok(before);
+            }
+            graph.copy(store, borrow::Rows::ReadOnly)
+        })
+    }
+
+    /// Read an alias result already obtained in this transaction.
+    pub(super) fn alias(&self, key: &str) -> Option<String> {
+        self.state.lock().unwrap().aliases.get(key).cloned()
+    }
+
+    /// Reuse the Store's alias-chain answer for the same key.
+    pub(super) fn remember_alias(&self, key: String, resolved: String) {
+        self.state.lock().unwrap().aliases.insert(key, resolved);
+    }
+
+    /// History checks for keys already verified since the last event write.
+    pub(super) fn unlocked(&self, key: &str) -> bool {
+        self.state.lock().unwrap().unlocked.contains(key)
+    }
+
+    /// Record only a successful history check.
+    pub(super) fn remember_unlocked(&self, key: String) {
+        self.state.lock().unwrap().unlocked.insert(key);
     }
 
     /// Whether the original Keeper transaction that owns the graph has begun.
@@ -190,13 +163,26 @@ impl BatchConnection {
         })
     }
 
+    /// Stage only the changed edge pairs after the Store has checked the replacement.
+    pub(super) fn stage_edges(
+        &self,
+        store: &Bound<'_, PyAny>,
+        key: &str,
+        proposed: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let current = self.with_graph(store, |graph| Ok(graph.dependencies(key)))?;
+        let next: BTreeSet<String> = proposed.extract::<Vec<String>>()?.into_iter().collect();
+        self.state.lock().unwrap().edges = Some(EdgeEdit::new(key, current, next));
+        Ok(())
+    }
+
     /// Give a reader the current graph without holding the Rust state lock across SQL.
     fn with_graph<T>(
         &self,
         store: &Bound<'_, PyAny>,
         read: impl FnOnce(&mut Graph) -> PyResult<T>,
     ) -> PyResult<T> {
-        let (mut graph, early, dirty) = {
+        let (graph, early, dirty) = {
             let mut state = self.state.lock().unwrap();
             (
                 state.graph.take(),
@@ -204,18 +190,20 @@ impl BatchConnection {
                 std::mem::take(&mut state.dirty),
             )
         };
-        if graph.is_none() {
-            if let Some(early) = early {
-                let observed = position_in_transaction(self.conn.bind(store.py()))?;
-                graph = early.reconcile(store, observed)?;
+        let graph = match (graph, early) {
+            (None, Some(early))
+                if position_readable_in_transaction(self.conn.bind(store.py()))? =>
+            {
+                early.reconcile(store)?
             }
-        }
+            (graph, _) => graph,
+        };
         let mut graph = match graph {
             Some(mut graph) => {
                 graph.refresh(store, dirty)?;
                 graph
             }
-            None => Graph::read(store, None)?,
+            None => Graph::read(store, false)?,
         };
         let result = read(&mut graph);
         self.state.lock().unwrap().graph = Some(graph);
@@ -225,23 +213,50 @@ impl BatchConnection {
     /// Retain affected keys from graph writes without guessing from the operation's input.
     fn execute<'py>(
         &self,
+        py: Python<'py>,
         sql: &str,
-        run: impl FnOnce(&str) -> PyResult<Bound<'py, PyAny>>,
+        params: Option<&Bound<'py, PyAny>>,
+        run: impl FnOnce(&str, Option<&Bound<'py, PyAny>>) -> PyResult<Py<PyAny>>,
     ) -> PyResult<Py<PyAny>> {
         let normalized = sql.trim().trim_end_matches(';').to_ascii_uppercase();
         let control = normalized.as_str();
-        let active = self.state.lock().unwrap().active;
+        let (active, rewrite) = {
+            let state = self.state.lock().unwrap();
+            let rewrite = state
+                .edges
+                .as_ref()
+                .map_or(Ok(Rewrite::Original), |edges| {
+                    edges.rewrite(control, params)
+                })?;
+            (state.active, rewrite)
+        };
         let change = active.then(|| change_column(control)).flatten();
         let returning;
+        let rewritten;
+        let (sql, params) = match &rewrite {
+            Rewrite::Original => (sql, params),
+            Rewrite::Skip => {
+                return py
+                    .import("plangraph.keeper.db_pg")?
+                    .getattr("PgCursor")?
+                    .call1((PyTuple::empty(py), 0))
+                    .map(Bound::unbind)
+            }
+            Rewrite::Delete { sql, keys } => {
+                rewritten = PyTuple::new(py, keys)?.into_any();
+                (sql.as_str(), Some(&rewritten))
+            }
+        };
         let statement = if let Some(column) = change {
             returning = format!("{} RETURNING {column}", sql.trim().trim_end_matches(';'));
             &returning
         } else {
             sql
         };
-        let cursor = run(statement)?;
+        let cursor = run(statement, params)?;
         if change.is_some() {
             let keys = cursor
+                .bind(py)
                 .call_method0("fetchall")?
                 .try_iter()?
                 .map(|row| row?.get_item(0)?.extract::<String>())
@@ -253,76 +268,52 @@ impl BatchConnection {
             }
         }
         let mut state = self.state.lock().unwrap();
+        if active && !control.starts_with("SELECT ") {
+            if control.contains("INTO EVENTS")
+                || control.contains("UPDATE EVENTS")
+                || control.contains("FROM EVENTS")
+            {
+                state.unlocked.clear();
+            }
+            if control.contains("INTO ALIASES")
+                || control.contains("UPDATE ALIASES")
+                || control.contains("FROM ALIASES")
+            {
+                state.aliases.clear();
+            }
+        }
         match control {
             "BEGIN IMMEDIATE" => state.active = true,
-            "SAVEPOINT KEEPER_BATCH_OP" => state.saved = Some(BTreeSet::new()),
+            "SAVEPOINT KEEPER_BATCH_OP" => {
+                state.edges = None;
+                state.saved = Some(BTreeSet::new());
+            }
             "ROLLBACK TO SAVEPOINT KEEPER_BATCH_OP" => {
+                state.edges = None;
+                state.aliases.clear();
+                state.unlocked.clear();
                 if let Some(saved) = state.saved.take() {
                     state.dirty.extend(saved);
                 }
             }
-            "RELEASE SAVEPOINT KEEPER_BATCH_OP" => state.saved = None,
+            "RELEASE SAVEPOINT KEEPER_BATCH_OP" => {
+                state.edges = None;
+                state.saved = None;
+            }
             "COMMIT" | "ROLLBACK" => {
                 state.active = false;
                 state.graph = None;
+                state.edges = None;
             }
             _ if active && change.is_none() && untracked_write(control) => {
                 state.graph = None;
                 state.early = None;
+                state.baseline = None;
             }
             _ => {}
         }
-        Ok(cursor.unbind())
+        Ok(cursor)
     }
-}
-
-/// Observe only the selected Postgres writer on the batch's own thread.
-pub(super) fn postgres_execute(
-    original: &Bound<'_, PyAny>,
-    args: &Bound<'_, PyTuple>,
-    kwargs: Option<&Bound<'_, PyDict>>,
-) -> PyResult<Py<PyAny>> {
-    let py = args.py();
-    let conn = args.get_item(0)?;
-    let adapter = ACTIVE.with(|active| {
-        active
-            .borrow()
-            .as_ref()
-            .filter(|(_, adapter)| adapter.conn.bind(py).is(&conn))
-            .map(|(_, adapter)| Arc::clone(adapter))
-    });
-    if let Some(adapter) = adapter {
-        if args.len() > 1 && kwargs.is_none_or(PyDictMethods::is_empty) {
-            let sql = args.get_item(1)?.extract::<String>()?;
-            return adapter.execute(&sql, |statement| {
-                if args.len() == 3 {
-                    original.call1((&conn, statement, args.get_item(2)?))
-                } else {
-                    original.call1((&conn, statement))
-                }
-            });
-        }
-    }
-    original.call(args, kwargs).map(Bound::unbind)
-}
-
-/// Forward connection attributes that the batch does not replace.
-#[cfg(test)]
-pub(super) fn proxy_type(py: Python<'_>) -> PyResult<Bound<'_, PyAny>> {
-    let forward = PyCFunction::new_closure(py, None, None, |args, _| {
-        let name = args.get_item(1)?.cast_into::<PyString>()?;
-        Ok::<_, PyErr>(args.get_item(0)?.getattr("_conn")?.getattr(name)?.unbind())
-    })?;
-    let methods = PyDict::new(py);
-    let forward = py
-        .import("functools")?
-        .call_method1("partialmethod", (forward,))?;
-    methods.set_item("__getattr__", forward)?;
-    py.import("builtins")?.getattr("type")?.call1((
-        "NativeBatchConnection",
-        pyo3::types::PyTuple::empty(py),
-        methods,
-    ))
 }
 
 /// Existing graph mutations never change the item key or the source of an edge.

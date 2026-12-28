@@ -90,6 +90,12 @@ pub(super) fn register(
             .join("record.json");
         let handed_off = if response["registration"][1] == true {
             let (registered, handed_off) = handoff(state, &path, record, deadline, || {
+                if let Some(pick) = pick
+                    .as_ref()
+                    .filter(|_| record["capacity_wait"]["phase"] == "writer-start")
+                {
+                    feeder_pick::wait_for_cpu(state, &path, record, pick, deadline.work)?;
+                }
                 spawn_supervisor(&path, || check_supervisor_cutoff(record))
             });
             response["registration"][0] = registered;
@@ -227,6 +233,17 @@ fn register_before(
         record["lane_admitted"] = card["lane_admitted"].clone();
         annotate_creator(&mut record, card, state, run);
         annotate_provenance(&mut record, deadline.work);
+        let cpu = (request["start"] == true).then(crate::native_writer_cpu::check);
+        if let Some(Err(error)) = cpu {
+            if pick.is_none() {
+                return Err(error.to_string());
+            }
+            // Publish the admitted pick and reserve its place before waiting outside the host lock.
+            record["capacity_wait"] = json!({
+                "phase": "writer-start", "reason": error.to_string(),
+                "since": pg_worker_core::run::finalize::now(),
+            });
+        }
         if Instant::now() >= deadline.work {
             return Err(ADMISSION_TIMEOUT.into());
         }
@@ -575,6 +592,7 @@ fn save_launch(
     pick: Option<&Receipt<Pick>>,
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
+    crate::records::bind_writer_paths(&mut record, card);
     if let Some(key) = record["item_key"].as_str() {
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }

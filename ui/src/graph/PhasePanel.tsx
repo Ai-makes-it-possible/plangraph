@@ -34,6 +34,7 @@ export interface PanelProps {
   /** Key of the marked item. */
   marked: string | null
   graph: boolean
+  inert: boolean
   setGraph: (graph: boolean) => void
   mark: (item: Item) => void
   /** Shown in place of the list while an item is addressed. */
@@ -42,7 +43,8 @@ export interface PanelProps {
   close: () => void
 }
 
-export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mark, details, unmark, close }: PanelProps) {
+/** Show a phase's items or graph and suspend interaction while covered by wishes. */
+export function PhasePanel({ phase, groupName, hue, marked, graph, inert, setGraph, mark, details, unmark, close }: PanelProps) {
   const { number } = useFormats()
   const ordered = useMemo(() => listOrder(phase.items), [phase.items])
   // The list keeps showing where the reader was after the details.
@@ -113,6 +115,7 @@ export function PhasePanel({ phase, groupName, hue, marked, graph, setGraph, mar
 
   return (
     <aside
+      inert={inert}
       tabIndex={-1}
       data-testid="panel"
       aria-label={phase.name === UNSORTED ? phase.label : `Phase ${phase.label}`}

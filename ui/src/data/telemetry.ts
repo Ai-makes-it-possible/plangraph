@@ -1,7 +1,9 @@
+import { GIB } from "@/lib/format"
 import { need, num, raw, str, table } from "./check"
 
 export const DAY = 86_400
 export const HOUR = 3600
+export const FIVE_MINUTES = 300
 
 export type Dimension = "project" | "computer" | "model"
 export type Filters = Record<Dimension, string>
@@ -14,7 +16,7 @@ interface Point {
   until: number | null
 }
 
-interface Series extends Record<Dimension, string | null> {
+export interface Series extends Record<Dimension, string | null> {
   label: string | null
   values: Point[]
 }
@@ -31,6 +33,7 @@ export interface Chart {
   /** Seconds between rows: a day, or an hour. */
   step: number
   average: boolean
+  bounds?: TelemetryRange
   series: Series[]
 }
 
@@ -62,7 +65,7 @@ export function readTelemetry(value: unknown) {
     const step = num(row.step) === HOUR ? HOUR : DAY
     return [{ id, title, unit, source, series, step, reason: str(row.reason), average: row.average === true, through: num(row.through), missing: str(row.missing) ?? "Coverage unknown." }]
   })
-  return { today, charts }
+  return { today, generatedAt: num(file.generated_at), charts }
 }
 
 /** Offer filters only for dimensions supplied by the published data. */
@@ -87,13 +90,13 @@ export function chartRows(chart: Chart, filters: Filters, start: number, today: 
   // Hourly values are published for one week, so their rows end with the newest observation.
   const { step } = chart
   const through = chart.through === null ? start - step : Math.floor(chart.through / step) * step
-  const end = step === DAY ? today : Math.min(today + DAY - step, through)
-  const begin = step === DAY ? start : Math.max(start, end - 7 * DAY)
+  const end = chart.bounds ? chart.bounds.to - step : step === DAY ? today : Math.min(today + DAY - step, through)
+  const begin = chart.bounds ? Math.max(start, chart.bounds.from) : step === DAY ? start : Math.max(start, end - 7 * DAY)
   for (const series of matches) {
     const label = series.label ?? (load ? series.computer ?? "" : "")
     const days = groups.get(label) ?? new Map<number, TrendRow>()
     for (const point of series.values) {
-      if (point.at >= today + DAY || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
+      if (point.at > end || (point.at < start && (start === today || (point.until ?? 0) <= start))) continue
       const prior = days.get(point.at)
       const weight = chart.average ? point.samples : 1
       days.set(point.at, {
@@ -121,15 +124,36 @@ export const utcDay = (seconds: number) => new Date(seconds * 1000).toISOString(
 
 /** Name the start of a row: its day, and its hour in an hourly chart. */
 export const utcRow = (seconds: number, step: number) =>
-  step === HOUR ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
+  step < DAY ? `${utcDay(seconds)} ${new Date(seconds * 1000).toISOString().slice(11, 16)}` : utcDay(seconds)
 
-/** Export the visible table including empty observations and weekly interval ends. */
-export function telemetryCsv(rows: TrendRow[], step = DAY) {
+export interface TelemetryRange { from: number; to: number }
+
+/** Select export rows using their start and an exclusive upper bound. */
+export const exportRows = (rows: TrendRow[], range: TelemetryRange) =>
+  rows.filter(({ at }) => at >= range.from && at < range.to)
+
+/** Name the UTC column at the exported resolution. */
+const timeColumn = (step: number) => step === DAY ? "day_utc" : step === HOUR ? "hour_utc" : "minute_utc"
+
+/** Share the same column names and values between CSV and JSON. */
+export function telemetryRecords(rows: TrendRow[], step = DAY, range?: TelemetryRange) {
+  return (range ? exportRows(rows, range) : rows).map((row) => ({
+    [timeColumn(step)]: utcRow(row.at, step),
+    end_utc_exclusive: row.until === null ? null : utcDay(row.until),
+    series: row.label,
+    value: row.value,
+    observations: row.samples || null,
+  }))
+}
+
+/** Export the selected table including empty observations and weekly interval ends. */
+export function telemetryCsv(rows: TrendRow[], step = DAY, range?: TelemetryRange, unit?: string) {
+  const valueColumn = unit === GIB ? "value_gib" : "value"
   const quote = (s: string) => `"${s.replaceAll('"', '""')}"`
   return [
-    `${step === HOUR ? "hour" : "day"}_utc,end_utc_exclusive,series,value,observations`,
-    ...rows.map((row) => [
-      utcRow(row.at, step), row.until === null ? "" : utcDay(row.until), quote(row.label), row.value ?? "", row.samples || "",
+    `${timeColumn(step)},end_utc_exclusive,series,${valueColumn},observations`,
+    ...telemetryRecords(rows, step, range).map((row) => [
+      row[timeColumn(step)], row.end_utc_exclusive ?? "", quote(row.series), row.value ?? "", row.observations ?? "",
     ].join(",")),
   ].join("\r\n") + "\r\n"
 }

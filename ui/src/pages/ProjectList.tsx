@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { Progress } from "@/components/Progress"
 import { Button } from "@/components/ui/button"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import type { GroupsFile } from "@/data/groups"
+import { projectName, type GroupsFile } from "@/data/groups"
 import type { DeploymentCounts } from "@/data/deployment"
 import type { Item } from "@/data/plan"
 import type { Owner } from "@/data/useOwner"
@@ -15,13 +15,14 @@ import { OrderBar } from "./OrderBar"
 import { ProjectMark } from "./ProjectMark"
 import { useOrderEdit } from "./useOrderEdit"
 import { useRowDrag } from "./useRowDrag"
-import { WishList } from "./WishList"
+import { hiddenWishCounts, openWishCount, type WishRow } from "@/model/wishes"
+import { PageTitle } from "@/shell/PageTitle"
 
 const DASH = "–"
 
 /** Show the wishes, projects and Keeper deployment totals for this plan. */
-export function ProjectList({ items, groups, owner, deployment }: {
-  items: Item[]; groups: GroupsFile; owner: Owner; deployment: Map<string, DeploymentCounts>
+export function ProjectList({ items, groups, owner, deployment, wishes }: {
+  items: Item[]; groups: GroupsFile; owner: Owner; deployment: Map<string, DeploymentCounts>; wishes: Map<string, WishRow[]>
 }) {
   const { number, plural } = useFormats()
   const [finished, setFinished] = useState(false)
@@ -34,6 +35,8 @@ export function ProjectList({ items, groups, owner, deployment }: {
   const listed =
     status?.kind === "conflict" ? fullOrder(items, groups, order) : (draft?.order ?? savedOrder(order))
   const rows = orderRows(projectRows(items, groups), listed, groups)
+  const hidden = hiddenWishCounts(wishes, rows.map(({ name }) => name))
+  const hiddenTotal = hidden.reduce((sum, [, count]) => sum + count, 0)
   const active = rows.filter((r) => !r.finished)
   const rest = rows.filter((r) => r.finished)
   const drawn = active.map((r) => r.name)
@@ -63,7 +66,7 @@ export function ProjectList({ items, groups, owner, deployment }: {
   })
 
   const table = (list: ProjectRow[], label: string, moves: boolean) => (
-    <div className="md:overflow-hidden md:rounded-xl md:border md:bg-card md:shadow-xs">
+    <div className="md:overflow-hidden md:rounded-xl md:border md:bg-card">
       <Table aria-label={label} className="max-md:block">
         <TableHeader className="bg-muted/50 max-md:hidden">
           <TableRow>
@@ -80,7 +83,7 @@ export function ProjectList({ items, groups, owner, deployment }: {
         </TableHeader>
         <TableBody className="max-md:flex max-md:flex-col max-md:gap-3">
           {list.map((row, i) => (
-            <Row key={row.name} row={row} deployment={deployment.get(row.name)} move={moves ? controls(row, i) : null} />
+            <Row key={row.name} row={row} wishes={openWishCount(wishes.get(row.name))} deployment={deployment.get(row.name)} move={moves ? controls(row, i) : null} />
           ))}
         </TableBody>
       </Table>
@@ -89,11 +92,29 @@ export function ProjectList({ items, groups, owner, deployment }: {
 
   return (
     <div className={`mx-auto w-full max-w-5xl px-3 py-4 sm:px-6 sm:py-8 ${dragged ? "select-none" : ""}`}>
-      <WishList items={items} groups={groups} />
-      <h1 className="text-2xl font-semibold tracking-tight">Projects</h1>
-      <p className="mt-1 mb-4 text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
-      <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />
+      <div className="mb-3">
+        <PageTitle controls={<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <p className="text-sm text-muted-foreground">{plural(active.length, "project")} with work</p>
+          <OrderBar owner={owner} edit={edit} start={() => edit.start(fullOrder(items, groups, order))} />
+        </div>}>Projects</PageTitle>
+      </div>
       {active.length ? table(active, "Projects", movable) : <p className="text-sm text-muted-foreground">No project has open or running items.</p>}
+      {hiddenTotal > 0 && (
+        <details className="mt-2 text-sm text-muted-foreground">
+          <summary className="disclosure flex min-h-10 cursor-pointer items-center gap-2 focus-visible:outline-2 focus-visible:outline-ring">
+            {number(hiddenTotal)} wishes in hidden projects
+          </summary>
+          <ul className="pl-6">
+            {hidden.map(([project, count]) => (
+              <li key={project}>
+                <a href={hrefOf(projectRoute(project, { wishes: true }))} className="inline-flex min-h-10 min-w-10 items-center underline wrap-anywhere focus-visible:outline-2 focus-visible:outline-ring">
+                  {projectName(groups, project)} · {plural(count, "wish", "wishes")}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       {rest.length > 0 && (
         <>
           <Button variant="ghost" className="mt-4 h-10 gap-2" aria-expanded={finished} onClick={() => setFinished(!finished)}>
@@ -118,14 +139,14 @@ interface Move {
 }
 
 /** Keep deployment availability readable in both the table and the phone cards. */
-function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; deployment?: DeploymentCounts }) {
+function Row({ row, move, deployment, wishes }: { row: ProjectRow; wishes: number; move: Move | null; deployment?: DeploymentCounts }) {
   const { number } = useFormats()
   const deployed = deployedText(deployment, row.done)
   return (
     <TableRow
       data-testid="project-row"
       data-project={row.name}
-      className={`max-md:grid max-md:grid-cols-5 max-md:gap-y-2 max-md:rounded-xl max-md:border! max-md:bg-card max-md:p-3 max-md:shadow-xs ${move?.dragged ? "bg-muted! outline-2 -outline-offset-2 outline-ring" : ""}`}
+      className={`max-md:grid max-md:grid-cols-5 max-md:gap-y-2 max-md:rounded-xl max-md:border! max-md:bg-card max-md:p-3 ${move?.dragged ? "bg-muted! outline-2 -outline-offset-2 outline-ring" : ""}`}
     >
       {move && (
         <TableCell className="w-12 text-muted-foreground max-md:col-start-1 max-md:row-start-1 max-md:self-center max-md:p-0">
@@ -145,6 +166,7 @@ function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; de
       <TableCell
         className={`min-w-0 whitespace-normal max-md:row-start-1 max-md:self-center max-md:p-0 ${move ? "max-md:col-span-2 max-md:col-start-2" : "max-md:col-span-5"}`}
       >
+        <div className="flex flex-wrap items-center gap-x-2">
         <a
           href={hrefOf(projectRoute(row.name))}
           className="flex min-h-10 min-w-10 items-center gap-2 rounded-sm text-base font-medium break-all underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-sm"
@@ -152,6 +174,8 @@ function Row({ row, move, deployment }: { row: ProjectRow; move: Move | null; de
           <ProjectMark project={row.name} />
           {row.label}
         </a>
+          {wishes > 0 && <a href={hrefOf(projectRoute(row.name, { wishes: true }))} className="inline-flex min-h-10 min-w-10 items-center text-xs text-muted-foreground underline focus-visible:outline-2 focus-visible:outline-ring">{number(wishes)} {wishes === 1 ? "wish" : "wishes"}</a>}
+        </div>
         {row.paused !== null && (
           <span data-testid="paused" className="flex items-start gap-1 text-xs text-warn">
             <Pause className="mt-0.5 size-3 shrink-0" aria-hidden />
@@ -204,7 +228,7 @@ function Num({ label, id, title, children }: { label: string; id: string; title?
       data-label={label}
       className="text-right tabular-nums max-md:p-0 max-md:text-center max-md:text-sm max-md:whitespace-normal max-md:before:block max-md:before:text-xs max-md:before:text-muted-foreground max-md:before:content-[attr(data-label)]"
     >
-      <span data-testid={id} title={title} className={title && "cursor-help text-muted-foreground"}>
+      <span data-testid={id} title={title} className={`whitespace-nowrap ${title ? "cursor-help text-muted-foreground" : ""}`}>
         {children}
       </span>
     </TableCell>

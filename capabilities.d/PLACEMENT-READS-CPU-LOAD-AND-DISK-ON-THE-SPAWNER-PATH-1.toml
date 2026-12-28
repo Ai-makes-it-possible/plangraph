@@ -1,0 +1,2 @@
+["native writer CPU headroom admission"]
+documentation = "docs/placement-rules.md#cpu-headroom-at-writer-admission"

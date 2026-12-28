@@ -108,6 +108,23 @@ pub(super) fn example_input(path: &str) -> bool {
         )
 }
 
+/// Whether the path changes the Keeper batch graph, its hook, or the PostgreSQL tests that run it.
+fn keeper_batch_input(path: &str) -> bool {
+    [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/",
+        "rust/plangraph-cli/tests/keeper_batch_graph/",
+        "rust/plangraph-cli/tests/keeper_storage_schema/",
+    ]
+    .iter()
+    .any(|prefix| path.starts_with(prefix))
+        || matches!(
+            path,
+            "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+                | "rust/plangraph-cli/tests/keeper_storage_schema.rs"
+        )
+}
+
 /// Normalize path separators and redundant leading relative markers.
 fn normalize(path: &str) -> String {
     let path = path.replace('\\', "/");
@@ -229,7 +246,9 @@ pub(super) fn pr_suites(paths: Option<&[String]>, selected: [bool; 8]) -> [bool;
     let mut selected = budget(paths, selected);
     selected[6] = ui;
     let paths = paths.unwrap_or_default();
-    selected[1] = paths.iter().any(|path| example_input(path));
+    selected[1] = paths
+        .iter()
+        .any(|path| example_input(path) || keeper_batch_input(path));
     selected[5] = paths.iter().any(|path| page_input(path));
     selected
 }

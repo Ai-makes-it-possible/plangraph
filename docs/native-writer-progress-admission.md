@@ -16,6 +16,9 @@ A local batch that takes its own claim records its revision from the live Keeper
 The admission records the epochs the launcher acquired and reserves time to return
 them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
 use the existing lane guard and retain responsibility for their leases.
+When a queued writer reaches the destination and CPU admission refuses it, the
+child receipt carries the feeder launch's status path. The feeder follows the
+queue's child run ID and can return the reserved start to the item.
 
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
 receipt and its digest to the local launcher. The launcher matches the receipt to
@@ -25,7 +28,7 @@ the carried feeder cap under that lock. The owner compares item content across
 the claim and checks the granted epoch against the pick. A mismatch returns
 the launcher's claim and names the item. Native
 registration writes the run's `chain/pick.json` before exposing the run to
-lifecycle readers.
+lifecycle readers. If the destination CPU is busy, the registration keeps the owner receipt, writer place and exact Keeper epoch while it waits to release the supervisor.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
@@ -192,6 +195,9 @@ listed give no branch lanes.
 ### Claim before start
 
 Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+The launch computer checks [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
+just before a fresh start. A CPU refusal ends the attempt and returns grants
+acquired for that start.
 
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the

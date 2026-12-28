@@ -74,7 +74,7 @@ previous= data= verb= write_out=
 for arg do
     if [ "$previous" = --data ]; then data=$arg; fi
     if [ "$previous" = --write-out ]; then write_out=$arg; fi
-    case "$arg" in http://fixture.invalid/v1/*) verb=${arg##*/} ;; esac
+    case "$arg" in http://*/v1/*) verb=${arg##*/} ;; esac
     previous=$arg
 done
 # Two logins, as the Keeper sees them: the reading one sees every project and writes nothing,
@@ -326,12 +326,12 @@ esac
         self
     }
 
-    /// Use the CLI Cargo builds for the plangraph integration tests.
+    /// Use the CLI in its own crate. Other crates exercise the mechanical test entry.
     pub fn command(&self) -> Command {
-        let Some(program) = option_env!("CARGO_BIN_EXE_plangraph") else {
-            panic!("the CLI integration test requires Cargo's plangraph binary");
-        };
-        self.command_for(program.as_ref())
+        let program = std::env::var_os("NEXTEST_BIN_EXE_plangraph")
+            .or_else(|| option_env!("CARGO_BIN_EXE_plangraph").map(Into::into))
+            .expect("plangraph CLI test binary");
+        self.command_for(&program)
     }
 
     /// Start a child with fixture-owned state and no inherited runtime configuration.
@@ -346,7 +346,11 @@ esac
             .env("WSL_INTEROP", "fixture")
             .env("PLANGRAPH_HOST_NAME", self.host)
             .env("PLANGRAPH_ENV_FILE", self.at("fixture.env"))
-            .env("PG_URL", "http://fixture.invalid")
+            .env(
+                "PG_URL",
+                fs::read_to_string(self.at("keeper-url"))
+                    .unwrap_or_else(|_| "http://fixture.invalid".into()),
+            )
             .env("PG_TOKEN_FILE", self.at("token"))
             .env("PG_FEEDER_TOKEN_FILE", self.at("claim-token"))
             .env("FIXTURE_TIME", self.now.to_string());

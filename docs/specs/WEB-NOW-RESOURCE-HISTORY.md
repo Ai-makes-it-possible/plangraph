@@ -19,13 +19,18 @@ The controller's agents-view --write owns one private resource-history.json besi
 Each frame also holds, per computer, the listed agents with the role `implement` or `fix` in the state `running`, `waiting` or `blocked`. A computer that is not readable, has no agent list or could not read its run records gets no count, which is a gap and not a zero. Telemetry shows the hourly means; `resource-history.json` as published does not change.
 
 ## Call paths
-The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.
+The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route and Telemetry opens when a short resource range can use it. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.
 The connection audit reads `last_observed_at`, the newest included frame's Unix timestamp, to check history freshness.
 
-Now formats each track's lowest, median and highest values using the signed-in reader's profile language, with up to two fractional digits. If the profile has no supported language, the browser's default locale supplies the number format.
+## Card and Details
+
+Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A disk reading at or above 90 percent of the drive’s total uses the warning colour.
+
+Details uses cores for processor extents and the same GiB and TiB rule for memory and disk extents, machine totals and free space. Readings use the signed-in reader’s profile language or the browser’s default locale.
 
 ## Reuse
-Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same reusable gap-aware chart as Telemetry.
+
+Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same palette of metric kinds and gap-aware trend component as Telemetry.
 
 ## Tests
 resource_history::tests checks missing slots, unreachable hosts, bounds, retention and concurrent writers. The live-page release test reads the resource store under the fixture HOME and checks the switched release. ui/tests/resource-history.spec.ts checks the named computer join, a gap, bounds and the summary.

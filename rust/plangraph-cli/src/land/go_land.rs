@@ -3,7 +3,7 @@ use super::go_verify::{self, Evidence, Pins};
 use crate::ci_watch::github::{Gh, Github};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -22,7 +22,7 @@ struct Request {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Land {
+pub(super) struct Land {
     batch: String,
     approval: PathBuf,
     go_row: Option<PathBuf>,
@@ -153,6 +153,7 @@ fn run_request(home: &Path, repo: &Path, data: &[u8], apply: bool) -> Result<Val
         chrono::Utc::now().timestamp(),
         &mut |candidate| {
             merge(
+                home,
                 repo,
                 request
                     .land
@@ -165,7 +166,7 @@ fn run_request(home: &Path, repo: &Path, data: &[u8], apply: bool) -> Result<Val
 }
 
 /// Delegate to the guarded land command with an approval snapshot for the computed head.
-fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
+fn merge(home: &Path, repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
     if land.batch.len() > 48
         || !land
             .batch
@@ -217,9 +218,9 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
             "--approval",
         ])
         .arg(approval_file);
-    if evidence.keeper_schema.head > evidence.keeper_schema.base {
-        let row = land.go_row.as_deref().ok_or("missing migration GO row")?;
-        let row = std::fs::read_to_string(row).map_err(|e| format!("migration GO row: {e}"))?;
+    if evidence.keeper_schema.migration().is_some() {
+        let env = crate::env::configured_process()?;
+        let row = migration_row(home, &env, land, evidence, batch_pr, batch_head)?;
         if row.contains("EXCEPTION:main-red-fix") {
             return Err("computed landing requires green main".into());
         }
@@ -241,6 +242,62 @@ fn merge(repo: &Path, land: &Land, evidence: &Evidence) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// Find the approved batch binding in the selected decision source.
+pub(super) fn migration_row(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    land: &Land,
+    evidence: &Evidence,
+    batch_pr: u64,
+    batch_head: &str,
+) -> Result<String, String> {
+    use crate::decision_ledger::{self, Source};
+    if decision_ledger::source(home, env)? == Source::Log {
+        let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
+        return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
+    }
+    let (text, router_gos) = decision_ledger::read_go_document(home, env)?;
+    ledger_migration_row(&text, &router_gos, evidence, batch_pr, batch_head)
+}
+
+/// Find one active Keeper migration approval for the batch being landed and its exact head.
+pub(super) fn ledger_migration_row(
+    text: &str,
+    router_gos: &BTreeSet<String>,
+    evidence: &Evidence,
+    batch_pr: u64,
+    batch_head: &str,
+) -> Result<String, String> {
+    let retired = crate::decision_ledger::retired_ids(text);
+    let mut matching = crate::decision_ledger::active_lines(text, &retired).filter(|line| {
+        let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
+        if !crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
+            (scope == project || scope == evidence.repo) && router_gos.contains(&format!("D-{id}"))
+        }) {
+            return false;
+        }
+        let Some(statement) = line
+            .split('|')
+            .nth(3)
+            .map(str::trim)
+            .and_then(super::go_statement::statement)
+        else {
+            return false;
+        };
+        super::go_statement::binding(statement, &evidence.repo)
+            .is_some_and(|(pr, head)| pr == batch_pr && head == batch_head)
+            && super::go_statement::migration_field(statement)
+                == Ok(Some(evidence.keeper_schema.head))
+    });
+    let row = matching
+        .next()
+        .ok_or("Keeper document does not hold a migration GO bound to the batch PR and head; record that approval in the Keeper")?;
+    if matching.next().is_some() {
+        return Err("Keeper document holds multiple approved migration GO rows".into());
+    }
+    Ok(row.to_owned())
 }
 
 /// Bind the computed train as a recorded part of the pushed batch with the tested tree.

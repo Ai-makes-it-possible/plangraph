@@ -385,3 +385,6 @@ fn telemetry_setup_withholds_unusable_collector_file() {
         "{stderr}"
     );
 }
+
+#[path = "setup_components/telemetry_origin.rs"]
+mod telemetry_origin;

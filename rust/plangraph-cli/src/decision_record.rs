@@ -57,14 +57,7 @@ impl Request {
             ("--why", &self.why),
         ];
         for (label, value) in fields {
-            rows::plain_text(label, value)?;
-            // Readers that split on Unicode line breaks would cut the row.
-            if value
-                .chars()
-                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
-            {
-                return Err(format!("{label} must be one line"));
-            }
+            one_line(label, value, false)?;
         }
         let name = |c: char| c.is_ascii_alphanumeric() || "._-".contains(c);
         if !(1..=64).contains(&self.project.len()) || !self.project.chars().all(name) {
@@ -75,6 +68,21 @@ impl Request {
         }
         Ok(())
     }
+}
+
+/// Check a decision cell against both the table delimiter and readers' line boundaries.
+pub(crate) fn one_line(label: &str, value: &str, go: bool) -> Result<(), String> {
+    if !go {
+        rows::plain_text(label, value)?;
+    }
+    if value.contains('|')
+        || value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(format!("{label} must be one line without a table bar"));
+    }
+    Ok(())
 }
 
 /// The lines of the log that record D-`id`, outside code fences.
@@ -305,12 +313,40 @@ fn parse(args: &[String], data_repo: Option<String>) -> Result<Request, String> 
 
 /// `plangraph decision record`.
 pub fn run(env: &BTreeMap<String, String>, args: &[String]) -> i32 {
+    use crate::decision_ledger::{self, Source};
+    let home = decision_ledger::home(env);
+    let source = match decision_ledger::source(&home, env) {
+        Ok(source) => source,
+        Err(reason) => {
+            eprintln!("decision record: {reason}");
+            return 2;
+        }
+    };
+    let data_repo = match source {
+        Source::Log => env.get(DATA_REPO_ENV).cloned(),
+        Source::Keeper => Some(".".into()),
+    };
     let request = match args.split_first() {
-        Some((verb, rest)) if verb == "record" => parse(rest, env.get(DATA_REPO_ENV).cloned()),
+        Some((verb, rest)) if verb == "record" => parse(rest, data_repo),
         _ => Err(USAGE.to_owned()),
     };
     let (code, line) = match request {
-        Ok(request) => record(&request, &mut RealHost),
+        Ok(request) => {
+            let [project, text, by, why] = request.cells();
+            if let Err(reason) = request.validate() {
+                (2, reason)
+            } else {
+                decision_ledger::write(
+                    &home,
+                    env,
+                    source,
+                    [project, by, text, why, "decision"],
+                    || Ok(record(&request, &mut RealHost)),
+                    |saved| (0, format!("D-{} in the Keeper seq {}", saved.id, saved.seq)),
+                )
+                .unwrap_or_else(|reason| (1, reason))
+            }
+        }
         Err(reason) => (2, reason),
     };
     if code == 2 {

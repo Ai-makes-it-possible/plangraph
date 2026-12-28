@@ -3,6 +3,9 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
+mod pressure;
+pub use pressure::parse_pressure;
+pub(crate) use pressure::read_pressure;
 
 /// Default one-minute load per CPU above which a host yields new build jobs.
 pub const DEFAULT_CPU_LOAD_THRESHOLD: f64 = 0.8;
@@ -126,16 +129,9 @@ pub fn parse_loadavg(text: &str) -> Result<(f64, f64, f64), HostProbeError> {
     Ok((next()?, next()?, next()?))
 }
 
-/// Parse the percentage of time at least one task was stalled over the given PSI window.
-pub fn parse_pressure(text: &str, window: &str) -> Option<f64> {
-    text.lines()
-        .find_map(|line| line.strip_prefix("some "))?
-        .split_whitespace()
-        .filter_map(|field| field.split_once('='))
-        .find_map(|(key, value)| (key == window).then_some(value))?
-        .parse()
-        .ok()
-        .filter(|pressure| (0.0..=100.0).contains(pressure))
+/// Read and validate the Linux load averages at `proc_root`.
+pub(crate) fn read_loadavg(proc_root: &std::path::Path) -> Result<(f64, f64, f64), HostProbeError> {
+    parse_loadavg(&std::fs::read_to_string(proc_root.join("loadavg"))?)
 }
 
 pub(crate) fn parse_swap_in(text: &str) -> Option<u64> {
@@ -161,10 +157,7 @@ fn capacity_at(
     load_required: bool,
 ) -> Result<(MemInfo, [Option<f64>; 3]), HostProbeError> {
     let mem = parse_meminfo(&std::fs::read_to_string(proc_root.join("meminfo"))?)?;
-    let load = std::fs::read_to_string(proc_root.join("loadavg"))
-        .map_err(HostProbeError::from)
-        .and_then(|text| parse_loadavg(&text));
-    match load {
+    match read_loadavg(proc_root) {
         Ok((a, b, c)) => Ok((mem, [Some(a), Some(b), Some(c)])),
         Err(error) if load_required => Err(error),
         Err(_) => Ok((mem, [None; 3])),
@@ -255,13 +248,12 @@ fn probe_load_optional_at_with(
     Ok(reading)
 }
 
+/// Attach the optional counters used by host snapshots.
 fn add_pressure_and_swap(reading: &mut HostProbe, proc_root: &std::path::Path) {
     if cfg!(target_os = "linux") {
         let read = |name| std::fs::read_to_string(proc_root.join(name)).ok();
-        reading.psi_mem_avg10 =
-            read("pressure/memory").and_then(|text| parse_pressure(&text, "avg10"));
-        reading.psi_cpu_avg10 =
-            read("pressure/cpu").and_then(|text| parse_pressure(&text, "avg10"));
+        reading.psi_mem_avg10 = read_pressure(proc_root, "memory", "avg10").ok().flatten();
+        reading.psi_cpu_avg10 = read_pressure(proc_root, "cpu", "avg10").ok().flatten();
         reading.swap_in_pages = read("vmstat").and_then(|text| parse_swap_in(&text));
     }
 }

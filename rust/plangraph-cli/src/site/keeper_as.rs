@@ -134,7 +134,11 @@ fn preview_args(args: &[String]) -> Option<Vec<String>> {
 }
 
 /// Resolve the private credential path and time budget for either Keeper client.
-fn profile_env(home: &Path, cfg: &SiteConfig, role: &str) -> Result<(Env, Duration), String> {
+pub(crate) fn profile_env(
+    home: &Path,
+    cfg: &SiteConfig,
+    role: &str,
+) -> Result<(Env, Duration), String> {
     let profile =
         cfg.keeper.profiles.get(role).ok_or_else(|| {
             format!("site config has no keeper.profiles.{role} (needs token_file)")

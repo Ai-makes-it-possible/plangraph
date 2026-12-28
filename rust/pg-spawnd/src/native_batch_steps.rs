@@ -73,10 +73,15 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
         // A launch error before the runner takes over still belongs to the returned run.
+        let code = if crate::native_writer_cpu::reason(error).is_some() {
+            crate::native_writer_cpu::BATCH_EXIT_CODE
+        } else {
+            6
+        };
         if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
             let current = commands::read_record(&record_path)?;
             if current["status"] == "running" && current["ended"].is_null() {
-                commands::refuse_start(current, &record_path, 6, error.clone())?;
+                commands::refuse_start(current, &record_path, code, error.clone())?;
             }
         }
     } else {
@@ -422,7 +427,7 @@ fn configured_run<'a>(
     Ok((state, directory, id))
 }
 
-/// Validate a bound batch and reserve drives for its first activation.
+/// Validate a bound batch, sampling CPU before drive reservation if registration deferred it.
 fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
@@ -590,12 +595,29 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         let placement = commands::cargo_admission(record.get("cargo_build"), true, &record)?;
         record["cargo_build"] = json!(placement);
     } else {
+        // Registration saves `start: true` only after sampling CPU for an immediate start.
+        let sample_cpu = launched && request["start"] != true;
         let pin = request.get("cargo_build");
         let default = directory.join("worktree");
-        if let Err(reason) =
-            super::start_drives::reserve_drives(&state, &path, &mut record, pin, default)
-        {
-            commands::refuse_start(record, &path, 8, reason.clone())?;
+        if let Err(reason) = super::start_drives::reserve_drives(
+            &state,
+            &path,
+            &mut record,
+            pin,
+            default,
+            sample_cpu,
+        ) {
+            if crate::native_writer_cpu::reason(&reason).is_some() {
+                crate::lane_admit::fail_supervisor_start(
+                    &state,
+                    &path,
+                    &record,
+                    &reason,
+                    crate::lane_admit::supervisor_rollback_deadline(&record),
+                );
+            } else {
+                commands::refuse_start(record, &path, 8, reason.clone())?;
+            }
             return Err(reason);
         }
     }

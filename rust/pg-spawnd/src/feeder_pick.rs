@@ -64,6 +64,46 @@ pub(crate) fn publish(
     let receipt = pick.authorize(run).map_err(|error| error.to_string())?;
     chain_record::write(state, &receipt).map_err(|error| error.to_string())
 }
+
+/// Hold the named admission under its batch lock until CPU admission or the start cutoff.
+#[cfg(target_os = "linux")]
+pub(crate) fn wait_for_cpu(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    pick: &Receipt<Pick>,
+    deadline: std::time::Instant,
+) -> Result<(), String> {
+    use pg_worker_core::{host_launch::feeder_off, run::record_file::read_json};
+    use std::time::{Duration, Instant};
+
+    let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
+    let run = record["run_id"].as_str().ok_or("missing pick run ID")?;
+    while Instant::now() < deadline {
+        crate::lane_admit::check_starter(record)?;
+        if feeder_off(Path::new(&home)) {
+            return Err("kill_switch".into());
+        }
+        if chrono::Utc::now() >= pick.detail.expires {
+            return Err("pick_expired".into());
+        }
+        if !read_json(path).is_ok_and(|current| current == *record) {
+            return Err("writer registration changed while waiting for CPU".into());
+        }
+        if crate::native_writer_cpu::check().is_ok() {
+            return chain_record::read::<Admission>(state, run)
+                .map_err(|error| error.to_string())?
+                .filter(|receipt| receipt.common.state == "admitted")
+                .map(|_| ())
+                .ok_or_else(|| "launcher claim has been released".into());
+        }
+        std::thread::sleep(
+            Duration::from_millis(250).min(deadline.saturating_duration_since(Instant::now())),
+        );
+    }
+    Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into())
+}
+
 /// Carry the pick's original revision into admission after checking the claimant's item read.
 #[cfg(target_os = "linux")]
 pub(crate) fn revision(

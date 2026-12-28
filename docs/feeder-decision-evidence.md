@@ -56,6 +56,11 @@ also lists registered writer hosts without readings. An available request
 limits proposals to the ranked winner and refuses when no candidate qualifies.
 A missing request remains visible as unavailable placement evidence, with the
 ordinary local gates still determining the dry decision.
+The destination reads [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
+just before a fresh native start. A launch receipt reporting `cpu_short` or
+`cpu_load` settles as capacity and returns the reserved start budget to the item.
+For a queued start, the feeder follows the queue receipt to the refused child and matches
+the launch's status path before settling the reservation.
 
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.

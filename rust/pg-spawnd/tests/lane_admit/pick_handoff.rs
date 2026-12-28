@@ -105,6 +105,7 @@ case "$*" in
         printf '[{"provider":"codex","window_key":"w","remaining_percentage":80,"created_at":%s}]' "$FIXTURE_TIME" ;;
     *'cli spawn'*)
         [ "$PG_TOKEN_FILE" = "$FIXTURE_STATE/token" ] || exit 1
+        if [ -d "$HOME/owner-proc" ]; then export PLANGRAPH_PROC_ROOT="$HOME/owner-proc"; fi
         for arg; do case "$arg" in @*) cp "${arg#@}" "$HOME/card-at-spawn" ;; esac; done
         if [ -f "$HOME/compete-at-spawn" ]; then
             competitor="$FIXTURE_STATE/runs/run-competitor"
@@ -231,6 +232,7 @@ fn fixture_python_spawner() {
     std::process::exit(code);
 }
 
+/// Run the real feeder with an idle CPU sample until the test's destination override.
 fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
     let python = test_python::command();
     let test_bin = env::current_exe().unwrap();
@@ -240,6 +242,7 @@ fn feed(feeder: &Feeder, build: &Path, args: &[&str]) -> (i32, Value) {
         .collect();
     let mut command = feeder.command_for(test_bin.as_os_str());
     test_python::copy_command_env(&python, &mut command);
+    writer_proc::idle(&mut command);
     let state = feeder.at(".local/state/plangraph");
     configure_owner(&mut command, &state, KEY);
     command.env("PG_TOKEN_FILE", feeder.at("token")).env(
@@ -352,6 +355,23 @@ fn claim_service(feeder: &Feeder, socket: &str, outcome: &str) {
     }
 }
 
+/// Wait for the detached fixture supervisor to write its terminal record.
+fn wait_for_run_end(directory: &Path, feeder: &Feeder) {
+    let deadline = Instant::now() + Duration::from_secs(25);
+    loop {
+        let row = read_json(&directory.join("record.json")).unwrap();
+        if row["ended"].is_number() {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "{row}; {}",
+            spawn_diagnostic(feeder)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[test]
 fn a_named_local_start_runs_the_stored_batch_steps_once() {
     check_named_local_start(false);
@@ -430,15 +450,7 @@ fn check_named_local_start(maintain: bool) {
     if maintain {
         claim_service(&feeder, "renew.sock", "service-renewed");
     }
-    let deadline = Instant::now() + Duration::from_secs(25);
-    loop {
-        let row = read_json(&directory.join("record.json")).unwrap();
-        if row["ended"].is_number() {
-            break;
-        }
-        assert!(Instant::now() < deadline, "{row}");
-        std::thread::sleep(Duration::from_millis(20));
-    }
+    wait_for_run_end(&directory, &feeder);
     let stored = read_json(&saved.join("chain/pick.json")).unwrap();
     let owned = chain_record::read::<chain_record::Pick>(&state, run)
         .unwrap()
@@ -475,6 +487,77 @@ fn check_named_local_start(maintain: bool) {
     assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
     assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
     assert!(!feeder.at("ssh-called").exists());
+}
+
+/// Deferred admission holds one named pick and its epoch until the processor has room.
+#[test]
+fn a_named_pick_keeps_its_claim_while_waiting_for_cpu() {
+    let feeder = local_feeder();
+    let build = tempfile::tempdir().unwrap();
+    let (code, trial) = feed(
+        &feeder,
+        build.path(),
+        &["--dry-run", "--record-shadow", "--live-facts"],
+    );
+    assert_eq!(code, 0, "{trial}");
+    let id = trial["waiting_pick"]["id"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{trial}"));
+    let args = ["--start-pick", id];
+    let state = feeder.at(".local/state/plangraph");
+    fs::create_dir_all(feeder.at("owner-proc/pressure")).unwrap();
+    feeder.write("owner-proc/pressure/cpu", "some avg60=20.00 total=1\n");
+
+    let run = std::thread::scope(|scope| {
+        let start = scope.spawn(|| feed(&feeder, build.path(), &args));
+        let deadline = Instant::now() + Duration::from_secs(25);
+        let run =
+            loop {
+                if start.is_finished() {
+                    panic!(
+                        "named start returned under CPU pressure: {:?}; {}",
+                        start.join().unwrap(),
+                        spawn_diagnostic(&feeder)
+                    );
+                }
+                let page = lifecycle::page(&state, 0).unwrap();
+                if let Some(row) = page["rows"].as_array().unwrap().iter().find(|row| {
+                    row["phase"] == "queued" && row["chain"]["pick.json"]["batch_id"] == id
+                }) {
+                    break row["run_id"].as_str().unwrap().to_owned();
+                }
+                assert!(Instant::now() < deadline, "{page}");
+                std::thread::sleep(Duration::from_millis(20));
+            };
+        assert!(state.join("held").is_file());
+        let admission = chain_record::read::<chain_record::Admission>(&state, &run)
+            .unwrap()
+            .unwrap();
+        assert_eq!(admission.detail.epochs[KEY], 7);
+        let record = state.join("runs").join(&run).join("record.json");
+        assert!(read_json(&record).unwrap()["cargo_build"].is_null());
+        let (code, repeat) = feed(&feeder, build.path(), &args);
+        assert_eq!(code, 2, "{repeat}");
+        assert_eq!(repeat["reason"], "pick state busy");
+        assert!(state.join("held").is_file());
+        assert!(!state.join("released").exists());
+        assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+        feeder.write("owner-proc/pressure/cpu", "some avg60=0.00 total=1\n");
+        let (code, answer) = start.join().unwrap();
+        assert_eq!(code, 0, "{answer}; {}", spawn_diagnostic(&feeder));
+        assert_eq!(answer["run"]["run_id"], run);
+        let saved = chain_record::read::<chain_record::Admission>(&state, &run)
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.detail.epochs, admission.detail.epochs);
+        run
+    });
+
+    let directory = state.join("runs").join(run);
+    wait_for_run_end(&directory, &feeder);
+    assert!(directory.join("batch-steps.json").is_file());
+    assert_eq!(fs::read_to_string(state.join("claims")).unwrap(), "claim\n");
+    assert_eq!(fs::read_to_string(feeder.at("spawns")).unwrap(), "spawn\n");
 }
 
 /// A hand writer that appears after feeder judgment consumes the spawner's canary place.

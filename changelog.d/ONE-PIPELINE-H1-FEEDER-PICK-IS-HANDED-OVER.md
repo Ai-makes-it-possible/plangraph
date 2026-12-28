@@ -5,3 +5,4 @@ The timer and named start share the fleet reader. The named start inherits the r
 Trial routing continues within its candidate limit when the selected writer cannot run a named pick. Recovery recognizes supervisor release from the launcher's receipt even when the journal was busy at handoff.
 The trial checks candidate specs and house rules against the exact launch commit, caps its work separately from the ordinary shadow, and closes a waiting pick when its own route or independent review is unavailable.
 A first named dispatch requires the Keeper revision saved at selection, including when an edit restored the item content.
+When the destination CPU is busy at registration, a named start holds its pick, writer place, and Keeper epoch while waiting to start the same run.

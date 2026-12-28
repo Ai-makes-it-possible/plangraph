@@ -1,4 +1,9 @@
 use std::process::Command;
+#[cfg(unix)]
+use test_python::cargo_manifest;
+#[cfg(unix)]
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 
 #[test]
 fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
@@ -49,19 +54,17 @@ fn readiness_rejects_a_cargo_target_blocked_by_a_file() {
 /// A pressure hold refuses builds without reporting a writable target as unwritable.
 #[test]
 fn startup_writability_reports_a_writable_target_during_a_build_hold() {
-    use pg_worker_core::disk_pressure::{record_with, Limits};
+    use pg_worker_core::disk_pressure::{record, Limits};
     use std::collections::BTreeMap;
 
     let fixture = tempfile::tempdir().unwrap();
     let state = fixture.path().join("state");
     let target = fixture.path().join("cache").join("target");
-    record_with(
+    record(
         &state,
         10,
         BTreeMap::from([(7, 4)]),
         Limits::new(5, 10, 15).unwrap(),
-        true,
-        |_| Ok(()),
     )
     .unwrap();
     let command = || {
@@ -167,7 +170,8 @@ fn work_disk_cli_and_native_writer_name_the_unavailable_mount() {
     let binary = env!("CARGO_BIN_EXE_pg-spawnd");
     let command = || {
         let mut cmd = Command::new(binary);
-        cmd.env("HOME", temp.path())
+        writer_proc::idle(&mut cmd)
+            .env("HOME", temp.path())
             .env("XDG_CONFIG_HOME", temp.path().join("config"))
             .env("PLANGRAPH_WORKTREE_MOUNTS", &mount)
             .env_remove("PLANGRAPH_DISK_MIN_FREE_PERCENT");
@@ -273,7 +277,7 @@ fn native_admission_consults_target_profile_without_service_environment() {
     )
     .unwrap();
     let invoke = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        writer_proc::idle(&mut Command::new(env!("CARGO_BIN_EXE_pg-spawnd")))
             .args(args)
             .env("HOME", root)
             .env("XDG_CONFIG_HOME", root.join("config"))

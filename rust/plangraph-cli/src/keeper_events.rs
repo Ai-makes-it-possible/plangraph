@@ -75,6 +75,39 @@ impl Client {
         self.get_within(path, CLIENT_LIMIT)
     }
 
+    /// Send an authenticated JSON request to a Keeper write verb.
+    pub(crate) fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, String> {
+        let mut response = self
+            .agent
+            .post(format!("{}/{path}", self.url))
+            .header("Authorization", format!("Bearer {}", self.token.trim()))
+            .config()
+            .http_status_as_error(false)
+            .build()
+            .send_json(body)
+            .map_err(request_error)?;
+        let status = response.status();
+        if !status.is_success() {
+            let details = response.body_mut().read_json::<Value>().ok();
+            let reason = details
+                .as_ref()
+                .and_then(|json| json["msg"].as_str())
+                .unwrap_or("request refused");
+            return Err(format!(
+                "Keeper returned HTTP {}: {reason}",
+                status.as_u16()
+            ));
+        }
+        response
+            .body_mut()
+            .read_json()
+            .map_err(|_| "invalid keeper response".into())
+    }
+
     /// Read with a shorter limit than the client's own.
     pub(crate) fn get_within<T: serde::de::DeserializeOwned>(
         &self,

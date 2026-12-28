@@ -9,6 +9,7 @@ import { secondsSince, SKEW_S } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
 import { historyOf, narrow, type Narrowing, type Past } from "@/model/history"
+import { PageTitle } from "@/shell/PageTitle"
 import { Parts } from "./Parts"
 import { PORTION, type PastView } from "./pastView"
 import { PastAnswer } from "./PastAnswer"
@@ -51,10 +52,7 @@ export function HistoryPage({ items, groups, owner, now, view: [view, setView], 
 
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-3 py-4 sm:px-6 sm:py-8">
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight">Questions</h1>
-        <Parts history />
-      </header>
+      <PageTitle controls={<Parts history />}>Questions</PageTitle>
       {loading && (
         <p role="status" data-testid="past-loading" className="text-sm text-muted-foreground">
           Older entries are still loading.

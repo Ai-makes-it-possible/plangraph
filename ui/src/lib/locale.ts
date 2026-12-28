@@ -1,7 +1,7 @@
 import { createContext, useContext } from "react"
-import { basicNumber, day, duration, instant, plural, stamp } from "./format"
+import { day, duration, instant, plural, stamp, storageNumber } from "./format"
 
-/** An absent or unsupported saved locale keeps the page's usual formats. */
+/** Use the browser's number locale when the saved language is absent or unsupported. */
 export function supportedLocale(value: string | null): string | undefined {
   if (!value) return undefined
   try {
@@ -11,14 +11,11 @@ export function supportedLocale(value: string | null): string | undefined {
   }
 }
 
-/** Format numbers and absolute timestamps for a supported profile language. */
+/** Format numbers in the profile or browser locale and localise timestamps for a saved language. */
 export function formats(locale?: string) {
-  const integer = locale && new Intl.NumberFormat(locale)
-  const decimal = locale && new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
-  const number = (value: number, digits?: number) => {
-    const format = digits === 1 ? decimal : integer
-    return format ? format.format(value) : basicNumber(value, digits)
-  }
+  const integer = new Intl.NumberFormat(locale)
+  const decimal = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })
+  const number = (value: number, digits?: number) => (digits === 1 ? decimal : integer).format(value)
   const measure = new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format
   const calendar = locale && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeZone: "UTC" })
   const clock = locale && new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" })
@@ -32,6 +29,10 @@ export function formats(locale?: string) {
     locale,
     number,
     measure,
+    storageNumber: storageNumber(locale),
+    significant: new Intl.NumberFormat(locale, { maximumSignificantDigits: 3 }).format,
+    axisDate: new Intl.DateTimeFormat(locale ?? "en-GB", { day: "numeric", month: "short", timeZone: "UTC" }).format,
+    axisTime: new Intl.DateTimeFormat(locale ?? "en-GB", { hour: "2-digit", minute: "2-digit", timeZone: "UTC" }).format,
     date,
     time: (value: string) => locale && Number.isFinite(instant(value)) ? `${date(value)} UTC` : stamp(value),
     duration: (seconds: number) => duration(seconds, number),
