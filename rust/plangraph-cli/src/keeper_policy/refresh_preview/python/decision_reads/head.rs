@@ -248,7 +248,7 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
 }
 
 /// Pin the Git log at the tip returned by the current fetch.
-fn read_origin<'py>(
+pub(in crate::keeper_policy::refresh_preview::python) fn read_origin<'py>(
     py: &'py Python,
     adapter: &Object<'py>,
 ) -> Result<std::result::Result<Document<'py>, &'static str>> {

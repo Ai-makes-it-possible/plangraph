@@ -1,1 +1,3 @@
 - Keeper checks every local and remote-tracking branch in large checkouts. Merge-close refreshes fetch all origin heads and prune stale origin tracking branches. Each merge-close lane check lists branches again and refuses the close when the listing fails or an unmerged matching branch uses an unaccepted name.
+- Native automatic merge close compares the prepared branch listing with a fresh local listing inside the write. A PR-less merge that cites a decision must prove it from origin before the write opens.
+- Keeper treats a native Git branch listing with diagnostics as unknown. Git can report success after skipping a broken ref.

@@ -16,11 +16,17 @@ merged count. Open PRs and stale premises can still block a claim.
 Automatic closes and manual closes that check all work or use a seat waiver use
 lane evidence. A merge-close refresh of `origin` fetches all branch heads and
 prunes stale origin tracking branches. Each lane check lists local and
-remote-tracking branches afresh, including the proof rechecked in the write
-transaction. A malformed or failed listing, or an unmerged matching branch
-outside Keeper's accepted ref syntax, leaves lane evidence unknown.
+remote-tracking branches afresh. Native automatic close repeats the local
+listing in the write transaction and defers the close if any ref differs from
+the listing used to prepare its proof. A malformed or failed listing, a Git
+diagnostic about the listing, or an unmerged matching branch outside Keeper's
+accepted ref syntax leaves lane evidence unknown.
 
 ## Plain merges without a pull request
+
+An automatic close that relies on a decision cited by a PR-less merge reads
+that decision from origin for the close attempt, before the write transaction.
+An unreadable origin document leaves the merge unproved.
 
 A peer project can let its plain merges land items. See
 [Plain merge evidence](site-config.md#plain-merge-evidence) for the switch, the

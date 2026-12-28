@@ -1,4 +1,7 @@
 //! Use the committed view for preparation and borrow the writer only at Store transaction entry.
+mod decisions;
+mod lanes;
+
 use super::{
     batch::{invoke, method},
     delivery::refused,
@@ -13,16 +16,24 @@ static FROZEN: MethodDef = method(c"native_merge_frozen_fact", frozen_fact);
 static UNBIND: MethodDef = method(c"native_merge_unbind_reader", unbind);
 
 const WRITER_FIELDS: [&str; 4] = ["conn", "_read_gen", "_writing", "_audit"];
+const DECISIONS: &str = "_landing_decisions";
 
-const APPLY_HOOKS: [&str; 5] = [
+const APPLY_HOOKS: [&str; 7] = [
     "_write",
     "_auto_close_one",
     "_deploy_pending_result",
     "_merged_auto_proofs",
     "_merged_cited_parts",
+    "_lane_merge_decision",
+    "_landing_evidence",
 ];
 
 impl Python {
+    /// Reject partial lane listings in both Keeper reads and automatic close proofs.
+    pub(super) fn bind_merge_lane_listings(&self) -> Result<()> {
+        lanes::install(self)
+    }
+
     /// Identify Stores with the split between selection and transaction entry.
     pub(in super::super) fn split_close(&self, store: &Object<'_>) -> Result<bool> {
         self.module("builtins")?
@@ -60,6 +71,7 @@ impl Python {
         view: &Object<'py>,
         principal: &Object<'py>,
     ) -> Result<()> {
+        self.bind_merge_lane_listings()?;
         let state = self.dict()?;
         let write = self.arguments(&[server, view, principal, &state, &view.attr("_write")?])?;
         view.set("_write", &self.scoped_callable(&WRITE, &write)?)?;
@@ -68,6 +80,8 @@ impl Python {
             ("_deploy_pending_result", &PENDING),
             ("_merged_auto_proofs", &FROZEN),
             ("_merged_cited_parts", &FROZEN),
+            ("_lane_merge_decision", &decisions::SNAPSHOT),
+            ("_landing_evidence", &decisions::SNAPSHOT),
         ] {
             let payload = self.arguments(&[view, &state, &view.attr(name)?, &self.text(name)?])?;
             view.set(name, &self.scoped_callable(callback, &payload)?)?;
@@ -113,10 +127,16 @@ fn restore_field<'py>(
 /// Keep immutable evidence local to a single candidate, including refusal paths.
 unsafe extern "C" fn candidate(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, data, args| {
+        let view = data.tuple_at(0)?;
         let state = data.tuple_at(1)?;
+        let fields = view.attr("__dict__")?;
+        let previous = fields.method("copy", &[])?;
+        let none = py.module("builtins")?.attr("None")?;
         state.method("__setitem__", &[&py.text("item")?, &args.tuple_at(1)?])?;
-        data.tuple_at(2)?
-            .forward_preserving_error(&args, || state.method("clear", &[]).map(|_| ()))
+        data.tuple_at(2)?.forward_preserving_error(&args, || {
+            state.method("clear", &[])?;
+            restore_field(py, &fields, &previous, DECISIONS, &none)
+        })
     })
 }
 
@@ -139,7 +159,7 @@ unsafe extern "C" fn pending(payload: Raw, args: Raw) -> Raw {
     })
 }
 
-/// During revalidation reuse exactly the prepared Git facts for the same pin and PR heads.
+/// Revalidate the lane listing before using a prepared Git proof in the transaction.
 unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
     invoke(payload, args, |py, data, args| {
         let (view, state, original, name) = (
@@ -158,23 +178,32 @@ unsafe extern "C" fn frozen_fact(payload: Raw, args: Raw) -> Raw {
             return Ok(None);
         };
         let builtins = py.module("builtins")?;
-        let cited = if py.decode(&name)? == "_merged_cited_parts" {
-            builtins.method("tuple", &[&args.tuple_at(1)?])?
-        } else {
+        let automatic = py.decode(&name)? == "_merged_auto_proofs";
+        let cited = if automatic {
             builtins.attr("None")?
+        } else {
+            builtins.method("tuple", &[&args.tuple_at(1)?])?
         };
         let identity = py.arguments(&[&name, &key, &project, &head, &cited])?;
+        let writing = state.method("get", &[&py.text("writing")?])?.truth()?;
         if state.method("__contains__", &[&identity])?.truth()? {
+            if automatic && writing && !lanes::unchanged(py, &state)? {
+                return refused(py, "evidence_unverified", "unmerged_work_or_lanes_unknown");
+            }
             return state.method("__getitem__", &[&identity]).map(Some);
         }
-        if state.method("get", &[&py.text("writing")?])?.truth()? {
+        if writing {
             return refused(
                 py,
                 "conflict",
                 "merge close evidence changed before the write",
             );
         }
-        let fact = original.forward_preserving_error(&args, || Ok(()))?;
+        let fact = if automatic {
+            lanes::prepare(&state, &original, &args)?
+        } else {
+            original.forward_preserving_error(&args, || Ok(()))?
+        };
         if let Some(fact) = &fact {
             state.method("__setitem__", &[&identity, fact])?;
         }

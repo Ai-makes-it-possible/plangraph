@@ -39,7 +39,10 @@ the [lift reference](keeper/lift.md).
 `plangraph keeper-policy question-report` lists the open questions that lack a part.
 
 The native merge scan uses a post-fetch branch listing to warm hosted lane
-evidence. Each automatic close lane check reads the current branch listing.
+evidence. Native automatic apply compares a fresh local listing under the write
+lock with the listing used to prepare the lane proof. A change defers the item
+to the next pass. The origin fetch and decision read finish before the write
+transaction opens.
 
 ## Registered deployment hosts
 

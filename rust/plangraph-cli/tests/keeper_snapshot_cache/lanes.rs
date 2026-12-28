@@ -97,28 +97,45 @@ pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
         }
         let run = git.getattr("_run")?.unbind();
         let attempt = AtomicUsize::new(0);
+        let prefix = format!("refs/heads/unrelated {main}\n");
         let fail_listing = PyCFunction::new_closure(py, None, None, move |args, kwargs| {
             let run = run.bind(args.py());
             let command = args.get_item(1)?.extract::<Vec<String>>()?;
             if command.first().is_some_and(|arg| arg == "for-each-ref") {
-                if attempt.fetch_add(1, Ordering::Relaxed) == 0 {
-                    let output = args.py().import("types")?.call_method0("SimpleNamespace")?;
-                    output.setattr("returncode", 0)?;
-                    output.setattr("stdout", "refs/heads/unrelated missing-object-id\n")?;
-                    return Ok(output.unbind());
+                match attempt.fetch_add(1, Ordering::Relaxed) {
+                    0 => {
+                        let output = args.py().import("types")?.call_method0("SimpleNamespace")?;
+                        output.setattr("returncode", 0)?;
+                        output.setattr("stdout", "refs/heads/unrelated missing-object-id\n")?;
+                        return Ok(output.unbind());
+                    }
+                    1 => {
+                        return run
+                            .call1((
+                                args.get_item(0)?,
+                                ["for-each-ref", "--fixture-invalid-option"],
+                            ))
+                            .map(Bound::unbind);
+                    }
+                    _ => {
+                        let timeout = args
+                            .py()
+                            .import("subprocess")?
+                            .call_method1("TimeoutExpired", (command, 1, prefix.as_bytes()))?;
+                        return Err(PyErr::from_value(timeout));
+                    }
                 }
-                return run
-                    .call1((
-                        args.get_item(0)?,
-                        ["for-each-ref", "--fixture-invalid-option"],
-                    ))
-                    .map(Bound::unbind);
             }
             run.call(args, kwargs).map(Bound::unbind)
         })?;
         git.setattr("_run", fail_listing)?;
         assert_eq!(lanes("demo:NO-LANE")?, None, "malformed ref listing");
         assert_eq!(lanes("demo:NO-LANE")?, None, "failed ref listing");
+        assert_eq!(
+            lanes("demo:NO-LANE")?,
+            None,
+            "timed out after partial output"
+        );
         Ok(())
     })
     .unwrap();

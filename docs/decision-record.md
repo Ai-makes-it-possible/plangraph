@@ -59,6 +59,9 @@ Authority checks require a complete document. Ledger commands and landing author
 the router profile in `site.toml` when both `PG_URL` and `PG_TOKEN_FILE` are unset.
 Process settings override `plangraph.env`. Set both values for an explicit login, and
 use a credential with full decision visibility for a landing authority check.
+Native automatic merge close reads its decision document from origin for each
+close attempt that uses decision evidence. An unreadable origin cannot prove a
+merge that cites a decision in place of a pull request.
 
 ## Switch the decision source
 
