@@ -155,6 +155,50 @@ fn queue_fixture_programs_are_compiled_in_one_place_and_handed_over() {
     }
 }
 
+/// The hosted build sees the same Python setup and PATH as both fixture test steps.
+#[test]
+fn hosted_fixture_build_and_tests_share_python_and_path() {
+    let wf = workflow();
+    let list = steps(&wf["jobs"][FIXTURES]);
+    let index = |field: &str, value: &str| {
+        list.iter()
+            .position(|step| step[field] == value)
+            .unwrap_or_else(|| panic!("no step with {field} = {value}"))
+    };
+    let python = index("uses", "actions/setup-python@v5");
+    let build = index("name", "Build PostgreSQL fixtures");
+    let [keeper, spawner] = TESTS.map(|name| index("name", name));
+    assert!(
+        python < build && build < keeper && build < spawner,
+        "fixture steps must set up Python, build, then run the tests"
+    );
+    assert!(list[python]["if"].is_null());
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    fs::create_dir(dir.join("rust")).unwrap();
+    let env = [("PATH", "/usr/bin:/bin"), ("FIXTURE_SOURCE", "--locked")];
+    let print_path = "command -p printenv PATH";
+    let inherited = replay(print_path, &dir, &env);
+    let expected = format!("{}:{inherited}", dir.join("rust/target/debug").display());
+    for step in [list[build], list[keeper], list[spawner]] {
+        let command = step["with"]["command"].as_str().unwrap();
+        let (before_cargo, _) = command.split_once("cargo ").unwrap();
+        let (prelude, _) = before_cargo.rsplit_once('\n').unwrap();
+        let prelude = prelude
+            .lines()
+            .skip_while(|line| line.trim() != "cd rust")
+            .collect::<Vec<_>>()
+            .join("\n");
+        let actual = replay(&format!("{prelude}\n{print_path}"), &dir, &env);
+        assert_eq!(
+            actual, expected,
+            "{} must set PATH from the Rust directory before invoking Cargo",
+            step["name"]
+        );
+    }
+}
+
 /// Both test steps run what the job took: the pool's programs inside the namespace, or its own build.
 #[test]
 fn queue_fixture_tests_run_the_programs_the_job_selected() {

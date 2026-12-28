@@ -3,21 +3,36 @@ use serde_json::json;
 use std::fs;
 
 #[test]
-fn closing_round_spawn_budget_covers_the_placed_writer_and_transport() {
+fn only_batches_without_supplied_epochs_register_on_linux() {
     let card = json!({"batch_steps":{},"claim_epochs":null});
-    let mac = spawn_budget_for(&card, Some("macos")).unwrap();
-    let linux = spawn_budget_for(&card, Some("linux")).unwrap();
-    assert!(mac > Duration::from_secs(720));
-    assert!(mac < linux);
-    assert!(linux > Duration::from_secs(810));
-    assert_eq!(spawn_budget_for(&card, None).unwrap(), linux);
-
+    assert!(claims_at_launch(&card, "linux"));
+    assert!(!claims_at_launch(&card, "macos"));
     let supplied = json!({"batch_steps":{},"claim_epochs":{"demo:ONE":7}});
-    assert_eq!(spawn_budget_for(&supplied, Some("linux")).unwrap(), mac);
-    assert_eq!(spawn_budget_for(&supplied, None).unwrap(), linux);
-    assert_eq!(
-        spawn_budget_for(&json!({}), None).unwrap(),
-        spawn_adapter_budget(false)
+    assert!(!claims_at_launch(&supplied, "linux"));
+    assert!(!claims_at_launch(&json!({}), "linux"));
+}
+
+/// A host hint carried by a local adapter cannot look like an incoming dispatch.
+#[test]
+fn batch_placement_ignores_a_local_host_marker_without_dispatch_reason() {
+    const FIXTURE: &str = "PG_TEST_BATCH_LOCAL_HOST_MARKER";
+    if std::env::var_os(FIXTURE).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                std::thread::current().name().unwrap(),
+                "--nocapture",
+            ])
+            .env(FIXTURE, "1")
+            .env("PLANGRAPH_PLACED_HOST", "fixture")
+            .env_remove("PLANGRAPH_PLACEMENT_REASON")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    assert!(
+        check_batch_placement(&json!({"batch_steps":{}}), Some("fixture"), None, false).is_ok()
     );
 }
 
@@ -31,7 +46,7 @@ fn admit_with(
         Option<&str>,
     ) -> Result<bool, pg_spawnd::lane_guard::Refusal>,
 ) -> Result<Args, ToolError> {
-    super::admit_with(state, args, Instant::now() + DIRECT_LIMIT, keeper)
+    super::admit_with(state, args, None, keeper)
 }
 
 /// Refuse an empty writer roster before any local state or Keeper admission is needed.
@@ -198,19 +213,13 @@ fn keyless_postgres_request_probes_the_checkout_root() {
     let subdir = repo.path().join("subdir");
     fs::create_dir(&subdir).unwrap();
     let card = json!({"requires_postgres_test_fixture":true});
-    check_postgres_fixture(
-        Some(&subdir),
-        &card,
-        &[],
-        Instant::now() + DIRECT_LIMIT,
-        |project| {
-            assert_eq!(
-                project.canonicalize().unwrap(),
-                repo.path().canonicalize().unwrap()
-            );
-            Status::Present
-        },
-    )
+    check_postgres_fixture(Some(&subdir), &card, &[], None, |project| {
+        assert_eq!(
+            project.canonicalize().unwrap(),
+            repo.path().canonicalize().unwrap()
+        );
+        Status::Present
+    })
     .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
 }
 

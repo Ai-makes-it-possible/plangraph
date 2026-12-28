@@ -101,12 +101,14 @@ type Result<T> = std::result::Result<T, String>;
 
 type SourceReads = BTreeMap<&'static str, mpsc::Receiver<Result<Observation>>>;
 
+/// Collect a bounded observation from each configured source.
 fn scan(
     config: &Arc<Config>,
     keeper: &Arc<crate::keeper_events::Client>,
     state: &mut Checkpoint,
     directory: &std::path::Path,
     pending: &mut SourceReads,
+    decisions: &Result<crate::site::config::Keeper>,
 ) -> Result<()> {
     let deadline = Instant::now() + Duration::from_secs(20);
     for &source in SOURCES {
@@ -120,9 +122,10 @@ fn scan(
             let (sender, receiver) = mpsc::channel();
             let config = Arc::clone(config);
             let keeper = Arc::clone(keeper);
+            let decisions = decisions.clone();
             entry.insert(receiver);
             std::thread::spawn(move || {
-                let _ = sender.send(sources::read(source, &config, &keeper, cursor));
+                let _ = sender.send(sources::read(source, &config, &keeper, cursor, decisions));
             });
         }
     }
@@ -155,7 +158,12 @@ fn scan(
                 events.extend(rows);
                 failed
             }
-            Err(_) => true,
+            Err(error) => {
+                if source == "decisions" {
+                    eprintln!("state: {source}: {error}");
+                }
+                true
+            }
         };
         bookmark.failures = if failed {
             bookmark.failures.saturating_add(1)
@@ -264,6 +272,7 @@ pub fn run(home: &std::path::Path, env: &Env, args: &[String]) -> Result<()> {
     }
 }
 
+/// Follow the role and gather observations with its effective environment.
 fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<()> {
     let config_path = config_path(home, env, role);
     let config = load_config(&config_path, role)?;
@@ -300,7 +309,16 @@ fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<
         ) {
             eprintln!("state: {role} quota refresh: {error}");
         }
-        scan(&config, &keeper, &mut state, &directory, &mut pending)?;
+        let decision_home = crate::decision_ledger::home(env);
+        let decisions = crate::decision_ledger::config(&decision_home, env).map(|site| site.keeper);
+        scan(
+            &config,
+            &keeper,
+            &mut state,
+            &directory,
+            &mut pending,
+            &decisions,
+        )?;
         if once {
             return Ok(());
         }
@@ -309,87 +327,8 @@ fn collect(home: &std::path::Path, env: &Env, role: &str, once: bool) -> Result<
 }
 
 #[cfg(test)]
-fn fixture(root: &std::path::Path) -> Config {
-    serde_json::from_value(json!({
-        "role":"routing", "principal":"routing-reader", "directory":root,
-        "inbox":root.join("inbox"), "transcript":root.join("session.jsonl"),
-        "session_id":"session", "data_repo":root, "decision_base":"a".repeat(40),
-        "github_repo":"example/demo", "github_since":"2026-01-01T00:00:00Z",
-        "quota":root.join("quota.json"), "item_keys":["demo:A"],
-        "lease_margin_seconds":600
-    }))
-    .unwrap()
-}
+use sources::fixture;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_rewritten_role_config_moves_the_collector_to_the_new_session() {
-        let dir = tempfile::tempdir().unwrap();
-        let old = fixture(dir.path());
-        let path = dir.path().join("routing.json");
-        let write = |session: &str, transcript: &std::path::Path| {
-            let mut doc = json!({
-                "role":"routing", "principal":"routing-reader", "directory":dir.path(),
-                "inbox":dir.path().join("inbox"), "transcript":transcript, "session_id":session,
-                "data_repo":dir.path(), "decision_base":"a".repeat(40),
-                "github_repo":"example/demo", "github_since":"2026-01-01T00:00:00Z",
-                "quota":dir.path().join("quota.json"), "item_keys":["demo:A"],
-                "lease_margin_seconds":600
-            });
-            doc["principal"] = json!("other-principal-after-start");
-            std::fs::write(&path, doc.to_string()).unwrap();
-        };
-        let state = dir.path().join("state");
-        write("session", &dir.path().join("session.jsonl"));
-        assert!(follow_session(&old, &path, dir.path(), &state).is_none());
-        let moved = dir.path().join(".claude/projects/-elsewhere");
-        std::fs::create_dir_all(&moved).unwrap();
-        std::fs::write(moved.join("next-2.jsonl"), "").unwrap();
-        write("next-2", &dir.path().join("gone/next-2.jsonl"));
-        let followed = follow_session(&old, &path, dir.path(), &state).unwrap();
-        assert_eq!(followed.session_id, "next-2");
-        assert_eq!(followed.transcript, moved.join("next-2.jsonl"));
-        assert_eq!(
-            followed.principal, "routing-reader",
-            "authorization is not re-read"
-        );
-        write("../bad", &dir.path().join("x/../bad.jsonl"));
-        assert!(follow_session(&old, &path, dir.path(), &state).is_none());
-    }
-
-    #[test]
-    fn a_replacement_adopted_later_reaches_the_collector_through_the_launch_record() {
-        let dir = tempfile::tempdir().unwrap();
-        let old = fixture(dir.path());
-        let path = dir.path().join("routing.json");
-        // The role file still names the old session: the launcher could not resolve the new one.
-        let mut doc = json!({
-            "role":"routing", "principal":"routing-reader", "directory":dir.path(),
-            "inbox":dir.path().join("inbox"), "transcript":dir.path().join("session.jsonl"),
-            "session_id":"session", "data_repo":dir.path(), "decision_base":"a".repeat(40),
-            "github_repo":"example/demo", "github_since":"2026-01-01T00:00:00Z",
-            "quota":dir.path().join("quota.json")
-        });
-        doc["item_keys"] = json!(["demo:A"]);
-        std::fs::write(&path, doc.to_string()).unwrap();
-        let state = dir.path().join("state");
-        std::fs::create_dir_all(state.join("launch")).unwrap();
-        let record = state.join("launch/routing.json");
-        std::fs::write(&record, r#"{"session_id":null,"cwd":"/work/b"}"#).unwrap();
-        assert!(follow_session(&old, &path, dir.path(), &state).is_none());
-        // The watchdog adopts the replacement and commits it to the launch record.
-        std::fs::write(&record, r#"{"session_id":"adopted-3","cwd":"/work/b"}"#).unwrap();
-        let followed = follow_session(&old, &path, dir.path(), &state).unwrap();
-        assert_eq!(followed.session_id, "adopted-3");
-        let adopted = dir.path().join(".claude/projects/-work-b/adopted-3.jsonl");
-        assert_eq!(followed.transcript, adopted);
-        // The role file on disk carries both fields, so a restarted collector reads them too.
-        let disk: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(disk["session_id"], "adopted-3");
-        assert_eq!(disk["transcript"], json!(adopted));
-        assert_eq!(disk["principal"], "routing-reader");
-    }
-}
+#[path = "collector_tests.rs"]
+mod tests;

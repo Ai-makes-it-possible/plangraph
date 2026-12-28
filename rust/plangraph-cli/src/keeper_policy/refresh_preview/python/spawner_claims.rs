@@ -1,20 +1,22 @@
 //! Bind ordinary spawner lease requests to the run recorded at the claim epoch.
 mod items;
 
+use super::super::CLAIM_RUN_ENV;
 use super::{
     batch::{invoke, keywords, method},
     claim_activity::previously_claimed,
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-pub(super) use items::{check, legacy_item};
+pub(super) use items::legacy_item;
 use pg_worker_core::run::record::{valid_item_key, valid_run_id};
 use std::cell::RefCell;
 
-const RUN_ENV: &str = "PG_CLAIM_RUN_ID";
 const LEASE_ONLY: &str = "spawner leases authorize claim, renewal and release only";
-static WRITE: MethodDef = keywords(c"native_spawner_lease_request", write);
-static REQUEST: MethodDef = keywords(c"native_spawner_write_gate", request);
+const RUN_REQUIRED: &str = "spawner lease requests require a valid run_id";
+const INVALID_BODY: &str = "expected a JSON object and a string item key when supplied";
+const ENABLED_MARKER: &str = "_native_spawner_claims_enabled";
+static REQUEST: MethodDef = keywords(c"native_spawner_lease_request", request);
 static DENY: MethodDef = method(c"native_spawner_write_refusal", deny);
 static ROLE: MethodDef = method(c"native_spawner_lease_role", require_role);
 static PREPARE: MethodDef = method(c"native_spawner_lease_preflight", prepare);
@@ -64,26 +66,41 @@ impl Drop for Restore {
     }
 }
 
+/// Read the Keeper startup setting. An absent setting leaves the lease right closed.
+pub(super) fn enabled(py: &Python, config: &Object<'_>) -> Result<bool> {
+    config
+        .method(
+            "get",
+            &[&py.text("spawner_claims_enabled")?, &py.json(&false)?],
+        )?
+        .decode_json::<bool>()
+        .map_err(|_| "spawner_claims_enabled must be a boolean".into())
+}
+
 /// Keep the preflight projection inside the existing project and spec checks.
 pub(super) fn install_preflight(py: &Python, store: &Object<'_>) -> Result<()> {
     py.bind_method(store, "_prepare_claim", &PREPARE)
+}
+
+/// Retain the run fence on existing claims if Keeper restarts with issuance disabled.
+pub(super) fn install_lease_fences(py: &Python, store: &Object<'_>) -> Result<()> {
+    for name in ["_renew_lease", "_release_claim"] {
+        py.bind_method(store, name, &items::LEASE_WRITE)?;
+    }
+    Ok(())
 }
 
 /// Add run checks at the existing write seams before opening the HTTP listener.
 pub(super) fn install(py: &Python, store: &Object<'_>) -> Result<()> {
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     py.bind_method(&handler, "_request_write", &REQUEST)?;
-    py.bind_method(&handler, "_write", &WRITE)?;
-    for (name, hook) in [
-        ("_commit_claim", &COMMIT),
-        ("_append", &APPEND),
-        ("_release_claim", &items::RELEASE),
-    ] {
+    for (name, hook) in [("_commit_claim", &COMMIT), ("_append", &APPEND)] {
         py.bind_method(store, name, hook)?;
     }
     let require = py.scoped_callable(&ROLE, &store.attr("_require_role")?)?;
     let descriptor = py.module("builtins")?.method("staticmethod", &[&require])?;
-    store.set("_require_role", &descriptor)
+    store.set("_require_role", &descriptor)?;
+    store.set(ENABLED_MARKER, &py.json(&true)?)
 }
 
 /// Preserve existing bus, receipt and operational telemetry rights.
@@ -102,15 +119,41 @@ fn other_write(name: &str) -> bool {
     )
 }
 
-/// Reject item and lease mutations outside the run-bound verbs before replay or dispatch.
+/// Audit invalid spawner writes and bind the run before replay or dispatch.
 unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let principal = args.tuple_at(3)?;
+        if !is_spawner(py, &principal)? {
+            return original.forward_keywords(&args, kwargs);
+        }
         let verb = args.tuple_at(1)?;
         let name = py.decode(&verb)?;
-        if is_spawner(py, &principal)? && Verb::from_name(&name).is_none() && !other_write(&name) {
-            return refuse_write(py, &args, &verb, &principal);
+        let Some(kind) = Verb::from_name(&name) else {
+            if other_write(&name) {
+                return original.forward_keywords(&args, kwargs);
+            }
+            return refuse_write(py, &args, &verb, &principal, LEASE_ONLY);
+        };
+        let body = args.tuple_at(2)?;
+        let builtins = py.module("builtins")?;
+        if !is_dict(&builtins, &body)? {
+            return refuse_write(py, &args, &verb, &principal, RUN_REQUIRED);
         }
+        let raw = body.method("get", &[&py.text("run_id")?])?;
+        let run_id = if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
+            py.decode(&raw)?
+        } else {
+            String::new()
+        };
+        if !valid_run_id(&run_id) {
+            return refuse_write(py, &args, &verb, &principal, RUN_REQUIRED);
+        }
+        let lease = Lease {
+            principal: principal.value as usize,
+            verb: kind,
+            run_id,
+        };
+        let _restore = Restore(LEASE.replace(Some(lease)));
         original.forward_keywords(&args, kwargs)
     })
 }
@@ -121,6 +164,7 @@ fn refuse_write<'py>(
     args: &Object<'py>,
     verb: &Object<'py>,
     principal: &Object<'py>,
+    reason: &str,
 ) -> Result<Option<Object<'py>>> {
     let body = args.tuple_at(2)?;
     let builtins = py.module("builtins")?;
@@ -144,7 +188,12 @@ fn refuse_write<'py>(
             }
         }
     }
-    let denial = py.text(if malformed { "validation" } else { "forbidden" })?;
+    let (code, message) = if malformed {
+        ("validation", INVALID_BODY)
+    } else {
+        ("forbidden", reason)
+    };
+    let denial = py.arguments(&[&py.text(code)?, &py.text(message)?])?;
     let callback = py.scoped_callable(&DENY, &denial)?;
     args.tuple_at(0)?
         .attr("server")?
@@ -155,14 +204,10 @@ fn refuse_write<'py>(
 
 /// Raise the classification inside the Store's audited callback.
 unsafe extern "C" fn deny(code: Raw, args: Raw) -> Raw {
-    invoke(code, args, |py, code, _| {
-        let code = py.decode(&code)?;
-        let message = if code == "validation" {
-            "expected a JSON object and a string item key when supplied"
-        } else {
-            LEASE_ONLY
-        };
-        refused(py, &code, message)
+    invoke(code, args, |py, denial, _| {
+        let code = py.decode(&denial.tuple_at(0)?)?;
+        let message = py.decode(&denial.tuple_at(1)?)?;
+        refused(py, &code, &message)
     })
 }
 
@@ -182,7 +227,7 @@ fn is_string(builtins: &Object<'_>, value: &Object<'_>) -> Result<bool> {
 
 /// Carry the explicit launch run through the native Keeper CLI's existing transport.
 pub(super) fn install_client(py: &Python) -> Result<()> {
-    if std::env::var_os(RUN_ENV).is_some() {
+    if std::env::var_os(CLAIM_RUN_ENV).is_some() {
         let cli = py.module("plangraph.keeper.cli_verbs")?;
         cli.set("write", &py.scoped_callable(&CLIENT, &cli.attr("write")?)?)?;
     }
@@ -193,55 +238,10 @@ pub(super) fn install_client(py: &Python) -> Result<()> {
 unsafe extern "C" fn client(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if Verb::from_name(&py.decode(&args.tuple_at(1)?)?).is_some() {
-            let run_id = std::env::var(RUN_ENV).map_err(|_| "invalid Keeper claim run ID")?;
+            let run_id = std::env::var(CLAIM_RUN_ENV).map_err(|_| "invalid Keeper claim run ID")?;
             args.tuple_at(2)?
                 .method("__setitem__", &[&py.text("run_id")?, &py.text(&run_id)?])?;
         }
-        original.forward_keywords(&args, kwargs)
-    })
-}
-
-/// Scope the run to one authenticated request after the idempotency replay check.
-unsafe extern "C" fn write(original: Raw, args: Raw, kwargs: Raw) -> Raw {
-    invoke(original, args, |py, original, args| {
-        let verb = args.tuple_at(1)?;
-        let name = py.decode(&verb)?;
-        let principal = args.tuple_at(3)?;
-        let lease = if is_spawner(py, &principal)? {
-            if let Some(verb) = Verb::from_name(&name) {
-                let body = args.tuple_at(2)?;
-                let builtins = py.module("builtins")?;
-                if !is_dict(&builtins, &body)? {
-                    return original.forward_keywords(&args, kwargs);
-                }
-                let raw = body.method("get", &[&py.text("run_id")?])?;
-                let run_id =
-                    if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
-                        py.decode(&raw)?
-                    } else {
-                        String::new()
-                    };
-                if !valid_run_id(&run_id) {
-                    return refused(
-                        py,
-                        "forbidden",
-                        "spawner lease requests require a valid run_id",
-                    );
-                }
-                Some(Lease {
-                    principal: principal.value as usize,
-                    verb,
-                    run_id,
-                })
-            } else if other_write(&name) {
-                None
-            } else {
-                return refuse_write(py, &args, &verb, &principal);
-            }
-        } else {
-            None
-        };
-        let _restore = Restore(LEASE.replace(lease));
         original.forward_keywords(&args, kwargs)
     })
 }

@@ -3,7 +3,7 @@
 use crate::errors::ToolError;
 use pg_worker_core::run::record::{run_dir, valid_run_id};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io, path::Path, time::Duration};
 
 #[path = "records_inventory.rs"]
 mod inventory;
@@ -211,14 +211,44 @@ pub(crate) fn read_record(state: &Path, run_id: &Value) -> Result<Value, ToolErr
         .filter(|id| valid_run_id(id))
         .ok_or_else(|| ToolError::Value("unknown run id".into()))?;
     let record = read_local_record(state, id)?;
-    if has_remote_receipt(&record)
-        && (record["status"] == "running"
-            || record["ended"].is_null()
-            || record["receipt_outstanding"] == true)
-    {
+    if has_remote_receipt(&record) && (record["status"] == "running" || record["ended"].is_null()) {
         return crate::placement::owner_control(state, &record, "result");
     }
     Ok(record)
+}
+
+/// Save a new receipt under the record lock, keeping any already published record.
+pub(crate) fn save_initial_receipt(
+    state: &Path,
+    directory: &Path,
+    record: &Value,
+    budget: Duration,
+) -> io::Result<Value> {
+    use pg_worker_core::lockfile::{lock_private, LockError};
+    use pg_worker_core::run::{
+        lifecycle,
+        record_file::{read_json, ReadError},
+        record_io::ensure_private_dir,
+    };
+    let path = directory.join("record.json");
+    ensure_private_dir(directory)?;
+    let _lock =
+        lock_private(&directory.join("record.json.lock"), budget).map_err(|error| match error {
+            LockError::Timeout => io::Error::new(io::ErrorKind::TimedOut, error),
+            LockError::Io(error) => error,
+        })?;
+    lifecycle::recover(state)?;
+    match read_json(&path) {
+        Ok(saved) => Ok(saved),
+        Err(ReadError::Missing) => {
+            lifecycle::publish(state, &path, record)?;
+            Ok(record.clone())
+        }
+        Err(ReadError::Invalid) => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid run record",
+        )),
+    }
 }
 
 /// Runs whose full result is fetched by the overflow adapter.
@@ -266,10 +296,11 @@ fn mcp_receipt(record: &Value, state: &Path) -> Value {
         ("head_sha", &record["final_head"]),
         (
             "reason",
-            record
-                .get("error")
-                .filter(|error| error.is_string())
-                .unwrap_or(&record["reason"]),
+            if record["registration_starter_pid"].is_u64() && record["error"].is_string() {
+                &record["error"]
+            } else {
+                &record["reason"]
+            },
         ),
         ("fetch_cmd", &record["fetch_cmd"]),
         ("seat_group", &record["seat_group"]),

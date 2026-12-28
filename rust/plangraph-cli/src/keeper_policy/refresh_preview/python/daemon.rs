@@ -1,15 +1,52 @@
 //! Bind the native merge endpoint after the original Keeper server is ready.
 use super::{
-    batch::{invoke, method},
-    Object, Python, Raw, Result,
+    batch::{invoke, keywords, method},
+    Api, Object, Python, Raw, Result,
 };
 use serde::Serialize;
 use serde_json::{json, Value};
+use std::marker::PhantomData;
 
 static READY: super::MethodDef = method(c"native_merge_ready", ready);
 static CONTROL: super::MethodDef = method(c"native_merge_control", control);
 static RECORD_FAILURE: super::MethodDef = method(c"native_merge_scan_failure", record_scan_failure);
 static SIGNAL_HANDLERS: super::MethodDef = method(c"native_signal_handlers", signals);
+static VERIFY_DECISIONS: super::MethodDef =
+    keywords(c"native_verify_decisions_at_start", verify_decisions);
+
+/// Bind Store hooks before spawning the HTTP thread and invoking the daemon's ready callback.
+pub fn run_keeper_daemon(
+    config: &pyo3::Bound<'_, pyo3::PyAny>,
+    settings: &pyo3::Bound<'_, pyo3::PyAny>,
+) -> Result<i32> {
+    let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    let config = py.object(config.clone().into_ptr().cast(), "use Keeper config")?;
+    let settings = py.object(settings.clone().into_ptr().cast(), "use Keeper settings")?;
+    py.bind_store_rules()?;
+    let store = py.module("plangraph.keeper.store")?.attr("Store")?;
+    let data = config.attr("_data")?;
+    let spawner_claims = super::spawner_claims::enabled(&py, &data)?;
+    if spawner_claims {
+        super::spawner_claims::install_preflight(&py, &store)?;
+    }
+    py.bind_spec_gate(&store, &data)?;
+    super::decision_rows::install(&py, &config)?;
+    super::decision_reads::install(&py, &config)?;
+    let api = py.module("plangraph.keeper.api")?;
+    let serve = py.scoped_callable(&VERIFY_DECISIONS, &api.attr("make_server")?)?;
+    api.set("make_server", &serve)?;
+    super::http_errors::install(&py)?;
+    super::project_access::install(&py, &store)?;
+    super::dep_audit::install(&py, &store)?;
+    super::claim_activity::install(&py, &store, &data)?;
+    super::batch_graph::install(&py)?;
+    super::spawner_claims::install_lease_fences(&py, &store)?;
+    if spawner_claims {
+        super::spawner_claims::install(&py, &store)?;
+    }
+    let ready = py.daemon_ready(&settings)?;
+    py.call_daemon(&config, &ready)
+}
 
 impl Python {
     /// Wrap the function of `module` that takes the signals, so that they stay recorded.
@@ -32,24 +69,13 @@ impl Python {
         self.scoped_callable(&READY, settings)
     }
 
-    /// Run the installed daemon. Its `ready` callback comes after the HTTP thread started, so
-    /// the Store rules and the spec gate are bound on the Store class before.
+    /// Start the installed daemon from the interpreter initialized by the CLI.
     pub(in super::super) fn run_daemon(
         &self,
         config: &Object<'_>,
         settings: &Object<'_>,
     ) -> Result<i32> {
-        self.bind_store_rules()?;
-        let store = self.module("plangraph.keeper.store")?.attr("Store")?;
-        super::spawner_claims::install_preflight(self, &store)?;
-        self.bind_spec_gate(&store, &config.attr("_data")?)?;
-        super::http_errors::install(self)?;
-        super::project_access::install(self, &store)?;
-        super::dep_audit::install(self, &store)?;
-        super::claim_activity::install(self, &store, &config.attr("_data")?)?;
-        super::batch_graph::install(self)?;
-        super::spawner_claims::install(self, &store)?;
-        self.call_daemon(config, &self.daemon_ready(settings)?)
+        pyo3::Python::attach(|py| run_keeper_daemon(&config.to_bound(py), &settings.to_bound(py)))
     }
 
     /// Run the daemon until it stops, with the sender of a signal recorded ahead of its handlers.
@@ -137,6 +163,57 @@ impl Python {
     }
 }
 
+/// Check both directions of the source change after the daemon has acquired the schema lock.
+unsafe extern "C" fn verify_decisions(original: Raw, args: Raw, kwargs: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        super::super::deployment::verify_decisions(py, &args.tuple_at(1)?)?;
+        original.forward_keywords(&args, kwargs)
+    })
+}
+
+/// The native startup path must validate the source before the server can bind a listener.
+#[cfg(all(test, unix))]
+#[test]
+fn native_server_creation_checks_the_decision_source() {
+    use super::super::daemon::test_support::{interpreter_for, start_daemon_without_serving};
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "native_server_creation_checks_the_decision_source",
+    ) else {
+        return;
+    };
+    start_daemon_without_serving(&py);
+    let config = py
+        .module("types")
+        .unwrap()
+        .method("SimpleNamespace", &[])
+        .unwrap();
+    config
+        .set(
+            "_data",
+            &py.json(&json!({"decision_source":"invalid"})).unwrap(),
+        )
+        .unwrap();
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let api = py.module("plangraph.keeper.api").unwrap();
+    let ready = api
+        .attr("make_server")
+        .unwrap()
+        .call_preserving_error(&[&none, &config], || Ok(()))
+        .unwrap();
+    assert!(ready.is_none(), "server creation skipped source validation");
+    let (_, error, _) = py.take_exception().unwrap();
+    let message = py
+        .module("builtins")
+        .unwrap()
+        .method("str", &[&error])
+        .unwrap();
+    assert!(py
+        .decode(&message)
+        .unwrap()
+        .contains("decision_source must be log or keeper"));
+}
+
 /// Install native processing after the authenticated Keeper server is ready.
 unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
     invoke(settings, args, |py, settings, args| {
@@ -145,7 +222,7 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         let store = server.attr("store")?;
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
-        // Fixtures can invoke ready directly. In the daemon, run_daemon has already
+        // Fixtures can invoke ready directly. In the daemon, run_keeper_daemon has already
         // bound the Store rules beneath the batch hooks.
         #[cfg(test)]
         if store.attr_or_none("_native_batch_graph_installed")?.value == none.value {
@@ -172,7 +249,6 @@ unsafe extern "C" fn ready(settings: Raw, args: Raw) -> Raw {
         super::review_return::install(py)?;
         super::lift::install(py, &raw.decode_json()?)?;
         super::request_rss::install(py)?;
-        super::decision_reads::install(py)?;
         super::pr_list::install(py)?;
         let settings: Value = settings.decode_json()?;
         if let Some(path) = settings["ready_file"].as_str() {

@@ -46,9 +46,6 @@ unsafe extern "C" fn renew(original: Raw, args: Raw) -> Raw {
         let store = args.tuple_at(0)?;
         let principal = args.tuple_at(1)?;
         let item = args.tuple_at(2)?;
-        if !super::spawner_claims::check(py, &store, &principal, &item)? {
-            return Ok(None);
-        }
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
             return Ok(None);
         };

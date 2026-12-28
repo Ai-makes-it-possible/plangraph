@@ -35,6 +35,8 @@ use std::{
 
 pub(super) use daemon::serve;
 
+const CLAIM_RUN_ENV: &str = "PG_CLAIM_RUN_ID";
+
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
 pub(super) fn run(args: &[String]) -> i32 {
     let Some(mut options) = Options::parse(args) else {
@@ -104,7 +106,7 @@ fn preview(options: &Options, ledger: Option<&Ledger>) -> Result<bool> {
     let result = (|| {
         validate_prefix(&py, &sys, &interpreter)?;
         py.bind_delivery_gate()?;
-        let session = Session::new(&py, &options.store, &config)?;
+        let session = Session::new(&py, &options.store, &config, true)?;
         let mut scope = session.refresh(options, ledger, true)?;
         let counters = py.decode(&capture.method("getvalue", &[])?)?;
         let mut timing = Timing::parse(&counters)?;
@@ -165,7 +167,7 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
     let py = match installation::load(&executable) {
         Ok(py) => py,
         Err(reason)
-            if std::env::var_os("PG_CLAIM_RUN_ID").is_none()
+            if std::env::var_os(CLAIM_RUN_ENV).is_none()
                 && crate::site::keeper_as::compatibility_client_verb(rest) =>
         {
             use std::os::unix::process::CommandExt;
@@ -207,8 +209,8 @@ impl<'py> Session<'py> {
         })
     }
 
-    /// Prepare a private Store and bind the daemon's committed-read and refresh methods.
-    fn new(py: &'py Python, store: &Path, config: &Value) -> Result<Self> {
+    /// Prepare a private Store, with decision wrappers only for a standalone interpreter.
+    fn new(py: &'py Python, store: &Path, config: &Value, standalone: bool) -> Result<Self> {
         let builtins = py.module("builtins")?;
         let none = builtins.attr("None")?;
         let no = builtins.attr("False")?;
@@ -221,6 +223,9 @@ impl<'py> Session<'py> {
                 let value = json.method("loads", &[&py.text(&value.to_string())?])?;
                 cfg.set(name, &value)?;
             }
+        }
+        if standalone && python::decision_rows::source(py, &cfg)? == "keeper" {
+            python::decision_reads::install(py, &cfg)?;
         }
         let adapters = config_module.method("verifier_context", &[&cfg])?;
         let store = py.module("plangraph.keeper.store")?.attr("Store")?.call(
@@ -366,3 +371,5 @@ impl<'py> Session<'py> {
 pub fn bind_embedded_snapshot_cache(_python: pyo3::Python<'_>) -> Result<()> {
     python::bind_embedded_snapshot_cache()
 }
+
+pub use python::run_keeper_daemon;

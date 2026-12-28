@@ -95,20 +95,33 @@ fn rows(text: &str) -> Vec<Row<'_>> {
     rows
 }
 
-/// The decisions a later row supersedes, corrects, withdraws or replaces.
-fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
-    static OWN: OnceLock<Regex> = OnceLock::new();
+/// Each target named by a retirement verb, including the rest of a coordinated list.
+pub(crate) fn retirement_targets(cell: &str) -> impl Iterator<Item = &str> {
     static LATER: OnceLock<Regex> = OnceLock::new();
     static ID: OnceLock<Regex> = OnceLock::new();
-    let own = regex(
-        &OWN,
-        r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-([0-9]+)\b",
-    );
     let later = regex(
         &LATER,
         r"(?i)\b(?:supersedes|corrects|withdraws|replaces)\s+(D-[0-9]+\b(?:(?:\s*(?:,\s*and|,|and|&|/|\+))\s*D-[0-9]+\b)*)",
     );
     let number = regex(&ID, r"[0-9]+");
+    later
+        .captures_iter(cell)
+        .filter_map(|found| found.get(1))
+        .flat_map(move |ids| number.find_iter(ids.as_str()).map(|id| id.as_str()))
+}
+
+/// Resolve retirement against the decision cells outside code blocks in this document.
+pub(crate) fn retired_ids(text: &str) -> BTreeSet<u64> {
+    retired(&rows(text))
+}
+
+/// The decisions a later row supersedes, corrects, withdraws or replaces.
+fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
+    static OWN: OnceLock<Regex> = OnceLock::new();
+    let own = regex(
+        &OWN,
+        r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-([0-9]+)\b",
+    );
     let mut retired = BTreeSet::new();
     for &Row { id, cell, .. } in rows {
         if let Some(found) = own.captures(cell) {
@@ -116,14 +129,11 @@ fn retired(rows: &[Row<'_>]) -> BTreeSet<u64> {
                 retired.insert(id);
             }
         }
-        for found in later.captures_iter(cell) {
-            retired.extend(
-                number
-                    .find_iter(&found[1])
-                    .filter_map(|older| older.as_str().parse::<u64>().ok())
-                    .filter(|older| *older < id),
-            );
-        }
+        retired.extend(
+            retirement_targets(cell)
+                .filter_map(|older| older.parse::<u64>().ok())
+                .filter(|older| *older < id),
+        );
     }
     retired
 }

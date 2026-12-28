@@ -5,8 +5,6 @@ use std::cell::RefCell;
 struct Fake {
     items: Vec<Value>,
     sent: RefCell<Vec<Vec<(String, u64)>>>,
-    sent_run_ids: RefCell<Vec<Value>>,
-    role: &'static str,
     refuse: &'static str,
     /// The renewal call with this index gets no reply.
     lose: Option<usize>,
@@ -19,8 +17,6 @@ impl Fake {
         Self {
             items,
             sent: RefCell::default(),
-            sent_run_ids: RefCell::default(),
-            role: "l1",
             refuse: "",
             lose: None,
             answer: None,
@@ -31,12 +27,10 @@ impl Fake {
 impl Transport for Fake {
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
         match verb {
-            "whoami?fmt=json" => Ok(json!({"name":"plan-order","role":self.role})),
+            "whoami?fmt=json" => Ok(json!({"name":"plan-order","role":"l1"})),
             "snapshot?fmt=json" => Ok(json!({"items":self.items})),
             "heartbeat_batch" => {
-                let body = body.unwrap();
-                self.sent_run_ids.borrow_mut().push(body["run_id"].clone());
-                let claims: Vec<(String, u64)> = body["claims"]
+                let claims: Vec<(String, u64)> = body.unwrap()["claims"]
                     .as_array()
                     .unwrap()
                     .iter()
@@ -66,80 +60,6 @@ impl Transport for Fake {
             other => panic!("unexpected call {other}"),
         }
     }
-}
-
-/// PID-less fleet writers prove liveness through their live sessions.
-#[test]
-fn claim_heartbeat_renews_a_respawned_fleet_claim_for_the_original_run() {
-    let root = tempfile::tempdir().unwrap();
-    let env = Env::from([("PATH".into(), root.path().display().to_string())]);
-    let sessions = lanes::sessions_dir(root.path(), &env);
-    std::fs::create_dir_all(&sessions).unwrap();
-    pg_worker_core::executable_test_support::write_ready_script(
-        root.path(),
-        "claude",
-        "#!/bin/sh\nprintf '%s' '[{\"sessionId\":\"live\",\"state\":\"working\"}]'\n",
-    );
-    for role in ["writer", "repair"] {
-        let mut keeper = Fake::new(vec![claim("demo:A", 1, "plan-order", LEASE)]);
-        keeper.role = "spawner";
-        let mut proof = Proof::default();
-        let mut replacement = run_row("run-replacement", "fixture-label", "running");
-        replacement["run_kind"] = json!("fleet-session");
-        replacement["role"] = json!(role);
-        replacement["keeper_owned_epochs"] = json!({"demo:A":1});
-        replacement["keeper_claim_run_id"] = json!("run-original");
-        std::fs::write(
-            sessions.join("replacement.json"),
-            json!({"name":role,"session_name":format!("{role}-0001"),"host":"fixture","batch_admitted":true,
-                "session_id":"live","run_id":"run-replacement"})
-            .to_string(),
-        )
-        .unwrap();
-        hand_runs(root.path(), &env, &mut proof);
-        listed_runs(Ok(json!({"runs":[replacement]})), &mut proof);
-        let (report, code) = tick(&keeper, proof, &allowed(), now());
-        assert_eq!(code, 0, "{role}: {report}");
-        assert_eq!(
-            *keeper.sent_run_ids.borrow(),
-            [json!("run-original")],
-            "{role}"
-        );
-        assert_eq!(report["items"][0]["outcome"], "renewed", "{role}");
-    }
-}
-
-/// Renew only epochs from the original live run and group writes by that run.
-#[test]
-fn claim_heartbeat_renews_spawner_claims_with_the_owning_run() {
-    let mut keeper = Fake::new(vec![
-        claim("demo:A", 1, "plan-order", LEASE),
-        claim("demo:B", 2, "plan-order", LEASE),
-        claim("demo:C", 3, "plan-order", LEASE),
-    ]);
-    keeper.role = "spawner";
-    let mut proof = Proof::default();
-    for (id, key, epoch) in [
-        ("run-wrong", "demo:A", 2),
-        ("run-alpha", "demo:A", 1),
-        ("run-beta", "demo:B", 2),
-        ("run-stale", "demo:C", 4),
-    ] {
-        let mut row = run_row(id, key, "running");
-        row["keeper_owned_epochs"][key] = json!(epoch);
-        add_runs(vec![row], &mut proof, true);
-    }
-    let (report, code) = tick(&keeper, proof, &allowed(), now());
-    assert_eq!(code, 0, "{report}");
-    assert_eq!(
-        *keeper.sent_run_ids.borrow(),
-        [json!("run-alpha"), json!("run-beta")]
-    );
-    assert_eq!(
-        *keeper.sent.borrow(),
-        [vec![("demo:A".into(), 1)], vec![("demo:B".into(), 2)]]
-    );
-    assert_eq!(outcomes(&report)["demo:C"], "inactive");
 }
 
 const LEASE: &str = "2027-01-15T10:00:00Z";

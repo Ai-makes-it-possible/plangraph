@@ -5,6 +5,163 @@ use crate::keeper_outbox::part_credit::{digest, VERB};
 use pg_worker_core::review_split::part_delivery_id;
 use serde_json::{json, Value};
 
+/// A new Keeper configuration leaves spawner claims disabled.
+#[test]
+fn postgres_spawner_claims_are_off_by_default() {
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_claims_are_off_by_default",
+        |fixture| {
+            check_disabled(fixture, json!({}));
+        },
+    );
+}
+
+/// An explicit false setting also leaves the legacy lease authorization in place.
+#[test]
+fn postgres_spawner_claims_can_be_explicitly_disabled() {
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_claims_can_be_explicitly_disabled",
+        |fixture| {
+            check_disabled(fixture, json!({"spawner_claims_enabled":false}));
+        },
+    );
+}
+
+/// Check that the new right stays closed while legacy claims are accepted.
+fn check_disabled(fixture: &Fixture<'_>, config: Value) {
+    super::start_daemon_with_rules_without_serving(fixture.py, &config);
+    let login = spawner(fixture);
+    for (verb, body) in [
+        ("claim", json!({"key":KEY,"run_id":FIRST})),
+        ("claim_batch", json!({"keys":[KEY],"run_id":FIRST})),
+    ] {
+        let error = write(fixture, &login, verb, body).unwrap_err();
+        assert!(
+            error.contains("role 'spawner' may not do this"),
+            "{verb}: {error}"
+        );
+    }
+    assert_eq!(fixture.show(KEY)["state"], "open");
+    assert!(fixture.call("claim", "lead", &[json!(KEY)]).unwrap()["epoch"].is_u64());
+}
+
+/// A saved run-bound claim stays fenced after a restart with the setting off.
+#[test]
+fn postgres_spawner_login_disabled_keeps_stored_claim_fenced() {
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_login_disabled_keeps_stored_claim_fenced",
+        |fixture| {
+            let py = fixture.py;
+            super::start_daemon_with_rules_without_serving(py, &json!({}));
+            super::clock(py, fixture);
+            let login = spawner(fixture);
+            let lease_until = "2030-01-01T00:00:00Z";
+            // Restore the acquisition event and materialized state left by an enabled Keeper.
+            fixture.store.method("_append", &[
+                &login,
+                &py.text(KEY).unwrap(),
+                &py.text("claimed").unwrap(),
+                &py.json(&json!({
+                    "epoch":1,"claimed_by":"fixture-spawner","lease_until":lease_until,"run_id":FIRST,
+                })).unwrap(),
+                &fixture.store.method("now", &[]).unwrap(),
+            ]).unwrap();
+            fixture.sql(
+                "UPDATE items SET state='claimed', epoch=1, claimed_by='fixture-spawner',
+                 lease_until='2030-01-01T00:00:00Z' WHERE key='demo:LAMPS'",
+            );
+            for verb in ["heartbeat", "release"] {
+                let error = write(fixture, &login, verb, json!({"key":KEY,"epoch":1})).unwrap_err();
+                assert!(
+                    error.contains("run_id does not own this claim epoch"),
+                    "{verb}: {error}"
+                );
+            }
+            assert_eq!(fixture.show(KEY)["state"], "claimed");
+        },
+    );
+}
+
+/// Refuse each malformed run binding through the Store's audited request path.
+#[test]
+fn postgres_spawner_login_audits_invalid_run_ids() {
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_login_audits_invalid_run_ids",
+        |fixture| {
+            super::start_spawner_claims(fixture.py);
+            let login = spawner(fixture);
+            let epoch = claim(fixture, &login);
+            for (verb, body) in [
+                ("claim", json!({"key":KEY})),
+                ("claim_batch", json!({"keys":[KEY]})),
+                ("heartbeat", json!({"key":KEY,"epoch":epoch})),
+                (
+                    "heartbeat_batch",
+                    json!({"claims":[{"key":KEY,"epoch":epoch}]}),
+                ),
+                ("release", json!({"key":KEY,"epoch":epoch})),
+            ] {
+                let mut mistyped = body.clone();
+                mistyped["run_id"] = json!(17);
+                let mut invalid = body.clone();
+                invalid["run_id"] = json!("bad/run");
+                for request in [body, mistyped, invalid] {
+                    let error = write(fixture, &login, verb, request).unwrap_err();
+                    assert!(error.contains("require a valid run_id"), "{verb}: {error}");
+                }
+                assert_eq!(
+                    fixture.text_of(&format!(
+                        "SELECT COUNT(*)::text FROM audit_log
+                         WHERE actor='fixture-spawner' AND action='{verb}'
+                           AND code='forbidden' AND msg LIKE '%require a valid run_id%'"
+                    )),
+                    "3",
+                    "{verb}"
+                );
+            }
+        },
+    );
+}
+
+/// A worker's claim cannot be renewed or returned even with its correct epoch.
+#[test]
+fn postgres_spawner_login_cannot_manage_a_workers_claim() {
+    with_postgres(
+        module_path!(),
+        "postgres_spawner_login_cannot_manage_a_workers_claim",
+        |fixture| {
+            let py = fixture.py;
+            super::start_spawner_claims(py);
+            let auth = py.module("plangraph.keeper.auth").unwrap();
+            let worker_token = auth
+                .method(
+                    "add_principal",
+                    &[
+                        &fixture.conn,
+                        &py.text("fixture-worker").unwrap(),
+                        &py.text("worker").unwrap(),
+                        &py.json(&["demo"]).unwrap(),
+                        &py.text("codex").unwrap(),
+                    ],
+                )
+                .unwrap();
+            let worker = auth
+                .method("authenticate", &[&fixture.conn, &worker_token])
+                .unwrap();
+            let epoch = write(fixture, &worker, "claim", json!({"key":KEY})).unwrap();
+            let login = spawner(fixture);
+            super::assert_foreign_claim_refused(
+                |verb, body| write(fixture, &login, verb, body),
+                &epoch["epoch"],
+            );
+        },
+    );
+}
+
 /// Send an authenticated write through Keeper's ordinary request dispatcher.
 fn write(
     fixture: &Fixture<'_>,
@@ -44,7 +201,7 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
         module_path!(),
         "postgres_spawner_login_reopen_keeps_run_bound_writes_fenced",
         |fixture| {
-            super::start_daemon_without_serving(fixture.py);
+            super::start_spawner_claims(fixture.py);
             let login = spawner(fixture);
             let original = claim(fixture, &login);
             fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
@@ -156,7 +313,7 @@ fn postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item(
         "postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item",
         |fixture| {
             let py = fixture.py;
-            super::start_daemon_without_serving(py);
+            super::start_spawner_claims(py);
             ready_routes(py, fixture);
             let claimant = spawner(fixture);
             let dispatcher = spawner_named(fixture, "fixture-dispatcher");
@@ -222,7 +379,7 @@ fn postgres_spawner_login_completion_is_audited_as_a_final_conflict() {
         "postgres_spawner_login_completion_is_audited_as_a_final_conflict",
         |fixture| {
             let py = fixture.py;
-            super::start_daemon_without_serving(py);
+            super::start_spawner_claims(py);
             let login = spawner(fixture);
             claim(fixture, &login);
             let before = snapshot(fixture);

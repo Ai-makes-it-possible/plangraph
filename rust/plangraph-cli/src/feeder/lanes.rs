@@ -153,14 +153,6 @@ pub(super) struct Evidence<'a> {
 /// A fresh working job file, a live roster entry or a live PID is sufficient evidence.
 /// The spawner run ID is the same when both sources list the session.
 pub(super) fn live_lane_runs(ev: &Evidence) -> Vec<Value> {
-    live_lane_runs_with_admission(ev, None)
-}
-
-/// Observe live admitted sessions by run ID for lease renewal.
-pub(super) fn live_lane_runs_with_admission(
-    ev: &Evidence,
-    mut admitted_live: Option<&mut dyn FnMut(&str)>,
-) -> Vec<Value> {
     let Ok(entries) = fs::read_dir(ev.sessions) else {
         return vec![];
     };
@@ -188,9 +180,7 @@ pub(super) fn live_lane_runs_with_admission(
             .as_str()
             .filter(|id| !id.is_empty())
             .map_or_else(|| format!("{LANE_RUN_PREFIX}{name}"), str::to_owned);
-        let writer = record["name"] == "writer";
-        let observe_admission = admitted_live.is_some() && record["batch_admitted"] == true;
-        if !(writer || observe_admission) || seen.contains(&id) {
+        if record["name"].as_str() != Some("writer") || seen.contains(&id) {
             continue;
         }
         let job = record["job_id"]
@@ -228,12 +218,6 @@ pub(super) fn live_lane_runs_with_admission(
                         })
                 });
         if !live {
-            continue;
-        }
-        if let Some(observe) = admitted_live.as_mut().filter(|_| observe_admission) {
-            observe(&id);
-        }
-        if !writer {
             continue;
         }
         let keys = record["card"].as_str().map(item_keys).unwrap_or_default();

@@ -16,23 +16,10 @@ use std::{
 };
 
 const RUN_BOUND_REQUEST: &str = "v2-";
-
-#[derive(Clone, Copy)]
-pub(super) enum ClaimOrigin {
-    Legacy,
-    Launcher,
-}
-
-impl ClaimOrigin {
-    /// Keep a pending claim and its cleanup on the same request protocol across retries.
-    pub(super) fn for_request(request: &str) -> Self {
-        if request.starts_with(RUN_BOUND_REQUEST) {
-            Self::Launcher
-        } else {
-            Self::Legacy
-        }
-    }
-}
+const SPAWNER_ROLE_REFUSAL: &str = "forbidden: role 'spawner' may not do this";
+const MISSING_SPAWNER_RUN: &str = "forbidden: spawner lease requests require a valid run_id";
+const CLAIM_REPLAY_MISMATCH: &str =
+    "conflict: idempotency key already used for a different request";
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -134,13 +121,14 @@ fn decode_response(
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
-    // The compatibility Keeper's role refusal reaches the CLI as a diagnostic.
-    if label == "claim-batch"
-        && code == 2
-        && bytes.is_empty()
-        && diagnostic == "forbidden: role 'spawner' may not do this"
-    {
-        return Ok((code, json!({"error":"forbidden","msg":diagnostic})));
+    if label == "claim-batch" && code == 2 && bytes.is_empty() {
+        match diagnostic {
+            SPAWNER_ROLE_REFUSAL | MISSING_SPAWNER_RUN => {
+                return Ok((code, json!({"error":"forbidden","msg":diagnostic})));
+            }
+            CLAIM_REPLAY_MISMATCH => return Err(diagnostic.into()),
+            _ => {}
+        }
     }
     let value = serde_json::from_slice(bytes)
         .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
@@ -179,7 +167,7 @@ fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), St
 }
 
 impl Services {
-    /// Mark the request body version so persisted requests can replay the same body.
+    /// Give new claims a request key that identifies the body format for replay.
     pub(super) fn new_claim_request() -> String {
         format!(
             "{RUN_BOUND_REQUEST}{}",
@@ -191,30 +179,30 @@ impl Services {
         provider_command(path, &self.repo_dir, &self.tool_path)
     }
 
-    fn keeper(&self, verb: &str) -> Command {
-        let mut command = self.command(Path::new("pg"));
+    /// Keep the configured login and select the native client for run-bound writes.
+    fn keeper_command(&self, verb: &str, run_bound: bool) -> Command {
+        let mut command = if run_bound {
+            let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
+            command
+                .current_dir(&self.repo_dir)
+                .env("PATH", &self.tool_path)
+                .env_remove("GH_REPO");
+            command
+        } else {
+            let mut command = self.command(Path::new("pg"));
+            command.env_remove("PG_CLAIM_RUN_ID");
+            command
+        };
         command
             .args([verb, "--json"])
-            .env_remove("PG_CLAIM_RUN_ID")
             .env_remove("PG_IDEMPOTENCY_KEY")
             .env_remove("PG_EPOCH");
         command
     }
 
-    /// Use the launch identity only for a claim acquired with the run-bound protocol.
-    fn keeper_lease(&self, verb: &str, origin: ClaimOrigin) -> Command {
-        if matches!(origin, ClaimOrigin::Legacy) {
-            return self.keeper(verb);
-        }
-        let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
-        command
-            .current_dir(&self.repo_dir)
-            .env("PATH", &self.tool_path)
-            .env_remove("GH_REPO")
-            .env_remove("PG_IDEMPOTENCY_KEY")
-            .env_remove("PG_EPOCH")
-            .args([verb, "--json"]);
-        command
+    /// Use the existing Keeper CLI for reads and identity checks.
+    fn keeper(&self, verb: &str) -> Command {
+        self.keeper_command(verb, false)
     }
 
     fn read_claim(&self) -> Result<Option<ClaimRecord>, String> {
@@ -253,7 +241,7 @@ impl Services {
             })
             .map_err(|error| {
                 let reason = format!("cannot save batch claim: {error}");
-                match self.release_claims(&grants, None, ClaimOrigin::Legacy) {
+                match self.release_claims(&grants, None) {
                     Ok(()) => reason,
                     Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
                 }
@@ -265,9 +253,15 @@ impl Services {
     /// Preserve the standalone request key and settle any grants from a refused request.
     fn claim_standalone(&self, items: &[String]) -> Result<Vec<Grant>, String> {
         let request = key(&format!("{}:claim:1", self.run_id));
-        let answer = self.request_claim(items, &request, None)?;
+        let answer = match self.request_claim_body(items, &request, None, true) {
+            // A standalone run may have sent the old body and died before saving the grants.
+            Err(error) if error == CLAIM_REPLAY_MISMATCH => {
+                self.request_claim_body(items, &request, None, false)?
+            }
+            response => response?,
+        };
         if answer.refusal.is_some() {
-            self.release_claims(&answer.grants, None, ClaimOrigin::Legacy)?;
+            self.release_claims(&answer.grants, None)?;
             self.save_claim(&ClaimRecord::Refused)?;
             return Err("claim-batch refused at least one item or granted another base".into());
         }
@@ -279,12 +273,11 @@ impl Services {
         &self,
         grants: &[Grant],
         deadline: Option<Instant>,
-        origin: ClaimOrigin,
     ) -> Result<(), String> {
         let failures: Vec<_> = grants
             .iter()
             .filter_map(|grant| {
-                self.release(grant, deadline, origin)
+                self.release(grant, deadline)
                     .err()
                     .map(|error| format!("{}: {error}", grant.key))
             })
@@ -309,21 +302,43 @@ impl Services {
         request: &str,
         deadline: Option<Instant>,
     ) -> Result<ClaimAnswer, String> {
-        let mut command = self.keeper_lease("claim-batch", ClaimOrigin::for_request(request));
+        // Keeper fingerprints the full body. Replay a pending pre-upgrade request as saved.
+        self.request_claim_body(
+            items,
+            request,
+            deadline,
+            request.starts_with(RUN_BOUND_REQUEST),
+        )
+    }
+
+    /// Send the claim with the selected body format and retain its acknowledged grants.
+    fn request_claim_body(
+        &self,
+        items: &[String],
+        request: &str,
+        deadline: Option<Instant>,
+        run_bound: bool,
+    ) -> Result<ClaimAnswer, String> {
+        let mut command = self.keeper_command("claim-batch", run_bound);
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let timeout = if deadline.is_some() { 45 } else { 120 };
-        let (code, answer) = invoke_keeper(command, timeout, deadline, "claim-batch")
-            .map_err(|reason| format!("{reason}; claim outcome unknown, retaining request key"))?;
+        let (code, answer) =
+            invoke_keeper(command, timeout, deadline, "claim-batch").map_err(|reason| {
+                if reason == CLAIM_REPLAY_MISMATCH {
+                    reason
+                } else {
+                    format!("{reason}; claim outcome unknown, retaining request key")
+                }
+            })?;
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
         }
-        if let Some(reason) = answer["msg"]
-            .as_str()
-            .filter(|_| code == 2 && answer["error"] == "forbidden")
-        {
+        if code == 2 && answer["error"] == "forbidden" {
             return Ok(ClaimAnswer {
                 grants: Vec::new(),
-                refusal: Some(ClaimRefusal::Denied(reason.into())),
+                refusal: Some(ClaimRefusal::Denied(
+                    answer["msg"].as_str().unwrap_or("forbidden").to_owned(),
+                )),
             });
         }
         let rows = ordered_rows(&answer, items)?;
@@ -383,18 +398,13 @@ impl Services {
         };
         format!(
             "lane_collision: {item} is held by {}",
-            pg_spawnd::lane_claim::holder(&holder)
+            pg_spawnd::lane_claim::launch_holder(&holder)
         )
     }
 
     /// Return one fenced epoch and confirm a release that did not report success.
-    pub(super) fn release(
-        &self,
-        grant: &Grant,
-        deadline: Option<Instant>,
-        origin: ClaimOrigin,
-    ) -> Result<(), String> {
-        let mut command = self.keeper_lease("release", origin);
+    pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
+        let mut command = self.keeper_command("release", true);
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
@@ -445,11 +455,7 @@ impl Services {
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
-        if self
-            .renewed_grants(items, grants, ClaimOrigin::Legacy)?
-            .len()
-            == grants.len()
-        {
+        if self.renewed_grants(items, grants)?.len() == grants.len() {
             Ok(())
         } else {
             Err("Keeper did not renew every saved epoch".into())
@@ -461,7 +467,6 @@ impl Services {
         &self,
         items: &[String],
         grants: &'a [Grant],
-        origin: ClaimOrigin,
     ) -> Result<Vec<&'a Grant>, String> {
         if grants.len() != items.len()
             || grants
@@ -471,7 +476,7 @@ impl Services {
         {
             return Err("saved claims do not match the ordered batch items".into());
         }
-        let mut command = self.keeper_lease("heartbeat-batch", origin);
+        let mut command = self.keeper_command("heartbeat-batch", true);
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
@@ -550,7 +555,7 @@ impl Services {
 
 #[cfg(test)]
 #[path = "native_batch_services_tests.rs"]
-pub(crate) mod tests;
+mod tests;
 
 #[path = "batch_claim_services.rs"]
 mod launch_receipt;

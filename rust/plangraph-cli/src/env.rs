@@ -114,10 +114,22 @@ pub(crate) fn default_path() -> Result<std::path::PathBuf, String> {
     if let Some(path) = std::env::var_os("PLANGRAPH_ENV_FILE") {
         return Ok(path.into());
     }
-    let home = std::env::var_os("HOME")
-        .or_else(|| std::env::var_os("USERPROFILE"))
-        .ok_or("home unavailable")?;
+    let home = home_from(std::env::var_os).ok_or("home unavailable")?;
     Ok(std::path::PathBuf::from(home).join(".config/plangraph/plangraph.env"))
+}
+
+/// Read the conventional home keys from the same environment as the caller.
+pub(crate) fn home_from<T>(get: impl Fn(&'static str) -> Option<T>) -> Option<T> {
+    get("HOME").or_else(|| get("USERPROFILE"))
+}
+
+/// Load configured values without built-in defaults or unrelated non-Unicode values.
+pub fn configured_process() -> Result<BTreeMap<String, String>, String> {
+    configured(
+        &default_path()?,
+        std::env::vars_os()
+            .filter_map(|(key, value)| Some((key.into_string().ok()?, value.into_string().ok()?))),
+    )
 }
 
 /// `plangraph env check [--repo PATH] [--python PATH] [--require NAME[,NAME]]`

@@ -60,18 +60,15 @@ finally:
     assert!(value[2][1].as_str().unwrap().contains("key is locked"));
 }
 
-#[test]
-fn test_insert_or_replace_done_row_aborts() {
+pub(crate) fn test_insert_or_replace_done_row_aborts() {
     upsert_locked_item("done");
 }
 
-#[test]
-fn test_insert_or_replace_cancelled_row_aborts() {
+pub(crate) fn test_insert_or_replace_cancelled_row_aborts() {
     upsert_locked_item("cancelled");
 }
 
-#[test]
-fn test_open_without_create_still_refuses_a_non_keeper_file() {
+pub(crate) fn test_open_without_create_still_refuses_a_non_keeper_file() {
     let fixture = r#"
 import json, os, sys
 import psycopg
@@ -104,8 +101,7 @@ with psycopg.connect(os.environ['PG_DSN'], autocommit=True) as admin:
         .contains("not a keeper database (postgres schema missing)"));
 }
 
-#[test]
-fn test_lock_pg_queries_live_pg_locks_and_keeps_postboot_holder() {
+pub(crate) fn test_lock_pg_queries_live_pg_locks_and_keeps_postboot_holder() {
     let fixture = r#"
 import json, os, sys
 import psycopg
@@ -147,8 +143,7 @@ with psycopg.connect(dsn, autocommit=True) as admin:
     assert_eq!(value[2], true);
 }
 
-#[test]
-fn test_ddl_and_writable_schema_denied() {
+pub(crate) fn test_ddl_and_writable_schema_denied() {
     let fixture = r#"
 import contextlib, json, os, sys
 import psycopg

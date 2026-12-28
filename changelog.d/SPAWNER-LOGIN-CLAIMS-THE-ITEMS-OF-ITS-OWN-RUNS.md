@@ -1,3 +1,3 @@
-- Spawner logins can claim items in Keeper with their run ID. Keeper records the run at the claim epoch and requires it for renewal and release.
-- Keeper audits and refuses other item and lease writes on launch-owned claims. Fleet respawns keep the original claim binding, and launch-owned returns use the configured Keeper or spawner interpreter.
-- Keeper keeps the run-bound write fence after a reopen and settles barred completion journal deliveries on the first refusal.
+- Native Keeper can grant spawner logins a run-bound claim, renewal and release right. The new setting defaults to off.
+- Keeper records the acquiring run in the claim event and audits lease requests that lack a valid run ID.
+- The Rust spawner sends the acquiring run ID on its own lease requests and recovers it from saved admissions after restart.

@@ -85,7 +85,9 @@ impl Exec for SystemExec<'_> {
                     command.args(args);
                     command
                 } else {
-                    module("plangraph.keeper.cli")
+                    let mut command = module("plangraph.keeper.cli");
+                    command.env_remove("PG_CLAIM_RUN_ID");
+                    command
                 };
                 // The CLI otherwise resolves the current epoch through Keeper before writing.
                 command.env("PG_EPOCH", epoch.to_string());
@@ -263,13 +265,11 @@ impl Ports for CommandPorts<'_> {
             .map(|_| ())
     }
 
-    /// Use the run ID bound by the original receipt for the epoch being returned.
+    /// Send the epoch from the original receipt and retain the existing settled outcomes.
     fn release_claim(&self, item: &str, epoch: u64, run_id: Option<&str>) -> Result<(), ToolError> {
         let args = strings(&["--json", "release", "--", item]);
-        match self
-            .exec
-            .run(Tool::KeeperRelease(epoch, run_id.map(str::to_owned)), &args)
-        {
+        let tool = Tool::KeeperRelease(epoch, run_id.map(str::to_owned));
+        match self.exec.run(tool, &args) {
             Ok(out) if parse(&out, "keeper_release")?["key"] == item => Ok(()),
             Ok(_) => Err(parameter(
                 "replan_keeper_release_unacknowledged: wrong item",

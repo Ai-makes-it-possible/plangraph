@@ -25,23 +25,46 @@ The serving daemon checks the Unix socket or Windows pipe before recovering runs
 Native lane admission and package placement share versioned batch decoding and
 card membership validation. Malformed assigned keys refuse the launch before
 the fixture requirement is evaluated.
-After the sandbox probe, the launcher calls Rust on a worker thread. A batch
-that takes its own claim replays any live registration under the batch lock.
-With no live registration, it checks the lane and acquires its claim there. Under the host lock
-registration counts places using the admitted roster and publishes the
-supervisor request and journaled run record. A card with positive supplied
-`claim_epochs` uses the existing lane guard. On failure, a self-claiming launch returns its epochs.
-A failed supervisor start also saves the reason as `error`
-so `plangraph-spawn spawn --wait` can print it.
-Direct registration has a 60-second limit. Batch registration has an 11-minute
-limit, including the existing claim retry window of up to 10 minutes and time
-for rollback. Its Git and Keeper calls share the registration deadline. The launcher waits 65 seconds for ordinary admission and abort, and 720 seconds for a registration with a `batch_steps` object. Forwarded batch launches give the SSH launch call 810 seconds. After staging or a refused host, the adapter starts a batch only when its remaining budget covers the launch and cleanup. The private request carries the registration state directory so the supervisor and step runner use the state selected by `--state`.
+Ordinary cards and cards with supplied epochs use the 60-second lane check and
+the existing Python registration under the host lock. A Linux writer card with
+`batch_steps` and no supplied epochs uses Rust registration after its sandbox
+probe. A replay returns the existing run. A fresh registration checks lanes
+and acquires the claim under the batch lock, then counts places and publishes
+the private supervisor request and run record under the host lock.
+Batch-step cards start on the computer that receives the operator's start. If
+placement or a pin names another computer, admission saves a terminal refusal
+and tells the caller to start there. The receiving adapter also refuses cards
+that carry the destination and placement reason set by older SSH dispatchers.
+The placement probe and registration both use the local registry ID when configured.
+The Python dispatcher requires the placement probe's `["batch-placement-checked"]`
+reply and refuses an older `pg-spawnd` that returns an ordinary lane-admitted card.
+
+The detached caller shares its 180-second admission window with registration.
+Local registration requires `launch.admission_until` in seconds on the host's
+`CLOCK_MONOTONIC` clock, within the next 180 seconds. A capacity wait that ends
+with local admission starts a new work window. Git and Keeper calls stop early
+enough to return a late grant using the original registration deadline.
+The private request carries the state selected by `--state`. Rust reserves up to
+155 seconds inside the caller's budget, leaving at least 15 seconds for the caller and
+reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
+ownership on the release channel after the lifecycle watermark is durable. The
+launcher saves a handoff receipt when it sends the release byte on that channel before the work cutoff.
+A replay also acknowledges a run whose saved record is already bound to batch steps.
+An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership.
+When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
-The `lane-admit` verb receives registration in a `launch` object and returns a
-lane-check response when called without it.
-A batch retry checks the original starter's process identity and registration deadline.
-Under the supervisor lock it closes an abandoned registration and returns the epochs.
+The `lane-admit` verb receives batch registration in a `launch` object. The
+published record carries the starter's PID, process start and stderr path until
+the native supervisor publishes ownership. EOF before release ends the start.
+The launcher closes the release channel, rechecks ownership and fences a failed
+start before returning the saved admission's epochs. Child exit and journal
+recovery can follow the response. The failure receipt uses the
+original run ID even while publication is pending. A retry or maintenance pass
+retries an unconfirmed release and settles deferred publication under that ID.
+A status read can close a run whose starter exited.
+Direct batch resume can take over that run while its saved admission and Keeper
+grant remain valid. The batch registration lock serializes that takeover with rollback.
 A replacement uses a fresh run ID. A retry that reuses the abandoned run ID receives
 a refusal. A live supervisor keeps its registration. A late supervisor reads the
 retirement under the same lock and exits with the stored reason before entering a step.
@@ -53,3 +76,7 @@ startup cancellation keeps its terminal receipt and stops further startup writes
 
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.
+
+A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
+
+The Keeper stores the spawner run id with a claim that the spawner login takes. The admission sends that run id with every claim, renewal and return, and a call with another run id is refused even when its epoch is right.

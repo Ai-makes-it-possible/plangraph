@@ -14,34 +14,125 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(crate) const START_FAILED: &str = "native worker launch failed";
-const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(660);
-// The caller waits 720 seconds. Leave time for Keeper identity, request replay and release.
-const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(120);
+#[cfg(target_os = "linux")]
+const BATCH_REGISTRATION_LIMIT: Duration = Duration::from_secs(155);
+// Keep time for Keeper identity, request replay and release after the work cutoff.
+const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
+#[cfg(target_os = "linux")]
+#[path = "native_writer_handoff.rs"]
+mod supervisor_handoff;
+#[cfg(target_os = "linux")]
+use supervisor_handoff::{
+    acknowledged_handoff, finish_failed_start, handoff, spawn_supervisor, START_FAILED,
+};
+#[cfg(target_os = "linux")]
+pub(crate) use supervisor_handoff::{
+    clear_start_failure, fail_supervisor_start, failed_record, give_back_supervisor,
+    settle_failed_start, start_failure, START_READY, START_RELEASE,
+};
 
-/// Admit outside the host lock, then serialize capacity and publication on the admitted card.
+/// The work cutoff bounds admission locks, claim acquisition and the supervisor publication wait.
+/// The registration deadline bounds claim rollback, with caller time left after Rust returns.
+/// A requested run wait starts after registration and uses its own `wait_seconds` budget.
 pub(super) fn register(
     state: &Path,
     request: &Value,
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
 ) -> Result<Value, String> {
-    let batch = super::claims_at_launch(&args["card"], std::env::consts::OS)?;
-    let end = Instant::now()
-        + if batch {
-            BATCH_REGISTRATION_LIMIT
-        } else {
-            super::DIRECT_LIMIT
-        };
+    if !request["record"].is_object() {
+        return Err("missing or invalid launch record".into());
+    }
+    let wait = request
+        .get("wait_seconds")
+        .filter(|value| !value.is_null())
+        .map(|value| {
+            value
+                .as_f64()
+                .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok())
+                .ok_or("timeout must be a finite nonnegative duration")
+        })
+        .transpose()?;
+    let now = Instant::now();
+    let remaining = registration_remaining(&request["admission_until"])?;
+    let work = work_remaining(remaining)?;
     let deadline = super::AdmissionDeadline {
-        work: if batch {
-            end - BATCH_ROLLBACK_WINDOW
-        } else {
-            end
-        },
-        end,
+        work: now + work,
+        end: now + remaining,
     };
-    register_before(state, request, args, admit, batch, deadline)
+    let mut request = request.clone();
+    if request["start"] == true {
+        let pid = request["starter_pid"]
+            .as_u64()
+            .ok_or("missing writer starter")?;
+        request["record"]["registration_starter_pid"] = json!(pid);
+    }
+    ensure_private_dir(state).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    let _batch = crate::native_writer_host::lock_batch_launch(
+        state,
+        &args["card"],
+        args["prompt"].as_str().ok_or("missing launch prompt")?,
+        deadline.work,
+    )?;
+    let mut response = match register_before(state, &request, args, admit, deadline) {
+        Ok(response) => response,
+        Err(error) => unresolved_receipt(state, &request, error)?,
+    };
+    #[cfg(target_os = "linux")]
+    if request["start"] == true {
+        let record = &response["registration"][0];
+        let id = record["run_id"].as_str().expect("registered run");
+        let path = run_dir(state, id)
+            .expect("validated registered run")
+            .join("record.json");
+        let handed_off = if response["registration"][1] == true {
+            let (registered, handed_off) = handoff(state, &path, record, deadline, || {
+                spawn_supervisor(&path, || check_supervisor_cutoff(record))
+            });
+            response["registration"][0] = registered;
+            handed_off
+        } else {
+            acknowledged_handoff(&path, record)
+        };
+        if handed_off {
+            response["registration"][0]["base_admitted"] = json!(true);
+        }
+        response["handed_off"] = json!(handed_off);
+    }
+    #[cfg(target_os = "linux")]
+    drop(_batch);
+    if let Some(wait) = wait.filter(|wait| !wait.is_zero()) {
+        let record = &mut response["registration"][0];
+        let id = record["run_id"].as_str().expect("registered run");
+        *record = crate::run_owner_client::wait(state, id, true, Some(wait))
+            .map_err(super::admission_message)?;
+    }
+    Ok(response)
+}
+
+/// If Keeper could not confirm rollback, leave a queryable run for daemon recovery.
+fn unresolved_receipt(state: &Path, request: &Value, error: String) -> Result<Value, String> {
+    let record = &request["record"];
+    let Some(id) = record["run_id"].as_str() else {
+        return Err(error);
+    };
+    let directory = run_dir(state, id).map_err(|_| error.clone())?;
+    let pending = directory.join("pending-batch-claim.json").is_file();
+    let release_unconfirmed = error.contains("; claim release failed:");
+    if !pending && !release_unconfirmed {
+        return Err(error);
+    }
+    let mut row = record.clone();
+    row["status"] = json!("failed");
+    row["ended"] = json!(pg_worker_core::run::finalize::now());
+    row["exit_code"] = json!(6);
+    row["reason"] = json!("batch claim cleanup pending");
+    row["error"] = json!(error);
+    scrub_record(&mut row);
+    crate::records::save_initial_receipt(state, &directory, &row, Duration::ZERO)
+        .map(|record| response(record, false))
+        .map_err(|error| error.to_string())
 }
 
 /// Register with the work cutoff and the separate claim rollback deadline.
@@ -50,31 +141,13 @@ fn register_before(
     request: &Value,
     args: &Args,
     admit: impl FnOnce(&Path, &Args, Instant) -> Result<Args, ToolError>,
-    batch: bool,
     deadline: super::AdmissionDeadline,
 ) -> Result<Value, String> {
     let requested_run = &request["record"]["run_id"];
-    if !batch {
-        if let Some(record) = replay(state, args, requested_run, false)? {
-            return Ok(response(record, false));
-        }
-    }
-    ensure_private_dir(state).map_err(|error| error.to_string())?;
-    #[cfg(target_os = "linux")]
-    let _batch = if batch {
-        Some(crate::native_writer_host::lock_batch_launch(
-            state,
-            &args["card"],
-            args["prompt"].as_str().ok_or("missing launch prompt")?,
-            deadline.work,
-        )?)
-    } else {
-        None
-    };
-    // Callers for one batch hold its own lock from admission through publication or rollback.
-    if let Some(record) = replay(state, args, requested_run, batch)? {
+    // The caller holds the batch lock until publication and supervisor handoff or rollback.
+    if let Some(record) = replay(state, args, requested_run, true)? {
         #[cfg(target_os = "linux")]
-        if batch {
+        {
             let same_run = record["run_id"] == *requested_run;
             if let Some(record) = registered_or_retire(state, record, deadline.end)? {
                 return Ok(response(record, false));
@@ -83,27 +156,25 @@ fn register_before(
             if same_run {
                 return Err("abandoned launch run id already exists; use a new run id".into());
             }
-        } else {
-            return Ok(response(record, false));
         }
         #[cfg(not(target_os = "linux"))]
         return Ok(response(record, false));
     }
-    if batch && !crate::adapter::batch_launch_fits() {
-        return Err("batch launch adapter deadline leaves no time for registration".into());
-    }
     let run = requested_run.as_str().ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
+    let mut seed = request["record"].clone();
+    #[cfg(target_os = "linux")]
+    {
+        seed["host"] = json!(super::local_batch_host());
+        annotate_starter(&mut seed, deadline)?;
+        if !seed["supervisor_stderr_path"].is_string() {
+            seed["supervisor_stderr_path"] = json!(directory.join(SUPERVISOR_LOG));
+        }
+    }
     let mut launch_args = args.clone();
     launch_args.insert("registration_run_id".into(), json!(run));
-    let admitted = match super::admit_card(state, &launch_args, deadline, admit, batch) {
-        Ok(admitted) => admitted,
-        Err(error) if !batch => {
-            return replay(state, args, requested_run, false)?
-                .map_or(Err(error), |record| Ok(response(record, false)))
-        }
-        Err(error) => return Err(error),
-    };
+    launch_args.insert("registration_starter".into(), seed.clone());
+    let admitted = super::admit_card(state, &launch_args, deadline, admit)?;
     let card = &admitted["card"];
     let saved = (|| {
         let _lock = crate::state::writer_admission_lock_for(
@@ -114,11 +185,8 @@ fn register_before(
             pg_worker_core::lockfile::LockError::Timeout => ADMISSION_TIMEOUT.into(),
             _ => error.to_string(),
         })?;
-        if let Some(record) = replay(state, args, requested_run, false)? {
-            if batch {
-                return Err("launch run id already exists".into());
-            }
-            return Ok(response(record, false));
+        if replay(state, args, requested_run, false)?.is_some() {
+            return Err("launch run id already exists".into());
         }
         if Instant::now() >= deadline.work {
             return Err(ADMISSION_TIMEOUT.into());
@@ -145,16 +213,12 @@ fn register_before(
         }
         policy["places"] = json!(limit);
         let fields = decision_before(&policy, "record", Some(deadline.work))?;
-        let mut record = request["record"].clone();
+        let mut record = seed;
         record
             .as_object_mut()
             .ok_or("missing launch record")?
             .extend(fields.as_object().expect("writer policy fields").clone());
         record["lane_admitted"] = card["lane_admitted"].clone();
-        #[cfg(target_os = "linux")]
-        if batch {
-            annotate_starter(&mut record, deadline.end);
-        }
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
         if Instant::now() >= deadline.work {
@@ -176,7 +240,7 @@ fn register_before(
 }
 
 /// Preserve the lane-admit roster alongside the registered run and start decision.
-fn response(record: Value, start: bool) -> Value {
+pub(super) fn response(record: Value, start: bool) -> Value {
     json!({
         "lane_admitted": record["lane_admitted"],
         "item_keys": record["item_keys"],
@@ -243,41 +307,219 @@ fn replay(
 pub(crate) const ABANDONED: &str =
     "writer registration expired or its starter exited before supervisor start";
 
-/// The lane-admit subprocess returns to its parent, which starts the detached supervisor.
 #[cfg(target_os = "linux")]
-fn annotate_starter(record: &mut Value, end: Instant) {
+pub(crate) const SUPERVISOR_LOG: &str = "native-supervisor.stderr.log";
+
+/// Publish the starter as owner until the native writer records its own process.
+#[cfg(target_os = "linux")]
+fn annotate_starter(record: &mut Value, deadline: super::AdmissionDeadline) -> Result<(), String> {
     // SAFETY: getppid reads the process's current parent without accessing memory.
-    let pid = unsafe { libc::getppid() } as u32;
+    let parent = unsafe { libc::getppid() } as u32;
+    let pid = record["registration_starter_pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .unwrap_or(parent);
+    if pid != parent || pid <= 1 {
+        return Err(ABANDONED.into());
+    }
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+        .filter(|start| !pg_spawnd::unix_process::pid_gone(pid, Some(*start)))
+        .ok_or(ABANDONED)?;
     record["registration_starter_pid"] = json!(pid);
-    record["registration_starter_start"] = json!(pg_worker_core::run::group_unix::proc_start_time(
-        Path::new("/proc"),
-        pid
-    ));
+    record["registration_starter_start"] = json!(start);
+    record["supervisor_pid"] = json!(pid);
+    record["supervisor_pid_start"] = json!(start);
+    let command = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+    if let Some(log) = command
+        .split(|byte| *byte == 0)
+        .rfind(|arg| !arg.is_empty())
+        .and_then(|arg| std::str::from_utf8(arg).ok())
+        .filter(|log| {
+            Path::new(log).file_name().is_some_and(|name| {
+                name.to_str().is_some_and(|name| {
+                    name.starts_with("supervisor-") && name.ends_with(".stderr.log")
+                })
+            })
+        })
+    {
+        record["supervisor_stderr_path"] = json!(log);
+    }
+    let monotonic = monotonic_nanos()?;
+    let elapsed_clock = Instant::now();
+    let work = deadline.work.saturating_duration_since(elapsed_clock);
+    let work = u64::try_from(work.as_nanos()).map_err(|_| ADMISSION_TIMEOUT)?;
+    record["registration_work_boot_id"] = json!(boot_id()?);
+    record["registration_work_deadline_ns"] =
+        json!(monotonic.checked_add(work).ok_or(ADMISSION_TIMEOUT)?);
     record["registration_deadline"] = json!(
         chrono::Utc::now().timestamp()
-            + end.saturating_duration_since(Instant::now()).as_secs() as i64
+            + deadline
+                .end
+                .saturating_duration_since(elapsed_clock)
+                .as_secs() as i64
     );
+    Ok(())
+}
+
+/// Read the boot identity that gives the persisted monotonic cutoff its meaning.
+#[cfg(target_os = "linux")]
+fn boot_id() -> Result<String, String> {
+    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
+        .map_err(|_| ADMISSION_TIMEOUT)?;
+    let boot = boot.trim();
+    if boot.is_empty() {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    Ok(boot.to_owned())
+}
+
+/// Sample the Linux monotonic clock shared by the launcher and its supervisor.
+#[cfg(target_os = "linux")]
+pub(super) fn monotonic_nanos() -> Result<u64, String> {
+    let mut time = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes to a valid, writable timespec.
+    if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut time) } != 0 {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    let time = Duration::new(time.tv_sec as u64, time.tv_nsec as u32);
+    u64::try_from(time.as_nanos()).map_err(|_| ADMISSION_TIMEOUT.into())
+}
+
+/// Reserve caller time after Rust returns, then reserve Keeper rollback inside the Rust limit.
+fn registration_remaining(until: &Value) -> Result<Duration, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let until = until.as_f64().ok_or(ADMISSION_TIMEOUT)?;
+        let monotonic = Duration::from_nanos(monotonic_nanos()?).as_secs_f64();
+        let remaining = until - monotonic;
+        if (0.0..=180.0).contains(&remaining) {
+            return Ok(Duration::from_secs_f64(remaining)
+                .saturating_sub(Duration::from_secs(15))
+                .min(BATCH_REGISTRATION_LIMIT));
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = until;
+    Err(ADMISSION_TIMEOUT.into())
+}
+
+/// Keep rollback inside the registration deadline that was set before the first claim.
+fn work_remaining(remaining: Duration) -> Result<Duration, String> {
+    remaining
+        .checked_sub(BATCH_ROLLBACK_WINDOW)
+        .filter(|work| !work.is_zero())
+        .ok_or_else(|| ADMISSION_TIMEOUT.into())
+}
+
+/// Check the local boot and monotonic deadline before spawn or permission to start.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_supervisor_cutoff(record: &Value) -> Result<(), String> {
+    check_supervisor_cutoff_with(record, monotonic_nanos)
+}
+
+/// Convert the remaining boot-bound work time into a local journal lock deadline.
+#[cfg(target_os = "linux")]
+pub(crate) fn supervisor_work_deadline(record: &Value) -> Result<Instant, String> {
+    let cutoff = supervisor_cutoff(record)?;
+    let remaining = cutoff.saturating_sub(monotonic_nanos()?);
+    Ok(Instant::now() + Duration::from_nanos(remaining))
+}
+
+/// Check the boot before sampling the clock used for the release decision.
+#[cfg(target_os = "linux")]
+fn check_supervisor_cutoff_with(
+    record: &Value,
+    now: impl FnOnce() -> Result<u64, String>,
+) -> Result<(), String> {
+    let cutoff = supervisor_cutoff(record)?;
+    if now()? >= cutoff {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    Ok(())
+}
+
+/// Accept work deadlines only from registrations written on this boot.
+#[cfg(target_os = "linux")]
+fn supervisor_cutoff(record: &Value) -> Result<u64, String> {
+    let boot = boot_id()?;
+    if record["registration_work_boot_id"].as_str() != Some(boot.as_str()) {
+        return Err(ADMISSION_TIMEOUT.into());
+    }
+    record["registration_work_deadline_ns"]
+        .as_u64()
+        .filter(|cutoff| *cutoff != 0)
+        .ok_or_else(|| ADMISSION_TIMEOUT.into())
+}
+
+/// An explicit supervisor uses the rollback reserve of its original registration.
+#[cfg(target_os = "linux")]
+pub(crate) fn supervisor_rollback_deadline(record: &Value) -> Instant {
+    let now = Instant::now();
+    let cutoff = record["registration_work_deadline_ns"]
+        .as_u64()
+        .unwrap_or(0);
+    let elapsed = monotonic_nanos().unwrap_or(u64::MAX).saturating_sub(cutoff);
+    now + BATCH_ROLLBACK_WINDOW.saturating_sub(Duration::from_nanos(elapsed))
+}
+
+/// Whether ownership still belongs to the starter rather than a native writer.
+pub(crate) fn awaiting_supervisor(record: &Value) -> bool {
+    record["pid"].is_null()
+        && (record["supervisor_pid"].is_null()
+            || (record["registration_starter_pid"].is_u64()
+                && record["supervisor_pid"] == record["registration_starter_pid"]
+                && record["supervisor_pid_start"] == record["registration_starter_start"]))
+}
+
+/// Check the starter's pinned identity at each publication boundary.
+#[cfg(target_os = "linux")]
+pub(crate) fn check_starter(record: &Value) -> Result<(), String> {
+    if let Some(pid) = record["registration_starter_pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+    {
+        if pg_spawnd::unix_process::pid_gone(pid, record["registration_starter_start"].as_u64()) {
+            return Err(ABANDONED.into());
+        }
+    }
+    Ok(())
 }
 
 #[cfg(target_os = "linux")]
+/// A dead owner before the first step leaves the batch eligible for claim cleanup.
 fn unstarted_and_abandoned(record: &Value) -> bool {
     record["status"] == "running"
+        && record["registration_starter_pid"].is_u64()
         && record["pid"].is_null()
-        && record["supervisor_pid"].is_null()
+        && record["batch_steps_file"].is_null()
         && record["ended"].is_null()
-        && (record["registration_deadline"]
-            .as_i64()
-            .or_else(|| {
-                record["started"]
-                    .as_f64()
-                    .map(|start| start as i64 + BATCH_REGISTRATION_LIMIT.as_secs() as i64)
-            })
-            .is_some_and(|end| end <= chrono::Utc::now().timestamp())
-            || record["registration_starter_pid"]
-                .as_u64()
-                .and_then(|pid| u32::try_from(pid).ok())
-                .zip(record["registration_starter_start"].as_u64())
-                .is_some_and(|(pid, start)| pg_spawnd::unix_process::pid_gone(pid, Some(start))))
+        && (crate::records::supervisor_gone(record)
+            || awaiting_supervisor(record)
+                && record["registration_deadline"]
+                    .as_i64()
+                    .or_else(|| {
+                        record["started"]
+                            .as_f64()
+                            .map(|start| start as i64 + BATCH_REGISTRATION_LIMIT.as_secs() as i64)
+                    })
+                    .is_some_and(|end| end <= chrono::Utc::now().timestamp()))
+}
+
+/// Recognize failed launch receipts saved before the independent fence was introduced.
+#[cfg(target_os = "linux")]
+pub(crate) fn saved_start_failure(record: &Value) -> Option<&str> {
+    let reason = record["reason"].as_str()?;
+    (record["status"] == "failed"
+        && (reason == ABANDONED
+            || reason == "batch claim cleanup pending"
+            || (record["registration_starter_pid"].is_u64()
+                && record["pid"].is_null()
+                && record["batch_steps_file"].is_null())
+            || reason.starts_with(START_FAILED)))
+    .then_some(reason)
 }
 
 /// Recheck under the supervisor lock so a late start cannot race a replacement.
@@ -287,35 +529,31 @@ fn registered_or_retire(
     record: Value,
     deadline: Instant,
 ) -> Result<Option<Value>, String> {
-    let cleanup_pending =
-        |record: &Value| record["status"] == "failed" && record["reason"] == ABANDONED;
-    if !unstarted_and_abandoned(&record) && !cleanup_pending(&record) {
-        return Ok(Some(record));
-    }
     let run = record["run_id"].as_str().ok_or("missing launch run id")?;
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     let path = directory.join("record.json");
+    if let Some(reason) = start_failure(&path)? {
+        let (failed, released) = finish_failed_start(state, &path, &record, &reason, deadline);
+        return Ok((!released).then_some(failed));
+    }
+    if let Some(reason) = saved_start_failure(&record).filter(|reason| *reason != ABANDONED) {
+        let (failed, released) = fail_supervisor_start(state, &path, &record, reason, deadline);
+        return Ok((!released).then_some(failed));
+    }
+    if !unstarted_and_abandoned(&record) && saved_start_failure(&record).is_none() {
+        return Ok(Some(record));
+    }
     let Some(_supervisor) = crate::writer_control::try_supervisor_guard(&path)? else {
-        if cleanup_pending(&record) {
-            return Err(ABANDONED.into());
-        }
         return Ok(Some(record));
     };
-    let mut current = read_json(&path).map_err(|_| "invalid launch run record")?;
-    if cleanup_pending(&current) {
-        let request = read_json(&directory.join("native-request.json"))
-            .map_err(|_| "invalid private launch request")?;
-        release(state, run, &request["card"], ABANDONED, deadline)?;
-    } else if unstarted_and_abandoned(&current) {
-        current["status"] = json!("failed");
-        current["reason"] = json!(ABANDONED);
-        current["ended"] = json!(chrono::Utc::now().timestamp());
-        current["exit_code"] = json!(6);
-        abort_before(state, &current, ABANDONED, deadline)?;
-    } else {
-        return Ok(Some(current));
+    let current = read_json(&path).map_err(|_| "invalid launch run record")?;
+    if let Some(reason) = saved_start_failure(&current)
+        .or_else(|| unstarted_and_abandoned(&current).then_some(ABANDONED))
+    {
+        let (failed, released) = fail_supervisor_start(state, &path, &current, reason, deadline);
+        return Ok((!released).then_some(failed));
     }
-    Ok(None)
+    Ok(Some(current))
 }
 
 /// Publish the private supervisor request before exposing the admitted run to inventory readers.
@@ -356,6 +594,9 @@ fn save_launch(
         "prompt": request["prompt"],
         "record_path": path,
     });
+    if request["start"] == true {
+        launch["start"] = json!(true);
+    }
     if card["admission_run_id"].is_string() {
         launch["state_root"] = json!(state.canonicalize().map_err(|error| error.to_string())?);
     }
@@ -365,7 +606,18 @@ fn save_launch(
     let private = directory.join("native-request.json");
     write(&private, &launch)?;
     scrub_record(&mut record);
-    if let Err(error) = lifecycle::publish(state, &path, &record) {
+    #[cfg(target_os = "linux")]
+    if let Err(error) = check_starter(&record) {
+        std::fs::remove_file(&private).map_err(|error| error.to_string())?;
+        return Err(error);
+    }
+    let saved = crate::records::save_initial_receipt(state, directory, &record, Duration::ZERO)
+        .and_then(|saved| {
+            (saved == record)
+                .then_some(())
+                .ok_or_else(|| std::io::Error::other("launch run id already exists"))
+        });
+    if let Err(error) = saved {
         // A failure after the journal entry was written can still finish publication.
         if lifecycle::recover(state).is_ok() && read_json(&path).is_ok_and(|saved| saved == record)
         {
@@ -461,59 +713,9 @@ fn annotate_creator(record: &mut Value, card: &Value, state: &Path, run: &str) {
 }
 
 /// Scrub a public run record without altering the private supervisor input.
-fn scrub_record(record: &mut Value) {
+pub(super) fn scrub_record(record: &mut Value) {
     pg_worker_core::run::scrub::Scrubber::from_env(&env::vars_os().collect::<Vec<_>>())
         .scrub_record(record);
-}
-
-/// Publish a failed supervisor start and return its claim even if publication fails.
-pub(super) fn abort_launch(state: &Path, failure: &Value) -> Result<Value, String> {
-    let deadline = Instant::now() + super::DIRECT_LIMIT;
-    abort_before(state, failure, START_FAILED, deadline)
-}
-
-fn abort_before(
-    state: &Path,
-    failure: &Value,
-    reason: &str,
-    deadline: Instant,
-) -> Result<Value, String> {
-    let id = failure["run_id"].as_str().ok_or("missing failed run id")?;
-    let directory = run_dir(state, id).map_err(|error| error.to_string())?;
-    let path = directory.join("record.json");
-    let (saved, request) = {
-        let _lock = crate::state::writer_admission_lock_for(
-            state,
-            deadline.saturating_duration_since(Instant::now()),
-        )
-        .map_err(|error| error.to_string())?;
-        let prior = read_json(&path).map_err(|_| "invalid launch run record")?;
-        if prior["run_id"] == id && prior["status"] == "cancelled" {
-            return Ok(prior);
-        }
-        if prior["run_id"] != id
-            || prior["status"] != "running"
-            || !prior["pid"].is_null()
-            || !prior["supervisor_pid"].is_null()
-            || failure["status"] != "failed"
-        {
-            return Err("run is not awaiting a native worker launch".into());
-        }
-        let request = read_json(&directory.join("native-request.json"))
-            .map_err(|_| "invalid private launch request")?;
-        let mut failure = failure.clone();
-        failure["error"] = failure["reason"].clone();
-        scrub_record(&mut failure);
-        // Compare under the journal lock so a concurrent cancellation keeps its receipt.
-        (
-            lifecycle::publish_recovered(state, &path, &prior, &failure),
-            request,
-        )
-    };
-    let released = release(state, id, &request["card"], reason, deadline);
-    saved.map_err(|error| error.to_string())?;
-    released?;
-    read_json(&path).map_err(|_| "invalid launch run record".into())
 }
 
 /// Use the lane guard's ordered roster verbatim for the local fence and Keeper epoch binding.

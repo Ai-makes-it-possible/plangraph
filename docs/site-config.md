@@ -43,6 +43,10 @@ tail_lines = 45                                       # lines kept per command
 url = "http://keeper.example.invalid:8000"
 python = "python3"
 timeout_s = 60
+decision_source = "log"                               # keeper selects the imported decision ledger
+
+# For rollback, set seq and commit in [keeper.decision_rollback] to the
+# drained Keeper sequence and the protected Git commit containing its export.
 
 [keeper.profiles.plan-order]
 token_file = "~/.config/plangraph/plan-order.token"
@@ -304,3 +308,5 @@ When the destination host profile has worktree drives, `host-run` uses
 shared linked checkout lifecycle, reports cleanup failures with the command
 result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
+
+When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.

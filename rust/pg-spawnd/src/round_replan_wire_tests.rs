@@ -155,7 +155,7 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
         original,
         "fixture",
         json!({"role":"implement","item_key":"p:I","batch_key":"p:BATCH",
-            "round_cause":"initial","claim_epochs":{"p:I":7,"p:OTHER":8}}),
+            "round_cause":"initial","claim_epochs":{"p:I":7},"keeper_owned_epochs":{"p:OTHER":8}}),
         pg_worker_core::run::record::Status::Completed,
     )
     .ok()
@@ -179,11 +179,14 @@ fn legacy_sending_attaches_only_the_original_run_receipts() {
     assert_eq!(run_pending(state, &ports)[0].1, "done");
     let saved = load(&path).ok().unwrap();
     assert_eq!(saved["claims"]["p:I"]["epoch"], 7);
+    assert!(saved["claims"]["p:I"]["run_id"].is_null());
+    assert_eq!(saved["claims"]["p:OTHER"]["run_id"], original);
     assert_eq!(saved["origin_run_id"], original);
     assert_eq!(ports.claim_epochs.borrow()["p:I"], 99);
     assert!(!ports.claim_epochs.borrow().contains_key("p:OTHER"));
     assert_eq!(ports.count("release p:I 7"), 1);
     assert_eq!(ports.count("release p:OTHER 8"), 1);
+    assert_eq!(ports.count("claim run run-original"), 1);
     assert_eq!(ports.count("route "), 1);
 }
 
@@ -234,20 +237,8 @@ fn a_terminal_status_with_survivors_holds_admission_and_defers_return() {
     let mut record = load(&path).ok().unwrap();
     record["survivors"] = json!([]);
     save(&path, &record).ok().unwrap();
-    use pg_worker_core::run::chain_record::{self, Admission, Receipt, SCHEMA};
-    let receipt: Receipt<Admission> = serde_json::from_value(json!({
-        "schema":SCHEMA,"batch_id":"p:BATCH","writer_run_id":"run-original",
-        "repository":"demo/repo","items":[{"key":"p:I","revision":"fixture"}],
-        "time":chrono::Utc::now(),"attempt":1,"state":"admitted",
-        "claimant":"fixture-spawner","epochs":{"p:I":7},"launch_claimed":["p:I"],
-        "computer":"fixture","branch":"refs/heads/lane/fixture",
-        "base_commit":"1".repeat(40),
-    }))
-    .unwrap();
-    chain_record::write(state, &receipt).unwrap();
     assert!(crate::lane_admit::admit_fixture(state, args).is_ok());
     assert_eq!(run_pending(state, &ports)[0].1, "done");
     assert_eq!(ports.count("release p:I 7"), 1);
-    assert_eq!(ports.count("claim run run-original"), 1);
     assert_eq!(ports.count("route "), 1);
 }

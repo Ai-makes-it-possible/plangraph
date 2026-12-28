@@ -539,7 +539,7 @@ impl Host {
 #[path = "native_writer_host_test_seam.rs"]
 pub(super) mod test_seam;
 #[cfg(test)]
-use test_seam::{run_review_stand_in, run_turn_stand_in};
+use test_seam::run_review_stand_in;
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -638,11 +638,6 @@ impl Driver for Host {
     /// Run one writer turn with its Git configuration pinned.
     fn execute(&mut self, session_id: Option<&str>, prompt: &str) -> Result<String, String> {
         crate::gitconfig_guard::turn::guard(&self.cwd, || {
-            #[cfg(test)]
-            if let Some(argv) = test_seam::turn() {
-                session::clear_hook_refusals(self)?;
-                return run_turn_stand_in(self, &argv, session_id);
-            }
             session::execute(self, session_id, prompt)
         })
     }
@@ -861,11 +856,13 @@ pub(crate) use commands::{execute, resume, resume_saved};
 mod batch_steps;
 #[cfg(target_os = "linux")]
 pub(crate) use batch_steps::execute as execute_batch_steps;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use batch_steps::{start_registered, take_supervisor, take_supervisor_with};
 #[path = "native_writer_base.rs"]
 mod base;
 #[cfg(target_os = "linux")]
 #[path = "native_batch_services.rs"]
-pub(crate) mod batch_services;
+mod batch_services;
 #[cfg(target_os = "linux")]
 #[path = "batch_launch_claim.rs"]
 mod launch_claim;
@@ -879,10 +876,12 @@ pub(crate) use launch_claim::{
 #[cfg(target_os = "linux")]
 #[path = "batch_claim_watch.rs"]
 mod claim_watch;
-#[cfg(target_os = "linux")]
-pub(crate) use claim_watch::abort as abort_batch_launch;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use claim_watch::maintain_batch_claim;
 #[cfg(target_os = "linux")]
 pub(crate) use claim_watch::ClaimWatch;
+#[cfg(target_os = "linux")]
+pub(crate) use claim_watch::{abort as abort_batch_launch, abort_failed_start};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;

@@ -3,51 +3,6 @@ use super::*;
 pub(crate) mod fixture;
 use fixture::Recorder;
 
-/// The native release client uses the spawner's configured interpreter as its fallback.
-#[test]
-#[cfg(unix)]
-fn launch_owned_release_uses_the_spawner_python_fallback() {
-    const CHILD: &str = "PG_TEST_REPLAN_RELEASE_CHILD";
-    if std::env::var_os(CHILD).is_some() {
-        let reply = SystemExec(Path::new(".")).run(
-            Tool::KeeperRelease(7, Some("run-owner".to_owned())),
-            &strings(&["--json", "release", "demo:ONE"]),
-        );
-        assert_eq!(reply.map_err(ToolError::into_error_data).unwrap(), "{}");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let python = dir.path().join("fixture-python");
-    pg_worker_core::executable_test_support::write_private_executable(
-        dir.path().join("plangraph"),
-        r#"#!/bin/sh
-test "$PG_KEEPER_PYTHON" = "$PG_SPAWND_PYTHON" || exit 90
-test "$PG_CLAIM_RUN_ID" = run-owner && test "$PG_EPOCH" = 7 || exit 91
-test "$*" = 'keeper-policy client -- --json release demo:ONE' || exit 92
-printf '{}'
-"#,
-    );
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args([
-            "--exact",
-            &format!(
-                "{}::launch_owned_release_uses_the_spawner_python_fallback",
-                module_path!().split_once("::").unwrap().1
-            ),
-        ])
-        .env(CHILD, "1")
-        .env("PATH", dir.path())
-        .env("PG_SPAWND_PYTHON", python)
-        .env_remove("PG_KEEPER_PYTHON")
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}"
-    );
-}
-
 #[test]
 fn a_refusal_runs_to_completion_through_the_command_ports() {
     let dir = tempfile::tempdir().unwrap();
@@ -370,7 +325,7 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
     }
     impl Exec for Release {
         fn run(&self, tool: Tool, args: &[String]) -> Result<String, ToolError> {
-            assert_eq!(tool, Tool::KeeperRelease(7, Some("run-original".into())));
+            assert_eq!(tool, Tool::KeeperRelease(7, None));
             assert_eq!(args, ["--json", "release", "--", "p:I"]);
             self.reply.clone().map_err(parameter)
         }
@@ -411,10 +366,7 @@ fn command_port_settles_only_the_supplied_keeper_epoch() {
             exec: &exec,
             state: Path::new("unused"),
         };
-        assert_eq!(
-            ports.release_claim("p:I", 7, Some("run-original")).is_ok(),
-            settles
-        );
+        assert_eq!(ports.release_claim("p:I", 7, None).is_ok(), settles);
     }
 }
 

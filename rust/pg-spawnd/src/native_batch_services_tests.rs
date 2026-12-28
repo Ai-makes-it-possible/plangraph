@@ -5,20 +5,54 @@ use std::fs;
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const LEASE: &str = "2099-01-01T00:00:00Z";
 
-/// Let read calls and native lease calls reach the same Keeper fixture.
-pub(crate) fn write_keeper_fixture(dir: &Path, script: impl AsRef<[u8]>) {
-    write_private_executable(dir.join("pg"), script);
+/// The claim command gives the Keeper client the acquiring run.
+#[test]
+fn batch_claim_command_binds_the_run() {
+    let root = tempfile::tempdir().unwrap();
+    let service = fixture(root.path());
     write_private_executable(
-        dir.join("plangraph"),
-        r#"#!/bin/sh
-test "$1 $2 $3" = 'keeper-policy client --' || exit 89
-shift 3
-exec "${0%/*}/pg" "$@"
+        root.path().join("pg"),
+        format!(
+            "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\nprintf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"{LEASE}\"}}]}}'\n"
+        ),
+    );
+    let request = Services::new_claim_request();
+    let result = service
+        .request_claim(&["demo:ONE".into()], &request, None)
+        .unwrap();
+    assert_eq!(result.grants[0].epoch, 7);
+}
+
+/// Recover a committed standalone claim made before the client added the run ID.
+#[test]
+fn standalone_claim_replays_the_preupgrade_body_after_a_fingerprint_conflict() {
+    let root = tempfile::tempdir().unwrap();
+    let service = fixture(root.path());
+    write_private_executable(
+        root.path().join("pg"),
+        format!(
+            r#"#!/bin/sh
+test "$1" = claim-batch || exit 97
+printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> keys
+if [ -n "$PG_CLAIM_RUN_ID" ]; then
+    printf '%s\n' 'conflict: idempotency key already used for a different request' >&2
+    exit 2
+fi
+printf '%s\n' '{{"results":[{{"key":"demo:ONE","epoch":7,"lease_until":"{LEASE}"}}]}}'
 "#,
+        ),
+    );
+    let grants = service.claim_standalone(&["demo:ONE".into()]).unwrap();
+    assert_eq!(grants[0].epoch, 7);
+    let request = key("run-fixture:claim:1");
+    assert_eq!(
+        fs::read_to_string(root.path().join("keys")).unwrap(),
+        format!("{request}\n{request}\n")
     );
 }
 
 fn fixture(path: &Path) -> Services {
+    crate::keeper_cli_fixture::bridge(path);
     Services {
         repo: "demo/repo".into(),
         batch: "fixture".into(),
@@ -127,11 +161,11 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
-    write_keeper_fixture(dir.path(), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  case \"$PG_IDEMPOTENCY_KEY\" in v2-*) test \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 94;; *) test -z \"$PG_CLAIM_RUN_ID\" || exit 95;; esac\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+    write_private_executable(dir.path().join("pg"), format!(
+        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
     ));
     let items = vec!["demo:ONE".into(), "demo:TWO".into()];
-    let request = key("legacy pending request");
+    let request = Services::new_claim_request();
     assert!(services
         .request_claim(&items, &request, Some(deadline))
         .unwrap_err()
@@ -142,9 +176,7 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         .unwrap();
     assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
     for grant in refused.grants {
-        services
-            .release(&grant, Some(deadline), ClaimOrigin::for_request(&request))
-            .unwrap();
+        services.release(&grant, Some(deadline)).unwrap();
     }
     let granted = services
         .request_claim(&items, &Services::new_claim_request(), Some(deadline))
@@ -172,7 +204,7 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
-    write_keeper_fixture(dir.path(), format!(
+    write_private_executable(dir.path().join("pg"), format!(
         "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"error\":\"conflict\",\"msg\":\"demo:ONE already claimed\"}}]}}'; exit 2;;\n         show) test \"$3\" = demo:ONE || exit 98; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"state\":\"claimed\",\"claimed_by\":\"fixture-holder\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}';;\n         *) exit 99;;\n         esac\n",
     ));
     let answer = services
@@ -197,7 +229,7 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
     let deadline = Instant::now() + Duration::from_secs(45);
-    write_keeper_fixture(dir.path(), format!(
+    write_private_executable(dir.path().join("pg"), format!(
         "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}'; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
     ));
     let items = vec!["demo:ONE".into()];
@@ -208,16 +240,14 @@ fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
         .unwrap();
     assert!(answer.refusal.is_some());
     assert_eq!(answer.grants[0].epoch, 17);
-    services
-        .release(&answer.grants[0], Some(deadline), ClaimOrigin::Launcher)
-        .unwrap();
+    services.release(&answer.grants[0], Some(deadline)).unwrap();
 }
 
 #[test]
 fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
-    write_keeper_fixture(dir.path(), format!(
+    write_private_executable(dir.path().join("pg"), format!(
         "#!/bin/sh\n         case \"$1\" in\n         heartbeat-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}';;\n         *) exit 99;;\n         esac\n",
     ));
     let grants = vec![Grant {
@@ -236,64 +266,4 @@ fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
         claim: "0".repeat(64),
     };
     assert!(services.renew(&items, &other).is_err());
-}
-
-/// The same launch run reaches claim, renewal and release, with the returned epoch.
-#[test]
-fn native_batch_lease_carries_the_run_from_start_to_return() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = fixture(dir.path());
-    write_keeper_fixture(
-        dir.path(),
-        format!(
-            "#!/bin/sh\n\
-             printf '%s %s\\n' \"$1\" \"$PG_CLAIM_RUN_ID\" >> lease-calls\n\
-             case \"$1\" in\n\
-               claim-batch) test \"$3\" = demo:ONE || exit 90;;\n\
-               heartbeat-batch) test \"$3 $4 $5\" = '--claim demo:ONE 17' || exit 91;;\n\
-               release) test \"$3 $PG_EPOCH\" = 'demo:ONE 17' || exit 92; printf '%s\\n' '{{\"key\":\"demo:ONE\"}}'; exit;;\n\
-               *) exit 93;;\n\
-             esac\n\
-             printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}'\n"
-        ),
-    );
-    let items = vec!["demo:ONE".to_owned()];
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let claim = service
-        .request_claim(&items, &Services::new_claim_request(), Some(deadline))
-        .unwrap();
-    assert!(claim.refusal.is_none());
-    let grants = service
-        .renewed_grants(&items, &claim.grants, ClaimOrigin::Launcher)
-        .unwrap();
-    service
-        .release(grants[0], Some(deadline), ClaimOrigin::Launcher)
-        .unwrap();
-    assert_eq!(
-        fs::read_to_string(dir.path().join("lease-calls")).unwrap(),
-        "claim-batch run-fixture\nheartbeat-batch run-fixture\nrelease run-fixture\n"
-    );
-}
-
-/// An older Keeper refuses the login before granting anything to the launcher.
-#[test]
-fn native_batch_lease_reports_older_keeper_refusal() {
-    let dir = tempfile::tempdir().unwrap();
-    let service = fixture(dir.path());
-    write_keeper_fixture(
-        dir.path(),
-        "#!/bin/sh\nprintf '%s\\n' \"forbidden: role 'spawner' may not do this\" >&2\nexit 2\n",
-    );
-    let answer = service
-        .request_claim(
-            &["demo:ONE".into()],
-            &Services::new_claim_request(),
-            Some(Instant::now() + Duration::from_secs(30)),
-        )
-        .unwrap();
-    assert!(answer.grants.is_empty());
-    let Some(ClaimRefusal::Denied(reason)) = answer.refusal else {
-        panic!("expected a definitive claim refusal");
-    };
-    assert!(reason.contains("role 'spawner' may not do this"));
 }

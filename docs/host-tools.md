@@ -24,6 +24,7 @@ well-known includes that match system protoc. Temporal builds use the SDK's
 vendored descriptor compiler. Verify the Dell worker build with its shared target.
 
 Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
+The standalone `keeper_storage_schema` test target uses the same compiled binary for local and PostgreSQL CI runs.
 `plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
 to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
 
@@ -131,6 +132,7 @@ A pool slot's lease record names the holder's process id and, on Linux, its proc
 A process id from another namespace, for example that of a sandboxed caller, says nothing here,
 so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
 and once it is free the record is removed and hygiene treats the slot as idle.
+Linux hygiene reads the lease from a bounded regular-file descriptor and keeps the target if that fails.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -143,8 +145,13 @@ same observable process inventory. Any readable cwd, executable, descriptor, map
 allocation keeps its tree. The report records unreadable tasks by PID and
 process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
-and run ownership at removal. Kernel threads and exited tasks have no live
-references.
+and run ownership at removal. The scanner skips kernel threads and exited
+tasks, including those that become zombies during the scan.
+Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
+foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
+Hand-writer cleanup reports the PID and name of an unreadable process that
+blocks its account-wide check. It accepts missing fields from recognized
+session helpers and still uses any readable references they supply.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the
@@ -154,6 +161,9 @@ leaves the observations from other PIDs usable. A failure to read the proc
 filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
+
+The inventory reports explicit target arguments on running Cargo and rustc processes alongside both Cargo target
+environment variables. Drive pressure still requires readable evidence from the account's live session helpers.
 
 ### Temporary filesystem quota cleanup
 
@@ -258,6 +268,7 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 The hand-writer reaper requires the site list and at least one observed process
 working directory for both clones and Cargo caches.
 See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Disk hygiene also reports and reclaims idle hand-writer caches per pressured device, in preview and apply mode.
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
@@ -722,9 +733,9 @@ ready. Its evidence includes the window and the tick's admission count.
 ### Overdue retirement and operator work
 
 The keeper host sends `retirement.overdue` findings to
-`plangraph oversight inbox --role attended-impl --open`. Give oversight
-`PG_OVERSIGHT_DECISIONS_LOG` pointing to the authoritative decisions table with
-a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
+`plangraph oversight inbox --role attended-impl --open`. Set
+`PG_OVERSIGHT_DECISIONS_LOG` for an explicit table with a `By` column, or configure the
+[Keeper decision source](decision-record.md) and use its full document.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
@@ -853,6 +864,9 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
+An unreadable or malformed hand-writer settings file stops disk hygiene and skips hand-writer cleanup in host-sync.
+Host-sync checks verified inactive run caches and publishes the settings fault in its cache receipt.
+The pressure sampler measures explicitly configured roots and reports the settings error.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces
@@ -976,8 +990,9 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 - Controller host sync refreshes the hourly collector and weekly report settings
   after publishing the release binaries. The preview names settings files it
   would prepare, including during a candidate rollout. The five-numbers family
-  reports required-setting failures on stderr and reports quota availability
-  separately. Settings file I/O failures roll back the release, including its
+  reports quota availability separately. During a forge outage, both telemetry
+  environment installers fill independent defaults and report a missing
+  `PLANGRAPH_THROUGHPUT_REPO` on stderr. Settings file I/O failures roll back the release, including its
   [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

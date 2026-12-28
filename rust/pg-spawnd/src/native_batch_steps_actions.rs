@@ -780,6 +780,7 @@ pub(in crate::native_writer_host) mod tests {
         );
         let tools = root.path().join("tools");
         fs::create_dir(&tools).unwrap();
+        crate::keeper_cli_fixture::bridge(&tools);
         write_private_executable(
             tools.join("pg"),
             "#!/bin/sh\ncase \"$1\" in\nclaim-batch|heartbeat-batch)\n  printf '%s\\n' '{\"results\":[{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}]}'\n  ;;\n*) exit 99;;\nesac\n",

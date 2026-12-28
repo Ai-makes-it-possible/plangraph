@@ -68,7 +68,7 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
     for card in [json!({}), json!({"claim_epochs":{"demo:FREE":2}})] {
         let error = keeper_admit(answer, card).unwrap_err();
         assert!(
-            error.starts_with("lane_collision: demo:FREE is held by live lane claim of fixture-other (epoch 3, lease until 2030-01-01T00:00:00Z, run not known yet)"),
+            error.starts_with("lane_collision: demo:FREE is held by live lane claim of fixture-other (epoch 3, lease until 2030-01-01T00:00:00Z)"),
             "{error}"
         );
     }
@@ -122,22 +122,13 @@ case "$last" in
 esac
 "#,
     );
+    crate::keeper_cli_fixture::bridge(state.path());
     write_ready_script(
         state.path(),
         "pg",
-        "#!/bin/sh\ntest \"$1\" = whoami || exit 99\nprintf '%s' '{\"name\":\"fixture-holder\"}'\n",
-    );
-    write_ready_script(
-        state.path(),
-        "plangraph",
         r#"#!/bin/sh
-test "$1 $2 $3" = 'keeper-policy client --' || exit 94
-shift 3
-case "$3 $PG_CLAIM_RUN_ID" in
-    'demo:SLOW run-slow'|'demo:FAST run-fast') ;;
-    *) exit 95 ;;
-esac
 case "$1" in
+  whoami) printf '%s' '{"name":"fixture-holder"}' ;;
   claim-batch)
     printf '%s\n' "$3" >> "$FIXTURE_STATE/claims"
     if [ "$3" = demo:SLOW ]; then
@@ -171,7 +162,7 @@ esac
         let request = json!({"prompt":format!("Plan item: demo:{item}"),
             "card":{"repo":repo.path(),"batch_id":batch,"push_ref":format!("refs/heads/lane/{batch}"),
                 "batch_steps":{"repo":"fixture/repo","base":base,"origin":origin}},
-            "launch":{"places":1,"record":{"run_id":run,"run_kind":"native-codex",
+            "launch":{"places":1,"admission_until":super::local_cutoff(180.0),"record":{"run_id":run,"run_kind":"native-codex",
                 "role":"implement","status":"running","repo":repo.path()}}});
         lane_request_with(state.path(), request, |cmd| {
             cmd.env("PATH", &paths)
@@ -233,19 +224,6 @@ esac
             .unwrap()
             .len(),
         1
-    );
-    let path = state.path().join("runs/run-fast/record.json");
-    let mut failure = pg_spawnd::record_file::read_json(&path).unwrap();
-    failure["status"] = json!("failed");
-    failure["reason"] = json!("native worker launch failed");
-    failure["ended"] = json!(1);
-    lane_request_with(state.path(), json!({"launch":{"abort":failure}}), |cmd| {
-        cmd.env("PATH", &paths).env("FIXTURE_STATE", state.path());
-    })
-    .unwrap();
-    assert_eq!(
-        fs::read_to_string(state.path().join("releases")).unwrap(),
-        "demo:SLOW\ndemo:FAST\n"
     );
 }
 

@@ -8,7 +8,6 @@ use crate::{
 use pg_worker_core::turn_budget::safe_name;
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
     io,
     path::{Path, PathBuf},
     process::Command,
@@ -133,9 +132,7 @@ pub(super) fn restart_admitted(state: &Path, spec: &Value) -> io::Result<Value> 
             .as_str()
             .is_some_and(pg_worker_core::run::record::valid_run_id)
         {
-            return Err(io::Error::other(
-                "invalid Keeper claim owner in original fleet record",
-            ));
+            return Err(io::Error::other("invalid original Keeper claim run ID"));
         }
         admitted.insert("keeper_owned_epochs".into(), epochs.clone());
         admitted.insert("keeper_claim_run_id".into(), owner.clone());
@@ -143,19 +140,15 @@ pub(super) fn restart_admitted(state: &Path, spec: &Value) -> io::Result<Value> 
     Ok(Value::Object(admitted))
 }
 
-/// Confirm inherited epochs through Keeper before starting a replacement writer.
+/// Renew inherited fleet claims under the run ID that took the saved epochs.
 pub(super) fn confirm_respawn_claims(admitted: &Value) -> io::Result<()> {
-    if let Some(epochs) = admitted.get("keeper_owned_epochs") {
-        let epochs: BTreeMap<String, u64> =
-            serde_json::from_value(epochs.clone()).map_err(|_| {
-                io::Error::other("invalid Keeper claim epochs in original fleet record")
-            })?;
-        if !epochs.is_empty() {
-            let owner = admitted["keeper_claim_run_id"].as_str().ok_or_else(|| {
-                io::Error::other("missing Keeper claim owner in original fleet record")
-            })?;
-            crate::lane_keeper::renew_existing(owner, &epochs).map_err(io::Error::other)?;
-        }
+    let epochs = crate::lane_claim::presented(&admitted["keeper_owned_epochs"])
+        .map_err(|error| io::Error::other(error.message))?;
+    if !epochs.is_empty() {
+        let owner = admitted["keeper_claim_run_id"]
+            .as_str()
+            .ok_or_else(|| io::Error::other("missing original Keeper claim run ID"))?;
+        crate::lane_keeper::renew_existing(owner, &epochs).map_err(io::Error::other)?;
     }
     Ok(())
 }
@@ -188,6 +181,7 @@ pub(super) fn recheck(cwd: &Path, admitted: &mut Value, run_id: &str) -> io::Res
     let claims = claim(crate::lane_keeper::login(run_id), admitted)?;
     if !claims.epochs().is_empty() {
         admitted["keeper_owned_epochs"] = json!(claims.epochs());
+        admitted["keeper_claim_run_id"] = json!(run_id);
     }
     Ok(claims)
 }

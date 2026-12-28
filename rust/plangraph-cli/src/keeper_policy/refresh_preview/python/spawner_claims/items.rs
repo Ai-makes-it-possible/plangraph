@@ -1,11 +1,12 @@
 //! Keep run-bound ownership intact across changes to an item's lease epoch.
 use super::super::claim_activity::last_claim_binding;
 use super::{
-    invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result, LEASE_ONLY,
+    invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result,
+    ENABLED_MARKER, LEASE_ONLY,
 };
 use crate::keeper_policy::claim_activity::Claim;
 
-pub(super) static RELEASE: MethodDef = method(c"native_spawner_lease_release", release);
+pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
 
 /// Keep the configured review reconciler from changing an item reserved for lease writes.
 pub(in super::super) fn legacy_item(
@@ -13,6 +14,9 @@ pub(in super::super) fn legacy_item(
     store: &Object<'_>,
     item: &Object<'_>,
 ) -> Result<bool> {
+    if !store.attr_or_none(ENABLED_MARKER)?.truth()? {
+        return Ok(true);
+    }
     require_legacy(py, store, item, "forbidden", LEASE_ONLY)
 }
 
@@ -58,8 +62,8 @@ fn require_legacy(
     Ok(false)
 }
 
-/// Check the current epoch before the existing release mutation.
-unsafe extern "C" fn release(original: Raw, args: Raw) -> Raw {
+/// Check the run and epoch before the existing renewal or release mutation.
+unsafe extern "C" fn lease_write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         if !check(
             py,
@@ -74,7 +78,7 @@ unsafe extern "C" fn release(original: Raw, args: Raw) -> Raw {
 }
 
 /// Confirm the login and run against the current epoch inside the caller's transaction.
-pub(in super::super) fn check(
+fn check(
     py: &Python,
     store: &Object<'_>,
     principal: &Object<'_>,
@@ -84,18 +88,23 @@ pub(in super::super) fn check(
         return Ok(true);
     }
     let claim: Claim = item.decode_json()?;
-    if let Some(request) = lease(principal) {
-        let name = py.decode(&principal.attr("name")?)?;
-        if claim.claimed_by.as_deref() == Some(&name) {
-            let Some(binding) = last_claim_binding(py, store, &claim)? else {
-                return Ok(false);
-            };
-            if binding.is_some_and(|binding| {
-                binding.epoch == Some(claim.epoch) && binding.run_id == request.run_id
-            }) {
+    let enabled = store.attr_or_none(ENABLED_MARKER)?.truth()?;
+    let name = py.decode(&principal.attr("name")?)?;
+    if claim.claimed_by.as_deref() == Some(&name) {
+        let Some(binding) = last_claim_binding(py, store, &claim)? else {
+            return Ok(false);
+        };
+        match (binding, lease(principal)) {
+            (None, _) if !enabled => return Ok(true),
+            (Some(binding), Some(request))
+                if binding.epoch == Some(claim.epoch) && binding.run_id == request.run_id =>
+            {
                 return Ok(true);
             }
+            _ => {}
         }
+    } else if !enabled {
+        return Ok(true);
     }
     refused(
         py,

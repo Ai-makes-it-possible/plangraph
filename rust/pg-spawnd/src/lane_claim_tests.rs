@@ -69,8 +69,7 @@ fn two_hosts_claim_one_key_second_is_refused_naming_the_claim_holder() {
         error.message.contains("demo:K")
             && error.message.contains("claim of fixture-a")
             && error.message.contains("epoch 1")
-            && error.message.contains("2030-01-01T00:00:00Z")
-            && error.message.contains("run not known yet"),
+            && error.message.contains("2030-01-01T00:00:00Z"),
         "{}",
         error.message
     );
@@ -266,6 +265,7 @@ fn a_stopped_run_keeps_its_claim_for_its_resume_and_an_ended_one_releases_it() {
     claims.end(&json!({"status":"completed"}));
     assert!(!claimed(&rows, "demo:K"));
     assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 0);
+    assert_eq!(record["keeper_owned_epochs"], json!({"demo:K":1}));
 }
 
 #[test]
@@ -294,6 +294,7 @@ fn a_run_uses_its_cards_claims_and_records_an_override_that_was_needed() {
     };
     let presented = start(json!({"claim_epochs":{"demo:K":1}}));
     assert!(presented["lane_override"].is_null(), "nothing was lifted");
+    assert!(presented["keeper_owned_epochs"].is_null());
     assert_eq!(start(json!({}))["lane_override"], "deliberate second lane");
 }
 

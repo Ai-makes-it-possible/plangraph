@@ -3,8 +3,7 @@ use plangraph_cli::land::keeper_schema::{at, SCHEMA_PATH};
 use std::{fs, path::Path};
 
 /// A pinned native migration raises the landing gate's effective schema version.
-#[test]
-fn candidate_native_migration_raises_landing_schema() {
+pub(crate) fn candidate_native_migration_raises_landing_schema() {
     let repo = tempfile::tempdir().unwrap();
     let path = repo.path();
     let git = |args: &[&str]| {
@@ -30,8 +29,7 @@ fn candidate_native_migration_raises_landing_schema() {
 }
 
 /// A backup of the preceding schema restores the same legacy rows and event sequence.
-#[test]
-fn deployment_backfill_and_restore_preserve_legacy_rows() {
+pub(crate) fn deployment_backfill_and_restore_preserve_legacy_rows() {
     use pg_worker_core::test_postgres::{self, Fixture};
     use plangraph_cli::keeper_deployment_schema::INSTALL;
     use postgres::{Client, NoTls};

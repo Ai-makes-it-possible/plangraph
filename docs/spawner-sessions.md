@@ -41,6 +41,9 @@ under its new number) and `orphaned: true` for a live child whose parent role ha
 (LE-CHILD-SESSIONS-LOST-AT-PARENT-HANDOFF). Work that outlives a turn is launched as such a child
 or as a spawner run, never as an in-session subagent.
 
+A fleet launch that acquires Keeper claims saves the acquiring run with the epochs.
+A respawn renews those epochs using the original run ID from that saved record.
+
 **Threat model.** The caller is the authenticated MCP principal. Other processes of the same OS
 account are trusted - they can already run `claude` themselves - so same-account file swaps are out
 of scope. The config is the trust anchor: on POSIX it must be a regular file (not a symlink) owned
@@ -158,9 +161,6 @@ If a background launch acknowledges a short job ID and session resolution fails,
 the launcher records that ID and asks Claude to stop the job.
 
 ## Remote writer checkout identity
-
-Before a fleet writer acquires Keeper claims, the launcher allocates the ID it will register for that run. The same ID accompanies release, and the run record identifies the epochs it acquired for renewal.
-On respawn, the replacement gets a fresh lifecycle run ID. It renews any inherited launcher-owned epochs using the acquiring run ID before starting. If Keeper refuses an inherited epoch, the launcher exits before registering or starting the replacement. The live record carries the confirmed binding for later renewals.
 
 An explicit writer checkout starts on its pinned commit. The overflow caller
 uses a transferred worker ref when one exists. If a registered worker already

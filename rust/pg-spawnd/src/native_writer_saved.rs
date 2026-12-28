@@ -138,31 +138,24 @@ mod tests {
     /// Saved work keeps its staged edits after a refusal and records its one item on success.
     fn batch_save_keeps_edits_on_refusal_and_records_writer() {
         let dir = tempfile::tempdir().unwrap();
-        let (mut host, _, worktree) = super::super::sandbox_tests::fixture_host(&dir);
+        let (mut host, repo, worktree) = super::super::sandbox_tests::fixture_host(&dir);
         fs::create_dir(host.record_path.parent().unwrap()).unwrap();
         let original = host.git(&["rev-parse", "HEAD"]).unwrap();
         host.git(&["update-ref", &host.base_pin(), &original])
             .unwrap();
-        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        fs::create_dir_all(worktree.join("tools/hooks")).unwrap();
-        for path in ["tools/hooks/pre-push", "tools/ci_commit_gate.py"] {
-            pg_worker_core::executable_test_support::write_executable(
-                worktree.join(path),
-                fs::read(source.join(path)).unwrap(),
-            );
-        }
-        pg_worker_core::writer_hooks::install(
-            &source,
-            &worktree,
-            std::process::Command::new(env!("CARGO")),
-            |installer| {
-                let mut command = std::process::Command::new(installer);
-                pg_worker_core::git_test_support::configure(&mut command, &worktree);
-                command
-            },
+        let hooks = repo.join(".git/hooks");
+        fs::create_dir_all(&hooks).unwrap();
+        let validator = fs::read(
+            crate::test_python::cargo_manifest::manifest_dir()
+                .join("../../tools/ci_commit_gate.py"),
         )
         .unwrap();
-        fs::remove_dir_all(worktree.join("tools")).unwrap();
+        fs::write(hooks.join("ci_commit_gate.py"), validator).unwrap();
+        // Let Git reject the staged edit and validate the proposed message with the shared gate.
+        pg_worker_core::executable_test_support::write_executable(
+            hooks.join("commit-msg"),
+            "#!/bin/sh\ngit diff --cached --check >&2 || exit\nexec python3 \"$(dirname \"$0\")/ci_commit_gate.py\" commit-message \"$1\"\n",
+        );
         let git = crate::native_writer_tools::resolve_on_path(
             host.tool_path.as_ref(),
             Path::new("/"),
@@ -185,11 +178,18 @@ mod tests {
                 r#"#!/bin/sh
 export GIT_AUTHOR_NAME=Fixture GIT_AUTHOR_EMAIL=fixture@example.invalid
 export GIT_COMMITTER_NAME=Fixture GIT_COMMITTER_EMAIL=fixture@example.invalid
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+unset GIT_CONFIG_COUNT GIT_CONFIG_PARAMETERS
 exec '{}' "$@"
 "#,
                 git.display()
             ),
         );
+        let error = host
+            .git(&["commit", "--allow-empty", "-m", "fixture without a trailer"])
+            .unwrap_err();
+        assert!(error.contains("missing Writer trailer"), "{error}");
+        assert_eq!(host.git(&["rev-parse", "HEAD"]).unwrap(), original);
         fs::write(worktree.join("new.txt"), "writer edit \n").unwrap();
         let items = ["demo:ONE".into()];
         let error = host.save_writer_changes(&items).unwrap_err();

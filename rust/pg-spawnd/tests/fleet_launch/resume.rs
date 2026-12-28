@@ -1,5 +1,4 @@
 use super::sandbox::{Launcher, Sandbox, LOCAL, REMOTE, SID};
-use pg_worker_core::executable_test_support::write_ready_script;
 use serde_json::{json, Value};
 use std::{fs, process::Output};
 
@@ -7,103 +6,6 @@ const NAME: &str = "writer-0042";
 const ORIGIN_ID: &str = "98765432-1234-1234-1234-123456789abc";
 const RECORD: &str = "launch/sessions/writer-0042.json";
 const DEST_STATE: &str = "target/.local/state/routing";
-
-/// The harness runs these independently so a failed renewal assertion cannot hide a launch.
-pub(super) const CLAIM_TESTS: [(&str, fn()); 2] = [
-    (
-        "respawn_confirms_inherited_claims",
-        respawn_confirms_inherited_claims,
-    ),
-    (
-        "respawn_refuses_to_start_after_keeper_denial",
-        respawn_refuses_to_start_after_keeper_denial,
-    ),
-];
-
-/// Run the actual local launcher with an inherited receipt and record its Keeper request.
-fn respawn_with_claims(reply: Value) -> (Sandbox, Output) {
-    let s = Sandbox::new(&Launcher::Rust(None));
-    let mut saved = record(&s, LOCAL, SID);
-    saved["run_id"] = json!("run-previous");
-    saved["batch_admitted"] = json!(true);
-    s.write_json(&format!("state/{RECORD}"), saved);
-    s.write_json(
-        "xdg/plangraph/runs/run-previous/record.json",
-        json!({
-            "run_id":"run-previous","run_kind":"fleet-session","item_keys":["demo:ONE"],
-            "lane_override":null,"admitted_base":"fixture-base",
-            "brief_path":s.path("prompt"),"cwd":s.path("work"),
-            "keeper_owned_epochs":{"demo:ONE":7},"keeper_claim_run_id":"run-original"
-        }),
-    );
-    s.write_json("keeper-reply.json", json!({"results":[reply]}));
-    fs::write(s.path("token"), "fixture-token").unwrap();
-    write_ready_script(
-        &s.path("bin"),
-        "curl",
-        r#"#!/bin/sh
-cat >/dev/null
-while [ "$#" -gt 1 ]; do
-    if [ "$1" = "--data-raw" ]; then
-        printf '%s' "$2" > "$FIXTURE_ROOT/keeper-request.json"
-        shift
-    fi
-    shift
-done
-case "$1" in
-    */v1/heartbeat_batch\?*) cat "$FIXTURE_ROOT/keeper-reply.json" ;;
-    *) exit 1 ;;
-esac
-"#,
-    );
-    let output = s
-        .launch(NAME)
-        .arg("--respawn")
-        .env("PG_URL", "http://127.0.0.1")
-        .env("PG_TOKEN_FILE", s.path("token"))
-        .output()
-        .unwrap();
-    (s, output)
-}
-
-/// Renew the original owner's exact receipt before the replacement starts.
-fn respawn_confirms_inherited_claims() {
-    let (s, out) = respawn_with_claims(json!({
-        "key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"
-    }));
-    assert!(out.status.success(), "{}", s.normalize(&out.stderr));
-    assert!(
-        s.path("keeper-request.json").exists(),
-        "Keeper did not receive the renewal"
-    );
-    assert_eq!(
-        s.json("keeper-request.json"),
-        json!({
-            "run_id":"run-original","claims":[{"key":"demo:ONE","epoch":7}]
-        })
-    );
-    assert_resume_args(&s);
-}
-
-/// A refused inherited epoch must leave the replacement unstarted and unregistered.
-fn respawn_refuses_to_start_after_keeper_denial() {
-    let (s, out) = respawn_with_claims(json!({"key":"demo:ONE","error":"epoch_stale"}));
-    assert!(!s.path("child.json").exists(), "a replacement started");
-    let stderr = s.normalize(&out.stderr);
-    assert_eq!(out.status.code(), Some(2), "{stderr}");
-    assert!(
-        stderr.contains(r#"Keeper did not renew the inherited claim on "demo:ONE""#),
-        "{stderr}"
-    );
-    assert!(
-        s.path("keeper-request.json").exists(),
-        "Keeper did not receive the renewal"
-    );
-    assert_eq!(
-        fs::read_dir(s.path("xdg/plangraph/runs")).unwrap().count(),
-        1
-    );
-}
 
 fn record(s: &Sandbox, host: &str, id: &str) -> Value {
     json!({

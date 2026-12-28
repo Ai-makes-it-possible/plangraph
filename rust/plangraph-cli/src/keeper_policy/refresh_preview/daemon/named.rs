@@ -4,6 +4,7 @@ use super::{
     scope, Object, Python, Result, Session,
 };
 use crate::{
+    decision_ledger::{is_retired, retired_ids},
     host_sync::release::hold_entry_exists,
     keeper_policy::refresh_preview::{
         python::{named_close::AUTHORITY, scheduled_close},
@@ -101,21 +102,27 @@ pub(super) fn authorize_at(
         .method("snapshot", &[])
         .map_err(|_| "merge_close_decisions_unavailable")?;
     py.with(&snapshot, |_| {
-        let Some(rows) = adapter
-            .attr("_rows_strict")?
-            .call_preserving_error(&[], || Ok(()))?
-        else {
+        let read = py
+            .module("functools")?
+            .attr("partial")?
+            .call(&[&adapter.attr("_document")?], &[("_strict", &py.int(1)?)])?;
+        let Some(text) = read.call_preserving_error(&[], || Ok(()))? else {
             let _ = py.exception_summary();
             return Err("merge_close_decisions_unavailable".into());
         };
+        let policy = py.module("plangraph.keeper.evidence_decisions")?;
         let canonical = adapter.method("_canonical", &[&decision])?;
-        if !rows.method("__contains__", &[&canonical])?.truth()? {
+        let lines: Option<Vec<String>> = policy
+            .method("parse_rows", &[&text])?
+            .method("get", &[&canonical])?
+            .decode_json()?;
+        let Some(lines) = lines else {
             return Err("merge_close_decision_unrecorded".into());
-        }
-        if retired_decision(py, &rows, &canonical)? {
+        };
+        if is_retired(&retired_ids(&py.decode(&text)?), &py.decode(&canonical)?) {
             return Err("merge_close_decision_superseded".into());
         }
-        let granted = adapter.method("closes", &[&decision])?;
+        let granted = close_scope(py, &policy, &lines)?;
         for key in keys {
             if !granted.method("__contains__", &[&py.text(key)?])?.truth()? {
                 return Err(format!("merge_close_decision_scope_mismatch: {key}"));
@@ -125,16 +132,21 @@ pub(super) fn authorize_at(
     })
 }
 
-/// Check retirement against the same protected rows used to resolve the grant.
-pub(in super::super) fn retired_decision<'py>(
-    py: &'py Python,
-    rows: &Object<'py>,
-    canonical: &Object<'py>,
-) -> Result<bool> {
-    py.module("plangraph.keeper.evidence_decisions")?
-        .method("superseded_map", &[rows])?
-        .method("__contains__", &[canonical])?
-        .truth()
+/// Resolve whole-key grants from the same rows used to check retirement.
+fn close_scope<'py>(py: &'py Python, policy: &Object<'py>, rows: &[String]) -> Result<Object<'py>> {
+    let builtins = py.module("builtins")?;
+    let pattern = policy.attr("_CLOSES_RE")?;
+    let mut tokens = Vec::new();
+    for line in rows {
+        let cell = policy.method("_decision_cell", &[&py.text(line)?])?;
+        let listed = policy.method("_listed_tokens", &[&cell, &pattern])?;
+        tokens.extend(
+            builtins
+                .method("list", &[&listed])?
+                .decode_json::<Vec<String>>()?,
+        );
+    }
+    policy.method("_close_commit_tokens", &[&py.json(&tokens)?])
 }
 
 /// Check the named grant again under the writer lock, before transaction entry.

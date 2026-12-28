@@ -7,22 +7,6 @@ use std::time::{Duration, Instant};
 
 pub(crate) struct Adapter<'a>(pub &'a Path);
 
-pub(crate) const BATCH_ADAPTER_UNTIL: &str = "PG_SPAWND_BATCH_ADAPTER_UNTIL";
-
-/// Pass the outer deadline to the local adapter before it starts staging or trying hosts.
-pub(crate) fn bind_batch_deadline(cmd: &mut Command, budget: Duration) {
-    let until = chrono::Utc::now().timestamp() + budget.as_secs() as i64;
-    cmd.env(BATCH_ADAPTER_UNTIL, until.to_string());
-}
-
-/// Leave room for the full registration, supervisor startup and a possible abort.
-pub(crate) fn batch_launch_fits() -> bool {
-    std::env::var(BATCH_ADAPTER_UNTIL)
-        .ok()
-        .and_then(|until| until.parse::<i64>().ok())
-        .is_none_or(|until| until > chrono::Utc::now().timestamp() + 810)
-}
-
 /// Build the configured route adapter, optionally scoping a detached spawn.
 pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     let (program, python_adapter): (OsString, _) =
@@ -45,7 +29,6 @@ pub(crate) fn command(scoped_spawn: bool) -> Result<Command, ToolError> {
     } else {
         Command::new(program)
     };
-    cmd.env_remove(BATCH_ADAPTER_UNTIL);
     if python_adapter {
         apply_python_source(&mut cmd);
         cmd.args(["-m", "plangraph.spawner.cli"]);
@@ -131,9 +114,6 @@ impl Adapter<'_> {
     ) -> Result<(i32, Vec<u8>, String), ToolError> {
         let spawn = args.first().is_some_and(|verb| verb == "spawn");
         let mut cmd = command(spawn)?;
-        if spawn && timeout == crate::lane_admit::spawn_adapter_budget(true) {
-            bind_batch_deadline(&mut cmd, timeout);
-        }
         cmd.arg("--state").arg(self.0).args(args);
         run_command_input(cmd, timeout, input)
     }
@@ -252,12 +232,26 @@ mod tests {
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    /// A command from outside the checkout can import the spawner with no ambient PYTHONPATH.
+    /// An executable outside the checkout finds the spawner through the trusted registry.
     fn lifecycle_adapter_imports_without_pythonpath() {
         const CHILD: &str = "PG_TEST_ADAPTER_NO_PYTHONPATH";
         let dir = tempfile::tempdir().unwrap();
         if std::env::var_os(CHILD).is_none() {
-            let out = Command::new(std::env::current_exe().unwrap())
+            let checkout = crate::test_python::cargo_manifest::manifest_dir()
+                .join("../..")
+                .canonicalize()
+                .unwrap();
+            pg_worker_core::git_test_support::host_registry(dir.path(), &checkout, dir.path());
+            let executable = std::env::current_exe().unwrap();
+            let detached = dir.path().join("adapter-test");
+            if std::fs::hard_link(&executable, &detached).is_err() {
+                pg_worker_core::executable_test_support::write_executable(
+                    &detached,
+                    std::fs::read(&executable).unwrap(),
+                );
+            }
+            let python = crate::test_python::command();
+            let out = Command::new(detached)
                 .args([
                     "--exact",
                     std::thread::current().name().unwrap(),
@@ -265,14 +259,20 @@ mod tests {
                 ])
                 .current_dir(dir.path())
                 .env(CHILD, "1")
+                .env("HOME", dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("PG_SPAWND_PYTHON", python.get_program())
+                .env("PYTHONDONTWRITEBYTECODE", "1")
                 .env_remove("PG_SPAWND_ADAPTER")
+                .env_remove("PYTHONHOME")
                 .env_remove("PYTHONPATH")
                 .output()
                 .unwrap();
             assert!(
                 out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stdout)
+                "stdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
             );
             return;
         }

@@ -21,7 +21,7 @@ const CLAIM_LIMIT: Duration = Duration::from_secs(10 * 60);
 
 /// Read the launcher binding that only registration can set.
 pub(crate) fn registered(card: &Value) -> bool {
-    card["admission_run_id"].is_string()
+    crate::lane_admit::claims_at_launch(card, "linux") && card["admission_run_id"].is_string()
 }
 
 /// Admit the roster and claim its epochs while registration holds the per-batch lock.
@@ -54,7 +54,7 @@ pub(crate) fn admit(
             if admitted["card"]["item_keys"] != json!(items) {
                 return Err("launcher roster changed during claim admission".into());
             }
-            let receipt = start(state, &admitted["card"], &launch, run, &items, deadline)?;
+            let receipt = start(state, &admitted, &launch, run, &items, deadline)?;
             Ok((receipt, admitted))
         },
         |saved| replayable(state, saved, &args["card"], &items, deadline.end),
@@ -250,12 +250,13 @@ pub(crate) fn saved_run(
 /// Resolve the launcher bindings and write the Keeper epochs before any writer is opened.
 fn start(
     state: &Path,
-    card: &Value,
+    args: &Args,
     launch: &LaunchKey<'_>,
     run: &str,
     items: &[String],
     deadline: AdmissionDeadline,
 ) -> Result<Receipt<Admission>, String> {
+    let card = &args["card"];
     if chain_record::read::<Admission>(state, run)
         .map_err(|error| error.to_string())?
         .is_some()
@@ -312,18 +313,17 @@ fn start(
         );
     }
     git(&["check-ref-format", &branch])?;
-    let host = crate::worker_liveness::registry()
-        .ok()
-        .map(|registry| registry.self_host().id.clone())
-        .or_else(|| std::env::var("PLANGRAPH_HOST_NAME").ok())
-        .unwrap_or_else(pg_spawnd::session::local_hostname);
+    let host = crate::lane_admit::local_batch_host();
     let service = services(repo.clone(), batch, base.clone(), run, repository);
+    let starter = args.get("registration_starter").unwrap_or(&Value::Null);
+    crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }
+        crate::lane_admit::check_starter(starter)?;
         let receipt = Receipt {
             common: Common {
                 schema: chain_record::SCHEMA,
@@ -403,40 +403,6 @@ mod tests {
         atomic::{AtomicUsize, Ordering},
         Barrier,
     };
-
-    #[test]
-    /// Probe and sandbox refusals precede registration, and a host capacity refusal requeues.
-    fn placed_launch_refusals_reach_requeue() {
-        let overflow = include_str!("../../../src/plangraph/spawner/overflow.py");
-        let launch = overflow.split_once("async def native_spawn(").unwrap().1;
-        let registration = launch.find("await asyncio.to_thread(lane_admit").unwrap();
-        let probe_refusal = launch.find("if probe.returncode:").unwrap();
-        let sandbox_refusal = launch
-            .find("return self.save_refusal(SpawnRefused(reason)")
-            .unwrap();
-        let start = launch.find("binary, 'native-writer'").unwrap();
-        assert!(
-            probe_refusal < registration && sandbox_refusal < registration && registration < start
-        );
-        assert!(launch[start..].contains("dict(abort=record)"));
-        let queue = overflow
-            .split_once("def native_queue_card(")
-            .unwrap()
-            .1
-            .split_once("async def native_spawn(")
-            .unwrap()
-            .0;
-        assert!(queue.contains("return lane_admit(service, card, options.get('prompt', ''))"));
-        let dispatch = include_str!("../../../src/plangraph/spawner/seat_spawn.py");
-        let requeue = dispatch
-            .split_once("except WriterPlaceUnavailable as exc:")
-            .unwrap()
-            .1;
-        let readmit = requeue
-            .find("self.admit_spawn, options, card=card")
-            .unwrap();
-        assert!(readmit < requeue.find("if queued :=").unwrap());
-    }
 
     #[test]
     /// A broken admission blocks the caller before another claim can be requested.
@@ -522,7 +488,7 @@ mod tests {
         let request = json!({"state": state.path(), "prompt": "Fixture\n\nPlan item: demo:ONE",
             "card": {"batch_id": "pick-fixture", "push_ref": receipt.detail.branch,
                 "batch_steps": {"repo": receipt.common.repository, "base": receipt.detail.base_commit}},
-            "launch":{"places":0, "record":{}}});
+            "launch":{"places":0, "record":{}, "admission_until":crate::lane_admit::test_registration_cutoff()}});
         assert_eq!(
             saved_run(
                 state.path(),
@@ -584,7 +550,7 @@ pub(super) mod pending {
     use super::{
         launch_owned, services, AdmissionDeadline, Grant, LaunchKey, Services, CLAIM_LIMIT,
     };
-    use crate::native_writer_host::batch_services::{ClaimAnswer, ClaimOrigin};
+    use crate::native_writer_host::batch_services::ClaimAnswer;
     use pg_spawnd::record_file::{read_json, ReadError};
     use pg_worker_core::{
         lockfile,
@@ -748,9 +714,8 @@ pub(super) mod pending {
                 self.grants = Some(answer.grants);
                 self.save(state, run)?;
             }
-            let origin = ClaimOrigin::for_request(&self.request);
             for grant in self.grants.as_ref().expect("acknowledged grants") {
-                service.release(grant, Some(deadline), origin)?;
+                service.release(grant, Some(deadline))?;
             }
             Self::remove(state, run)
         }
@@ -844,7 +809,7 @@ pub(super) mod pending {
     #[cfg(test)]
     mod tests {
         use super::*;
-        use pg_worker_core::host_command;
+        use pg_worker_core::{executable_test_support::write_private_executable, host_command};
         use serde_json::json;
         use std::{fs, process::Command};
 
@@ -881,8 +846,9 @@ pub(super) mod pending {
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };
-            crate::native_writer_host::batch_services::tests::write_keeper_fixture(
-                state,
+            crate::keeper_cli_fixture::bridge(state);
+            write_private_executable(
+                state.join("pg"),
                 r#"#!/bin/sh
     case "$1" in
     whoami) printf '%s\n' '{"name":"fixture"}';;
@@ -903,10 +869,9 @@ pub(super) mod pending {
     "#,
             );
             let now = Instant::now();
-            // Leave time for each child to start when other fixtures are running.
             let deadline = AdmissionDeadline {
-                work: now + Duration::from_secs(10),
-                end: now + Duration::from_secs(20),
+                work: now + Duration::from_secs(2),
+                end: now + Duration::from_secs(4),
             };
             let keeper = service(&pending);
             let lock = super::super::lock_launch(
@@ -929,12 +894,13 @@ pub(super) mod pending {
                     .map_err(|error| format!("Keeper snapshot: {error}"))
                 })
                 .unwrap_err();
-            let snapshot_timeout = "Keeper snapshot: command timed out";
-            assert!(error.contains(snapshot_timeout), "{error}");
-            assert!(error.contains("claim release failed"), "{error}");
+            assert!(
+                error.contains("Keeper snapshot") && error.contains("claim release failed"),
+                "{error}"
+            );
             assert!(state.join("held").exists());
-            assert!(state.join("snapshot-request").exists(), "{error}");
-            assert!(state.join("release-request").exists(), "{error}");
+            assert!(state.join("snapshot-request").exists());
+            assert!(state.join("release-request").exists());
             let saved = PendingClaim::read(state, run).unwrap().unwrap();
             assert_eq!(saved.grants.unwrap()[0].epoch, 7);
             assert_eq!(

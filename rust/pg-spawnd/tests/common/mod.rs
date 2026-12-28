@@ -123,7 +123,8 @@ pub(crate) fn wait_connect(socket: &Path, timeout: Duration) -> std::os::unix::n
 /// Wait for the serving daemon to publish a complete owner page before querying MCP.
 pub(crate) fn wait_for_owner_cursor(state: &Path, host: &str, cursor: u64) {
     let path = state.join("run-lifecycle/owner-projection.json");
-    let deadline = Instant::now() + Duration::from_secs(15);
+    // An idle daemon can park for 25 seconds before its 15-second query budget.
+    let deadline = Instant::now() + Duration::from_secs(45);
     loop {
         let snapshot = std::fs::read(&path)
             .ok()

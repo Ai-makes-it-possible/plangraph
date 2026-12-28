@@ -134,7 +134,11 @@ fn preview_args(args: &[String]) -> Option<Vec<String>> {
 }
 
 /// Resolve the private credential path and time budget for either Keeper client.
-fn profile_env(home: &Path, cfg: &SiteConfig, role: &str) -> Result<(Env, Duration), String> {
+pub(crate) fn profile_env(
+    home: &Path,
+    cfg: &SiteConfig,
+    role: &str,
+) -> Result<(Env, Duration), String> {
     let profile =
         cfg.keeper.profiles.get(role).ok_or_else(|| {
             format!("site config has no keeper.profiles.{role} (needs token_file)")
@@ -200,11 +204,16 @@ pub fn plan(
     })
 }
 
-/// Recognize verbs that use native deployment adapters when their interpreter supports it.
+/// Use the native adapters for deployment and explicit run-bound lease writes.
 fn deployment_verb(args: &[String]) -> bool {
+    let (args, _) = client_verb(args);
     compatibility_client_verb(args)
-        || matches!(client_verb(args).0, [admin, verb, ..]
+        || matches!(args, [admin, verb, ..]
             if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
+        || (std::env::var_os("PG_CLAIM_RUN_ID").is_some()
+            && matches!(args, [verb, ..] if matches!(
+                verb.as_str(), "claim" | "claim-batch" | "heartbeat" | "heartbeat-batch" | "release"
+            )))
 }
 
 /// Identify verbs that can still run through the frozen compatibility client.

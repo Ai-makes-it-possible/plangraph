@@ -14,6 +14,7 @@ const BATCH_LIMIT: Duration = Duration::from_secs(4);
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(super) enum Failure {
     Access,
+    NotFound,
     Timeout,
     BadAnswer,
     Renamed(String),
@@ -38,7 +39,7 @@ impl Failure {
             .ok()
             .as_ref()
             .and_then(graphql_error);
-        if let Some(failure @ (Self::Access | Self::Timeout)) = structured {
+        if let Some(failure @ (Self::Access | Self::NotFound | Self::Timeout)) = structured {
             return failure;
         }
         let stderr = String::from_utf8_lossy(stderr).to_ascii_lowercase();
@@ -60,7 +61,7 @@ impl Failure {
     /// Stable diagnostics for tick output.
     fn name(&self) -> &'static str {
         match self {
-            Self::Access => "access",
+            Self::Access | Self::NotFound => "access",
             Self::Timeout => "time_limit",
             Self::BadAnswer => "bad_answer",
             Self::Renamed(_) => "renamed",
@@ -68,7 +69,7 @@ impl Failure {
     }
 }
 
-/// Recognize access and server time limits in GraphQL errors.
+/// Recognize repository misses, access failures and server time limits in GraphQL errors.
 fn graphql_error(response: &Value) -> Option<Failure> {
     let status = &response["status"];
     let code = status.as_u64().or_else(|| status.as_str()?.parse().ok());
@@ -86,8 +87,8 @@ fn graphql_error(response: &Value) -> Option<Failure> {
     });
     for kind in kinds {
         match kind {
+            "NOT_FOUND" => return Some(Failure::NotFound),
             "FORBIDDEN"
-            | "NOT_FOUND"
             | "UNAUTHORIZED"
             | "RATE_LIMITED"
             | "SERVICE_UNAVAILABLE"
@@ -122,13 +123,21 @@ pub(super) fn repository_name(response: &Value, slug: &str) -> Result<(), Failur
     }
 }
 
-/// Confirm a redirect using the same repository identity field as the associations query.
-pub(crate) fn redirect(gh: &Path, old: &str, new: &str) -> bool {
+/// Resolve the name the forge reports, using the same validation as association queries.
+pub(crate) fn resolve_repository(gh: &Path, slug: &str) -> Result<String, &'static str> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    query(gh, old, &[], deadline).is_ok_and(|response| {
-        matches!(repository_name(&response, old), Err(Failure::Renamed(name))
-            if same_repository(&name, new))
-    })
+    match query(gh, slug, &[], deadline).and_then(|response| repository_name(&response, slug)) {
+        Ok(()) => Ok(slug.to_owned()),
+        Err(Failure::Renamed(name)) => Ok(name),
+        Err(Failure::NotFound) => Err("not_found"),
+        Err(failure) => Err(failure.name()),
+    }
+}
+
+/// Confirm a redirect between two distinct names.
+pub(crate) fn redirect(gh: &Path, old: &str, new: &str) -> bool {
+    !same_repository(old, new)
+        && resolve_repository(gh, old).is_ok_and(|name| same_repository(&name, new))
 }
 
 /// Reserve a bounded share per batch so a slow batch leaves time for its neighbors.

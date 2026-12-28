@@ -11,10 +11,10 @@ native-spawner implement runs with an item identity.
 Native Codex lane admission derives the writer roster from the launch card and
 brief. If both lack an item, it refuses the launch even when the spawning process
 has `PLANGRAPH_SPAWN_ITEM` set.
-A placed batch that takes its own claim records its revision from the live Keeper snapshot's
+A local batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
 The admission records the epochs the launcher acquired and reserves time to return
-them before its caller's deadline. Cards with a nonempty map of positive `claim_epochs`
+them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
 use the existing lane guard and retain responsibility for their leases.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
@@ -181,20 +181,24 @@ listed give no branch lanes.
 
 ### Claim before start
 
+Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+
 For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the item, claiming login, epoch and lease. When only the Keeper claim is visible, it says `run not known yet`. A key
-the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
-unclaimed; any other refusal or an unreadable answer refuses, override or not. A
-request that curl ends before it has read its header counts as unanswered as well.
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`.
+An ordinary writer may start unclaimed when the Keeper cannot claim a key (not
+open, unfinished dependencies, unknown). Batch admission refuses that start and returns
+any grants the launcher already took. Any other refusal or an unreadable answer
+refuses, override or not. A request that curl ends before it reads the header
+counts as unanswered as well.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
   the parent holds it; that claim is never released here.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back. If a spawner login held it, a fresh run is required to claim the item again.
+  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
@@ -203,10 +207,9 @@ request that curl ends before it has read its header counts as unanswered as wel
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- A service with the Keeper spawner role sends its run ID when it claims, renews or returns an epoch it acquired. An expired claim requires a new run ID to claim the item again.
-- Batch claims that the launcher takes itself require an l1, worker or spawner login. A refusal stops batch admission before the writer runs. An individual lane may start unclaimed when Keeper reports `bad_state` or `not_found`.
-- Launch-owned batch writes use the run-bound Keeper client. The client uses `PG_KEEPER_PYTHON` when set and falls back to `PG_SPAWND_PYTHON` when configured.
-- Cards with supplied epochs keep the legacy Keeper path. An interrupted claim request keeps its original request protocol through rollback.
+- Batch claims that the launcher takes itself require an l1 or worker login, or the
+  spawner login when the Keeper setting `spawner_claims_enabled` is on. Lane claims and
+  their returns carry the ID of the run that took them.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

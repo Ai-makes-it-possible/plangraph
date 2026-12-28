@@ -53,17 +53,6 @@ __all__ = [
 
 # small helpers
 
-def _trailer(trailers: Any, name: str) -> str | None:
-    """Case-insensitive trailer lookup (git trailer keys are case-insensitive)."""
-    if not isinstance(trailers, dict):
-        return None
-    target = name.lower()
-    for key, value in trailers.items():
-        if str(key).lower() == target:
-            return str(value)
-    return None
-
-
 def _fail(detail: str, ref: dict) -> Result:
     return Result(False, detail, ref)
 

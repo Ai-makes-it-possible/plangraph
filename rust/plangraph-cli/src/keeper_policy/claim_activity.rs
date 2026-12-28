@@ -34,6 +34,16 @@ pub(super) fn seconds(value: &str) -> Option<i64> {
         .map(|time| time.timestamp())
 }
 
+/// Read the fields of an idle-claim hold with the decision cell's Markdown wrappers removed.
+pub(super) fn hold_fields(cell: &str) -> Option<impl Iterator<Item = &str>> {
+    let mut fields = cell
+        .trim()
+        .trim_matches(['`', '*', '_'])
+        .split_whitespace()
+        .map(|part| part.trim_matches(['`', '*']));
+    (fields.next() == Some("HOLD") && fields.next() == Some("idle-claim")).then_some(fields)
+}
+
 impl Claim {
     /// A watchdog can act only on a still-live claim of the observed epoch.
     pub(super) fn live(&self, now: i64) -> bool {

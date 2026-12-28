@@ -7,6 +7,25 @@ use crate::wait::Outcome;
 use std::path::Path;
 use std::time::Duration;
 
+/// Store and confirm a GO row through the Keeper for a caller that selected that source.
+pub(crate) fn record_go(
+    home: &Path,
+    env: &std::collections::BTreeMap<String, String>,
+    project: &str,
+    by: &str,
+    cell: &str,
+) -> Result<crate::decision_ledger::Recorded, String> {
+    use crate::decision_ledger::{self, Source};
+    decision_ledger::write(
+        home,
+        env,
+        Source::Keeper,
+        [project, by, cell, "", "go"],
+        || Err("Keeper GO publication requires the Keeper decision source".into()),
+        |saved| saved,
+    )
+}
+
 /// The row and changelog line of decision `decision`, to land on `branch` of the data repository `slug`.
 #[derive(Clone, Copy)]
 pub(crate) struct DataRow<'a> {

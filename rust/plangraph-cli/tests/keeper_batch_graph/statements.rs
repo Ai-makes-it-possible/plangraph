@@ -106,8 +106,7 @@ fn literal_true(mut predicate: &[String]) -> bool {
 }
 
 /// Count equivalent reads without treating a delta comparison as a full fetch.
-#[test]
-fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
+pub(crate) fn counts_equivalent_full_reads_and_ignores_filtered_queries() {
     for sql in [
         "SELECT * FROM items ORDER BY key",
         " select i.key, i.state\n from /* fixture */ \"items\" as i ",

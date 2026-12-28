@@ -24,6 +24,14 @@ use std::{
 /// The claims a run took, beside its record: its resume uses them again.
 const FILE: &str = "lane-claim.json";
 
+/// Read the epochs the run itself acquired and saved beside its record.
+pub fn saved_epochs(directory: &Path) -> BTreeMap<String, u64> {
+    read_json(&directory.join(FILE))
+        .ok()
+        .and_then(|value| presented(&value).ok())
+        .unwrap_or_default()
+}
+
 /// The Keeper requests of the guard.
 pub enum Verb<'a> {
     Claim(&'a str),
@@ -157,6 +165,16 @@ pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
 
 /// Describe a Keeper claim when the claiming principal, epoch and lease are the only evidence.
 pub fn holder(show: &Value) -> String {
+    describe_holder(show, "")
+}
+
+/// Describe the holder of a Keeper claim without an attached run receipt.
+pub fn launch_holder(show: &Value) -> String {
+    describe_holder(show, ", run not known yet")
+}
+
+/// Format the claims named by the lane checks.
+fn describe_holder(show: &Value, hint: &str) -> String {
     let text = |field: &str| {
         show[field]
             .as_str()
@@ -167,7 +185,7 @@ pub fn holder(show: &Value) -> String {
         .as_u64()
         .map_or_else(|| "unknown".into(), |epoch| epoch.to_string());
     format!(
-        "claim of {} (epoch {epoch}, lease until {}, run not known yet)",
+        "claim of {} (epoch {epoch}, lease until {}{hint})",
         text("claimed_by"),
         text("lease_until")
     )
@@ -285,10 +303,7 @@ pub fn for_run(
             .map_err(|refusal| refusal.message)?
             .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
-        own: read_json(&file)
-            .ok()
-            .and_then(|value| presented(&value).ok())
-            .unwrap_or_default(),
+        own: saved_epochs(directory),
         parent,
     };
     let reason = card["lane_override_reason"]
@@ -301,10 +316,11 @@ pub fn for_run(
         record["lane_override"] = json!(reason);
     }
     if !claims.held.is_empty() {
-        atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
+        let epochs = json!(claims.epochs());
+        atomic_write_private(&file, epochs.to_string().as_bytes())
             .map_err(|error| format!("lane claim could not be saved: {error}"))?;
         claims.file = Some(file);
-        record["keeper_owned_epochs"] = json!(claims.epochs());
+        record["keeper_owned_epochs"] = epochs;
     }
     Ok(claims)
 }

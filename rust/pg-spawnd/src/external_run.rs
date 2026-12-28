@@ -47,8 +47,8 @@ impl Registered {
         Self::start_with_id(state, record, &new_run_id())
     }
 
-    /// Register the run whose identifier the launcher reserved before claim admission.
-    pub fn start_with_id(state: PathBuf, mut record: Value, id: &str) -> io::Result<Self> {
+    /// Publish the run ID reserved before the launcher took its Keeper claims.
+    pub(crate) fn start_with_id(state: PathBuf, mut record: Value, id: &str) -> io::Result<Self> {
         // The native writer admission counts and saves under this lock: a registration lands
         // before its count or after its record, never between them.
         fs::create_dir_all(&state)?;

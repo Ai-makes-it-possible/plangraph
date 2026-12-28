@@ -151,6 +151,22 @@ fn verify(args: &[String]) -> Result<String, String> {
     if offline {
         return Ok(format!("GO-OFFLINE: {reference} unverified"));
     }
+    if matches!(kind, Kind::Decision) {
+        use crate::decision_ledger::{self, Source};
+        let environment = crate::env::configured_process()?;
+        let home = decision_ledger::home(&environment);
+        if decision_ledger::source(&home, &environment)? == Source::Keeper {
+            let (client, profile) = decision_ledger::login(&home, &environment)?;
+            let proof =
+                decision_ledger::read(&client, &format!("?router_decision={reference}"), profile)?;
+            if proof["router_decision"] == true {
+                return Ok("GO-VERIFIED".into());
+            }
+            return Err(format!(
+                "{tool}: Keeper has no active router or protected-log decision {reference}"
+            ));
+        }
+    }
     let sources = kind.sources(Path::new(root));
     let mut readable = false;
     for source in &sources {

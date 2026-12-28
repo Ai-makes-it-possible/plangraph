@@ -11,6 +11,9 @@ const RUN: &str = "run-first";
 const PROMPT: &str = "Fixture\n\nPlan item: demo:ONE";
 const LEASE: &str = "2099-01-01T00:00:00Z";
 
+#[path = "batch_launch_claim_postgres_tests.rs"]
+mod postgres;
+
 /// Isolate the Keeper and its login from concurrent tests.
 fn fixture(test: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(FIXTURE) {
@@ -18,6 +21,35 @@ fn fixture(test: &str) -> Option<PathBuf> {
     }
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
+    write_keeper_fixtures(path);
+    let paths = std::env::join_paths([path.to_owned()].into_iter().chain(std::env::split_paths(
+        &std::env::var_os("PATH").unwrap_or_default(),
+    )))
+    .unwrap();
+    let name = module_path!().split_once("::").unwrap().1;
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{name}::{test}"), "--nocapture"])
+        .env(FIXTURE, path)
+        .env("PATH", paths)
+        .env("XDG_CONFIG_HOME", path.join("config"))
+        .env("PLANGRAPH_HOST_NAME", "fixture-worker")
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", path.join("token"))
+        .env_remove("PLANGRAPH_BUILD_MOUNTS")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success() && path.join("verified").exists(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    None
+}
+
+/// Expose a Keeper fixture that records the lease commands and their run IDs.
+fn write_keeper_fixtures(path: &Path) {
+    crate::keeper_cli_fixture::bridge(path);
     fs::write(path.join("token"), "fixture-token").unwrap();
     write_private_executable(
         path.join("curl"),
@@ -32,8 +64,8 @@ case "$target" in
 esac
 "#,
     );
-    crate::native_writer_host::batch_services::tests::write_keeper_fixture(
-        path,
+    write_private_executable(
+        path.join("pg"),
         r#"#!/bin/sh
 cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
 printf '%s\n' "$1" >> calls
@@ -41,37 +73,18 @@ case "$1" in
     whoami) printf '%s' '{"name":"fixture-holder"}';;
     show) cat item;;
     claim-batch)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
         printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
-    heartbeat-batch) printf '%s' '{"error":"forbidden"}'; exit 2;;
-    release) printf '{}';;
+    heartbeat-batch)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
+        printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
+    release)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
+        printf '{}';;
     *) exit 99;;
 esac
 "#,
     );
-    let paths = std::env::join_paths([path.to_owned()].into_iter().chain(std::env::split_paths(
-        &std::env::var_os("PATH").unwrap_or_default(),
-    )))
-    .unwrap();
-    let name = module_path!().split_once("::").unwrap().1;
-    let output = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{name}::{test}"), "--nocapture"])
-        .env(FIXTURE, path)
-        .env("PATH", paths)
-        .env("XDG_CONFIG_HOME", path.join("config"))
-        .env("PLANGRAPH_HOST_NAME", "fixture-worker")
-        .env("PG_URL", "http://127.0.0.1")
-        .env("PG_TOKEN_FILE", path.join("token"))
-        .env_remove(crate::adapter::BATCH_ADAPTER_UNTIL)
-        .env_remove("PLANGRAPH_BUILD_MOUNTS")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success() && path.join("verified").exists(),
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    None
 }
 
 /// Seed the item read by the lane guard, the launch snapshot and the writer claim step.
@@ -101,6 +114,7 @@ fn card(repo: &Path) -> Value {
 /// Register through the same native lane-admit request the adapter sends.
 fn register(state: &Path, card: &Value, prompt: &str, run: &str) -> Result<Value, String> {
     let request = json!({"card":card,"prompt":prompt,"launch":{"places":4,
+        "admission_until":crate::lane_admit::test_registration_cutoff(),
         "record":{"run_id":run,"status":"running","run_kind":"native-codex","host":"fixture-worker",
             "repo":card["repo"],"role":"implement","started":chrono::Utc::now().timestamp()}}});
     let mut response = Vec::new();
@@ -180,6 +194,7 @@ fn abandoned(fixture: &Path, state: &Path, expired: bool) {
     } else {
         // A different start tick proves the PID has been reused.
         abandoned["registration_starter_start"] = json!(1);
+        abandoned["supervisor_pid_start"] = json!(1);
     }
     pg_worker_core::run::lifecycle::publish(state, &path, &abandoned).unwrap();
     let supervisor = crate::writer_control::supervisor_guard(&path).unwrap();
@@ -234,14 +249,35 @@ fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {
     let mut card = card(clone.path());
     card["claim_epochs"] = json!({"demo:ONE":7});
     item(&state, "fixture-holder", 7, LEASE);
-    let registration = register(&state, &card, PROMPT, RUN).unwrap();
-    assert_eq!(registration[1], true);
+    let refusal = register(&state, &card, PROMPT, RUN).unwrap_err();
+    assert!(refusal.contains("requires a Linux batch without supplied epochs"));
     let run = run_dir(&state, RUN).unwrap();
+    assert!(!run.exists());
+    let mut output = Vec::new();
+    crate::lane_admit::execute(
+        &["--state".into(), state.to_str().unwrap().into()],
+        json!({"prompt":PROMPT,"card":card}).to_string().as_bytes(),
+        &mut output,
+    )
+    .unwrap();
+    let admitted: Value = serde_json::from_slice(&output).unwrap();
+    let path = run.join("record.json");
+    let record = json!({"run_id":RUN,"status":"running","run_kind":"native-codex",
+        "host":"fixture-worker","role":"implement","repo":card["repo"]});
     let request = run.join("native-request.json");
+    let write = pg_worker_core::run::record_io::atomic_write_private;
+    ensure_private_dir(&run).unwrap();
+    write(&path, record.to_string().as_bytes()).unwrap();
+    write(
+        &request,
+        json!({"record":record,"card":admitted,"record_path":path,"prompt":PROMPT})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
     let saved = pg_spawnd::record_file::read_json(&request).unwrap();
     assert_eq!(saved["card"]["claim_epochs"], card["claim_epochs"]);
     assert!(saved["card"].get("admission_run_id").is_none());
-    let path = run.join("record.json");
     let maintenance = || {
         maintain(&state, RUN, &path, chrono::Utc::now(), |_| {
             panic!("a supplied epoch is outside launch claim maintenance")
@@ -262,6 +298,7 @@ fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {
         .unwrap()
         .is_none());
     assert_eq!(fs::read_to_string(state.join("calls")).unwrap(), "show\n");
+    assert!(!state.join("lease-calls").exists());
     fs::write(state.join("verified"), []).unwrap();
 }
 

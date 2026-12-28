@@ -12,14 +12,14 @@ host's writer places. See [collected writer readings](feeder-decision-evidence.m
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
-Before a batch has a selected host, the caller allows for the longer remote launch.
 
 Admission requires an item named in the launch card or brief. The spawning process's
 `PLANGRAPH_SPAWN_ITEM` does not assign work to the new writer. When the card omits a
 primary item, the first admitted key supplies it for run records.
 
 The shared placement fixture uses the Cargo-built `pg-spawnd` and a temporary
-host profile. It fixes local hardware at one writer place and supplies a
+host profile. The presence of `placement`, including an empty object, identifies a placement probe.
+It fixes local hardware at one writer place and supplies a
 build-drive mount on debug Linux or a pinned legacy Cargo target on other
 builds, so disk refusal checks are independent of the runner's setup.
 
@@ -50,6 +50,10 @@ Placement does not call the worker-core `routing_policy` module, which judges
 launch transports ([candidate projection](routing.md#rust-candidate-projection)).
 
 ### Native writer places
+
+A hand-writer shell can use `plangraph rust-build env` to request the same
+admitted shared Cargo target as a native writer when it runs under a configured
+hand-writer root.
 
 The host's `writer_places` value in `configuration/hosts/<host>.toml` overrides
 the hardware default. Set it to zero to disable native writer admission.
@@ -94,7 +98,8 @@ If placement runs out of writer places, the capacity queue publishes
 for up to 24 hours and records the admitted run ID as `child_run_id`. Health
 reports flag live occupancy above the last recorded capacity.
 If a competing launch takes the final place, the queued writer returns to
-placement. The target returns any epochs acquired during a refused registration.
+placement. A Linux batch that acquires its own epochs returns them when
+registration refuses the launch.
 
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
@@ -427,6 +432,7 @@ After fetching origin/main, `behind_main` reports the number of commits in
 `HEAD..origin/main`; unreadable or unreachable means JSON `null`, never zero.
 SHA equality is checked separately, so divergent or ahead checkouts also fail.
 Memory, disk, doctor, keeper reach, session and capacity remain independent checks. Room for one more writer on the work and build drives is asked separately, in `writer_start.rs` ([writer feeder](writer-feeder.md)).
+Hosts can configure independent disk hygiene limits for their build output in the drive profile.
 
 For routerctl to grep (no private-repository change required), every failure is
 one stable line: `HOST-NOT-READY <host> <check> <reason>`. These lines go to stdout
@@ -478,7 +484,7 @@ use this native admission path. A fixture refusal uses the configured host
 label or the local machine name when available.
 
 The requirements lookup resolves checkout subdirectories to their Git root.
-Native admission applies its remaining launch budget to each Git read in that lookup.
+Linux batch registration applies its remaining launch budget to each Git read in that lookup.
 An explicit fixture request with no assigned keys uses the same root to find
 the checkout interpreter. Only requests with assigned keys need a pinned tree.
 An invalid launch roster or unavailable trusted tree refuses the request
@@ -499,8 +505,10 @@ the last complete pass, unless the stop came while this pass was already writing
 
 A writer launch needs at least one item from the card or brief. `pg-spawnd lane-admit`
 checks live run records, unmerged remote branches and the Keeper's open lanes. The
-supervisor takes the Keeper claim before starting. If only the Keeper claim is visible, the refusal names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
+supervisor takes the Keeper claim before starting. A concurrent batch claim without a run receipt names the item, principal and epoch and says `run not known yet`. For the claim and override rules, see
 [claim before start](native-writer-progress-admission.md#claim-before-start).
+Batch-step cards start on the calling computer. A foreign placement or pin
+returns a refusal that names where to start the card.
 
 ## Home folders
 

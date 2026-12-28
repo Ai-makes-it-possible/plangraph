@@ -3,6 +3,9 @@
 #![cfg(unix)]
 #[path = "common/binary.rs"]
 mod binary;
+#[cfg(target_os = "linux")]
+#[path = "common/keeper_cli.rs"]
+mod keeper_cli_fixture;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 use serde_json::{json, Value};
@@ -29,6 +32,12 @@ fn local_lane_environment(command: &mut Command) -> &mut Command {
         .env_remove("PG_URL")
         .env_remove("PG_TOKEN_FILE")
 }
+
+#[cfg(target_os = "linux")]
+#[path = "common/admission_cutoff.rs"]
+mod admission_cutoff;
+#[cfg(target_os = "linux")]
+use admission_cutoff::local_cutoff;
 
 /// The verb as the Python launch boundary calls it: JSON on stdin, the card to register on stdout.
 fn lane_admit(state: &Path, prompt: &str, card: Value) -> Result<Value, String> {
@@ -96,6 +105,7 @@ mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
 #[path = "lane_admit/registration.rs"]
+#[cfg(target_os = "linux")]
 mod registration;
 
 /// Refuse an unassigned launch even when the launching process has its own item.
@@ -313,10 +323,13 @@ class Admitted(Exception):
     pass
 def stop_after_admission(*args):
     raise Admitted(json.dumps(real(*args)))
+async def inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
 try:
     with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), \
          patch.object(overflow, 'native_repo', return_value=Path('/')), \
          patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}), \
+         patch('asyncio.to_thread', inline), \
          patch('asyncio.create_subprocess_exec', return_value=probe), \
          patch.object(overflow, 'lane_admit', stop_after_admission):
         asyncio.run(overflow.native_spawn(service, card, options))
