@@ -508,7 +508,7 @@ with patch.object(base_fresh, 'ADMISSION_TIMEOUT', 20), \
         "#!/bin/sh\nexec \"$FIXTURE_PYTHON\" -c \"$FIXTURE_SCRIPT\" < \"$FIXTURE_INPUT\"\n",
     );
     let python = test_python::command();
-    let mut spawn = Command::new(env!("CARGO_BIN_EXE_plangraph-spawn"));
+    let mut spawn = Command::new(binary::spawnd_env::spawn_binary());
     test_python::copy_command_env(&python, &mut spawn);
     local_lane_environment(&mut spawn);
     keeper_environment(&mut spawn, state, "demo:SLOW");

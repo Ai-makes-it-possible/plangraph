@@ -232,12 +232,26 @@ mod tests {
     static ADAPTER_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
-    /// A command from outside the checkout can import the spawner with no ambient PYTHONPATH.
+    /// An executable outside the checkout finds the spawner through the trusted registry.
     fn lifecycle_adapter_imports_without_pythonpath() {
         const CHILD: &str = "PG_TEST_ADAPTER_NO_PYTHONPATH";
         let dir = tempfile::tempdir().unwrap();
         if std::env::var_os(CHILD).is_none() {
-            let out = Command::new(std::env::current_exe().unwrap())
+            let checkout = crate::test_python::cargo_manifest::manifest_dir()
+                .join("../..")
+                .canonicalize()
+                .unwrap();
+            pg_worker_core::git_test_support::host_registry(dir.path(), &checkout, dir.path());
+            let executable = std::env::current_exe().unwrap();
+            let detached = dir.path().join("adapter-test");
+            if std::fs::hard_link(&executable, &detached).is_err() {
+                pg_worker_core::executable_test_support::write_executable(
+                    &detached,
+                    std::fs::read(&executable).unwrap(),
+                );
+            }
+            let python = crate::test_python::command();
+            let out = Command::new(detached)
                 .args([
                     "--exact",
                     std::thread::current().name().unwrap(),
@@ -245,14 +259,20 @@ mod tests {
                 ])
                 .current_dir(dir.path())
                 .env(CHILD, "1")
+                .env("HOME", dir.path())
+                .env("XDG_CONFIG_HOME", dir.path())
+                .env("PG_SPAWND_PYTHON", python.get_program())
+                .env("PYTHONDONTWRITEBYTECODE", "1")
                 .env_remove("PG_SPAWND_ADAPTER")
+                .env_remove("PYTHONHOME")
                 .env_remove("PYTHONPATH")
                 .output()
                 .unwrap();
             assert!(
                 out.status.success(),
-                "{}",
-                String::from_utf8_lossy(&out.stdout)
+                "stdout:\n{}\nstderr:\n{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
             );
             return;
         }
