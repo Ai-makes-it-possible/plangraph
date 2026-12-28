@@ -298,34 +298,35 @@ impl Saved {
         repo: &Path,
         snapshot: &Prerequisites<'_>,
     ) -> Result<bool, &'static str> {
-        let row = self.current_item(snapshot)?;
+        let (item, row) = self.current_item(snapshot)?;
         let (_, tree) = specs::pick_tree(repo)?;
         let fixture = specs::pick_refusal(repo, &tree, row, &self.input.card["files"])?;
-        self.validate_revision(row)?;
+        self.validate_revision(item, row)?;
         Ok(fixture)
     }
 
     /// Read the saved roster's sole item and apply the current Keeper gates.
-    fn current_item<'a>(&self, snapshot: &Prerequisites<'a>) -> Result<&'a Value, &'static str> {
+    fn current_item<'a>(
+        &self,
+        snapshot: &Prerequisites<'a>,
+    ) -> Result<(&Item, &'a Value), &'static str> {
         let [item] = self.receipt.common.items.as_slice() else {
             return Err("pick_roster_unsupported");
         };
         let row = snapshot.member(&item.key).ok_or("item_changed")?;
         item_hold(snapshot, row)?;
-        Ok(row)
+        Ok((item, row))
     }
 
-    /// Compare Keeper's current selection to the one saved in the pick.
-    fn validate_revision(&self, row: &Value) -> Result<(), &'static str> {
-        if revision(row).is_none()
-            || !self.receipt.detail.matches_item(row)
-            || json!(wish(row)) != self.receipt.detail.wish
-            || (self.receipt.detail.previous_unstarted_run.is_none()
-                && self
-                    .receipt
-                    .detail
-                    .item_epoch
-                    .is_none_or(|epoch| row["epoch"] != epoch))
+    /// Compare the saved selection with Keeper. A verified retry can follow a claim and release.
+    fn validate_revision(&self, item: &Item, row: &Value) -> Result<(), &'static str> {
+        let current = revision(row).ok_or("item_changed")?;
+        let detail = &self.receipt.detail;
+        if !detail.matches_item(row)
+            || json!(wish(row)) != detail.wish
+            || (detail.previous_unstarted_run.is_none()
+                && (current != item.revision
+                    || detail.item_epoch.is_none_or(|epoch| row["epoch"] != epoch)))
         {
             return Err("item_changed");
         }
@@ -704,7 +705,7 @@ pub(super) fn record(
             } else {
                 saved
                     .current_item(snapshot)
-                    .and_then(|row| saved.validate_revision(row))
+                    .and_then(|(item, row)| saved.validate_revision(item, row))
                     .err()
                     .map(|reason| ("expired", reason))
                     .or_else(|| saved.trial_outcome(decision))

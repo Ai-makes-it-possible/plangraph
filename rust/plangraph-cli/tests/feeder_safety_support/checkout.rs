@@ -27,9 +27,19 @@ pub(crate) fn checkout_with_cards(cards: &[(&str, &str)]) -> tempfile::TempDir {
 
 /// Publish fixture spec files to the checkout's landed tree.
 pub(crate) fn land_specs(root: &Path) {
+    land_files(root, &["docs/specs"]);
+}
+
+/// Commit fixture inputs before moving the remote ref that trial picks pin.
+pub(crate) fn land_files(root: &Path, paths: &[&str]) {
+    let output = git_test_support::command(root)
+        .args(["add", "--"])
+        .args(paths)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{paths:?}: {output:?}");
     for args in [
-        &["add", "--", "docs/specs"][..],
-        &["commit", "-qm", "fixture spec cards"][..],
+        &["commit", "-qm", "fixture inputs"][..],
         &["update-ref", "refs/remotes/origin/main", "HEAD"][..],
     ] {
         let output = git_test_support::command(root).args(args).output().unwrap();

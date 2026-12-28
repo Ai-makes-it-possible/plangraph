@@ -1,5 +1,5 @@
 use super::*;
-use feeder_safety_support::checkout::land_specs;
+use feeder_safety_support::checkout::{land_files, land_specs};
 
 const REVISION: &str = "2026-01-01T00:00:00Z";
 const WISH: &str = "WISH-TRIAL-WRITER";
@@ -27,12 +27,7 @@ fn trial_feeder() -> Feeder {
         "deploy/feeder/house-rules.md",
         fs::read(feeder.at("rules.md")).unwrap(),
     );
-    let output = pg_worker_core::git_test_support::command(&repo)
-        .args(["add", "--", "deploy/feeder/house-rules.md"])
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    land_specs(&repo);
+    land_files(&repo, &["deploy/feeder/house-rules.md"]);
     inventory(&feeder, item());
     feeder.write(
         ".config/plangraph/feeder-live.toml",
@@ -550,6 +545,18 @@ fn a_changed_item_refuses_the_start() {
     let mut row = item();
     row["title"] = json!("Fixture item changed.");
     inventory(&feeder, row);
+    refuses_pick(&feeder, &id, "item_changed");
+    assert_ne!(pending(&feeder), id);
+}
+
+/// An edit that restores the selected content still changes the Keeper revision.
+#[test]
+fn a_restored_item_at_a_new_revision_refuses_the_first_start() {
+    let feeder = trial_feeder();
+    let id = pending(&feeder);
+    let mut restored = item();
+    restored["updated_at"] = json!("2026-01-02T00:00:00Z");
+    inventory(&feeder, restored);
     refuses_pick(&feeder, &id, "item_changed");
     assert_ne!(pending(&feeder), id);
 }

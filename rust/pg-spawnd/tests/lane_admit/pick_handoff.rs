@@ -1,6 +1,6 @@
 //! Start a stored pick through both real commands and the native supervisor.
 use super::*;
-use crate::feeder_safety_support::{Feeder, STATE};
+use crate::feeder_safety_support::{checkout::land_files, Feeder, STATE};
 use pg_worker_core::run::record_file::read_json;
 use pyo3::{
     exceptions::PySystemExit,
@@ -37,6 +37,7 @@ fn local_feeder() -> Feeder {
         fs::read(feeder.at("policy.toml")).unwrap(),
     );
     feeder.write("deploy/feeder/house-rules.md", "fixture rules");
+    land_files(&feeder.at(""), &["deploy/feeder/house-rules.md"]);
     feeder.write(
         ".config/plangraph/feeder-live.toml",
         "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = [\"plangraph\"]\n",

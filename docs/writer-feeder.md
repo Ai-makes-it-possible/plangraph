@@ -388,7 +388,9 @@ leave a waiting pick in place.
 
 The feeder reads Keeper and checks the policy file limits, `canary_in_progress`,
 the pause after failed runs using complete attempt history, the landing limits,
-the stop file, and the checks of the computer. It books the dispatch before
+the stop file, and the checks of the computer. The first dispatch requires the
+saved Keeper revision even if an edit restored the selected item content.
+The feeder books the dispatch before
 recording that the spawner may be called. If `feeder.off` appears while that
 receipt is being sealed, the feeder withdraws the dispatch and reports `kill_switch`.
 An interrupted preparation known to be unsent gives back its own booking and
