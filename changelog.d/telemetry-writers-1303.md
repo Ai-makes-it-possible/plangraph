@@ -1,3 +1,4 @@
 - Read Codex and Claude session telemetry through the fleet inventory, retain repository-scoped daily session totals, and flag incomplete measurements.
 - Count distinct reviewed heads across writer runs for each merged PR and label review history with a missing writer record as partial.
 - Resolve repository renames through the forge while continuing to fill independent collector settings during forge outages.
+- Keep the process scan buildable on Windows by handling the process-exit errno only on Unix.

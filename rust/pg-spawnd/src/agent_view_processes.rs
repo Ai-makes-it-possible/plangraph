@@ -120,14 +120,14 @@ fn table(proc: &Path, failures: &mut BTreeSet<&'static str>) -> io::Result<HashM
             continue;
         };
         let folder = entry.path();
-        // The collector applies its deadline to required reads.
         let mut read =
             |name| match fs::File::open(folder.join(name)).and_then(|f| read_bytes(f, BYTES)) {
                 Ok(bytes) => Some(String::from_utf8_lossy(&bytes).into_owned()),
+                #[cfg(unix)]
+                Err(error) if error.raw_os_error() == Some(libc::ESRCH) => None,
                 Err(error)
-                    if error.raw_os_error() == Some(libc::ESRCH)
-                        || (error.kind() == io::ErrorKind::NotFound
-                            && matches!(folder.try_exists(), Ok(false))) =>
+                    if error.kind() == io::ErrorKind::NotFound
+                        && matches!(folder.try_exists(), Ok(false)) =>
                 {
                     None
                 }

@@ -18,6 +18,8 @@ The item text of batch ui-15. Readings of 2026-12-24: hand-started `claude -p` w
 
 No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view_inventory.rs::collect`). The process table of the computer is a second source, `processes`, read at collection time. A process can exit while the scan is reading it. If a required entry fails to read and the process is still present, the view reports the process source failure. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
 
+The process scan treats Unix `ESRCH` as a process exit. On every build target, a missing entry is treated as an exit when the process directory has disappeared.
+
 ## Call paths
 
 `pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::collect`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one.
