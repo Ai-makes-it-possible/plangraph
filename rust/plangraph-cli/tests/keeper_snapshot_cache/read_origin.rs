@@ -62,6 +62,93 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(out.stdout).unwrap().trim().to_owned()
 }
 
+/// Keep both empty and matching lane answers available beyond 5,000 local branches.
+pub(crate) fn keeper_show_lists_lanes_in_a_large_checkout() {
+    const CASES: [(&str, &[&str]); 2] =
+        [("demo:NO-LANE", &[]), ("demo:HAS-LANE", &["zz/has-lane"])];
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "--initial-branch=main"]);
+    git(repo, &["commit", "--allow-empty", "-m", "Main"]);
+    let main = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["commit", "--allow-empty", "-m", "Lane"]);
+    let lane = git(repo, &["rev-parse", "HEAD"]);
+    git(repo, &["update-ref", "refs/heads/main", &main]);
+    let mut refs: String = (0..4_999)
+        .map(|n| format!("{main} refs/heads/filler/{n:04}\n"))
+        .collect();
+    refs.push_str(&format!("{lane} refs/heads/zz/has-lane\n"));
+    fs::write(repo.join(".git/packed-refs"), refs).unwrap();
+    assert_eq!(
+        git(repo, &["for-each-ref", "refs/heads"]).lines().count(),
+        5_001
+    );
+
+    let repos = json!({"demo":{"path":repo,"ref":"refs/heads/main"}});
+    // The production store's lane lookup only needs Git, so exercise it even without PostgreSQL.
+    Python::attach(|py| -> PyResult<()> {
+        let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
+        py.import("sys")?
+            .getattr("path")?
+            .call_method1("insert", (0, source.to_str().unwrap()))?;
+        let repos = py
+            .import("json")?
+            .call_method1("loads", (repos.to_string(),))?;
+        let git = py
+            .import("plangraph.keeper.evidence_git")?
+            .call_method1("GitAdapter", (repos,))?;
+        let ctx = pyo3::types::PyDict::new(py);
+        ctx.set_item("git", git)?;
+        let args = pyo3::types::PyDict::new(py);
+        args.set_item("ctx", ctx)?;
+        let store = py
+            .import("plangraph.keeper.store")?
+            .getattr("Store")?
+            .call((py.None(),), Some(&args))?;
+        let mut answers = Vec::new();
+        for (key, _) in CASES {
+            let item = pyo3::types::PyDict::new(py);
+            item.set_item("key", key)?;
+            item.set_item("project", "demo")?;
+            let work = store.call_method1("_work", (item, false, true))?;
+            let lanes = work.get_item("lanes")?.extract::<Option<Vec<String>>>()?;
+            answers.push(lanes);
+        }
+        assert_eq!(
+            answers,
+            CASES.map(|(_, lanes)| Some(lanes.iter().map(ToString::to_string).collect()))
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    run(
+        concat!(
+            module_path!(),
+            "::keeper_show_lists_lanes_in_a_large_checkout"
+        ),
+        |f| {
+            f.configure("repos", repos);
+            f.start(10.0);
+            f.mutate(|store, router| {
+                let py = store.py();
+                let defn = py.import("keeper_util")?.getattr("defn")?;
+                let options = pyo3::types::PyDict::new(py);
+                options.set_item("kind", "goal")?;
+                let goal = defn.call(("GOAL", ["NO-LANE", "HAS-LANE"]), Some(&options))?;
+                let items = [defn.call1(("NO-LANE",))?, defn.call1(("HAS-LANE",))?, goal];
+                store.call_method1("create_items", (router, items))?;
+                Ok(())
+            });
+            for (key, lanes) in CASES {
+                let reply = f.get(&format!("show/{key}?fmt=json"), "reader");
+                assert_eq!(reply.status, 200, "{key}: {}", reply.json());
+                assert_eq!(reply.json()["work_exists"]["lanes"], json!(lanes), "{key}");
+            }
+        },
+    );
+}
+
 fn delay_fetches() -> Arc<AtomicUsize> {
     let count = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&count);

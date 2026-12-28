@@ -51,7 +51,7 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
-mod read_origin;
+pub(super) mod read_origin;
 mod read_profile;
 mod read_revision;
 mod read_trace;

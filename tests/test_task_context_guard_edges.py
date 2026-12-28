@@ -247,14 +247,6 @@ def test_the_grep_pattern_is_a_posix_literal():
     assert _ere("GEN-SRV-W6.x") == r"GEN-SRV-W6\.x"
 
 
-def test_lanes_are_unknown_when_the_ref_list_may_be_truncated(w, repo, monkeypatch):
-    from plangraph.keeper import context_sources
-    key, = seed(w, [("LANE-TRI", [])])
-    _git(repo, "branch", "lane/lane-tri")
-    monkeypatch.setattr(context_sources, "_REF_COUNT", 2)
-    assert w.store.show(w.p("reader"), key)["work_exists"]["lanes"] is None
-
-
 def test_a_retire_phrase_outside_the_decision_cell_is_ignored(w, decisions):
     w.store.create_items(w.p("router"), [
         defn("A", description="per D-5"), defn("GOAL", ["A"], kind="goal")])

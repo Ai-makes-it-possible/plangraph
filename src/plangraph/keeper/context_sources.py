@@ -35,7 +35,6 @@ __all__ = ["plan_item_commits", "open_lanes", "pr_merge_of", "decision_ids", "de
 
 COMMIT_LIMIT = 5
 _LANE_LIMIT = 5
-_REF_COUNT = 5000
 _GREP_WINDOW = COMMIT_LIMIT * 4
 _KEY_RE = re.compile(r"^[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?\Z")
 _MERGE_BODY_ITEM = re.compile(r"^Plan-Item:[ \t]*([A-Za-z0-9_.-]+(?::[A-Za-z0-9_.-]+)?)[ \t]*$", re.I | re.M)
@@ -683,24 +682,19 @@ def _refs(git, repo, fresh=False):
     """``(branch names, remote names, {name: sha}, {ref: sha})`` of *repo*, reused for ``_REFS_TTL`` s.
 
     The id maps let callers ask git about shas, whose answers are cached, instead of ref names.
-
-    One listing serves every row of a ``ready``.  ``None`` = unknown: git
-    failed, or the listing hit ``_REF_COUNT`` and may be incomplete.
     """
     now = time.monotonic()
     with _REFS_LOCK:
         hit = _REFS.get(repo)
         if not fresh and hit is not None and now - hit[0] < _REFS_TTL:
             return hit[1]
-    out = _ok(git, repo, ["for-each-ref", f"--count={_REF_COUNT}",
+    out = _ok(git, repo, ["for-each-ref",
                           "--format=%(refname) %(objectname)", "refs/heads", "refs/remotes"])
     remotes = _ok(git, repo, ["remote"])
     if out is None or remotes is None:
         return None
     lines = [line.split() for line in out.splitlines() if line.strip()]
     names = [line[0] for line in lines]
-    if len(names) >= _REF_COUNT:
-        return None
     shas = {line[0]: line[1] for line in lines if len(line) > 1 and valid_commit_ref(line[1]) and len(line[1]) >= 40}
     snapshot = (tuple(names), frozenset(remotes.split()), shas, {})
     with _REFS_LOCK:
