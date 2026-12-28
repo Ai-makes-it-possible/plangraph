@@ -94,8 +94,10 @@ outside the delta's writer families, and the run must match the exact train head
 ## Final merge body
 
 The landing caller generates the body with `plangraph land-train merge-body --repo DIR --manifest FILE
---seat-records DIR [--review-runs FILE]`. Use the verified train manifest and the keeper's local spawner
-record mirror. The command reads each part's own commit range and emits one `Plan-Item` per qualified
+--seat-records DIR [--runs-dir DIR] [--review-runs FILE]`. Use the verified train manifest and the
+Keeper's spawner record mirror. Batch citations also read the writer vote from the local spawner runs
+directory, which defaults to the runs directory resolved by Keeper. The command reads each part's own
+commit range and emits one `Plan-Item` per qualified
 keeper key and one `Review-Run` per key and part head. A single-key part can use its READY receipt.
 For a multi-key part, supply every key's run ID in the landing receipt's review-run mapping format,
 for example `{"42":{"demo:A":"run-aaa","demo:B":"run-bbb"}}`. The keeper checks that each run

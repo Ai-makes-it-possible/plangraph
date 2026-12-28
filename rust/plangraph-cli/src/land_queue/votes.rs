@@ -1,5 +1,6 @@
 //! The review records of this computer and what they say about one head.
 use super::judge::{sentences, Votes};
+#[cfg(test)]
 pub(super) use pg_worker_core::review_text::names_high;
 use pg_worker_core::{
     landing_vote, review_split::SeatVerdict, review_text, run::chain_record,
@@ -34,9 +35,20 @@ pub(crate) struct Review {
 pub(super) struct Records {
     pub(crate) reviews: BTreeMap<String, Vec<Review>>,
     pub(crate) damaged: BTreeSet<String>,
+    review_refusals: BTreeMap<String, BTreeSet<String>>,
 }
 
 impl Records {
+    pub(super) fn check_readable(&self, head: &str) -> Result<(), String> {
+        if let Some(reasons) = self.review_refusals.get(head) {
+            return Err(reasons.iter().cloned().collect::<Vec<_>>().join(", "));
+        }
+        if self.damaged.contains(head) {
+            return Err("a damaged run record names this head".into());
+        }
+        Ok(())
+    }
+
     /// Whether the batch vote on this head still needs its exact PR handover.
     pub(super) fn missing_handover(&self, head: &str, handed_run: Option<&str>) -> bool {
         let mut runs = self
@@ -58,9 +70,7 @@ impl Records {
         writers: &BTreeSet<String>,
         canonical: &HashMap<String, String>,
     ) -> Result<Votes, String> {
-        if self.damaged.contains(head) {
-            return Err("a damaged run record names this head".into());
-        }
+        self.check_readable(head)?;
         let reviews: Vec<_> = self
             .reviews
             .get(head)
@@ -77,20 +87,19 @@ impl Records {
 
 /// The seat of a record. `None` for another role, an unfinished run, a shadow review, a copy of
 /// another host's run and a run without a witnessed family: the declared leg never stands in.
-fn review(record: &Value) -> Result<Option<Review>, ()> {
+fn review(record: &Value) -> Result<Option<Review>, &'static str> {
     let Some((head, family)) = record["head_sha"]
         .as_str()
         .and_then(|head| landing_vote::completed_family(record, head).map(|family| (head, family)))
     else {
         return Ok(None);
     };
-    let (answer, _) = review_text::consistent_record_answers(record, head, family).ok_or(())?;
+    let (answer, high) = landing_vote::completed_answer(record, head, family)?;
     let verdict = landing_vote::valid_answer(&answer, head)
         .then(|| review_text::completed_seat_verdict(record, &answer))
         .flatten()
         .map(|d| d.verdict());
-    let has_findings = !crate::review::part_report::findings(record).is_empty();
-    let high = names_high(&answer);
+    let has_findings = high || landing_vote::has_findings(&answer);
     let batch = chain_record::is_batch_seat(record);
     if batch && !high {
         return Ok(None);
@@ -101,8 +110,7 @@ fn review(record: &Value) -> Result<Option<Review>, ()> {
         batch_run: None,
         part: record["review_group"].is_object(),
         passed,
-        decided: passed
-            || !batch && verdict == Some(SeatVerdict::RequestChanges) && (high || has_findings),
+        decided: passed || !batch && verdict == Some(SeatVerdict::RequestChanges) && has_findings,
         high,
         answer,
     }))
@@ -118,7 +126,6 @@ pub(super) fn read(
     let runs = fs::read_dir(root).map_err(|error| format!("run records: {}", error.kind()))?;
     let mut records = Records::default();
     let mut batch_votes = Vec::new();
-    let mut invalid_batch_answers = BTreeSet::new();
     for run in runs {
         let run = run.map_err(|error| format!("run records: {}", error.kind()))?;
         let path = run.path().join("record.json");
@@ -132,7 +139,13 @@ pub(super) fn read(
             {
                 continue
             }
-            Err(error) => return Err(format!("run records: {}", error.kind())),
+            Err(error) => {
+                return Err(format!(
+                    "run record {} is unreadable: {}",
+                    run.file_name().to_string_lossy(),
+                    error.kind()
+                ));
+            }
         };
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(record) if record.is_object() => {
@@ -143,10 +156,17 @@ pub(super) fn read(
                         .entry(head.to_owned())
                         .or_default()
                         .push(seat),
-                    Err(()) if chain_record::is_batch_seat(&record) => {
-                        invalid_batch_answers.insert(run.file_name());
+                    Err(reason) => {
+                        records
+                            .review_refusals
+                            .entry(head.to_owned())
+                            .or_default()
+                            .insert(format!(
+                                "completed review {}: {reason}",
+                                run.file_name().to_string_lossy()
+                            ));
                     }
-                    _ => {}
+                    Ok(None) => {}
                 }
                 let writer_head = record["final_head"]
                     .as_str()
@@ -170,9 +190,18 @@ pub(super) fn read(
                     }
                 }
             }
-            _ => records
-                .damaged
-                .extend(crate::pull_requests::record_head(&bytes)),
+            _ => {
+                if let Some(head) = crate::pull_requests::record_head(&bytes) {
+                    records
+                        .review_refusals
+                        .entry(head)
+                        .or_default()
+                        .insert(format!(
+                            "run record {} is unreadable",
+                            run.file_name().to_string_lossy()
+                        ));
+                }
+            }
         }
     }
     let models = batch_votes
@@ -188,24 +217,18 @@ pub(super) fn read(
     };
     for row in batch_votes {
         let votes = records.reviews.entry(row.detail.head.clone()).or_default();
-        votes.extend(
-            row.detail
-                .seats
-                .iter()
-                .filter(|seat| !invalid_batch_answers.contains(std::ffi::OsStr::new(&seat.run_id)))
-                .map(|seat| Review {
-                    family: seat.served_family.clone(),
-                    batch_run: Some(row.common.writer_run_id.clone()),
-                    part: false,
-                    passed: seat.verdict == "ACCEPT",
-                    decided: row.common.state == "accepted"
-                        && row.detail.counting_witness(seat, true).is_some()
-                        && families.get(&seat.served_model).and_then(Option::as_deref)
-                            == Some(seat.served_family.as_str()),
-                    high: seat.high != 0,
-                    answer: seat.guarded_paths.clone(),
-                }),
-        );
+        votes.extend(row.detail.seats.iter().map(|seat| Review {
+            family: seat.served_family.clone(),
+            batch_run: Some(row.common.writer_run_id.clone()),
+            part: false,
+            passed: seat.verdict == "ACCEPT",
+            decided: row.common.state == "accepted"
+                && row.detail.counting_witness(seat, true).is_some()
+                && families.get(&seat.served_model).and_then(Option::as_deref)
+                    == Some(seat.served_family.as_str()),
+            high: seat.high != 0,
+            answer: seat.guarded_paths.clone(),
+        }));
     }
     Ok(records)
 }

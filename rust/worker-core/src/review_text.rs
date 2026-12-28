@@ -160,79 +160,112 @@ pub fn record_answer(record: &Value) -> Option<String> {
 
 /// Render a stored tail with the harness that served the review.
 fn tail_answer(record: &Value, raw: &str) -> Option<String> {
-    if review_leg(record)["harness"] == "muse" && raw.trim_start().starts_with('{') {
+    let harness = &review_leg(record)["harness"];
+    if harness == "muse" && raw.trim_start().starts_with('{') {
         return crate::muse::answer(raw);
     }
     if raw.trim_start().starts_with('{') {
         render_review(record, raw).or_else(|| extract_review_text_from_live_log(raw))
+    } else if harness == "codex" {
+        codex_terminal(raw).or_else(|| Some(raw.to_owned()))
     } else {
         Some(raw.to_owned())
     }
 }
 
-/// Return the preferred vote answer and its corroborating serving tail, when present.
-/// A multi-attempt run's top-level tail can include output from earlier attempts.
-pub fn consistent_record_answers(
-    record: &Value,
-    head: &str,
-    family: &str,
-) -> Option<(String, Option<String>)> {
-    let attempts = record["attempts"].as_array();
-    let serving = attempts
+/// Read each answer copy independently, preserving unreadable copies for refusal.
+pub fn record_answers(record: &Value) -> Vec<Option<String>> {
+    let rendered = record
+        .get("rendered_review_answer")
+        .filter(|value| !value.is_null());
+    rendered
         .into_iter()
-        .flatten()
-        .rev()
-        .find(|row| row.is_object() && row["status"] != "skipped");
-    if serving.is_some_and(|row| {
-        (!row["head_sha"].is_null() && row["head_sha"] != head)
-            || (!row["served_family"].is_null() && row["served_family"] != family)
-    }) {
-        return None;
-    }
-    let multiple_attempts = attempts.is_some_and(|rows| rows.len() > 1);
-    let tail_source = if multiple_attempts { serving? } else { record };
-    let tail = saved_tail(record, tail_source)?;
-    let matches_identity = |answer: &str| {
-        unquoted_lines(answer).all(|line| {
-            key_tail(line, "HEAD").is_none_or(|tail| normalize_head_tail(tail) == head)
-                && ["FAMILY", "SERVED-FAMILY", "SERVED_FAMILY"]
-                    .iter()
-                    .all(|key| {
-                        key_tail(line, key).is_none_or(|tail| normalize_head_tail(tail) == family)
-                    })
+        .map(|value| {
+            value
+                .as_str()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned)
         })
-    };
-    match &record["rendered_review_answer"] {
-        Value::Null => Some((tail.filter(|answer| matches_identity(answer))?, None)),
-        Value::String(answer) if !answer.trim().is_empty() && matches_identity(answer) => {
-            let attempt_tail = if let Some(serving) = serving.filter(|_| !multiple_attempts) {
-                saved_tail(record, serving)?
-            } else {
-                None
-            };
-            for raw in tail.iter().chain(attempt_tail.iter()) {
-                if !unambiguous_verdict(answer)
-                    .is_some_and(|verdict| unambiguous_verdict(raw) == Some(verdict))
-                    || high_findings(answer) != high_findings(raw)
-                    || !matches_identity(raw)
-                {
-                    return None;
-                }
-            }
-            Some((answer.clone(), tail.or(attempt_tail)))
-        }
-        _ => None,
-    }
+        .chain(
+            std::iter::once(record)
+                .chain(serving_attempt(record))
+                .map(|row| &row["stdout_tail"])
+                .filter(|tail| !tail.is_null())
+                .map(|tail| {
+                    tail.as_str()
+                        .filter(|s| !s.trim().is_empty())
+                        .and_then(|raw| tail_answer(record, raw))
+                }),
+        )
+        .collect()
 }
 
-/// Distinguish an omitted tail from a stored tail that cannot be read.
-fn saved_tail(record: &Value, source: &Value) -> Option<Option<String>> {
-    match &source["stdout_tail"] {
-        Value::Null => Some(None),
-        Value::String(raw) if raw.trim().is_empty() => Some(None),
-        Value::String(raw) => tail_answer(record, raw).map(Some),
-        _ => None,
+/// The serving attempt follows any skipped or failed routing legs.
+pub fn serving_attempt(record: &Value) -> Option<&Value> {
+    record["attempts"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|row| row.is_object() && row["status"] != "skipped")
+}
+
+/// Require every copy to agree on the answer, including evidence consumed by its callers.
+pub fn consistent_record_answers<'a>(
+    record: &Value,
+    copies: &'a [Option<String>],
+    head: &str,
+    family: &str,
+) -> Option<Vec<&'a str>> {
+    use crate::changelog_docs::text_lines;
+
+    let attempts = &record["attempts"];
+    // Older single-attempt records still need their record-level answer.
+    if record["rendered_review_answer"].is_null()
+        && record["stdout_tail"].is_null()
+        && !attempts.as_array().is_some_and(|rows| rows.len() > 1)
+    {
+        return None;
     }
+    if (!attempts.is_null()
+        && !attempts
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(Value::is_object)))
+        || serving_attempt(record).is_some_and(|row| {
+            (!row["head_sha"].is_null() && row["head_sha"] != head)
+                || (!row["served_family"].is_null() && row["served_family"] != family)
+                || (!row["status"].is_null() && row["status"] != "completed")
+                || (!row["served_model"].is_null()
+                    && !record["served_model"].is_null()
+                    && row["served_model"] != record["served_model"])
+        })
+    {
+        return None;
+    }
+    let answers: Vec<_> = copies.iter().map(Option::as_deref).collect::<Option<_>>()?;
+    let first = *answers.first()?;
+    fn lines(answer: &str) -> impl Iterator<Item = &str> {
+        text_lines(answer)
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+    }
+    answers
+        .iter()
+        .all(|answer| {
+            lines(first).eq(lines(answer))
+                // The caller can report a missing verdict more precisely.
+                && (unambiguous_verdict(answer).is_some()
+                    || !unquoted_lines(answer).any(|line| key_tail(line, "VERDICT").is_some()))
+                && unquoted_lines(answer).all(|line| {
+                    key_tail(line, "HEAD").is_none_or(|tail| normalize_head_tail(tail) == head)
+                        && ["FAMILY", "SERVED-FAMILY", "SERVED_FAMILY"]
+                            .iter()
+                            .all(|key| {
+                                key_tail(line, key)
+                                    .is_none_or(|tail| normalize_head_tail(tail) == family)
+                            })
+                })
+        })
+        .then_some(answers)
 }
 
 /// Every verdict declaration in a corroborating answer must state the same decision.

@@ -954,15 +954,16 @@ pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, St
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
-    let rendered = if record["rendered_review_answer"].is_null() {
-        None
-    } else {
-        let head = record["head_sha"].as_str().unwrap_or_default();
-        let family = record["served_family"].as_str().unwrap_or_default();
-        let (answer, _) =
-            pg_worker_core::review_text::consistent_record_answers(record, head, family)
+    use pg_worker_core::review_text::{consistent_record_answers, record_answers};
+    let rendered = match record_answers(record).as_slice() {
+        [] | [Some(_)] if record["rendered_review_answer"].is_null() => None,
+        copies => {
+            let head = record["head_sha"].as_str().unwrap_or_default();
+            let family = record["served_family"].as_str().unwrap_or_default();
+            let answers = consistent_record_answers(record, copies, head, family)
                 .ok_or("stored review answers disagree or are unreadable")?;
-        Some(answer)
+            Some(answers[0].to_owned())
+        }
     };
     if crate::checked_run_result::requires_checked(record) {
         return crate::result_owner::review_answer(state, record)

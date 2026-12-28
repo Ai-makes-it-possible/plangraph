@@ -47,7 +47,7 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `pace` | It would be the third code entry and no queued merge run [leaves room](#order-and-pace). |
 | `queued-before` | An enqueue of this head may have reached GitHub and it is not in the queue. |
 | `deploy` | The deployment guard of [`queue-admit`](landing-train.md#queue-a-reviewed-pull-request) refuses the tip of `main`. It is asked only for a head without another refusal. |
-| `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read; the others go on. |
+| `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read. A completed review with unreadable or conflicting answer copies or an explicit refusal names its run in the detail. The others go on. |
 
 The tick reads handovers and review records from the resolved spawner state.
 An exact head previously observed in the queue keeps its send receipt even
@@ -182,7 +182,9 @@ each refusal held in `last.json`. The controller writes `landing-queue.json`
 with the reviewed head and PR number, and adds the merge commit, merge time
 and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
 live observations of the same replacement head end the handover and let claim
-maintenance release the claim. A refused handover cannot displace a live one
+maintenance release the claim. A tick with duplicate handovers confirms the PR
+head before recording moves and uses that confirmed read to judge the selected
+handover. A refused handover cannot displace a live one
 after a stale forge read. Ended handovers are excluded from duplicate selection. A batch vote still
 needs a live handover for its writer and head, even if the reviewed head returns.
 Observations of superseded heads are saved in `handover_moves` in the live tick.

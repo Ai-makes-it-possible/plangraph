@@ -160,9 +160,7 @@ struct Read {
 
 /// Read the range and the stored approval of one head.
 fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Result<Read, String> {
-    if sources.records.damaged.contains(head) {
-        return Err("a damaged run record names this head".into());
-    }
+    sources.records.check_readable(head)?;
     let tip = &sources.main.tip;
     let range = git::range(ctx.repo, number, tip, head)?;
     let approval = crate::review::gate::exact_families(ctx.repo, head, tip).unwrap_or_default();

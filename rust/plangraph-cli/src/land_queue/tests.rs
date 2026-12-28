@@ -102,15 +102,68 @@ fn space_separated_guard_entries_must_name_the_actual_changes() {
 fn contradictory_answer_forms_supply_no_queue_vote() {
     let mut fixture = Fixture::new();
     for (number, tail) in [(1, "VERDICT: FIX"), (2, PASS)] {
-        let head = fixture.pull(number, &[("src/fixture.txt", "fixture\n")]);
+        let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "fixture\n")]);
         let mut record = seat(&head, "openai", tail);
         record["rendered_review_answer"] = json!(PASS);
         fixture.record(record);
     }
     let record = fixture.run(true).unwrap();
-    assert_eq!(refusals(&record, 1), ["no-vote"], "{record}");
+    assert_eq!(refusals(&record, 1), ["unreadable"], "{record}");
+    assert!(record["pulls"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("run-1"));
     assert!(refusals(&record, 2).is_empty(), "{record}");
     assert_eq!(fixture.asked(), [2]);
+}
+
+#[test]
+fn a_clean_vote_cannot_erase_a_completed_reviews_dissent() {
+    for batch in [false, true] {
+        let mut fixture = Fixture::new();
+        let mut expected = Vec::new();
+        for (number, bad) in [
+            (1, json!("HIGH: unguarded path\nVERDICT: REQUEST_CHANGES")),
+            (2, json!("VERDICT: REJECT")),
+            (3, json!({"unreadable": true})),
+        ] {
+            let head = fit(&mut fixture, number, &format!("src/{number}.txt"));
+            let run = format!("run-{}", number * 2);
+            let mut dissent = seat(&head, "google", PASS);
+            dissent["run_id"] = json!(run);
+            dissent["attempts"] = json!([{"status":"completed","stdout_tail":bad}]);
+            dissent["rendered_review_answer"] = json!(PASS);
+            if batch {
+                dissent["native_writer_run"] = json!("run-writer");
+                dissent["item_keys"] = json!([ITEM]);
+            }
+            fixture.record(dissent);
+            expected.push((head, run));
+        }
+        let tick = fixture.run(true).unwrap();
+        assert!(fixture.asked().is_empty(), "{tick}");
+        for (index, (head, run)) in expected.into_iter().enumerate() {
+            assert_eq!(refusals(&tick, index as u64 + 1), ["unreadable"], "{tick}");
+            assert!(
+                tick["pulls"][index]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&run),
+                "{tick}"
+            );
+            let result = pg_worker_core::landing_vote::independent_high(
+                &fixture.home().join(".local/state/plangraph/runs"),
+                &head,
+                &["anthropic".into()],
+                &crate::test_python::command,
+            );
+            assert!(
+                matches!(&result, Ok(Some(id)) if id == &run)
+                    || matches!(&result, Err(error) if error.to_string().contains(&run)),
+                "{result:?}"
+            );
+        }
+    }
 }
 
 #[test]

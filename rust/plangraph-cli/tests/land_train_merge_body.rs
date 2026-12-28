@@ -142,6 +142,9 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
         let python = test_python::command();
         command
+            .env("PLANGRAPH_HOST", "fixture")
+            .env("PLANGRAPH_SPAWN_STATE", root.join("unconfigured-state"))
+            .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
             .env("PG_SPAWND_PYTHON", python.get_program())
             .envs(
                 python
@@ -154,6 +157,9 @@ impl Fixture {
             .arg(&manifest)
             .arg("--seat-records")
             .arg(self.dir.path().join("records"));
+        if root.join("local-state/runs").exists() {
+            command.arg("--runs-dir").arg(root.join("local-state/runs"));
+        }
         if let Some(review_runs) = review_runs {
             let path = root.join("review-runs.json");
             fs::write(&path, serde_json::to_vec(review_runs).unwrap()).unwrap();
@@ -166,6 +172,106 @@ impl Fixture {
         assert_eq!(fs::read(manifest).unwrap(), encoded);
         output
     }
+}
+
+#[test]
+fn merge_body_accepts_a_batch_citation_with_its_configured_local_vote() {
+    use pg_worker_core::{
+        git_test_support,
+        run::{chain_record, record_io::atomic_write_private},
+    };
+
+    let dir = git_test_support::main_checkout();
+    let repo = dir.path().to_owned();
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Part\n\nPlan-Item: demo:A",
+        ],
+    );
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let train = git(
+        &repo,
+        &[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            &base,
+            "-p",
+            &head,
+            "-m",
+            "Train",
+        ],
+    );
+    let run = run_id(1, "A");
+    let key = "demo:A";
+    let fixture = Fixture {
+        dir,
+        repo,
+        manifest: serde_json::from_value(json!({
+            "build":"fixture","policy":{"version":"fixture","git":"fixture","attributes":""},
+            "base":base,"train_sha":train,"merges":[train],"graph":[],"left_out":[],
+            "parts":[{
+                "pr":1,"head":head,"own":{"count":1,"digest":"fixture"},
+                "receipt":{"run_id":run,"head":head}
+            }]
+        }))
+        .unwrap(),
+        runs: json!({"1":{(key):run}}),
+    };
+    let state = fixture.dir.path().join("local-state");
+    let writer = "run-localwriter";
+    let model = "claude-sonnet-5-6";
+    let witness = "response-side-gateway-call-log";
+    let mirror = fixture
+        .dir
+        .path()
+        .join("records/fixture")
+        .join(&run)
+        .join("record.json");
+    let record = json!({
+        "run_id": run, "host": "fixture", "role": "review", "native_writer_run": writer,
+        "item_key": key, "item_keys": [key], "head_sha": head, "status": "completed",
+        "exit_code": 0, "served_model": model, "served_family": "anthropic", "witness_kind": witness,
+        "chosen_leg": {"id":"fixture-review"}, "attempts": [{}],
+        "completion": {"head_sha": head, "finish_reason": "stop"},
+        "stdout_tail": "FILES READ: src/lib.rs\nTEST-GAMING: no\nVERDICT: ACCEPT"
+    });
+    atomic_write_private(&mirror, record.to_string().as_bytes()).unwrap();
+    let missing = fixture.command(None);
+    assert!(!missing.status.success(), "{missing:?}");
+    let reason = stderr(&missing);
+    assert!(
+        reason.contains(&run)
+            && reason.contains("review requires a readable accepted chain vote")
+            && reason.contains("writer run id mismatch"),
+        "{reason}"
+    );
+    let record = json!({"run_id":writer,"host":"fixture","role":"implement","final_head":head});
+    atomic_write_private(
+        &state.join("runs").join(writer).join("record.json"),
+        record.to_string().as_bytes(),
+    )
+    .unwrap();
+    let receipt: chain_record::Receipt<chain_record::Vote> = serde_json::from_value(json!({
+        "schema":1,"batch_id":writer,"writer_run_id":writer,"repository":"demo/repo",
+        "items":[{"key":key,"revision":"r1"}],"time":"2026-12-26T12:00:00Z",
+        "attempt":1,"state":"accepted","head":head,"basis":{"head":head,"base":base},
+        "writer_families":["openai"],"waiting":[],"seats":[{
+            "computer":"fixture","run_id":run,"served_family":"anthropic","served_model":model,
+            "from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""
+        }],"witnesses":{(&run):"witnessed"}
+    })).unwrap();
+    chain_record::write(&state, &receipt).unwrap();
+    let output = fixture.command(None);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains(&format!("Review-Run: {key} {run} {head}")));
 }
 
 fn write_seat(root: &Path, run: &str, key: &str, head: &str) {

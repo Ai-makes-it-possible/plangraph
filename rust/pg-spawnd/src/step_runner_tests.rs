@@ -634,6 +634,94 @@ fn a_missing_stamp_blocks_the_push() {
 }
 
 #[test]
+fn lane_publication_ignores_inherited_push_follow_tags() {
+    use pg_worker_core::{fast_check_stamp, git_test_support};
+
+    #[derive(Default)]
+    struct Git {
+        pushes: Vec<Vec<String>>,
+    }
+    impl CommandRunner for Git {
+        fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
+            if argv.iter().any(|arg| arg == "push") {
+                self.pushes.push(argv.to_vec());
+            }
+            let output = git_test_support::command(dir)
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "push.followTags")
+                .env("GIT_CONFIG_VALUE_0", "true")
+                .args(&argv[1..])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                Ok(String::from_utf8(output.stdout).unwrap())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let checkout = git_test_support::main_checkout();
+    let git = |dir: &Path, args: &[&str]| pg_worker_core::git::git(dir, args).unwrap();
+    let run = |dir: &Path, args: &[&str]| {
+        let output = git_test_support::command(dir).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(root.path(), &["init", "--bare", "-q"]);
+    let remote = root.path().to_str().unwrap();
+    let dir = checkout.path();
+    run(dir, &["remote", "add", "origin", remote]);
+    run(dir, &["tag", "-a", "fixture-tag", "-m", "fixture"]);
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    let stamp = fast_check_stamp::publish(
+        dir,
+        &head,
+        &[fast_check_stamp::Check {
+            label: "fixture".into(),
+            rc: 0,
+            seconds: 0.0,
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        stamp,
+        pg_worker_core::worktree::fast_check_stamp(dir, &head).unwrap()
+    );
+    assert!(stamp.is_file());
+    let mut steps = ShellSteps {
+        config: ShellConfig {
+            repo_dir: dir.into(),
+            worktree_dir: dir.into(),
+            branch: "lane/x".into(),
+        },
+        runner: Git::default(),
+    };
+    steps
+        .publish(&head, stamp.to_str().unwrap(), || Ok(()))
+        .unwrap();
+    assert_eq!(git(root.path(), &["rev-parse", "refs/heads/lane/x"]), head);
+    assert!(git(root.path(), &["tag", "--list"]).is_empty());
+    let designated = fast_check_stamp::receipt_ref_for("lane/x");
+    let oid = git(
+        dir,
+        &["rev-parse", &fast_check_stamp::local_receipt_ref(&head)],
+    );
+    assert_eq!(
+        steps.runner.pushes.iter().map(|args| args.join(" ")).collect::<Vec<_>>(),
+        [format!("git --no-replace-objects push --atomic --no-follow-tags --force-with-lease={designated}: origin {head}:refs/heads/lane/x {oid}:{designated}")]
+    );
+    fast_check_stamp::notes_commit_green(root.path(), &designated, Some(&head)).unwrap();
+
+    // The same inherited setting publishes the tag when Git gets no override.
+    let control: Vec<_> = ["git", "push", "origin", "HEAD:refs/heads/lane/control"]
+        .map(str::to_owned)
+        .into();
+    steps.runner.run(dir, &control).unwrap();
+    assert_eq!(git(root.path(), &["tag", "--list"]), "fixture-tag");
+}
+
+#[test]
 fn a_failed_worktree_add_is_cleaned_so_the_retry_starts_clean() {
     let dir = tempfile::tempdir().unwrap();
     let mut steps = shell(

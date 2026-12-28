@@ -93,6 +93,8 @@ pub(super) struct Named {
     picked: bool,
     prior: Option<Receipt<LandingQueue>>,
     read_error: Option<String>,
+    observed_pull: Option<Value>,
+    stable_head: bool,
 }
 
 pub(super) fn read(
@@ -135,17 +137,24 @@ pub(super) fn read(
             && ctx.act
             && ctx.unread.is_empty()
             && (ctx.selection == Selection::Batches || ctx.selection.allows(number, "", &rows));
-        let pull = if compare && !handovers.iter().any(|named| named.saved_merge().is_some()) {
-            match handovers[0].git_hub_pull(ctx, gh) {
-                Ok(pull) => Some(pull),
-                Err(error) => {
-                    failures.push(handovers[0].unreadable(ctx, &error, unread));
-                    continue;
+        let (pull, stable) =
+            if compare && !handovers.iter().any(|named| named.saved_merge().is_some()) {
+                let named = &handovers[0];
+                let observations = named.git_hub_pull(ctx, gh).and_then(|first| {
+                    let latest = named.git_hub_pull(ctx, gh)?;
+                    let stable = first["head"]["sha"] == latest["head"]["sha"];
+                    Ok((Some(latest), stable))
+                });
+                match observations {
+                    Ok(observed) => observed,
+                    Err(error) => {
+                        failures.push(named.unreadable(ctx, &error, unread));
+                        continue;
+                    }
                 }
-            }
-        } else {
-            None
-        };
+            } else {
+                (None, true)
+            };
         if compare {
             handovers.sort_by(|a, b| {
                 let order = |named: &Named| {
@@ -169,7 +178,7 @@ pub(super) fn read(
         } else {
             handovers.sort_by_key(|named| named.receipt.common.time);
         }
-        let winner = handovers
+        let mut winner = handovers
             .pop()
             .expect("nonempty handovers for a pull request");
         for older in handovers {
@@ -177,7 +186,7 @@ pub(super) fn read(
                 let _ = older.unreadable(ctx, error, unread);
                 continue;
             }
-            if !compare || older.settled().is_some() {
+            if !compare || !stable || older.settled().is_some() {
                 continue;
             }
             if let Some(head) = pull
@@ -198,6 +207,8 @@ pub(super) fn read(
                 }
             }
         }
+        winner.observed_pull = pull;
+        winner.stable_head = stable;
         rows.insert(number, winner);
     }
     Ok(rows)
@@ -263,6 +274,8 @@ fn read_run(
         picked,
         prior,
         read_error,
+        observed_pull: None,
+        stable_head: true,
     }))
 }
 
@@ -526,6 +539,7 @@ impl Named {
         ctx: &Ctx<'_>,
         world: &mut World<'_>,
         sources: &mut Sources,
+        observed: Option<&Value>,
     ) -> Result<Observation, String> {
         if let Some(prior) = self.saved_merge() {
             let mut row = self.row(None, false);
@@ -534,7 +548,14 @@ impl Named {
             row["merge_time"] = json!(prior.merge_time);
             return Ok(Observation::Report(row));
         }
-        let pull = self.git_hub_pull(ctx, world.gh)?;
+        let fresh;
+        let pull = match observed {
+            Some(pull) => pull,
+            None => {
+                fresh = self.git_hub_pull(ctx, world.gh)?;
+                &fresh
+            }
+        };
         let head = pull["head"]["sha"]
             .as_str()
             .ok_or("missing pull request head")?;
@@ -553,7 +574,7 @@ impl Named {
             return self.refused(ctx, "base").map(Observation::Report);
         }
         if pull["merged"] == true {
-            return self.merged(ctx, world, &pull).map(Observation::Report);
+            return self.merged(ctx, world, pull).map(Observation::Report);
         }
         if pull["state"] == "closed" {
             return self.refused(ctx, "closed").map(Observation::Report);
@@ -759,7 +780,7 @@ pub(super) fn observe(
             continue;
         }
         let settled = handover.settled();
-        let row = match handover.forge_state(ctx, world, sources) {
+        let row = match handover.forge_state(ctx, world, sources, handover.observed_pull.as_ref()) {
             Ok(Observation::Pending) => {
                 let refusal = settled
                     .and_then(|prior| prior.common.reason.as_deref())
@@ -773,9 +794,10 @@ pub(super) fn observe(
                 handover.row(Some(refusal), false)
             }
             Ok(Observation::Report(row)) => row,
-            Ok(Observation::Moved(head)) => {
+            Ok(Observation::Moved(head)) if handover.stable_head => {
                 handover.observe_move(ctx, &head, last.as_ref(), unread)
             }
+            Ok(Observation::Moved(_)) => handover.row(Some("head-moved"), false),
             Err(error) => handover.unreadable(ctx, &error, unread),
         };
         rows.push(row);
@@ -811,7 +833,7 @@ pub(super) fn read_back(
     }
     for (row, handover) in named {
         match &queue {
-            Ok(_) => match handover.forge_state(ctx, world, sources) {
+            Ok(_) => match handover.forge_state(ctx, world, sources, None) {
                 Ok(Observation::Report(observed)) => {
                     *row = observed;
                     continue;

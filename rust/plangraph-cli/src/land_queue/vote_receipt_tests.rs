@@ -131,7 +131,7 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
         *contradictory.pointer_mut(field).unwrap() = json!("TEST-GAMING: no\nVERDICT: FIX");
         save_record(&state, &contradictory);
         assert!(
-            !read(&state, "demo/repo")
+            read(&state, "demo/repo")
                 .unwrap()
                 .for_head(
                     &head,
@@ -140,8 +140,8 @@ fn queue_and_keeper_read_the_same_exact_head_vote() {
                     &writers,
                     &HashMap::new(),
                 )
-                .unwrap()
-                .counting,
+                .unwrap_err()
+                .contains("completed review run-review"),
             "{field}"
         );
         assert!(keeper(&head).is_err(), "{field}");

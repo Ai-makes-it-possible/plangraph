@@ -237,7 +237,7 @@ cards cannot use these low-trust seats; their existing two-seat gate remains.
 | Sources | Required agreement |
 | --- | --- |
 | Dispatch and completion `review_binding` | Base, head and diff digest. The bound head must also match the completion and requested head. An expected binding requires an exact match. |
-| Serving `stdout_tail` and `rendered_review_answer` | Verdict and HIGH count must agree when both copies exist. Every stated head and family must match the witnessed seat. The queue uses the same answer check. |
+| Record and serving-attempt `stdout_tail`, and `rendered_review_answer` | Every stored answer must be readable and agree. Each copy must pass the verdict, HIGH, exact head, family, test-gaming and applicable files-read checks. |
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 

@@ -100,6 +100,7 @@ fn witness_checks_match_python_at_each_line_boundary() {
             ),
             ("serving attempt", good.to_vec()),
             ("earlier quota evidence", good.to_vec()),
+            ("contradictory top-level answer", good.to_vec()),
             (
                 "head comes from metadata",
                 vec!["HEAD: wrong", good[0], good[1], good[2]],
@@ -119,7 +120,7 @@ fn witness_checks_match_python_at_each_line_boundary() {
                 "witness_kind":"native_harness","chosen_leg":{"id":REQUIRED_LEG},
                 "attempts":[{"status":"completed","served_model":MODEL}],"stdout_tail":lines.join(separator)});
             match case {
-                "serving attempt" | "earlier quota evidence" => {
+                "serving attempt" | "earlier quota evidence" | "contradictory top-level answer" => {
                     let prior = if case == "earlier quota evidence" {
                         format!("prose{separator}HTTP 429")
                     } else {
@@ -127,7 +128,9 @@ fn witness_checks_match_python_at_each_line_boundary() {
                     };
                     review["attempts"] = json!([{"status":"limited","stderr_tail":prior},
                         {"status":"completed","served_model":MODEL,"stdout_tail":review["stdout_tail"]}]);
-                    review["stdout_tail"] = json!("VERDICT: FIX");
+                    if case == "contradictory top-level answer" {
+                        review["stdout_tail"] = json!("VERDICT: FIX");
+                    }
                 }
                 "head comes from metadata" => review["head_sha"] = json!("b".repeat(40)),
                 "model comes from metadata" => review["served_family"] = json!("other"),
@@ -136,7 +139,12 @@ fn witness_checks_match_python_at_each_line_boundary() {
             }
             let expected = matches!(ordinary(root.path(), &request, &review), Ok(true));
             let actual = gate.check_witness(&review, &seat, Witness::Witnessed);
-            assert_eq!(actual.is_ok(), expected, "{separator:?} {case}: {actual:?}");
+            if case == "contradictory top-level answer" {
+                assert!(expected, "{separator:?}: legacy serving-tail behavior");
+                assert!(actual.is_err(), "{separator:?}: contrary top-level answer");
+            } else {
+                assert_eq!(actual.is_ok(), expected, "{separator:?} {case}: {actual:?}");
+            }
         }
     }
 }

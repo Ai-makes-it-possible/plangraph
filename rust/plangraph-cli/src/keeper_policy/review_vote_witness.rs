@@ -2,11 +2,10 @@
 use super::Request;
 use pg_worker_core::{
     changelog_docs::text_lines,
-    review_split::{
-        has_files_read, key_tail, normalize_head_tail, python_whitespace, unquoted_lines,
-        SeatVerdict,
+    review_split::{has_files_read, python_whitespace, SeatVerdict},
+    review_text::{
+        answer_verdict, consistent_record_answers, names_high, record_answers, serving_attempt,
     },
-    review_text::{answer_verdict, consistent_record_answers, names_high},
     run::chain_record::{Seat, Witness},
     writer_families::resolve_families,
 };
@@ -53,12 +52,10 @@ impl Request {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let serving = attempts
-            .iter()
-            .rev()
-            .find(|row| row.is_object() && row["status"] != "skipped")
-            .unwrap_or(&Value::Null);
-        let answers = consistent_record_answers(review, &seat.through, &seat.served_family);
+        let serving = serving_attempt(review).unwrap_or(&Value::Null);
+        let copies = record_answers(review);
+        let answers =
+            consistent_record_answers(review, &copies, &seat.through, &seat.served_family);
         let model = &review["served_model"];
         let replay = self.replay_finish(review, serving, attempts, seat)?;
         let finish = review
@@ -106,8 +103,8 @@ impl Request {
                 .filter_map(|row| row.get("finish_reason"))
                 .any(|finish| !valid_finish(finish))
             || !one_attempt
-            || !answers.is_some_and(|(answer, tail)| {
-                std::iter::once(&answer).chain(tail.iter()).all(|answer| {
+            || !answers.is_some_and(|answers| {
+                answers.into_iter().all(|answer| {
                     passing_answer(review, answer, self.seat_only)
                         && (!required || has_files_read(answer))
                         && !names_high(answer)
@@ -116,13 +113,6 @@ impl Request {
             || Witness::from_source(&review["witness_kind"]) != Some(kind)
             || leg.is_none_or(|leg| leg_fields.into_iter().any(|field| !optional_eq(field, leg)))
             || !agrees_with_completion(review, completion, serving, seat, finish)
-            || (attempts.len() == 1
-                && serving["stdout_tail"].as_str().is_some_and(|answer| {
-                    !exact_answer_head(answer, &seat.through)
-                        || names_high(answer)
-                        || answer_verdict(&Value::Null, answer)
-                            .is_some_and(|verdict| verdict != SeatVerdict::Pass)
-                }))
         {
             return Err(io::Error::other(NOT_PASSING));
         }
@@ -255,13 +245,6 @@ fn agrees_with_completion(
         && [&review["test_gaming"], &serving["test_gaming"]]
             .into_iter()
             .all(|value| optional_eq(value, false))
-}
-
-/// When an answer names the reviewed head, every declaration must agree with the receipt.
-fn exact_answer_head(answer: &str, head: &str) -> bool {
-    unquoted_lines(answer)
-        .filter_map(|line| key_tail(line, "HEAD"))
-        .all(|tail| normalize_head_tail(tail) == head)
 }
 
 /// Check the exact lowercase digest shape carried by a completed review binding.

@@ -238,6 +238,54 @@ fn chain_review_facts_agree_on_merge_close_and_train_replay() {
     }
 }
 
+#[test]
+fn every_stored_answer_must_pass_the_keeper_seat_checks() {
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("runs");
+    let (mut review, vote, mut request) = evidence(root.path());
+    request["required_seat_legs"] = json!(["fixture-leg"]);
+    let receipt: chain_record::Receipt<chain_record::Vote> =
+        serde_json::from_value(vote.clone()).unwrap();
+    let seat = &receipt.detail.seats[0];
+    let witness = chain_record::Witness::from_source(&review["witness_kind"]).unwrap();
+    let judge: Request = serde_json::from_value(request.clone()).unwrap();
+    let good = review["stdout_tail"].as_str().unwrap().to_owned();
+    review["rendered_review_answer"] = json!(good);
+    assert!(read(&runs, &review, &vote, &request).is_ok());
+    assert!(judge.check_witness(&review, seat, witness).is_ok());
+    for copy in [
+        "/stdout_tail",
+        "/attempts/0/stdout_tail",
+        "/rendered_review_answer",
+    ] {
+        for (field, bad) in [
+            ("verdict", json!(good.replace("ACCEPT", "REJECT"))),
+            ("HIGH", json!(format!("HIGH: missed guard\n{good}"))),
+            ("head", json!(good.replace(HEAD, OTHER))),
+            ("family", json!(format!("FAMILY: anthropic\n{good}"))),
+            (
+                "test gaming",
+                json!(good.replace("GAMING: no", "GAMING: yes")),
+            ),
+            (
+                "files read",
+                json!(good.replace("FILES READ: src/lib.rs\n", "")),
+            ),
+            ("scope", json!(format!("Could not read the diff\n{good}"))),
+            ("footer", json!(format!("{good}\nMore text"))),
+            ("unreadable", json!({})),
+            ("empty", json!("")),
+        ] {
+            let mut damaged = review.clone();
+            *damaged.pointer_mut(copy).unwrap() = bad;
+            assert!(
+                judge.check_witness(&damaged, seat, witness).is_err(),
+                "{copy}: {field}"
+            );
+        }
+    }
+}
+
 /// A sibling `runs` directory may contain another record for the same run ID.
 #[test]
 fn keeper_reads_only_the_configured_runs_directory() {

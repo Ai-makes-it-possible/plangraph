@@ -1,7 +1,7 @@
 //! The fields allowed to supply a landing vote and its guarded-path evidence.
 use crate::{
     changelog_docs::text_lines,
-    review_split::{block_quoted, key_tail},
+    review_split::{block_quoted, key_tail, unquoted_lines, SeatVerdict},
     review_text::{self, finding_head},
     run::{record, record_file, review_signal},
 };
@@ -181,7 +181,52 @@ pub fn completed_family<'a>(row: &'a Value, head: &str) -> Option<&'a str> {
     review_text::stated_identity(&row["served_family"])
 }
 
-/// Find an independent HIGH even when the writer has yet to publish its vote.
+/// Read a completed review's vote while preserving dissent from every stored answer.
+/// A consistent HIGH is returned separately so callers can apply the family rule.
+pub fn completed_answer(
+    row: &Value,
+    head: &str,
+    family: &str,
+) -> Result<(String, bool), &'static str> {
+    let copies = review_text::record_answers(row);
+    let high = copies
+        .iter()
+        .flatten()
+        .any(|answer| review_text::names_high(answer));
+    let refuses = copies.iter().flatten().any(|answer| {
+        review_text::answer_verdict(row, answer) == Some(SeatVerdict::Fail)
+            || unquoted_lines(answer).any(|line| {
+                key_tail(line, "VERDICT")
+                    .is_some_and(|value| field(value).eq_ignore_ascii_case("REJECT"))
+            })
+    });
+    let Some(answers) = review_text::consistent_record_answers(row, &copies, head, family) else {
+        return Err(if high {
+            "unreadable or contradictory answers contain a HIGH"
+        } else if refuses {
+            "unreadable or contradictory answers include a refusal"
+        } else {
+            "answers are unreadable or contradictory"
+        });
+    };
+    if refuses {
+        return Err("review refused this head");
+    }
+    let answer = answers[0];
+    if review_text::answer_verdict(row, answer).is_none() {
+        return Err("no readable review decision");
+    }
+    Ok((answer.to_owned(), high))
+}
+
+/// A request for changes must name at least one finding to supply evidence.
+pub fn has_findings(answer: &str) -> bool {
+    unquoted_lines(answer).any(|line| {
+        finding_head(line).is_some_and(|(level, _)| matches!(level, "HIGH" | "MED" | "LOW"))
+    })
+}
+
+/// Find an independent HIGH or report an unreadable, contradictory or refused review.
 pub fn independent_high(
     runs_dir: &Path,
     head: &str,
@@ -208,9 +253,9 @@ pub fn independent_high(
             _ => return Err(unreadable()),
         };
         if let Some(family) = completed_family(&row, head) {
-            if review_text::consistent_record_answers(&row, head, family)
-                .is_some_and(|(answer, _)| review_text::names_high(&answer))
-            {
+            let (_, high) = completed_answer(&row, head, family)
+                .map_err(|reason| io::Error::other(format!("completed review {run}: {reason}")))?;
+            if high {
                 if row["run_id"] != run {
                     return Err(unreadable());
                 }

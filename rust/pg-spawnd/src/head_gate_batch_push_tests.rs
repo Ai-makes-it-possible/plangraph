@@ -37,6 +37,7 @@ fn accepted_review_reaches_the_lane_push() {
             assert_eq!(outcome["outcome"], "queued");
             let record = commands::read_record(&record_path).unwrap();
             let head = record["final_head"].as_str().unwrap();
+            assert_progress(record_path.parent().unwrap(), "pushed", head);
             assert_eq!(record["pull_request"]["number"], 7);
             assert_eq!(record["pull_request"]["reviewed_head"], head);
             assert_eq!(record["review"]["run_id"], "run-accepted");
@@ -195,6 +196,13 @@ fn batch_steps_check_the_new_worktree_and_publish_its_ready_pull_request() {
                     assert!(red.contains("check repository-check rc=17 wall="), "{red}");
                     assert!(!fast_check_stamp::text_is_green(&red, &head));
                 } else {
+                    assert!(
+                        outcome["reason"]
+                            .as_str()
+                            .unwrap()
+                            .contains("clean batch head"),
+                        "{outcome}"
+                    );
                     assert!(!state.join("check-heads").exists());
                     assert!(!stamp.exists());
                     assert!(git(&checkout, &["for-each-ref", &local_receipt]).is_empty());

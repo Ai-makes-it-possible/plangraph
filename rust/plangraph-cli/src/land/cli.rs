@@ -24,7 +24,7 @@ const USAGE: &str = "usage:\n  plangraph land-train build --repo DIR --base SHA 
   plangraph land-train go-publish (verify proof arguments) --pr N --ci-run ID --attempt N --data-repo DIR --accept-dir DIR --item KEY --review-run ID [--apply yes]\n\
   plangraph land-train keeper-schema --repo DIR --base SHA --head SHA [--project PROJECT] [--go-statement TEXT --pr N --slug OWNER/NAME]\n\
   plangraph land-train require-migration --repo DIR --base SHA --head SHA --body-file FILE\n\
-  plangraph land-train merge-body --repo DIR --manifest FILE --seat-records DIR [--review-runs FILE] [--check BODYFILE]\n\
+  plangraph land-train merge-body --repo DIR --manifest FILE --seat-records DIR [--runs-dir DIR] [--review-runs FILE] [--check BODYFILE]\n\
   plangraph land-train cut --repo DIR --base REV --branch NAME --commits A,B\n\
   plangraph land-train cut-check --repo DIR --base REV --head REV\n\
   plangraph land-train check --repo DIR --base REV --head REV\n\
@@ -476,6 +476,7 @@ pub(super) fn run_inner(
             Path::new(&need("repo")?),
             &read(&need("manifest")?)?,
             Path::new(&need("seat-records")?),
+            flags.get("runs-dir").map(Path::new),
             flags
                 .get("review-runs")
                 .map(|path| read(path))

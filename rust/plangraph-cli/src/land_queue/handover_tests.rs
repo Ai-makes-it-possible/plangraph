@@ -143,6 +143,38 @@ fn a_nonselected_live_handover_ends_while_its_replacement_is_blocked() {
     }
 }
 
+#[test]
+fn a_duplicate_handover_survives_when_its_head_returns_between_reads() {
+    let mut fixture = Fixture::new();
+    let old = fit(&mut fixture, 1);
+    let prior = hand_over(&fixture, 1, &old, true);
+    let original = fixture.forge.details[&1].clone();
+    let pulls = std::mem::take(&mut fixture.forge.pulls);
+    let new = fixture.pull(1, &[("src/replacement.txt", "replacement\n")]);
+    fixture.review(&new, "openai", "VERDICT: PASS");
+    fixture.forge.details.get_mut(&1).unwrap()["head"]["sha"] = json!(new);
+    let replacement = fixture.forge.details[&1].clone();
+    assert_ne!(old, new);
+    receipt(&fixture, "run-new", 1, &new, true, "2026-12-26T13:00:00Z");
+    fixture.admission = Admission::Refuses;
+    fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert!(!prior.exists());
+
+    fixture.now += 60;
+    fixture.calls.clear();
+    fixture.forge.pulls = pulls;
+    fixture.forge.detail_once.insert(1, replacement);
+    fixture.forge.details.insert(1, original);
+    let tick = fixture
+        .run_selected(true, Selection::Batches, false)
+        .unwrap();
+    assert!(!prior.exists(), "{tick}");
+    assert_eq!(tick["pulls"][0]["head"], old, "{tick}");
+    assert_eq!(applied(&fixture), [1]);
+}
+
 fn run_record(path: &std::path::Path) -> Value {
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }

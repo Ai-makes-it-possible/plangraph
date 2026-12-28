@@ -24,6 +24,13 @@ fn native_batch_handover_recovers_a_lost_reply_exactly_once() {
     assert!(actions.handover(&head, 7, &evidence).is_err());
     let landing = state.join("runs/run-fixture/chain/landing.json");
     let saved = fs::read(&landing).expect("handover took effect before the reply failed");
+    let row: serde_json::Value = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(row["repository"], "demo/repo");
+    assert_eq!(row["batch_id"], "run-fixture");
+    assert_eq!(row["writer_run_id"], "run-fixture");
+    assert_eq!(row["reviewed_head"], head);
+    assert_eq!(row["number"], 7);
+    assert_eq!(row["ci"], serde_json::json!({"run":19,"attempt":2}));
     let pending = landing.with_extension("json.notify-pending");
     assert!(pending.is_file());
     fs::remove_file(&journal).unwrap();
