@@ -1,11 +1,11 @@
 //! Run the native batch's merge close on a disposable Keeper database.
-use super::{fixture_plangraph, ITEM};
+use super::{ITEM, fixture_plangraph};
 use pg_worker_core::test_postgres::{self, Fixture};
 use pyo3::{
     prelude::*,
     types::{PyCFunction, PyDict, PyList, PyTuple},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     env, fs,
     path::Path,
@@ -50,9 +50,9 @@ fn exercise(
         .iter()
         .flat_map(env::split_paths)
     {
-        sys_path.call_method1("insert", (0, path))?;
+        sys_path.call_method1("insert", (0, path.into_os_string()))?;
     }
-    sys_path.call_method1("insert", (0, source))?;
+    sys_path.call_method1("insert", (0, source.into_os_string()))?;
     let db_path = root.join("keeper.db");
     let schema = py
         .import("plangraph.keeper.db_pg")?
@@ -83,6 +83,10 @@ fn exercise(
         "project":project,"id":ITEM.split_once(':').unwrap().1,"title":"fixture","kind":"lane",
         "track":"T0","owner":"writer","estimate_h":1,"depends_on":[],"done_criteria":"criteria",
         "evidence_kinds":["any"],"review_tier":"standard","operator":false
+    },{
+        "project":project,"id":"FIXTURE-GOAL","title":"fixture goal","kind":"goal",
+        "track":"T0","owner":"writer","estimate_h":0,"done_criteria":"criteria",
+        "depends_on":[ITEM]
     }]))?))?;
 
     let namespace = py.import("types")?.getattr("SimpleNamespace")?;
@@ -113,7 +117,7 @@ fn exercise(
     )?;
 
     let proofs = from_json(
-        json!([{"pr":1,"head":head,"merge_sha":head,"merged_at":"2020-01-01T00:00:00Z"}]),
+        json!([{"pr":1,"head":head,"merge_sha":head,"merged_at":"2020-01-01T00:00:00Z","decision_id":"D-1"}]),
     )?;
     let empty = py.import("builtins")?.getattr("set")?.call0()?;
     let deploy = PyTuple::new(py, [PyTuple::new(py, [head])?.into_any(), empty])?.into_any();
@@ -124,15 +128,16 @@ fn exercise(
         ("_deploy_pending", json!([])),
         ("_deploy_scan_current", json!(true)),
         ("_landing_evidence", json!({"flags":[]})),
-        ("_merged_writer_families", json!(["openai"])),
         ("_merged_cited_parts", json!({})),
         ("_live_status", Value::Null),
     ] {
         returns(&store, name, &from_json(value)?)?;
     }
+    let writers = pyo3::types::PySet::new(py, ["openai"])?;
+    returns(&store, "_merged_writer_families", &writers)?;
 
     let settings = PyDict::new(py);
-    settings.set_item("PG_KEEPER_POLICY_BIN", fixture_plangraph())?;
+    settings.set_item("PG_KEEPER_POLICY_BIN", fixture_plangraph().into_os_string())?;
     let mock = py.import("unittest.mock")?;
     let patcher = mock
         .getattr("patch")?
