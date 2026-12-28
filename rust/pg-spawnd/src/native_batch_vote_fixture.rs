@@ -8,7 +8,7 @@ use crate::{
 use pg_spawnd::step_runner::StepActions;
 use pg_worker_core::{
     executable_test_support::write_private_executable,
-    run::{record::Status, record_io},
+    run::{checked_review, record::Status, record_io},
 };
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, process::Command};
@@ -188,6 +188,7 @@ fn native_batch_vote_reaches_the_timer_and_postgres_merge_close() {
     let config_env = [("PG_CONFIG", config.to_str().unwrap())];
     let seat_path = mirror.join("owner/run-reviewer/record.json");
     let original = fs::read(&seat_path).unwrap();
+    assert_python_claude_supplies_no_batch_evidence(&site, &config_env, &seat_path, &original);
     for field in ["origin_receipt", "overflow_remote"] {
         let mut cached: Value = serde_json::from_slice(&original).unwrap();
         cached[field] = json!(true);
@@ -238,4 +239,45 @@ fn native_batch_vote_reaches_the_timer_and_postgres_merge_close() {
     let policy: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(policy["seats"][0]["run_id"], "run-reviewer", "{policy}");
     keeper::close(site.home(), &repo, &runs, &mirror, &head);
+}
+
+/// A legacy Python Claude record adds no vote to the ordinary queue decision.
+fn assert_python_claude_supplies_no_batch_evidence(
+    site: &Site,
+    config_env: &[(&str, &str)],
+    seat_path: &std::path::Path,
+    original: &[u8],
+) {
+    let ordinary = site.tick();
+    assert_eq!(ordinary["pulls"][0]["refusals"], json!(["no-vote"]));
+
+    let mut record: Value = serde_json::from_slice(original).unwrap();
+    set_python_claude_telemetry(&mut record["attempts"][0]);
+    set_python_claude_telemetry(&mut record);
+    record["completion"]
+        .as_object_mut()
+        .unwrap()
+        .remove("finish_reason");
+    let result = checked_review::load(&record, 1, |_| {
+        panic!("the serving proof must be checked before reading the artifact")
+    });
+    assert_eq!(
+        result.unwrap_err(),
+        "checked result evidence is absent or invalid"
+    );
+
+    fs::write(seat_path, record.to_string()).unwrap();
+    let with_batch = site.tick_with(config_env);
+    assert_eq!(with_batch["pulls"][0], ordinary["pulls"][0]);
+    fs::write(seat_path, original).unwrap();
+}
+
+/// Apply the fields the Python client saves for the serving attempt.
+fn set_python_claude_telemetry(row: &mut Value) {
+    row["served_model"] = json!("claude-sonnet-5-6");
+    row["served_family"] = json!("claude");
+    row["served_witness_reason"] = json!("claude structured native model metadata");
+    let fields = row.as_object_mut().unwrap();
+    fields.remove("witness_kind");
+    fields.remove("finish_reason");
 }

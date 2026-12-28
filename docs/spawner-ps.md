@@ -130,6 +130,7 @@ artifact and both digests. A configured owner mirror carries the original
 record and sealed artifact under the owner and run IDs. Origin copies and overflow
 snapshots give no evidence.
 
-A split join or a seat of an earlier head is no evidence here. The first proof
-uses one unsplit review. A structured or prose HIGH in the batch review prevents
-that review from supplying an approval.
+A stored batch approval needs one unsplit review, an exact `HEAD:` line, one
+passing `VERDICT:` line, and a readable `FILES READ:` line. The judge ignores
+remarks regardless of their labels. An actionable HIGH or an unreadable verdict
+anywhere in the answer prevents the review from supplying an approval.

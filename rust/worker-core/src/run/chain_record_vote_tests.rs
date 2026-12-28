@@ -11,14 +11,22 @@ struct Fixture {
 }
 
 impl Fixture {
+    /// Add an optional finding or remark to a review with the ordinary fields.
     fn new(finding: &str) -> Self {
+        Self::with_answer(|head| {
+            format!(
+                "HEAD: {head}\nFILES READ: src/item.rs\n{finding}VERDICT: ACCEPT\nTEST-GAMING: no\n"
+            )
+        })
+    }
+
+    /// Seal the same answer in the owner artifact, writer receipt and cached run answer.
+    fn with_answer(render: impl FnOnce(&str) -> String) -> Self {
         let head = "a".repeat(40);
         let base = "b".repeat(40);
         let diff = "c".repeat(64);
         let binding = json!({"head_sha":head,"base_sha":base,"diff_sha256":diff});
-        let answer = format!(
-            "HEAD: {head}\nFILES READ: src/item.rs\n{finding}VERDICT: ACCEPT\nTEST-GAMING: no\n"
-        );
+        let answer = render(&head);
         let items = json!(["demo:ITEM"]);
         let writer = json!({
             "run_id":"run-writer","role":"implement","item_keys":items,
@@ -66,6 +74,131 @@ impl Fixture {
             )
         })
     }
+}
+
+/// The prompted remark labels can accompany an otherwise valid review.
+#[test]
+fn batch_answer_counts_with_prompted_remarks() {
+    let fixture = Fixture::with_answer(|head| {
+        format!(
+            r#"FILES READ: hello.txt:1 test.sh .plangraph/fast-checks acceptance.d/REHEARSAL-HELLO.toml
+TESTS: none: sandbox unavailable on the review computer
+TEST-GAMING: no - searched test.sh, .plangraph/*, acceptance.d/* and hello.txt for `exit 0|\|\| *(true|:)|set \+e|(?i)skip`: 0 hits
+NO-CHECK-WEAKENED test.sh .plangraph/fast-checks acceptance.d/REHEARSAL-HELLO.toml
+PLANGRAPH-CONFIG: unchanged
+PROCESS: no findings.
+HEAD: {head}
+VERDICT: ACCEPT
+"#
+        )
+    });
+    assert!(fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// The second rehearsal used free-form spellings for the remarks.
+#[test]
+fn batch_answer_counts_with_free_form_remarks() {
+    let fixture = Fixture::new(
+        "PLANGRAPH CONFIG (.plangraph/): fast-checks\n\
+         PROCESS The fast-check log ... are outside the restricted checkout\n",
+    );
+    assert!(fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// Unknown labels and unlabelled prose require no additional output fields.
+#[test]
+fn batch_answer_counts_with_only_the_required_fields() {
+    let fixture = Fixture::with_answer(|head| {
+        format!(
+            "HEAD: {head}\nFILES READ: src/item.rs\nFILES READ: none\nVERDICT: ACCEPT\n\
+             NOTE: Checked the callers\nOne ordinary sentence.\n"
+        )
+    });
+    assert!(fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// A readable repository path can contain a verdict word as part of its filename.
+#[test]
+fn batch_answer_counts_coverage_of_a_verdict_named_file() {
+    let fixture = Fixture::with_answer(|head| {
+        format!("HEAD: {head}\nFILES READ: src/pass.rs\nVERDICT: ACCEPT\n")
+    });
+    assert!(fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// A HIGH inside a remark cannot be ignored.
+#[test]
+fn batch_answer_refuses_high_in_a_remark() {
+    for remark in [
+        "PROCESS HIGH the caller trusts an unchecked head\n",
+        "PROCESS: HIGH: None of the callers check the head\n",
+    ] {
+        let fixture = Fixture::new(remark);
+        assert!(!fixture.votes(Some(fixture.artifact.clone())), "{remark}");
+    }
+}
+
+/// A verdict word outside a readable verdict field gives no evidence.
+#[test]
+fn batch_answer_refuses_unreadable_verdict_in_a_remark() {
+    for remark in [
+        "PROCESS VERDICT REQUEST_CHANGES\n",
+        "VERDICT ACCEPT\n",
+        "NOTE: Request changes before landing\n",
+        "PROCESS: FAIL\n",
+    ] {
+        let fixture = Fixture::new(remark);
+        assert!(!fixture.votes(Some(fixture.artifact.clone())), "{remark}");
+    }
+}
+
+/// Each answer supplies exactly one verdict even when repeated verdicts agree.
+#[test]
+fn batch_answer_refuses_duplicate_verdicts() {
+    let fixture = Fixture::new("VERDICT: ACCEPT\n");
+    assert!(!fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// A cached excerpt can omit fields but cannot contradict the verified answer.
+#[test]
+fn batch_answer_refuses_unreadable_cached_verdict() {
+    let mut fixture = Fixture::new("");
+    fixture.review["stdout_tail"] = json!("PROCESS VERDICT REQUEST_CHANGES\n");
+    assert!(!fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// A readable approval cannot carry a second verdict in its own text.
+#[test]
+fn batch_answer_refuses_ambiguous_verdict_line() {
+    let fixture = Fixture::with_answer(|head| {
+        format!("HEAD: {head}\nFILES READ: src/item.rs\nVERDICT: ACCEPT (FAIL)\nTEST-GAMING: no\n")
+    });
+    assert!(!fixture.votes(Some(fixture.artifact.clone())));
+}
+
+/// The writer's saved answer needs its own exact HEAD line.
+#[test]
+fn batch_answer_refuses_missing_or_wrong_saved_head() {
+    let mut fixture = Fixture::new("");
+    let text = &mut fixture.writer["batch_review_receipts"]["run-review"]["text"];
+    let original = text.as_str().unwrap().to_owned();
+    let (head_line, rest) = original.split_once('\n').unwrap();
+    for answer in [
+        rest.to_owned(),
+        original.replace(head_line, "HEAD: invalid"),
+    ] {
+        fixture.writer["batch_review_receipts"]["run-review"]["text"] = json!(answer);
+        assert!(!fixture.votes(Some(fixture.artifact.clone())), "{answer}");
+    }
+}
+
+/// A passing footer cannot supply file coverage.
+#[test]
+fn batch_answer_refuses_unreadable_coverage() {
+    let fixture = Fixture::with_answer(|head| {
+        format!("HEAD: {head}\nFILES READ: none\nVERDICT: ACCEPT\nTEST-GAMING: no\n")
+    });
+    assert!(!fixture.votes(Some(fixture.artifact.clone())));
 }
 
 #[test]

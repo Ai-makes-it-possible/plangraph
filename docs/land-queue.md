@@ -135,6 +135,9 @@ is named when the runs of the queue cannot be read; only the third entry then wa
 
 ## Stored batch votes
 
+A reviewer record missing the final attempt's serving witness adds no batch
+approval. The queue keeps the decision from its ordinary evidence.
+
 The tick first reads the ordinary votes, exact-head approvals and HIGH findings.
 If that read finds no approval, veto or damaged record, it can add one
 independent batch approval for the exact head. Batch evidence supplies no

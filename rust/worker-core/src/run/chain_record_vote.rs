@@ -2,7 +2,7 @@
 use super::{commit_id, record, value_roster};
 use crate::run::{checked_review, review_signal::is_origin_copy};
 use crate::{
-    review_split::{self, SeatVerdict, TestGaming},
+    review_split::{self, SeatVerdict},
     review_text,
 };
 use regex::Regex;
@@ -123,29 +123,65 @@ pub fn judge_batch_vote(
         && witness["model"] == review["served_model"]
         && witness["family"] == review["served_family"]
         && witness["kind"] == review["witness_kind"]
-        && review_split::unquoted_lines(saved)
-            .filter_map(|line| review_split::key_tail(line, "HEAD"))
-            .all(|value| review_split::normalize_head_tail(value) == head)
-        && [saved, answer].into_iter().all(|text| {
-            let mut verdicts = review_split::unquoted_lines(text)
-                .filter(|line| review_split::key_tail(line, "VERDICT").is_some());
-            let pass = |line| review_split::parse_verdict_text(line) == Some(SeatVerdict::Pass);
-            verdicts.next().is_some_and(pass)
-                && verdicts.all(pass)
-                && review_split::has_files_read(text)
-                && review_split::parse_test_gaming_text(text) == TestGaming::No
-                && !has_high(text)
-        })
-        && review_text::record_answer(review).is_none_or(|text| {
-            !has_high(&text)
-                && review_split::unquoted_lines(&text)
-                    .filter(|line| review_split::key_tail(line, "VERDICT").is_some())
-                    .all(|line| review_split::parse_verdict_text(line) == Some(SeatVerdict::Pass))
-        })
+        && [saved, answer]
+            .into_iter()
+            .all(|text| batch_answer_is_consistent(text, head, true))
+        && review_text::record_answer(review)
+            .is_none_or(|text| batch_answer_is_consistent(&text, head, false))
 }
 
+/// Require the vote fields on complete answers and reject contradictions even in a cached excerpt.
+fn batch_answer_is_consistent(text: &str, head: &str, complete: bool) -> bool {
+    if has_high(text) {
+        return false;
+    }
+    let mut saw_head = false;
+    let mut saw_verdict = false;
+    let mut saw_coverage = false;
+    for line in review_split::unquoted_lines(text) {
+        if let Some(tail) = review_split::key_tail(line, "VERDICT") {
+            if saw_verdict
+                || review_split::parse_verdict_text(line) != Some(SeatVerdict::Pass)
+                || VERDICT_WORD.find_iter(tail).any(|word| word.start() != 0)
+            {
+                return false;
+            }
+            saw_verdict = true;
+        } else if let Some(tail) = review_split::key_tail(line, "HEAD") {
+            if review_split::normalize_head_tail(tail) != head {
+                return false;
+            }
+            saw_head = true;
+        } else if review_split::has_files_read(line) {
+            saw_coverage = true;
+        } else if VERDICT_WORD.is_match(line) {
+            return false;
+        }
+    }
+    !complete || (saw_head && saw_verdict && saw_coverage)
+}
+
+/// Catch misplaced verdict words while allowing common short aliases in ordinary prose.
+static VERDICT_WORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i:\b(?:accept|approve|pass|request[ _-]+changes|reject|fail|halt|no-go|blocked|pending)\b)",
+        r"|\b(?:GO|FIX|CHANGE|CHANGES)\b|\bNO(?:[^\w-]|$)",
+    ))
+    .unwrap()
+});
+
+/// Recognize a HIGH even when a remark embeds a finding that resembles a zero tally.
 fn has_high(text: &str) -> bool {
-    names_high(text) || actionable_findings(text).any(|(level, _)| level == "HIGH")
+    names_high(text)
+        || actionable_findings(text).any(|(level, _)| level == "HIGH")
+        || review_split::unquoted_lines(text).any(|line| {
+            HIGH.find_iter(line).any(|word| {
+                line[word.end()..]
+                    .trim_start_matches([' ', '\t', '`', '*', '_'])
+                    .starts_with(':')
+                    && !NO_FINDING.is_match(&line[word.start()..])
+            })
+        })
 }
 
 /// Parse severity-prefixed findings using the land queue's tally rules.
