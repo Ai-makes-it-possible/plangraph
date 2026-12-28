@@ -12,6 +12,7 @@ mod writer;
 
 use super::{
     batch::{invoke, method},
+    deployment::{legacy_mark, revision, Revision},
     MethodDef, Object, Python, Raw, Result,
 };
 use cache::{Admission, Generation, Head, Required, HTTP_WAIT};
@@ -203,17 +204,24 @@ pub(in crate::keeper_policy) struct Ask {
     required: Option<Required>,
 }
 
-/// Identify the event head and deployment revision in one committed reader.
-fn committed_head<'py>(py: &'py Python, conn: &Object<'py>) -> SnapshotResult<'py, Head> {
+/// Identify the event head in the request's committed reader.
+fn event_head<'py>(
+    py: &'py Python,
+    conn: &Object<'py>,
+) -> SnapshotResult<'py, (u64, Option<String>)> {
     let anchor = py.module("plangraph.keeper.anchor")?;
-    let (seq, hash) = Exception::call(&anchor.attr("_head")?, &[conn], &[])?.decode_json()?;
-    // Keeps a lost reader session as Keeper's own exception, which answers 503.
-    let mark = super::deployment::mark(|sql| -> SnapshotResult<'py, String> {
-        let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
-        let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
-        Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
-    })?;
-    Ok(Head(seq, hash, mark))
+    Ok(Exception::call(&anchor.attr("_head")?, &[conn], &[])?.decode_json()?)
+}
+
+/// Run a revision lookup while retaining Keeper's typed connection-loss exception.
+fn revision_value<'py>(
+    py: &'py Python,
+    conn: &Object<'py>,
+    sql: &str,
+) -> SnapshotResult<'py, String> {
+    let rows = Exception::call(&conn.attr("execute")?, &[&py.text(sql)?], &[])?;
+    let row = Exception::call(&rows.attr("fetchone")?, &[], &[])?;
+    Ok(py.decode(&row.method("__getitem__", &[&py.int(0)?])?)?)
 }
 
 /// Resolve a snapshot request or publication, closing its reader before encoding or waiting.
@@ -230,7 +238,14 @@ fn resolve<'py>(
     let cache = owner.cache();
     let publication = server.attr("snapshot_publication")?;
     let conn = store.attr("conn")?;
-    let head = committed_head(py, &conn)?;
+    let (seq, hash) = event_head(py, &conn)?;
+    let value = |sql: &str| revision_value(py, &conn, sql);
+    let mark = match revision(value)? {
+        Revision::Tracked(mark) => Some(mark),
+        Revision::Legacy => Some(legacy_mark(value)?),
+        Revision::Absent => None,
+    };
+    let head = Head(seq, hash, mark);
     if cache.regressed(&head, costs.reader_start) {
         close()?;
         server.method("fail", &[&py.text("snapshot committed head regressed")?])?;
@@ -328,19 +343,47 @@ fn read_finished<'py>(
     if timing::handler(py).is_none_or(|current| current.value != handler.value) {
         return Ok(forward(original, args, kwargs));
     }
-    let finished = (|| -> SnapshotResult<'_, _> {
+    let conn = store.attr("conn")?;
+    let finished = probe(py, &conn, || {
+        let mark = match revision(|sql| revision_value(py, &conn, sql))? {
+            Revision::Tracked(mark) => Some(mark),
+            Revision::Legacy => return Ok(None),
+            Revision::Absent => None,
+        };
+        let (seq, hash) = event_head(py, &conn)?;
         let owner = cache::owner(py, server)?;
-        let head = committed_head(py, &store.attr("conn")?)?;
-        Ok(owner.cache().finished(&head))
-    })();
+        Ok(owner.cache().finished(&Head(seq, hash, mark)))
+    });
     let generation = match finished {
         Ok(Some(generation)) => generation,
-        Err(error) if error.connection_lost(py)? => return error.raise(),
-        Ok(None) | Err(_) => return Ok(forward(original, args, kwargs)),
+        Ok(None) => return Ok(forward(original, args, kwargs)),
+        Err(error) => return error.raise(),
     };
     let view = py.module("copy")?.method("copy", &[&store])?;
     let _scope = generation.reads.configure(&view, verb)?;
     let options = py.dict()?;
     options.method("__setitem__", &[&py.text("store")?, &view])?;
     Ok(forward(original, args, options.value))
+}
+
+/// Fence speculative SQL errors inside the request's existing repeatable-read transaction.
+fn probe<'py, T>(
+    py: &'py Python,
+    conn: &Object<'py>,
+    lookup: impl FnOnce() -> SnapshotResult<'py, Option<T>>,
+) -> SnapshotResult<'py, Option<T>> {
+    let execute = conn.attr("execute")?;
+    let control = |sql: &str| Exception::call(&execute, &[&py.text(sql)?], &[]);
+    // The PG adapter exposes this internal savepoint. A committed reader has no writer batch.
+    control("SAVEPOINT keeper_batch_op")?;
+    let result = match lookup() {
+        Ok(result) => result,
+        Err(error) if error.connection_lost(py)? => return Err(error),
+        Err(_) => {
+            control("ROLLBACK TO SAVEPOINT keeper_batch_op")?;
+            None
+        }
+    };
+    control("RELEASE SAVEPOINT keeper_batch_op")?;
+    Ok(result)
 }

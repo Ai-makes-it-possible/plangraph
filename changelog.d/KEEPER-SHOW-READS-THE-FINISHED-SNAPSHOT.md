@@ -1,1 +1,2 @@
 - Keeper `ready` and `show` reuse the finished snapshot for their committed head and use the direct read while a snapshot is unavailable. Migration 32 makes the deployment and landing-train revision a row lookup.
+- Keeper preserves empty and null notes in cached show JSON, uses cached prerequisite states for ready, and falls back in the same read view after a recoverable probe error. Schemas 30 and 31 take the direct path, and migration 32 ignores train changes outside the open inputs used by ready.

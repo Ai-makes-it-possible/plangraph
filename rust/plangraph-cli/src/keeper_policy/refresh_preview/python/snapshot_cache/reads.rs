@@ -319,6 +319,11 @@ fn deployment_graph(store: &Object<'_>) -> Option<Arc<Graph>> {
     })
 }
 
+/// Borrow the committed state index for the production ready prerequisite checks.
+pub(in crate::keeper_policy) fn ready_states<'py>(store: &Object<'py>) -> Option<Object<'py>> {
+    deployment_graph(store).map(|graph| loan(store.python, &graph.states))
+}
+
 pub(in crate::keeper_policy) fn requirements(
     store: &Object<'_>,
     unmet: bool,
@@ -550,6 +555,7 @@ fn show(store: &Bound<'_, PyAny>, graph: &Arc<Graph>) -> PyResult<()> {
             ] {
                 result.set_item(name, fields.get_item(name)?)?;
             }
+            result.set_item("note", args.get_item(1)?.get_item("note")?)?;
             Ok::<_, PyErr>(result.unbind())
         })?,
     )?;

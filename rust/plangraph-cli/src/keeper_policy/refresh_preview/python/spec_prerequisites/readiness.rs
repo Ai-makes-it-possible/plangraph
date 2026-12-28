@@ -6,10 +6,7 @@ use super::{
     Prepared, Python, Raw, Result, PREFLIGHT_BUDGET,
 };
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    time::Instant,
-};
+use std::{collections::BTreeSet, time::Instant};
 
 static GROUPS: MethodDef = kw_method(c"native_spec_ready_groups", groups);
 static TEXT: MethodDef = kw_method(c"native_spec_ready_text", text);
@@ -60,7 +57,7 @@ unsafe extern "C" fn groups(payload: Raw, args: Raw, kwargs: Raw) -> Raw {
             keys = missing.into_iter().cloned().collect();
             retried = true;
         };
-        let mut states = None;
+        let mut states = super::super::snapshot_cache::reads::ready_states(&store);
         let mut blocked = Vec::new();
         let mut notices = Vec::new();
         let eligible = py.module("builtins")?.method("list", &[])?;
@@ -222,14 +219,14 @@ fn candidate_keys(
     collect_column(py, &rows, &get_key)
 }
 
-/// Read the states only when a verified declaration needs them.
-fn item_states(py: &Python, store: &Object<'_>) -> Result<BTreeMap<String, String>> {
+/// Load the direct path's state index only when a verified declaration needs it.
+fn item_states<'py>(py: &'py Python, store: &Object<'py>) -> Result<Object<'py>> {
     let rows = store
         .attr("conn")?
         .method("execute", &[&py.text("SELECT key, state FROM items")?])?;
-    let tuple = py.module("builtins")?.attr("tuple")?;
-    let pairs: Vec<(String, String)> = collect_column(py, &rows, &tuple)?;
-    Ok(pairs.into_iter().collect())
+    let builtins = py.module("builtins")?;
+    let pairs = builtins.method("map", &[&builtins.attr("tuple")?, &rows])?;
+    builtins.method("dict", &[&pairs])
 }
 
 /// Decode a narrow projection of a DB cursor through its existing Python interface.
@@ -285,7 +282,7 @@ fn reasons<'py>(
     edges: &[Value],
     key: &str,
     req: crate::spec::prerequisites::Prerequisites,
-    states: Option<&BTreeMap<String, String>>,
+    states: Option<&Object<'py>>,
 ) -> Result<Vec<Value>> {
     let canonical = |raw: &str| resolve(py, store, raw);
     let edges = qualified(py, store, project, edges)?;
@@ -296,9 +293,11 @@ fn reasons<'py>(
         .collect::<Result<BTreeSet<_>>>()?;
     let mut reasons = Vec::new();
     for dep in required {
-        let state = states
-            .and_then(|states| states.get(&dep))
-            .map_or("unknown", String::as_str);
+        let state: Option<String> = match states {
+            Some(states) => lookup(py, states, &dep)?.decode_json()?,
+            None => None,
+        };
+        let state = state.as_deref().unwrap_or("unknown");
         if !edges.contains(&dep) {
             reasons.push(json!({"code": "missing_edge", "prerequisite": dep, "state": state}));
         }

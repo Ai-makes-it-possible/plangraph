@@ -38,6 +38,10 @@ the [lift reference](keeper/lift.md).
 [incidents on done items](keeper/regression-items.md).
 `plangraph keeper-policy question-report` lists the open questions that lack a part.
 
+The protected migration replay exercises the upgrade from schema 30 through 32
+and checks the runtime role's read-only access to the snapshot revision table.
+See [Keeper PostgreSQL](keeper-postgres.md) for the migration and its grants.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line

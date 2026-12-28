@@ -60,9 +60,12 @@ from the prepared artifact.
 Configured committed `ready` and `show` requests reuse a finished generation when
 its head and deployment revision match their PostgreSQL read view. A cache miss
 uses the direct read in the same view, including during a concurrent generation
-build. Both paths check authorization, evaluate work-index freshness and decision-book
-context, and record the audit. Migration 32 also versions open landing trains with
-the snapshot. Earlier schemas read the open trains on each ready request.
+build. The cache probe rolls back recoverable errors to a savepoint before
+dispatching the direct read. Both paths check authorization, evaluate work-index
+freshness and decision-book context, and record the audit. On schemas 30 and 31
+these routes dispatch directly because the snapshot deployment revision requires
+scans. Migration 32 versions the open landing-train inputs. On a ready cache hit,
+spec prerequisites use item states from that same finished generation.
 
 ## HTTP compression
 

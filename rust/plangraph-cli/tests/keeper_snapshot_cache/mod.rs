@@ -27,6 +27,9 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     reads::keeper_read_queries_on_a_finished_head,
     reads::keeper_read_answers_match_the_old_path,
     reads::keeper_read_phase_fixture,
+    read_revision::keeper_reads_bypass_legacy_revision_scans,
+    read_revision::keeper_read_probe_recovers_from_lock_timeout,
+    read_revision::keeper_train_revision_follows_open_projection,
 ];
 
 /// Register exact selectors through the shared database-aware daemon runner.
@@ -46,6 +49,7 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
+mod read_revision;
 mod read_trace;
 mod reads;
 

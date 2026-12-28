@@ -73,15 +73,16 @@ recent automatic close refusal or pending evaluation, and a suggested command.
 Any role. Query `key=K`, or the path form `GET /v1/show/K`. Default text. `fmt=json`: the item with `depends_on:[{key,state}]`,
 `unblocks[]`, `evidence[{kind,verified,at,detail,ref}]`, `reviews[{reviewer,
 family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
-`merged`, `waits_on_operator`, `note` when one is stored (the text view prints its
-first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
+`merged`, `waits_on_operator` and `note` (the text view prints the first line and
+length of a nonempty note) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). Errors: `404`.
 
 On a configured native Keeper, ready and show reuse a snapshot that has finished
 for their committed read view. A cache miss uses the direct read in that view
-while snapshot generation follows its usual schedule. Both paths use the same
-text and JSON formats.
+while snapshot generation follows its usual schedule. A recoverable cache probe
+error uses the same direct path. On schemas 30 and 31, both verbs dispatch
+directly. Both paths use the same text and JSON formats.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open

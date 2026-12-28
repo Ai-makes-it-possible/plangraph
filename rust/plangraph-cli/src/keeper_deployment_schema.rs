@@ -236,7 +236,17 @@ INSERT INTO keeper_snapshot_read_revision VALUES (TRUE, 0);
 
 CREATE FUNCTION keeper_advance_snapshot_read_revision() RETURNS trigger
     LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
+DECLARE
+    has_open_trains BOOLEAN;
 BEGIN
+    IF TG_OP = 'TRUNCATE' AND TG_TABLE_NAME = 'landing_trains' THEN
+        EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.landing_trains
+                       WHERE merged IS NULL AND abandoned = 0)', TG_TABLE_SCHEMA)
+            INTO has_open_trains;
+        IF NOT has_open_trains THEN
+            RETURN NULL;
+        END IF;
+    END IF;
     EXECUTE format('UPDATE %I.keeper_snapshot_read_revision SET revision = revision + 1 WHERE singleton',
                    TG_TABLE_SCHEMA);
     RETURN NULL;
@@ -248,8 +258,22 @@ CREATE TRIGGER keeper_bump_snapshot_deployment AFTER INSERT OR UPDATE OR DELETE 
 CREATE TRIGGER keeper_bump_snapshot_deployed_edges AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
     ON keeper_deployed_edges FOR EACH STATEMENT
     EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
-CREATE TRIGGER keeper_bump_snapshot_landing_trains AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
-    ON landing_trains FOR EACH STATEMENT
+CREATE TRIGGER keeper_bump_snapshot_train_insert AFTER INSERT ON landing_trains FOR EACH ROW
+    WHEN (NEW.merged IS NULL AND NEW.abandoned = 0)
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+CREATE TRIGGER keeper_bump_snapshot_train_update AFTER UPDATE ON landing_trains FOR EACH ROW
+    WHEN (
+        (OLD.merged IS NULL AND OLD.abandoned = 0)
+            <> (NEW.merged IS NULL AND NEW.abandoned = 0)
+        OR (NEW.merged IS NULL AND NEW.abandoned = 0
+            AND ROW(OLD.repo, OLD.pr, OLD.base, OLD.head, OLD.manifest)
+                IS DISTINCT FROM ROW(NEW.repo, NEW.pr, NEW.base, NEW.head, NEW.manifest))
+    )
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+CREATE TRIGGER keeper_bump_snapshot_train_delete AFTER DELETE ON landing_trains FOR EACH ROW
+    WHEN (OLD.merged IS NULL AND OLD.abandoned = 0)
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+CREATE TRIGGER keeper_bump_snapshot_train_truncate BEFORE TRUNCATE ON landing_trains FOR EACH STATEMENT
     EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
 REVOKE ALL ON FUNCTION keeper_advance_snapshot_read_revision() FROM PUBLIC;
 "#;

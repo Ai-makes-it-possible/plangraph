@@ -153,9 +153,18 @@ The Rust schema-gate fixtures use the same frozen `Migration` dataclass and tupl
 the runtime registry. The CLI test checks that both readers report the same version.
 Native migration 31 adds the append-only decision ledger. Its import receipts
 record the full base and the highest sequence verified against the protected log.
-Native migration 32 tracks the snapshot read revision with statement triggers on deployment rows,
-deployed-edge requirements and landing trains. Snapshot, ready and show can check this revision with a single
-row lookup. Existing native schemas continue to check the deployment rows directly.
+Native migration 32 adds the singleton table `keeper_snapshot_read_revision`.
+`keeper_bump_snapshot_deployment` on `keeper_deployment` and
+`keeper_bump_snapshot_deployed_edges` on `keeper_deployed_edges` advance its revision
+after insert, update, delete or truncate statements. On `landing_trains`,
+`keeper_bump_snapshot_train_insert`, `keeper_bump_snapshot_train_update`,
+`keeper_bump_snapshot_train_delete` and `keeper_bump_snapshot_train_truncate`
+advance it when a train enters or leaves the open set or its ready inputs change.
+The triggers use `keeper_advance_snapshot_read_revision`, a security-definer
+function with public execution revoked. The migration grants the runtime role
+only `SELECT` on the revision table and adds no right on any other table.
+On schemas 30 and 31, snapshot generation still checks deployment rows and
+the ready and show routes use their direct reads.
 Protected deployment applies
 all pending native migrations in one transaction. The minimum startup version remains
 30 with the default source. See [switch the decision source](decision-record.md#switch-the-decision-source).

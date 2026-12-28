@@ -4,7 +4,11 @@ use super::{
     read_trace::{observe, Samples, Trace},
 };
 use pyo3::prelude::*;
+use serde_json::json;
 use std::{collections::BTreeMap, thread, time::Instant};
+
+#[path = "../keeper_merge_refresh/prerequisites/fixture.rs"]
+mod spec_fixture;
 
 const KINDS: usize = 7;
 const STATES: usize = 11;
@@ -82,14 +86,19 @@ fn with_legacy<T>(f: &Fixture, run: impl FnOnce() -> T) -> T {
     result
 }
 
-/// Count reads apart from audit inserts.
+/// Count reads apart from audit inserts and transaction control.
 fn read_count(trace: &Trace) -> usize {
     trace
         .lock()
         .unwrap()
         .queries
         .iter()
-        .filter(|sql| !sql.starts_with("INSERT"))
+        .filter(|sql| {
+            !matches!(
+                sql.split_once(' ').map(|(verb, _)| verb),
+                Some("INSERT" | "SAVEPOINT" | "RELEASE" | "ROLLBACK")
+            )
+        })
         .count()
 }
 
@@ -111,17 +120,49 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
     f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
     f.sql(plangraph_cli::keeper_deployment_schema::SNAPSHOT_READ_REVISION);
     seed(f, KINDS * STATES);
-    f.sql("INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K15')");
+    let specs = spec_fixture::repo();
+    spec_fixture::scaffold(specs.path(), "demo:K8");
+    spec_fixture::govern(specs.path(), "K8", &["demo:K29"], &[], false);
+    spec_fixture::git(specs.path(), &["add", "docs"]);
+    spec_fixture::git(specs.path(), &["commit", "-qm", "ready prerequisite"]);
+    f.configure(
+        "repos",
+        json!({"demo":{"path":specs.path(),"ref":"refs/heads/main"}}),
+    );
+    f.sql(
+        "INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K15');
+           UPDATE items SET state='open', design_ref='docs/specs/K8.md' WHERE key='demo:K8'",
+    );
     f.configure("reap_interval", serde_json::json!(120));
     f.start(10.0);
     let trace = observe();
     assert_eq!(f.get("snapshot", "reader").status, 200);
     let captures = f.probes.captures.count();
-    for (route, max_read_queries) in [("ready?fmt=json", 6), ("show/demo:K1", 10)] {
+    for (route, max_read_queries) in [("ready?fmt=json", 9), ("show/demo:K1", 10)] {
         *trace.lock().unwrap() = Samples::default();
-        assert_eq!(f.get(route, "reader").status, 200);
+        let reply = f.get(route, "reader");
+        assert_eq!(reply.status, 200);
+        if route.starts_with("ready") {
+            assert_eq!(
+                reply.json()["spec_blocked"],
+                json!([{
+                    "key":"demo:K8",
+                    "reasons":[{"code":"missing_edge","prerequisite":"demo:K29","state":"done"}]
+                }])
+            );
+        }
         let reads = read_count(&trace);
         let samples = trace.lock().unwrap();
+        assert_eq!(
+            samples
+                .queries
+                .iter()
+                .filter(|sql| sql.contains("SAVEPOINT"))
+                .count(),
+            2,
+            "{route}: {:?}",
+            samples.queries
+        );
         assert!(
             reads <= max_read_queries,
             "{route}: {reads} reads: {:?}",
@@ -135,6 +176,7 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
                     || sql.contains("GROUP BY state")
                     || sql.contains("MAX(seq) AS m")
                     || sql.contains("WITH adjacent")
+                    || sql == "SELECT key, state FROM items"
                     || sql.contains("hashtextextended")
                     || sql.contains(
                         "FROM keeper_deployed_edges r JOIN edges e USING (src,dst) WHERE TRUE"
@@ -212,9 +254,16 @@ case!(keeper_read_queries_on_a_finished_head, |f| {
 });
 
 case!(keeper_read_answers_match_the_old_path, |f| {
+    f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
+    f.sql(plangraph_cli::keeper_deployment_schema::SNAPSHOT_READ_REVISION);
     seed(f, KINDS * STATES);
+    f.sql(
+        "UPDATE items SET note='' WHERE key='demo:K2';
+           UPDATE items SET note=NULL WHERE key='demo:K3'",
+    );
     f.configure("reap_interval", serde_json::json!(120));
     f.start(10.0);
+    assert_eq!(f.get("snapshot", "reader").status, 200);
     let routes = (1..=KINDS * STATES)
         .map(|i| format!("show/demo:K{i}"))
         .chain(["show/demo:OLD".into(), "show/demo:MISSING".into()])
@@ -239,13 +288,27 @@ case!(keeper_read_answers_match_the_old_path, |f| {
         )
         .collect::<Vec<_>>();
     let baseline = with_legacy(f, || {
+        for (key, note) in [("K2", json!("")), ("K3", json!(null))] {
+            let reply = f.get(&format!("show/demo:{key}?fmt=json"), "reader");
+            assert_eq!(reply.json().get("note"), Some(&note));
+        }
         routes
             .iter()
             .map(|route| f.get(route, "reader"))
             .collect::<Vec<_>>()
     });
+    let trace = observe();
     for (route, expected) in routes.iter().zip(baseline) {
+        *trace.lock().unwrap() = Samples::default();
         assert_same(route, &f.get(route, "reader"), &expected);
+        if route == "show/demo:K2?fmt=json" {
+            assert!(!trace
+                .lock()
+                .unwrap()
+                .queries
+                .iter()
+                .any(|sql| sql.contains("WITH adjacent")));
+        }
     }
 });
 
