@@ -109,11 +109,11 @@ impl HygieneInventory {
         Ok(rows)
     }
 
-    /// Advertise argument support only after a complete and bounded scan of configured roots.
+    /// Keep existing scoped paths and advertise argument support after a bounded scan.
     pub(crate) fn finish_argument_scan(&mut self, roots: &[PathBuf]) -> io::Result<()> {
         self.absolute_arguments.retain(|bytes| {
             let path = Path::new(OsStr::from_bytes(bytes));
-            roots.iter().any(|root| path.starts_with(root))
+            roots.iter().any(|root| path.starts_with(root)) && path.exists()
         });
         self.version = 2;
         // The process reader prints a trailing newline inside the capture limit.
@@ -245,32 +245,59 @@ mod tests {
     /// Large argument lists keep only distinct, component-wise matches for the configured roots.
     #[test]
     fn scheduled_argument_reply_keeps_distinct_paths_in_scope() {
-        let mut rows = HygieneInventory::default();
+        let temp = tempfile::tempdir().unwrap();
+        let writer = temp.path().join("writers");
+        let second = temp.path().join("second");
+        let unrelated = temp.path().join("writers-unrelated");
+        fs::create_dir_all(writer.join("clone/target")).unwrap();
+        fs::create_dir(&second).unwrap();
+        fs::create_dir(&unrelated).unwrap();
         let matching = [
-            b"/writers".as_slice(),
-            b"/writers/clone/target/object",
-            b"/second/target",
+            writer.clone(),
+            writer.join("clone/target/object"),
+            second.join("target"),
         ];
+        fs::write(&matching[1], b"").unwrap();
+        fs::write(&matching[2], b"").unwrap();
+        let outside = unrelated.join("outside");
+        fs::write(&outside, b"").unwrap();
+        let mut rows = HygieneInventory::default();
+        rows.absolute_arguments
+            .insert(outside.into_os_string().into_encoded_bytes());
         for index in 0..350 {
-            rows.absolute_arguments
-                .insert(format!("/writers-unrelated/{index}/{}", "x".repeat(1024)).into_bytes());
-            rows.absolute_arguments
-                .extend(matching.iter().map(|path| path.to_vec()));
+            rows.absolute_arguments.insert(
+                unrelated
+                    .join(format!("{index}/{}", "x".repeat(1024)))
+                    .into_os_string()
+                    .into_encoded_bytes(),
+            );
+            rows.absolute_arguments.extend(
+                matching
+                    .iter()
+                    .map(|path| path.as_os_str().as_encoded_bytes().to_vec()),
+            );
         }
-        rows.finish_argument_scan(&["/writers".into(), "/second".into()])
-            .unwrap();
+        rows.finish_argument_scan(&[writer, second]).unwrap();
         let decoded = HygieneInventory::decode(&serde_json::to_vec(&rows).unwrap()).unwrap();
         assert!(decoded.has_argument_scan());
         assert!(!decoded.argument_overflow);
         assert_eq!(
             decoded.absolute_arguments,
-            matching.iter().map(|path| path.to_vec()).collect()
+            matching
+                .into_iter()
+                .map(|path| path.into_os_string().into_encoded_bytes())
+                .collect()
         );
     }
 
     /// A sized-down reply carries every version 1 field and exactly one overflow field.
     #[test]
     fn scheduled_argument_reply_keeps_version_one_inventory_on_overflow() {
+        let temp = tempfile::tempdir().unwrap();
+        let writer = temp.path().join("writers");
+        let long = "x".repeat(210);
+        let directory = (0..5).fold(writer.clone(), |path, _| path.join(&long));
+        fs::create_dir_all(&directory).unwrap();
         let mut rows = HygieneInventory::default();
         rows.cwds.insert(b"/work".to_vec());
         rows.open_paths.insert(b"/lib/file".to_vec());
@@ -280,11 +307,13 @@ mod tests {
         let mut expected = serde_json::to_value(&rows).unwrap();
         expected["argument_overflow"] = serde_json::json!(true);
         for index in 0..350 {
+            let artifact = directory.join(index.to_string());
+            fs::write(&artifact, b"").unwrap();
             rows.absolute_arguments
-                .insert(format!("/writers/clone/target/{index}/{}", "x".repeat(1024)).into_bytes());
+                .insert(artifact.into_os_string().into_encoded_bytes());
         }
         rows.unresolved_argument = true;
-        rows.finish_argument_scan(&["/writers".into()]).unwrap();
+        rows.finish_argument_scan(&[writer]).unwrap();
         let reply = serde_json::to_vec(&rows).unwrap();
         assert_eq!(
             serde_json::from_slice::<serde_json::Value>(&reply).unwrap(),

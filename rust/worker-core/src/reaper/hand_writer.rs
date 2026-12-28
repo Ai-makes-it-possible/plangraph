@@ -3,7 +3,12 @@ use super::{
     checkout_target_paths, hand_writer_report::AutomaticDetails, has_checkout_target, keep,
     reject_protected, root_io, unavailable, with_cleanup, Cleanup, CleanupBusy, Mode, PullReader,
 };
-use crate::{disk_hygiene::Report, main_target::checked_branch, reap_journal, sweep_facts};
+use crate::{
+    disk_hygiene::{scan_until, Report},
+    hand_writer_output::{self, IntactRecovery},
+    main_target::checked_branch,
+    reap_journal, sweep_facts,
+};
 #[path = "hand_writer_cargo.rs"]
 mod cargo;
 #[path = "hand_writer_git.rs"]
@@ -12,6 +17,9 @@ mod git;
 mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
+#[cfg(test)]
+#[path = "hand_writer_cargo_tests.rs"]
+mod scheduled_tests;
 pub(crate) use idle::{OUTPUT, OUTPUT_HELD};
 pub(super) use proof::StatusUnreadable;
 use proof::{CloneProof, UnfinishedPull};
@@ -117,6 +125,11 @@ pub fn hand_writer_apply() -> bool {
 
 /// Inspect configured roots and report or apply the authorized removals.
 pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
+    reap_hand_writers_at(mode, SystemTime::now())
+}
+
+/// Share one age reference across all candidates in the scheduled pass.
+fn reap_hand_writers_at(mode: Mode, now: SystemTime) -> io::Result<Report> {
     let roots = hand_writer_roots()?;
     let dry_run = !hand_writer_apply();
     if roots.is_empty() {
@@ -126,7 +139,7 @@ pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
         });
     }
     match with_cleanup(Duration::from_secs(600), &roots, |cleanup, report| {
-        cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
+        cleanup.hand_writers_at(&roots, mode, &sweep_facts::origin_branch_pulls, report, now);
         AutomaticDetails::publish(
             report,
             cleanup.state,
@@ -159,6 +172,18 @@ impl Cleanup<'_> {
         pulls: &PullReader<'_>,
         report: &mut Report,
     ) {
+        self.hand_writers_at(roots, mode, pulls, report, SystemTime::now());
+    }
+
+    /// Inspect writer roots using the pass's age reference.
+    fn hand_writers_at(
+        &self,
+        roots: &[PathBuf],
+        mode: Mode,
+        pulls: &PullReader<'_>,
+        report: &mut Report,
+        now: SystemTime,
+    ) {
         let apply = hand_writer_apply();
         report.dry_run = !apply;
         let config = crate::cargo_pool::cap_config_file()
@@ -169,7 +194,7 @@ impl Cleanup<'_> {
             config: config.as_deref(),
             apply,
             allow_local_origins: false,
-            now: SystemTime::now(),
+            now,
         };
         if mode == Mode::ClonesAndTargets && !roots.is_empty() {
             let scan = cargo::Scan::new(&pass, roots, report);
@@ -283,23 +308,38 @@ impl Pass<'_> {
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone).map_err(|error| {
+        let pending = hand_writer_output::pending(clone).map_err(|error| {
             if cargo.is_some() {
                 unavailable("hand-writer receipt unavailable", error)
             } else {
                 error
             }
         })?;
-        if self.apply && cargo.is_some() {
-            let original = pending.as_ref().map(|(original, _)| original);
-            if let Some(original) = original.filter(|path| !path.ends_with("node_modules")) {
-                if crate::hand_writer_output::restore_intact(
-                    clone,
-                    original,
-                    Some(self.cleanup.end),
-                )
-                .map_err(root_io)?
-                {
+        if let Some((original, parked)) = pending
+            .as_ref()
+            .filter(|(original, _)| !original.ends_with("node_modules"))
+        {
+            match hand_writer_output::restore_intact(
+                clone,
+                original,
+                Some(self.cleanup.end),
+                self.apply,
+            )
+            .map_err(root_io)?
+            {
+                IntactRecovery::Resume => (),
+                IntactRecovery::Vacant => return Ok(()),
+                IntactRecovery::Occupied => {
+                    let size = self.cleanup.directory_metadata(root, parked).and_then(|_| {
+                        scan_until(parked, &mut |_| self.cleanup.check_time().is_ok())
+                    });
+                    let reason = match size {
+                        Ok((bytes, _)) => io::Error::other(format!(
+                            "parked output retained (original name occupied) bytes={bytes}"
+                        )),
+                        Err(error) => unavailable("parked output size unavailable", error),
+                    };
+                    keep(report, parked, reason);
                     return Ok(());
                 }
             }

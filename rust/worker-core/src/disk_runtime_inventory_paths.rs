@@ -2,7 +2,7 @@
 use crate::{
     disk_hygiene::{file_identity, invalid_inventory, HygieneInventory},
     disk_runtime::vanished,
-    private_targets::{resolve_deleted_path, resolve_process_path},
+    private_targets::{absolute_process_path, resolve_deleted_path, resolve_process_path},
     proc_mounts::{host_paths, mount_for_path, Mount},
 };
 use std::{
@@ -80,24 +80,24 @@ pub(super) fn retain_visible_name(paths: &mut BTreeSet<Vec<u8>>, name: &Path) {
 }
 
 /// Keep lexical and filesystem spellings: a symlink can change what `..` names.
-pub(super) fn record_absolute_argument(
+pub(super) fn record_argument(
     pid: &Path,
     value: &[u8],
     row: &mut HygieneInventory,
-    foreign: Option<&Foreign>,
+    mounts: Option<&Foreign>,
 ) {
-    let value = if value.starts_with(b"/") {
-        value
-    } else {
-        value
-            .splitn(2, |&byte| byte == b'=')
-            .nth(1)
-            .unwrap_or(value)
+    let value = match value.iter().position(|&byte| matches!(byte, b'=' | b'/')) {
+        Some(index) if value[index] == b'=' => &value[index + 1..],
+        _ => value,
     };
-    let path = Path::new(OsStr::from_bytes(value));
-    if !path.is_absolute() {
+    if value.is_empty() {
         return;
     }
+    let value = Path::new(OsStr::from_bytes(value));
+    let Ok(path) = absolute_process_path(pid, value) else {
+        row.unresolved_argument |= value.components().any(|part| part == Component::ParentDir);
+        return;
+    };
     let mut lexical = PathBuf::new();
     let mut has_parent = false;
     for part in path.components() {
@@ -108,8 +108,8 @@ pub(super) fn record_absolute_argument(
             lexical.push(part);
         }
     }
-    // An argument may name a future artifact, so its lexical mount mapping needs no inode.
-    let translated = foreign.and_then(|(theirs, ours)| {
+    // Retain lexical aliases that the scan can confirm exist under a configured root.
+    let translated = mounts.and_then(|(theirs, ours)| {
         let mount = mount_for_path(theirs, &lexical)?;
         host_paths(&lexical, mount.dev, theirs, ours)
     });
@@ -122,10 +122,10 @@ pub(super) fn record_absolute_argument(
     }
     row.absolute_arguments
         .insert(lexical.into_os_string().into_encoded_bytes());
-    let resolved = resolve_process_path(pid, path, |name, meta| {
-        match place(name, Some(meta), foreign) {
+    let resolved = resolve_process_path(pid, &path, |name, meta| {
+        match place(name, Some(meta), mounts) {
             Ok(paths) if !paths.is_empty() => Ok(paths),
-            _ if foreign.is_some() => place(name, Some(meta), None),
+            _ if mounts.is_some() => place(name, Some(meta), None),
             result => result,
         }
     });
@@ -210,6 +210,33 @@ mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
 
+    /// A process in a clone can name its artifact relative to its cwd.
+    #[test]
+    fn hand_writer_argument_resolves_the_process_cwd() {
+        let temp = tempfile::tempdir().unwrap();
+        let clone = temp.path().canonicalize().unwrap();
+        let target = clone.join("target/debug");
+        fs::create_dir_all(&target).unwrap();
+        let artifact = target.join("artifact");
+        fs::write(&artifact, b"keep").unwrap();
+        let with_equals = target.join("artifact=data");
+        fs::write(&with_equals, b"keep").unwrap();
+        let pid = clone.join("proc");
+        fs::create_dir(&pid).unwrap();
+        symlink("/", pid.join("root")).unwrap();
+        symlink(&clone, pid.join("cwd")).unwrap();
+        let mut row = HygieneInventory::default();
+        record_argument(&pid, b"target/debug/artifact", &mut row, None);
+        assert!(row
+            .absolute_arguments
+            .contains(artifact.as_os_str().as_bytes()));
+        record_argument(&pid, b"--output=target/debug/artifact=data", &mut row, None);
+        record_argument(&pid, b"target/debug/artifact=data", &mut row, None);
+        assert!(row
+            .absolute_arguments
+            .contains(with_equals.as_os_str().as_bytes()));
+    }
+
     /// A parent component can lead into a candidate lexically, physically, or ambiguously.
     #[test]
     fn hand_writer_arguments_keep_both_parent_resolutions() {
@@ -228,7 +255,7 @@ mod tests {
             other.join("to-target/../artifact"),
         ] {
             let mut row = HygieneInventory::default();
-            record_absolute_argument(
+            record_argument(
                 Path::new("/proc/self"),
                 path.as_os_str().as_bytes(),
                 &mut row,
@@ -240,7 +267,7 @@ mod tests {
         }
         let mut row = HygieneInventory::default();
         let missing = other.join("missing/../artifact");
-        record_absolute_argument(
+        record_argument(
             Path::new("/proc/self"),
             missing.as_os_str().as_bytes(),
             &mut row,
@@ -277,7 +304,7 @@ mod tests {
             b"/container-output/artifact".as_slice(),
             b"/container-output/future",
         ] {
-            record_absolute_argument(Path::new("/proc/self"), name, &mut row, Some(&mounts));
+            record_argument(Path::new("/proc/self"), name, &mut row, Some(&mounts));
         }
         assert!(row.references().next().is_none());
         assert!(row.argument_scan_blocks(&target));
@@ -287,6 +314,12 @@ mod tests {
         assert!(row
             .absolute_arguments
             .contains(target.join("future").as_os_str().as_bytes()));
+        row.finish_argument_scan(std::slice::from_ref(&target))
+            .unwrap();
+        assert_eq!(
+            row.absolute_arguments,
+            [artifact.into_os_string().into_encoded_bytes()].into()
+        );
     }
 
     struct RestorePermissions<'a> {

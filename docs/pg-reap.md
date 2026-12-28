@@ -221,8 +221,9 @@ The scheduled pass considers three kinds of removal in a writer clone:
   clone with a hosted origin. Git must ignore the whole directory, and
   `CACHEDIR.TAG` must contain Cargo's marker. The output's own files and
   directories must have been untouched for six hours, or two hours during a
-  sampled hold at or below `PG_DISK_HOLD_GIB`. Local changes and commits elsewhere
-  in the clone can coexist with idle output.
+  sampled hold at or below `PG_DISK_HOLD_GIB`. Age uses each entry's later mtime
+  or ctime, so an archive restored with old mtimes still gets an idle window.
+  Local changes and commits elsewhere in the clone can coexist with idle output.
 - Git-ignored `node_modules` and Cargo output when the process reader uses
   version 1. These use the checkout-wide rules. The clone must be clean and
   published, with no processes working in it and no held Cargo cache locks.
@@ -249,9 +250,10 @@ The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
 command and stops the approval report for that timer run. The scheduled Cargo
 check requires a nonempty inventory read to completion. A working directory,
-open file, or absolute argument from any readable process protects the output
-it names. The reader translates arguments through the process's mount table and
-reports distinct paths within the configured writer roots. Arguments containing
+open file, or path argument from any readable process protects the output it
+names. The reader resolves relative arguments from the process's working directory,
+translates mount aliases in any namespace, and reports distinct existing paths
+within the configured writer roots. Arguments containing
 `..` protect both their lexical and filesystem destinations. An unresolved
 `..` argument keeps the output. If the argument reply would exceed 1 MiB, an
 overflow flag keeps build output and the timer still writes its report. The report's
@@ -262,14 +264,15 @@ process rules, including the existing exemptions for session helpers.
 Pins, referring user units, protected projects, and local origins keep Cargo
 output. The reaper holds existing Plangraph and Cargo build locks through
 removal. The reaper refreshes pin, run, and unit ownership before it atomically
-moves output into private checkout-local recovery state. It refreshes process,
-Git, and ownership checks again against the parked output and its vacant former
-name. A denied removal restores intact output when the old name is free. On
-restart, an applied pass first restores intact parked Cargo output to its free
-original name.
-If that name is occupied, the pass keeps the parked directory and reports its
-location. The receipt records the start of deletion before contents are
+moves output into private checkout-local recovery state. It rechecks Git and
+process evidence after parking, then refreshes ownership once more before
+deletion. A denied removal restores intact output when the old name is free.
+On restart, the preview omits intact parked Cargo output from removals, and an
+applied pass restores it to its free original name. If that name is occupied,
+the pass keeps the parked directory and reports its location and size. The
+receipt records the start of deletion before contents are
 unlinked. That receipt can resume Cargo deletion even after the marker is gone.
+Disk-hygiene passes also keep intact parked Cargo output when the original name is occupied.
 An unreadable Cargo candidate fails the pass after other clones are considered.
 A regular file at an intermediate Cargo path leaves that candidate absent.
 Recovery applies the current protection globs to each parked

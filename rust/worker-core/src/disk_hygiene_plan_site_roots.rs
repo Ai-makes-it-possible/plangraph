@@ -160,6 +160,15 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
         if automatic_reap::reject_protected(original).is_err() {
             return Some("parked_output_protected");
         }
+        if !original.ends_with("node_modules") {
+            use crate::hand_writer_output::{restore_intact, IntactRecovery};
+            match restore_intact(&item.scope, original, Some(end), false) {
+                Ok(IntactRecovery::Resume | IntactRecovery::Vacant) => (),
+                Ok(IntactRecovery::Occupied) => return Some("parked_output_original_occupied"),
+                Err(error) if error.kind() == io::ErrorKind::TimedOut => return Some("run_budget"),
+                Err(_) => return Some("parked_output_unavailable"),
+            }
+        }
         return match crate::cleanup_policy::Policy::load().and_then(|policy| {
             policy.check_relocated(original, &item.path, Some(&item.scope), Some(end))
         }) {
@@ -327,4 +336,40 @@ fn a_hand_writer_clone_out_of_time_is_kept_for_the_next_pass() {
     item.scope = clone;
     let reason = hand_writer_protection(&item, Instant::now());
     assert_eq!(reason, Some("run_budget"));
+}
+
+/// Drive cleanup checks whether an intact receipt's original path is occupied.
+#[test]
+fn drive_cleanup_keeps_intact_parked_cargo_output_with_an_occupied_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let clone = root.join("writer");
+    let original = clone.join("rust/target");
+    fs::create_dir_all(clone.join(".git")).unwrap();
+    fs::create_dir_all(&original).unwrap();
+    let identity = crate::main_target::file_identity(&original.metadata().unwrap());
+    let end = Instant::now() + Duration::from_secs(5);
+    let result = std::panic::catch_unwind(|| {
+        crate::hand_writer_output::reclaim(
+            &clone,
+            &original,
+            identity,
+            false,
+            Some(end),
+            || Ok(()),
+            |_| panic!("interrupted before deletion"),
+        )
+    });
+    assert!(result.is_err());
+    let (_, parked) = crate::hand_writer_output::pending(&clone).unwrap().unwrap();
+    let mut item = Candidate::new(parked, root, SystemTime::now()).unwrap();
+    item.scope = clone;
+    item.hand_writer_original = Some(original.clone());
+    assert_eq!(hand_writer_protection(&item, end), None);
+    fs::create_dir(original).unwrap();
+    assert_eq!(
+        hand_writer_protection(&item, end),
+        Some("parked_output_original_occupied")
+    );
+    assert!(item.path.is_dir());
 }

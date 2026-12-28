@@ -18,6 +18,7 @@ use std::{
     io::{self, Read as _},
     os::unix::fs::{MetadataExt as _, OpenOptionsExt as _},
     path::{Path, PathBuf},
+    time::UNIX_EPOCH,
 };
 
 pub(super) struct Scan<'a> {
@@ -323,6 +324,9 @@ fn reclaim(
     let device = path.metadata().map_err(tree_error)?.dev();
     let held = crate::disk_pressure::held_below_limit(cleanup.state, device).map_err(tree_error)?;
     let cutoff = pass.now - if held { OUTPUT } else { FINISHED_OUTPUT };
+    let cutoff_since_epoch = cutoff
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
     let mut item =
         Candidate::new(path.to_path_buf(), root.to_path_buf(), cutoff).map_err(tree_error)?;
     let identity = item.identity;
@@ -348,13 +352,27 @@ fn reclaim(
     {
         return Err(tree_error(io::ErrorKind::TimedOut.into()));
     }
-    // The walk checks the built-in names. Apply the site's names to the original path of each directory.
+    // The walk checks mtime. A restored archive can have old mtimes and recent ctimes.
+    // Inspect before parking, since renaming changes the root ctime.
     for entry in proof.measured_paths() {
+        cleanup.check_time()?;
+        let meta = entry.symlink_metadata().map_err(tree_error)?;
+        if !deleting
+            && u64::try_from(meta.ctime()).is_ok_and(|seconds| {
+                (seconds, meta.ctime_nsec())
+                    >= (
+                        cutoff_since_epoch.as_secs(),
+                        i64::from(cutoff_since_epoch.subsec_nanos()),
+                    )
+            })
+        {
+            return Err(walk_error("young"));
+        }
         if entry
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| policy.protects_project_name(name))
-            && entry.symlink_metadata().map_err(tree_error)?.is_dir()
+            && meta.is_dir()
         {
             return Err(cleanup_policy::protected());
         }
@@ -404,7 +422,7 @@ fn reclaim(
                                     "parked Cargo output changed during inspection",
                                 )));
                             }
-                            Ok(())
+                            cleanup.refresh_ownership(clone)
                         },
                     )
                 },

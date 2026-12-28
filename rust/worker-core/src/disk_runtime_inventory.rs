@@ -121,7 +121,7 @@ pub fn hygiene_references_direct() -> io::Result<HygieneInventory> {
     )
 }
 
-/// Request absolute arguments scoped to the configured scheduled writer roots.
+/// Request process argument paths scoped to the configured scheduled writer roots.
 pub(crate) fn scheduled_cargo_references(
     deadline: Instant,
     roots: &[PathBuf],
@@ -305,15 +305,20 @@ fn scan_processes(
     roots: Option<&[PathBuf]>,
 ) -> io::Result<HygieneInventory> {
     let mut rows = HygieneInventory::default();
+    let local_mounts = roots
+        .map(|_| crate::proc_mounts::read(Path::new("/proc/self")))
+        .transpose()?
+        .map(|mounts| (mounts.clone(), mounts));
     for pid in process_dirs(root)? {
         remaining(deadline)?;
-        if let Some(row) = scan_pid(&pid?, deadline, ignored, roots.is_some())? {
+        if let Some(row) = scan_pid(&pid?, deadline, ignored, local_mounts.as_ref())? {
             rows.merge(row);
         }
     }
     remaining(deadline)?;
     if let Some(roots) = roots {
         rows.finish_argument_scan(roots)?;
+        remaining(deadline)?;
     }
     Ok(rows)
 }
@@ -323,7 +328,7 @@ fn scan_pid(
     pid: &Path,
     deadline: Instant,
     ignored: Option<&IgnoredFds>,
-    arguments: bool,
+    argument_mounts: Option<&paths::Foreign>,
 ) -> io::Result<Option<HygieneInventory>> {
     let mut row = HygieneInventory::default();
     let unreadable = std::cell::Cell::new(false);
@@ -373,19 +378,19 @@ fn scan_pid(
         let cargo = name
             .as_ref()
             .is_some_and(|name| matches!(name.trim(), "cargo" | "rustc"));
-        let command = if cargo || arguments {
+        let command = if cargo || argument_mounts.is_some() {
             observe(fs::read(pid.join("cmdline")), &unreadable)?
         } else {
             None
         };
-        if arguments {
+        if let Some(mounts) = argument_mounts {
             for value in command
                 .as_deref()
                 .unwrap_or_default()
                 .split(|&byte| byte == 0)
             {
                 remaining(deadline)?;
-                paths::record_absolute_argument(pid, value, &mut row, foreign);
+                paths::record_argument(pid, value, &mut row, foreign.or(Some(mounts)));
             }
         }
         let mut add_target = |value: &[u8]| {

@@ -54,7 +54,9 @@ pub fn fixture_stopped_guard(state: &Path, checkout: &Path) -> io::Result<Guards
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) use process_paths::{process_cargo_path, resolve_deleted_path, resolve_process_path};
+pub(crate) use process_paths::{
+    absolute_process_path, process_cargo_path, resolve_deleted_path, resolve_process_path,
+};
 
 /// Open a Linux path under the caller's descriptor and resolution restrictions.
 #[cfg(target_os = "linux")]
@@ -90,6 +92,7 @@ mod process_paths {
     use super::*;
     use crate::disk_hygiene::{file_identity, invalid_inventory};
     use std::{
+        borrow::Cow,
         os::{fd::AsRawFd, unix::fs::OpenOptionsExt},
         path::PathBuf,
     };
@@ -142,6 +145,38 @@ mod process_paths {
         )
     }
 
+    /// Anchor a relative path in the task's cwd, expressed relative to its root.
+    pub(crate) fn absolute_process_path<'a>(
+        pid: &Path,
+        value: &'a Path,
+    ) -> io::Result<Cow<'a, Path>> {
+        if value.is_absolute() {
+            return Ok(Cow::Borrowed(value));
+        }
+        let root_link = pid.join("root");
+        let root = process_root(pid)?;
+        let cwd = pid.join("cwd");
+        let name = fs::read_link(&cwd)?;
+        let name = name
+            .strip_prefix(fs::read_link(&root_link)?)
+            .map_err(|_| invalid_inventory())?;
+        let name = Path::new("/").join(name);
+        if file_identity(&open_rooted(&root, &name, 0)?.metadata()?)
+            != file_identity(&fs::metadata(cwd)?)
+        {
+            return Err(invalid_inventory());
+        }
+        Ok(Cow::Owned(name.join(value)))
+    }
+
+    /// Open the root directory as seen by this task.
+    fn process_root(pid: &Path) -> io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
+            .open(pid.join("root"))
+    }
+
     /// Resolve a target value through the process root, verifying its host identity.
     pub(crate) fn process_cargo_path(pid: &Path, value: &Path) -> io::Result<PathBuf> {
         let (mut name, suffix) = resolve_process_path(pid, value, |name, meta| {
@@ -164,27 +199,8 @@ mod process_paths {
         value: &Path,
         mut locate: impl FnMut(&Path, &fs::Metadata) -> io::Result<T>,
     ) -> io::Result<(T, PathBuf)> {
-        let root_link = pid.join("root");
-        let root = fs::OpenOptions::new()
-            .read(true)
-            .custom_flags(libc::O_PATH | libc::O_DIRECTORY)
-            .open(&root_link)?;
-        let value = if value.is_absolute() {
-            value.to_path_buf()
-        } else {
-            let cwd = pid.join("cwd");
-            let name = fs::read_link(&cwd)?;
-            let name = name
-                .strip_prefix(fs::read_link(&root_link)?)
-                .map_err(|_| invalid_inventory())?;
-            let name = Path::new("/").join(name);
-            if file_identity(&open_rooted(&root, &name, 0)?.metadata()?)
-                != file_identity(&fs::metadata(cwd)?)
-            {
-                return Err(invalid_inventory());
-            }
-            name.join(value)
-        };
+        let root = process_root(pid)?;
+        let value = absolute_process_path(pid, value)?;
         let (located, suffix) = resolve_suffix(&value, |prefix| {
             let file = match open_rooted(&root, prefix, 0) {
                 Err(error)

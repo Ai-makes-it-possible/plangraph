@@ -182,12 +182,19 @@ fn location(clone: &Path, original: &Path, relative: &Path, create: bool) -> io:
     })
 }
 
-/// Restore the receipt's intact output to its original, unoccupied name.
+pub(crate) enum IntactRecovery {
+    Resume,
+    Vacant,
+    Occupied,
+}
+
+/// Decide whether intact output can go back; rename only in an applying pass.
 pub(crate) fn restore_intact(
     clone: &Path,
     original: &Path,
     end: Option<Instant>,
-) -> io::Result<bool> {
+    apply: bool,
+) -> io::Result<IntactRecovery> {
     in_time(end)?;
     let relative = relative_output(clone, original)?;
     let location = location(clone, original, relative, false)?;
@@ -195,8 +202,23 @@ pub(crate) fn restore_intact(
     if record.original != relative {
         return Err(io::Error::other("parked output receipt changed"));
     }
-    if record.deleting != Some(false) {
-        return Ok(false);
+    if record.deleting == Some(true) {
+        return Ok(IntactRecovery::Resume);
+    }
+    checked_directory(&location.state, Path::new(PARKED), record.identity)?;
+    match descriptor_path(&location.parent)
+        .join(relative.file_name().unwrap())
+        .symlink_metadata()
+    {
+        Ok(_) => return Ok(IntactRecovery::Occupied),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    if record.deleting.is_none() {
+        return Ok(IntactRecovery::Resume);
+    }
+    if !apply {
+        return Ok(IntactRecovery::Vacant);
     }
     in_time(end)?;
     match restore(
@@ -206,8 +228,8 @@ pub(crate) fn restore_intact(
         &location.parent,
         record.identity,
     ) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(false),
+        Ok(()) => Ok(IntactRecovery::Vacant),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(IntactRecovery::Occupied),
         Err(error) => Err(error),
     }
 }

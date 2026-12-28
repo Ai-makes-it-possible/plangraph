@@ -156,16 +156,16 @@ session helpers and still uses any readable references they supply.
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply encodes absolute paths as byte arrays. Scheduled
 Cargo cleanup puts its colon-separated roots in `PG_HYGIENE_ABSOLUTE_ARGUMENTS`.
-Version 2 carries the distinct absolute argument paths within those roots,
-including mount aliases. Overflow returns version 1 with `argument_overflow`.
+Version 2 carries distinct existing paths within those roots. It resolves relative
+arguments from the process's cwd and maps bind aliases even within its own namespace.
+Overflow returns version 1 with `argument_overflow`.
 The legacy cwd and `--references` modes provide paths, the build flag and the
 unreadable process count. Readable observations remain usable. A failure to read the proc
 filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
 
-The inventory reports explicit target arguments on running Cargo and rustc processes alongside both Cargo target
-environment variables. Drive pressure still requires readable evidence from the account's live session helpers.
+The inventory reports Cargo and rustc target arguments alongside both Cargo target environment variables. Drive pressure requires readable evidence from the account's live session helpers.
 
 ### Temporary filesystem quota cleanup
 
