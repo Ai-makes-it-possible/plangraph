@@ -29,10 +29,10 @@ pub struct DriveLimits {
 }
 
 /// Free space observed on the outer volume of a verified inner device.
-struct VolumeReading {
-    device: u64,
-    free: u64,
-    observed_at: u64,
+pub(super) struct VolumeReading {
+    pub(super) device: u64,
+    pub(super) free: u64,
+    pub(super) observed_at: u64,
 }
 
 /// Select only local profile drives with opt-in limits.
@@ -179,22 +179,14 @@ impl DriveLimits {
 
     /// Read the volume holding the backing file, or the configured native mount.
     pub(super) fn sample(&self, end: Instant) -> io::Result<u64> {
-        self.sample_with(end, &|path| {
+        self.sample_volume(end, &|path| {
             Ok(disk_runtime::disk_space(path)?.validate()?.free)
         })
-    }
-
-    /// Sample the configured outer volume through the pass's validated space reader.
-    pub(super) fn sample_with(
-        &self,
-        end: Instant,
-        sample: &dyn Fn(&Path) -> io::Result<u64>,
-    ) -> io::Result<u64> {
-        self.sample_volume(end, sample).map(|reading| reading.free)
+        .map(|reading| reading.free)
     }
 
     /// Timestamp the space reading before checking the inner mount's identity again.
-    fn sample_volume(
+    pub(super) fn sample_volume(
         &self,
         end: Instant,
         sample: &dyn Fn(&Path) -> io::Result<u64>,

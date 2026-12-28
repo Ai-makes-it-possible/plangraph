@@ -181,6 +181,8 @@ fn observable_inventory_is_the_service_default() {
             rows.unreadable_processes.get("1").map(String::as_str),
             Some("fixture")
         );
+        assert!(rows.foreign_unreadable_processes.contains("1"));
+        assert_eq!(rows.pressure_block(&proc.join("idle-target")), None);
         return;
     }
     let temp = tempfile::tempdir().unwrap();

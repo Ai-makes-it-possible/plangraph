@@ -6,7 +6,7 @@ use std::os::unix::process::ExitStatusExt;
 fn hand_writer_pressure_records_stopped_builds() {
     let fixture = tempfile::tempdir().unwrap();
     let cargo = fixture.path().join("cargo");
-    crate::executable_test_support::write_executable(&cargo, fs::read("/bin/sh").unwrap());
+    crate::executable_test_support::write_ready_executable(&cargo, fs::read("/bin/sh").unwrap());
     let mut child = Command::new(cargo)
         .args(["-c", "kill -STOP $$"])
         .spawn()
@@ -31,6 +31,7 @@ fn hand_writer_pressure_records_stopped_builds() {
             vec![],
             true,
             disk_pressure::Limits::new(1, 2, 3).unwrap(),
+            None,
             || Ok(()),
             |_| Ok(()),
         )

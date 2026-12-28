@@ -4,9 +4,52 @@ use crate::{
     disk_runtime,
 };
 use std::{
-    os::unix::fs::symlink,
+    os::unix::fs::{symlink, MetadataExt},
     time::{Duration, Instant},
 };
+
+/// A malformed Cargo lock must protect ordinary candidates under the same target.
+#[test]
+fn review_unverifiable_build_lock_blocks_ordinary_cleanup() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let target = root.join("cargo-target");
+    fs::create_dir_all(target.join("debug")).unwrap();
+    let artifact = target.join("debug/artifact");
+    fs::write(&artifact, "fixture").unwrap();
+    std::os::unix::fs::symlink("artifact", target.join("debug/.cargo-build-lock")).unwrap();
+    let drive = DriveLimits {
+        mount: root.clone(),
+        backing: None,
+        alarm: None,
+        cleanup: Some(20),
+    };
+    let mut report = HygieneReport::new(Duration::ZERO, false);
+    let mut handled = BTreeSet::new();
+    reclaim_drive(
+        &drive,
+        std::iter::once((target.as_path(), false)),
+        &mut report,
+        &root.join("state"),
+        Instant::now() + Duration::from_secs(30),
+        &|_| Ok(HygieneInventory::default()),
+        &|_, _| Ok(None),
+        &|_| {
+            Ok(super::super::VolumeReading {
+                device: root.metadata()?.dev(),
+                free: 7,
+                observed_at: 0,
+            })
+        },
+        &|| true,
+        &mut handled,
+    )
+    .unwrap();
+    assert!(artifact.is_file());
+    let error = io::Error::from_raw_os_error(libc::ELOOP).to_string();
+    assert!(report.summary.skipped[0].contains(&error), "{report:?}");
+    assert!(handled.iter().any(|path| artifact.starts_with(path)));
+}
 
 /// A special file elsewhere in a target cannot disqualify a safe child from ordinary cleanup.
 #[test]
@@ -35,7 +78,13 @@ fn failed_whole_target_measurement_leaves_ordinary_descendants_eligible() {
         Instant::now() + Duration::from_secs(30),
         &|_| Ok(HygieneInventory::default()),
         &|_, _| Ok(None),
-        &|_| Ok(7),
+        &|_| {
+            Ok(super::super::VolumeReading {
+                device: root.metadata()?.dev(),
+                free: 7,
+                observed_at: 0,
+            })
+        },
         &|| true,
         &mut handled,
     )

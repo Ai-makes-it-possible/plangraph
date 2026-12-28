@@ -4,7 +4,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     io,
     path::{Path, PathBuf},
 };
@@ -15,6 +15,8 @@ pub struct AutomaticDetails {
     pub(super) kept_counts: BTreeMap<&'static str, usize>,
     pub(super) removed: Vec<Removal>,
     pub(super) nested: Vec<String>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    pub(super) pull_lookup_failures: BTreeSet<&'static str>,
     file: Option<PathBuf>,
 }
 
@@ -95,6 +97,7 @@ pub fn hand_writer_summary(report: &Report) -> Value {
         "kept": kept,
         "kept_counts": report.automatic.kept_counts,
         "nested_count": report.automatic.nested.len(),
+        "pull_lookup_failures": report.automatic.pull_lookup_failures,
         "top_by_size": top,
         "freed_bytes": report.freed_bytes,
         "estimated_bytes": removals.iter().fold(0u64, |total, row| total.saturating_add(row.bytes)),

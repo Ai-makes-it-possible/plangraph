@@ -194,15 +194,14 @@ fn advertised_tips(
 /// Confirm the top level, Git directory and common directory all belong to this clone.
 #[cfg(target_os = "linux")]
 pub(crate) fn standalone_checkout(tree: &Path, end: Instant) -> io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt;
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
     let git = tree.join(".git");
     let identity = git_until(
         tree,
         &[
             "rev-parse",
-            "--path-format=absolute",
             "--show-toplevel",
-            "--absolute-git-dir",
+            "--git-dir",
             "--git-common-dir",
         ],
         end,
@@ -211,9 +210,10 @@ pub(crate) fn standalone_checkout(tree: &Path, end: Instant) -> io::Result<bool>
         .strip_suffix(b"\n")
         .unwrap_or(&identity)
         .split(|&byte| byte == b'\n');
+    let local_git = |path: &[u8]| tree.join(OsStr::from_bytes(path)) == git;
     Ok(paths.next() == Some(tree.as_os_str().as_bytes())
-        && paths.next() == Some(git.as_os_str().as_bytes())
-        && paths.next() == Some(git.as_os_str().as_bytes())
+        && paths.next().is_some_and(local_git)
+        && paths.next().is_some_and(local_git)
         && paths.next().is_none())
 }
 

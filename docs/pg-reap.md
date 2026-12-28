@@ -217,18 +217,18 @@ consumer that appears during verification keeps the quarantined worktree.
 
 The scheduled pass removes two things from a writer clone:
 
-- Build output: `target`, `rust/target`, `rust/worker/target` and every
-  `node_modules` folder that Git ignores as a whole. The clone needs no pull
-  request for this. It must be free of local changes and unpushed commits, no
-  process may work anywhere inside it, no Cargo cache of it may be locked and no
-  file in it may have changed for two hours. Finished clones give their output
-  six hours on a drive without pressure. A sampled hold at or below
-  `PG_DISK_HOLD_GIB` shortens the wait to 15 minutes. The age of
-  the whole clone is read again just before each removal. A clone whose origin is
-  a local path keeps its output. A failed pull lookup or an invalid drive size
-  also keeps the output.
-- The clone itself: it additionally needs a finished pull request (below), no
-  ignored file beside build output and 48 hours without a change.
+- Tagged, entirely ignored Cargo output in `target`, `rust/target` or
+  `rust/worker/target` is eligible after two hours without a file change in the
+  checkout. The same test applies to clones with local origins and when PR
+  evidence or standalone checkout identity is unavailable. A live checkout
+  reference, cache lease, nested Git repository inside the target, or invalid
+  drive reading keeps the output. A sampled hold at or below `PG_DISK_HOLD_GIB`
+  shortens the wait to 15 minutes. Age is checked again before removal.
+- Ignored `node_modules` keeps its hosted-origin, source and PR evidence
+  checks. The age is two hours for an unfinished pull and six hours for a
+  finished pull, with the same hold exception.
+- The clone itself additionally needs 48 hours without a change, no ignored
+  file beside verified build output, and the finished pull evidence below.
 
 A kept path is listed with its reason, for example `changed too recently`,
 `dirty checkout`, `unpushed commits`, `in use by a live process` or
@@ -245,9 +245,12 @@ independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. Unavailable hand-writer safety evidence fails this pre-start
-command and stops the approval report for that timer run. The pass uses GitHub
-authentication for each clone's origin and the shared observable Linux process
-inventory for local evidence. A usable inventory includes at least one working
+command after the writer candidates have been judged and stops the approval
+report for that timer run. An unreadable clone is kept with its reason while
+the remaining clones are judged. The PR query uses `gh` on the service PATH
+or in `~/.local/bin`. The receipt lists lookup failure causes once under
+`pull_lookup_failures`, including missing `gh`, authentication and API limits.
+A usable Linux process inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
 An empty inventory leaves writer output in place even when it claims completeness.
 The pass tolerates unreadable fields from recognized `(sd-pam)`, SSH session,

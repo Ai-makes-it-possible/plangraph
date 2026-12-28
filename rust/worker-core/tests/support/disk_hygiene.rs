@@ -29,6 +29,7 @@ pub fn hygiene_command(binary: &str, home: &Path) -> Command {
         "PG_DISK_FLOOR_GIB",
         "PG_DISK_HOLD_GIB",
         "PG_DISK_RESUME_GIB",
+        "PG_DISK_CLEANUP_FREE_PERCENT",
     ] {
         command.env_remove(name);
     }

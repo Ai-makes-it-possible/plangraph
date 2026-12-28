@@ -13,6 +13,10 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[path = "sweep_pull_command.rs"]
+mod pull_command;
+pub(crate) use pull_command::PullLookupFailure;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Claims {
@@ -209,7 +213,8 @@ fn origin_rows(json: &str) -> io::Result<Vec<Pull>> {
         #[serde(rename = "isCrossRepository")]
         cross_repository: bool,
     }
-    let rows: Vec<Row> = serde_json::from_str(json)?;
+    let rows: Vec<Row> = serde_json::from_str(json)
+        .map_err(|_| io::Error::other(PullLookupFailure("gh returned an invalid PR inventory")))?;
     validate_pulls(rows.iter().map(|row| &row.pull))?;
     Ok(rows
         .into_iter()
@@ -225,38 +230,42 @@ pub(crate) fn pull_inventory(repo: &Path, branch_name: Option<&str>) -> io::Resu
 
 /// Request the same bounded GitHub inventory for both sweep modes.
 fn pull_json(repo: &Path, branch_name: Option<&str>, origin: Option<&str>) -> io::Result<String> {
-    let mut command = Command::new("gh");
-    command.current_dir(repo).args([
+    let mut args = vec![
         "pr",
         "list",
         "--state",
         if branch_name.is_some() { "all" } else { "open" },
-    ]);
+    ];
     if let Some(name) = branch_name {
-        command.args(["--head", name]);
+        args.extend(["--head", name]);
     }
     if let Some(origin) = origin {
-        command.args(["--repo", origin]);
+        args.extend(["--repo", origin]);
     }
-    command.args([
+    args.extend([
         "--limit",
         "1000",
         "--json",
         "number,state,headRefOid,isCrossRepository",
     ]);
-    output(&mut command)
+    pull_command::query(repo, &args)
 }
 
 /// Refuse truncated or malformed PR facts.
 fn validate_pulls<'a>(mut rows: impl ExactSizeIterator<Item = &'a Pull>) -> io::Result<()> {
-    if rows.len() >= 1000
-        || rows.any(|r| {
-            !["OPEN", "CLOSED", "MERGED"].contains(&r.state.as_str())
-                || r.sha.len() != 40
-                || !r.sha.bytes().all(|b| b.is_ascii_hexdigit())
-        })
-    {
-        return Err(io::Error::other("incomplete PR inventory"));
+    if rows.len() >= 1000 {
+        return Err(io::Error::other(PullLookupFailure(
+            "gh PR inventory reached its query limit",
+        )));
+    }
+    if rows.any(|r| {
+        !["OPEN", "CLOSED", "MERGED"].contains(&r.state.as_str())
+            || r.sha.len() != 40
+            || !r.sha.bytes().all(|b| b.is_ascii_hexdigit())
+    }) {
+        return Err(io::Error::other(PullLookupFailure(
+            "gh returned an invalid PR inventory",
+        )));
     }
     Ok(())
 }

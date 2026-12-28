@@ -262,7 +262,9 @@ fn review_apply_pass_clears_idle_outer_drive_target() {
 #[test]
 #[serial_test::serial(live_hygiene_inventory)]
 fn review_real_proc_pass_clears_idle_outer_drive_target() {
-    use pg_worker_core::disk_runtime::test_support::set_command_reader;
+    use pg_worker_core::disk_runtime::{
+        hygiene_cleanup_references, test_support::set_command_reader,
+    };
 
     let Some((mount, output)) = support::mounted_hygiene_fixture() else {
         return;
@@ -287,8 +289,30 @@ fn review_real_proc_pass_clears_idle_outer_drive_target() {
     assert!(!removed_under_outer_pressure(&busy), "{busy:?}");
 
     drop(artifact);
-    set_command_reader(&mut command, home);
+    command
+        .env_remove("PG_PROCESS_INVENTORY")
+        .env_remove("PG_PROCESS_CWD_READER");
+    let before =
+        hygiene_cleanup_references(std::time::Instant::now() + Duration::from_secs(5)).unwrap();
+    let evidence = serde_json::to_value(before).unwrap();
+    let foreign = evidence["foreign_unreadable_processes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|pid| pid.as_str().unwrap())
+        .collect::<Vec<_>>();
+    if foreign.is_empty() {
+        eprintln!("No unreadable foreign process was visible for the live fixture");
+    }
     let idle = support::successful_report(&support::capture(&mut command));
+    if !foreign.is_empty() {
+        assert!(
+            foreign
+                .iter()
+                .any(|pid| idle["unreadable_processes"][*pid].is_string()),
+            "{idle:?}"
+        );
+    }
     assert!(!target.exists(), "{idle:?}");
     assert!(removed_under_outer_pressure(&idle), "{idle:?}");
 }

@@ -146,16 +146,6 @@ mod hygiene_report {
             self.observed_at = Some(observed_at);
         }
 
-        /// Timestamp a successful reading at the point it is recorded.
-        #[cfg(target_os = "linux")]
-        pub(crate) fn observe_now(&mut self, free: u64) {
-            let now = std::time::UNIX_EPOCH
-                .elapsed()
-                .unwrap_or_default()
-                .as_secs();
-            self.observe(Some(free), now);
-        }
-
         /// Clear the current sample and return any timestamped free-space reading.
         #[cfg(target_os = "linux")]
         pub(crate) fn take_observation(&mut self) -> Option<(u64, u64)> {

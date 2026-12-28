@@ -188,13 +188,17 @@ impl Policy {
                 end,
             )
         };
-        let common = run(&["rev-parse", "--path-format=absolute", "--git-common-dir"])?;
+        let common = run(&["rev-parse", "--git-common-dir"])?;
         if !common.status.success() {
             return Err(io::Error::other("cleanup repository identity unavailable"));
         }
         let common = std::str::from_utf8(&common.stdout)
-            .map_err(|_| io::Error::other("cleanup repository path is not UTF-8"))?;
-        if self.protects_path(Path::new(common.trim_end_matches(['\r', '\n']))) {
+            .map_err(|_| io::Error::other("cleanup repository path is not UTF-8"))?
+            .trim_end_matches(['\r', '\n']);
+        if common.is_empty() {
+            return Err(io::Error::other("cleanup repository identity unavailable"));
+        }
+        if self.protects_path(&repo.join(common)) {
             return Ok(true);
         }
         let origin = run(&["config", "--local", "--get", "remote.origin.url"])?;

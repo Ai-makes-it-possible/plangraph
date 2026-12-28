@@ -119,8 +119,8 @@ The in-process hygiene pass tests that need a cleanup feed it a disk sample with
 nothing free, so the free space of the test computer does not decide them.
 
 The manifest ships `pg-disk-pressure.timer` as a user unit. Every 20 seconds it
-runs `pg-disk-hygiene --sample-pressure`, which samples the root and configured
-worktree, hand-writer and build filesystems by device. A configured mount is
+runs `pg-disk-hygiene --sample-pressure`, which samples the root, checkout
+(`PG_REPO`), worktree, hand-writer and build filesystems by device. A configured mount is
 measured even when its worktree container has yet to be created. Oversight checks the sampler's timer
 for failures and late ticks. Set `PG_DISK_FLOOR_GIB`,
 `PG_DISK_HOLD_GIB`, and `PG_DISK_RESUME_GIB` in the disk hygiene environment
@@ -130,6 +130,11 @@ It clears once the device reaches the resume line and the projection clears.
 An unavailable configured mount or a device identity change during sampling
 preserves an established hold. A complete
 sample retires device IDs that disappeared after a mount was reconfigured.
+Set `PG_DISK_CLEANUP_FREE_PERCENT` in `disk-hygiene.env` to request hygiene when
+any sampled filesystem falls below its own free-space percentage. The default is
+15%, with accepted values from 1 to 99. This request is independent of build and
+writer admission. Linux and WSL measure free and total space on the mounted
+filesystem that contains each path.
 If hand-writer settings are unreadable or invalid, the sampler still records
 explicitly configured writer roots and other known devices, keeps holds for
 unsampled devices, and reconciles build pauses from that snapshot. A held device
@@ -161,11 +166,11 @@ folders only for pools at or below a configured mount and reports a parking faul
 against its pool while continuing discovery. Interrupted deletion and failed
 link repair preserve the credit for successful unlinks. Ordinary cleanup starts
 with fresh inner-device readings and can reconsider targets that failed
-pressure-specific checks. A target stays protected when the cleanup account's
-process evidence for it is incomplete. Final outer-drive reads run independently
-under one deadline, with timestamps taken by the workers as they read each
-volume. The receipt raises an alarm and names each mount that timed out, and
-any earlier valid reading for that mount still informs its free-space alert.
+pressure-specific checks. A target and its artifacts stay protected when a
+build lock cannot be verified or the cleanup account's process evidence is
+incomplete. Reclamation and final probes timestamp the free-space read before
+mount revalidation. The receipt names each mount whose final probe timed out
+and retains the last valid reading and its original timestamp.
 
 ### Build admission holds
 

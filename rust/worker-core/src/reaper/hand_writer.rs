@@ -203,13 +203,20 @@ impl Pass<'_> {
         }
     }
 
-    /// Enumerate names without entering any checkout before its pull lookup.
+    /// Retain individual directory and checkout errors while judging the remaining siblings.
     fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
         validate_hand_writer_root(root).map_err(root_io)?;
+        let mut clones = Vec::new();
         for entry in fs::read_dir(root).map_err(root_io)? {
+            match entry {
+                Ok(entry) => clones.push(entry.path()),
+                Err(error) => keep(report, root, root_io(error)),
+            }
+        }
+        clones.sort_unstable();
+        for clone in clones {
             self.cleanup.check_time()?;
-            let clone = entry.map_err(root_io)?.path();
             if let Err(error) = self.reap_clone(root, &clone, mode, report) {
                 keep(report, &clone, error);
             }
@@ -242,8 +249,26 @@ impl Pass<'_> {
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }
-        let proof = CloneProof::new(self, root, clone)?;
         let idle = mode == Mode::ClonesAndTargets;
+        if idle {
+            if let Some((original, parked)) = &pending {
+                if original
+                    .strip_prefix(clone)
+                    .ok()
+                    .and_then(Path::to_str)
+                    .is_some_and(|relative| super::CARGO_TARGETS.contains(&relative))
+                {
+                    return self.recover_output((root, clone), original, parked, || Ok(()), report);
+                }
+            } else {
+                for (_, target) in checkout_target_paths(clone) {
+                    if let Err(error) = self.reclaim_idle_cargo(root, clone, &target, report) {
+                        keep(report, &target, error);
+                    }
+                }
+            }
+        }
+        let proof = CloneProof::new(self, root, clone)?;
         if idle {
             proof.hosted()?;
         }
@@ -267,7 +292,7 @@ impl Pass<'_> {
             return Ok(());
         }
         let outputs = if idle {
-            idle::build_outputs(self.cleanup, clone)?
+            idle::node_modules(self.cleanup, clone)?
         } else {
             checkout_target_paths(clone)
                 .map(|(relative, path)| (relative.to_owned(), path))

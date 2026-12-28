@@ -5,6 +5,15 @@ use std::{
     time::Duration,
 };
 
+/// Return a space observation with a stable, deliberately historical timestamp.
+fn reading(root: &Path, free: u64) -> VolumeReading {
+    VolumeReading {
+        device: root.metadata().unwrap().dev(),
+        free,
+        observed_at: 123,
+    }
+}
+
 /// Read the backing file's filesystem and fail closed when it disappears.
 #[test]
 fn reads_the_outer_volume_and_propagates_a_missing_sample() {
@@ -118,7 +127,7 @@ fn late_use_restores_and_crash_recovery_keeps_replacement() {
             end(),
             &|_| Ok(HygieneInventory::default()),
             &|_, _| Ok(None),
-            &|_| Ok(20),
+            &|_| Ok(reading(&root, 20)),
             &|| true,
             handled,
         )
@@ -178,7 +187,7 @@ fn review_largest_first_stops_and_logs_measured_space_at_floor() {
             Instant::now() + Duration::from_secs(30),
             &|_| Ok(HygieneInventory::default()),
             &|_, _| Ok(None),
-            &|_| sample_artifact_space(&large),
+            &|_| sample_artifact_space(&large).map(|free| reading(&root, free)),
             &|| true,
             &mut handled,
         )
@@ -236,7 +245,7 @@ fn review_failed_final_sample_preserves_drive_credit() {
         &|_, _| Ok(None),
         &|_| {
             if sample_artifact_space(&target)? == 7 {
-                Ok(7)
+                Ok(reading(&root, 7))
             } else {
                 Err(io::ErrorKind::TimedOut.into())
             }
@@ -248,12 +257,14 @@ fn review_failed_final_sample_preserves_drive_credit() {
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
     assert!(!target.exists());
     assert!(report.summary.freed_bytes > 0);
-    let [row] = report.outer_drives.as_slice() else {
+    let [row] = report.outer_drives.as_mut_slice() else {
         panic!("{report:?}");
     };
     assert_eq!(row.start_free_bytes, Some(7));
     assert_eq!(row.end_free_bytes, Some(7));
     assert_eq!(row.freed_bytes, report.summary.freed_bytes);
+    // The timeout must retain the sample's timestamp, even when the receipt is written later.
+    assert_eq!(row.take_observation(), Some((7, 123)));
     assert!(report.summary.actions[0].contains("outer_free_after=unavailable"));
 }
 
@@ -305,7 +316,7 @@ fn review_link_destination_failure_reports_deleted_output() {
             }
             Ok(None)
         },
-        &|_| sample_artifact_space(&target),
+        &|_| sample_artifact_space(&target).map(|free| reading(&root, free)),
         &|| true,
         &mut BTreeSet::new(),
     )
@@ -356,7 +367,7 @@ fn review_pressure_resamples_at_the_floor_before_removing() {
         Instant::now() + Duration::from_secs(30),
         &|_| Ok(HygieneInventory::default()),
         &|_, _| Ok(None),
-        &|_| Ok(if first.replace(false) { 7 } else { 20 }),
+        &|_| Ok(reading(&root, if first.replace(false) { 7 } else { 20 })),
         &|| true,
         &mut handled,
     )

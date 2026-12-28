@@ -437,18 +437,30 @@ fn load_policy() -> io::Result<cleanup_policy::Policy> {
 
 /// Keep untrusted command errors and filenames on one escaped log line through JSON serialization.
 pub(crate) fn keep(report: &mut Report, path: &Path, error: io::Error) {
-    let reason = format!("{}: {error}", path.display());
-    if error
-        .get_ref()
-        .is_some_and(|cause| cause.is::<Unavailable>())
-    {
-        report.error.get_or_insert_with(|| reason.clone());
-    }
     *report
         .automatic
         .kept_counts
         .entry(hand_writer_report::keep_reason(&error))
         .or_default() += 1;
+    let mut reason = format!("{}: {error}", path.display());
+    if let Some(authority) = error
+        .get_ref()
+        .and_then(|cause| cause.downcast_ref::<Unavailable>())
+    {
+        if let Some(failure) = authority
+            .source
+            .get_ref()
+            .and_then(|cause| cause.downcast_ref::<sweep_facts::PullLookupFailure>())
+        {
+            report.automatic.pull_lookup_failures.insert(failure.0);
+            reason = format!("{}: PR evidence missing", path.display());
+            report
+                .error
+                .get_or_insert_with(|| "hand-writer PR evidence missing".into());
+        } else {
+            report.error.get_or_insert_with(|| reason.clone());
+        }
+    }
     report.skipped.push(reason);
 }
 

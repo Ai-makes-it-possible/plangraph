@@ -132,32 +132,12 @@ impl<'a> CloneProof<'a> {
 
     /// Apply the required site list and built-in project names.
     fn policy(&self, path: &Path) -> io::Result<Policy> {
-        reject_protected(path)?;
-        let policy = self
-            .pass
-            .config
-            .ok_or_else(|| io::Error::other("site config directory unavailable"))
-            .and_then(Policy::load_required)
-            .map_err(|error| unavailable("project protection unavailable", error))?;
-        policy.check(path, Some(self.clone))?;
-        Ok(policy)
+        output_policy(self.pass, self.clone, path)
     }
 
     /// Require real build output which Git considers entirely ignored; a Cargo target is tagged.
     fn cache(&self, relative: &str) -> io::Result<()> {
-        let path = self.clone.join(relative);
-        reap_journal::directory(&path)?;
-        if CARGO_TARGETS.contains(&relative) && !private_targets::has_cache_tag(&path) {
-            return Err(io::Error::other("missing or invalid Cargo cache tag"));
-        }
-        if !ignored_target(self.clone, relative, self.pass.cleanup.end)
-            .map_err(|error| io::Error::other(StatusUnreadable(error)))?
-        {
-            return Err(io::Error::other(
-                "target contains tracked or non-ignored files",
-            ));
-        }
-        Ok(())
+        verify_cache(self.pass, self.clone, relative)
     }
 
     /// Confirm Git's own checkout identity and refuse local work. With `output_only`, ignored files
@@ -298,33 +278,13 @@ impl<'a> CloneProof<'a> {
         parked: &Path,
         report: &mut Report,
     ) -> io::Result<()> {
-        let cleanup = self.pass.cleanup;
-        let policy = self.policy(original)?;
-        let meta = cleanup.directory_metadata(self.root, parked)?;
-        let mut nested = Vec::new();
-        let bytes = cleanup.scan_tree(parked, None, &policy, true, &mut nested, Some(&meta))?;
-        if !nested.is_empty() {
-            return Err(io::Error::other("nested Git repository retained"));
-        }
-        super::idle::require_drive_size(crate::disk_runtime::disk_space(self.clone))?;
-        cleanup.remove(
-            self.root,
+        self.pass.recover_output(
+            (self.root, self.clone),
+            original,
             parked,
-            self.clone,
-            &meta,
-            bytes,
-            (
-                self.pass.apply,
-                "hand-writer-output-recovery",
-                Some(original),
-            ),
-            || {
-                self.unchanged()?;
-                checkout_leases(std::iter::once(self.clone))
-            },
+            || self.unchanged(),
             report,
-        )?;
-        Ok(())
+        )
     }
 
     /// Run the ordered gates before measuring, then refresh authority beside unlink.
@@ -451,6 +411,35 @@ impl<'a> CloneProof<'a> {
         }
         result.map(drop)
     }
+}
+
+/// Apply the required site project list to the checkout and its output.
+pub(super) fn output_policy(pass: &Pass<'_>, clone: &Path, path: &Path) -> io::Result<Policy> {
+    reject_protected(path)?;
+    let policy = pass
+        .config
+        .ok_or_else(|| io::Error::other("site config directory unavailable"))
+        .and_then(Policy::load_required)
+        .map_err(|error| unavailable("project protection unavailable", error))?;
+    policy.check_until(path, Some(clone), Some(pass.cleanup.end))?;
+    Ok(policy)
+}
+
+/// Keep tracked or unignored files and require the standard marker on a Cargo cache.
+pub(super) fn verify_cache(pass: &Pass<'_>, clone: &Path, relative: &str) -> io::Result<()> {
+    let path = clone.join(relative);
+    reap_journal::directory(&path)?;
+    if CARGO_TARGETS.contains(&relative) && !private_targets::has_cache_tag(&path) {
+        return Err(io::Error::other("missing or invalid Cargo cache tag"));
+    }
+    if !ignored_target(clone, relative, pass.cleanup.end)
+        .map_err(|error| io::Error::other(StatusUnreadable(error)))?
+    {
+        return Err(io::Error::other(
+            "target contains tracked or non-ignored files",
+        ));
+    }
+    Ok(())
 }
 
 /// Refuse changes to the repository boundaries observed before measurement.

@@ -1,7 +1,11 @@
 //! How long a clone has been unchanged, and which of its folders are rebuildable output.
-use super::super::{checkout_target_paths, Cleanup};
-use super::{proof::StatusUnreadable, unavailable};
-use crate::{disk_pressure, sweep_facts};
+use super::super::Cleanup;
+use super::{
+    git::checkout_leases,
+    proof::{output_policy, verify_cache, StatusUnreadable},
+    unavailable, Pass,
+};
+use crate::{disk_hygiene::Report, disk_pressure, sweep_facts};
 use std::{
     fs, io,
     os::unix::fs::MetadataExt,
@@ -25,24 +29,104 @@ pub(super) fn ignored_modules(row: &[u8]) -> Option<&str> {
     (path == "node_modules" || path.ends_with("/node_modules")).then_some(path)
 }
 
-/// The Cargo targets and ignored `node_modules` folders of one clone.
-pub(super) fn build_outputs(
+/// Discover ignored `node_modules` folders through the source-aware policy.
+pub(super) fn node_modules(
     cleanup: &Cleanup<'_>,
     clone: &Path,
 ) -> io::Result<Vec<(String, PathBuf)>> {
     let status = sweep_facts::checkout_status(clone, cleanup.end)
         .map_err(|error| io::Error::other(StatusUnreadable(error)))?;
-    // Cargo targets first, then what Git itself reports as ignored.
-    let mut outputs: Vec<_> = checkout_target_paths(clone)
-        .map(|(relative, path)| (relative.to_owned(), path))
-        .collect();
-    outputs.extend(
-        status
-            .split(|&byte| byte == 0)
-            .filter_map(ignored_modules)
-            .map(|relative| (relative.to_owned(), clone.join(relative))),
-    );
-    Ok(outputs)
+    Ok(status
+        .split(|&byte| byte == 0)
+        .filter_map(ignored_modules)
+        .map(|relative| (relative.to_owned(), clone.join(relative)))
+        .collect())
+}
+
+impl Pass<'_> {
+    /// Reclaim tagged, ignored Cargo output by checkout inactivity, without source publication proof.
+    pub(super) fn reclaim_idle_cargo(
+        &self,
+        root: &Path,
+        clone: &Path,
+        path: &Path,
+        report: &mut Report,
+    ) -> io::Result<()> {
+        let cleanup = self.cleanup;
+        let relative = path
+            .strip_prefix(clone)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or_else(|| io::Error::other("invalid Cargo output path"))?;
+        let check_age = || {
+            let newest = newest_change(cleanup, clone)?;
+            require_age(cleanup, clone, Some(false), newest, self.now)
+        };
+        let check_cache = || verify_cache(self, clone, relative);
+        check_cache()?;
+        check_age()?;
+        cleanup.check_use(clone)?;
+        let meta = cleanup.directory_metadata(root, path)?;
+        let scan = |measure| {
+            cleanup.scan_tree(
+                path,
+                None,
+                &output_policy(self, clone, path)?,
+                measure,
+                &mut Vec::new(),
+                Some(&meta),
+            )
+        };
+        let bytes = scan(true)?;
+        cleanup.remove(
+            root,
+            path,
+            clone,
+            &meta,
+            bytes,
+            (self.apply, "idle-build-output", Some(path)),
+            || {
+                scan(false)?;
+                check_cache()?;
+                cleanup.check_use(clone)?;
+                let leases = checkout_leases(std::iter::once(clone))?;
+                check_age()?;
+                Ok(leases)
+            },
+            report,
+        )?;
+        Ok(())
+    }
+
+    /// Finish a previously authorized output rename under today's project and process protections.
+    pub(super) fn recover_output(
+        &self,
+        (root, clone): (&Path, &Path),
+        original: &Path,
+        parked: &Path,
+        recheck: impl FnOnce() -> io::Result<()>,
+        report: &mut Report,
+    ) -> io::Result<()> {
+        let cleanup = self.cleanup;
+        let policy = output_policy(self, clone, original)?;
+        let meta = cleanup.directory_metadata(root, parked)?;
+        let bytes = cleanup.scan_tree(parked, None, &policy, true, &mut Vec::new(), Some(&meta))?;
+        require_drive_size(crate::disk_runtime::disk_space(clone))?;
+        cleanup.remove(
+            root,
+            parked,
+            clone,
+            &meta,
+            bytes,
+            (self.apply, "hand-writer-output-recovery", Some(original)),
+            || {
+                recheck()?;
+                checkout_leases(std::iter::once(clone))
+            },
+            report,
+        )?;
+        Ok(())
+    }
 }
 
 /// The newest content or metadata change of any file in the clone. Folders are left out, so a

@@ -189,7 +189,7 @@ fn hand_writer_reaps_finished_clones_and_preserves_source_with_work() {
         !targets[1].exists() && open.join("source").exists(),
         "{report:?}"
     );
-    assert!(targets[2].exists() && targets[3].exists(), "{report:?}");
+    assert!(!targets[2].exists() && !targets[3].exists(), "{report:?}");
     assert!(
         dirty.exists() && unpushed.exists() && stale.exists(),
         "{report:?}"

@@ -150,7 +150,7 @@ fn git_failure(error: &io::Error) -> &'static str {
     }
 }
 
-/// Require a standalone clone and entirely ignored output. A Cargo target must be tagged.
+/// Verify ignored output and keep the checkout identity gate for non-Cargo output.
 pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&'static str> {
     let git = item.scope.join(".git");
     if !git.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
@@ -179,14 +179,17 @@ pub(super) fn hand_writer_protection(item: &Candidate, end: Instant) -> Option<&
     if relative == "rust/target" && !crate::private_targets::has_cache_tag(&item.path) {
         return Some("unrecognized");
     }
-    let eligible =
+    let eligible = if relative == "rust/target" {
+        crate::main_target::ignored_target(&item.scope, relative, end)
+    } else {
         crate::main_target::standalone_checkout(&item.scope, end).and_then(|standalone| {
             if standalone {
                 crate::main_target::ignored_target(&item.scope, relative, end)
             } else {
                 Ok(false)
             }
-        });
+        })
+    };
     match eligible {
         Ok(true) => None,
         Ok(false) => Some("unsafe"),

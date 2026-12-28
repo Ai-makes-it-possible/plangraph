@@ -1,0 +1,3 @@
+- The daily writer sweep reports unreadable clones and continues. Eligible idle Cargo targets can be reclaimed independently of PR and clone identity evidence, while clone removal retains its source checks. PR lookup failures are summarized with the cause.
+- The pressure sampler requests hygiene below 15% free on each sampled filesystem by default. The threshold is configurable via `PG_DISK_CLEANUP_FREE_PERCENT` and independent of the build hold.
+- Drive reclamation protects output when a Cargo build lock cannot be verified and retains the timestamp sampled before mount revalidation.

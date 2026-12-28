@@ -179,20 +179,24 @@ fn hand_writer_idle_output_stays_with_a_named_reason() {
         let later = if case == "young" { HOUR } else { 3 * HOUR };
         let busy = |path: &Path, _| Ok(case == "process" && clone.starts_with(path));
         let report = pass_after(&fixture, later, &busy);
-        for output in &outputs {
-            assert!(output.exists(), "{case}: {report:?}");
-            kept(&report, output, reason);
+        let cargo_kept = matches!(case, "process" | "lock" | "young");
+        assert_eq!(outputs[0].exists(), cargo_kept, "{case}: {report:?}");
+        if cargo_kept {
+            kept(&report, &outputs[0], reason);
         }
+        assert!(outputs[1].exists(), "{case}: {report:?}");
+        kept(&report, &outputs[1], reason);
         drop(lease);
     }
 }
 
 #[test]
-fn hand_writer_idle_output_of_a_local_origin_clone_stays() {
+fn hand_writer_idle_cargo_of_a_local_origin_clone_can_go() {
     let fixture = Fixture::new();
     let (clone, outputs) = built(&fixture, "open");
     let report = pass_with(&fixture, 3 * HOUR, &|_, _| Ok(false), false);
-    assert!(outputs.iter().all(|output| output.exists()), "{report:?}");
+    assert!(!outputs[0].exists(), "{report:?}");
+    assert!(outputs[1].exists(), "{report:?}");
     kept(&report, &clone, "origin has no hosted pull requests");
 }
 
@@ -279,19 +283,19 @@ fn hand_writer_idle_output_that_git_tracks_stays() {
     assert!(!outputs[0].exists(), "{report:?}");
 }
 
-/// Without pressure a finished clone's cache has a six-hour quiet period.
+/// Scheduled Cargo output follows the idle cutoff while npm output keeps its six-hour window.
 #[test]
 fn hand_writer_pressure_finished_cache_waits_six_hours() {
     let fixture = Fixture::new();
     let (_, outputs) = built(&fixture, "merged");
     let early = pass_after(&fixture, 3 * HOUR, &|_, _| Ok(false));
-    assert!(outputs.iter().all(|path| path.exists()), "{early:?}");
-    kept(&early, &outputs[0], "changed too recently");
+    assert!(!outputs[0].exists() && outputs[1].exists(), "{early:?}");
+    kept(&early, &outputs[1], "changed too recently");
     let later = pass_after(&fixture, 7 * HOUR, &|_, _| Ok(false));
     assert!(outputs.iter().all(|path| !path.exists()), "{later:?}");
 }
 
-/// An unavailable pull lookup cannot authorize scheduled output cleanup.
+/// An unavailable pull lookup keeps source and npm output while idle Cargo output leaves.
 #[test]
 fn hand_writer_idle_keeps_output_when_pulls_are_unavailable() {
     let fixture = Fixture::new();
@@ -307,6 +311,71 @@ fn hand_writer_idle_keeps_output_when_pulls_are_unavailable() {
         now: SystemTime::now() + Duration::from_secs(8 * HOUR),
     }
     .inspect(&fixture.roots, Mode::ClonesAndTargets, &mut report);
-    assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
+    assert!(!outputs[0].exists(), "{report:?}");
+    assert!(outputs[1].exists(), "{report:?}");
+    assert!(clone.join("source").is_file(), "{report:?}");
     kept(&report, &clone, "PR lookup unavailable");
+}
+
+/// A broken standalone identity probe or nested review source keeps the clone alone.
+#[test]
+fn hand_writer_idle_cargo_ignores_clone_proof_failures_on_service_path() {
+    const FIXTURE: &str = "PG_TEST_IDLE_CARGO_SERVICE_PATH";
+    if std::env::var_os(FIXTURE).is_none() {
+        let tools = tempfile::tempdir().unwrap();
+        let path = std::env::var_os("PATH").unwrap();
+        let git = std::env::split_paths(&path)
+            .map(|folder| folder.join("git"))
+            .find(|program| program.is_file())
+            .unwrap();
+        std::os::unix::fs::symlink(git, tools.path().join("real-git")).unwrap();
+        crate::executable_test_support::write_ready_script(
+            tools.path(),
+            "git",
+            "#!/bin/sh\ncase \"$PWD:$1:$2\" in */identity:rev-parse:--show-toplevel|*:rev-parse:--path-format=absolute) exit 128;; esac\nexec \"${0%/*}/real-git\" \"$@\"\n",
+        );
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .env(FIXTURE, "1")
+            .env("PATH", tools.path())
+            .output()
+            .unwrap();
+        super::authority_cases::assert_child(output);
+        return;
+    }
+
+    let fixture = Fixture::new();
+    let mut cargo_paths = Vec::new();
+    for name in ["identity", "reviews"] {
+        let (clone, [cargo, _]) = built(&fixture, name);
+        fs::create_dir(clone.join("rust")).unwrap();
+        let actual = clone.join("rust/target");
+        fs::rename(cargo, &actual).unwrap();
+        cargo_paths.push(actual);
+        if name == "reviews" {
+            let nested = clone.join("reviews/checkout");
+            fs::create_dir_all(&nested).unwrap();
+            git(&nested, &["init", "-b", "topic"]);
+            git(
+                &nested,
+                &["commit", "--allow-empty", "-m", "unpublished source"],
+            );
+        }
+    }
+    let (source_in_output, [cargo, _]) = built(&fixture, "nested-target");
+    let nested_cargo = cargo.join("source");
+    fs::create_dir(&nested_cargo).unwrap();
+    git(&nested_cargo, &["init", "-b", "topic"]);
+    let report = pass_after(&fixture, 49 * HOUR, &|_, _| Ok(false));
+    assert!(cargo_paths.iter().all(|path| !path.exists()), "{report:?}");
+    let identity = fixture.roots[0].join("identity");
+    let reviews = fixture.roots[0].join("reviews");
+    assert!(identity.join("source").is_file());
+    assert!(reviews.join("reviews/checkout/.git").is_dir());
+    assert!(source_in_output.join("source").is_file());
+    assert!(nested_cargo.join(".git").is_dir());
+    // The identity failure can be observed for the npm target and the clone itself.
+    kept(&report, &identity, "checkout identity unavailable");
+    kept(&report, &reviews, "nested Git repository retained");
+    kept(&report, &cargo, "nested Git repository cannot be verified");
 }

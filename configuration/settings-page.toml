@@ -529,6 +529,7 @@ format = "env"
 hosts = "this computer"
 projects = "all"
 setting = [
+  { key = "PG_DISK_CLEANUP_FREE_PERCENT", subject = "Places and limits", name = "Free percentage that requests cleanup on each sampled disk" },
   { key = "PG_CTX_SYNTAX_CACHE_BYTES", subject = "Places and limits", name = "Size of the syntax cache of a repository, bytes" },
   { key = "PG_CTX_INDEX_CACHE_BYTES", subject = "Places and limits", name = "Size of the index cache of a repository, bytes" },
   { key = "PG_ENDED_RUN_PROCESS_MIN_AGE_SECS", subject = "Time spans", name = "Age from which a process of an ended run is reported, seconds" },

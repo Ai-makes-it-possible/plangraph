@@ -21,6 +21,7 @@ use std::{
 mod parked;
 #[path = "disk_hygiene_drive_settings.rs"]
 mod settings;
+use settings::VolumeReading;
 pub use settings::{configured, sample_final, DriveLimits};
 #[path = "disk_hygiene_drive_targets.rs"]
 mod targets;
@@ -145,26 +146,33 @@ fn reclaim_drive<'a>(
     end: Instant,
     inventory: &dyn Fn(Instant) -> io::Result<HygieneInventory>,
     protection: &dyn Fn(&Candidate, Instant) -> io::Result<Option<&'static str>>,
-    sample: &dyn Fn(Instant) -> io::Result<u64>,
+    sample: &dyn Fn(Instant) -> io::Result<VolumeReading>,
     before_unlink: &dyn Fn() -> bool,
     handled: &mut BTreeSet<PathBuf>,
 ) -> io::Result<()> {
-    let device = drive.mount.metadata()?.dev();
     let started = sample(end)?;
+    let device = started.device;
+    let reading = |end| {
+        let next = sample(end)?;
+        if next.device != device {
+            return Err(io::Error::other("configured drive changed during cleanup"));
+        }
+        Ok(next)
+    };
     let limits = drive.thresholds();
-    let mut row = Device::new(device, drive.mount.clone(), Some(started), limits);
-    row.observe_now(started);
+    let mut row = Device::new(device, drive.mount.clone(), Some(started.free), limits);
+    row.observe(Some(started.free), started.observed_at);
     let ready = rank_pressure_targets(
         drive,
         roots,
-        started < limits.cleanup_free_bytes,
+        started.free < limits.cleanup_free_bytes,
         report,
         end,
         protection,
         handled,
     );
     let apply = !report.summary.dry_run;
-    let mut free = started;
+    let mut free = started.free;
     let result = (|| {
         for (_, item, recovery, linked) in ready {
             if !recovery && free >= limits.cleanup_free_bytes {
@@ -175,8 +183,9 @@ fn reclaim_drive<'a>(
                 continue;
             }
             if apply {
-                free = sample(end)?;
-                row.observe_now(free);
+                let next = reading(end)?;
+                free = next.free;
+                row.observe(Some(free), next.observed_at);
                 if !recovery && free >= limits.cleanup_free_bytes {
                     continue;
                 }
@@ -233,13 +242,21 @@ fn reclaim_drive<'a>(
                 } else {
                     ("partially-removed", credit)
                 };
-                (verb, bytes, sample(end))
+                (
+                    verb,
+                    bytes,
+                    reading(end).map(|sample| (sample.free, Some(sample.observed_at))),
+                )
             } else {
                 let projected = report.summary.projected.project(&item.path, credit);
                 if let Some(inner) = report.devices.get_mut(&device) {
                     inner.projected_bytes = inner.projected_bytes.saturating_add(projected);
                 }
-                ("would-remove", measured, Ok(free.saturating_add(projected)))
+                (
+                    "would-remove",
+                    measured,
+                    Ok((free.saturating_add(projected), None)),
+                )
             };
             record_action(
                 report,
@@ -248,11 +265,12 @@ fn reclaim_drive<'a>(
                 bytes,
                 recovery,
                 free,
-                after.as_ref().ok().copied(),
+                after.as_ref().ok().map(|(free, _)| *free),
             );
-            free = after?;
-            if apply {
-                row.observe_now(free);
+            let (available, observed_at) = after?;
+            free = available;
+            if let Some(observed_at) = observed_at {
+                row.observe(Some(free), observed_at);
             }
         }
         Ok(())
@@ -334,15 +352,13 @@ fn reclaim_one(
     protected: &Cell<bool>,
 ) -> io::Result<()> {
     let original = &item.scope;
-    if crate::cargo_pool_trim::hygiene_slot_leased(original, state, true)? {
+    if crate::cargo_pool_trim::hygiene_slot_leased(original, state, true)
+        .inspect_err(|_| protected.set(true))?
+    {
         protected.set(true);
         return Err(io::Error::other("target lease record is active"));
     }
-    let locks = proof.build_locks().inspect_err(|error| {
-        if error.kind() == io::ErrorKind::WouldBlock {
-            protected.set(true);
-        }
-    })?;
+    let locks = proof.build_locks().inspect_err(|_| protected.set(true))?;
     protect_nested_runs(&proof, &item.path, state, end, protected)?;
     let check = |path: &Path| {
         disk_runtime::with_cleanup_fds(locks.iter().map(ExclusiveLease::file), || {

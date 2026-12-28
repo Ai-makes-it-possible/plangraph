@@ -865,7 +865,7 @@ An assignment in an environment file that a shipped unit reads, including
 `pg-spawnd-serve.service`, overrides the profile default.
 An unreadable or malformed hand-writer settings file stops disk hygiene and skips hand-writer cleanup in host-sync.
 Host-sync checks verified inactive run caches and publishes the settings fault in its cache receipt.
-The pressure sampler measures explicitly configured roots and reports the settings error.
+The pressure sampler measures explicit roots, reports settings errors, and requests cleanup below 15% free per sampled disk by default (`PG_DISK_CLEANUP_FREE_PERCENT`).
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces
