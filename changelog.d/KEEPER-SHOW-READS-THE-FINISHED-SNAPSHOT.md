@@ -1,0 +1,1 @@
+- Keeper `ready` and `show` reuse the finished snapshot for their committed head. Migration 32 makes the deployment and landing-train revision a row lookup.

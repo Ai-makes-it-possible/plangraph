@@ -306,10 +306,14 @@ pub(super) fn prepare<'py>(
     server: &Object<'py>,
     publication: &Object<'py>,
     head: Head,
-    graph: &Object<'py>,
-    hosts: &Object<'py>,
+    captured: super::reads::Captured<'py>,
     costs: &mut Costs,
 ) -> SnapshotResult<'py, Generation> {
+    let super::reads::Captured {
+        graph,
+        hosts,
+        reads,
+    } = captured;
     let io = py.module("plangraph.keeper.snapshot_io")?;
     let decorated = graph.method("copy", &[])?;
     let proxy = py.module("types")?.method("SimpleNamespace", &[])?;
@@ -319,11 +323,11 @@ pub(super) fn prepare<'py>(
         "publish",
         &py.scoped_callable(&super::super::CONSTANT, &none)?,
     )?;
-    io.method("_write", &[server, &decorated, &proxy, &none, hosts])?;
+    io.method("_write", &[server, &decorated, &proxy, &none, &hosts])?;
 
     let started = Instant::now();
     let json = py.module("json")?;
-    let body = py.decode(&json.method("dumps", &[graph])?)?.into_bytes();
+    let body = py.decode(&json.method("dumps", &[&graph])?)?.into_bytes();
     let dumps_file = measured(&json.attr("dumps")?, "encode_ms")?;
     let file = py
         .decode(&Exception::call(&dumps_file, &[&decorated], &[])?)?
@@ -345,6 +349,7 @@ pub(super) fn prepare<'py>(
         file,
         signature,
         views: Views::default(),
+        reads,
     })
 }
 

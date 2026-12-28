@@ -321,11 +321,7 @@ fn a_stored_row_cannot_be_changed() {
     txn.batch_execute(plangraph_cli::keeper_deployment_schema::DECISION_ROWS)
         .unwrap();
     txn.batch_execute(
-        &plangraph_cli::keeper_deployment_schema::grants(
-            plangraph_cli::keeper_deployment_schema::LATEST,
-            "ledger_runtime",
-        )
-        .unwrap(),
+        &plangraph_cli::keeper_deployment_schema::grants(31, "ledger_runtime").unwrap(),
     )
     .unwrap();
     txn.batch_execute("SET LOCAL ROLE ledger_runtime;

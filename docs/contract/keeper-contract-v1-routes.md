@@ -78,6 +78,10 @@ first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). Errors: `404`.
 
+On a configured native Keeper, ready and show use the finished snapshot for
+the current committed head, which may require waiting for a new snapshot after
+a write. The text and JSON response formats stay the same.
+
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open
 and claimed items that have unmet dependencies [Blocked].

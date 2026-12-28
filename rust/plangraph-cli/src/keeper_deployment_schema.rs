@@ -4,12 +4,13 @@
 pub const VERSION: u32 = 30;
 
 /// The latest schema installed by protected migration administration.
-pub const LATEST: u32 = 31;
+pub const LATEST: u32 = 32;
 
 /// Native migrations in installation order.
 pub const INSTALLS: &[(u32, &str, &str)] = &[
     (30, "native_deployment_state", DEPLOYMENT_STATE),
     (31, "native_decision_rows", DECISION_ROWS),
+    (32, "snapshot_read_revision", SNAPSHOT_READ_REVISION),
 ];
 
 /// Deployment-state fixture SQL for callers that specifically exercise version 30.
@@ -174,6 +175,7 @@ pub fn grants(version: u32, quoted_role: &str) -> Result<String, String> {
              GRANT SELECT, INSERT ON decision_imports, decision_import_lines,
                 decision_import_parts, decision_rows TO {quoted_role}"
         ),
+        32 => format!("GRANT SELECT ON keeper_snapshot_read_revision TO {quoted_role}"),
         _ => {
             return Err(format!(
                 "native migration {version} has no runtime grant declaration"
@@ -223,3 +225,31 @@ pub const OUTSTANDING: &str = r#"
                 'pairs', (SELECT COALESCE(jsonb_agg(to_jsonb(o) ORDER BY project,key,host,unit),'[]') FROM outstanding o),
                 'holds', (SELECT COALESCE(jsonb_agg(to_jsonb(h) ORDER BY project,key,host,unit),'[]') FROM held h)
             )::text"#;
+
+/// Make the non-event part of the snapshot head an MVCC row lookup.
+pub const SNAPSHOT_READ_REVISION: &str = r#"
+CREATE TABLE keeper_snapshot_read_revision (
+    singleton BOOLEAN PRIMARY KEY CHECK (singleton),
+    revision BIGINT NOT NULL
+);
+INSERT INTO keeper_snapshot_read_revision VALUES (TRUE, 0);
+
+CREATE FUNCTION keeper_advance_snapshot_read_revision() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $body$
+BEGIN
+    EXECUTE format('UPDATE %I.keeper_snapshot_read_revision SET revision = revision + 1 WHERE singleton',
+                   TG_TABLE_SCHEMA);
+    RETURN NULL;
+END;
+$body$;
+CREATE TRIGGER keeper_bump_snapshot_deployment AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+    ON keeper_deployment FOR EACH STATEMENT
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+CREATE TRIGGER keeper_bump_snapshot_deployed_edges AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+    ON keeper_deployed_edges FOR EACH STATEMENT
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+CREATE TRIGGER keeper_bump_snapshot_landing_trains AFTER INSERT OR UPDATE OR DELETE OR TRUNCATE
+    ON landing_trains FOR EACH STATEMENT
+    EXECUTE FUNCTION keeper_advance_snapshot_read_revision();
+REVOKE ALL ON FUNCTION keeper_advance_snapshot_read_revision() FROM PUBLIC;
+"#;

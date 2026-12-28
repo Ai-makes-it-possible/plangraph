@@ -78,6 +78,9 @@ pub(super) unsafe extern "C" fn show(original: Raw, args: Raw) -> Raw {
         };
         let store = args.tuple_at(0)?;
         let key = args.tuple_at(1)?;
+        if super::super::snapshot_cache::reads::project_show(&store, &row, &key)? {
+            return Ok(Some(row));
+        }
         let projections = projections(py, &store, Some(&key))?;
         let _ = project_row(py, &row, projections.get(&py.decode(&key)?))?;
         super::super::deployment_graph::show(py, &store, &row, &key)?;
@@ -193,17 +196,20 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
         };
         let project = filter(2, "project")?;
         let owner = filter(4, "owner")?;
-        let scope = match py.decode(&principal.attr("role")?)?.as_str() {
+        let projects = match py.decode(&principal.attr("role")?)?.as_str() {
             "l1" | "worker" | "reviewer" => {
                 let projects: Option<Vec<String>> = principal.attr("projects")?.decode_json()?;
-                py.text(
-                    &serde_json::to_string(&projects.unwrap_or_default())
-                        .map_err(|error| error.to_string())?,
-                )?
+                Some(projects.unwrap_or_default())
             }
-            _ => none,
+            _ => None,
         };
-        let requirements = super::super::deployment_graph::requirements(py, &store, false, None)?;
+        let reads = super::super::snapshot_cache::reads::requirements(&store, false);
+        let requirements = match reads {
+            Some(reads) => reads,
+            None => std::sync::Arc::new(super::super::deployment_graph::requirements(
+                py, &store, false, None,
+            )?),
+        };
         for group in ["items", "needs_reconcile", "in_progress", "unknown"] {
             let rows = get(py, &reply, group)?;
             for index in 0..rows.method("__len__", &[])?.decode_json::<i64>()? {
@@ -215,6 +221,21 @@ pub(super) unsafe extern "C" fn ready_data(original: Raw, args: Raw, kwargs: Raw
                 }
             }
         }
+        if let Some(counts) = super::super::snapshot_cache::reads::completed(
+            &store,
+            &project,
+            &owner,
+            projects.clone(),
+        )? {
+            put(py, &reply, "effective_counts", &py.json(&counts)?)?;
+            return Ok(Some(reply));
+        }
+        let scope = match projects {
+            Some(projects) => {
+                py.text(&serde_json::to_string(&projects).map_err(|error| error.to_string())?)?
+            }
+            None => none,
+        };
         let (join, deployed) = if installed(py, &store)? {
             (
                 "LEFT JOIN keeper_current_deployment d USING (key)",

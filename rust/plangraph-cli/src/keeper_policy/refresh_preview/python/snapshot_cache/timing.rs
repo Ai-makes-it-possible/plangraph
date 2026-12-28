@@ -9,6 +9,7 @@ use std::{
 
 struct Request {
     handler: Raw,
+    snapshot: bool,
     costs: Costs,
     view: &'static str,
     outcome: &'static str,
@@ -132,6 +133,14 @@ pub(super) fn handler(py: &Python) -> Option<Object<'_>> {
     })
 }
 
+pub(super) fn snapshot_handler(py: &Python) -> Option<Object<'_>> {
+    if REQUEST.with_borrow(|request| request.as_ref().is_some_and(|request| request.snapshot)) {
+        handler(py)
+    } else {
+        None
+    }
+}
+
 /// Update the current request without holding a borrow across a Python call.
 fn update(work: impl FnOnce(&mut Request)) {
     REQUEST.with_borrow_mut(|request| {
@@ -179,15 +188,15 @@ unsafe extern "C" fn request(original: Raw, args: Raw) -> Raw {
             return Ok(forward(&original, &args, ptr::null_mut()));
         };
         let path = py.decode(&split.attr("path")?)?;
-        if path
+        let verb = path
             .strip_prefix("/v1/")
-            .and_then(|p| p.split('/').find(|p| !p.is_empty()))
-            != Some("snapshot")
-        {
+            .and_then(|p| p.split('/').find(|p| !p.is_empty()));
+        if !matches!(verb, Some("snapshot" | "ready" | "show")) {
             return Ok(forward(&original, &args, ptr::null_mut()));
         }
         REQUEST.set(Some(Request {
             handler: handler.value,
+            snapshot: verb == Some("snapshot"),
             costs: Costs::new(),
             view: "full",
             outcome: "error",
@@ -197,7 +206,7 @@ unsafe extern "C" fn request(original: Raw, args: Raw) -> Raw {
             required: None,
         }));
         let result = dispatch(py, &handler, &original, &args);
-        if let Some(request) = REQUEST.take() {
+        if let Some(request) = REQUEST.take().filter(|request| request.snapshot) {
             request.costs.emit(
                 "snapshot_serve_timing",
                 request.view,
@@ -287,6 +296,9 @@ unsafe extern "C" fn send(original: Raw, args: Raw) -> Raw {
         let none = py.module("builtins")?.attr("None")?;
         if REQUEST.with_borrow(|request| request.as_ref().is_some_and(|request| request.retry)) {
             return Ok(Some(none));
+        }
+        if snapshot_handler(py).is_none() {
+            return Ok(forward(&original, &args, ptr::null_mut()));
         }
         if handler
             .attr("server")?

@@ -31,9 +31,16 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
             .args(["--exact", name, "--nocapture"])
             .env(CHILD, "1")
             .env_remove("PG_SCHEMA");
+        let timeout = if name == "keeper_snapshot_cache::reads::keeper_read_phase_fixture"
+            && std::env::var_os("PG_KEEPER_READ_PROFILE").is_some()
+        {
+            Duration::from_secs(300)
+        } else {
+            Duration::from_secs(90)
+        };
         let result = pg_worker_core::test_process::execute(
             &child,
-            std::time::Instant::now() + Duration::from_secs(90),
+            std::time::Instant::now() + timeout,
             pg_worker_core::test_process::Streams::Capture,
         )
         .unwrap();
@@ -43,6 +50,12 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
             "{stdout}\n{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        for line in stdout
+            .lines()
+            .filter(|line| line.starts_with("KEEPER_READ_PHASE "))
+        {
+            println!("{line}");
+        }
         return;
     }
     let mut fixture = Fixture::new(&dsn);
@@ -69,6 +82,7 @@ pub(super) struct Fixture {
     pub probes: Probes,
     pub journal: Journal,
     config: Py<PyAny>,
+    pub(super) legacy_read: Py<PyAny>,
     stop: Arc<Mutex<Option<Py<PyAny>>>>,
     daemon: Option<thread::JoinHandle<i32>>,
     server: Option<Py<PyAny>>,
@@ -81,7 +95,7 @@ impl Fixture {
         let root = tempfile::tempdir().unwrap();
         let probes = Probes::default();
         let stop = Arc::new(Mutex::new(None));
-        let (world, schema, config) = Python::attach(|py| -> PyResult<_> {
+        let (world, schema, config, legacy_read) = Python::attach(|py| -> PyResult<_> {
             let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let sys = py.import("sys")?;
             for name in ["src", "tests"] { sys.getattr("path")?.call_method1("insert", (0, base.join(name).to_str().unwrap()))?; }
@@ -122,8 +136,9 @@ impl Fixture {
                 let module = py.import(format!("plangraph.keeper.{module}"))?;
                 hook.install(module.as_any(), name)?;
             }
+            let legacy_read = py.import("plangraph.keeper.api")?.getattr("KeeperHandler")?.getattr("_read")?.unbind();
             plangraph_cli::keeper_policy::bind_embedded_snapshot_cache(py).map_err(pyo3::exceptions::PyRuntimeError::new_err)?;
-            Ok((world.unbind(), schema, config.unbind()))
+            Ok((world.unbind(), schema, config.unbind(), legacy_read))
         }).unwrap_or_else(|error| panic!("initialize Keeper fixture: {error}"));
         let db = Client::connect(dsn, NoTls).expect("connect direct fixture cleanup session");
         Self {
@@ -134,6 +149,7 @@ impl Fixture {
             probes,
             journal: Journal::new(),
             config,
+            legacy_read,
             stop,
             daemon: None,
             server: None,

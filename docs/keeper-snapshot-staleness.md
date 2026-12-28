@@ -56,6 +56,13 @@ a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
 
+Configured committed `ready` and `show` requests share that generation. The request
+rechecks authorization and reads any remaining fields in the same PostgreSQL read view.
+If a newer generation supersedes that view while the request waits, the request opens
+a fresh view and repeats authorization. The request evaluates work-index freshness and
+decision-book context and records its audit. Migration 32 also versions open landing trains
+with the snapshot. Earlier schemas read the open trains on each ready request.
+
 ## HTTP compression
 
 The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`

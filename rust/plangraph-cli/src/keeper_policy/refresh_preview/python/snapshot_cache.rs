@@ -4,6 +4,7 @@ pub(in crate::keeper_policy) mod cache;
 mod gzip;
 mod projection;
 mod publish;
+pub(in crate::keeper_policy) mod reads;
 mod timing;
 use bridge::{forward, keyword, keywords, run_gate, wrap, Exception, SnapshotResult};
 pub(in crate::keeper_policy) mod views;
@@ -44,6 +45,7 @@ impl Python {
             &READ_STORE,
         )?;
         timing::install(self, &handler)?;
+        reads::install(self)?;
         let writer = self.scoped_callable(&WRITE, &api.attr("write_snapshot")?)?;
         api.set("write_snapshot", &writer)?;
         self.module("plangraph.keeper.snapshot_writer")?
@@ -75,7 +77,7 @@ unsafe extern "C" fn read_store(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         if !kwargs.is_null() {
             return Ok(forward(&original, &args, kwargs));
         }
-        let Some(handler) = timing::handler(py) else {
+        let Some(handler) = timing::snapshot_handler(py) else {
             return Ok(forward(&original, &args, kwargs));
         };
         let yes = py.module("builtins")?.attr("True")?;
@@ -90,9 +92,11 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let handler = args.tuple_at(0)?;
         let server = handler.attr("server")?;
-        if py.decode(&args.tuple_at(1)?)? != "snapshot"
-            || !server.attr_or_none("read_path")?.truth()?
-        {
+        let verb = py.decode(&args.tuple_at(1)?)?;
+        if matches!(verb.as_str(), "ready" | "show") {
+            return read_finished(py, &handler, &server, &original, &args, kwargs, &verb);
+        }
+        if verb != "snapshot" || !server.attr_or_none("read_path")?.truth()? {
             return Ok(forward(&original, &args, kwargs));
         }
         let principal = args.tuple_at(4)?;
@@ -116,6 +120,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             deadline: Some(deadline),
             max_age: filters.max_age,
             required: timing::required(),
+            exact: false,
         };
         let result = if let Some(store) = store {
             let manager = handler.attr("_native_snapshot_reader")?;
@@ -197,9 +202,11 @@ pub(in crate::keeper_policy) struct Ask {
     deadline: Option<Instant>,
     max_age: Option<Duration>,
     required: Option<Required>,
+    exact: bool,
 }
 
-/// Close the read view in every branch before building bytes, waiting, or sending.
+/// Snapshot callers close before encoding or waiting. Keyed reads keep their MVCC view
+/// until they finish reading the fields outside the generation.
 fn resolve<'py>(
     py: &'py Python,
     server: &Object<'py>,
@@ -250,7 +257,8 @@ fn resolve<'py>(
     let kept = ask
         .max_age
         .and_then(|age| cache.recent(&head, age))
-        .or_else(|| cache.completed(required));
+        .or_else(|| cache.completed(required))
+        .filter(|value| !ask.exact || value.head == head);
     if let Some(value) = kept {
         close()?;
         costs.cache = "hit";
@@ -269,8 +277,7 @@ fn resolve<'py>(
             let captured = cache::capture(store, &publication, &conn, now, &head);
             close()?;
             costs.build += started.elapsed();
-            let (graph, hosts) = captured?;
-            let generation = views::prepare(py, server, &publication, head, &graph, &hosts, costs)?;
+            let generation = views::prepare(py, server, &publication, head, captured?, costs)?;
             Ok(Resolution::Ready(build.finish(generation)))
         }
         Admission::Wait(flight) => {
@@ -281,6 +288,7 @@ fn resolve<'py>(
             Ok(match done {
                 Some(true) => cache
                     .completed(required)
+                    .filter(|value| !ask.exact || value.head == head)
                     .map_or(Resolution::Retry, Resolution::Ready),
                 Some(false) if flight.head != head || cache.observed().as_ref() != Some(&head) => {
                     Resolution::Retry
@@ -301,4 +309,45 @@ fn resolve<'py>(
             Ok(Resolution::Unavailable)
         }
     }
+}
+
+/// The uncovered fields and the finished facts must come from the same MVCC view.
+fn read_finished<'py>(
+    py: &'py Python,
+    handler: &Object<'py>,
+    server: &Object<'py>,
+    original: &Object<'py>,
+    args: &Object<'py>,
+    kwargs: Raw,
+    verb: &str,
+) -> Result<Option<Object<'py>>> {
+    let Some(store) = keyword(py, kwargs, c"store") else {
+        return Ok(forward(original, args, kwargs));
+    };
+    if timing::handler(py).is_none_or(|current| current.value != handler.value) {
+        return Ok(forward(original, args, kwargs));
+    }
+    let mut costs = timing::Costs::new();
+    costs.reader_start = timing::start().unwrap_or(costs.reader_start);
+    let mut ask = Ask {
+        deadline: timing::deadline(),
+        exact: true,
+        ..Ask::default()
+    };
+    let now = store.method("now", &[])?;
+    let generation = match resolve(py, server, &store, &now, &mut ask, &mut costs, || Ok(())) {
+        Ok(Resolution::Ready(generation)) => generation,
+        Ok(Resolution::Retry) => {
+            timing::retry();
+            return py.json(&((), false)).map(Some);
+        }
+        Ok(Resolution::Unavailable) => return Ok(forward(original, args, kwargs)),
+        Err(error) if error.connection_lost(py)? => return error.raise(),
+        Err(_) => return Ok(forward(original, args, kwargs)),
+    };
+    let view = py.module("copy")?.method("copy", &[&store])?;
+    let _scope = generation.reads.configure(&view, verb)?;
+    let options = py.dict()?;
+    options.method("__setitem__", &[&py.text("store")?, &view])?;
+    Ok(forward(original, args, options.value))
 }

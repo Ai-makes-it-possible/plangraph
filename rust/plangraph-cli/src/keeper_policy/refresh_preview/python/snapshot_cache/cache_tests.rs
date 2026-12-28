@@ -14,6 +14,7 @@ fn generation(head: Head, reader_start: Instant) -> Generation {
         file: vec![b'f'; 1024],
         signature: None,
         views: Views::default(),
+        reads: Default::default(),
     }
 }
 

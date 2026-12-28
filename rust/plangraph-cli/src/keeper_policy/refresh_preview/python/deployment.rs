@@ -116,13 +116,23 @@ pub(in super::super) fn installed(py: &Python, store: &Object<'_>) -> Result<boo
     select(py, store, INSTALLED, &[])
 }
 
-/// Identify the deployment rows a cached snapshot was built from; `None` before the migration.
+/// Identify deployment and train changes that may not have an event; `None` before the migration.
 /// `value` runs one statement and returns its single text value with the caller's own errors.
 pub(super) fn mark<E>(
     mut value: impl FnMut(&str) -> std::result::Result<String, E>,
 ) -> std::result::Result<Option<String>, E> {
-    if value(INSTALLED)? != "true" {
-        return Ok(None);
+    match value(
+        "SELECT CASE WHEN to_regclass('keeper_snapshot_read_revision') IS NOT NULL THEN 'revision'
+        WHEN to_regclass('keeper_current_deployment') IS NOT NULL THEN 'legacy' ELSE 'absent' END",
+    )?
+    .as_str()
+    {
+        "revision" => return value(
+            "SELECT 'read:' || revision::text FROM keeper_snapshot_read_revision WHERE singleton",
+        )
+        .map(Some),
+        "legacy" => (),
+        _ => return Ok(None),
     }
     // Each committed row version has its own (ctid, xmin), so the hash sum moves with every
     // insert, update and delete. The audit table misses the edge triggers and direct updates.
