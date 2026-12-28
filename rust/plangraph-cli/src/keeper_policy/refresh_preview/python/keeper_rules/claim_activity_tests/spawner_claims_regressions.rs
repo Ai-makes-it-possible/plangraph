@@ -57,17 +57,6 @@ fn postgres_spawner_login_disabled_keeps_stored_claim_fenced() {
     );
 }
 
-#[test]
-fn spawner_login_disabled_keeps_stored_claim_fenced() {
-    let Some(py) = super::interpreter_for(
-        module_path!(),
-        "spawner_login_disabled_keeps_stored_claim_fenced",
-    ) else {
-        return;
-    };
-    disabled_fences(&Fixture::unbound(&py));
-}
-
 fn restore_claim(fixture: &Fixture<'_>, login: &Object<'_>) {
     let py = fixture.py;
     fixture.store.method("_append", &[
@@ -158,20 +147,24 @@ fn disabled_fences(fixture: &Fixture<'_>) {
         .contains("role 'spawner' may not"));
 }
 
+/// Preserve ordinary merge locks and landing authorization on PostgreSQL.
 #[test]
 fn spawner_merge_locks_and_landing_stages_use_main_authorization() {
-    let Some(py) = super::interpreter_for(
+    with_postgres(
         module_path!(),
         "spawner_merge_locks_and_landing_stages_use_main_authorization",
-    ) else {
-        return;
-    };
-    let fixture = Fixture::unbound(&py);
-    super::start_spawner_claims(&py);
-    let login = spawner(&fixture);
+        exercise_merge_locks_and_landing_stages,
+    );
+}
+
+/// Exercise lock fencing and landing stages before and after a run-bound claim.
+fn exercise_merge_locks_and_landing_stages(fixture: &Fixture<'_>) {
+    let py = fixture.py;
+    super::start_spawner_claims(py);
+    let login = spawner(fixture);
     let lock = |extra, body: Value| {
         super::dispatch_extra(
-            &fixture,
+            fixture,
             &login,
             "_request_write",
             &[&py.text("locks").unwrap(), &py.json(&body).unwrap()],
@@ -196,15 +189,15 @@ fn spawner_merge_locks_and_landing_stages_use_main_authorization() {
         let mut stage = json!({"action":"stage","key":KEY,"repo":"example/repo","batch_key":KEY,
             "stage":"review","attempt":attempt,"head":"a".repeat(40),"started_at_ms":1,"ended_at_ms":2});
         assert_eq!(
-            write(&fixture, &login, "land", stage.clone()).unwrap()["attempt"],
+            write(fixture, &login, "land", stage.clone()).unwrap()["attempt"],
             attempt
         );
         stage["action"] = json!("timeline");
-        assert!(write(&fixture, &login, "land", stage)
+        assert!(write(fixture, &login, "land", stage)
             .unwrap_err()
             .contains("forbidden"));
         if attempt == 1 {
-            claim(&fixture, &login);
+            claim(fixture, &login);
         }
     }
 }
@@ -264,18 +257,6 @@ fn postgres_spawner_login_cannot_manage_a_workers_claim() {
         "postgres_spawner_login_cannot_manage_a_workers_claim",
         foreign_claims,
     );
-}
-
-/// Refuse renewal and release of other logins' claims on SQLite.
-#[test]
-fn sqlite_spawner_login_cannot_manage_other_logins_claims() {
-    let Some(py) = super::interpreter_for(
-        module_path!(),
-        "sqlite_spawner_login_cannot_manage_other_logins_claims",
-    ) else {
-        return;
-    };
-    foreign_claims(&Fixture::unbound(&py));
 }
 
 /// A live spawner run has no lease rights over an item held by another login.
@@ -500,15 +481,14 @@ fn postgres_spawner_login_configured_dispatcher_cannot_reconcile_run_bound_item(
     );
 }
 
+/// The dispatcher also reaches the stored claim fence when issuance is disabled.
 #[test]
 fn spawner_login_disabled_dispatcher_cannot_reconcile_run_bound_item() {
-    let Some(py) = super::interpreter_for(
+    with_postgres(
         module_path!(),
         "spawner_login_disabled_dispatcher_cannot_reconcile_run_bound_item",
-    ) else {
-        return;
-    };
-    check_configured_dispatcher(&Fixture::unbound(&py), false);
+        |fixture| check_configured_dispatcher(fixture, false),
+    );
 }
 
 fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {

@@ -6,6 +6,7 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     os::unix::fs::OpenOptionsExt,
+    sync::mpsc,
     time::Duration,
 };
 
@@ -108,16 +109,20 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
     let Some(database) = keeper_postgres::command() else {
         return;
     };
-    if loopback().is_none() {
+    let Some(listener) = loopback() else {
         return;
-    }
+    };
     let root = tempfile::tempdir().unwrap();
+    // Keeper's lane guard needs a known branch inventory for demo. Give that
+    // checkout no remote so claim preflight stays local.
+    let keeper_repo = git_test_support::main_checkout();
     let config = root.path().join("keeper.json");
     let ready = root.path().join("ready.json");
     let cursor = root.path().join("cursor.json");
     let schema = pg_worker_core::run::record::new_run_id().replace('-', "_");
     let settings = json!({
-        "bind":"127.0.0.1:0","pg_schema":schema,"spawner_claims_enabled":true
+        "bind":"127.0.0.1:0","pg_schema":schema,"spawner_claims_enabled":true,
+        "repos":{"demo":{"path":keeper_repo.path(),"ref":"refs/remotes/origin/main"}}
     });
     let file = fs::OpenOptions::new()
         .create_new(true)
@@ -188,29 +193,46 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
         .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
         .build()
         .into();
     let authorization = format!("Bearer {router}");
-    let show = |url: &str| -> Value {
-        let mut response = agent
-            .get(format!("{url}/v1/show?key={ITEM}&fmt=json"))
+    let show = |url: &str| {
+        let path = format!("/v1/show?key={ITEM}&fmt=json");
+        let response = agent
+            .get(format!("{url}{path}"))
             .header("Authorization", &authorization)
-            .call()
-            .unwrap();
-        serde_json::from_reader(response.body_mut().as_reader()).unwrap()
+            .call();
+        KeeperReply::read(path, response)
     };
-    let definition = json!({"items":[{"project":"demo","id":"ONE","title":"Fixture",
-            "description":"Why: test an acquisition.\nHow: run a batch.",
-            "done_criteria":"The original lease was returned."}]});
-    agent
-        .post(format!("{url}/v1/create_items?fmt=json"))
+    // Keeper validates reachability to a goal when it creates the lane.
+    let definition = json!({"items":[{
+        "project":"demo","id":"ONE","kind":"lane","title":"Fixture batch lane",
+        "review_tier":"standard","description":"Why: exercise a batch lease.\nHow: run the batch across a restart.",
+        "done_criteria":"The original lease was returned."
+    }, {
+        "project":"demo","id":"GOAL","kind":"goal","title":"Verify the batch lifecycle",
+        "description":"Why: verify lease maintenance.\nHow: complete the fixture lane.",
+        "depends_on":[ITEM]
+    }]});
+    let create = "/v1/create_items?fmt=json";
+    let response = agent
+        .post(format!("{url}{create}"))
         .header("Authorization", &authorization)
         .header("Content-Type", "application/json")
-        .send(definition.to_string())
-        .unwrap();
+        .send(definition.to_string());
+    let created = KeeperReply::read(create.into(), response);
+    assert_eq!(
+        created.expect_json(200)["created"],
+        json!([ITEM, "demo:GOAL"]),
+        "{created}"
+    );
     let repo = seed_batch(root.path());
-    run_phase(root.path(), &runtime, &url, "claim");
-    run_phase(root.path(), &runtime, &url, "competing");
+    let run = |url: &str, phase| {
+        run_phase_recording(root.path(), &runtime, &listener, &agent, url, phase);
+    };
+    run(&url, "claim");
+    run(&url, "competing");
     daemon.stop().unwrap();
     fs::remove_file(&ready).unwrap();
     let mut disabled = settings;
@@ -218,7 +240,7 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
     fs::write(&config, disabled.to_string()).unwrap();
     let (mut daemon, url) = start_daemon();
 
-    let worker = admin(&[
+    admin(&[
         "add-principal",
         "fixture-writer",
         "--role",
@@ -226,45 +248,52 @@ fn postgres_spawner_batch_claims_renews_and_releases_after_restart() {
         "--projects",
         "demo",
     ]);
-    drop(worker);
+    let admission = chain_record::read::<Admission>(&root.path().join("state"), RUN)
+        .unwrap()
+        .unwrap();
+    assert!(
+        admission.detail.run_bound,
+        "expected a run-bound admission for {RUN}"
+    );
+    let epoch = admission.detail.epochs[ITEM];
     for (verb, body) in [
         ("delegate", json!({"key":ITEM,"worker":"fixture-writer"})),
         (
             "add_evidence",
-            json!({"key":ITEM,"epoch":1,"kind":"decision","ref":{"id":"D-1"}}),
+            json!({"key":ITEM,"epoch":epoch,"kind":"decision","ref":{"id":"D-1"}}),
         ),
         (
             "heartbeat",
-            json!({"key":ITEM,"epoch":1,"run_id":OTHER_RUN}),
+            json!({"key":ITEM,"epoch":epoch,"run_id":OTHER_RUN}),
         ),
     ] {
-        let result = agent
-            .post(format!("{url}/v1/{verb}?fmt=json"))
+        let path = format!("/v1/{verb}?fmt=json");
+        let response = agent
+            .post(format!("{url}{path}"))
             .header("Authorization", format!("Bearer {login}"))
             .header("Content-Type", "application/json")
             .send(body.to_string());
-        assert!(
-            matches!(result, Err(ureq::Error::StatusCode(403))),
-            "{verb}: {result:?}"
-        );
+        KeeperReply::read(path, response).expect_json(403);
     }
-    let admission = chain_record::read::<Admission>(&root.path().join("state"), RUN)
-        .unwrap()
-        .unwrap();
-    let before = show(&url);
-    assert_eq!(before["epoch"], admission.detail.epochs[ITEM]);
-    let lease = |item: &Value| {
-        chrono::DateTime::parse_from_rfc3339(item["lease_until"].as_str().unwrap()).unwrap()
+    let lease = |reply: &KeeperReply| {
+        let item = reply.expect_json(200);
+        assert_eq!(item["epoch"], epoch, "{reply}");
+        item["lease_until"]
+            .as_str()
+            .and_then(|lease| chrono::DateTime::parse_from_rfc3339(lease).ok())
+            .unwrap_or_else(|| panic!("missing or invalid lease_until: {reply}"))
     };
+    let before = show(&url);
+    let before_lease = lease(&before);
     // Keeper records leases at whole-second resolution.
     std::thread::sleep(Duration::from_secs(1));
-    run_phase(root.path(), &runtime, &url, "renew");
+    run(&url, "renew");
     let renewed = show(&url);
-    assert_eq!(renewed["epoch"], admission.detail.epochs[ITEM]);
-    assert!(lease(&renewed) > lease(&before), "{before} -> {renewed}");
-    run_phase(root.path(), &runtime, &url, "release");
+    assert!(lease(&renewed) > before_lease, "{before} -> {renewed}");
+    run(&url, "release");
     drop(repo);
-    assert_eq!(show(&url)["state"], "open");
+    let released = show(&url);
+    assert_eq!(released.expect_json(200)["state"], "open", "{released}");
     daemon.stop().unwrap();
 }
 
@@ -431,25 +460,146 @@ fn seed_batch(root: &Path) -> tempfile::TempDir {
     repo
 }
 
-fn run_phase(root: &Path, environment: &Command, url: &str, phase: &str) {
+/// Launch an isolated phase with the configured fixture login and endpoint.
+fn phase_command(root: &Path, environment: &Command, url: &str, phase: &str) -> Command {
     let mut command = child(phase);
     crate::test_python::copy_command_env(environment, &mut command);
-    let output = execute(command.env("PG_URL", url).env(ROOT, root));
+    command.env("PG_URL", url).env(ROOT, root);
+    command
+}
+
+/// Require the isolated child to have run exactly the requested phase.
+fn run_phase(root: &Path, environment: &Command, url: &str, phase: &str) {
+    let output = execute(&mut phase_command(root, environment, url, phase));
     let report = String::from_utf8_lossy(&output.stdout);
     assert!(report.contains("1 passed"), "{phase}: {report}");
 }
 
-/// Keep command timeouts and child cleanup local to the fixture.
-fn execute(command: &mut Command) -> std::process::Output {
-    let output = test_process::execute(
+/// Keep each real Keeper response available when the client drops HTTP details.
+fn run_phase_recording(
+    root: &Path,
+    environment: &Command,
+    listener: &TcpListener,
+    agent: &ureq::Agent,
+    keeper: &str,
+    phase: &str,
+) {
+    listener.set_nonblocking(true).unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let command = phase_command(root, environment, &endpoint, phase);
+    let (output, replies) = std::thread::scope(|scope| {
+        let (running, stop) = mpsc::channel::<()>();
+        let relay = scope.spawn(move || {
+            let mut replies = Vec::new();
+            loop {
+                match listener.accept() {
+                    Ok((stream, _)) => replies.push(forward_request(stream, agent, keeper)),
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if stop.recv_timeout(Duration::from_millis(10))
+                            != Err(mpsc::RecvTimeoutError::Timeout)
+                        {
+                            return replies;
+                        }
+                    }
+                    Err(error) => panic!("accept Keeper request: {error}"),
+                }
+            }
+        });
+        let output = capture(&command);
+        drop(running);
+        (output, relay.join().unwrap())
+    });
+    let transcript = replies
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join("\n");
+    let output = output.unwrap_or_else(|error| panic!("{phase}: {error}\n{transcript}"));
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success()
+            && stdout.contains("1 passed")
+            && !replies.is_empty()
+            && replies.iter().all(|reply| reply.status == 200),
+        "{phase}: {}\n{stdout}\n{}\n{transcript}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Forward the actual JSON requests, including login and retry headers, to Keeper.
+fn forward_request(stream: TcpStream, agent: &ureq::Agent, keeper: &str) -> KeeperReply {
+    let (request, mut stream) = LeaseRequest::read(stream);
+    let mut upstream = ureq::http::Request::builder()
+        .method(request.method.as_str())
+        .uri(format!("{keeper}{}", request.path));
+    for (name, value) in request.headers {
+        upstream = upstream.header(name.as_str(), value.as_str());
+    }
+    let response = agent.run(upstream.body(request.body).unwrap());
+    let reply = KeeperReply::read(request.path, response);
+    let reason = ureq::http::StatusCode::from_u16(reply.status)
+        .unwrap()
+        .canonical_reason()
+        .unwrap_or("");
+    // A timed-out client may close its socket before a reply arrives. Keep the reply either way.
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        reply.status,
+        reply.body.len(),
+        reply.body
+    );
+    reply
+}
+
+struct KeeperReply {
+    path: String,
+    status: u16,
+    body: String,
+}
+
+impl KeeperReply {
+    /// Read the body before asserting on the status so a refusal carries its reason.
+    fn read(path: String, response: Result<ureq::http::Response<ureq::Body>, ureq::Error>) -> Self {
+        let mut response = response.unwrap_or_else(|error| panic!("{path}: {error}"));
+        let status = response.status().as_u16();
+        let body = response
+            .body_mut()
+            .read_to_string()
+            .unwrap_or_else(|error| panic!("{path}: HTTP {status}: cannot read body: {error}"));
+        Self { path, status, body }
+    }
+
+    /// Check both the HTTP result and the format of the response payload.
+    fn expect_json(&self, status: u16) -> Value {
+        assert_eq!(self.status, status, "{self}");
+        serde_json::from_str(&self.body).unwrap_or_else(|error| panic!("{self}: {error}"))
+    }
+}
+
+impl std::fmt::Display for KeeperReply {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(output, "{}: HTTP {}: {}", self.path, self.status, self.body)
+    }
+}
+
+/// Collect both child streams before interpreting its test result.
+fn capture(command: &Command) -> std::io::Result<std::process::Output> {
+    test_process::execute(
         command,
         Instant::now() + Duration::from_secs(35),
         Streams::Capture,
     )
-    .unwrap();
+}
+
+/// Keep command timeouts and child cleanup local to the fixture.
+fn execute(command: &mut Command) -> std::process::Output {
+    let output = capture(command).unwrap();
     assert!(
         output.status.success(),
-        "{}\n{}",
+        "{}\n{}\n{}",
+        output.status,
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
@@ -484,8 +634,15 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             }
             Err(error) => panic!("accept lease fixture request: {error}"),
         };
-        let (verb, body, mut stream) = read_request(stream);
-        let response = match verb.as_str() {
+        let (request, mut stream) = LeaseRequest::read(stream);
+        let verb = request
+            .path
+            .split('?')
+            .next()
+            .unwrap()
+            .strip_prefix("/v1/")
+            .unwrap();
+        let response = match verb {
             "health" => json!({"claim_preflight_s":5}),
             "show" => json!({"work_exists":{"lanes":[]}}),
             "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
@@ -500,47 +657,62 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             _ => panic!("unexpected fixture request {verb}"),
         }
         .to_string();
-        if let Some(body) = body {
-            writes.push((verb, body));
+        if !request.body.is_empty() {
+            writes.push((verb.into(), serde_json::from_slice(&request.body).unwrap()));
         }
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
     }
     writes
 }
 
-/// Read the serialized JSON body and route from one actual HTTP request.
-fn read_request(stream: TcpStream) -> (String, Option<Value>, TcpStream) {
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .unwrap();
-    let mut request = BufReader::new(stream);
-    let mut line = String::new();
-    request.read_line(&mut line).unwrap();
-    let verb = line
-        .split_whitespace()
-        .nth(1)
-        .unwrap()
-        .split('?')
-        .next()
-        .unwrap()
-        .strip_prefix("/v1/")
-        .unwrap()
-        .to_owned();
-    let mut length = 0;
-    loop {
-        line.clear();
-        assert!(request.read_line(&mut line).unwrap() > 0);
-        if line == "\r\n" {
-            break;
-        }
-        if let Some((key, value)) = line.split_once(':') {
-            if key.eq_ignore_ascii_case("content-length") {
-                length = value.trim().parse().unwrap();
+struct LeaseRequest {
+    method: String,
+    path: String,
+    headers: Vec<(String, String)>,
+    body: Vec<u8>,
+}
+
+impl LeaseRequest {
+    /// Read one request from the native Keeper client or the snapshot reader.
+    fn read(stream: TcpStream) -> (Self, TcpStream) {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = BufReader::new(stream);
+        let mut line = String::new();
+        request.read_line(&mut line).unwrap();
+        let mut parts = line.split_whitespace();
+        let method = parts.next().unwrap().to_owned();
+        let path = parts.next().unwrap().to_owned();
+        let mut headers = Vec::new();
+        let mut length = 0;
+        loop {
+            line.clear();
+            assert!(request.read_line(&mut line).unwrap() > 0);
+            if line == "\r\n" {
+                break;
+            }
+            let (name, value) = line.split_once(':').unwrap();
+            let value = value.trim();
+            let name = name.to_ascii_lowercase();
+            match name.as_str() {
+                "content-length" => length = value.parse().unwrap(),
+                "authorization" | "content-type" | "idempotency-key" => {
+                    headers.push((name, value.to_owned()));
+                }
+                _ => {}
             }
         }
+        let mut body = vec![0; length];
+        request.read_exact(&mut body).unwrap();
+        (
+            Self {
+                method,
+                path,
+                headers,
+                body,
+            },
+            request.into_inner(),
+        )
     }
-    let mut bytes = vec![0; length];
-    request.read_exact(&mut bytes).unwrap();
-    let body = (!bytes.is_empty()).then(|| serde_json::from_slice(&bytes).unwrap());
-    (verb, body, request.into_inner())
 }

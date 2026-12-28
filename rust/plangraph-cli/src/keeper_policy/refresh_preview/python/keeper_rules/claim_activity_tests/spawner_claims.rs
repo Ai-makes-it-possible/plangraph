@@ -269,7 +269,7 @@ fn spawner_login_native_client_serializes_the_run_id() {
 #[path = "spawner_claims_dispatch.rs"]
 mod dispatch_tests;
 
-/// Run the same production dispatch against the disposable PostgreSQL Keeper fixture.
+/// Exercise run-bound claims through the production PostgreSQL Keeper dispatch.
 #[test]
 fn postgres_spawner_login_claims_and_fences_its_run() {
     with_postgres(
@@ -277,17 +277,6 @@ fn postgres_spawner_login_claims_and_fences_its_run() {
         "postgres_spawner_login_claims_and_fences_its_run",
         exercise,
     );
-}
-
-#[test]
-fn sqlite_spawner_login_claims_and_fences_its_run() {
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "sqlite_spawner_login_claims_and_fences_its_run",
-    ) else {
-        return;
-    };
-    exercise(&Fixture::unbound(&py));
 }
 
 /// Apply the spec and predecessor checks using the production PostgreSQL schema.
@@ -339,7 +328,7 @@ fn with_postgres(module: &str, name: &str, scenario: impl FnOnce(&Fixture<'_>)) 
     scenario(&Fixture::with_conn(&py, conn, root));
 }
 
-/// Check the same lease behavior against the fixture's active backend.
+/// Check lease ownership, fencing and cleanup against the PostgreSQL fixture.
 fn exercise(fixture: &Fixture<'_>) {
     let py = fixture.py;
     start_spawner_claims(py);

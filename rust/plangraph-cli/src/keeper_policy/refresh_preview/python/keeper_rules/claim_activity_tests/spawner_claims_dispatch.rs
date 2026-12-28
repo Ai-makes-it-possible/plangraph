@@ -1,5 +1,5 @@
 use super::{
-    authenticated_login, clock, dispatch, dispatch_extra, interpreter_for, ready_routes,
+    authenticated_login, clock, dispatch, dispatch_extra, ready_routes,
     regressions::{dissent, snapshot},
     spawner, start_spawner_claims, with_postgres, Fixture, FIRST, KEY, SECOND, START,
 };
@@ -16,24 +16,12 @@ fn spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
     with_postgres(
         module_path!(),
         "spawner_login_dispatch_checks_every_registered_write_and_real_reads",
-        |fixture| exercise_dispatch(fixture, true),
+        exercise_dispatch,
     );
 }
 
-/// Run the same dispatch table using the in-memory Keeper fixture.
-#[test]
-fn sqlite_spawner_login_dispatch_checks_every_registered_write_and_real_reads() {
-    let Some(py) = interpreter_for(
-        module_path!(),
-        "sqlite_spawner_login_dispatch_checks_every_registered_write_and_real_reads",
-    ) else {
-        return;
-    };
-    exercise_dispatch(&Fixture::unbound(&py), false);
-}
-
 /// Check the exact reply and persistent claim state for every route.
-fn exercise_dispatch(fixture: &Fixture<'_>, postgres: bool) {
+fn exercise_dispatch(fixture: &Fixture<'_>) {
     let py = fixture.py;
     let clock = clock(py, fixture);
     authenticated_login(fixture, "fixture-worker", "worker", Some("codex"));
@@ -81,7 +69,7 @@ fn exercise_dispatch(fixture: &Fixture<'_>, postgres: bool) {
         "record_spawn_attempt",
     ];
     let legacy_before = legacy.map(|verb| {
-        let (body, _) = write_case(verb, &json!(1), postgres, "").unwrap();
+        let (body, _) = write_case(verb, &json!(1), "").unwrap();
         send(verb, &body)
     });
     start_spawner_claims(py);
@@ -115,7 +103,7 @@ fn exercise_dispatch(fixture: &Fixture<'_>, postgres: bool) {
     let table: Vec<String> = sorted.call(&[&writes], &[]).unwrap().decode_json().unwrap();
     let mut deviations = Vec::new();
     for verb in table {
-        let Some((body, expected)) = write_case(&verb, epoch, postgres, &lift_hash) else {
+        let Some((body, expected)) = write_case(&verb, epoch, &lift_hash) else {
             deviations.push(format!(
                 "{verb}: registered write needs a request and expectation"
             ));
@@ -173,7 +161,6 @@ fn active_lift_hash(fixture: &Fixture<'_>) -> String {
 fn write_case(
     verb: &str,
     epoch: &Value,
-    postgres: bool,
     lift_hash: &str,
 ) -> Option<(Value, Result<Value, String>)> {
     let key = || json!({"key":KEY});
@@ -259,11 +246,7 @@ fn write_case(
         "incident" => (json!({"key":KEY,"text":"fixture incident"}), ROLE),
         "ingest_host_sample" => (
             json!({"host_id":"fixture-host"}),
-            if postgres {
-                "forbidden: host ingest token required"
-            } else {
-                "unavailable: host samples require Postgres"
-            },
+            "forbidden: host ingest token required",
         ),
         "jev_outcome" | "jev_shadow" => (json!({"card":KEY}), ROLE),
         "land" => (
@@ -287,11 +270,7 @@ fn write_case(
         "migrate_descriptions" | "reap" => (json!({}), ROLE),
         "mint_host_token" | "revoke_host_token" => (
             json!({"host_id":if verb == "mint_host_token" { json!("fixture-host") } else { json!(1) }}),
-            if postgres {
-                ROLE
-            } else {
-                "unavailable: host samples require Postgres"
-            },
+            ROLE,
         ),
         "mint_run_token" => (json!({"key":KEY,"role":"writer","run_id":FIRST}), ROLE),
         "park" => (
