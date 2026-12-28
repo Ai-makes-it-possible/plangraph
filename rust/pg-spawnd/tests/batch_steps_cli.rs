@@ -399,12 +399,27 @@ exit 2
 /// A pinned live starter owns admission. Its exit leaves it available to a direct resume.
 #[test]
 fn admitted_batch_steps_resumes_before_the_first_saved_step() {
+    batch_steps_under_pressure(true);
+}
+
+/// A deferred fresh start reports a binding refusal instead of a red CI outcome.
+#[test]
+fn fresh_batch_steps_reports_cpu_refusal_with_exit_two() {
+    batch_steps_under_pressure(false);
+}
+
+/// Exercise both first activation and recovery of a saved admission on a busy host.
+fn batch_steps_under_pressure(recover: bool) {
     use pg_worker_core::{
         executable_test_support::write_private_executable,
         run::{chain_record, group_unix::proc_start_time},
     };
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
+    let proc = fixture.root().join("proc");
+    fs::create_dir_all(proc.join("pressure")).unwrap();
+    fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
+    command.env("PLANGRAPH_PROC_ROOT", proc);
     let token = fixture.root().join("token");
     fs::write(&token, "fixture-token").unwrap();
     command
@@ -439,10 +454,15 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
         ("supervisor_pid", json!(starter)),
         ("supervisor_pid_start", json!(started)),
     ] {
-        record[field] = value;
+        if recover {
+            record[field] = value;
+        }
     }
     request["card"]["admission_run_id"] = json!("run-fixture");
     request["card"]["batch_id"] = json!("batch-1");
+    if !recover {
+        request["state_root"] = json!(fixture.root());
+    }
     request["record"] = record.clone();
     fs::write(fixture.request(), request.to_string()).unwrap();
     let receipt: chain_record::Receipt<chain_record::Admission> = serde_json::from_value(json!({
@@ -460,6 +480,29 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
     assert_eq!(live.status.code(), Some(2), "{live:?}");
+    if !recover {
+        assert!(
+            String::from_utf8_lossy(&live.stderr).contains("cpu_short:"),
+            "{live:?}"
+        );
+        let refused = pg_spawnd::record_file::read_json(&path).unwrap();
+        assert_eq!(refused["status"], "refused", "{refused}");
+        assert_eq!(refused["exit_code"], 2, "{refused}");
+        assert!(!fixture.steps().exists());
+        let replay = Command::new(spawnd_env::spawnd_binary())
+            .env_clear()
+            .env("HOME", fixture.root())
+            .arg("native-writer")
+            .arg(fixture.request())
+            .output()
+            .unwrap();
+        assert_eq!(replay.status.code(), Some(2), "{replay:?}");
+        assert!(
+            String::from_utf8_lossy(&replay.stderr).contains("cpu_short:"),
+            "{replay:?}"
+        );
+        return;
+    }
     assert!(String::from_utf8_lossy(&live.stderr).contains("writer awaits its supervisor"));
     assert!(!fixture.steps().exists());
 

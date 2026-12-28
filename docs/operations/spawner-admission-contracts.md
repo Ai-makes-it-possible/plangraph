@@ -31,10 +31,11 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
-The ordinary supervisor publishes a terminal CPU refusal with exit 3. A batch
-registration returns its claim and uses exit 2 with the measured CPU code in
-its sentence. Main’s adapter reserves registration exit 3 for writer-place
-waiting.
+The ordinary supervisor samples CPU under the drive reservation lock, then
+publishes its start or a terminal CPU refusal with exit 3. The refusal carries
+the launch's status path so the feeder can settle a queued start. Batch starts
+return their claim on CPU refusal and use exit 2 with the measured CPU code in
+the error. The compatibility adapter reserves registration exit 3 for place waits.
 Batch-step cards start on the computer that receives the operator's start. If
 placement or a pin names another computer, admission saves a terminal refusal
 and tells the caller to start there. The receiving adapter also refuses cards

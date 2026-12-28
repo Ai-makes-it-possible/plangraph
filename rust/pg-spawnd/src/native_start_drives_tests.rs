@@ -235,6 +235,7 @@ fn a_native_start_counts_an_earlier_start_and_refuses_an_unreadable_record() {
     assert_eq!(refused, "disk_low: run record run-ebroken cannot be read");
 }
 
+/// Sample CPU after drive selection and before publishing, with the admission lock still held.
 /// An earlier timestamp published after another start's scan still sees its disk reservation.
 #[test]
 fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
@@ -268,6 +269,7 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             }),
         })
     };
+    let drives_selected = std::cell::Cell::new(false);
     fs::create_dir_all(late_path.parent().unwrap()).unwrap();
     fs::write(&late_path, late.to_string()).unwrap();
     reserve_drives_with(
@@ -281,7 +283,18 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             assert!(pg_worker_core::lockfile::try_lock(&lock_path)
                 .unwrap()
                 .is_none());
+            drives_selected.set(true);
             choose(others, pin, host)
+        },
+        || {
+            assert!(drives_selected.get());
+            assert!(pg_worker_core::lockfile::try_lock(&lock_path)
+                .unwrap()
+                .is_none());
+            assert!(
+                pg_spawnd::record_file::read_json(&late_path).unwrap()["cargo_build"].is_null()
+            );
+            Ok(())
         },
     )
     .unwrap();
@@ -295,7 +308,8 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             &mut early,
             None,
             state.join("early"),
-            choose
+            choose,
+            || panic!("a failed drive selection cannot publish a start"),
         )
         .unwrap_err(),
         "disk_low: fixture drive"
@@ -331,6 +345,7 @@ fn native_start_preserves_cancellation_during_reservation() {
                 build: Some(Placement::default()),
             })
         },
+        || Ok(()),
     );
     assert_eq!(result.unwrap_err(), "native startup cancelled");
     assert_eq!(pg_spawnd::record_file::read_json(&path).unwrap(), cancelled);

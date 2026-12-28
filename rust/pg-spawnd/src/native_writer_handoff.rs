@@ -342,7 +342,7 @@ pub(crate) fn failed_record(prior: &Value, reason: &str) -> Value {
     failure["status"] = json!(if capacity { "refused" } else { "failed" });
     failure["ended"] = json!(pg_worker_core::run::finalize::now());
     failure["exit_code"] = json!(if capacity {
-        crate::native_writer_cpu::EXIT_CODE
+        crate::native_writer_cpu::BATCH_EXIT_CODE
     } else {
         6
     });

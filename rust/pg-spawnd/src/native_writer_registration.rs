@@ -570,6 +570,7 @@ fn save_launch(
     mut record: Value,
 ) -> Result<Value, String> {
     crate::records::annotate_item(&mut record, card, &mut vec![]);
+    crate::records::bind_writer_paths(&mut record, card);
     if let Some(key) = record["item_key"].as_str() {
         record["item_key"] = json!(pg_worker_core::run::record::normalize_item_key(key));
     }

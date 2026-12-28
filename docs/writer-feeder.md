@@ -147,6 +147,10 @@ a continuation or another computer's listing names. An absent or damaged index o
 record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
 the index, so the first tick after an install reads every record once.
 
+The native supervisor samples CPU while holding the drive reservation lock before publishing
+the start. A CPU refusal carries the launch's status path so a feeder tick can settle a queue
+continuation as capacity and return the start budget.
+
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
 exited ends there. The program is `PLANGRAPH_LIFECYCLE_PUBLISHER`, else `pg-spawnd` on `PATH`, else

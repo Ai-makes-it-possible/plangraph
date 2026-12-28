@@ -39,6 +39,92 @@ mod admission_cutoff;
 #[cfg(target_os = "linux")]
 use admission_cutoff::local_cutoff;
 
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+#[path = "../../plangraph-cli/tests/feeder_safety_support/mod.rs"]
+mod feeder_safety_support;
+
+/// The feeder settles a queue continuation using the real supervisor's CPU refusal.
+#[cfg(target_os = "linux")]
+#[test]
+fn queued_writer_cpu_refusal_settles_the_feeder_reservation() {
+    use feeder_safety_support::{Feeder, FIXED_FACTS};
+    use pg_worker_core::run::lifecycle;
+
+    let feeder = Feeder::new("fixture-writer");
+    let mut queued = json!({"run_id":"run-queue","role":"implement","status":"queued",
+        "reason":"no_writer_place","queue_position":1,"started":1});
+    let (_, start) = feeder.feed(&queued.to_string(), FIXED_FACTS);
+    assert_eq!(start["decision"], "pending", "{start}");
+    let card: Value =
+        serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
+    queued["item_key"] = card["item_key"].clone();
+    queued["item_keys"] = card["item_keys"].clone();
+    let state = feeder.at("spawn-state");
+    let queue_path = state.join("runs/run-queue/record.json");
+    lifecycle::publish(&state, &queue_path, &queued).unwrap();
+
+    let proc = state.join("proc");
+    fs::create_dir_all(proc.join("pressure")).unwrap();
+    fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
+    let mount = state.join("build");
+    fs::create_dir(&mount).unwrap();
+    let run = state.join("runs/run-cpu");
+    let record = run.join("record.json");
+    let request = run.join("native-request.json");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        &request,
+        json!({"record_path":record, "prompt":"Fixture writer", "card":card,
+        "record":{"run_id":"run-cpu","role":"implement","run_kind":"native-codex",
+            "status":"running","started":2,"repo":state,
+            "item_key":card["item_key"],"item_keys":card["item_keys"]}})
+        .to_string(),
+    )
+    .unwrap();
+    let output = Command::new(binary::spawnd_env::spawnd_binary())
+        .env_clear()
+        .env("HOME", &state)
+        .env("PLANGRAPH_PROC_ROOT", proc)
+        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+        .env("PG_TEST_BUILD_MOUNT", &mount)
+        .arg("native-writer")
+        .arg(&request)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let refused = pg_spawnd::record_file::read_json(&record).unwrap();
+    assert_eq!(refused["status"], "refused", "{refused}");
+    assert!(refused["ended"].is_number(), "{refused}");
+    assert_eq!(
+        refused["writer_status_path"], card["writer_status_path"],
+        "{refused}"
+    );
+    assert!(refused["cargo_build"].is_null(), "{refused}");
+
+    queued["status"] = json!("completed");
+    queued["ended"] = refused["ended"].clone();
+    queued["child_run_id"] = refused["run_id"].clone();
+    lifecycle::publish(&state, &queue_path, &queued).unwrap();
+    feeder.write("runs.json", json!({"runs":[queued, refused]}).to_string());
+    for claim in ["held-11", "held-22"] {
+        fs::remove_file(feeder.at(claim)).unwrap();
+    }
+    let (_, retry) = feeder.feed(r#"{"run_id":"run-retry","status":"running"}"#, FIXED_FACTS);
+    assert_eq!(retry["decision"], "spawned", "{retry}");
+    assert_eq!(retry["item_key"], card["item_key"], "{retry}");
+    let writes = feeder.rows("backoff-writes");
+    let settled: Vec<_> = writes.iter().filter(|row| row["op"] == "settle").collect();
+    assert_eq!(settled.len(), 2, "{writes:?}");
+    for row in settled {
+        assert_eq!(row["attempt"], writes[0]["attempt"], "{row}");
+        assert_eq!(row["outcome"], "capacity", "{row}");
+        assert_eq!(row["reason"], refused["reason"], "{row}");
+    }
+    assert_eq!(writes[4]["op"], "reserve", "{writes:?}");
+    assert_ne!(writes[4]["attempt"], writes[0]["attempt"], "{writes:?}");
+}
+
 /// The verb as the Python launch boundary calls it: JSON on stdin, the card to register on stdout.
 fn lane_admit(state: &Path, prompt: &str, card: Value) -> Result<Value, String> {
     lane_admit_with(state, prompt, card, |_| {})

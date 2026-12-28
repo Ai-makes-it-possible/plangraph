@@ -17,17 +17,32 @@ use std::{
 
 /// Choose and publish the drives for `record` before another native start inventories them.
 /// Use `default` on a host with no configured work drive, and recheck the admitted build `pin`.
+/// Sample CPU here for fresh starts that have not already been sampled by registration.
 pub(super) fn reserve_drives(
     state: &Path,
     path: &Path,
     record: &mut Value,
     pin: Option<&Value>,
     default: PathBuf,
+    sample_cpu: bool,
 ) -> Result<(), String> {
-    reserve_drives_with(state, path, record, pin, default, writer_start::take_drives)
+    reserve_drives_with(
+        state,
+        path,
+        record,
+        pin,
+        default,
+        writer_start::take_drives,
+        || {
+            if sample_cpu {
+                crate::native_writer_cpu::check().map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        },
+    )
 }
 
-/// Hold the admission lock across both the inventory read and its durable reservation.
+/// Hold the admission lock across the inventory read, CPU sample and durable reservation.
 /// Propagate an interrupted reservation without recording disk pressure.
 fn reserve_drives_with(
     state: &Path,
@@ -36,10 +51,12 @@ fn reserve_drives_with(
     pin: Option<&Value>,
     default: PathBuf,
     take: impl FnOnce(&[Unbuilt], Option<&Placement>, &str) -> io::Result<Drives>,
+    check_cpu: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let _admission = writer_admission_lock(state)
         .map_err(|error| format!("disk_low: writer admission lock: {error}"))?;
     let (cwd, placement) = start_drives_with(state, record, pin, default, take)?;
+    check_cpu()?;
     record["cwd"] = json!(cwd);
     record["cargo_build"] = json!(placement);
     super::commands::mark_process(record);

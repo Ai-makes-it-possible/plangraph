@@ -16,6 +16,9 @@ A local batch that takes its own claim records its revision from the live Keeper
 The admission records the epochs the launcher acquired and reserves time to return
 them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
 use the existing lane guard and retain responsibility for their leases.
+When a queued writer reaches the destination and CPU admission refuses it, the
+child receipt carries the feeder launch's status path. The feeder follows the
+queue's child run ID and can return the reserved start to the item.
 
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.

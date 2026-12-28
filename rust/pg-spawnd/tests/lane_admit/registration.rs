@@ -41,6 +41,7 @@ esac
     write_private_executable(
         state.join("curl"),
         r#"#!/bin/sh
+cat >/dev/null
 for arg do target=$arg; done
 case "$target" in
 */show) printf '%s' '{"work_exists":{"lanes":[]}}';;
@@ -121,9 +122,24 @@ fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     assert_eq!(released.common.state, "released");
 
     pressure("19.99");
-    let admitted = start("run-retry", false).unwrap();
+    let admitted = start("run-retry", true).unwrap();
     assert_eq!(admitted["registration"][0]["run_id"], "run-retry");
     assert_eq!(admitted["registration"][1], true);
+    assert_eq!(admitted["handed_off"], true, "{admitted}");
+    let run = state.join("runs/run-retry");
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    loop {
+        let row = pg_spawnd::record_file::read_json(&run.join("record.json")).unwrap();
+        if !row["ended"].is_null() {
+            assert_eq!(
+                row["reason"],
+                "native batch request missing ci_class_command"
+            );
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "{row}");
+        std::thread::sleep(Duration::from_millis(20));
+    }
     assert_eq!(
         std::fs::read_to_string(root.join("token.claimed")).unwrap(),
         "demo:ONE\ndemo:ONE\n"
@@ -149,6 +165,8 @@ fn main_python_reports_cpu_refusals_without_queueing() {
     let proc = root.join("proc");
     std::fs::create_dir_all(proc.join("pressure")).unwrap();
     std::fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
+    let mount = root.join("build");
+    std::fs::create_dir(&mount).unwrap();
     let mut command = test_python::command();
     local_lane_environment(&mut command);
     keeper_environment(&mut command, root, "demo:ONE");
@@ -157,6 +175,11 @@ fn main_python_reports_cpu_refusals_without_queueing() {
         .env("PYTHONPATH", super::cargo_manifest::manifest_dir().join("../../src"))
         .env("XDG_CONFIG_HOME", root.join("config"))
         .env("PLANGRAPH_PROC_ROOT", proc)
+        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+        .env("PG_TEST_BUILD_MOUNT", &mount)
+        .env_remove("PLANGRAPH_BUILD_DRIVE_POLICY")
+        .env_remove("PLANGRAPH_WORKTREE_MOUNTS")
+        .env_remove("PLANGRAPH_WORKTREE_DRIVE_POLICY")
         .env("PLANGRAPH_HOST_NAME", "fixture")
         .env_remove("PLANGRAPH_PLACED_HOST")
         .env_remove("PLANGRAPH_PLACEMENT_REASON")

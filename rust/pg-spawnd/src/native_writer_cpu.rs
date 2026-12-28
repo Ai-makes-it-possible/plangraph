@@ -2,6 +2,7 @@
 use pg_worker_core::admission::{writer_capacity_reason, StartCpuRefusal, CPU_LOAD, CPU_SHORT};
 
 pub(crate) const EXIT_CODE: i32 = 3;
+pub(crate) const BATCH_EXIT_CODE: i32 = 2;
 
 /// Recover the stable CPU code from a refusal carried through a text boundary.
 pub(crate) fn reason(message: &str) -> Option<&'static str> {

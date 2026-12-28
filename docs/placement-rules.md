@@ -522,10 +522,9 @@ both limits. An unreadable or malformed pressure file gives a `cpu_short`
 refusal with its read or parse error. Review and research keep their limits.
 
 The caller receives the typed code and measured reason immediately. Ordinary
-supervisors exit 3. Batch registration exits 2 because the compatibility adapter
-uses registration exit 3 for place waiting. The batch launcher returns any claim
-it acquired for the start. The feeder backs off on both codes and a saved run
-can resume under CPU pressure.
+supervisors exit 3. Batch starts exit 2 and return any claim they acquired for
+the start. The feeder backs off on both CPU reason codes. A saved admission can
+resume under CPU pressure, including before the first batch step is saved.
 
 ## Home folders
 

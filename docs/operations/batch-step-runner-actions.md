@@ -9,7 +9,8 @@ The `claim` step verifies `chain/admission.json` and the current epochs before w
 The local adapter supplies a monotonic cutoff for registration, including replays.
 The batch launcher takes one CPU sample before an immediate start and returns
 its claim if the sample refuses. An explicit fresh start after registration
-takes its own sample. Replaying an admitted registration uses the saved admission.
+takes its own sample under the drive reservation lock before publishing the start.
+Recovery of a saved admission uses that admission even before the first saved step.
 An explicit supervisor checks the cutoff while waiting for the journal and after
 publishing ownership. Expiry fences the start and returns its saved grants.
 An absent, unreadable or expired cutoff refuses the request before checking lanes or taking grants.
