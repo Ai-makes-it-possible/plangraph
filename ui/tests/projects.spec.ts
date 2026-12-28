@@ -180,7 +180,7 @@ test("wide-screen wishes block keyboard access to the covered panel", async ({ a
   const wish = item("alpha", "WISH-LABEL", "open", "SCREENS")
   const gate = item("plangraph", "OWNER-WISHES", "open", "BOX", [wish.key])
   app.files["plan.json"] = plan([...items, wish, gate])
-  for (const [selection, label] of [["phase=SCREENS", "Close the phase"], ["item=A-5", "Close the item"]] as const) {
+  for (const [selection, label] of [["phase=SCREENS", "Close the list"], ["item=A-5", "Close the item"]] as const) {
     await app.open(`#/project/alpha?${selection}`)
     const panel = page.getByTestId("panel")
     const coveredClose = panel.getByLabel(label)
