@@ -131,8 +131,7 @@ A pool slot's lease record names the holder's process id and, on Linux, its proc
 A process id from another namespace, for example that of a sandboxed caller, says nothing here,
 so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
 and once it is free the record is removed and hygiene treats the slot as idle.
-Linux hygiene reads the lease from a bounded regular-file descriptor and keeps
-the target if the record cannot be read safely.
+Linux hygiene reads the lease from a bounded regular-file descriptor and keeps the target if that fails.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -162,9 +161,8 @@ filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
 
-The inventory reports explicit target arguments on running Cargo and rustc
-processes alongside both Cargo target environment variables. Drive pressure still
-requires readable evidence from live session helpers owned by the cleanup account.
+The inventory reports explicit target arguments on running Cargo and rustc processes alongside both Cargo target
+environment variables. Drive pressure still requires readable evidence from the account's live session helpers.
 
 ### Temporary filesystem quota cleanup
 
@@ -269,8 +267,7 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 The hand-writer reaper requires the site list and at least one observed process
 working directory for both clones and Cargo caches.
 See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
-Disk hygiene also reports and reclaims idle hand-writer caches per pressured
-device, using its preview and apply controls.
+Disk hygiene also reports and reclaims idle hand-writer caches per pressured device, in preview and apply mode.
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
