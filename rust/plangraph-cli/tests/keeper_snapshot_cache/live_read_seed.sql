@@ -33,7 +33,7 @@ SELECT n,'demo','| D-'||n||' | fixture | Fixture decision for demo:K'||n||'. |',
 
 -- The close writer uses the same proof in evidence and in the deployment projection.
 CREATE TEMP TABLE fixture_landings ON COMMIT DROP AS
-SELECT 'demo:K'||n AS key, lpad(to_hex(n),40,'0') AS head,
+SELECT n, 'demo:K'||n AS key, lpad(to_hex(n),40,'0') AS head,
        lpad(to_hex(n+10000),40,'0') AS merge_sha,
        jsonb_build_object('pr',n,'head',lpad(to_hex(n),40,'0'),
                           'merge_sha',lpad(to_hex(n+10000),40,'0'),
