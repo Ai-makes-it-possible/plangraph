@@ -47,16 +47,19 @@ fn one() -> Fixture {
 #[test]
 fn a_local_answer_is_used_again_for_thirty_minutes() {
     let mut fixture = one();
-    let calls = |fixture: &mut Fixture, now| {
+    let calls = |fixture: &mut Fixture, now, act| {
         fixture.now = now;
         let before = fixture.python_calls.load(Ordering::SeqCst);
-        let record = fixture.run(false).unwrap();
+        let record = fixture
+            .run_selected(act, super::handover::Selection::Pull(2), false)
+            .unwrap();
         assert!(refusals(&record, 1).is_empty(), "{record}");
         fixture.python_calls.load(Ordering::SeqCst) - before
     };
-    let first = calls(&mut fixture, 1_000);
-    let again = calls(&mut fixture, 1_000 + 1_799);
-    let later = calls(&mut fixture, 1_000 + 1_800);
+    let first = calls(&mut fixture, 1_000, true);
+    // A shadow tick can reuse the act tick's cached check without updating the cache.
+    let again = calls(&mut fixture, 1_000 + 1_799, false);
+    let later = calls(&mut fixture, 1_000 + 1_800, false);
     // The keeper's family names are asked each tick; the writers of the head are not.
     assert!(again < first, "{first} {again}");
     assert_eq!(later, first);
@@ -72,7 +75,7 @@ fn a_local_answer_is_used_again_for_thirty_minutes() {
         .status()
         .unwrap();
     assert!(moved.success());
-    assert_eq!(calls(&mut fixture, 1_000 + 1_801), first);
+    assert_eq!(calls(&mut fixture, 1_000 + 1_801, false), first);
 }
 
 #[test]

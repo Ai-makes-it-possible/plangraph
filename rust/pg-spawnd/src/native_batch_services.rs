@@ -1,16 +1,16 @@
-//! The batch's existing Keeper CLI and exact-tuple executable provider boundaries.
+//! The batch's Keeper claim and lease operations.
 use pg_worker_core::{
-    batch_steps::{CiClass, Claim, Classification, TrainJoin},
+    batch_steps::Claim,
     run::{
         chain_record::{self, Admission, Receipt},
         record_io::atomic_write_private,
     },
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
     time::{Duration, Instant},
 };
@@ -43,38 +43,20 @@ enum ClaimRecord {
 
 pub(super) struct Services {
     pub(super) repo: String,
-    pub(super) batch: String,
     pub(super) base: String,
     pub(super) run_id: String,
     pub(super) repo_dir: PathBuf,
     pub(super) tool_path: String,
     pub(super) claim_path: PathBuf,
-    pub(super) ci: PathBuf,
-    pub(super) train: PathBuf,
 }
 
 fn key(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
-fn provider_command(program: &Path, directory: &Path, tools: &str) -> Command {
-    let mut command = Command::new(program);
-    command
-        .current_dir(directory)
-        .env("PATH", tools)
-        .env_remove("GH_REPO");
-    command
-}
-
-fn invoke(
-    command: Command,
-    timeout: u64,
-    input: Option<&Value>,
-    label: &str,
-) -> Result<(i32, Value), String> {
-    let input = input.map(Value::to_string);
+fn invoke(command: Command, timeout: u64, label: &str) -> Result<(i32, Value), String> {
     let (code, bytes, diagnostic) =
-        crate::adapter::run_command_input(command, Duration::from_secs(timeout), input.as_deref())
+        crate::adapter::run_command(command, Duration::from_secs(timeout))
             .map_err(|error| format!("{label}: {}", error.into_error_data().message))?;
     decode_response(code, &bytes, &diagnostic, label)
 }
@@ -87,7 +69,7 @@ fn invoke_keeper(
     label: &str,
 ) -> Result<(i32, Value), String> {
     let Some(end) = deadline else {
-        return invoke(command, timeout, None, label);
+        return invoke(command, timeout, label);
     };
     let end = end.min(Instant::now() + Duration::from_secs(timeout));
     command.stdin(std::process::Stdio::null());
@@ -105,7 +87,7 @@ fn invoke_keeper(
     )
 }
 
-/// Decode the Keeper or provider response without dropping the refusal diagnostic.
+/// Decode the Keeper response without dropping the refusal diagnostic.
 fn decode_response(
     code: i32,
     bytes: &[u8],
@@ -142,27 +124,16 @@ fn current_lease(row: &Value) -> bool {
         .is_some_and(|until| until > chrono::Utc::now())
 }
 
-fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), String> {
-    for (field, value) in request.as_object().expect("typed request") {
-        if response.get(field) != Some(value) {
-            return Err(format!("{label}: response does not match {field}"));
-        }
-    }
-    Ok(())
-}
-
 impl Services {
     pub(super) fn new_claim_request() -> String {
         key(&pg_worker_core::run::record::new_run_id())
     }
 
-    fn command(&self, path: &Path) -> Command {
-        provider_command(path, &self.repo_dir, &self.tool_path)
-    }
-
     fn keeper(&self, verb: &str) -> Command {
-        let mut command = self.command(Path::new("pg"));
+        let mut command = Command::new("pg");
         command
+            .current_dir(&self.repo_dir)
+            .env("PATH", &self.tool_path)
             .args([verb, "--json"])
             .env_remove("PG_IDEMPOTENCY_KEY")
             .env_remove("PG_EPOCH");
@@ -182,6 +153,11 @@ impl Services {
 
     /// Validate the launcher receipt or use the standalone runner's existing claim checkpoint.
     pub(super) fn claim(&self, items: &[String]) -> Result<Claim, String> {
+        self.claim_until(items, None)
+    }
+
+    /// Check standalone ownership within the supplied deadline before changing the saved grant.
+    fn claim_until(&self, items: &[String], deadline: Option<Instant>) -> Result<Claim, String> {
         if let Some(admission) = self.read_admission()? {
             if admission.common.state != "admitted" {
                 return Err("launcher claim has been released".into());
@@ -197,19 +173,24 @@ impl Services {
             Some(ClaimRecord::Refused) => return Err("batch claim previously refused".into()),
             None => self.claim_standalone(items)?,
         };
-        // Keeper can replay the original grant response after those epochs were returned.
-        self.verify(items, &grants)?;
-        if needs_checkpoint {
+        // An incomplete or unreachable heartbeat leaves ownership unknown. Keep the saved
+        // grant (or the original request key) so the next attempt asks about the same epochs.
+        let live = self.renewed_grants(items, &grants, deadline)?;
+        let verified = if live.len() != grants.len() {
+            Err("Keeper did not renew every saved epoch".into())
+        } else if needs_checkpoint {
             self.save_claim(&ClaimRecord::Held {
                 grants: grants.clone(),
             })
-            .map_err(|error| {
-                let reason = format!("cannot save batch claim: {error}");
-                match self.release_claims(&grants, None) {
-                    Ok(()) => reason,
-                    Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
-                }
-            })?;
+            .map_err(|error| format!("cannot save batch claim: {error}"))
+        } else {
+            Ok(())
+        };
+        if let Err(reason) = verified {
+            return Err(match self.release_claims(&grants, None) {
+                Ok(()) => reason,
+                Err(cleanup) => format!("{reason}; batch claim rollback failed: {cleanup}"),
+            });
         }
         Self::claim_digest(&grants)
     }
@@ -371,18 +352,52 @@ impl Services {
             }
             return self.confirm(&admission.detail.claimant, &grants);
         }
-        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
-            return Err("saved batch claim unavailable".into());
-        };
-        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
-        if claim.claim != key(&encoded) {
-            return Err("saved epoch receipt differs from the batch claim".into());
-        }
+        let grants = self.standalone_grants(items, claim)?;
         self.verify(items, &grants)
     }
 
+    /// Bind the persisted runner claim to the standalone epoch file.
+    pub(super) fn standalone_grants(
+        &self,
+        items: &[String],
+        claim: &Claim,
+    ) -> Result<Vec<Grant>, String> {
+        let grants = self
+            .saved_standalone_grants(items)?
+            .ok_or("saved batch claim unavailable")?;
+        if claim.claim != Self::claim_digest(&grants)?.claim {
+            return Err("saved epoch receipt differs from the batch claim".into());
+        }
+        Ok(grants)
+    }
+
+    /// Read saved epochs even when the runner stopped before writing the claim row.
+    pub(super) fn saved_standalone_grants(
+        &self,
+        items: &[String],
+    ) -> Result<Option<Vec<Grant>>, String> {
+        let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
+            return Ok(None);
+        };
+        Self::validate_grants(items, &grants)?;
+        Ok(Some(grants))
+    }
+
+    /// Require one positive saved epoch per admitted item, in roster order.
+    fn validate_grants(items: &[String], grants: &[Grant]) -> Result<(), String> {
+        if grants.len() != items.len()
+            || grants
+                .iter()
+                .zip(items)
+                .any(|(grant, item)| grant.key != *item || grant.epoch == 0)
+        {
+            return Err("saved claims do not match the ordered batch items".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
-        if self.renewed_grants(items, grants)?.len() == grants.len() {
+        if self.renewed_grants(items, grants, None)?.len() == grants.len() {
             Ok(())
         } else {
             Err("Keeper did not renew every saved epoch".into())
@@ -394,20 +409,14 @@ impl Services {
         &self,
         items: &[String],
         grants: &'a [Grant],
+        deadline: Option<Instant>,
     ) -> Result<Vec<&'a Grant>, String> {
-        if grants.len() != items.len()
-            || grants
-                .iter()
-                .zip(items)
-                .any(|(grant, item)| grant.key != *item || grant.epoch == 0)
-        {
-            return Err("saved claims do not match the ordered batch items".into());
-        }
+        Self::validate_grants(items, grants)?;
         let mut command = self.keeper("heartbeat-batch");
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
-        let (code, answer) = invoke(command, 120, None, "heartbeat-batch")?;
+        let (code, answer) = invoke_keeper(command, 120, deadline, "heartbeat-batch")?;
         if !matches!(code, 0 | 2) {
             return Err("Keeper did not renew every saved epoch".into());
         }
@@ -429,54 +438,6 @@ impl Services {
             return Err("Keeper did not renew every saved epoch".into());
         }
         Ok(live)
-    }
-
-    pub(super) fn ci_class(&self, head: &str, pr: u64) -> Result<CiClass, String> {
-        let request = json!({"repo":self.repo,"head":head,"pr":pr});
-        let (code, response) = invoke(
-            self.command(&self.ci),
-            1800,
-            Some(&request),
-            "CI classifier",
-        )?;
-        if code != 0 {
-            return Err(format!("CI classifier refused (exit {code})"));
-        }
-        exact_fields(&response, &request, "CI classifier")?;
-        let result: CiClass = serde_json::from_value(json!({
-            "classification": response["classification"], "run": response["run"], "attempt": response["attempt"],
-        })).map_err(|_| "CI classifier did not return completed classification evidence")?;
-        if result.run == 0 || result.attempt == 0 {
-            return Err("CI classifier returned a zero run or attempt".into());
-        }
-        Ok(result)
-    }
-
-    pub(super) fn train_join(
-        &self,
-        head: &str,
-        pr: u64,
-        ci: &CiClass,
-    ) -> Result<TrainJoin, String> {
-        if !matches!(ci.classification, Classification::Green) {
-            return Err("train join requires the recorded green CI attempt".into());
-        }
-        let request = json!({"repo":self.repo,"batch_key":self.batch,"head":head,"pr":pr,"run":ci.run,"attempt":ci.attempt});
-        let mut command = self.command(&self.train);
-        command.env("PG_IDEMPOTENCY_KEY", key(&request.to_string()));
-        let (code, response) = invoke(command, 120, Some(&request), "train join")?;
-        if code != 0 {
-            return Err(format!("train join refused (exit {code})"));
-        }
-        exact_fields(&response, &request, "train join")?;
-        let output: TrainJoin = serde_json::from_value(
-            json!({"train":response["train"],"manifest":response["manifest"]}),
-        )
-        .map_err(|_| "train join missing manifest evidence")?;
-        if output.train.trim().is_empty() || output.manifest.trim().is_empty() {
-            return Err("train join missing manifest evidence".into());
-        }
-        Ok(output)
     }
 }
 

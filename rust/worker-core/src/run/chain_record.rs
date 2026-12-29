@@ -122,6 +122,10 @@ pub struct Vote {
     pub basis: Value,
     pub seats: Vec<Seat>,
     pub waiting: Vec<WaitingSeat>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writer_families: Vec<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub witnesses: BTreeMap<String, Witness>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -129,6 +133,8 @@ pub struct Seat {
     pub computer: String,
     pub run_id: String,
     pub served_family: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub served_model: String,
     pub from: String,
     pub through: String,
     pub verdict: String,
@@ -145,10 +151,50 @@ pub struct WaitingSeat {
     pub next_try: DateTime<Utc>,
 }
 
+/// Exact-head CI evidence from an Actions attempt or directly from required checks.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum LandingCi {
+    Workflow {
+        run: u64,
+        attempt: u32,
+    },
+    Checks {
+        checks: Vec<crate::github_checks::CheckEvidence>,
+    },
+}
+
+impl LandingCi {
+    pub fn valid_for(&self, green: bool) -> bool {
+        match self {
+            Self::Workflow { run, attempt } => *run > 0 && *attempt > 0,
+            Self::Checks { checks } => {
+                !checks.is_empty() && checks.iter().all(|check| check.valid_for(green))
+            }
+        }
+    }
+
+    /// Keep the workflow attempt fields readable in existing batch checkpoints.
+    pub fn step_fields(
+        &self,
+    ) -> (
+        Option<u64>,
+        Option<u32>,
+        Option<&[crate::github_checks::CheckEvidence]>,
+    ) {
+        match self {
+            Self::Workflow { run, attempt } => (Some(*run), Some(*attempt), None),
+            Self::Checks { checks } => (None, None, Some(checks)),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Landing {
     pub number: u64,
     pub reviewed_head: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ci: Option<LandingCi>,
     pub merge_run_id: Option<String>,
     pub merge_commit: Option<String>,
     pub merge_time: Option<DateTime<Utc>>,
@@ -159,6 +205,8 @@ pub struct Landing {
 pub struct LandingQueue {
     #[serde(flatten)]
     pub landing: Landing,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement_head: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -209,13 +257,15 @@ macro_rules! step {
 
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
-step!(Vote, "vote.json", "accepted");
+
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
 
     fn valid(&self, _: &Common) -> bool {
-        self.number > 0 && commit_id(&self.reviewed_head)
+        self.number > 0
+            && commit_id(&self.reviewed_head)
+            && self.ci.as_ref().is_none_or(|ci| ci.valid_for(true))
     }
 }
 
@@ -225,6 +275,15 @@ impl Step for LandingQueue {
 
     fn valid(&self, common: &Common) -> bool {
         self.landing.valid(common)
+            && match self.replacement_head.as_deref() {
+                Some(head) => {
+                    common.state == "ended"
+                        && common.reason.as_deref() == Some("head-moved")
+                        && head != self.landing.reviewed_head
+                        && commit_id(head)
+                }
+                None => common.state != "ended",
+            }
             && (common.state != "merged"
                 || self.landing.merge_commit.as_deref().is_some_and(commit_id)
                     && self
@@ -305,18 +364,70 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
-    use std::io::Read;
+    read_receipt(state, run, None)
+}
+
+/// Identify the daemon that must have fetched a remote writer's receipt.
+pub fn writer_owner(writer: &Value) -> io::Result<Option<&str>> {
+    Ok(if crate::run::review_signal::is_origin_copy(writer) {
+        Some(
+            writer["host"]
+                .as_str()
+                .filter(|host| nonblank(host))
+                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
+        )
+    } else {
+        None
+    })
+}
+
+/// Read a local receipt or require the named provenance recorded by the daemon.
+pub fn read_bound<T: Step>(
+    state: &Path,
+    run: &str,
+    fetched_owner: Option<&str>,
+) -> io::Result<Option<Receipt<T>>> {
+    read_receipt(state, run, Some(fetched_owner))
+}
+
+/// Open the named receipt before decoding its contents and provenance.
+fn read_receipt<T: Step>(
+    state: &Path,
+    run: &str,
+    owner: Option<Option<&str>>,
+) -> io::Result<Option<Receipt<T>>> {
     let path = directory(state, run)?.join(T::FILE);
-    let file = match record_file::open_record(&path) {
+    decode_receipt(record_file::open_record(&path), run, owner)
+}
+
+/// Parse the same bounded bytes for both the typed receipt and optional provenance check.
+fn decode_receipt<T: Step>(
+    file: io::Result<fs::File>,
+    run: &str,
+    owner: Option<Option<&str>>,
+) -> io::Result<Option<Receipt<T>>> {
+    use std::io::Read;
+    let file = match file {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
-        .then(|| serde_json::from_slice(&bytes))
-        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other("chain record exceeds size limit"));
+    }
+    if let Some(expected) = owner {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let mismatch = match expected {
+            Some(host) => value["fetched_from"].as_str() != Some(host),
+            None => value.get("fetched_from").is_some(),
+        };
+        if mismatch {
+            return Err(io::Error::other("chain receipt owner unverified"));
+        }
+    }
+    let row = serde_json::from_slice(&bytes)?;
     validate(&row, run)?;
     Ok(Some(row))
 }
@@ -331,6 +442,21 @@ pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result
     write_receipt(state, receipt, false)
 }
 
+/// Retry a deferred notification only while a local receipt has a pending marker.
+pub fn notify_deferred<T: Step>(state: &Path, run: &str) -> io::Result<()> {
+    if notification::<T>(&directory(state, run)?).try_exists()? {
+        if let Some(receipt) = read_bound::<T>(state, run, None)? {
+            write(state, &receipt)?;
+        }
+    }
+    Ok(())
+}
+
+/// Name the receipt's durable notification obligation.
+fn notification<T: Step>(directory: &Path) -> PathBuf {
+    directory.join(format!("{}.notify-pending", T::FILE))
+}
+
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
 fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
@@ -343,14 +469,14 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
         Duration::ZERO
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
-    let pending = dir.join(format!("{}.notify-pending", T::FILE));
+    let pending = notification::<T>(&dir);
     let notify = || {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
         super::lifecycle::chain_changed(state, run)?;
         fs::remove_file(&pending)
     };
-    let attempt = if let Some(previous) = read::<T>(state, run)? {
+    let attempt = if let Some(previous) = read_bound::<T>(state, run, None)? {
         if &previous == receipt {
             if notify_now && pending.try_exists()? {
                 notify()?;
@@ -389,6 +515,28 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
         Ok(())
+    }
+}
+
+#[path = "chain_record_vote.rs"]
+mod vote;
+pub use vote::{is_batch_seat, review_vote, trusted_review_vote, Witness};
+
+/// Detect chain evidence using the same directory rule as all receipt readers.
+pub fn present(state: &Path, run: &str) -> io::Result<bool> {
+    present_in_runs(&state.join("runs"), run)
+}
+
+/// Detect chain evidence in the caller's configured runs directory.
+pub fn present_in_runs(runs_dir: &Path, run: &str) -> io::Result<bool> {
+    if !record::valid_run_id(run) {
+        return Err(io::Error::other("invalid run id"));
+    }
+    match fs::symlink_metadata(runs_dir.join(run).join("chain")) {
+        Ok(meta) if meta.is_dir() => Ok(true),
+        Ok(_) => Err(io::Error::other("chain path is not a directory")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
     }
 }
 

@@ -210,6 +210,10 @@ impl Runs {
         if role == "review" {
             base["given_writer_families"] =
                 args.get("writer_families").cloned().unwrap_or(json!([]));
+            if args["card"]["batch_review"] == true {
+                base["native_writer_run"] = args["card"]["native_writer_run"].clone();
+                base["native_review_ticket"] = args["card"]["native_review_ticket"].clone();
+            }
         }
         if let Some(project) = crate::memory_legs::applies_configured(args, leg) {
             base[crate::memory_legs::RECORD_PROJECT] = json!(project);

@@ -1,14 +1,12 @@
 //! The landing rule (D-7658) over the facts of one head. No I/O: every refusal of one pull
 //! request is listed, and a head without any may be queued.
 use super::Items;
+use pg_worker_core::landing_vote::{coverage, Coverage};
+use pg_worker_core::review_split::unquoted_lines;
 use std::collections::BTreeSet;
 
 /// The most code pull requests the merge queue may hold (D-7449).
 pub(crate) const QUEUE_CAP: usize = 3;
-/// The line of a review that names every changed gate path and lost test.
-pub(crate) const SENTENCE: &str = "NO-CHECK-WEAKENED:";
-/// The line of a review that names gate paths as the planned addition of one item.
-const PLANNED: &str = "PLANNED-ADDITION:";
 
 /// What one counting review names for a change of gates or tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -38,9 +36,13 @@ pub(crate) struct LostTest {
 }
 
 impl LostTest {
-    /// Whether a sentence names this test, alone or with its file.
-    fn named(&self, names: &BTreeSet<String>) -> bool {
-        names.contains(&self.name) || names.contains(&format!("{}::{}", self.path, self.name))
+    /// Whether an attestation names this test, alone or with its file.
+    fn named(&self, name: &str) -> bool {
+        name == self.name
+            || name
+                .strip_prefix(&self.path)
+                .and_then(|tail| tail.strip_prefix("::"))
+                == Some(self.name.as_str())
     }
 }
 
@@ -78,10 +80,17 @@ impl Work {
                     let mut lines = sentence.planned.iter().filter(|(item, _)| older(item));
                     lines.any(|(_, paths)| paths.contains(path))
                 };
-                self.gate_paths
+                names.iter().all(|name| {
+                    self.gate_paths.contains(name)
+                        || self.lost_tests.iter().any(|test| test.named(name))
+                }) && self
+                    .gate_paths
                     .iter()
                     .all(|path| names.contains(path) || planned(path))
-                    && self.lost_tests.iter().all(|test| test.named(names))
+                    && self
+                        .lost_tests
+                        .iter()
+                        .all(|test| names.iter().any(|name| test.named(name)))
             })
     }
 }
@@ -133,32 +142,24 @@ pub(crate) struct Place {
     pub queued_code: usize,
 }
 
-/// The words of every line of a review that starts with `prefix`.
-fn listed<'a>(answer: &'a str, prefix: &'a str) -> impl Iterator<Item = Vec<String>> + 'a {
-    pg_worker_core::review_split::unquoted_lines(answer).filter_map(move |line| {
-        let line = line
-            .trim()
-            .trim_start_matches(['-', '*', ' '])
-            .strip_prefix(prefix)?;
-        Some(
-            line.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                .map(|word| word.trim_matches(['`', '*']).trim_end_matches('.'))
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
-    })
-}
-
 /// What one review names: a sentence per `NO-CHECK-WEAKENED:` line, each with its planned
 /// additions.
 pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
-    let planned: Vec<_> = listed(answer, PLANNED)
-        .filter_map(|mut words| (words.len() > 1).then(|| (words.remove(0), words)))
-        .collect();
-    let mut lines: Vec<BTreeSet<String>> = listed(answer, SENTENCE)
-        .map(|words| words.into_iter().collect())
-        .collect();
+    let mut planned = Vec::new();
+    let mut lines = Vec::new();
+    for field in unquoted_lines(answer).filter_map(coverage) {
+        match field {
+            Coverage::Unweakened(paths) => {
+                lines.push(paths.into_iter().map(str::to_owned).collect())
+            }
+            Coverage::Planned(item, paths) => {
+                planned.push((
+                    item.to_owned(),
+                    paths.into_iter().map(str::to_owned).collect(),
+                ));
+            }
+        }
+    }
     if lines.is_empty() && !planned.is_empty() {
         lines.push(BTreeSet::new());
     }
@@ -169,6 +170,54 @@ pub(crate) fn sentences(answer: &str) -> Vec<Sentence> {
             planned: planned.clone(),
         })
         .collect()
+}
+
+/// Guard coverage follows the same boundaries as landing vote metadata.
+#[test]
+fn guard_coverage_uses_every_vote_line_boundary() {
+    let fields = [
+        "NO-CHECK-WEAKENED: src/lib.rs",
+        "PLANNED-ADDITION: demo:ONE src/new.rs",
+    ];
+    let expected = sentences(&fields.join("\n"));
+    assert_eq!(expected[0].names, ["src/lib.rs".into()].into());
+    assert_eq!(
+        expected[0].planned,
+        [("demo:ONE".into(), vec!["src/new.rs".into()])]
+    );
+    for boundary in [
+        "\n", "\r", "\r\n", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}",
+        "\u{2029}",
+    ] {
+        assert_eq!(sentences(&fields.join(boundary)), expected, "{boundary:?}");
+    }
+}
+
+/// Reject prose even when it follows a real gate path on a coverage line.
+#[test]
+fn coverage_cannot_turn_unlabeled_prose_into_paths() {
+    for (answer, expected) in [
+        ("deploy/unit.service loses_a_test is a high finding", false),
+        (
+            "deploy/unit.service loses_a_test Final decision: FAIL",
+            false,
+        ),
+        ("deploy/unit.service, loses_a_test", true),
+    ] {
+        let work = Work {
+            gate_paths: vec!["deploy/unit.service".into()],
+            lost_tests: vec![LostTest {
+                path: "src/lib.rs".into(),
+                name: "loses_a_test".into(),
+            }],
+            votes: Votes {
+                sentences: sentences(&format!("NO-CHECK-WEAKENED: {answer}")),
+                ..Votes::default()
+            },
+            ..Work::default()
+        };
+        assert_eq!(work.covered(&Items::new()), expected, "{answer}");
+    }
 }
 
 /// The refusals that hold without reading anything but the list.

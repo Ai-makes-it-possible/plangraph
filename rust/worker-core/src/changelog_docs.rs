@@ -187,10 +187,14 @@ pub fn check(root: &Path, base: &str, head: &str, today: Option<&str>) -> Result
     Ok(report)
 }
 
-/// Split Python-compatible text line boundaries, treating CRLF as one boundary.
-pub(crate) fn text_lines(text: &str) -> impl Iterator<Item = &str> {
+/// Split like Python's str.splitlines, treating CRLF as one boundary.
+pub fn text_lines(text: &str) -> impl Iterator<Item = &str> {
     static BOUNDARIES: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\r\n|[\n\r\x0b\x0c\x1c-\x1e\x{85}\x{2028}\x{2029}]").unwrap()
     });
-    BOUNDARIES.split(text)
+    let mut lines = BOUNDARIES.split(text).peekable();
+    std::iter::from_fn(move || {
+        let line = lines.next()?;
+        (!line.is_empty() || lines.peek().is_some()).then_some(line)
+    })
 }

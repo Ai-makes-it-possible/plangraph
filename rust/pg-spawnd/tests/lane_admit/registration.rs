@@ -132,8 +132,19 @@ fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
         start("run-deferred", false).unwrap_err(),
         "abandoned launch run id already exists; use a new run id"
     );
-    let retired = pg_spawnd::record_file::read_json(&path).unwrap();
+    let reason = pg_spawnd::lane_launch::start_failure(&path)
+        .unwrap()
+        .expect("the abandoned registration must be fenced before returning its claim");
+    let output = Command::new(binary::spawnd())
+        .env("PLANGRAPH_SPAWN_STATE", &state)
+        .args(["status", "run-deferred"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(6), "{output:?}");
+    let retired: Value = serde_json::from_slice(&output.stdout).unwrap();
     assert_eq!(retired["status"], "failed", "{retired}");
+    assert_eq!(retired["reason"], reason, "{retired}");
+    assert!(retired["ended"].is_number(), "{retired}");
     assert_eq!(
         std::fs::read_to_string(root.join("token.released")).unwrap(),
         "demo:ONE\ndemo:ONE\n"
@@ -153,10 +164,8 @@ fn cpu_short_returns_the_batch_claim_and_allows_a_new_start() {
     loop {
         let row = pg_spawnd::record_file::read_json(&path).unwrap();
         if !row["ended"].is_null() {
-            assert_eq!(
-                row["reason"],
-                "native batch request missing ci_class_command"
-            );
+            // The incomplete fixture stops at input binding before starting writer work.
+            assert_eq!(row["reason"], "native batch request missing tool_path");
             break;
         }
         assert!(std::time::Instant::now() < deadline, "{row}");
@@ -445,6 +454,8 @@ fn batch_registration_times_out_a_hanging_git_read() {
     let state = tempfile::tempdir().unwrap();
     let repo = pg_worker_core::git_test_support::main_checkout();
     let (paths, git, entered) = hanging_git(state.path());
+    // Resolve the checkout binary before starting the caller's admission window.
+    let spawnd = binary::spawnd();
     let mut input = tempfile::tempfile().unwrap();
     write!(
         input,
@@ -456,7 +467,7 @@ fn batch_registration_times_out_a_hanging_git_read() {
     .unwrap();
     std::io::Seek::rewind(&mut input).unwrap();
     let output = pg_worker_core::host_command::capture_with_stdin(
-        local_lane_environment(&mut Command::new(binary::spawnd()))
+        local_lane_environment(&mut Command::new(spawnd))
             .args(["lane-admit", "--state"])
             .arg(state.path())
             .env("PATH", paths)
@@ -513,8 +524,12 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         if fail_start {
             std::fs::create_dir_all(directory.join("writer-supervisor.lock")).unwrap();
         }
+        let mut pins = batch.clone();
+        if !fail_start {
+            pins.as_object_mut().unwrap().remove("batch_key");
+        }
         let request = json!({
-            "card":{"repo":repo.path(),"push_ref":format!("refs/heads/lane/{}", item.split_once(':').unwrap().1),"batch_steps":batch},
+            "card":{"repo":repo.path(),"push_ref":format!("refs/heads/lane/{}", item.split_once(':').unwrap().1),"batch_steps":pins},
             "prompt":format!("Plan item: {item}"),
             "launch":{"start":true,"starter_pid":std::process::id(),"places":3,"admission_until":super::local_cutoff(180.0),
                 "profile":{"project_writer_places":{"demo":1}},
@@ -539,7 +554,14 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     assert_eq!(failed["status"], "failed", "{answer}");
     assert_eq!(answer["handed_off"], false);
     assert_eq!(failed["exit_code"], 6);
-    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
+    assert_eq!(
+        read_json(&directory.join("record.json")).unwrap()["status"],
+        "running"
+    );
+    assert_eq!(
+        read_json(&directory.join("failed-start.json")).unwrap(),
+        failed["reason"]
+    );
     assert_eq!(
         std::fs::read_to_string(state.path().join("token.released")).unwrap(),
         "demo:ONE\n"
@@ -547,7 +569,7 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
     let journal = pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap();
     let rows = journal["rows"].as_array().unwrap();
     assert_eq!(rows.first().unwrap()["status"], "running", "{journal}");
-    assert_eq!(rows.last().unwrap()["status"], "failed", "{journal}");
+    assert_eq!(rows.last().unwrap()["status"], "running", "{journal}");
     let (directory, answer) = launch("run-second", "demo:TWO", false, false);
     let record = &answer["registration"][0];
     assert_eq!(answer["item_keys"], json!(["demo:TWO"]));
@@ -577,16 +599,23 @@ fn start_true_hands_off_or_returns_the_stored_rollback() {
         assert!(std::time::Instant::now() < deadline, "{row}");
         std::thread::sleep(Duration::from_millis(20));
     };
-    // The fixture omits a provider so the real child exits before running any writer work.
+    // A missing runner pin stops the real child after takeover and before its first step.
     assert_eq!(
         final_row["reason"],
-        "native batch request missing ci_class_command"
+        "native batch request missing batch_key"
     );
     assert!(directory.join("batch-brief.md").is_file());
     let (directory, answer) = launch("run-third", "demo:THREE", true, true);
     let failed = &answer["registration"][0];
     assert_eq!(failed["status"], "failed", "{answer}");
-    assert_eq!(*failed, read_json(&directory.join("record.json")).unwrap());
+    assert_eq!(
+        read_json(&directory.join("record.json")).unwrap()["status"],
+        "running"
+    );
+    assert_eq!(
+        read_json(&directory.join("failed-start.json")).unwrap(),
+        failed["reason"]
+    );
     assert!(std::fs::read_to_string(state.path().join("token.released"))
         .unwrap()
         .ends_with("demo:THREE\n"));
@@ -619,10 +648,7 @@ fn spawn_with_blocked_batch_base(wait: bool, direct: bool) {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();
     let repo = pg_worker_core::git_test_support::main_checkout();
-    let mut batch = keeper_batch(state, repo.path());
-    for name in ["ci_class_command", "train_join_command"] {
-        batch[name] = json!(state.join("pg"));
-    }
+    let batch = keeper_batch(state, repo.path());
     let git = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .map(|dir| dir.join("git"))
         .find(|path| pg_worker_core::test_process::executable(path))
@@ -901,6 +927,8 @@ fn owner_incident_timeout_leaves_no_writer_or_claim() {
         "plangraph",
         "#!/bin/sh\ntest \"$1 $2 $3\" = 'batch admit --record-owner-incident' || exit 91\nprintf '%s\\n' \"$$\" > \"$PG_TOKEN_FILE.incident\"\nexec sleep 20\n",
     );
+    // Resolve the checkout binary before starting the caller's admission window.
+    binary::spawnd();
     let error = super::lane_request_with(
         state,
         json!({"prompt":"Plan item: demo:INCIDENT","card":{"repo":repo.path(),

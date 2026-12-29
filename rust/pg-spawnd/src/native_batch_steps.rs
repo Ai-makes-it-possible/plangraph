@@ -6,7 +6,7 @@ use super::{
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
 use pg_worker_core::run::{
-    chain_record::{self, Admission, Step},
+    chain_record::{self, Admission, Receipt, Step, Vote},
     record::{run_dir, valid_run_id},
 };
 use serde_json::{json, Value};
@@ -18,6 +18,8 @@ use std::{
     process::Command,
 };
 
+pub(super) const ONE_ITEM: &str = "batch-steps requires exactly one item";
+
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
     report_exit(dispatch(argv, out))
 }
@@ -28,7 +30,27 @@ fn dispatch(argv: &[String], out: &mut dyn Write) -> Result<i32, batch_steps_cli
     batch_steps_cli::dispatch_native(
         argv,
         crate::round_progress::MAX_ROUNDS,
-        admit,
+        |args| {
+            if let Err(hold) = batch_steps_cli::check_feeder_hold() {
+                let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
+                let saved =
+                    configured_run(&state, &args.request)
+                        .ok()
+                        .is_some_and(|(state, _, id)| {
+                            chain_record::read_bound::<Admission>(&state, id, None)
+                                .ok()
+                                .flatten()
+                                .is_some_and(|admission| {
+                                    super::batch_services::launch_owned(&admission.detail)
+                                })
+                        });
+                if !saved {
+                    return Err(hold);
+                }
+            }
+            Ok(())
+        },
+        |args| admit(args, false),
         out,
         &mut || chrono::Utc::now().timestamp_millis(),
     )
@@ -59,17 +81,19 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
         return Err("registration record is outside the configured native run directory".into());
     }
     let record_path = directory.join("record.json");
-    let mut gate = (request["start"] == true)
-        .then(|| {
-            std::io::stdin()
-                .as_fd()
-                .try_clone_to_owned()
-                .map(File::from)
-        })
-        .transpose()
-        .map_err(|error| error.to_string())?;
-    take_supervisor(&state, &record_path, gate.as_mut())?;
-    drop(gate);
+    let registered = commands::read_record(&record_path)?;
+    if !registered["batch_steps_file"].is_string() || !restartable(&registered) {
+        let mut gate = (request["start"] == true)
+            .then(|| {
+                std::io::stdin()
+                    .as_fd()
+                    .try_clone_to_owned()
+                    .map(File::from)
+            })
+            .transpose()
+            .map_err(|error| error.to_string())?;
+        take_supervisor(&state, &record_path, gate.as_mut())?;
+    }
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
         // A launch error before the runner takes over still belongs to the returned run.
@@ -80,7 +104,10 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
         };
         if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
             let current = commands::read_record(&record_path)?;
-            if current["status"] == "running" && current["ended"].is_null() {
+            if current["status"] == "running"
+                && current["ended"].is_null()
+                && current["batch_steps_file"].is_null()
+            {
                 commands::refuse_start(current, &record_path, code, error.clone())?;
             }
         }
@@ -164,6 +191,9 @@ pub(crate) fn take_supervisor_with(
             before_append()
         },
     );
+    let journal_timed_out = publication
+        .as_ref()
+        .is_err_and(|error| error.kind() == std::io::ErrorKind::TimedOut);
     let decision = publication
         .map_err(|error| error.to_string())
         .and_then(|()| {
@@ -176,7 +206,7 @@ pub(crate) fn take_supervisor_with(
         });
     if gate.is_none() {
         let still_in_time = crate::lane_admit::check_supervisor_cutoff(&record);
-        let rollback = matched || still_in_time.is_err();
+        let rollback = matched || journal_timed_out || still_in_time.is_err();
         if let Err(error) = still_in_time.and(decision) {
             if rollback {
                 let current = commands::read_record(path)?;
@@ -259,8 +289,6 @@ fn registered_steps(
             "--request",
             path.to_str().ok_or("request path is not UTF-8")?,
         ),
-        ("--ci-class-command", text(pins, "ci_class_command")?),
-        ("--train-join-command", text(pins, "train_join_command")?),
     ] {
         args.extend([flag.to_owned(), value.to_owned()]);
     }
@@ -277,7 +305,14 @@ fn registered_steps(
     std::env::set_var("PATH", text(record, "tool_path")?);
     std::env::set_var("PLANGRAPH_HOST_NAME", text(record, "host")?);
     std::env::set_var("PLANGRAPH_SPAWN_STATE", state);
-    let result = dispatch(&args, &mut std::io::stdout());
+    pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
+    let result = batch_steps_cli::dispatch_registered(
+        &args,
+        crate::round_progress::MAX_ROUNDS,
+        |args| admit(args, true),
+        &mut std::io::stdout(),
+        &mut || chrono::Utc::now().timestamp_millis(),
+    );
     if let Err(error) = &result {
         return Err(error.to_string());
     }
@@ -285,7 +320,7 @@ fn registered_steps(
 }
 
 pub(super) fn check_legacy(record: &Value) -> Result<(), String> {
-    if record["batch_steps_file"].is_string() {
+    if record["native_batch"] == true || record["batch_steps_file"].is_string() {
         return Err("run is bound to batch-steps; use that command to resume".into());
     }
     Ok(())
@@ -386,14 +421,13 @@ fn configured_run<'a>(
     Ok((state, directory, id))
 }
 
-/// Validate a bound batch, sampling CPU before drive reservation if registration deferred it.
-fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
+/// Validate a bound batch and sample CPU on its first activation if registration deferred it.
+fn admit(args: &Args, registered_start: bool) -> Result<(Admitted, Actions), String> {
     let state = pg_spawnd::state::resolve_state(None, |key| std::env::var_os(key))?;
     let (state, directory, id) = configured_run(&state, &args.request)?;
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
     check_start_fence(&path)?;
-    let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
     let reconciled =
         record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED;
@@ -405,6 +439,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             || crate::lane_admit::check_starter(&record).is_ok())
     {
         return Err("writer awaits its supervisor".into());
+    }
+    let (request, digest) = crate::native_writer_scope::read_request(&args.request)?;
+    if record["native_request_sha256"]
+        .as_str()
+        .is_some_and(|saved| saved != digest)
+    {
+        return Err("native-request.json changed since batch activation".into());
     }
     let stale_owner = awaiting_starter.then(|| record.clone());
     if reconciled && awaiting_starter {
@@ -424,6 +465,7 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
+    let resume = record["batch_steps_file"].is_string();
     if let Some(epochs) =
         pg_spawnd::lane_claim::supplied(card).map_err(|refusal| refusal.message)?
     {
@@ -439,59 +481,19 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         return Err(reason.into());
     }
     let launched = super::launch_claim::registered(card);
-    if awaiting_starter && !launched {
+    if !launched && (awaiting_starter || registered_start && !resume) {
         return Err("launcher admission missing".into());
     }
-    let mut takeover_lock = None;
-    if launched {
-        let admission = chain_record::read::<Admission>(&state, id)
-            .map_err(|error| error.to_string())?
-            .filter(|receipt| {
-                super::batch_services::launch_owned(&receipt.detail)
-                    && (!awaiting_starter || receipt.common.state == "admitted")
-            })
-            .ok_or("launcher admission missing")?;
-        super::launch_claim::bind(&admission, card, &args.items)?;
-        let placed = record["host"].as_str().ok_or("writer computer missing")?;
-        let same_host = admission.detail.computer == placed
-            || crate::worker_liveness::registry().is_ok_and(|registry| {
-                registry
-                    .resolve(placed)
-                    .is_some_and(|entry| entry.id == admission.detail.computer)
-            });
-        if card["admission_run_id"] != id
-            || !same_host
-            || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
-        {
-            return Err("launcher admission differs from the placed writer identity".into());
-        }
-        if awaiting_starter {
-            takeover_lock = Some(super::launch_claim::lock_path(
-                &state,
-                &admission.common.batch_id,
-                admission.detail.implicit_launch.as_deref(),
-            ));
-        }
+    let admission = launched
+        .then(|| bound_admission(&state, id, card, &record, &args.items, awaiting_starter))
+        .transpose()?;
+    if pins["base"] != args.base || pins["batch_key"] != args.batch_key {
+        return Err("batch base or key differs from the admitted card".into());
     }
-    if pins["base"] != args.base
-        || pins["batch_key"] != args.batch_key
-        || pins["ci_class_command"] != json!(args.ci_class_command)
-        || pins["train_join_command"] != json!(args.train_join_command)
-    {
-        return Err("batch base, key, or provider differs from the admitted card".into());
+    if !resume && args.items.len() != 1 {
+        return Err(ONE_ITEM.into());
     }
-    // Any restart of a bound run skips the provider check, not only a terminal replay: the
-    // card's pins are kept so a decommissioned provider cannot stop the saved run from being
-    // re-reported. A provider that disappears mid-run then surfaces at `ci_class` or
-    // `train_join`, not at admission.
-    let resume = record["batch_steps_file"].is_string();
-    require_providers(
-        [
-            args.ci_class_command.as_path(),
-            args.train_join_command.as_path(),
-        ],
-        resume,
-    )?;
+    record["native_request_sha256"] = json!(digest);
     let lane = text(card, "push_ref")?;
     let branch = lane
         .strip_prefix("refs/heads/lane/")
@@ -531,23 +533,10 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             "native batch origin or tool repository differs from the admitted repository".into(),
         );
     }
-    if let Some(previous) = stale_owner {
-        // A failed launch may have to fence this run while its child holds the journal.
-        let lock = takeover_lock.expect("a stale starter has launcher admission");
-        pg_worker_core::run::record_io::ensure_private_dir(
-            lock.parent().expect("batch lock directory"),
-        )
-        .map_err(|error| error.to_string())?;
-        let _takeover = pg_worker_core::lockfile::try_lock(&lock)
-            .map_err(|error| error.to_string())?
-            .ok_or("writer registration is still active")?;
-        check_start_fence(&path)?;
-        pin_supervisor(&mut record)?;
-        pg_worker_core::run::lifecycle::publish_recovered(&state, &path, &previous, &record)
-            .map_err(|error| error.to_string())?;
-        if commands::read_record(&path)? != record {
-            return Err("writer registration changed before takeover".into());
-        }
+    // Both the API and PR command must address the host validated for origin.
+    std::env::set_var("GH_HOST", &destination.host);
+    if let (Some(previous), Some(admission)) = (stale_owner, admission.as_ref()) {
+        take_over_starter(&state, &path, admission, &previous, &mut record)?;
     }
     // A resumed run stays on its drives; a new one takes the drives that have room for it.
     if resume {
@@ -580,16 +569,23 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             return Err(reason);
         }
     }
-    if !launched && !resume {
+    if !resume && (!launched || !registered_start && !awaiting_starter) {
         let reason = "launcher admission missing".to_owned();
         commands::refuse_start(record, &path, 5, reason.clone())?;
         return Err(reason);
     }
     let worktree = Path::new(text(&record, "cwd")?).to_path_buf();
     record["review_dir"] = json!(directory.join("reviews"));
+    record["batch_review_pair"] =
+        json!(card["required_review_pair"] == true || record["batch_review_pair"] == true);
+    record["batch_review_risk_tags"] = card["risk_tags"].clone();
+    record["batch_writer_cap"] = card["writer_cap"].clone();
     pg_spawnd::lane_guard::publish_marker(&request, &mut record);
     let mut host = Host::from_request(&request, &record, path)?;
     host.configure(&request)?;
+    if host.lab.enabled {
+        return Err("a lab writer requires the draft publication path".into());
+    }
     if !resume && record["round_cause"].is_null() {
         let admission = crate::native_writer::rounds::admit(&state, &request, &mut record)?;
         host.save(&record)?;
@@ -597,7 +593,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     }
     let services = Services {
         repo: repo.clone(),
-        batch: args.batch_key.clone(),
         base: base.clone(),
         run_id: id.into(),
         repo_dir: args.repo.clone(),
@@ -607,8 +602,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         } else {
             "batch-steps-claim.json"
         }),
-        ci: args.ci_class_command.clone(),
-        train: args.train_join_command.clone(),
     };
     let actions = Actions::new(host, record, services, args, format!("lane/{branch}"));
     Ok((
@@ -622,10 +615,160 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             items: args.items.clone(),
             base,
             journal: true,
+            standalone_resume: resume && !launched,
             _owner: owner,
         },
         actions,
     ))
+}
+
+/// Bind a launcher receipt to the original run, roster and placed computer.
+fn bound_admission(
+    state: &Path,
+    id: &str,
+    card: &Value,
+    record: &Value,
+    items: &[String],
+    awaiting_starter: bool,
+) -> Result<Receipt<Admission>, String> {
+    let admission = chain_record::read_bound::<Admission>(state, id, None)
+        .map_err(|error| error.to_string())?
+        .filter(|receipt| {
+            super::batch_services::launch_owned(&receipt.detail)
+                && (!awaiting_starter || receipt.common.state == "admitted")
+        })
+        .ok_or("launcher admission missing")?;
+    super::launch_claim::bind(&admission, card, items)?;
+    let placed = record["host"].as_str().ok_or("writer computer missing")?;
+    let same_host = admission.detail.computer == placed
+        || crate::worker_liveness::registry().is_ok_and(|registry| {
+            registry
+                .resolve(placed)
+                .is_some_and(|entry| entry.id == admission.detail.computer)
+        });
+    if card["admission_run_id"] != id
+        || !same_host
+        || card["batch_id"].as_str().unwrap_or(id) != admission.common.batch_id
+    {
+        return Err("launcher admission differs from the placed writer identity".into());
+    }
+    Ok(admission)
+}
+
+/// Transfer a departed starter's saved admission while excluding registration rollback.
+pub(crate) fn take_over_starter(
+    state: &Path,
+    path: &Path,
+    admission: &Receipt<Admission>,
+    previous: &Value,
+    record: &mut Value,
+) -> Result<(), String> {
+    let lock = super::launch_claim::lock_path(
+        state,
+        &admission.common.batch_id,
+        admission.detail.implicit_launch.as_deref(),
+    );
+    pg_worker_core::run::record_io::ensure_private_dir(
+        lock.parent().expect("batch lock directory"),
+    )
+    .map_err(|error| error.to_string())?;
+    let _takeover = pg_worker_core::lockfile::try_lock(&lock)
+        .map_err(|error| error.to_string())?
+        .ok_or("writer registration is still active")?;
+    check_start_fence(path)?;
+    pin_supervisor(record)?;
+    pg_worker_core::run::lifecycle::publish_recovered(state, path, previous, record)
+        .map_err(|error| error.to_string())?;
+    if commands::read_record(path)? != *record {
+        return Err("writer registration changed before takeover".into());
+    }
+    Ok(())
+}
+
+/// Recognize a local batch that can still continue from its saved steps.
+fn restartable(record: &Value) -> bool {
+    record["overflow_remote"] != true
+        && record["origin_receipt"] != true
+        && matches!(
+            record["status"].as_str(),
+            Some("running" | "waiting" | "orphaned" | "failed")
+        )
+        && (record["ended"].is_null()
+            || record["reason"] == "orphaned"
+            || pg_worker_core::run::record::native_supervisor_signalled(record))
+}
+
+/// Restart unfinished local batches from their registered request.
+pub(crate) fn recover_batches(state: &Path) {
+    resume_batches(state, false);
+}
+
+/// Revisit parked batches during the existing claim maintenance pass.
+pub(super) fn recover_waiting_batches(state: &Path) {
+    resume_batches(state, true);
+}
+
+fn resume_batches(state: &Path, waiting_only: bool) {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let Ok(binary) = std::env::current_exe() else {
+        return;
+    };
+    for path in crate::records::run_record_paths(state) {
+        let Ok(record) = commands::read_record(&path) else {
+            continue;
+        };
+        if !record["batch_steps_file"].is_string()
+            || !restartable(&record)
+            || crate::lane_admit::awaiting_supervisor(&record)
+            || (waiting_only && record["status"] != "waiting")
+        {
+            continue;
+        }
+        let Ok(lock) = crate::writer_control::supervisor_guard(&path) else {
+            continue;
+        };
+        if record["status"] == "waiting"
+            && record["run_id"].as_str().is_some_and(|run| {
+                chain_record::read_bound::<Vote>(state, run, None).is_ok_and(|row| {
+                    row.is_some_and(|row| {
+                        row.common.state == "waiting"
+                            && row
+                                .detail
+                                .waiting
+                                .iter()
+                                .all(|seat| seat.next_try > chrono::Utc::now())
+                    })
+                })
+            })
+        {
+            continue;
+        }
+        let request = path.with_file_name("native-request.json");
+        if !crate::native_writer_scope::read_verified_request(&record, &request).is_ok_and(
+            |saved| {
+                saved["state_root"].is_string() && super::launch_claim::registered(&saved["card"])
+            },
+        ) {
+            continue;
+        }
+        drop(lock);
+        match Command::new(&binary)
+            .arg("native-writer")
+            .arg(&request)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+        {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
+            Err(error) => eprintln!("resume registered batch: {error}"),
+        }
+    }
 }
 
 /// Identify the old local admission whose run may be finalized without releasing its epochs.
@@ -653,37 +796,57 @@ fn matches_supplied_admission(
     Ok(true)
 }
 
-/// A fresh run needs canonical provider executables; every restart (`resume`) keeps the card's
-/// pins even after a provider was decommissioned. Such a missing provider is reported when its
-/// step runs, not at admission.
-fn require_providers(providers: [&Path; 2], resume: bool) -> Result<(), String> {
-    if resume {
-        return Ok(());
-    }
-    for provider in providers {
-        if provider.canonicalize().ok().as_deref() != Some(provider) {
-            return Err("batch providers must be canonical executables".into());
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
-    use super::require_providers;
-    use std::fs;
+    use super::*;
 
+    /// The placed writer selects the runner only for a pinned, registered batch.
     #[test]
-    fn terminal_replay_tolerates_a_decommissioned_provider() {
-        let dir = tempfile::tempdir().unwrap();
-        let live = dir.path().join("provider");
-        fs::write(&live, "").unwrap();
-        let missing = dir.path().join("decommissioned");
-        assert!(require_providers([live.as_path(), live.as_path()], false).is_ok());
-        let gone = [missing.as_path(), missing.as_path()];
-        assert!(require_providers(gone, false)
-            .unwrap_err()
-            .contains("canonical executables"));
-        assert!(require_providers(gone, true).is_ok());
+    fn a_card_with_items_starts_the_batch_runner() {
+        let mut card = json!({"work_mode":"batch","item_keys":["demo:ONE"],
+            "push_ref":"refs/heads/lane/run-fixture",
+            "batch_steps":{"repo":"demo/repo","base":"1".repeat(40),"batch_key":"run-fixture",
+                "origin":"https://example.invalid/demo/repo.git"}});
+        assert!(crate::lane_admit::claims_at_launch(&card, "linux"));
+        assert!(!super::super::launch_claim::registered(&card));
+        card["admission_run_id"] = json!("run-fixture");
+        assert!(super::super::launch_claim::registered(&card));
+    }
+
+    /// Reject a multi-item roster before opening the repository or contacting Keeper.
+    #[test]
+    fn a_card_with_more_than_one_item_is_refused_before_git_or_keeper() {
+        let card = json!({"work_mode":"batch","item_keys":["demo:ONE","demo:TWO"]});
+        assert_eq!(
+            super::super::launch_claim::batch_items(&card, "Fixture").unwrap_err(),
+            ONE_ITEM
+        );
+        assert!(card["batch_steps"].is_null());
+    }
+
+    /// A lab card cannot enter the batch launch path.
+    #[test]
+    fn batch_lab_card_is_refused_before_pinning_the_repository() {
+        let mut card = json!({"work_mode":"batch","lab_required":true,"item_keys":["demo:ONE"]});
+        super::super::check_launch_card(&card).unwrap();
+        card["batch_steps"] = json!({});
+        assert_eq!(
+            super::super::check_launch_card(&card).unwrap_err(),
+            "lab_required cannot be combined with batch work mode"
+        );
+    }
+
+    /// Ordinary, piecewise and lab cards keep the legacy registration path.
+    #[test]
+    fn a_card_without_items_keeps_its_path() {
+        for card in [
+            json!({}),
+            json!({"item_keys":[]}),
+            json!({"work_mode":"piecewise"}),
+            json!({"lab_required":true}),
+        ] {
+            assert!(!crate::lane_admit::claims_at_launch(&card, "linux"));
+            assert!(!super::super::launch_claim::registered(&card));
+        }
     }
 }

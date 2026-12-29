@@ -39,6 +39,7 @@ token and deadline for [settings proposals](settings-page.md#edit-a-setting), in
   `${{ }}` name template included (`main_skipped.rs`), is green when its `select` and `ci-gate` jobs succeeded.
   A failed scheduled baseline on the current tip enters the same red-main verdict and CI Watch alarm.
   A successful idle schedule, in which only `select` and `ci-gate` ran, leaves that tip's verdict unchanged.
+  A shadow landing-queue tick reads existing tip observations without recording a new one.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a
@@ -93,8 +94,10 @@ outside the delta's writer families, and the run must match the exact train head
 ## Final merge body
 
 The landing caller generates the body with `plangraph land-train merge-body --repo DIR --manifest FILE
---seat-records DIR [--review-runs FILE]`. Use the verified train manifest and the keeper's local spawner
-record mirror. The command reads each part's own commit range and emits one `Plan-Item` per qualified
+--seat-records DIR [--runs-dir DIR] [--review-runs FILE]`. Use the verified train manifest and the
+Keeper's spawner record mirror. Batch citations also read the writer vote from the local spawner runs
+directory, which defaults to the runs directory resolved by Keeper. The command reads each part's own
+commit range and emits one `Plan-Item` per qualified
 keeper key and one `Review-Run` per key and part head. A single-key part can use its READY receipt.
 For a multi-key part, supply every key's run ID in the landing receipt's review-run mapping format,
 for example `{"42":{"demo:A":"run-aaa","demo:B":"run-bbb"}}`. The keeper checks that each run
@@ -834,6 +837,8 @@ cause. It needs the GitHub CLI `gh` with access to the repository.
 
 `plangraph land-queue tick` ([land queue](land-queue.md)) uses this same admission and records each
 send right before the enqueue; when the record cannot be written, nothing is sent.
+The tick and native batch runner use the same required-check classifier for the exact
+pull request head.
 
 Without `--apply` it changes nothing on GitHub and writes nothing on any host: each
 host is asked with `plangraph deploy-status --json --no-record`, so a host whose release

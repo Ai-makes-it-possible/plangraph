@@ -36,11 +36,7 @@ pub(crate) fn admit(
         .ok_or("missing launch run id")?;
     let prompt = args["prompt"].as_str().ok_or("missing batch prompt")?;
     let launch = LaunchKey::from_request(&args["card"], prompt)?;
-    let keys = pg_worker_core::writer_batch_input::card_keys(&args["card"], None)?;
-    let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
-    if items.len() != 1 {
-        return Err("batch-steps requires exactly one item".into());
-    }
+    let items = batch_items(&args["card"], prompt)?;
     pending::recover_batch(state, &launch, deadline.end)?;
     if Instant::now() >= deadline.work {
         return Err(pg_spawnd::lane_launch::ADMISSION_TIMEOUT.into());
@@ -49,6 +45,7 @@ pub(crate) fn admit(
         state,
         &launch,
         || {
+            pg_spawnd::batch_steps_cli::check_feeder_hold()?;
             let admitted =
                 check(state, args, deadline.work).map_err(crate::lane_admit::admission_message)?;
             if admitted["card"]["item_keys"] != json!(items) {
@@ -145,10 +142,15 @@ pub(super) fn bind(
         || pins["base"] != receipt.detail.base_commit
         || card["push_ref"] != receipt.detail.branch
         || !receipt.common.items.iter().map(|item| &item.key).eq(items)
+        || !claimant_matches(card, &receipt.detail.claimant)
     {
         return Err("saved launcher admission differs from the batch request".into());
     }
     Ok(())
+}
+
+fn claimant_matches(card: &Value, principal: &str) -> bool {
+    card["claimant"].is_null() || card["claimant"] == principal
 }
 
 /// Do one claim transaction per batch ID within the writer host's run state.
@@ -241,10 +243,24 @@ pub(crate) fn saved_run(
     let Some(receipt) = existing(state, &launch)? else {
         return Ok(None);
     };
-    let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
-    let items = pg_spawnd::lane_guard::launch_keys(prompt, &keys)?;
+    let items = launch_items(card, prompt)?;
     bind(&receipt, card, &items)?;
     Ok(Some(receipt.common.writer_run_id))
+}
+
+/// Resolve the card and prompt into the roster used to bind a launch.
+fn launch_items(card: &Value, prompt: &str) -> Result<Vec<String>, String> {
+    let keys = pg_worker_core::writer_batch_input::card_keys(card, None)?;
+    pg_spawnd::lane_guard::launch_keys(prompt, &keys)
+}
+
+/// A fresh batch registration can acquire one item.
+pub(super) fn batch_items(card: &Value, prompt: &str) -> Result<Vec<String>, String> {
+    let items = launch_items(card, prompt)?;
+    if items.len() != 1 {
+        return Err(super::batch_steps::ONE_ITEM.into());
+    }
+    Ok(items)
 }
 
 /// Resolve the launcher bindings and write the Keeper epochs before any writer is opened.
@@ -314,10 +330,13 @@ fn start(
     }
     git(&["check-ref-format", &branch])?;
     let host = crate::lane_admit::local_batch_host();
-    let service = services(repo.clone(), batch, base.clone(), run, repository);
+    let service = services(repo.clone(), base.clone(), run, repository);
     let starter = args.get("registration_starter").unwrap_or(&Value::Null);
     crate::lane_admit::check_starter(starter)?;
     let claimant = service.principal(Some(deadline.work))?;
+    if !claimant_matches(card, &claimant) {
+        return Err("batch claimant does not match the serving Keeper principal".into());
+    }
     let finish = |grants: &[Grant]| {
         let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
@@ -372,23 +391,14 @@ fn start(
 }
 
 /// Share the Keeper CLI implementation between launch, runner confirmation and daemon renewal.
-pub(super) fn services(
-    repo: String,
-    batch: &str,
-    base: String,
-    run: &str,
-    repo_dir: PathBuf,
-) -> Services {
+pub(super) fn services(repo: String, base: String, run: &str, repo_dir: PathBuf) -> Services {
     Services {
         repo,
-        batch: batch.into(),
         base,
         run_id: run.into(),
         repo_dir,
         tool_path: std::env::var("PATH").unwrap_or_default(),
         claim_path: PathBuf::new(),
-        ci: PathBuf::new(),
-        train: PathBuf::new(),
     }
 }
 
@@ -510,6 +520,34 @@ mod tests {
         .unwrap();
         let response: Value = serde_json::from_slice(&response).unwrap();
         assert_eq!(response["registration"], json!([record, false]));
+        std::fs::write(directory.join("native-request.json"), request.to_string()).unwrap();
+        let mut retry = request.clone();
+        retry["card"].as_object_mut().unwrap().remove("batch_steps");
+        retry["card"].as_object_mut().unwrap().remove("push_ref");
+        retry["card"]["work_mode"] = json!("batch");
+        retry["launch"]["record"]["run_id"] = json!("run-retry");
+        let error = crate::lane_admit::execute(
+            &["--state".into(), state.path().to_str().unwrap().into()],
+            retry.to_string().as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("requires a Linux batch without supplied epochs"),
+            "{error}"
+        );
+        retry["card"] = request["card"].clone();
+        retry["card"]["claimant"] = json!("another-principal");
+        let error = crate::lane_admit::execute(
+            &["--state".into(), state.path().to_str().unwrap().into()],
+            retry.to_string().as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("saved launcher admission differs"),
+            "{error}"
+        );
         let mut released = receipt;
         released.common.state = "released".into();
         released.common.reason = Some("fixture release".into());
@@ -723,7 +761,6 @@ pub(super) mod pending {
         fn service(&self, state: &Path, run: &str) -> Services {
             services(
                 self.repository.clone(),
-                &self.batch_id,
                 self.base.clone(),
                 run,
                 state.into(),

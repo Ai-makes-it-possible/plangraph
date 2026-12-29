@@ -209,6 +209,11 @@ esac
         "demo:SLOW\n"
     );
     assert!(!state.path().join("runs/run-slow/record.json").exists());
+    let admitted = chain_record::read::<chain_record::Admission>(state.path(), "run-fast")
+        .unwrap()
+        .unwrap();
+    assert_eq!(admitted.common.items[0].revision, "2026-12-26T11:20:30Z");
+    assert_eq!(admitted.detail.epochs["demo:FAST"], 3);
     let released = chain_record::read::<chain_record::Admission>(state.path(), "run-slow")
         .unwrap()
         .unwrap();

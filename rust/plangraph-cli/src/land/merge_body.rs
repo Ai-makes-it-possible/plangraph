@@ -18,7 +18,7 @@ const VERIFY_SEATS: &str = r#"
 import json, sys
 from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
 from plangraph.keeper.store_merge_locks import require_train_review
-adapter = SpawnerRecordAdapter(sys.argv[1])
+adapter = SpawnerRecordAdapter.for_keeper(sys.argv[1], sys.argv[2] or None)
 for key, run, head in json.load(sys.stdin):
     try:
         require_train_review(adapter, key, head, run)
@@ -75,6 +75,7 @@ pub(super) fn run_cli(
     repo: &Path,
     manifest: &Manifest,
     records: &Path,
+    runs_dir: Option<&Path>,
     runs: Option<ReviewRuns>,
     check: Option<&Path>,
     python: &dyn Fn() -> Command,
@@ -161,8 +162,13 @@ pub(super) fn run_cli(
         ));
     }
 
-    keeper(python, VERIFY_SEATS, &[records], &citations)
-        .map_err(|e| format!("merge body: seat refused: {e}"))?;
+    keeper(
+        python,
+        VERIFY_SEATS,
+        &[records, runs_dir.unwrap_or_else(|| Path::new(""))],
+        &citations,
+    )
+    .map_err(|e| format!("merge body: seat refused: {e}"))?;
     let review_lines: Vec<_> = citations
         .iter()
         .map(|(key, run, head)| format!("Review-Run: {key} {run} {head}"))

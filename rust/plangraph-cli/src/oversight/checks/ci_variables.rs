@@ -87,20 +87,8 @@ fn pool_signal(ctx: &Context<'_>, values: &BTreeMap<String, String>) -> Option<S
 
 /// The keeper's oversight unit reads the opt-in settings of the separate landing tick.
 fn local_publisher(ctx: &Context<'_>) -> bool {
-    let file = ctx.home.join(".config/plangraph/land-queue.env");
-    let settings = ctx
-        .probe
-        .read_file(&file)
-        .ok()
-        .flatten()
-        .and_then(|bytes| crate::env::parse(std::str::from_utf8(&bytes).ok()?).ok())
-        .unwrap_or_default();
-    publisher_configured(|key| {
-        settings
-            .get(key)
-            .or_else(|| ctx.env.get(key))
-            .map(String::as_str)
-    })
+    let settings = super::land_queue::settings(ctx);
+    publisher_configured(|key| settings.get(key).map(String::as_str))
 }
 
 #[cfg(test)]

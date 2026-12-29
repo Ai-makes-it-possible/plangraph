@@ -33,7 +33,7 @@ const LIST: &str = concat!(
 const QUEUE: &str = concat!(
     "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){",
     "mergeQueue(branch:\"main\"){entries(first:100,after:$after){",
-    "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number} headCommit{oid}}}}}}"
+    "pageInfo{hasNextPage endCursor} nodes{position pullRequest{number headRefOid} headCommit{oid}}}}}}"
 );
 
 /// A check run's place among the runs of its name: the creation of its check suite, whether it
@@ -357,17 +357,32 @@ fn entry_commit(node: &Value) -> Result<Option<String>, String> {
     }
 }
 
-/// The numbers in the merge queue of main, each with its head commit.
+/// A queue entry's PR head and its generated merge group commit, from the same query.
+pub(crate) struct QueueHead {
+    pub head: String,
+    pub group: Option<String>,
+}
+
 pub(crate) fn merge_queue_heads(
     gh: &mut dyn Github,
     slug: &str,
-) -> Result<BTreeMap<u64, Option<String>>, String> {
+) -> Result<BTreeMap<u64, QueueHead>, String> {
     connection(gh, QUEUE, slug, &["mergeQueue", "entries"])?
         .iter()
         .map(|node| {
             let number = node["pullRequest"]["number"].as_u64();
             let number = number.ok_or("invalid merge queue entry")?;
-            Ok((number, entry_commit(node)?))
+            let head = node["pullRequest"]["headRefOid"]
+                .as_str()
+                .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
+                .ok_or("invalid merge queue pull request head")?;
+            Ok((
+                number,
+                QueueHead {
+                    head: head.into(),
+                    group: entry_commit(node)?,
+                },
+            ))
         })
         .collect()
 }

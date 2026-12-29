@@ -61,6 +61,11 @@ fn check_push_ref(card: &Value) -> Result<(), String> {
 /// The launch options of a native writer card that no host state decides: the supervisor refuses
 /// them after the run is registered, so a dispatch checks them before it admits or registers.
 pub(crate) fn check_launch_card(card: &Value) -> Result<(), String> {
+    if card["lab_required"] == true
+        && crate::lane_admit::claims_at_launch(card, std::env::consts::OS)
+    {
+        return Err("lab_required cannot be combined with batch work mode".into());
+    }
     check_push_ref(card)?;
     merge::request(card)?;
     writer_effort(card)?;
@@ -538,8 +543,6 @@ impl Host {
 #[cfg(test)]
 #[path = "native_writer_host_test_seam.rs"]
 pub(super) mod test_seam;
-#[cfg(test)]
-use test_seam::run_review_stand_in;
 
 impl Driver for Host {
     /// Query the shared ledger on the host that owns this writer.
@@ -606,6 +609,10 @@ impl Driver for Host {
     }
     /// Provision a new batch's hooks and finish build admission before opening a writer turn.
     fn prepare_turn(&mut self, record: &mut Value) -> Result<(), String> {
+        #[cfg(target_os = "linux")]
+        if record["batch_turn_intent"].is_object() {
+            record["batch_turn_intent"]["log_offset"] = json!(session::turn_log_offset(self)?);
+        }
         // The batch worktree step already saved admission before dispatching its first turn.
         if record["batch_steps_file"].is_string()
             && record["writer_turns"].as_array().is_none_or(Vec::is_empty)
@@ -744,12 +751,6 @@ impl Driver for Host {
         })
     }
     fn review(&mut self, head: &str, previous: Option<&Value>) -> Result<Value, String> {
-        #[cfg(test)]
-        {
-            if let Some(argv) = test_seam::review() {
-                return run_review_stand_in(self, &argv, head);
-            }
-        }
         self.review_run(head, previous)
     }
     fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
@@ -855,9 +856,11 @@ pub(crate) use commands::{execute, resume, resume_saved};
 #[path = "native_batch_steps.rs"]
 mod batch_steps;
 #[cfg(target_os = "linux")]
-pub(crate) use batch_steps::execute as execute_batch_steps;
+pub(crate) use batch_steps::{execute as execute_batch_steps, recover_batches};
 #[cfg(all(test, target_os = "linux"))]
-pub(crate) use batch_steps::{start_registered, take_supervisor, take_supervisor_with};
+pub(crate) use batch_steps::{
+    start_registered, take_over_starter, take_supervisor, take_supervisor_with,
+};
 #[path = "native_writer_base.rs"]
 mod base;
 #[cfg(target_os = "linux")]

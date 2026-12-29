@@ -7,6 +7,7 @@ mod checks;
 mod checks_tests;
 mod collect;
 mod git;
+mod handover;
 #[cfg(all(test, unix))]
 mod joined_tests;
 pub(crate) mod judge;
@@ -40,8 +41,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const USAGE: &str =
-    "usage: plangraph land-queue tick   (PG_LAND_QUEUE_MODE=act queues; else shadow)";
+const USAGE: &str = "usage: plangraph land-queue tick (to queue, set PG_LAND_QUEUE_MODE=act; to narrow queueing, set PG_LAND_QUEUE_ACT_PR=<number|batches>; to stop obsolete runs, set PG_LAND_QUEUE_STOPS=act)";
 /// All GitHub reads of one tick share this limit.
 const READ_LIMIT: Duration = Duration::from_secs(120);
 
@@ -52,9 +52,13 @@ pub(crate) type Admit<'a> = dyn FnMut(&[String], &mut dyn FnMut() -> Result<(), 
 /// What one tick runs on.
 pub(crate) struct Ctx<'a> {
     pub home: &'a Path,
+    pub run_state: &'a Path,
+    pub review_mirror: Option<std::path::PathBuf>,
     pub repo: &'a Path,
     pub slug: &'a str,
     pub act: bool,
+    pub selection: handover::Selection,
+    pub stops_act: bool,
     pub now: i64,
     pub python: &'a (dyn Fn() -> Command + Sync),
     /// Sources that failed before the tick could start.
@@ -91,10 +95,28 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         Err(error) => return Err(format!("tick lock: {}", error.kind())),
     };
     let (mut unread, mut pulls) = (ctx.unread.clone(), Vec::new());
-    if unread.is_empty() {
+    let mut handover_moves = Vec::new();
+    if ctx.selection == handover::Selection::Invalid {
+        unread.push(handover::INVALID_SELECTION.into());
+    }
+    let handed = match handover::read(ctx, world.gh, &mut unread, &mut pulls, &mut handover_moves) {
+        Ok(handed) => Some(handed),
+        Err(error) => {
+            eprintln!(
+                "land-queue: unreadable batch handovers: {}",
+                public(&error, ctx.home)
+            );
+            unread.push("batch-handovers".into());
+            None
+        }
+    };
+    if let Some(handed) = handed
+        .as_ref()
+        .filter(|_| ctx.unread.is_empty() && ctx.selection != handover::Selection::Invalid)
+    {
         match collect::sources(ctx, world) {
-            Ok(sources) => judge_all(ctx, world, sources, &mut unread, &mut pulls),
-            Err(failed) => unread = failed,
+            Ok(sources) => judge_all(ctx, world, sources, handed, &mut unread, &mut pulls),
+            Err(failed) => unread.extend(failed),
         }
     }
     // After the queue is filled: stop the test runs nobody needs.
@@ -108,9 +130,35 @@ pub(crate) fn tick(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Option<Value>
         }
         stopped = rows;
     }
-    let record = json!({"at": ctx.now, "mode": if ctx.act { "act" } else { "shadow" },
+    handover::record_unreadable(ctx, &handed.unwrap_or_default(), &unread, &mut pulls);
+    let mode = if ctx.act { "act" } else { "shadow" };
+    let carried = state::refusal_times(&dir, &mut pulls, ctx.now, !unread.is_empty(), ctx.act);
+    let mut record = json!({"at": ctx.now, "mode": mode,
         "unreadable": unread, "pulls": pulls, "stops": stopped});
-    state::publish(&dir, &record, !ctx.act)?;
+    if !handover_moves.is_empty() {
+        record["handover_moves"] = json!(handover_moves);
+    }
+    if !carried.is_empty() {
+        record["unobserved_refusals"] = json!(carried);
+    }
+    let preview = if ctx.act {
+        let shadow = record["pulls"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row["act"] == false)
+            .cloned()
+            .collect::<Vec<_>>();
+        (!shadow.is_empty()).then(|| {
+            let mut report = record.clone();
+            report["mode"] = json!("preview");
+            report["pulls"] = json!(shadow);
+            report
+        })
+    } else {
+        Some(record.clone())
+    };
+    state::publish(&dir, &record, preview.as_ref())?;
     Ok(Some(record))
 }
 
@@ -119,10 +167,11 @@ fn judge_all(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
     mut sources: collect::Sources,
+    handed: &handover::Handovers,
     unread: &mut Vec<String>,
     rows: &mut Vec<Value>,
 ) {
-    let candidates = match collect::candidates(ctx, world, &mut sources) {
+    let candidates = match collect::candidates(ctx, world, &mut sources, handed) {
         Ok(candidates) => candidates,
         Err(error) => {
             eprintln!(
@@ -133,11 +182,32 @@ fn judge_all(
             return;
         }
     };
+    let observations =
+        handover::observe(ctx, world, &mut sources, handed, &candidates, rows, unread);
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
-    let (mut stopped, mut third) = (false, None);
+    let mut shadow_code = queued_code.clone();
+    let (mut stopped, mut third, mut shadow_third) = (false, None, None);
+    let blocked_by_handover = ctx.selection.blocked_by_handover(unread);
     for candidate in &candidates {
-        let in_queue = sources.queue.contains_key(&candidate.number);
-        let entry = match &candidate.facts {
+        if observations.contains(&candidate.number) {
+            continue;
+        }
+        let act = ctx.act
+            && ctx
+                .selection
+                .allows(candidate.number, &candidate.head, handed);
+        let queued = sources.queue.get(&candidate.number);
+        let in_queue = queued.is_some_and(|entry| entry.head == candidate.head);
+        let code = if act {
+            &mut queued_code
+        } else {
+            &mut shadow_code
+        };
+        let third = if act { &mut third } else { &mut shadow_third };
+        let missing_pick = ctx
+            .selection
+            .missing_pick(candidate.number, &candidate.head, handed);
+        let mut entry = match &candidate.facts {
             Err(cause) => {
                 let mut refusals = judge::listed_refusals(&candidate.listed);
                 refusals.push("unreadable");
@@ -150,9 +220,12 @@ fn judge_all(
             Ok(facts) => {
                 let place = judge::Place {
                     in_queue,
-                    sent_before: sources.receipts.sent(candidate.number, &candidate.head),
-                    queued_code: queued_code.len()
-                        - usize::from(queued_code.contains(&candidate.number)),
+                    sent_before: sources.receipts.sent(candidate.number, &candidate.head)
+                        || handed
+                            .get(&candidate.number)
+                            .and_then(|row| row.queued_at(&candidate.head))
+                            .is_some(),
+                    queued_code: code.len() - usize::from(code.contains(&candidate.number)),
                 };
                 let refusals = judge::judge(&candidate.listed, facts, place, &sources.known);
                 let mut entry = Entry {
@@ -163,7 +236,7 @@ fn judge_all(
                 let behind_two = !in_queue && !facts.spec_only;
                 if entry.refusals.is_empty() && behind_two && place.queued_code == pace::ALWAYS {
                     let room = *third.get_or_insert_with(|| {
-                        let fits = pace::third_fits(world.gh, &sources.queue, &queued_code);
+                        let fits = pace::third_fits(world.gh, &sources.queue, code);
                         fits.unwrap_or_else(|error| {
                             let error = public(&error, ctx.home);
                             eprintln!("land-queue: unreadable merge-runs: {error}");
@@ -176,25 +249,41 @@ fn judge_all(
                     }
                 }
                 // A queued head needs no send; the shadow still asks about it.
-                if entry.refusals.is_empty() && !(ctx.act && in_queue) && !stopped {
-                    let sent = send::send(ctx, world, &mut sources, candidate, &mut entry, unread);
-                    stopped = sent.stop;
+                if act && blocked_by_handover {
+                    entry.refusals.push("unreadable");
+                } else if entry.refusals.is_empty()
+                    && !missing_pick
+                    && !candidate.missing_handover
+                    && !(act && (queued.is_some() || stopped))
+                {
+                    let sent =
+                        send::send(ctx, world, &mut sources, candidate, &mut entry, unread, act);
+                    stopped |= sent.stop;
                     if sent.counts && !facts.spec_only {
-                        queued_code.insert(candidate.number);
+                        code.insert(candidate.number);
                     }
                 }
                 entry
             }
         };
+        if missing_pick {
+            entry.refusals.push("missing-pick");
+        }
+        if candidate.missing_handover {
+            entry.refusals.push("missing-handover");
+        }
         let mut row = json!({"pr": candidate.number, "head": candidate.head,
-            "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue});
+            "refusals": entry.refusals, "queued": entry.queued, "in_queue": in_queue, "act": act});
         if let Some(detail) = entry.detail {
             row["detail"] = json!(public(&detail, ctx.home));
         }
         rows.push(row);
     }
-    if let Err(error) = sources.checks.save() {
-        eprintln!("land-queue: checks.json not written: {error}");
+    handover::read_back(ctx, world, handed, &mut sources, rows, unread);
+    if ctx.act {
+        if let Err(error) = sources.checks.save() {
+            eprintln!("land-queue: checks.json not written: {error}");
+        }
     }
 }
 
@@ -236,13 +325,32 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
     github::set_deadline(Instant::now() + READ_LIMIT);
     let (named, ledger) = main_gh::repo_and_ledger(home, Some(&slug), "main")?;
     let matrix = main_gh::matrix_from_toml(main_gh::MATRIX)?;
-    let python = || pg_worker_core::writer_families::python_command(Some(&repo));
+    let python = || {
+        let mut command = pg_worker_core::writer_families::python_command(Some(&repo));
+        command.env("PYTHONDONTWRITEBYTECODE", "1");
+        command
+    };
+    let selection = handover::Selection::parse(env.get("PG_LAND_QUEUE_ACT_PR").map(String::as_str))
+        .unwrap_or_else(|error| {
+            eprintln!("land-queue: {error}");
+            handover::Selection::Invalid
+        });
+    let run_state = pg_worker_core::spawn_state::resolve_state(None, |key| match key {
+        "HOME" | "USERPROFILE" => Some(home.as_os_str().to_owned()),
+        _ => env.get(key).map(Into::into),
+    })?;
     let ctx = Ctx {
         home,
+        run_state: &run_state,
+        review_mirror: votes::configured_mirror(&home.join(".local/share/plangraph")),
         repo: &repo,
         slug: &slug,
         act: env
             .get("PG_LAND_QUEUE_MODE")
+            .is_some_and(|mode| mode == "act"),
+        selection,
+        stops_act: env
+            .get("PG_LAND_QUEUE_STOPS")
             .is_some_and(|mode| mode == "act"),
         now: chrono::Utc::now().timestamp(),
         python: &python,
@@ -253,7 +361,9 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         &ctx,
         &mut World {
             gh: &mut gh,
-            main: &mut || main_gh::answer_for(named.clone(), "main", ledger.clone(), &matrix),
+            main: &mut || {
+                main_gh::answer_for_mode(named.clone(), "main", ledger.clone(), &matrix, ctx.act)
+            },
             items: &mut || {
                 keeper_items(&SlowKeeper {
                     env,
@@ -269,7 +379,8 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         return Ok(0);
     };
     for row in record["pulls"].as_array().into_iter().flatten() {
-        let state = match (row["queued"] == true, ctx.act) {
+        let state = match (row["queued"] == true, row["act"] == true) {
+            _ if row["merged"] == true => "merged",
             _ if row["in_queue"] == true => "in queue",
             (true, true) => "queued",
             (true, false) => "would queue",

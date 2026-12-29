@@ -1,5 +1,8 @@
-//! Version 1 of the batch step contract. All references are data supplied by the caller.
+//! Version 2 of the batch step contract. All references are data supplied by the caller.
 
+pub const VERSION: u32 = 2;
+
+use crate::{github_checks::CheckEvidence, run::chain_record::LandingCi};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -87,12 +90,16 @@ pub enum Step {
         pr: u64,
         result: ResultOf<CiClass>,
     },
-    TrainJoin {
+    Handover {
         head: String,
         pr: u64,
-        run: u64,
-        attempt: u32,
-        result: ResultOf<TrainJoin>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        run: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<u32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        checks: Option<Vec<CheckEvidence>>,
+        result: ResultOf<Handover>,
     },
 }
 
@@ -209,12 +216,11 @@ pub struct Push {
     pub pr: u64,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CiClass {
     pub classification: Classification,
-    pub run: u64,
-    pub attempt: u32,
+    #[serde(flatten)]
+    pub evidence: LandingCi,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
@@ -226,9 +232,8 @@ pub enum Classification {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct TrainJoin {
-    pub train: String,
-    pub manifest: String,
+pub struct Handover {
+    pub pr: u64,
 }
 
 enum Next<'a> {
@@ -240,8 +245,8 @@ enum Next<'a> {
     Fix(&'a str, &'a str, &'a str),
     Push(&'a str, &'a str, &'a str),
     CiClass(&'a str, u64),
-    TrainJoin(&'a str, u64, u64, u32),
-    Joined,
+    Handover(&'a str, u64, &'a LandingCi),
+    Queued,
     Red,
 }
 
@@ -334,25 +339,31 @@ impl<'a> Next<'a> {
                 if *expected == head && pull == pr =>
             {
                 result.output()?.and_then(|out| {
-                    (out.run > 0 && out.attempt > 0).then_some(match out.classification {
-                        Classification::Green => TrainJoin(expected, *pr, out.run, out.attempt),
-                        Classification::Red => Red,
-                    })
+                    out.evidence
+                        .valid_for(matches!(out.classification, Classification::Green))
+                        .then_some(match out.classification {
+                            Classification::Green => Handover(expected, *pr, &out.evidence),
+                            Classification::Red => Red,
+                        })
                 })
             }
             (
-                TrainJoin(expected, pull, ci_run, ci_attempt),
-                Step::TrainJoin {
+                Handover(expected, pull, ci),
+                Step::Handover {
                     head,
                     pr,
                     run,
                     attempt,
+                    checks,
                     result,
                 },
-            ) if *expected == head && pull == pr && ci_run == run && ci_attempt == attempt => {
-                result.output()?.and_then(|out| {
-                    (present(&out.train) && present(&out.manifest)).then_some(Joined)
-                })
+            ) if *expected == head
+                && pull == pr
+                && ci.step_fields() == (*run, *attempt, checks.as_deref()) =>
+            {
+                result
+                    .output()?
+                    .and_then(|out| (out.pr == *pr).then_some(Queued))
             }
             _ => return Err("step out of order or input does not match"),
         };
@@ -374,7 +385,7 @@ impl Step {
             Self::Fix { result, .. } => matches!(result, ResultOf::Failed { .. }),
             Self::Push { result, .. } => matches!(result, ResultOf::Failed { .. }),
             Self::CiClass { result, .. } => matches!(result, ResultOf::Failed { .. }),
-            Self::TrainJoin { result, .. } => matches!(result, ResultOf::Failed { .. }),
+            Self::Handover { result, .. } => matches!(result, ResultOf::Failed { .. }),
         }
     }
 }
@@ -382,8 +393,14 @@ impl Step {
 impl BatchSteps {
     /// Validate a recorded prefix, including the order and evidence bindings of successful steps.
     pub fn validate(&self) -> Result<(), String> {
-        if self.version != 1 || !present(&self.repo) || !present(&self.batch_key) {
-            return Err("invalid batch version, repo or key".into());
+        if self.version != VERSION {
+            return Err(format!(
+                "unsupported batch steps version {} (expected {VERSION})",
+                self.version
+            ));
+        }
+        if !present(&self.repo) || !present(&self.batch_key) {
+            return Err("invalid batch repo or key".into());
         }
         let mut next = Next::Claim;
         let (mut step_index, mut attempt) = (0, 1);

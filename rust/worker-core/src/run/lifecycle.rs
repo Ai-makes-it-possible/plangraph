@@ -94,17 +94,17 @@ impl<'a> Journal<'a> {
     fn open_for(state: &'a Path, wait: Duration) -> io::Result<Self> {
         let dir = state.join("run-lifecycle");
         ensure_private_dir(&dir)?;
-        #[cfg(unix)]
-        fs::File::open(state)?.sync_all()?;
         let lock =
             lock_with_retry(&dir.join("lock"), wait, &mut rand::rng()).map_err(
                 |error| match error {
-                    crate::lockfile::LockError::Timeout if wait.is_zero() => {
-                        io::ErrorKind::WouldBlock.into()
+                    crate::lockfile::LockError::Timeout => {
+                        io::Error::new(io::ErrorKind::TimedOut, error)
                     }
-                    error => io::Error::other(error),
+                    crate::lockfile::LockError::Io(error) => error,
                 },
             )?;
+        #[cfg(unix)]
+        fs::File::open(state)?.sync_all()?;
         Ok(Self {
             state,
             dir,
@@ -255,44 +255,6 @@ pub fn recover(state: &Path) -> io::Result<()> {
         Journal::open(state)?.recover()?;
     }
     Ok(())
-}
-
-/// Inspect the projected record under the journal lock without waiting or recovering.
-pub fn try_inspect(
-    state: &Path,
-    path: &Path,
-    inspect: impl FnOnce(&Value) -> io::Result<()>,
-) -> io::Result<Value> {
-    let _journal = Journal::open_for(state, Duration::ZERO)?;
-    let current =
-        super::record_file::read_json(path).map_err(|_| invalid("invalid lifecycle record"))?;
-    inspect(&current)?;
-    Ok(current)
-}
-
-/// Inspect the recovered record and optionally publish an update without waiting for the lock.
-pub fn try_update(
-    state: &Path,
-    path: &Path,
-    update: impl FnOnce(&Value) -> io::Result<Option<Value>>,
-) -> io::Result<Value> {
-    let relative = path
-        .strip_prefix(state)
-        .ok()
-        .filter(|path| valid_relative(path))
-        .ok_or_else(|| invalid("invalid lifecycle record path"))?;
-    let journal = Journal::open_for(state, Duration::ZERO)?;
-    let published = journal.recover()?;
-    let current =
-        super::record_file::read_json(path).map_err(|_| invalid("invalid lifecycle record"))?;
-    let Some(next) = update(&current)? else {
-        return Ok(current);
-    };
-    if next["run_id"] != current["run_id"] || settled_stop_wins(&current, &next) {
-        return Err(invalid("lifecycle update changed a settled record"));
-    }
-    journal.append(published, relative, &next)?;
-    Ok(next)
 }
 
 /// Publish a snapshot, failing a native startup write whose cancellation already settled.

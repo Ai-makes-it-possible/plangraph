@@ -1,5 +1,9 @@
-use pg_spawnd::{batch_steps_cli, batch_steps_cli::Admitted, step_runner::StepActions};
-use pg_worker_core::{batch_steps::*, lockfile, lockfile::LockGuard};
+use pg_spawnd::{
+    batch_steps_cli,
+    batch_steps_cli::Admitted,
+    step_runner::{ReviewAttempt, StepActions},
+};
+use pg_worker_core::{batch_steps::*, lockfile, lockfile::LockGuard, run::chain_record::LandingCi};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File, OpenOptions},
@@ -69,7 +73,6 @@ impl Fixture {
     }
 
     pub fn args(&self) -> Vec<String> {
-        let provider = std::env::current_exe().unwrap();
         [
             ("--repo", self.root().join("repo").to_str().unwrap()),
             ("--batch-key", "batch-1"),
@@ -79,12 +82,17 @@ impl Fixture {
             ("--brief", self.brief().to_str().unwrap()),
             ("--steps", self.steps().to_str().unwrap()),
             ("--request", self.request().to_str().unwrap()),
-            ("--ci-class-command", provider.to_str().unwrap()),
-            ("--train-join-command", provider.to_str().unwrap()),
         ]
         .into_iter()
         .flat_map(|(flag, value)| [flag.into(), value.into()])
         .collect()
+    }
+
+    pub fn single_item_args(&self) -> Vec<String> {
+        let mut args = self.args();
+        let second = args.iter().position(|arg| arg == ITEMS[1]).unwrap();
+        args.drain(second - 1..=second);
+        args
     }
 
     /// Run the stub plan through the test runner's daemon binary.
@@ -229,6 +237,7 @@ pub fn stub() {
     let result = batch_steps_cli::dispatch_native(
         &args,
         8,
+        |_| Ok(()),
         |_| {
             Ok((
                 Admitted {
@@ -241,6 +250,7 @@ pub fn stub() {
                     items: ITEMS.map(str::to_owned).into(),
                     base: BASE.into(),
                     journal: false,
+                    standalone_resume: false,
                     _owner: lock(&root)?,
                 },
                 Actions {
@@ -252,7 +262,13 @@ pub fn stub() {
         &mut io::stdout().lock(),
         &mut || {
             tick += 1;
-            if mode == "after-review" && rows(&root).len() == 5 {
+            let pause_at = match mode.as_str() {
+                "after-checks" => 4,
+                "after-review" => 5,
+                "after-accept" => 8,
+                _ => usize::MAX,
+            };
+            if rows(&root).len() == pause_at {
                 eprintln!("{PAUSED}{}", std::process::id());
                 unsafe { libc::raise(libc::SIGSTOP) };
                 panic!("fixture barrier was released");
@@ -316,7 +332,7 @@ impl StepActions for Actions {
         }
         Ok(Write {
             session: SESSION.into(),
-            head: head(1),
+            head: head(if self.mode == "no-seat" { 2 } else { 1 }),
         })
     }
     fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
@@ -325,7 +341,11 @@ impl StepActions for Actions {
             stamp: format!("stamp-{head}"),
         })
     }
-    fn review(&mut self, commit: &str, stamp: &str) -> Result<Review, String> {
+    fn review_attempt(&mut self, commit: &str, stamp: &str) -> Result<ReviewAttempt, String> {
+        if self.mode == "no-seat" {
+            self.step("wait-for-seat");
+            return Ok(ReviewAttempt::Waiting("no free review seat".into()));
+        }
         assert_eq!(stamp, format!("stamp-{commit}"));
         self.step("review");
         let verdict = if commit == head(1) || self.mode == "reject" {
@@ -333,10 +353,10 @@ impl StepActions for Actions {
         } else {
             Verdict::Accept
         };
-        Ok(Review {
+        Ok(ReviewAttempt::Decided(Review {
             verdict,
             review: format!("review-{commit}"),
-        })
+        }))
     }
     fn fix(&mut self, commit: &str, session: &str, review: &str) -> Result<Fix, String> {
         assert_eq!(session, SESSION);
@@ -357,22 +377,24 @@ impl StepActions for Actions {
         assert_eq!((commit, pr), (head(2).as_str(), 7));
         Ok(CiClass {
             classification: Classification::Green,
-            run: 9,
-            attempt: 1,
+            evidence: LandingCi::Workflow { run: 9, attempt: 1 },
         })
     }
-    fn train_join(
+    fn handover(
         &mut self,
         commit: &str,
         pr: u64,
-        run: u64,
-        attempt: u32,
-    ) -> Result<TrainJoin, String> {
-        self.step("train_join");
-        assert_eq!((commit, pr, run, attempt), (head(2).as_str(), 7, 9, 1));
-        Ok(TrainJoin {
-            train: "fixture-train".into(),
-            manifest: "fixture-manifest".into(),
-        })
+        evidence: &LandingCi,
+    ) -> Result<Handover, String> {
+        self.step("handover");
+        assert_eq!(
+            (commit, pr, evidence),
+            (
+                head(2).as_str(),
+                7,
+                &LandingCi::Workflow { run: 9, attempt: 1 }
+            )
+        );
+        Ok(Handover { pr })
     }
 }

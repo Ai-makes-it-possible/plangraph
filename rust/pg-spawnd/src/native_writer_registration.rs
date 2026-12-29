@@ -22,13 +22,15 @@ const BATCH_ROLLBACK_WINDOW: Duration = Duration::from_secs(45);
 #[path = "native_writer_handoff.rs"]
 mod supervisor_handoff;
 #[cfg(target_os = "linux")]
-use supervisor_handoff::{
-    acknowledged_handoff, finish_failed_start, handoff, spawn_supervisor, START_FAILED,
-};
+pub(crate) use pg_spawnd::lane_launch::start_failure;
 #[cfg(target_os = "linux")]
 pub(crate) use supervisor_handoff::{
     clear_start_failure, fail_supervisor_start, failed_record, give_back_supervisor,
-    settle_failed_start, start_failure, START_READY, START_RELEASE,
+    settle_failed_start, START_READY, START_RELEASE,
+};
+#[cfg(target_os = "linux")]
+use supervisor_handoff::{
+    finish_failed_start, handoff, replay_handoff, spawn_supervisor, START_FAILED,
 };
 
 /// The work cutoff bounds admission locks, claim acquisition and the supervisor publication wait.
@@ -93,7 +95,7 @@ pub(super) fn register(
             response["registration"][0] = registered;
             handed_off
         } else {
-            acknowledged_handoff(&path, record)
+            replay_handoff(&path, &mut response["registration"][0])
         };
         if handed_off {
             response["registration"][0]["base_admitted"] = json!(true);
@@ -219,6 +221,9 @@ fn register_before(
             .ok_or("missing launch record")?
             .extend(fields.as_object().expect("writer policy fields").clone());
         record["lane_admitted"] = card["lane_admitted"].clone();
+        if card["admission_run_id"].is_string() {
+            record["native_batch"] = json!(true);
+        }
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
         if request["start"] == true {
@@ -299,6 +304,7 @@ fn replay(
             "batch_id",
             "batch_steps",
             "claim_epochs",
+            "claimant",
         ]
         .into_iter()
         .any(|key| saved["card"][key] != card[key])
@@ -306,6 +312,42 @@ fn replay(
         return Err("launch run id already exists".into());
     }
     Ok(Some(record))
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    /// An explicit run ID cannot substitute for the claimant on the saved request.
+    #[test]
+    fn explicit_run_replay_refuses_a_different_claimant() {
+        let state = tempfile::tempdir().unwrap();
+        let run = json!("run-claimant");
+        let directory = run_dir(state.path(), run.as_str().unwrap()).unwrap();
+        std::fs::create_dir_all(&directory).unwrap();
+        let prompt = "Fixture work\n\nPlan-Item: demo:ONE";
+        let mut card = json!({"item_keys":["demo:ONE"],"claimant":"fixture-claimant"});
+        let record = json!({"run_id":run});
+        write(&directory.join("record.json"), &record).unwrap();
+        write(
+            &directory.join("native-request.json"),
+            &json!({"record":record,"prompt":prompt,"card":card}),
+        )
+        .unwrap();
+
+        let launch = |card: Value| {
+            Args::from_iter([("card".into(), card), ("prompt".into(), json!(prompt))])
+        };
+        assert_eq!(
+            replay(state.path(), &launch(card.clone()), &run, true).unwrap(),
+            Some(record)
+        );
+        card["claimant"] = json!("other-claimant");
+        assert_eq!(
+            replay(state.path(), &launch(card), &run, true).unwrap_err(),
+            "launch run id already exists"
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -538,7 +580,7 @@ fn registered_or_retire(
     let directory = run_dir(state, run).map_err(|error| error.to_string())?;
     let path = directory.join("record.json");
     if let Some(reason) = start_failure(&path)? {
-        let (failed, released) = finish_failed_start(state, &path, &record, &reason, deadline);
+        let (failed, released) = finish_failed_start(state, &record, &reason, deadline);
         return Ok((!released).then_some(failed));
     }
     if let Some(reason) = saved_start_failure(&record).filter(|reason| *reason != ABANDONED) {
@@ -764,70 +806,5 @@ fn write(path: &Path, value: &Value) -> Result<(), String> {
 mod timeout_test;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The launch request and initial run agree on the admitted identity and complete roster.
-    #[test]
-    fn launch_request_uses_the_admitted_run_and_roster() {
-        let state = tempfile::tempdir().unwrap();
-        for card in [
-            json!({"admission_run_id":"run-claimed", "item_keys":["demo:ONE", "demo:TWO"]}),
-            json!({"item_keys":["demo:LEGACY"]}),
-        ] {
-            let run = card["admission_run_id"].as_str().unwrap_or("run-legacy");
-            let directory = run_dir(state.path(), run).unwrap();
-            let input = json!({"prompt":"work", "cargo_build":{"target":"fixture"}});
-            let seed = json!({"run_id":run, "item_keys":["demo:OLD"], "status":"running"});
-            let record = save_launch(state.path(), &directory, &input, &card, seed).unwrap();
-            assert_eq!(record["run_id"], run);
-            assert_eq!(record["item_keys"], card["item_keys"]);
-            let path = directory.join("record.json");
-            assert_eq!(read_json(&path).unwrap(), record);
-            let saved = read_json(&directory.join("native-request.json")).unwrap();
-            assert_eq!(saved["record"], record);
-            assert_eq!(saved["record_path"], json!(path));
-            assert_eq!(saved["card"], card);
-            for key in ["prompt", "cargo_build"] {
-                assert_eq!(saved[key], input[key]);
-            }
-        }
-    }
-    /// The public record keeps the supervisor's identity fields while masking planted credentials.
-    #[test]
-    fn registration_keeps_structural_fields_and_masks_secrets() {
-        let state = tempfile::tempdir().unwrap();
-        let directory = run_dir(state.path(), "run-fixture").unwrap();
-        let reference = "refs/heads/codex/batch-spawner-admission-2";
-        let path = "/tmp/example/source/checkouts/native/writer/registration/fixture";
-        let token = "fixture-value";
-        let seed = json!({"run_id":"run-fixture","status":"running","base_ref":reference,
-            "branch":reference,"repo":path,"tool_path":format!("{path}/bin:/usr/bin"),
-            "PATH":format!("{path}/bin:/usr/bin"),"tree_sha":"7".repeat(40),"head":"8".repeat(40),
-            "cwd":path,"nested":{"api_token":token}});
-        let card = json!({"item_keys":["demo:ONE"]});
-        let record = save_launch(
-            state.path(),
-            &directory,
-            &json!({"prompt":"work"}),
-            &card,
-            seed.clone(),
-        )
-        .unwrap();
-        for field in [
-            "base_ref",
-            "branch",
-            "repo",
-            "tool_path",
-            "PATH",
-            "tree_sha",
-            "head",
-            "cwd",
-        ] {
-            assert_eq!(record[field], seed[field], "{field}");
-        }
-        assert!(!record.to_string().contains(token));
-        assert_eq!(record["nested"]["api_token"], "[REDACTED]");
-        assert_eq!(read_json(&directory.join("record.json")).unwrap(), record);
-    }
-}
+#[path = "native_writer_registration_tests.rs"]
+mod tests;

@@ -1,16 +1,29 @@
 # Land queue
 
-`plangraph land-queue tick` puts every open pull request that passes the landing rule (D-7658)
-into the GitHub merge queue. A user timer on the keeper host starts it each minute; no session
+`plangraph land-queue tick` evaluates open pull requests under the landing rule (D-7658)
+and sends the selected eligible heads to the GitHub merge queue. A user timer on the keeper host starts it each minute; no session
 and no script does this work. The tick never removes a queue entry and never reruns a run. It
 cancels only [runs nobody needs](#runs-nobody-needs).
 
 ## Land queue tick
 
-Without `PG_LAND_QUEUE_MODE=act` the tick is the shadow: it enqueues nothing and appends what it
-would do to `~/.local/state/plangraph/land-queue/shadow.jsonl`. Switching after the shadow day is
-one line in `~/.config/plangraph/land-queue.env`, template
-`deploy/systemd/land-queue.env.example`. The token of the unit must then be able to queue.
+For a batch head with `chain/vote.json`, the queue reads the writer's exact-head
+receipt and resolves each served model to check its family against the head's writers.
+Repository names match regardless of case. Batch seats enter the tally through the
+writer's receipt only for that writer's handed-over PR and head. The queue includes independent reviews
+of that exact head in the same tally, and any open HIGH from a counted family
+blocks entry. Empty HIGH tallies supply zero findings, and a HIGH named in a
+sentence or table counts. A waiting receipt supplies no passing vote. An unreadable or
+mismatched receipt makes that candidate unreadable.
+Older receipts that lack the writer-family binding remain readable as chain
+records. The queue requires that binding for review evidence.
+
+Without `PG_LAND_QUEUE_MODE=act`, the shadow tick reports its decisions to standard
+output and appends them to `shadow.jsonl`. It uses the shared `tick.lock`.
+Both modes can update the local Git checkout when fetching main or missing
+pull request heads. Live ticks own `last.json`, refusal history, queue and handover receipts.
+Configure the act scope
+and the unit's queue token using `deploy/systemd/land-queue.env.example`.
 In act mode the tick can also renew the runner pool. See
 [merge-queue runner pool settings](operations/ci-runners.md#merge-queue-canary-and-pool)
 for the optional publisher settings in that environment file.
@@ -25,6 +38,7 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `base` | Its base branch is not `main`. |
 | `no-item` | It names no plan item, or a named key is not in the Keeper. Keys come from the commit trailers `Plan-Item:` and `Plan-Item-Part:`, else from those lines in the body. |
 | `no-vote` | No review of a family outside the writer families on exactly this head has 0 HIGH findings. A `REQUEST_CHANGES` answer counts only when it names its findings and none is HIGH. |
+| `missing-handover` | A batch vote is present and the writer has yet to save the handover for this exact PR and head. |
 | `high` | A review of an outside family on exactly this head, or of one part of it, has a HIGH finding. |
 | `ci` | A required check of `main` is red, pending or absent on this head. |
 | `gate-sentence` | It changes a gate path, or loses or renames a Rust test, and no counting review says so. |
@@ -33,19 +47,24 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `pace` | It would be the third code entry and no queued merge run [leaves room](#order-and-pace). |
 | `queued-before` | An enqueue of this head may have reached GitHub and it is not in the queue. |
 | `deploy` | The deployment guard of [`queue-admit`](landing-train.md#queue-a-reviewed-pull-request) refuses the tip of `main`. It is asked only for a head without another refusal. |
-| `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read; the others go on. |
+| `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read. A completed review with unreadable or conflicting answer copies or an explicit refusal names its run in the detail. The others go on. |
 
-A HIGH counts wherever the answer writes it: the word `HIGH` in any line outside quotes and code
-fences, unless the words around it say there is none (`0 HIGH`, `no HIGH`, `HIGH: none`). A
-finding line that says more after that, as in `HIGH: none of the callers checks it`, is a HIGH; a
-line that only says there is none names no finding. A `REQUEST_CHANGES` answer that names no
-finding is no HIGH and no vote.
+The tick reads handovers and review records from the resolved spawner state.
+An exact head previously observed in the queue keeps its send receipt even
+when GitHub has yet to create a merge group. If Keeper is unavailable, the
+tick preserves the first observation of a continuing `queued-before` refusal.
+
+A vote answer has one `VERDICT:` field. It may include the exact `HEAD:` and use
+`FILES READ:`, `TESTS:` and `TEST-GAMING:` for evidence. Put each finding on one
+severity line. A `REQUEST_CHANGES` answer must name a finding to count. An answer
+with extra fields or prose cannot vote. Existing HIGH evidence still blocks entry.
 
 The gate sentence is one line in the answer of a counting review, naming every changed gate path
-and every lost test (the test name, or `file::name`):
+and every lost test. Separate identifiers with spaces, commas or semicolons. Every identifier
+must name a changed gate path or a test lost from that head.
 
 ```
-NO-CHECK-WEAKENED: deploy/manifest.toml tests::refuses_an_empty_head
+NO-CHECK-WEAKENED: deploy/manifest.toml, tests::refuses_an_empty_head
 ```
 
 A gate path (not a lost test) also counts when the review says it is the planned addition of one
@@ -64,13 +83,19 @@ joined approval of the whole review does. The gate sentence of a part counts onl
 approval and a `PASS` of the part. An ordinary approval records only the declared legs and
 does not vote by itself.
 
+Every saved answer copy must agree for a review to count. A rerouted run needs the serving
+attempt's own saved answer. An outside family's HIGH or explicit refusal blocks the exact
+head even if that review is uncited. An unanswered or contradictory record without either
+supplies no vote, and a later valid review can still be counted.
+
 ## Joined pull requests
 
 A pull request whose commits since `main` are only merges that Git makes by itself joins the
 heads it merges, its parts. It then counts their votes: it has a vote when every part has one, a
 HIGH on any part refuses it, and its gate paths and lost tests are covered when each part's
-reviews cover that part's. A commit of its own, or a change made inside a merge, leaves the part
-votes out, and only reviews of the joined head count.
+reviews cover that part's. A commit of its own, or a change made inside a merge, requires a
+review of the joined head from a family outside all its writers. The resolver's
+`Writer:` trailer names one model and may identify its run.
 
 ## Order and pace
 
@@ -89,6 +114,8 @@ The writer families and the lost tests of the heads are computed side by side, a
 An answer younger than 30 minutes for the same range of commits is used again (`checks.json`),
 unless the program or the commit of its checkout changed since.
 CI, votes, the queue and the deployment guard are read fresh on every tick.
+The required-check reader uses both check runs and applicable commit statuses.
+A failing required context is decisive even if another required context is pending.
 
 ## Runs nobody needs
 
@@ -107,16 +134,17 @@ runs, branches, the queue or the pull request cannot be read, nothing is stopped
 once more right before each cancel; a cancel is written to `cancelled-queue-runs.json` before it
 is sent. The token must be allowed to cancel runs.
 
-The shadow cancels nothing and names each run once. One line per run, with head, reason and
-`would-stop`, `stopped` or `failed`, goes to `stops.jsonl`. The same switch,
-`PG_LAND_QUEUE_MODE=act`, turns on the queueing and the stops.
+Both modes log each cancellation preview once per run in `stops.jsonl`, with its
+mode, head, reason and outcome. Shadow ticks include new previews in `shadow.jsonl`.
+Set `PG_LAND_QUEUE_STOPS=act` in act mode to enable cancellation independently of
+queue selection.
 
 ## State
 
 All files are in `~/.local/state/plangraph/land-queue/`.
 
-- `last.json`: time, mode, unreadable sources and per pull request its refusals, `queued` (in the
-  shadow: would queue) and `in_queue`.
+- `last.json`: live tick time, mode, unreadable sources and per pull request its refusals, `queued` and
+  `in_queue`. An act tick also reports which PRs outside the selector would queue.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
   again only with a new head or after a person removes its entry.
@@ -127,7 +155,7 @@ All files are in `~/.local/state/plangraph/land-queue/`.
   Damaged entries count as absent. The store expires entries after seven days
   and caps cached data at 64 MB.
 - `stops.jsonl` and `cancelled-queue-runs.json`: [the stopped runs](#runs-nobody-needs).
-- `shadow.jsonl`: one line per shadow tick.
+- `shadow.jsonl`: shadow ticks and preview decisions for PRs outside an act tick's selector.
 
 ## When a source cannot be read
 
@@ -135,5 +163,55 @@ The tick then queues nothing and judges nothing. `last.json` names the source: `
 `merge-queue`, `required-checks`, `keeper-items`, `run-records`, `main-state`, `main-not-fetched`,
 `queued-json`, `order-file`, `gate-paths`, `writer-families`, `token` or `enqueue`. `merge-runs`
 is named when the runs of the queue cannot be read; only the third entry then waits. The oversight check
-`landing.queue` raises one alarm while the last tick names one or `last.json` is older than
-10 minutes, and clears it by itself.
+`landing.queue` reads `last.json` in act mode and the last timer tick in
+`shadow.jsonl` in shadow mode. It reads the mode from `render.env` and then
+applies `land-queue.env`, in service order. It raises one alarm for an unreadable source or
+a missing or stale tick. Shadow observation skips damaged log lines, reports their count,
+and keeps the latest readable timer tick. The stop log retains previously recorded
+preview IDs even when a write ends mid-line. Live ticks own the refusal history.
+
+## Native batch handovers
+
+Set `PG_LAND_QUEUE_MODE=act` and `PG_LAND_QUEUE_ACT_PR=batches` to queue
+exact heads in a writer's `chain/landing.json` when its `chain/pick.json`
+identifies who gave the start. A single positive pull request number selects
+that PR for a named trial. Other pull requests still receive shadow decisions.
+A saved handover without a qualifying feeder pick stays in shadow with the
+`missing-pick` refusal. The controller keeps the worker's handover for later ticks.
+With the selector unset, act mode queues every eligible pull request. In every
+act scope, a head carrying a batch vote needs the exact handover from the
+voting writer's run. The handover counts only with the cited completed review record.
+Any guarded-path coverage in the receipt must appear in that record's answer.
+For another host's cited seat, the tick can use the Keeper's protected
+`spawner_records_dir` mirror from `~/.local/share/plangraph/keeper.json`.
+An invalid selector prevents queue writes and is recorded in `last.json`.
+
+An unreadable handover pauses queue writes for an unrestricted tick or a
+batch-selected tick. A numbered trial can still queue its selected PR when
+every unreadable handover identifies a different PR.
+
+The tick reads GitHub for all live handovers in scope and records the first time
+each refusal held in `last.json`. The controller writes `landing-queue.json`
+with the reviewed head and PR number, and adds the merge commit, merge time
+and merge run when it observes a merge. A moved head pauses queueing. Two consecutive
+live observations of the same replacement head end the handover and let claim
+maintenance release the claim. A tick with duplicate handovers confirms the PR
+head before recording moves and uses that confirmed read to judge the selected
+handover. A refused handover cannot displace a live one
+after a stale forge read. Ended handovers are excluded from duplicate selection. A batch vote still
+needs a live handover for its writer and head, even if the reviewed head returns.
+Observations of superseded heads are saved in `handover_moves` in the live tick.
+They leave the selected head's queue decision independent of claim retirement.
+A replacement head with ordinary review evidence goes through the selected scope's usual checks.
+A complete final shadow or stop-preview JSON record remains valid without a
+trailing newline. Guard coverage uses the same line boundaries as vote metadata.
+A saved merge also settles duplicate
+handovers if a fresh pull request read is unavailable. A failed merge group keeps
+its PR out of the queue and reports the available check or workflow evidence.
+After a PR leaves the queue, the tick classifies the observed and replacement
+groups independently. A refusal from either group settles the head. If neither
+group yields a refusal, an error from either read marks the handover unreadable.
+For an unobserved group the tick requires the reviewed head as the group
+commit's PR-side parent.
+Sent receipts continue
+to fence the head when a request's outcome is uncertain.

@@ -1,6 +1,10 @@
 //! Render review output from the stored answer or the harness event stream.
-use crate::review_split::{key_tail, parse_verdict_text, unquoted_lines, SeatVerdict};
+use crate::review_split::{
+    key_tail, normalize_head_tail, parse_verdict_text, unquoted_lines, SeatVerdict,
+};
+use regex::Regex;
 use serde_json::Value;
+use std::sync::LazyLock;
 
 /// A synthetic footer written when no review answer could be rendered.
 pub const DIAGNOSTIC_REVIEW_TEXT: &str =
@@ -151,14 +155,119 @@ pub fn record_answer(record: &Value) -> Option<String> {
     let raw = record["stdout_tail"]
         .as_str()
         .filter(|s| !s.trim().is_empty())?;
-    if review_leg(record)["harness"] == "muse" && raw.trim_start().starts_with('{') {
+    tail_answer(record, raw)
+}
+
+/// Render a stored tail with the harness that served the review.
+fn tail_answer(record: &Value, raw: &str) -> Option<String> {
+    let harness = &review_leg(record)["harness"];
+    if harness == "muse" && raw.trim_start().starts_with('{') {
         return crate::muse::answer(raw);
     }
     if raw.trim_start().starts_with('{') {
-        extract_review_text_from_live_log(raw)
+        render_review(record, raw).or_else(|| extract_review_text_from_live_log(raw))
+    } else if harness == "codex" {
+        codex_terminal(raw).or_else(|| Some(raw.to_owned()))
     } else {
         Some(raw.to_owned())
     }
+}
+
+/// Render the saved tail, recovering complete frames after a cut at its front.
+pub(crate) fn stored_tail_answer(record: &Value, raw: &str) -> Option<String> {
+    let answer = raw.split_once('\n').and_then(|(first, rest)| {
+        if !first.trim_end().ends_with('}')
+            || !rest.trim_start().starts_with('{')
+            || serde_json::from_str::<Value>(first).is_ok()
+        {
+            return None;
+        }
+        render_review(record, rest)
+    });
+    answer.or_else(|| tail_answer(record, raw))
+}
+
+/// The serving attempt follows any skipped or failed routing legs.
+pub fn serving_attempt(record: &Value) -> Option<&Value> {
+    record["attempts"]
+        .as_array()?
+        .iter()
+        .rev()
+        .find(|row| row.is_object() && row["status"] != "skipped")
+}
+
+/// Require agreeing copies and reject conflicting scope or routing metadata.
+pub(crate) fn agreed_record_answer<'a>(
+    record: &Value,
+    primary: Option<&'a str>,
+    copies: &[Option<&str>],
+    head: &str,
+    family: &str,
+) -> Option<&'a str> {
+    use crate::changelog_docs::text_lines;
+
+    let primary = primary?;
+    let attempts = &record["attempts"];
+    fn leg_id(leg: &Value) -> Option<&str> {
+        leg["id"].as_str().or_else(|| leg.as_str())
+    }
+    if (!attempts.is_null()
+        && !attempts
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(Value::is_object)))
+        || attempts
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty() && serving_attempt(record).is_none())
+        || (!record["completion"]["head_sha"].is_null() && record["completion"]["head_sha"] != head)
+        || serving_attempt(record).is_some_and(|row| {
+            (!row["head_sha"].is_null() && row["head_sha"] != head)
+                || (!row["served_family"].is_null() && row["served_family"] != family)
+                || (!row["status"].is_null() && row["status"] != "completed")
+                || (!row["exit_code"].is_null() && row["exit_code"] != 0)
+                || leg_id(&row["leg"])
+                    .zip(leg_id(&record["chosen_leg"]))
+                    .is_some_and(|(serving, chosen)| serving != chosen)
+                || (!row["served_model"].is_null()
+                    && !record["served_model"].is_null()
+                    && row["served_model"] != record["served_model"])
+        })
+    {
+        return None;
+    }
+    fn lines(answer: &str) -> impl Iterator<Item = &str> {
+        text_lines(answer)
+            .map(str::trim_end)
+            .filter(|line| !line.is_empty())
+    }
+    copies
+        .iter()
+        .all(|answer| {
+            answer.is_some_and(|answer| {
+                lines(primary).eq(lines(answer))
+                // The caller can report a missing verdict more precisely.
+                && (unambiguous_verdict(answer).is_some()
+                    || !unquoted_lines(answer).any(|line| key_tail(line, "VERDICT").is_some()))
+                && unquoted_lines(answer).all(|line| {
+                    key_tail(line, "HEAD").is_none_or(|tail| normalize_head_tail(tail) == head)
+                        && ["FAMILY", "SERVED-FAMILY", "SERVED_FAMILY"]
+                            .iter()
+                            .all(|key| {
+                                key_tail(line, key)
+                                    .is_none_or(|tail| normalize_head_tail(tail) == family)
+                            })
+                })
+            })
+        })
+        .then_some(primary)
+}
+
+/// Every verdict declaration in a corroborating answer must state the same decision.
+fn unambiguous_verdict(answer: &str) -> Option<SeatVerdict> {
+    let verdict = answer_verdict(&Value::Null, answer)?;
+    unquoted_lines(answer)
+        .filter(|line| key_tail(line, "VERDICT").is_some())
+        .all(|line| parse_verdict_text(line) == Some(verdict))
+        .then_some(verdict)
 }
 
 /// The leg selected for the completed run and the harness that rendered its answer.
@@ -385,7 +494,7 @@ pub fn successful_claude_result(frame: &Value) -> Option<&str> {
         .flatten()
 }
 
-/// Return the leading finding token and its payload for plaintext or Markdown lists.
+/// Return the leading finding token and payload, skipping empty severity tallies.
 pub fn finding_head(line: &str) -> Option<(&str, &str)> {
     fn lead(s: &str) -> &str {
         s.trim_start_matches(|c: char| c.is_whitespace() || "#-*_[(".contains(c))
@@ -404,5 +513,66 @@ pub fn finding_head(line: &str) -> Option<(&str, &str)> {
     let end = rest
         .find(|c: char| !c.is_alphanumeric())
         .unwrap_or(rest.len());
-    Some(rest.split_at(end))
+    let (severity, tail) = rest.split_at(end);
+    if matches!(severity, "HIGH" | "MED" | "LOW") && NO_FINDING.is_match(rest) {
+        return None;
+    }
+    Some((severity, tail))
+}
+
+static HIGH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bHIGH\b").unwrap());
+/// What stands right before a `HIGH` that says there is none.
+static NONE_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)(?:^|[^A-Za-z0-9_.])(?:0|zero|without|not",
+        r"|no(?: (?:new|open|remaining|unresolved|other|further))?",
+        r"|(?:no findings?|none|nothing)(?: (?:of|at|rated|rated at))?)",
+        r"(?: a| any)?[\s`*_(]*$",
+    ))
+    .unwrap()
+});
+/// What stands right after it: `HIGH: none`, `HIGH/MED: 0`, `HIGH-free`.
+static NONE_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*(?: (?:findings?|severity|issues?|count))*",
+        r"[\s:=|*_`]*(?:(?:none|zero|n/a)\b|0(?:[\s,;|)\]*_`]|\.(?:\s|$)|$)",
+        r"|no(?: findings?)?\s*(?:[.,;|)]|$)))",
+    ))
+    .unwrap()
+});
+
+/// A finding line that only says there is none: `HIGH: none`, `MED findings: 0`, `HIGH-free`, a
+/// tally. Anything else after the word makes it a finding, as in `HIGH: none of the callers`.
+static NO_FINDING: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(concat!(
+        r"(?i)^(?:HIGH|MED|LOW)[`*_]*(?:-free\b|(?:[-/][A-Za-z]+)*",
+        r"(?: (?:findings?|severity|issues?|count))*[\s:=|*_`]*",
+        r"(?:none|zero|n/a|0|no(?: (?:findings?|issues?))?)(?: (?:findings?|found))?)",
+        r"[\s`*_)\]]*(?:$|[.;](?:\s|$)|(?:[,|/]\s*)?(?:HIGH|MED|LOW|NIT)s?\b)",
+    ))
+    .unwrap()
+});
+
+/// A count of findings right after the word: nothing before it takes that back.
+static COUNTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[`*_]*[\s:=|]+[1-9]").unwrap());
+
+/// Count lines that name a HIGH finding, including ones in prose or a table.
+pub fn high_findings(answer: &str) -> u64 {
+    unquoted_lines(answer)
+        .filter(|line| {
+            let explicit =
+                finding_head(line).is_some_and(|(level, _)| matches!(level, "HIGH" | "P1"));
+            explicit
+                || HIGH.find_iter(line).any(|word| {
+                    let (before, after) = (&line[..word.start()], &line[word.end()..]);
+                    COUNTED.is_match(after)
+                        || !NONE_BEFORE.is_match(before) && !NONE_AFTER.is_match(after)
+                })
+        })
+        .count() as u64
+}
+
+/// Whether an answer contains at least one HIGH finding outside quoted material.
+pub fn names_high(answer: &str) -> bool {
+    high_findings(answer) != 0
 }

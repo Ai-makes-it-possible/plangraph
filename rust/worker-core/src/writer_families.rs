@@ -97,7 +97,7 @@ pub fn render_review_brief(
 
 /// Map each text to its model family through `plangraph.review.family.model_family`,
 /// the one name-to-family table; `None` means unknown or ambiguous.
-fn resolve_families(
+pub fn resolve_families(
     texts: &BTreeSet<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<HashMap<String, Option<String>>, String> {
@@ -134,6 +134,96 @@ struct CommitText {
     fallback: Vec<String>,
     author: String,
     merge: bool,
+}
+
+const SPAWNER_RUN: &str = " spawner run";
+
+/// Render the attribution requested in a feeder brief.
+pub fn spawner_writer_trailer(harness: &str, model: &str, leg: &str) -> String {
+    let with_leg = format!("{harness}/{model} ({leg}{SPAWNER_RUN})");
+    if spawner_label_matches(&with_leg) {
+        format!("Writer: {with_leg}")
+    } else {
+        format!("Writer: {harness}/{model}")
+    }
+}
+
+/// Include the generated route label only when it agrees with the declared model.
+fn spawner_label_matches(value: &str) -> bool {
+    let Some((model, tail)) = value.split_once(" (") else {
+        return false;
+    };
+    let mut components = model.rsplit('/');
+    let name = components.next().unwrap_or_default();
+    if !crate::writer_publish::valid_writer_model(name)
+        || components.any(|prefix| {
+            let claude_harness = prefix == "claude" && name.starts_with("claude-");
+            !claude_harness
+                && (!crate::writer_publish::valid_writer_model(prefix) || model_label(prefix))
+        })
+    {
+        return false;
+    }
+    let Some(leg) = tail
+        .strip_suffix(')')
+        .and_then(|label| label.strip_suffix(SPAWNER_RUN))
+    else {
+        return false;
+    };
+    let Some((harness, _)) = model.split_once('/') else {
+        return false;
+    };
+    let leg_model = leg
+        .strip_prefix(harness)
+        .and_then(|tail| tail.strip_prefix('-'))
+        .unwrap_or(leg);
+    label_token(leg)
+        && (!model_label(leg)
+            || without_effort(leg).eq_ignore_ascii_case(without_effort(name))
+            || without_effort(leg_model).eq_ignore_ascii_case(without_effort(name)))
+}
+
+fn without_effort(model: &str) -> &str {
+    model
+        .rsplit_once('-')
+        .filter(|(_, effort)| matches!(*effort, "low" | "medium" | "high" | "xhigh"))
+        .map_or(model, |(model, _)| model)
+}
+
+fn label_token(value: &str) -> bool {
+    !value.is_empty()
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"-._".contains(&byte))
+}
+
+/// Catalog model names and their stems are reserved in otherwise free-form run labels.
+fn model_label(value: &str) -> bool {
+    static STEMS: std::sync::LazyLock<BTreeSet<String>> = std::sync::LazyLock::new(|| {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../../catalog/ai-registry.json"))
+                .expect("shipped model catalog is JSON");
+        catalog["models"]
+            .as_object()
+            .expect("catalog models")
+            .keys()
+            .map(|model| {
+                let name = model.rsplit('/').next().unwrap_or(model);
+                name.split(['-', '.', '_'])
+                    .next()
+                    .unwrap_or(name)
+                    .to_ascii_lowercase()
+            })
+            .collect()
+    });
+    let lower = value.to_ascii_lowercase();
+    lower.match_indices(['-', '.', '_']).any(|(index, _)| {
+        let (prefix, _) = lower.split_at(index);
+        prefix
+            .rsplit(['-', '.', '_'])
+            .next()
+            .is_some_and(|stem| STEMS.contains(stem))
+    }) || STEMS.contains(&lower) && lower.bytes().any(|byte| byte.is_ascii_digit())
 }
 
 fn short(sha: &str) -> &str {
@@ -299,7 +389,15 @@ fn read_commit_families(
             };
             let val = val.trim().to_owned();
             match key.trim().to_ascii_lowercase().as_str() {
-                "writer" => commit.writers.push(val),
+                "writer" => {
+                    if val.is_empty() {
+                        return Err(format!(
+                            "refused: malformed Writer trailer on {}",
+                            short(&commit.sha)
+                        ));
+                    }
+                    commit.writers.push(val);
+                }
                 "hand-edit" => commit.hand_edits.push(val),
                 "author" | "co-authored-by" | "signed-off-by" => commit.fallback.push(val),
                 _ => {}

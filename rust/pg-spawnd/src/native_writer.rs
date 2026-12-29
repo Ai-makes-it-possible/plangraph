@@ -168,7 +168,7 @@ pub(crate) struct ReviewBase {
     pub already_on_main: bool,
 }
 /// Review attempts per round before the run ends BLOCKED for want of a verdict.
-pub(crate) const REVIEW_TRIES: usize = 3;
+pub(crate) use pg_spawnd::step_runner::REVIEW_TRIES;
 /// Free disk a writer start needs, before and after its worktree is created.
 pub(crate) const DISK_FLOOR_GB: u64 = 5;
 const REVIEW_DEFERRED: &str = "deferred_to_batch_seat";

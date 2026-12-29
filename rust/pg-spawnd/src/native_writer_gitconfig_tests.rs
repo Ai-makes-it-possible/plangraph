@@ -15,14 +15,11 @@ fn native_turn_reports_a_changed_shared_hooks_path_as_a_gate_failure() {
 
     // Run only Git against the fixture worktree. The guard must take priority over any
     // error from the writer invocation, including an invocation without a session line.
-    let stand_ins = super::test_seam::install(
-        Some(
-            ["git", "config", "--local", "core.hooksPath", "other-hooks"]
-                .map(str::to_owned)
-                .into(),
-        ),
-        None,
-    );
+    let stand_ins = super::test_seam::install(Some(
+        ["git", "config", "--local", "core.hooksPath", "other-hooks"]
+            .map(str::to_owned)
+            .into(),
+    ));
     fs::create_dir(host.record_path.parent().unwrap()).unwrap();
     let mut record = json!({"run_id":host.run_id});
     let result = native_writer::batch_turn(&mut host, &mut record, None, "fixture");

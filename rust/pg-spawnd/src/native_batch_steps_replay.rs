@@ -1,11 +1,10 @@
 //! Restore exact native evidence from successfully saved batch rows.
 use super::{native_writer, Actions};
-use pg_worker_core::batch_steps::{
-    BatchSteps, CiClass, Claim, Classification, ResultOf, Step, Verdict,
-};
+use pg_worker_core::batch_steps::{BatchSteps, Claim, Classification, ResultOf, Step, Verdict};
 use serde_json::json;
 
 impl Actions {
+    /// Restore saved evidence before reopening the writer or contacting Keeper.
     pub(super) fn restore_checkpoint(&mut self, steps: &BatchSteps) -> Result<(), String> {
         let mut latest_review = None;
         for row in &steps.rows {
@@ -14,9 +13,13 @@ impl Actions {
                     result: ResultOf::Completed { output },
                     ..
                 } => {
-                    self.claim = Some(Claim {
+                    let claim = Claim {
                         claim: output.claim.clone(),
-                    });
+                    };
+                    if !self.services.uses_launcher_admission() {
+                        self.services.standalone_grants(&self.items, &claim)?;
+                    }
+                    self.claim = Some(claim);
                 }
                 Step::Worktree {
                     result: ResultOf::Completed { .. },
@@ -52,23 +55,26 @@ impl Actions {
                     result: ResultOf::Completed { output },
                     ..
                 } => {
-                    self.green = Some((
-                        head.clone(),
-                        *pr,
-                        CiClass {
-                            classification: output.classification,
-                            run: output.run,
-                            attempt: output.attempt,
-                        },
-                    ));
                     self.terminal_replay = matches!(output.classification, Classification::Red);
+                    self.green = (!self.terminal_replay)
+                        .then(|| (head.clone(), *pr, output.evidence.clone()));
                 }
-                Step::TrainJoin {
+                Step::Handover {
                     result: ResultOf::Completed { .. },
                     ..
                 } => self.terminal_replay = true,
                 _ => {}
             }
+        }
+        if self.claim.is_none()
+            && self.record["batch_steps_file"].is_string()
+            && !self.services.uses_launcher_admission()
+            && self
+                .services
+                .saved_standalone_grants(&self.items)?
+                .is_none()
+        {
+            return Err("saved batch claim unavailable".into());
         }
         if self.terminal_replay {
             return Ok(());
@@ -84,7 +90,10 @@ impl Actions {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::native_writer_host::{batch_services::Services, Host};
+    use crate::native_writer_host::{
+        batch_services::{Grant, Services},
+        Host,
+    };
     use pg_spawnd::batch_steps_cli::Args;
     use std::fs;
 
@@ -114,32 +123,37 @@ mod tests {
             brief: brief.clone(),
             steps,
             request: directory.join("native-request.json"),
-            ci_class_command: root.path().join("ci"),
-            train_join_command: root.path().join("train"),
         };
         let services = Services {
             repo: "demo/repo".into(),
-            batch: args.batch_key.clone(),
             base: base.clone(),
             run_id: "run-fixture".into(),
             repo_dir: args.repo.clone(),
             tool_path: "/usr/bin:/bin".into(),
             claim_path: directory.join("claim.json"),
-            ci: args.ci_class_command.clone(),
-            train: args.train_join_command.clone(),
         };
+        let grants = [Grant {
+            key: args.items[0].clone(),
+            epoch: 7,
+        }];
+        let claim = Services::claim_digest(&grants).unwrap().claim;
+        fs::write(
+            &services.claim_path,
+            json!({"status":"held","grants":grants}).to_string(),
+        )
+        .unwrap();
         let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
         let done = |payload| json!({"status":"completed","output":payload});
         let rows = [
-            json!({"type":"claim","items":args.items,"result":done(json!({"claim":"claim-fixture"}))}),
-            json!({"type":"worktree","claim":"claim-fixture","base":base,"result":done(json!({"worktree":cwd}))}),
+            json!({"type":"claim","items":args.items,"result":done(json!({"claim":claim}))}),
+            json!({"type":"worktree","claim":claim,"base":base,"result":done(json!({"worktree":cwd}))}),
             json!({"type":"write","worktree":cwd,"brief":brief,"result":done(json!({"head":head,"session":"writer-session"}))}),
             json!({"type":"fast_checks","head":head,"result":done(json!({"stamp":"stamp-fixture"}))}),
             json!({"type":"review","head":head,"stamp":"stamp-fixture","result":done(json!({"verdict":"request_changes","review":"run-review"}))}),
         ].into_iter().enumerate().map(|(index, step)| json!({"step":step,"stage":{
             "step_index":index,"attempt":1,"started_at_ms":index,"ended_at_ms":index}})).collect::<Vec<_>>();
         let saved: BatchSteps = serde_json::from_value(
-            json!({"version":1,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
+            json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":rows}),
         )
         .unwrap();
         saved.validate().unwrap();

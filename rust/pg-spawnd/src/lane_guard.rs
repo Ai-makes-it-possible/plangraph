@@ -178,6 +178,12 @@ pub fn scan_runs(state: &Path) -> RunScan {
     paths.sort();
     for path in paths {
         match read_json(&path) {
+            Ok(record)
+                if record["run_kind"] == "native-codex"
+                    && record["status"] == "running"
+                    && record["registration_starter_pid"].is_u64()
+                    && crate::lane_launch::start_failure(&path)
+                        .is_ok_and(|fence| fence.is_some()) => {}
             Ok(record) => match liveness(&record) {
                 Liveness::Holds => scan.records.push((run_name(&path), record)),
                 Liveness::Free => {}

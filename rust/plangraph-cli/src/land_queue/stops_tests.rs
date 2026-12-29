@@ -124,13 +124,26 @@ fn thrown_away() -> Forge {
 
 /// One step: its rows, whether it could read, and how long it waited.
 fn step(forge: &mut Forge, home: &Path, act: bool) -> (Vec<Value>, Result<(), String>, u64) {
+    step_with_modes(forge, home, act, act)
+}
+
+fn step_with_modes(
+    forge: &mut Forge,
+    home: &Path,
+    act: bool,
+    stops_act: bool,
+) -> (Vec<Value>, Result<(), String>, u64) {
     fs::create_dir_all(super::state::dir(home)).unwrap();
     let python = || std::process::Command::new("false");
     let ctx = Ctx {
         home,
+        run_state: &home.join(".local/state/plangraph"),
+        review_mirror: None,
         repo: home,
         slug: SLUG,
         act,
+        selection: crate::land_queue::handover::Selection::None,
+        stops_act,
         now: 1_798_200_000,
         python: &python,
         unread: Vec::new(),
@@ -317,13 +330,104 @@ fn a_refused_stop_is_no_success() {
 fn the_shadow_stops_nothing_and_writes_each_run_once() {
     let home = tempfile::tempdir().unwrap();
     let mut forge = thrown_away();
-    for _ in 0..2 {
+    for expected in [3, 0] {
         let (rows, read, waited) = step(&mut forge, home.path(), false);
         read.unwrap();
         let outcomes: Vec<_> = said(&rows).iter().map(|row| row.2).collect();
-        assert_eq!(outcomes, ["would-stop"; 3], "{rows:?}");
+        assert_eq!(outcomes, vec!["would-stop"; expected], "{rows:?}");
         assert_eq!(waited, 0);
     }
+    let shadow = fs::read_to_string(super::state::dir(home.path()).join("stops.jsonl")).unwrap();
+    let ids = shadow.lines().map(|line| {
+        let row: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(row["mode"], "shadow");
+        row["run"].as_u64().unwrap()
+    });
+    assert!(ids.eq([1, 2, 3]));
     assert!(forge.cancelled.is_empty());
     assert_eq!(log(home.path()), 3);
+    let (_, read, _) = step_with_modes(&mut forge, home.path(), true, false);
+    read.unwrap();
+    assert_eq!(log(home.path()), 6);
+
+    let path = super::state::dir(home.path()).join("stops.jsonl");
+    let mut torn = fs::read(&path).unwrap();
+    torn.extend_from_slice(b"{\"reason\":\"\xe2\x82");
+    fs::write(&path, &torn).unwrap();
+    let (rows, read, _) = step(&mut forge, home.path(), false);
+    read.unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(fs::read(path).unwrap(), torn);
+}
+
+#[test]
+fn a_complete_final_preview_without_a_newline_is_already_logged() {
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    step(&mut forge, home.path(), false).1.unwrap();
+    let path = super::state::dir(home.path()).join("stops.jsonl");
+    let mut saved = fs::read(&path).unwrap();
+    assert_eq!(saved.pop(), Some(b'\n'));
+    fs::write(&path, &saved).unwrap();
+
+    let (rows, read, _) = step(&mut forge, home.path(), false);
+    read.unwrap();
+    assert!(rows.is_empty(), "{rows:?}");
+    assert_eq!(fs::read(path).unwrap(), saved);
+}
+
+#[test]
+fn the_stop_switch_is_separate() {
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), true, false);
+    result.unwrap();
+    assert_eq!(waited, 0);
+    assert!(rows.iter().all(|row| row["outcome"] == "would-stop"));
+    assert!(forge.cancelled.is_empty());
+
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), false, true);
+    result.unwrap();
+    assert_eq!(waited, 0);
+    assert!(rows.iter().all(|row| row["outcome"] == "would-stop"));
+    assert!(forge.cancelled.is_empty());
+
+    let (rows, result, waited) = step_with_modes(&mut forge, home.path(), true, true);
+    result.unwrap();
+    assert!(waited > 0);
+    assert!(rows.iter().any(|row| row["outcome"] == "stopped"));
+    assert!(!forge.cancelled.is_empty());
+
+    let home = tempfile::tempdir().unwrap();
+    let mut forge = thrown_away();
+    let ctx = Ctx {
+        home: home.path(),
+        run_state: home.path(),
+        review_mirror: None,
+        repo: home.path(),
+        slug: SLUG,
+        act: true,
+        selection: super::handover::Selection::Invalid,
+        stops_act: true,
+        now: 1_798_200_000,
+        python: &|| std::process::Command::new("false"),
+        unread: Vec::new(),
+    };
+    let tick = super::tick(
+        &ctx,
+        &mut super::World {
+            gh: &mut forge,
+            main: &mut || panic!("queue judgement is disabled for an invalid admission scope"),
+            items: &mut || panic!("queue judgement is disabled for an invalid admission scope"),
+            admit: &mut |_, _| panic!("the invalid admission scope cannot queue a head"),
+            wait: &|_| {},
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(
+        tick["unreadable"],
+        json!([super::handover::INVALID_SELECTION])
+    );
+    assert!(!forge.cancelled.is_empty());
 }

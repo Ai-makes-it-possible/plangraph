@@ -1,6 +1,7 @@
 use super::*;
 use pg_worker_core::executable_test_support::write_private_executable;
-use std::fs;
+use serde_json::json;
+use std::{fs, path::Path};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const LEASE: &str = "2099-01-01T00:00:00Z";
@@ -8,56 +9,12 @@ const LEASE: &str = "2099-01-01T00:00:00Z";
 fn fixture(path: &Path) -> Services {
     Services {
         repo: "demo/repo".into(),
-        batch: "fixture".into(),
         base: HEAD.into(),
         run_id: "run-fixture".into(),
         repo_dir: path.into(),
         tool_path: format!("{}:/usr/bin:/bin", path.display()),
         claim_path: path.join("claim.json"),
-        ci: path.join("ci"),
-        train: path.join("train"),
     }
-}
-
-#[test]
-fn native_batch_provider_exact_attempt_and_idempotent_join() {
-    let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
-    let ci = |head| {
-        format!("#!/bin/sh\ncat > ci-request\nprintf '%s\\n' '{{\"repo\":\"demo/repo\",\"head\":\"{head}\",\"pr\":7,\"classification\":\"green\",\"run\":13,\"attempt\":2}}'\n")
-    };
-    write_private_executable(&services.ci, ci("different"));
-    assert!(services.ci_class(HEAD, 7).unwrap_err().contains("head"));
-    write_private_executable(&services.ci, ci(HEAD));
-    let ci = services.ci_class(HEAD, 7).unwrap();
-    assert_eq!((ci.run, ci.attempt), (13, 2));
-    write_private_executable(&services.train, format!(
-        "#!/bin/sh\ncat > train-request\nprintf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> train-keys\n         if [ ! -e inclusion ]; then touch inclusion; exit 1; fi\n         printf '%s\\n' '{{\"repo\":\"demo/repo\",\"batch_key\":\"fixture\",\"head\":\"{HEAD}\",\"pr\":7,\"run\":13,\"attempt\":2,\"train\":\"t1\",\"manifest\":\"m1\"}}'\n",
-    ));
-    assert!(services
-        .train_join(HEAD, 7, &ci)
-        .unwrap_err()
-        .contains("exit 1"));
-    let join = services.train_join(HEAD, 7, &ci).unwrap();
-    assert_eq!((join.train.as_str(), join.manifest.as_str()), ("t1", "m1"));
-    let keys = fs::read_to_string(dir.path().join("train-keys")).unwrap();
-    let keys: Vec<_> = keys.lines().collect();
-    assert_eq!(keys.len(), 2);
-    assert_eq!(keys[0], keys[1]);
-    let request: Value =
-        serde_json::from_slice(&fs::read(dir.path().join("train-request")).unwrap()).unwrap();
-    assert_eq!(
-        request,
-        json!({"repo":"demo/repo","batch_key":"fixture","head":HEAD,"pr":7,"run":13,"attempt":2})
-    );
-    assert_eq!(
-        fs::read_dir(dir.path())
-            .unwrap()
-            .filter_map(Result::ok)
-            .filter(|entry| entry.file_name() == "inclusion")
-            .count(),
-        1
-    );
 }
 
 /// Replaying a rolled-back Keeper request must leave the checkpoint absent.
@@ -219,4 +176,55 @@ fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
         claim: "0".repeat(64),
     };
     assert!(services.renew(&items, &other).is_err());
+}
+
+/// An unresolved heartbeat keeps the old grant for a later attempt, even after a real timeout.
+#[test]
+fn standalone_claim_retries_the_same_epoch_after_timeout_or_outage() {
+    for fault in ["timeout", "unreachable"] {
+        let dir = tempfile::tempdir().unwrap();
+        let services = fixture(dir.path());
+        let grants = [Grant {
+            key: "demo:ONE".into(),
+            epoch: 17,
+        }];
+        let saved = json!({"status":"held","grants":grants}).to_string();
+        fs::write(&services.claim_path, &saved).unwrap();
+        write_private_executable(
+            dir.path().join("pg"),
+            format!(
+                r#"#!/bin/sh
+case "$1" in
+heartbeat-batch)
+  test "$3 $4 $5" = '--claim demo:ONE 17' || exit 97
+  if [ ! -e retry ]; then {fault}; fi
+  printf '%s\n' '{{"results":[{{"key":"demo:ONE","epoch":17,"lease_until":"{LEASE}"}}]}}';;
+*) touch unexpectedly-mutated; exit 99;;
+esac
+"#,
+                fault = if fault == "timeout" {
+                    "sleep 10"
+                } else {
+                    "echo Keeper unreachable >&2; exit 1"
+                },
+            ),
+        );
+        let items = ["demo:ONE".into()];
+        let error = services
+            .claim_until(&items, Some(Instant::now() + Duration::from_millis(250)))
+            .unwrap_err();
+        assert!(
+            error.contains(if fault == "timeout" {
+                "timed out"
+            } else {
+                "Keeper unreachable"
+            }),
+            "{error}"
+        );
+        assert_eq!(fs::read_to_string(&services.claim_path).unwrap(), saved);
+        fs::write(dir.path().join("retry"), []).unwrap();
+        let claim = services.claim(&items).unwrap();
+        assert_eq!(claim.claim, Services::claim_digest(&grants).unwrap().claim);
+        assert!(!dir.path().join("unexpectedly-mutated").exists());
+    }
 }

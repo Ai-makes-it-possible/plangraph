@@ -14,8 +14,6 @@ from .evidence_runs import RUN_ID_RE, RunRecordAdapter
 from .evidence_types import Result
 
 MAX_RECORD_BYTES = 16 * 1024 * 1024
-
-
 def _passing_review(text, *, require_explicit_accept=False):
     from ..review.verdict import _FIRST_WORD, _VERDICT_LINE, parse_verdict
     if not isinstance(text, str) or parse_verdict(text) != "pass":
@@ -34,13 +32,11 @@ def _passing_review(text, *, require_explicit_accept=False):
                 and all(not line.strip() or gaming.match(line)
                         for line in lines[verdicts[-1][0] + 1:]))
 
-
 def _required_seat(record):
     """D-6652 (rule 3.66 (f)): a record of one of the two required OpenCode seats must name files it read."""
     from ..planner.legs import REVIEW_SEAT_LEGS
     leg = record.get("chosen_leg")
     return isinstance(leg, dict) and leg.get("id") in REVIEW_SEAT_LEGS
-
 
 def _smart_verdict_leg(record, serving, binding, text):
     from ..planner.legs import REVIEW_SONNET
@@ -65,7 +61,6 @@ def _smart_verdict_leg(record, serving, binding, text):
         return leg_id
     return None
 
-
 def _quota_refusal(text):
     """Read only provider-shaped quota evidence; keeper never imports runtime."""
     text = re.sub(r'\x1b\[[0-?]*[ -/]*[@-~]', '', text).replace('\r', '\n')
@@ -84,8 +79,6 @@ def _quota_refusal(text):
             if isinstance(response, dict) and response.get('status') == 429:
                 return True
     return False
-
-
 def _one_serving_attempt(attempts, model):
     """D-5924: quota-refused legs do not consume another review on the head."""
     if not isinstance(attempts, list) or not attempts:
@@ -104,8 +97,6 @@ def _one_serving_attempt(attempts, model):
                 or not _quota_refusal(stderr + '\n' + stdout)):
             return False
     return True
-
-
 class SpawnerRecordAdapter:
     def __init__(self, directory, *, uid=None, local_runs=None, local_host=None):
         self.directory = Path(directory) if directory else None
@@ -135,6 +126,12 @@ class SpawnerRecordAdapter:
         if not directory and info.st_size > MAX_RECORD_BYTES:
             raise ValueError("record exceeds size limit")
 
+    def _chain_vote(self, key, head, run, allow_cli_reported, seat_only, records, require_diff_head, expected_binding, train_delta):
+        if not any("native_writer_run" in record or "native_review_ticket" in record for _, record in records): return None
+        try: return json.loads(__import__("subprocess").run([os.path.abspath(os.environ.get("PG_KEEPER_POLICY_BIN", os.path.expanduser("~/.local/bin/plangraph"))), "keeper-policy", "review-vote"], input=json.dumps(dict(runs_dir=str(self.local_runs) if self.local_runs else None, runs=[run], key=key, head=head, allow_cli_reported=allow_cli_reported, seat_only=seat_only, records=records, require_diff_head=require_diff_head, expected_binding=expected_binding, train_delta=(train_delta[0], list(train_delta[1])) if train_delta is not None else None, required_seat_legs=__import__("plangraph.planner.legs", fromlist=["REVIEW_SEAT_LEGS"]).REVIEW_SEAT_LEGS)), capture_output=True, encoding="utf-8", errors="replace", check=True, timeout=5, env=dict(os.environ, PG_SPAWND_PYTHON=__import__("sys").executable)).stdout)
+        except __import__("subprocess").CalledProcessError as error: raise ValueError(f"{run}: {error.stderr.strip()}") from error
+        except (OSError, ValueError, TypeError, __import__("subprocess").TimeoutExpired) as error:
+            raise ValueError(f"{run}: accepted chain vote reader unavailable") from error
     def review_seats(self, item, head, decision_text, *, allow_cli_reported=False, allow_empty=False,
                      require_diff_head=False, require_explicit_accept=False, train_delta=None,
                      verdict_binding=None):
@@ -156,6 +153,8 @@ class SpawnerRecordAdapter:
             records = [(host, record) for host, record in records
                        if record.get("role") == "review"
                        and not record.get("origin_receipt")]
+            if (chain := self._chain_vote(item["key"], head, run_id, allow_cli_reported, require_explicit_accept, records, require_diff_head, item.get("review_binding"), train_delta)) is not None:
+                seats.extend(seat for seat in chain if verdict_binding is None and seat not in seats); continue
             if hosts and not records:
                 continue  # implementation runs and receipts are not witnesses
             if len(records) != 1:

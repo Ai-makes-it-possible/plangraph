@@ -54,8 +54,8 @@ The private request carries the state selected by `--state`. Rust reserves up to
 reserving 45 seconds of the Rust budget for rollback. The supervisor confirms
 ownership on the release channel after the lifecycle watermark is durable. The
 launcher saves a handoff receipt when it sends the release byte on that channel before the work cutoff.
-A replay also acknowledges a run whose saved record is already bound to batch steps.
-An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership.
+A replay reconciles the pinned supervisor before acknowledging a saved handoff or a run bound to batch steps.
+An explicit `native-writer` start checks the cutoff when acquiring the journal and again after publishing ownership. If the journal lock times out first, the start is fenced and returns its saved epochs.
 When a direct spawn's positive wait expires, it returns the latest record of the admitted run.
 The first receipt includes the session recipient and wait command. Its branches,
 paths and commit identities remain exact while credentials are masked.
@@ -63,10 +63,12 @@ The `lane-admit` verb receives batch registration in a `launch` object. The
 published record carries the starter's PID, process start and stderr path until
 the native supervisor publishes ownership. EOF before release ends the start.
 The launcher closes the release channel, rechecks ownership and fences a failed
-start before returning the saved admission's epochs. Child exit and journal
-recovery can follow the response. The failure receipt uses the
-original run ID even while publication is pending. A retry or maintenance pass
-retries an unconfirmed release and settles deferred publication under that ID.
+start before returning the saved admission's epochs. An unreadable record uses
+the original starter identity to fence the same run and return its saved epochs.
+Child exit and maintenance's
+journal recovery follow independently of the response. The failure receipt uses
+the original run ID while publication is pending. A retry or a maintenance pass
+can retry an unconfirmed release under that ID.
 A status read can close a run whose starter exited.
 Direct batch resume can take over that run while its saved admission and Keeper
 grant remain valid. The batch registration lock serializes that takeover with rollback.

@@ -296,6 +296,7 @@ fn plan_joint_range(args: &Args, combined: ReviewLimits) -> Result<ReviewPlan, T
         .map(Path::new)
         .unwrap_or(&range.root);
     core::add_integration_parts(&mut plan, checkout, &files, criteria, scope.as_deref());
+    plan.manifest.require_part_limit().map_err(refuse)?;
     Ok(plan)
 }
 

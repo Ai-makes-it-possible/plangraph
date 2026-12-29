@@ -261,7 +261,8 @@ including spec cards and deploy templates read with `include_str!`, must registe
 page and its publisher read page files, graph libraries with their licences, the render examples and
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
 `deploy/keeper-proxy/README.md` the same way, and the setup test of the memory-kill order reads
-`deploy/earlyoom/avoid.regex`.
+`deploy/earlyoom/avoid.regex`. The batch restart test embeds the fast-check command
+fixture to exercise landing after a supervisor restart.
 The settings-page coverage tests load `configuration/settings-page.toml` from the checkout and the host-profile
 test embeds it, so a change to that file selects Rust.
 The `owner-web` profile tests read `capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml` to check the profile save
@@ -612,6 +613,7 @@ the commit SHA, trailer name and unknown key. Locally, point
 `PLANGRAPH_KEEPER_SNAPSHOT` at a trusted keeper JSON snapshot. The local
 new-code policy also runs the membership check when an inventory is configured.
 `PLANGRAPH_KEEPER_KEYS` accepts a configured list with one full key per line.
+The managed writer hook requires an admitted `Plan-Item` trailer on each writer commit.
 
 ## Job display names and redundancy audit
 

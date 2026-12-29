@@ -16,7 +16,7 @@ fn sample() -> Value {
         json!({"type":"review","head":FIXED,"stamp":"stamp-2","result":{"status":"completed","output":{"verdict":"accept","review":"review-2"}}}),
         json!({"type":"push","head":FIXED,"stamp":"stamp-2","review":"review-2","result":{"status":"completed","output":{"pr":123}}}),
         json!({"type":"ci_class","head":FIXED,"pr":123,"result":{"status":"completed","output":{"classification":"green","run":456,"attempt":1}}}),
-        json!({"type":"train_join","head":FIXED,"pr":123,"run":456,"attempt":1,"result":{"status":"completed","output":{"train":"train-1","manifest":"manifest-1"}}}),
+        json!({"type":"handover","head":FIXED,"pr":123,"run":456,"attempt":1,"result":{"status":"completed","output":{"pr":123}}}),
     ];
     let rows: Vec<_> = steps
         .into_iter()
@@ -33,7 +33,7 @@ fn sample() -> Value {
             })
         })
         .collect();
-    json!({"version":1,"repo":"demo","batch_key":"demo-batch","rows":rows})
+    json!({"version":2,"repo":"demo","batch_key":"demo-batch","rows":rows})
 }
 
 fn validate(value: Value) -> Result<(), String> {
@@ -53,11 +53,35 @@ fn add_failed_attempt(example: &mut Value, index: usize, reason: &str) {
 }
 
 #[test]
-fn sample_batch_validates_all_step_types_through_train_join() {
+fn sample_batch_validates_all_step_types_through_handover() {
     let example = sample();
     let batch = serde_json::from_value::<BatchSteps>(example.clone()).unwrap();
     batch.validate().unwrap();
     assert_eq!(serde_json::to_value(batch).unwrap(), example);
+}
+
+#[test]
+fn commit_status_evidence_is_replayed_and_must_match_the_handover() {
+    let mut example = sample();
+    let checks =
+        json!([{"context":"external","id":17,"source":"commit_status","conclusion":"success"}]);
+    example["rows"][9]["step"]["result"]["output"] =
+        json!({"classification":"green","checks":checks});
+    let handover = example["rows"][10]["step"].as_object_mut().unwrap();
+    handover.remove("run");
+    handover.remove("attempt");
+    handover.insert("checks".into(), checks);
+    let batch = serde_json::from_value::<BatchSteps>(example.clone()).unwrap();
+    batch.validate().unwrap();
+    assert_eq!(serde_json::to_value(batch).unwrap(), example);
+
+    example["rows"][10]["step"]["checks"][0]["id"] = json!(18);
+    assert!(validate(example.clone()).is_err());
+    example["rows"].as_array_mut().unwrap().truncate(10);
+    example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");
+    assert!(validate(example.clone()).is_err());
+    example["rows"][9]["step"]["result"]["output"]["checks"][0]["conclusion"] = json!("failure");
+    validate(example).unwrap();
 }
 
 #[test]
@@ -69,7 +93,7 @@ fn red_ci_can_end_a_batch() {
 }
 
 #[test]
-fn red_ci_rejects_a_following_train_join() {
+fn red_ci_rejects_a_following_handover() {
     let mut example = sample();
     example["rows"][9]["step"]["result"]["output"]["classification"] = json!("red");
     assert_eq!(
@@ -109,7 +133,7 @@ fn a_batch_rejects_stale_evidence_misordered_steps_and_invalid_stage_rows() {
 }
 
 #[test]
-fn claim_retry_validates_through_train_join() {
+fn claim_retry_validates_through_handover() {
     let mut example = sample();
     add_failed_attempt(&mut example, 0, "claim held");
     validate(example.clone()).unwrap();
@@ -122,7 +146,7 @@ fn claim_retry_validates_through_train_join() {
 }
 
 #[test]
-fn fix_retry_resumes_checks_and_validates_through_train_join() {
+fn fix_retry_resumes_checks_and_validates_through_handover() {
     let mut example = sample();
     add_failed_attempt(&mut example, 5, "writer unavailable");
     validate(example.clone()).unwrap();

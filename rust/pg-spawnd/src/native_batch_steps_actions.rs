@@ -1,6 +1,15 @@
 //! Adapt the native writer and review seat to the saved batch runner.
+#[path = "native_batch_review.rs"]
+mod batch_review;
+#[cfg(all(test, unix))]
+#[path = "native_batch_chain_tests.rs"]
+mod chain_tests;
+#[path = "native_batch_landing.rs"]
+mod landing;
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_write.rs"]
+mod write_receipt;
 
 use super::{
     batch_services::Services,
@@ -15,19 +24,31 @@ use pg_spawnd::{
 };
 use pg_worker_core::{
     batch_steps::{
-        BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree,
-        Write,
+        BatchSteps, CiClass, Claim, Classification, FastChecks, Fix, Handover, Push, Review,
+        Verdict, Worktree, Write,
     },
-    run::record::valid_run_id,
+    run::{chain_record::LandingCi, record::valid_run_id},
 };
 use serde_json::{json, Value};
 use std::{
     path::{Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-struct AdmittedTools(String);
+struct AdmittedTools {
+    path: String,
+    deadline: Option<Instant>,
+}
+
+/// Set the terminal fields shared by the step runner and admission refusals.
+pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
+    record["exit_code"] = json!(code);
+    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
+    record["reason"] = json!(reason);
+    record["error"] = json!(reason);
+    record["ended"] = json!(pg_worker_core::run::finalize::now());
+}
 
 impl CommandRunner for AdmittedTools {
     fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
@@ -35,12 +56,19 @@ impl CommandRunner for AdmittedTools {
         let mut cmd = Command::new(program);
         cmd.current_dir(dir)
             .args(args)
-            .env("PATH", &self.0)
+            .env("PATH", &self.path)
             .env_remove("GH_REPO")
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
-        super::python::apply(&mut cmd, dir, &self.0, true);
-        let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
+        super::python::apply(&mut cmd, dir, &self.path, true);
+        let cap = Duration::from_secs(120);
+        let timeout = self.deadline.map_or(cap, |end| {
+            cap.min(end.saturating_duration_since(Instant::now()))
+        });
+        if timeout.is_zero() {
+            return Err("gate timed out: reading exact pull request CI".into());
+        }
+        let (code, stdout, stderr) = crate::adapter::run_command(cmd, timeout)
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
             return Err(format!("{program} exited {code}: {stderr}"));
@@ -55,11 +83,13 @@ pub(super) struct Actions {
     services: Services,
     shell: ShellSteps<AdmittedTools>,
     steps: PathBuf,
+    batch_key: String,
     items: Vec<String>,
     claim: Option<Claim>,
     previous_review: Option<Value>,
+    review_attempt_id: Option<(usize, u32)>,
     counts: Vec<u64>,
-    green: Option<(String, u64, CiClass)>,
+    green: Option<(String, u64, LandingCi)>,
     terminal_replay: bool,
 }
 
@@ -85,11 +115,11 @@ impl Actions {
                 repo_dir: host.repo.clone(),
                 worktree_dir: host.cwd.clone(),
                 branch,
-                checks: Vec::new(),
-                pr_title: args.batch_key.clone(),
-                pr_body: format!("Items: {}", args.items.join(", ")),
             },
-            runner: AdmittedTools(host.tool_path.clone()),
+            runner: AdmittedTools {
+                path: host.tool_path.clone(),
+                deadline: None,
+            },
         };
         Self {
             host,
@@ -97,9 +127,11 @@ impl Actions {
             services,
             shell,
             steps: args.steps.clone(),
+            batch_key: args.batch_key.clone(),
             items: args.items.clone(),
             claim: None,
             previous_review: None,
+            review_attempt_id: None,
             counts: Vec::new(),
             green: None,
             terminal_replay: false,
@@ -199,25 +231,6 @@ impl Actions {
             .map_err(|_| "fast-check stamp path is not UTF-8".into())
     }
 
-    fn turn(&mut self, session: Option<&str>, prompt: &str) -> Result<(String, String), String> {
-        let actual = native_writer::batch_turn(&mut self.host, &mut self.record, session, prompt)
-            .map_err(|(_, reason)| reason)?;
-        if actual.is_empty() || session.is_some_and(|expected| actual != expected) {
-            return Err("native turn returned another writer session".into());
-        }
-        self.host.save_writer_changes(&self.items)?;
-        let head = self.clean_head(None)?;
-        if !self.host.has_commits_beyond(&self.services.base, &head)? {
-            return Err(
-                "native turn failed to return the bound session and a committed head".into(),
-            );
-        }
-        self.record["session_id"] = json!(actual);
-        self.record["final_head"] = json!(head);
-        self.host.save(&self.record)?;
-        Ok((actual, head))
-    }
-
     fn load_review(&self, head: &str, id: &str, verdict: Verdict) -> Result<Value, String> {
         let receipt = &self.record["batch_review_receipts"][id];
         let expected = match verdict {
@@ -241,140 +254,8 @@ impl Actions {
         native_writer::record_review(&mut self.record, run);
     }
 
-    /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
-    /// saved fast checks; re-run fast checks to publish a new stamp and basis, then retry,
-    /// as `native_writer::writer_attempt`'s base retry does. The first run plus these retries
-    /// stay within `REVIEW_TRIES` reviews in total, and every stale report is saved as
-    /// `review_base_retry`.
-    fn review_run(&mut self, head: &str, stamp: &str) -> Result<Value, String> {
-        let mut run = self.host.review(head, self.previous_review.as_ref())?;
-        for _ in 1..native_writer::REVIEW_TRIES {
-            if run["status"] != "base_stale" {
-                return Ok(run);
-            }
-            self.record["review_base_retry"] = run.clone();
-            let refreshed = self.fast_checks(head)?.stamp;
-            if refreshed != stamp {
-                return Err("base_stale retry moved the fast-check stamp".into());
-            }
-            self.stamp(head, Some(stamp))?;
-            run = self.host.review(head, self.previous_review.as_ref())?;
-        }
-        if run["status"] == "base_stale" {
-            self.record["review_base_retry"] = run.clone();
-            return Err(run["reason"]
-                .as_str()
-                .unwrap_or("base_stale: native review basis changed after fast checks")
-                .to_owned());
-        }
-        Ok(run)
-    }
-
-    fn activate(&mut self) -> Result<(), String> {
-        native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
-        commands::mark_process(&mut self.record);
-        self.record["batch_steps_file"] = json!(self.steps);
-        self.record["base_sha"] = json!(self.services.base);
-        self.record["admitted_base_sha"] = self.record["base_sha"].clone();
-        self.record["status"] = json!("running");
-        self.record["effort"] = json!(self.host.effort);
-        self.record["requested_model"] = json!(super::WRITER_MODEL);
-        self.record["manifest"] = json!({"name":self.host.run_id, "host":self.record["host"],
-            "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
-        self.host.save(&self.record)
-    }
-}
-
-/// Set the terminal fields shared by the step runner and admission refusals.
-pub(super) fn record_outcome(record: &mut Value, code: i32, reason: Option<&str>) {
-    record["exit_code"] = json!(code);
-    record["status"] = json!(if code == 0 { "completed" } else { "failed" });
-    record["reason"] = json!(reason);
-    record["error"] = json!(reason);
-    record["ended"] = json!(pg_worker_core::run::finalize::now());
-}
-
-impl StepActions for Actions {
-    fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
-        self.restore_checkpoint(steps)
-    }
-
-    /// Save the terminal outcome and the last head observed in the writer checkout.
-    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
-        if self.terminal_replay && self.record["exit_code"] == code {
-            return Ok(());
-        }
-        if let Ok(head) = self.host.head() {
-            self.record["final_head"] = json!(head);
-        }
-        record_outcome(&mut self.record, code, reason);
-        self.host.save(&self.record)
-    }
-
-    fn claim(&mut self, items: &[String]) -> Result<Claim, String> {
-        let claim = self.services.claim(items)?;
-        self.claim = Some(Claim {
-            claim: claim.claim.clone(),
-        });
-        Ok(claim)
-    }
-
-    /// Admit a worktree using the host's available disk space.
-    fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String> {
-        self.worktree_with_disk(claim, base, Host::disk_free)
-    }
-
-    fn write(&mut self, worktree: &str, _: &str) -> Result<Write, String> {
-        self.renew()?;
-        let base = self.services.base.clone();
-        if Path::new(worktree) != self.host.cwd {
-            return Err("write requested another worktree".into());
-        }
-        self.clean_head(Some(&base))?;
-        let brief = self.host.brief.clone();
-        let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
-        let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
-        let (session, head) = self.turn(None, &prompt)?;
-        Ok(Write { head, session })
-    }
-
-    /// Record the check milestone after verifying the exact head's green stamp.
-    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
-        self.renew()?;
-        self.clean_head(Some(head))?;
-        let basis = self
-            .host
-            .prepare_review(head)?
-            .ok_or("native review basis unavailable")?;
-        if basis.base != self.services.base
-            || basis.head != head
-            || basis.already_on_main
-            || basis.mode == "conflict"
-        {
-            return Err("native review basis differs from the active batch".into());
-        }
-        let checked = self.host.fast_checks(head);
-        // A check program that ran and failed has ended too: the writer is no longer unbuilt.
-        if self.host.check_ended(head) {
-            self.record["first_check_ended"] = json!(true);
-            self.host.save(&self.record)?;
-        }
-        checked?;
-        let stamp = self.stamp(head, None)?;
-        self.record["review_base"] = json!(basis);
-        self.record["final_head"] = json!(head);
-        self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
-        stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
-        self.host.save(&self.record)?;
-        Ok(FastChecks { stamp })
-    }
-
-    /// Save the exact-head verdict and its milestone together.
-    fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
-        self.renew()?;
-        self.clean_head(Some(head))?;
-        self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
+    /// Save the validated decision to the existing review checkpoint.
+    fn store_review(&mut self, head: &str, run: Value) -> Result<Review, String> {
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))
@@ -415,8 +296,172 @@ impl StepActions for Actions {
         })
     }
 
+    fn activate(&mut self) -> Result<(), String> {
+        let _place = if self.record["writer_place_released"] == true {
+            let lock = crate::state::writer_admission_lock(&self.host.state)
+                .map_err(|error| error.to_string())?;
+            if !crate::native_writer_policy::resume_place(&self.host.state, &self.record)? {
+                return Err("no_writer_place: waiting batch".into());
+            }
+            Some(lock)
+        } else {
+            None
+        };
+        native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
+        commands::mark_process(&mut self.record);
+        self.record["batch_steps_file"] = json!(self.steps);
+        self.record["base_sha"] = json!(self.services.base);
+        self.record["admitted_base_sha"] = self.record["base_sha"].clone();
+        self.record["status"] = json!("running");
+        self.record["effort"] = json!(self.host.effort);
+        self.record["requested_model"] = json!(super::WRITER_MODEL);
+        self.record["manifest"] = json!({"name":self.host.run_id, "host":self.record["host"],
+            "worktree":self.host.cwd, "brief":self.host.brief, "effort":self.host.effort, "try_count":1});
+        self.host.save(&self.record)
+    }
+}
+
+impl StepActions for Actions {
+    fn restore(&mut self, steps: &BatchSteps) -> Result<(), String> {
+        self.restore_checkpoint(steps)
+    }
+
+    fn recover_attempt(&mut self, step: &str) -> Result<bool, String> {
+        // Writer turns independently fence their launch and save proof before publishing.
+        Ok(matches!(
+            step,
+            "worktree" | "push" | "handover" | "review" | "write" | "fix"
+        ))
+    }
+
+    /// Save the terminal outcome and the last head observed in the writer checkout.
+    fn finish(&mut self, code: i32, reason: Option<&str>) -> Result<(), String> {
+        if self.terminal_replay
+            && self.record["ended"].is_number()
+            && self.record["exit_code"] == code
+        {
+            return Ok(());
+        }
+        if let Ok(head) = self.host.head() {
+            self.record["final_head"] = json!(head);
+        }
+        record_outcome(&mut self.record, code, reason);
+        self.host.save(&self.record)
+    }
+
+    fn claim(&mut self, items: &[String]) -> Result<Claim, String> {
+        let claim = self.services.claim(items)?;
+        self.claim = Some(Claim {
+            claim: claim.claim.clone(),
+        });
+        Ok(claim)
+    }
+
+    /// Admit a worktree using the host's available disk space.
+    fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String> {
+        self.worktree_with_disk(claim, base, Host::disk_free)
+    }
+
+    /// Save the committed head of the first native writer turn.
+    fn write(&mut self, worktree: &str, _: &str) -> Result<Write, String> {
+        self.renew()?;
+        let base = self.services.base.clone();
+        if Path::new(worktree) != self.host.cwd {
+            return Err("write requested another worktree".into());
+        }
+        let (session, head) = match self.saved_turn("write", &base, None)? {
+            Some(turn) => turn,
+            None => {
+                if !self.interrupted_turn("write", &base) {
+                    self.clean_head(Some(&base))?;
+                }
+                let brief = self.host.brief.clone();
+                let skill = self.host.skill(crate::role_header::skill_name(&brief)).ok();
+                let prompt = crate::role_header::compose("codex", &brief, skill.as_deref());
+                self.turn("write", &base, None, &prompt)?
+            }
+        };
+        self.save_written_head(&head, "write")?;
+        Ok(Write { head, session })
+    }
+
+    /// Record the check milestone after verifying the exact head's green stamp.
+    fn fast_checks(&mut self, head: &str) -> Result<FastChecks, String> {
+        self.renew()?;
+        self.clean_head(Some(head))?;
+        let mut basis = self
+            .host
+            .prepare_review(head)?
+            .ok_or("native review basis unavailable")?;
+        if basis.base != self.services.base
+            || basis.head != head
+            || basis.already_on_main
+            || basis.mode == "conflict"
+        {
+            return Err("native review basis differs from the active batch".into());
+        }
+        // One batch vote covers the entire admitted range, including after a fix.
+        if basis.diff_base != basis.base {
+            basis.diff_base.clone_from(&basis.base);
+        }
+        let checked = self.host.fast_checks(head);
+        // A check program that ran and failed has ended too: the writer is no longer unbuilt.
+        if self.host.check_ended(head) {
+            self.record["first_check_ended"] = json!(true);
+            self.host.save(&self.record)?;
+        }
+        if let Err(reason) = checked {
+            self.save_failed_checks(head, json!(basis))
+                .map_err(|error| format!("{reason}\nwrite receipt: {error}"))?;
+            return Err(reason);
+        }
+        let stamp = self.stamp(head, None)?;
+        self.record["review_base"] = json!(basis);
+        self.record["final_head"] = json!(head);
+        self.record["fast_checks"] = json!({"head":head,"status":"passed","review_base":basis});
+        stage::reached(&mut self.record, stage::Reached::GatesPassed, head);
+        self.host.save(&self.record)?;
+        self.save_checked_head(head, self.record["review_base"].clone(), &stamp)?;
+        Ok(FastChecks { stamp })
+    }
+
+    fn bind_review_attempt(&mut self, index: usize, attempt: u32) {
+        self.review_attempt_id = Some((index, attempt));
+    }
+
+    /// Resume the saved review without spending a step attempt on admission waits.
+    fn review_attempt(
+        &mut self,
+        head: &str,
+        stamp: &str,
+    ) -> Result<pg_spawnd::step_runner::ReviewAttempt, String> {
+        self.batch_review(head, stamp)
+    }
+
+    /// Look up the polling time for the pending seat in the saved batch vote.
+    /// Keep a deferred writer available for batch-steps to reopen.
+    fn finish_waiting(&mut self, reason: &str) -> Result<(), String> {
+        self.record["status"] = json!("waiting");
+        self.record["reason"] = json!(reason);
+        self.record["pid"] = Value::Null;
+        self.record["writer_place_released"] = json!(true);
+        self.host.save(&self.record)
+    }
+
+    /// Save the new committed head after applying the previous review's findings.
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
         self.renew()?;
+        if let Some((_, fixed)) = self.saved_turn("fix", head, Some(session))? {
+            self.load_review(head, review, Verdict::RequestChanges)?;
+            return self.publish_fix(head, fixed);
+        }
+        if self.interrupted_turn("fix", head) {
+            let receipt = self.load_review(head, review, Verdict::RequestChanges)?;
+            let text = receipt["text"].as_str().ok_or("missing review findings")?;
+            let prompt = native_writer::fix_prompt(head, text);
+            let (_, fixed) = self.turn("fix", head, Some(session), &prompt)?;
+            return self.publish_fix(head, fixed);
+        }
         native_writer::verify_round_head(&mut self.host, &self.record, session, head)
             .map_err(|(_, reason)| reason)?;
         self.clean_head(Some(head))?;
@@ -436,13 +481,8 @@ impl StepActions for Actions {
         let prompt = native_writer::fix_prompt(head, text);
         self.host.bind_writer_artifact_paths(&mut self.record);
         native_writer::begin_fix_round(&mut self.record, session, head);
-        let (_, fixed) = self.turn(Some(session), &prompt)?;
-        native_writer::complete_fix_round(&mut self.record, &fixed)?;
-        self.host.save(&self.record)?;
-        if fixed == head {
-            return Err("fix left the batch head unchanged".into());
-        }
-        Ok(Fix { head: fixed })
+        let (_, fixed) = self.turn("fix", head, Some(session), &prompt)?;
+        self.publish_fix(head, fixed)
     }
 
     /// Publish the accepted head and save the milestone only after the push step succeeds.
@@ -463,56 +503,42 @@ impl StepActions for Actions {
         }
         self.host.save(&self.record)?;
         self.host.check_publication(head)?;
+        let body = self.pull_request_body(head)?;
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
-        let pushed = self.shell.push_checked(head, stamp, || {
+        self.shell.publish(head, stamp, || {
             if services.uses_launcher_admission() {
                 services.renew(items, claim)?;
             }
             Ok(())
         })?;
+        let pushed = self.ready_pull_request(head, &body)?;
+        self.record["pull_request"] = json!({"repository":self.services.repo,
+            "number":pushed.pr,"reviewed_head":head,"items":self.items});
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;
         Ok(pushed)
     }
 
     fn ci_class(&mut self, head: &str, pr: u64) -> Result<CiClass, String> {
-        self.renew()?;
-        let output = self.services.ci_class(head, pr)?;
-        self.green = Some((
-            head.into(),
-            pr,
-            CiClass {
-                classification: output.classification,
-                run: output.run,
-                attempt: output.attempt,
-            },
-        ));
+        if self.claim.is_none() {
+            return Err("batch claim unavailable".into());
+        }
+        let output = self.wait_for_ci(head, pr)?;
+        self.green = matches!(output.classification, Classification::Green)
+            .then(|| (head.into(), pr, output.evidence.clone()));
         Ok(output)
     }
 
-    fn train_join(
-        &mut self,
-        head: &str,
-        pr: u64,
-        run: u64,
-        attempt: u32,
-    ) -> Result<TrainJoin, String> {
-        let launcher_claim = self.services.uses_launcher_admission();
-        if !launcher_claim {
-            self.renew()?;
-        }
+    fn handover(&mut self, head: &str, pr: u64, evidence: &LandingCi) -> Result<Handover, String> {
         let Some((saved_head, saved_pr, ci)) = &self.green else {
             return Err("recorded CI evidence unavailable".into());
         };
-        if (saved_head.as_str(), *saved_pr, ci.run, ci.attempt) != (head, pr, run, attempt) {
-            return Err("train join differs from the recorded CI attempt".into());
+        if (saved_head.as_str(), *saved_pr, ci) != (head, pr, evidence) {
+            return Err("handover differs from the recorded CI evidence".into());
         }
-        if launcher_claim {
-            self.renew()?;
-        }
-        self.services.train_join(head, pr, ci)
+        self.write_handover(head, pr, evidence)
     }
 }
 
@@ -531,17 +557,16 @@ mod lifecycle_tests;
 #[cfg(test)]
 pub(in crate::native_writer_host) mod tests {
     use super::*;
-    use crate::native_writer_host::{test_seam, Host};
+    use crate::native_writer_host::Host;
     use pg_spawnd::batch_steps_cli::Args;
     use pg_worker_core::{
-        batch_steps::BatchSteps, cargo_build_target::Placement,
-        executable_test_support::write_private_executable,
+        cargo_build_target::Placement, executable_test_support::write_private_executable,
     };
     use serde_json::json;
     use std::{fs, path::Path};
 
     pub(super) const ITEMS: [&str; 1] = ["demo:ONE"];
-    const SESSION: &str = "writer-session";
+    pub(super) const SESSION: &str = "writer-session";
 
     pub(super) fn git(dir: &Path, args: &[&str]) -> String {
         let mut command = pg_worker_core::git_test_support::command(dir);
@@ -591,22 +616,34 @@ pub(in crate::native_writer_host) mod tests {
         .unwrap();
         Services {
             repo: "demo/repo".into(),
-            batch: "fixture".into(),
             base: base.into(),
             run_id: "run-fixture".into(),
             repo_dir: root.into(),
             tool_path: format!("{}:/usr/bin:/bin", tools.display()),
             claim_path,
-            ci: tools.join("ci"),
-            train: tools.join("train"),
         }
+    }
+
+    pub(in crate::native_writer_host) fn seed_write_admission(root: &Path, run: &Path, base: &str) {
+        use pg_worker_core::run::chain_record::{self, Admission, Receipt};
+        if run.join("chain/admission.json").exists() {
+            return;
+        }
+        let receipt: Receipt<Admission> = serde_json::from_value(json!({
+            "schema": 1, "batch_id": "fixture", "writer_run_id": "run-fixture",
+            "repository": "demo/repo", "time": chrono::Utc::now(), "attempt": 1,
+            "state": "admitted", "items": [{"key": ITEMS[0], "revision": "fixture"}],
+            "claimant": "fixture", "epochs": {(ITEMS[0]): 7},
+            "computer": "fixture", "branch": "refs/heads/lane/fixture", "base_commit": base,
+        }))
+        .unwrap();
+        chain_record::write(root, &receipt).unwrap();
     }
 
     pub(in crate::native_writer_host) fn args(
         run: &Path,
         repo: &Path,
         brief: &Path,
-        provider: &Path,
         base: &str,
     ) -> Args {
         Args {
@@ -617,8 +654,6 @@ pub(in crate::native_writer_host) mod tests {
             brief: brief.into(),
             steps: run.join("steps.json"),
             request: run.join("native-request.json"),
-            ci_class_command: provider.into(),
-            train_join_command: provider.into(),
         }
     }
 
@@ -660,6 +695,11 @@ pub(in crate::native_writer_host) mod tests {
             .unwrap_or(0)
             + 1;
         fs::write(&counter, turn.to_string()).unwrap();
+        fs::write(
+            dir.parent().unwrap().join("turn-prompt"),
+            std::env::var("PLANGRAPH_STAND_IN_PROMPT").unwrap(),
+        )
+        .unwrap();
         super::marker_tests::write_fix_status(&dir);
         fs::write(dir.join("fixture.txt"), format!("turn {turn}\n")).unwrap();
         let mut command = pg_worker_core::git_test_support::command(&dir);
@@ -683,69 +723,6 @@ pub(in crate::native_writer_host) mod tests {
             ],
         );
         println!("SESSION: {}", SESSION);
-    }
-
-    /// What a test host runs in place of the review seat: a stale basis once, then a finding,
-    /// then an acceptance, all for the requested head.
-    #[test]
-    fn review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        let dir = std::env::current_dir().unwrap();
-        let counter = dir.parent().unwrap().join("review-count");
-        let round = fs::read_to_string(&counter)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .unwrap_or(0)
-            + 1;
-        fs::write(&counter, round.to_string()).unwrap();
-        let answer = match round {
-            1 => json!({"status":"base_stale","head":head,
-                "reason":"base_stale: native review basis changed after fast checks"}),
-            2 => json!({"run_id":"run-review1","head":head,"verdict":"REQUEST_CHANGES",
-                "text":"HIGH fixture.txt:1 - fixture finding\n"}),
-            _ => json!({"run_id":"run-review2","head":head,"verdict":"ACCEPT",
-                "text":"FIXED fixture.txt:1 - fixture finding\n"}),
-        };
-        println!("{answer}");
-    }
-
-    /// What a test host runs in place of a review seat that never finds a stable basis.
-    #[test]
-    fn stale_review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        let dir = std::env::current_dir().unwrap();
-        let counter = dir.parent().unwrap().join("stale-count");
-        let round = fs::read_to_string(&counter)
-            .ok()
-            .and_then(|text| text.trim().parse::<u32>().ok())
-            .unwrap_or(0)
-            + 1;
-        fs::write(&counter, round.to_string()).unwrap();
-        println!(
-            "{}",
-            json!({"status":"base_stale","head":head,
-                "reason":"base_stale: native review basis changed after fast checks"})
-        );
-    }
-
-    /// What a test host runs in place of a review seat that accepts the requested head.
-    #[test]
-    fn accept_review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
-        }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        println!(
-            "{}",
-            json!({"run_id":"run-accept1","head":head,"verdict":"ACCEPT",
-                "text":"FIXED fixture.txt:1 - fixture finding\n"})
-        );
     }
 
     pub(in crate::native_writer_host) fn fixture(
@@ -785,137 +762,5 @@ pub(in crate::native_writer_host) mod tests {
             "#!/bin/sh\ncase \"$1\" in\nclaim-batch|heartbeat-batch)\n  printf '%s\\n' '{\"results\":[{\"key\":\"demo:ONE\",\"epoch\":7,\"lease_until\":\"2099-01-01T00:00:00Z\"}]}'\n  ;;\n*) exit 99;;\nesac\n",
         );
         (root, run, tools)
-    }
-
-    #[test]
-    fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
-        let (root, run, tools) = fixture();
-        let repo = root.path().join("repo");
-        let brief = root.path().join("brief.md");
-        fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
-        let head = git(&repo, &["rev-parse", "HEAD"]);
-        fs::create_dir_all(run.join("cargo")).unwrap();
-        let record = json!({
-            "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
-            "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
-            "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
-            "base_ref":"refs/heads/main",
-            "cargo_build": Placement::legacy(run.join("cargo")),
-        });
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &head);
-        let items: Vec<String> = ITEMS.map(str::to_owned).into();
-        let _stand_ins = test_seam::install(None, Some(node("stale_review_stand_in")));
-        let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            record.clone(),
-            services(root.path(), &run, &tools, &head),
-            &args,
-            "lane/fixture".into(),
-        );
-        actions.claim(&items).unwrap();
-        let checks = actions.fast_checks(&head).unwrap();
-        let error = actions.review(&head, &checks.stamp).unwrap_err();
-        assert!(error.contains("base_stale"), "{error}");
-        assert_eq!(
-            fs::read_to_string(root.path().join("stale-count")).unwrap(),
-            "3"
-        );
-        assert_eq!(actions.record["review_base_retry"]["status"], "base_stale");
-    }
-
-    #[test]
-    fn native_write_review_fix_accept_replays_on_the_same_session_after_restart() {
-        let (root, run, tools) = fixture();
-        let repo = root.path().join("repo");
-        let repo_text = repo.to_str().unwrap().to_owned();
-        let brief = root.path().join("brief.md");
-        fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
-        let base = git(&repo, &["rev-parse", "HEAD"]);
-        fs::create_dir_all(run.join("cargo")).unwrap();
-        let record = json!({
-            "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
-            "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
-            "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
-            "base_ref":"refs/heads/main",
-            "cargo_build": Placement::legacy(run.join("cargo")),
-        });
-        fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &base);
-        let items: Vec<String> = ITEMS.map(str::to_owned).into();
-        let _stand_ins =
-            test_seam::install(Some(node("turn_stand_in")), Some(node("review_stand_in")));
-
-        let mut actions = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            record.clone(),
-            services(root.path(), &run, &tools, &base),
-            &args,
-            "lane/fixture".into(),
-        );
-        let claim = actions.claim(&items).unwrap();
-        let written = actions.write(&repo_text, &brief.to_string_lossy()).unwrap();
-        let (head1, session) = (written.head, written.session);
-        assert_eq!(session, SESSION);
-        let checks = actions.fast_checks(&head1).unwrap();
-        let review = actions.review(&head1, &checks.stamp).unwrap();
-        assert!(matches!(review.verdict, Verdict::RequestChanges));
-        // The first review reported a changed basis; the retry re-ran fast checks and reviewed again.
-        assert_eq!(
-            fs::read_to_string(root.path().join("review-count")).unwrap(),
-            "2"
-        );
-        assert_eq!(actions.record["review_base_retry"]["status"], "base_stale");
-        let fixed = actions.fix(&head1, &session, &review.review).unwrap();
-        let head2 = fixed.head;
-        assert_ne!(head2, head1);
-
-        let saved: BatchSteps = serde_json::from_value(json!({
-            "version":1,"repo":"demo/repo","batch_key":"fixture",
-            "rows":[
-                {"step":{"type":"claim","items":items.clone(),"result":{"status":"completed","output":{"claim":claim.claim.clone()}}},
-                 "stage":{"step_index":0,"attempt":1,"started_at_ms":0,"ended_at_ms":0}},
-                {"step":{"type":"worktree","claim":claim.claim.clone(),"base":args.base.clone(),
-                    "result":{"status":"completed","output":{"worktree":repo_text.clone()}}},
-                 "stage":{"step_index":1,"attempt":1,"started_at_ms":1,"ended_at_ms":1}},
-                {"step":{"type":"write","worktree":repo_text.clone(),"brief":brief.to_string_lossy(),
-                    "result":{"status":"completed","output":{"head":head1.clone(),"session":session.clone()}}},
-                 "stage":{"step_index":2,"attempt":1,"started_at_ms":2,"ended_at_ms":2}},
-                {"step":{"type":"fast_checks","head":head1.clone(),
-                    "result":{"status":"completed","output":{"stamp":checks.stamp.clone()}}},
-                 "stage":{"step_index":3,"attempt":1,"started_at_ms":3,"ended_at_ms":3}},
-                {"step":{"type":"review","head":head1.clone(),"stamp":checks.stamp.clone(),
-                    "result":{"status":"completed","output":{"verdict":"request_changes","review":review.review.clone()}}},
-                 "stage":{"step_index":4,"attempt":1,"started_at_ms":4,"ended_at_ms":4}},
-                {"step":{"type":"fix","head":head1,"session":session.clone(),"review":review.review.clone(),
-                    "result":{"status":"completed","output":{"head":head2.clone()}}},
-                 "stage":{"step_index":5,"attempt":1,"started_at_ms":5,"ended_at_ms":5}},
-            ]
-        }))
-        .unwrap();
-        saved.validate().unwrap();
-
-        // A restart is a new process: the old writer holds no lease any more.
-        drop(actions);
-        let restarted: Value =
-            serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
-        let mut resumed = Actions::new(
-            host(root.path(), &run, &repo, &tools),
-            restarted,
-            services(root.path(), &run, &tools, &base),
-            &args,
-            "lane/fixture".into(),
-        );
-        resumed.restore(&saved).unwrap();
-        assert_eq!(resumed.record["session_id"], SESSION);
-        let checks = resumed.fast_checks(&head2).unwrap();
-        let accepted = resumed.review(&head2, &checks.stamp).unwrap();
-        assert!(matches!(accepted.verdict, Verdict::Accept));
-        assert_eq!(accepted.review, "run-review2");
-        assert_eq!(resumed.record["session_id"], SESSION);
     }
 }

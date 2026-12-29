@@ -497,7 +497,7 @@ It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
 Role files, the registry, and the generated host projections share
 `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-When a host entry supplies `state_dir`, the generator includes it in both published host files. Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
+When a host entry supplies `state_dir`, the generator includes it in both published host files. The worker uses shared Rust record types to serialize chain receipt times in UTC for local evidence and owner projection. Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run
@@ -584,8 +584,8 @@ A `feed --once` that stops at a refused `plangraph.env` is recorded there too, a
 `oversight` still runs on the lines of that file that the reader accepts.
 
 On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) that cannot
-read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
-once two hourly runs see it.
+read a source or does not run. It follows the service's `render.env` and `land-queue.env` precedence.
+`ci.waiting` reports a [CI job that no runner takes](ci-waiting.md) once two hourly runs see it.
 
 `plangraph oversight run --check feeder.shadow` also reads the start record
 `feeder/starts.jsonl` and the status files kept from aged-out rows in
@@ -829,7 +829,7 @@ repository's managed `trains` directory on hosts with a configured work root.
 `--outside DIRECTORY...` lists Git work copies outside the configured roots.
 It exits 1 when it finds a copy and 2 when the scan cannot complete.
 
-A new native writer or batch-steps run gets its checkout at
+A new native writer or a batch started by the spawner gets its checkout at
 `<work root>/<project>/runs/<run id>`, and an agy review copy goes under
 `<work root>/<project>/review/`. The project is the name of the repository's
 origin. A host that names work drives never falls back to the run folder or the

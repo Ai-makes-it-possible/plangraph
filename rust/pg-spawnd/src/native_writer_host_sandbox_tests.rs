@@ -77,15 +77,12 @@ fn commit_refusal_belongs_to_the_turn_that_wrote_it() {
     fs::create_dir(host.record_path.parent().unwrap()).unwrap();
     let refusal = host.record_path.with_file_name("commit-refusal.json");
     fs::write(&refusal, r#""earlier turn or foreign fixture""#).unwrap();
-    let _turn = super::test_seam::install(
-        Some(vec![
-            std::env::current_exe().unwrap().to_str().unwrap().into(),
-            "--exact".into(),
-            std::thread::current().name().unwrap().into(),
-            "--nocapture".into(),
-        ]),
-        None,
-    );
+    let _turn = super::test_seam::install(Some(vec![
+        std::env::current_exe().unwrap().to_str().unwrap().into(),
+        "--exact".into(),
+        std::thread::current().name().unwrap().into(),
+        "--nocapture".into(),
+    ]));
     assert_eq!(
         Driver::execute(&mut host, None, "fixture").unwrap(),
         "same-session"

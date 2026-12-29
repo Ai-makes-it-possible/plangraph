@@ -66,6 +66,9 @@ The fast-check plan tests verify the selected steps and whether affected pytest
 already includes the bare-Python subprocess guard.
 For an owned checkout with a CI selector, a refused build mount leaves no check
 state or slot lease.
+The owned-check fixtures run the configured checks through the production gate,
+verify the results against the exact head, and exercise the lane transport refusal
+when the second check fails.
 
 The hermetic landing fixture uses `plangraph ci executable --spawnd` to find the
 dispatcher staged beside its fixture CLI, so the test can keep its stub-only `PATH`.
@@ -378,6 +381,8 @@ answer one real failure.
    for writing makes the exec fail with "Text file busy" (ETXTBSY). Examples:
    plangraph-cli/src/fast_check_target.rs:252 and pg-repo-sync/tests/sync.rs:295.
    `executable_fixtures_use_the_shared_writer` fails the head that forgets it.
+   Permission fixtures can use `set_fixture_write_mode` to change group and other
+   write bits on an open test file or directory.
    Keep directory-mode exceptions tied to the fixture's current source path and
    the exact mode operations that the fixture needs.
 5. Compare paths in canonical form on Windows. `canonicalize` returns `\\?\C:\...`

@@ -248,3 +248,85 @@ fn verified_merge_closes_without_live_deploy_proof() {
         .get(0);
     assert_eq!(written, 1);
 }
+
+/// A real Keeper close can cite an unanswered attempt alongside its replacement.
+#[test]
+fn stored_review_rule_closes_after_an_unanswered_review() {
+    use pg_worker_core::run::{chain_record, record_io::atomic_write_private};
+
+    let Some(mut keeper) = Keeper::new() else {
+        return;
+    };
+    fixture_repos(&keeper);
+    keeper.db.batch_execute(super::INSTALL).unwrap();
+    let root = keeper.root.path().to_path_buf();
+    let repo = root.join("repo");
+    let head = git(&repo, &["rev-parse", "HEAD^^2"]);
+    let base = git(&repo, &["rev-parse", &format!("{head}^")]);
+    let spawner = root.join(".local/state/plangraph");
+    let mirror = root.join("review-mirror");
+    keeper.configure(json!({"spawner_records_dir":mirror}));
+    let save = |path: &Path, record: &Value| {
+        atomic_write_private(path, record.to_string().as_bytes()).unwrap();
+    };
+    save(
+        &spawner.join("runs/run-writer/record.json"),
+        &json!({
+            "run_id":"run-writer","role":"implement","host":"fixture","final_head":head,
+        }),
+    );
+    let review = |id: &str, text: &str| {
+        json!({
+            "run_id":id,"host":"fixture","role":"review","native_writer_run":"run-writer",
+            "item_keys":["demo:MERGED"],"status":"completed","exit_code":0,"head_sha":head,
+            "served_family":"anthropic","served_model":"claude-sonnet-5-6","witness_kind":"native_harness",
+            "chosen_leg":{"id":"fixture-leg"},"completion":{"head_sha":head,"finish_reason":"stop"},
+            "attempts":[{"status":"completed","served_model":"claude-sonnet-5-6"}],"stdout_tail":text,
+        })
+    };
+    let save_review = |id: &str, text: &str| {
+        let row = review(id, text);
+        save(&spawner.join("runs").join(id).join("record.json"), &row);
+        save(&mirror.join("fixture").join(id).join("record.json"), &row);
+    };
+    save_review("run-first", "HIGH: missing fixture validation");
+    save_review("run-retry", "TEST-GAMING: no\nVERDICT: ACCEPT");
+    let vote: chain_record::Receipt<chain_record::Vote> = serde_json::from_value(json!({
+        "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer","repository":"demo/repo",
+        "items":[{"key":"demo:MERGED","revision":"r1"}],"attempt":1,"time":"2026-12-26T12:00:00Z",
+        "state":"accepted","head":head,"basis":{"head":head,"base":base},"writer_families":["openai"],
+        "seats":[{"computer":"fixture","run_id":"run-retry","served_family":"anthropic",
+            "served_model":"claude-sonnet-5-6","from":base,"through":head,"verdict":"ACCEPT",
+            "high":0,"med":0,"low":0,"guarded_paths":""}],
+        "witnesses":{"run-retry":"witnessed"},"waiting":[],
+    })).unwrap();
+    chain_record::write(&spawner, &vote).unwrap();
+    keeper.start();
+    keeper.define(json!([{
+        "project":"demo","id":"MERGED","title":"Reviewed merge","review_tier":"standard",
+        "evidence_kinds":["decision","commit"],"done_criteria":"Merged fixture change",
+    }]));
+    keeper
+        .db
+        .execute(
+            "UPDATE items SET writer_model = $1, run_ids = $2 WHERE key = $3",
+            &[
+                &"gpt-6.2-sol",
+                &r#"["run-first","run-retry"]"#,
+                &"demo:MERGED",
+            ],
+        )
+        .unwrap();
+    keeper.stop();
+    keeper.start();
+    let close = || {
+        keeper.post("/v1/close_merged_auto", json!({
+        "refresh":{"apply":true,"decision":"D-42","keys":["demo:MERGED"],"require_seats":true},
+    }))
+    };
+    let blocked = close();
+    assert_eq!(state(&keeper, "demo:MERGED"), "open", "{blocked}");
+    save_review("run-first", "FILES READ: runtime.rs");
+    let closed = close();
+    assert_eq!(state(&keeper, "demo:MERGED"), "done", "{closed}");
+}

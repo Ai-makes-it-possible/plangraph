@@ -2,6 +2,7 @@
 use super::{
     checks::{self, Answers, Check},
     git,
+    handover::Handovers,
     judge::{Facts, Listed, LostTest, Work},
     pace, parts,
     state::Receipts,
@@ -24,10 +25,10 @@ pub(super) struct Sources {
     pub receipts: Receipts,
     pub pulls: Vec<listing::Pull>,
     /// The numbers in the merge queue, each with its head commit once GitHub built one.
-    pub queue: BTreeMap<u64, Option<String>>,
+    pub queue: BTreeMap<u64, listing::QueueHead>,
     /// The answers of earlier ticks that are still young.
     pub checks: checks::Cache,
-    required: ready::Required,
+    pub(super) required: ready::Required,
     pub known: Items,
     records: Records,
     pub main: Answer,
@@ -77,7 +78,17 @@ pub(super) fn sources(ctx: &Ctx<'_>, world: &mut World<'_>) -> Result<Sources, V
         ready::required_checks(world.gh),
     );
     let known = source(&mut unread, ctx.home, "keeper-items", (world.items)());
-    let records = source(&mut unread, ctx.home, "run-records", votes::read(ctx.home));
+    let records = source(
+        &mut unread,
+        ctx.home,
+        "run-records",
+        votes::read(
+            ctx.run_state,
+            ctx.review_mirror.as_deref(),
+            ctx.slug,
+            ctx.python,
+        ),
+    );
     let order = source(&mut unread, ctx.home, "order-file", pace::order(ctx.home));
     let answer = (world.main)();
     let state = match &answer.state {
@@ -140,6 +151,7 @@ pub(super) struct Candidate {
     pub number: u64,
     pub head: String,
     pub listed: Listed,
+    pub missing_handover: bool,
     /// The facts, or what of this one pull request cannot be read.
     pub facts: Result<Facts, String>,
 }
@@ -153,9 +165,7 @@ struct Read {
 
 /// Read the range and the stored approval of one head.
 fn read_head(ctx: &Ctx<'_>, sources: &Sources, number: u64, head: &str) -> Result<Read, String> {
-    if sources.records.damaged.contains(head) {
-        return Err("a damaged run record names this head".into());
-    }
+    sources.records.check_readable(head)?;
     let tip = &sources.main.tip;
     let range = git::range(ctx.repo, number, tip, head)?;
     let approval = crate::review::gate::exact_families(ctx.repo, head, tip).unwrap_or_default();
@@ -203,12 +213,13 @@ fn work(
     answers: &Answers,
     read: &Read,
     body: &str,
+    handed_run: Option<&str>,
 ) -> Result<Work, String> {
-    let reviews = sources.records.reviews.get(&read.head);
     let votes = if read.reviewed(&sources.records) {
         let writers: BTreeSet<String> = answers.get(read.check("writers"))?;
-        let reviews = reviews.map(Vec::as_slice).unwrap_or_default();
-        votes::count(reviews, &read.approval, &writers, canonical)
+        sources
+            .records
+            .for_head(&read.head, handed_run, &read.approval, &writers, canonical)?
     } else {
         Default::default()
     };
@@ -239,12 +250,13 @@ fn facts(
     answers: &Answers,
     pull: &listing::Pull,
     (own, parts): &(Read, Vec<Read>),
+    handed_run: Option<&str>,
 ) -> Result<Facts, String> {
     let body = pull.rest["body"].as_str().unwrap_or_default();
-    let head = work(sources, canonical, answers, own, body)?;
+    let head = work(sources, canonical, answers, own, body, handed_run)?;
     let parts = parts
         .iter()
-        .map(|part| work(sources, canonical, answers, part, ""))
+        .map(|part| work(sources, canonical, answers, part, "", None))
         .collect::<Result<_, _>>()?;
     let ci_green = matches!(
         ready::gates(world.gh, &own.head, &sources.required)?,
@@ -268,6 +280,7 @@ pub(super) fn candidates(
     ctx: &Ctx<'_>,
     world: &mut World<'_>,
     sources: &mut Sources,
+    handed: &Handovers,
 ) -> Result<Vec<Candidate>, String> {
     let reads: Vec<_> = sources
         .pulls
@@ -323,16 +336,21 @@ pub(super) fn candidates(
         .into_iter()
         .map(|(at, number, head, read)| {
             let pull = &sources.pulls[at];
+            let handed_run = handed.get(&number).and_then(|row| row.run_for_head(&head));
             Candidate {
                 number,
+                missing_handover: sources.records.missing_handover(&head, handed_run),
                 head,
                 listed: Listed {
                     draft: pull.rest["draft"] == true,
                     parked: pull.labels.iter().any(|label| label == "parked"),
                     base_is_main: pull.rest["base"]["ref"] == "main",
                 },
-                facts: read
-                    .and_then(|read| facts(world, sources, &canonical, &answers, pull, &read)),
+                facts: read.and_then(|read| {
+                    facts(
+                        world, sources, &canonical, &answers, pull, &read, handed_run,
+                    )
+                }),
             }
         })
         .collect())
@@ -340,12 +358,15 @@ pub(super) fn candidates(
 
 /// The queued pull requests that hold a place of the cap. One whose paths are unknown holds one.
 pub(super) fn queued_code(
-    queue: &BTreeMap<u64, Option<String>>,
+    queue: &BTreeMap<u64, listing::QueueHead>,
     candidates: &[Candidate],
 ) -> BTreeSet<u64> {
     let spec_only: BTreeMap<u64, bool> = candidates
         .iter()
-        .filter_map(|candidate| Some((candidate.number, candidate.facts.as_ref().ok()?.spec_only)))
+        .filter_map(|candidate| {
+            (queue.get(&candidate.number)?.head == candidate.head)
+                .then_some((candidate.number, candidate.facts.as_ref().ok()?.spec_only))
+        })
         .collect();
     queue
         .keys()

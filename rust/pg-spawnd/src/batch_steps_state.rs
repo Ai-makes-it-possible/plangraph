@@ -2,14 +2,18 @@
 use super::{Admitted, Args};
 use crate::{
     record_file::{open_record, MAX_RECORD_BYTES},
-    step_runner::{step_name, Inputs, Limits, Runner, StageSink},
+    step_runner::{step_name, Inputs, Limits, Runner, StageSink, StepActions},
     step_runner_log::StepLog,
 };
 use pg_worker_core::{
-    batch_steps::{BatchSteps, ResultOf, Step},
-    run::record_io::atomic_write_private,
+    batch_steps::{BatchSteps, ResultOf, Step, StepAttempt},
+    run::{
+        chain_record::{Admission, Receipt},
+        record_io::atomic_write_private,
+    },
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -18,6 +22,7 @@ use std::{
 };
 
 const INPUTS: &str = "batch-steps-inputs.json";
+const NEXT: &str = "batch-steps-next.json";
 const INTENT: &str = "batch-steps-intent.json";
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
@@ -28,8 +33,6 @@ pub(super) struct Files {
     steps: PathBuf,
     brief: PathBuf,
     brief_sha256: String,
-    ci_class_command: PathBuf,
-    train_join_command: PathBuf,
 }
 
 #[derive(Deserialize, PartialEq, Eq, Serialize)]
@@ -46,11 +49,42 @@ struct Binding {
     worktree: PathBuf,
 }
 
+impl Binding {
+    /// Use the admitted paths and roster when replaying the saved steps.
+    fn runner_inputs(&self) -> Result<Inputs, String> {
+        Ok(Inputs {
+            repo: self.repo_slug.clone(),
+            batch_key: self.batch_key.clone(),
+            items: self.items.clone(),
+            base: self.base.clone(),
+            brief: self
+                .files
+                .brief
+                .to_str()
+                .ok_or("brief path is not UTF-8")?
+                .into(),
+        })
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 struct Checkpoint<I> {
     #[serde(flatten)]
     inputs: I,
     steps_sha256: String,
+}
+
+impl Checkpoint<Binding> {
+    /// Require the checkpoint to belong to the current launch.
+    fn verify(&self, expected: &Binding) -> Result<(), String> {
+        if self.inputs != *expected {
+            return Err(format!(
+                "saved batch inputs differ from this invocation ({})",
+                expected.files.steps.with_file_name(INPUTS).display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn canonical(path: &Path, kind: &str) -> Result<PathBuf, String> {
@@ -97,34 +131,6 @@ fn save(path: &Path, value: &impl Serialize, kind: &str) -> Result<(), String> {
         .map_err(|error| format!("{kind} {}: {error}", path.display()))
 }
 
-fn provider_path(path: &Path) -> Result<PathBuf, String> {
-    match path.canonicalize() {
-        Ok(path) => Ok(path),
-        // A terminal replay may be reported after a provider was decommissioned.
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(path.into()),
-        Err(error) => Err(format!("provider {}: {error}", path.display())),
-    }
-}
-
-fn executable(path: &Path) -> Result<(), String> {
-    let metadata =
-        fs::metadata(path).map_err(|error| format!("provider {}: {error}", path.display()))?;
-    #[cfg(unix)]
-    let has_execute_bit = {
-        use std::os::unix::fs::PermissionsExt;
-        metadata.permissions().mode() & 0o111 != 0
-    };
-    #[cfg(not(unix))]
-    let has_execute_bit = true;
-    if !metadata.is_file() || !has_execute_bit {
-        return Err(format!(
-            "provider {} is not an executable file",
-            path.display()
-        ));
-    }
-    Ok(())
-}
-
 impl Files {
     pub(super) fn open(args: &Args) -> Result<Self, String> {
         let repo = canonical(&args.repo, "repo")?;
@@ -149,6 +155,7 @@ impl Files {
         if name.ends_with(".lock")
             || [
                 INPUTS,
+                NEXT,
                 INTENT,
                 "record.json",
                 "native-request.json",
@@ -156,6 +163,7 @@ impl Files {
                 "launch-receipt.json",
                 "landing-stop.json",
                 "batch-steps-claim.json",
+                "chain",
                 "native.log",
                 "native.last",
                 "ledger.jsonl",
@@ -183,8 +191,6 @@ impl Files {
             steps,
             brief,
             brief_sha256: digest(&brief_bytes),
-            ci_class_command: provider_path(&args.ci_class_command)?,
-            train_join_command: provider_path(&args.train_join_command)?,
         })
     }
 
@@ -193,6 +199,7 @@ impl Files {
         args: &Args,
         admitted: &Admitted,
         limits: Limits,
+        actions: &mut dyn StepActions,
     ) -> Result<(Runner, BatchSink), String> {
         if admitted.base != args.base {
             return Err("requested base differs from the admitted base".into());
@@ -218,26 +225,14 @@ impl Files {
             base: args.base.clone(),
             worktree: admitted.worktree.clone(),
         };
-        let inputs = Inputs {
-            repo: binding.repo_slug.clone(),
-            batch_key: args.batch_key.clone(),
-            items: args.items.clone(),
-            base: args.base.clone(),
-            brief: binding
-                .files
-                .brief
-                .to_str()
-                .ok_or("brief path is not UTF-8")?
-                .into(),
-        };
+        let inputs = binding.runner_inputs()?;
         let log = StepLog {
             path: binding.files.steps.clone(),
             journal_repo: admitted.journal.then(|| inputs.repo.clone()),
             item_keys: inputs.items.clone(),
             base: inputs.base.clone(),
         };
-        let saved = read_optional(&log.path, "steps file")?;
-        let previous = read_json::<Checkpoint<Binding>>(&binding_path, "saved batch inputs")?;
+        let saved = read_checkpoint(&log.path, || read_json(&binding_path, "saved batch inputs"))?;
         let intent = read_json::<Intent>(&intent_path, "step intent")?;
         let mut sink = BatchSink {
             log,
@@ -245,41 +240,35 @@ impl Files {
             intent_path,
             binding,
         };
-        let runner = match (previous, saved) {
-            (None, None) if intent.is_none() => {
-                executable(&sink.binding.files.ci_class_command)?;
-                executable(&sink.binding.files.train_join_command)?;
+        let runner = match saved {
+            None if intent.is_none() && !admitted.standalone_resume => {
                 let runner = Runner::new(inputs, limits);
                 sink.record_checkpoint(runner.steps())?;
                 runner
             }
-            (Some(previous), Some(saved)) => {
-                if previous.inputs != sink.binding {
-                    return Err(format!(
-                        "saved batch inputs differ from this invocation ({})",
-                        sink.binding_path.display()
-                    ));
-                }
+            Some(SavedCheckpoint {
+                checkpoint,
+                steps,
+                staged,
+            }) => {
+                checkpoint.verify(&sink.binding)?;
                 let path = &sink.log.path;
-                if previous.steps_sha256 != digest(&saved) {
-                    return Err(format!(
-                        "steps file digest differs from the saved batch inputs: {}",
-                        path.display()
-                    ));
-                }
-                let runner = Runner::resume(inputs, limits, decode(&saved, path, "steps file")?)
+                let runner = Runner::resume(inputs, limits, steps)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
-                if let Some(intent) = intent {
-                    settle_intent(&sink.intent_path, &intent, runner.steps())?;
+                if let Some(intent) = &intent {
+                    settle_intent(&sink.intent_path, intent, &runner, actions)?;
+                }
+                if staged {
+                    sink.record_checkpoint(runner.steps())?;
+                } else if sink.binding_path.with_file_name(NEXT).is_file() {
+                    sink.log
+                        .deliver_last(runner.steps(), crate::landing_journal::deliver);
                 }
                 runner
             }
-            (Some(_), None) => {
-                return Err(format!(
-                    "bound steps file is missing: {}",
-                    sink.log.path.display()
-                ))
+            None if intent.is_none() && admitted.standalone_resume => {
+                return Err("saved batch checkpoint missing for standalone resume".into());
             }
             _ => {
                 return Err(format!(
@@ -290,6 +279,168 @@ impl Files {
         };
         Ok((runner, sink))
     }
+}
+
+struct SavedCheckpoint {
+    checkpoint: Checkpoint<Binding>,
+    steps: BatchSteps,
+    staged: bool,
+}
+
+/// Read the published or staged bytes that match the durable checkpoint digest.
+fn read_checkpoint(
+    path: &Path,
+    binding: impl FnOnce() -> Result<Option<Checkpoint<Binding>>, String>,
+) -> Result<Option<SavedCheckpoint>, String> {
+    let published = read_optional(path, "steps file")?;
+    if let Some(bytes) = published.as_deref() {
+        refuse_old_version(bytes, path)?;
+    }
+    let checkpoint = match binding()? {
+        Some(checkpoint) => checkpoint,
+        None if published.is_none() => return Ok(None),
+        None => {
+            return Err(format!(
+                "missing or unbound batch checkpoint for {}",
+                path.display()
+            ))
+        }
+    };
+    let matches = |bytes: &[u8]| digest(bytes) == checkpoint.steps_sha256;
+    let had_published = published.is_some();
+    let (bytes, staged) = if let Some(bytes) = published.filter(|bytes| matches(bytes)) {
+        (bytes, false)
+    } else {
+        let bytes = read_optional(&path.with_file_name(NEXT), "staged steps file")?
+            .filter(|bytes| matches(bytes))
+            .ok_or_else(|| {
+                let reason = if had_published {
+                    "steps file digest differs from the saved batch inputs"
+                } else {
+                    "bound steps file is missing"
+                };
+                format!("{reason}: {}", path.display())
+            })?;
+        refuse_old_version(&bytes, path)?;
+        (bytes, true)
+    };
+    let steps = decode(&bytes, path, "steps file")?;
+    Ok(Some(SavedCheckpoint {
+        checkpoint,
+        steps,
+        staged,
+    }))
+}
+
+/// Recognize version 1 without reading its retired step rows.
+fn refuse_old_version(bytes: &[u8], path: &Path) -> Result<(), String> {
+    #[derive(Deserialize)]
+    struct Header {
+        version: u32,
+    }
+    if serde_json::from_slice::<Header>(bytes).is_ok_and(|header| header.version == 1) {
+        return Err(format!(
+            "The run in {} was started by an older program and must be started new.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Verify the same checkpoint bytes the runner would resume before acting on the claim.
+pub fn claim_checkpoint(
+    record_path: &Path,
+    owner: Option<&Value>,
+    admission: &Receipt<Admission>,
+    limits: Limits,
+) -> Result<Option<Runner>, String> {
+    let checkpoint = read_json::<Checkpoint<Binding>>(
+        &record_path.with_file_name(INPUTS),
+        "saved batch inputs",
+    )?;
+    let pinned = owner
+        .and_then(|row| row["batch_steps_file"].as_str())
+        .map(Path::new);
+    let steps = checkpoint
+        .as_ref()
+        .map(|saved| saved.inputs.files.steps.clone())
+        .or_else(|| pinned.map(Path::to_path_buf))
+        .unwrap_or_else(|| record_path.with_file_name("batch-steps.json"));
+    let parent = |path: &Path| {
+        path.parent()
+            .ok_or_else(|| "batch checkpoint path has no run directory".to_owned())
+            .and_then(|dir| canonical(dir, "run directory"))
+    };
+    let steps_dir = parent(&steps)?;
+    if let Some(pinned) = pinned {
+        if pinned.file_name() != steps.file_name() || parent(pinned)? != steps_dir {
+            return Err("writer run is bound to a different steps file".into());
+        }
+    }
+    let record_dir = parent(record_path)?;
+    if steps_dir != record_dir {
+        return Err("batch checkpoint steps are outside the admitted run directory".into());
+    }
+    let Some(saved) = read_checkpoint(&steps, || Ok(checkpoint))? else {
+        return if owner.is_none_or(|row| row["batch_steps_file"].is_null()) {
+            Ok(None)
+        } else {
+            Err("missing or unbound batch checkpoint".into())
+        };
+    };
+    let run_id = &admission.common.writer_run_id;
+    let owner = owner
+        .filter(|row| row["run_id"] == *run_id)
+        .ok_or("batch checkpoint does not belong to the writer run")?;
+    if [
+        record_path.parent().and_then(Path::file_name),
+        record_dir.file_name(),
+    ]
+    .into_iter()
+    .any(|name| name.and_then(|name| name.to_str()) != Some(run_id.as_str()))
+    {
+        return Err("batch checkpoint directory differs from the admitted run ID".into());
+    }
+    let request = record_path.with_file_name("native-request.json");
+    let card: Value = read_json::<Value>(&request, "native request")?
+        .ok_or("native request missing for the batch checkpoint")?;
+    let pins = &card["card"]["batch_steps"];
+    let text = |value: &Value, field: &str| {
+        value[field]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("batch checkpoint has no {field}"))
+    };
+    let args = Args {
+        repo: text(owner, "repo")?.into(),
+        batch_key: text(pins, "batch_key")?,
+        items: admission
+            .common
+            .items
+            .iter()
+            .map(|item| item.key.clone())
+            .collect(),
+        base: admission.detail.base_commit.clone(),
+        brief: saved.checkpoint.inputs.files.brief.clone(),
+        steps,
+        request,
+    };
+    let binding = Binding {
+        files: Files::open(&args)?,
+        batch_key: args.batch_key,
+        repo_slug: admission.common.repository.to_ascii_lowercase(),
+        origin: text(pins, "origin")?,
+        run_id: run_id.clone(),
+        host: text(owner, "host")?,
+        lane: admission.detail.branch.clone(),
+        items: args.items,
+        base: args.base,
+        worktree: text(owner, "cwd")?.into(),
+    };
+    saved.checkpoint.verify(&binding)?;
+    let runner = Runner::resume(binding.runner_inputs()?, limits, saved.steps)?;
+    verify_worktree(runner.steps(), &binding.worktree)?;
+    Ok(Some(runner))
 }
 
 fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {
@@ -314,23 +465,47 @@ struct Intent {
     attempt: u32,
 }
 
+impl Intent {
+    /// Match an intent to the exact persisted attempt.
+    fn matches(&self, row: &StepAttempt) -> bool {
+        needs_intent(&self.step)
+            && step_name(&row.step) == self.step
+            && row.stage.step_index == self.step_index
+            && row.stage.attempt == self.attempt
+    }
+}
+
 fn needs_intent(step: &str) -> bool {
-    matches!(step, "worktree" | "write" | "review" | "fix" | "push")
+    matches!(
+        step,
+        "worktree" | "write" | "review" | "fix" | "push" | "handover"
+    )
 }
 
 fn remove_intent(path: &Path) -> Result<(), String> {
     fs::remove_file(path).map_err(|error| format!("clear step intent {}: {error}", path.display()))
 }
 
-fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
+fn settle_intent(
+    path: &Path,
+    intent: &Intent,
+    runner: &Runner,
+    actions: &mut dyn StepActions,
+) -> Result<(), String> {
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
-    if steps.rows.last().is_some_and(|row| {
-        needs_intent(&intent.step)
-            && step_name(&row.step) == intent.step
-            && row.stage.step_index == intent.step_index
-            && row.stage.attempt == intent.attempt
-    }) {
+    let completed = runner
+        .steps()
+        .rows
+        .last()
+        .is_some_and(|row| intent.matches(row));
+    if completed {
         return remove_intent(path);
+    }
+    if runner.pending(&intent.step, intent.step_index, intent.attempt)
+        && actions.recover_attempt(&intent.step)?
+    {
+        // Keep the intent until the reconciled step is saved.
+        return Ok(());
     }
     Err(format!(
         "uncertain {} at step {} attempt {}; retained intent {}",
@@ -354,13 +529,22 @@ impl BatchSink {
             if bytes.len() as u64 > MAX_RECORD_BYTES {
                 return Err("steps file exceeds the record size limit".into());
             }
-            // Publish the digest first so a partially saved checkpoint cannot resume stale rows.
+            // Keep the bound bytes available until the public step list has been replaced.
+            let next = self.binding_path.with_file_name(NEXT);
+            atomic_write_private(&next, bytes)
+                .map_err(|error| format!("stage step list: {error}"))?;
             let checkpoint = Checkpoint {
                 inputs: &self.binding,
                 steps_sha256: digest(bytes),
             };
-            save(&self.binding_path, &checkpoint, "batch inputs not saved")
-        })
+            save(&self.binding_path, &checkpoint, "batch inputs not saved")?;
+            Ok(())
+        })?;
+        match fs::remove_file(self.binding_path.with_file_name(NEXT)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(format!("remove staged steps: {error}")),
+        }
     }
 }
 
@@ -383,6 +567,11 @@ impl StageSink for BatchSink {
             )?;
         }
         Ok(())
+    }
+
+    /// Clear the saved intent while retaining the checkpoint before this review.
+    fn defer_review(&mut self) -> Result<(), String> {
+        remove_intent(&self.intent_path)
     }
 
     fn record(&mut self, steps: &BatchSteps) -> Result<(), String> {
@@ -411,8 +600,6 @@ mod tests {
             brief: root.join("brief.md"),
             steps: run.join(name),
             request: run.join("native-request.json"),
-            ci_class_command: root.join("ci"),
-            train_join_command: root.join("train"),
         }
     }
 
@@ -430,6 +617,7 @@ mod tests {
         )
         .unwrap();
         for name in [
+            "chain",
             "native.log",
             "native.last",
             "ledger.jsonl",

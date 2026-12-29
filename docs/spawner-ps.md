@@ -58,18 +58,16 @@ metadata. Process and host measurements come from the owning observation.
 
 ## Owner projection
 
-A replay receipt can point to a native run that only its target has recorded. A wait binds that continuation to the parent receipt’s target and uses the same owner projection.
-When the final launch reply is lost, `ps` shows the relay's send time until the
-origin receives the target's run record. Owner projection accepts the target's
-start time even if its clock is behind the relay's. A failed clock probe leaves
-the dispatcher free to try the next host or settle the request locally.
-
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.
 A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.
+For a writer started directly on a registered worker, the daemon saves a
+local origin receipt before importing the writer's chain files. A failed write
+or a failed registry read during owner verification leaves the cursor in place
+so the page can be retried.
 Installed queries and MCP read this projection while the daemon owns it.
 An immediate result can show `unknown` until the daemon publishes a valid page.
 A standalone query uses its own cursor within a 15-second ceiling. The daemon
@@ -84,11 +82,16 @@ only an overflow flag use terminal metadata from the validated owner page.
 Saved ends survive outages and a later round can replace one with a newer
 owner start.
 Dispatcher cancellations keep priority. Wait and active PS recognize legacy exits.
-The journal records a supervisor ownership transfer and advances its watermark before the supervisor confirms a detached start. An explicit start rechecks its monotonic cutoff after publication.
+The journal records a supervisor ownership transfer and advances its watermark before the supervisor confirms a detached start. A failed handoff leaves a local fence and maintenance recovers the journal and publishes the terminal record. An explicit start fences the run when the journal lock times out or publication crosses the monotonic cutoff.
 The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
+When a pull request head moves, the controller ends the old handover in its
+queue receipt and records the replacement head alongside the reviewed head.
+Admission maintenance publishes claim release notifications deferred by timed rollback.
+The writer vote carries serving provenance keyed by the seat run ID.
+For Keeper evidence, the local run and chain directories and the vote file must be owned by the Keeper user with group and other writes disabled.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

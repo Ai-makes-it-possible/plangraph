@@ -72,6 +72,36 @@ fn occupancy(runs: &Value) -> Value {
         .collect::<Vec<_>>())
 }
 
+/// Recheck a parked batch's admitted caps under the same lock as fresh registrations.
+#[cfg(target_os = "linux")]
+pub(crate) fn resume_place(state: &Path, record: &Value) -> Result<bool, String> {
+    let runs = countable_runs(state)?;
+    if let Some(cap) = record["batch_writer_cap"].as_u64() {
+        if runs
+            .iter()
+            .filter(|row| counts_against_writer_cap(row))
+            .count() as u64
+            >= cap
+        {
+            return Ok(false);
+        }
+    }
+    let scope = record["writer_capacity_scope"].as_str();
+    let active = runs
+        .iter()
+        .filter(|row| {
+            live_writer(row)
+                && scope.is_none_or(|scope| {
+                    let keys = project_keys(row);
+                    keys["repo"] == scope || keys["project"] == scope
+                })
+        })
+        .count() as u64;
+    Ok(record["writer_places"]
+        .as_u64()
+        .is_some_and(|places| active < places))
+}
+
 fn scope<'a>(profile: &'a Value, keys: &Value) -> Option<&'a str> {
     let limits = profile["project_writer_places"].as_object()?;
     [keys["repo"].as_str(), keys["project"].as_str()]
@@ -423,6 +453,15 @@ mod tests {
 
         // The native admission refuses on `active >= places`.
         assert_eq!(ask("capacity", Some(1)), json!([1, 1]));
+        #[cfg(target_os = "linux")]
+        assert!(!resume_place(
+            state.path(),
+            &json!({
+                "status":"waiting","writer_place_released":true,
+                "writer_places":4,"batch_writer_cap":1
+            })
+        )
+        .unwrap());
         // Placement asks this first; the same bound makes it queue the start and not retry it.
         assert_eq!(ask("limit", Some(1)), json!(1));
         assert_eq!(ask("capacity", Some(2)), json!([0, 4]));

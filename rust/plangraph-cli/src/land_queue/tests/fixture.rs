@@ -1,5 +1,5 @@
 //! A checkout with a real remote, stored GitHub answers and stored review records.
-use super::super::{tick, Ctx, World};
+use super::super::{handover::Selection, tick, Ctx, World};
 #[path = "forge.rs"]
 pub(in crate::land_queue) mod forge;
 use crate::land::main_state::{Answer, State};
@@ -153,6 +153,10 @@ impl Fixture {
     fn open(&mut self, work: &Path, number: u64, head: &str) {
         let reference = format!("HEAD:refs/pull/{number}/head");
         git(work, &["push", "-qf", "origin", &reference]);
+        git(
+            &self.checkout(),
+            &["fetch", "-q", "origin", &format!("refs/pull/{number}/head")],
+        );
         git(work, &["checkout", "-q", "main"]);
         self.forge.pulls.push(json!({
             "number": number, "title": "change", "url": "", "body": "", "isDraft": false,
@@ -186,7 +190,7 @@ impl Fixture {
         &mut self,
         number: u64,
         parts: &[&str],
-        extra: Option<(&str, bool)>,
+        extra: Option<(&str, Option<&str>)>,
     ) -> String {
         let work = self.root.path().join("work");
         git(&work, &["checkout", "-qB", "join", "main"]);
@@ -196,11 +200,11 @@ impl Fixture {
                 &["merge", "-q", "--no-ff", "-m", "Join a part", part],
             );
         }
-        if let Some((path, amend)) = extra {
+        if let Some((path, resolution)) = extra {
             write(&work, path, "own\n");
             git(&work, &["add", "-A"]);
-            let how: &[&str] = if amend {
-                &["commit", "-q", "--amend", "--no-edit"]
+            let how: &[&str] = if let Some(message) = resolution {
+                &["commit", "-q", "--amend", "-m", message]
             } else {
                 &["commit", "-qm", "own work"]
             };
@@ -247,6 +251,15 @@ impl Fixture {
 
     /// Run one tick; the record is `None` when another tick holds the lock.
     pub(in crate::land_queue) fn run(&mut self, act: bool) -> Option<Value> {
+        self.run_selected(act, Selection::None, act)
+    }
+
+    pub(in crate::land_queue) fn run_selected(
+        &mut self,
+        act: bool,
+        selection: Selection,
+        stops_act: bool,
+    ) -> Option<Value> {
         let (home, checkout, tip) = (self.home(), self.checkout(), self.tip.clone());
         let broken = self.python_broken;
         let count = self.python_calls.clone();
@@ -260,9 +273,13 @@ impl Fixture {
         let receipts = self.state("queued.json");
         let ctx = Ctx {
             home: &home,
+            run_state: &home.join(".local/state/plangraph"),
+            review_mirror: None,
             repo: &checkout,
             slug: SLUG,
             act,
+            selection,
+            stops_act,
             now: self.now,
             python: &python,
             unread: Vec::new(),

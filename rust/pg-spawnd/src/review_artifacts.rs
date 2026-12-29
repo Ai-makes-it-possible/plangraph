@@ -71,6 +71,42 @@ pub(crate) fn review_text(state: &Path, record: &Value) -> Result<String, Eviden
     }
 }
 
+/// Recover an ordinary review answer using its legacy archive and tail sources.
+pub(crate) fn legacy_native_answer(state: &Path, record: &Value) -> Result<String, String> {
+    use pg_worker_core::changelog_docs::text_lines;
+    if !record["rendered_review_answer"].is_null() {
+        if !record["stdout_tail"].is_null() {
+            return Err("stored review answers disagree or are unreadable".into());
+        }
+        if let Some(answer) = record["rendered_review_answer"].as_str() {
+            return Ok(with_sandbox_test_status(record, answer.to_owned()));
+        }
+    }
+    if record["overflow_remote"] == true {
+        let tail = record["stdout_tail"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        return Ok(with_sandbox_test_status(record, tail));
+    }
+    let rendered =
+        review_text(state, record).map_err(|_| "review run record unreadable".to_owned())?;
+    let canonical = |text: &str| {
+        text_lines(text).any(|line| {
+            matches!(
+                line.trim(),
+                "VERDICT: ACCEPT" | "VERDICT: REQUEST_CHANGES" | "VERDICT: REJECT"
+            )
+        })
+    };
+    match record["stdout_tail"].as_str() {
+        Some(tail) if !canonical(&rendered) && canonical(tail) => {
+            Ok(with_sandbox_test_status(record, tail.to_owned()))
+        }
+        _ => Ok(rendered),
+    }
+}
+
 fn rendered(text: &str) -> Option<&str> {
     (!is_diagnostic_review(text)).then_some(text)
 }

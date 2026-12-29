@@ -69,6 +69,13 @@ holds a full commit ID (40 or 64 hex digits), read as Keeper verifies it: `ref.s
 `ref.commit` for `commit+ci`. The `item.review` check and the `review_return` verb read it the same way. Without such a
 row the check also takes the `Closes <key>@<sha>` of the note ([items in review](host-tools.md#items-in-review)).
 
+The review citation filter skips implementation runs and origin receipts. Keeper binds each batch review citation to the named seat in the writer-owned exact-head vote and requires an eligible witness, including when transcript evidence is supplied. A rerouted run needs the serving attempt's own saved answer. Independent HIGH findings or explicit refusals block the head even in a different seat. An unanswered run can be followed by a new vote.
+A citation with review records on more than one candidate host is refused before any seat is credited, even when one candidate has a local chain directory.
+Each accepted seat carries serving provenance. Cards that require a witnessed seat reject CLI-reported identities, and votes without serving provenance supply no Keeper evidence.
+Keeper reports when the adapter cannot read an accepted writer vote for the batch.
+Local chain evidence requires regular writer and vote files owned by the Keeper user. Checked files and directories below the runs root reject symlinks and writes by group or other users.
+Ordinary and chain citations use the same serving-attempt check for quota-refused fallbacks. Chain citations normalize the serving answer at Python line boundaries before checking the verdict, test-gaming declaration and last file-read declaration.
+
 ## Next item for a heartbeat (PG-READY-OWNER, D-953)
 
 `pg ready --project P --mine --agent -n 1` (HTTP `GET /v1/ready?project=P&mine=1&agent=1&n=1`, MCP `ready` with
@@ -226,11 +233,11 @@ Mandatory ephemeral PostgreSQL CI must pass before merge; storage is not closure
 Rule 3.26: merged-close backfill may count a passing spawner cli_reported review
 record bound to the merged head, with consistent attempt provenance. Auth/secrets
 cards cannot use these low-trust seats; their existing two-seat gate remains.
-When reading a diff-bound seat, the keeper requires the dispatch and completion
-bindings to agree on `base_sha`, `head_sha`, and `diff_sha256`. The bound head
-must also match the completion and the requested head. A caller that supplies
-an expected `review_binding` requires an exact match, so a legacy head-only
-record can count only when the caller has requested head-based evidence.
+
+| Sources | Required agreement |
+| --- | --- |
+| Dispatch and completion `review_binding` | Base, head and diff digest. The bound head must also match the completion and requested head. An expected binding requires an exact match. |
+| Record and serving-attempt `stdout_tail`, and `rendered_review_answer` | Every stored answer must be readable and agree. Each copy must pass the verdict, HIGH, exact head, family, test-gaming and applicable files-read checks. |
 
 [Per-item checkpoint and status notes](checkpoints/). Add new notes there, one file per item, rather than appending here.
 
@@ -914,6 +921,18 @@ reason it cannot grant a start. It reads the explicit log or the
 or unreadable decision holds the writer. See [live starts](writer-feeder.md#live-starts).
 
 ## Split-review receipt read-back
+
+`plangraph keeper-policy review-vote` reads a cited batch writer's vote for Keeper.
+The JSON request supplies the configured runs directory, cited run IDs, item key and allowed head. Direct callers can supply the state directory for the standard `runs` location.
+The response lists accepted seat witnesses for that item and head, is empty when evidence cannot count, or is null for legacy citations.
+The reader checks the completed seat record against the vote and any item
+review binding. The same model-family lookup used for ordinary citations must
+resolve the seat's served model to its recorded family. Pinned or overridden reviews and incomplete CLI seats are
+refused under the ordinary witness rules.
+Merge close and train review require the stored review and its completion to name
+the vote's exact head. Both reject contradictory review metadata even when a
+separate diff binding is absent. Train review requests require a seat citation
+and credit only that run ID.
 
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner

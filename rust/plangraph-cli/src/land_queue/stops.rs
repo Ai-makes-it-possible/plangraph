@@ -1,6 +1,6 @@
 //! The tick's second step (D-7745): stop the test runs whose result is thrown away, those of a
 //! merge group that left the queue, of an older head of a pull request and of a closed one. The
-//! shadow writes what it would stop. One line per run goes to `stops.jsonl`.
+//! shadow reports what it would stop in its tick report.
 use super::{pace::WORKFLOW, state, Ctx};
 use crate::ci_watch::{
     github::Github,
@@ -139,7 +139,7 @@ fn reading(gh: &mut dyn Github, slug: &str) -> Result<Reading, String> {
 }
 
 /// Stop, or in the shadow name, every run nobody needs. The rows are also returned when a later
-/// read fails.
+/// read fails. Damaged log lines do not erase previously recorded preview IDs.
 pub(super) fn step(
     ctx: &Ctx<'_>,
     gh: &mut dyn Github,
@@ -147,17 +147,17 @@ pub(super) fn step(
 ) -> (Vec<Value>, Result<(), String>) {
     let dir = state::dir(ctx.home);
     let log = dir.join("stops.jsonl");
-    // A run the shadow already named is not written again.
-    let named: BTreeSet<u64> = fs::read_to_string(&log)
-        .unwrap_or_default()
-        .lines()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .filter(|row| row["outcome"] == "would-stop")
+    let act = ctx.act && ctx.stops_act;
+    let mode = if ctx.act { "act" } else { "shadow" };
+    let logged = fs::read(&log).unwrap_or_default();
+    let named: BTreeSet<u64> = state::json_lines(&logged)
+        .flatten()
+        .filter(|row| row["outcome"] == "would-stop" && row["mode"] == mode)
         .filter_map(|row| row["run"].as_u64())
         .collect();
     let (mut rows, mut unwritten) = (Vec::new(), None);
     let mut tell = |id: u64, run: &Orphan, stop: Stop| {
-        let mut row = json!({"at": ctx.now, "run": id, "pr": run.pr, "head": run.head,
+        let mut row = json!({"at": ctx.now, "mode": mode, "run": id, "pr": run.pr, "head": run.head,
             "reason": run.why});
         row["outcome"] = json!(match &stop {
             Stop::Would => "would-stop",
@@ -167,23 +167,25 @@ pub(super) fn step(
         if let Stop::Failed(error) = stop {
             row["error"] = json!(crate::pull_requests::public(&error, ctx.home));
         }
-        if !(row["outcome"] == "would-stop" && named.contains(&id)) {
-            if let Err(error) = state::append(&log, &format!("{row}\n")) {
-                unwritten = Some(format!("stops.jsonl: {}", error.kind()));
+        if row["outcome"] == "would-stop" && named.contains(&id) {
+            if !ctx.act {
+                return;
             }
+        } else if let Err(error) = state::append(&log, &format!("{row}\n")) {
+            unwritten = Some(format!("stops.jsonl: {}", error.kind()));
         }
         rows.push(row);
     };
     let job = Job {
         repo: ctx.slug,
         dir: &dir,
-        dry: !ctx.act,
+        dry: !act,
         now: ctx.now,
         each: true,
     };
     // The shadow cancels nothing, so it does not wait for the second reading.
     let pause = |time| {
-        if ctx.act {
+        if act {
             wait(time);
         }
     };

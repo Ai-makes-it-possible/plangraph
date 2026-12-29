@@ -220,6 +220,101 @@ fn daemon_retries_a_chain_import_without_advancing_the_cursor() {
     assert!(!chain_record::owned(origin.path(), run, false).contains_key(Admission::FILE));
 }
 
+/// A directly started writer is imported only from its registered host and only after its copy is durable.
+#[test]
+fn daemon_imports_a_worker_only_batch_and_refuses_a_foreign_row() {
+    use pg_worker_core::run::chain_record::{self, Landing, Receipt, Vote};
+
+    const CHILD: &str = "PG_TEST_WORKER_ONLY_BATCH";
+    if std::env::var_os(CHILD).is_none() {
+        let root = tempfile::tempdir().unwrap();
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+            .env(CHILD, root.path())
+            .env("XDG_CONFIG_HOME", root.path().join("config"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+    let root = PathBuf::from(std::env::var_os(CHILD).unwrap());
+    let worker = root.join("worker");
+    let controller = root.join("controller");
+    let run = "run-workeronly";
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let relative = Path::new("runs/run-workeronly/record.json");
+    let record = json!({"run_id":run,"host":"a","role":"implement","status":"completed","final_head":head,"started":1,"ended":2,"exit_code":0});
+    lifecycle::publish(&worker, &worker.join(relative), &record).unwrap();
+    let mut common = json!({"schema":1,"batch_id":run,"writer_run_id":run,"repository":"demo/repo",
+        "items":[{"key":"demo:ONE","revision":"r1"}],"time":"2026-12-26T12:00:00Z","attempt":1});
+    common["state"] = json!("handed over");
+    let mut landing = common.clone();
+    landing["number"] = json!(7);
+    landing["reviewed_head"] = json!(head);
+    landing["since"] = common["time"].clone();
+    chain_record::write(
+        &worker,
+        &serde_json::from_value::<Receipt<Landing>>(landing).unwrap(),
+    )
+    .unwrap();
+    common["state"] = json!("accepted");
+    common["head"] = json!(head);
+    common["basis"] = json!({"base":base,"head":head});
+    common["writer_families"] = json!(["openai"]);
+    common["seats"] = json!([{"computer":"fixture-reader","run_id":"run-review","served_family":"anthropic",
+        "served_model":"claude-sonnet-5-6","from":base,"through":head,"verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""}]);
+    common["waiting"] = json!([]);
+    common["witnesses"] = json!({"run-review":"witnessed"});
+    let vote = serde_json::from_value::<Receipt<Vote>>(common).unwrap();
+    chain_record::write(&worker, &vote).unwrap();
+    let page = lifecycle::page(&worker, 0).unwrap();
+    let mut forged = page.clone();
+    for row in forged["rows"].as_array_mut().unwrap() {
+        row["host"] = json!("fixture-foreign");
+    }
+    let lock = controller.join(relative).with_file_name("record.json.lock");
+    let accept = |snapshot: &mut Snapshot, page: Value| {
+        apply(
+            &controller,
+            snapshot,
+            &serde_json::Map::from_iter([("a".into(), page)]),
+            &mut BTreeSet::new(),
+            true,
+        );
+    };
+    let mut snapshot = Snapshot::default();
+    accept(&mut snapshot, page.clone());
+    assert_eq!(snapshot.hosts["a"].cursor, 0);
+    assert!(snapshot.hosts["a"].current_at.is_none());
+    assert!(!controller.join(relative).exists());
+    pg_worker_core::git_test_support::host_registry(&root.join("config"), &root, &root);
+    accept(&mut Snapshot::default(), forged);
+    assert!(!controller.join("runs").exists());
+    fs::create_dir_all(&lock).unwrap();
+    accept(&mut snapshot, page.clone());
+    assert_eq!(snapshot.hosts["a"].cursor, 0);
+    assert!(!controller.join(relative).exists());
+    fs::remove_dir(lock).unwrap();
+    accept(&mut snapshot, page.clone());
+    assert_eq!(
+        snapshot.hosts["a"].cursor,
+        page["next_cursor"].as_u64().unwrap()
+    );
+    let copy = pg_spawnd::record_file::read_json(&controller.join(relative)).unwrap();
+    assert!(is_origin_copy(&copy));
+    assert_eq!(copy["final_head"], head);
+    assert_eq!(
+        chain_record::review_vote(&controller, &copy).unwrap(),
+        Some(vote)
+    );
+    let receipt = chain_record::read_bound::<Landing>(&controller, run, Some("a"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.detail.number, 7);
+    assert_eq!(receipt.detail.reviewed_head, head);
+}
+
 /// Result refresh includes review and check receipts that have no placed checkout.
 #[test]
 fn records_refresh_remote_roles_without_checkout() {

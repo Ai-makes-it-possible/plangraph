@@ -2,6 +2,7 @@
 
 #[path = "batch_steps_state.rs"]
 mod state;
+pub use state::claim_checkpoint;
 
 use crate::{
     lane_guard::valid_key,
@@ -16,16 +17,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const USAGE: &str = "usage: pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM [--item ITEM ...] --base SHA --brief FILE --steps FILE --request FILE --ci-class-command FILE --train-join-command FILE";
-const REQUIRED: [&str; 8] = [
+const USAGE: &str = "usage: pg-spawnd batch-steps --repo DIR --batch-key KEY --item ITEM --base SHA --brief FILE --steps FILE --request FILE";
+const REQUIRED: [&str; 6] = [
     "--repo",
     "--batch-key",
     "--base",
     "--brief",
     "--steps",
     "--request",
-    "--ci-class-command",
-    "--train-join-command",
 ];
 
 pub struct Args {
@@ -36,8 +35,6 @@ pub struct Args {
     pub brief: PathBuf,
     pub steps: PathBuf,
     pub request: PathBuf,
-    pub ci_class_command: PathBuf,
-    pub train_join_command: PathBuf,
 }
 
 /// Facts pinned by the caller's admission checks. Keep the supervisor guard through dispatch.
@@ -51,6 +48,8 @@ pub struct Admitted {
     pub items: Vec<String>,
     pub base: String,
     pub journal: bool,
+    /// Standalone resume requires an existing bound checkpoint.
+    pub standalone_resume: bool,
     pub _owner: LockGuard,
 }
 
@@ -154,8 +153,6 @@ impl Args {
             brief: path("--brief")?,
             steps: path("--steps")?,
             request: path("--request")?,
-            ci_class_command: path("--ci-class-command")?,
-            train_join_command: path("--train-join-command")?,
         })
     }
 }
@@ -171,9 +168,13 @@ struct Receipt<'a> {
 #[derive(Serialize)]
 #[serde(tag = "outcome", rename_all = "snake_case")]
 enum ReceiptOutcome {
-    Joined {
-        train: String,
-        manifest: String,
+    Waiting {
+        head: String,
+        reason: String,
+    },
+    Queued {
+        head: String,
+        pr: u64,
     },
     CiRed {
         head: String,
@@ -207,13 +208,14 @@ impl ReceiptOutcome {
             | Self::Invalid { reason, .. } => Some(reason),
             Self::CiRed { .. } => Some("pull request checks are red"),
             Self::FixRoundsExhausted { .. } => Some("writer fix rounds exhausted"),
-            Self::Joined { .. } => None,
+            Self::Queued { .. } | Self::Waiting { .. } => None,
         }
     }
 
     fn report(outcome: Outcome) -> (i32, Self) {
         match outcome {
-            Outcome::Joined { train, manifest } => (0, Self::Joined { train, manifest }),
+            Outcome::Waiting { head, reason } => (0, Self::Waiting { head, reason }),
+            Outcome::Queued { head, pr } => (0, Self::Queued { head, pr }),
             Outcome::CiRed { head, pr } => (3, Self::CiRed { head, pr }),
             Outcome::Failed {
                 step,
@@ -256,22 +258,22 @@ fn command_args(argv: &[String], out: &mut dyn Write) -> Result<Option<Args>, Re
     Args::parse(argv).map(Some)
 }
 
-fn check_feeder_hold() -> Result<(), Refusal> {
+/// Use the feeder's host hold before opening a new batch.
+pub fn check_feeder_hold() -> Result<(), String> {
     let home = std::env::var_os("HOME")
         .filter(|home| Path::new(home).is_absolute())
-        .ok_or_else(|| Refusal::Binding("batch-steps: an absolute HOME is required".into()))?;
+        .ok_or("batch-steps: an absolute HOME is required")?;
     if pg_worker_core::host_launch::feeder_off(Path::new(&home)) {
-        return Err(Refusal::Binding(
-            "batch-steps: feeder.off holds batch launch".into(),
-        ));
+        return Err("batch-steps: feeder.off holds batch launch".into());
     }
     Ok(())
 }
 
-/// Apply the host's feeder hold before admitting or reading the named request.
+/// Parse the standalone command before its caller verifies launcher admission.
 pub fn dispatch_native<A: StepActions>(
     argv: &[String],
     maximum_reviews: u64,
+    preflight: impl FnOnce(&Args) -> Result<(), String>,
     admit: impl FnOnce(&Args) -> Result<(Admitted, A), String>,
     out: &mut dyn Write,
     clock: &mut dyn FnMut() -> i64,
@@ -279,7 +281,19 @@ pub fn dispatch_native<A: StepActions>(
     let Some(args) = command_args(argv, out)? else {
         return Ok(0);
     };
-    check_feeder_hold()?;
+    preflight(&args).map_err(Refusal::Binding)?;
+    run(args, maximum_reviews, admit, out, clock)
+}
+
+/// Dispatch a placed writer whose registration owns admission.
+pub fn dispatch_registered<A: StepActions>(
+    argv: &[String],
+    maximum_reviews: u64,
+    admit: impl FnOnce(&Args) -> Result<(Admitted, A), String>,
+    out: &mut dyn Write,
+    clock: &mut dyn FnMut() -> i64,
+) -> Result<i32, Refusal> {
+    let args = Args::parse(argv)?;
     run(args, maximum_reviews, admit, out, clock)
 }
 
@@ -309,13 +323,17 @@ fn run<A: StepActions>(
     let files = state::Files::open(&args).map_err(Refusal::Binding)?;
     let (admitted, mut actions) = admit(&args).map_err(Refusal::Binding)?;
     let (mut runner, mut sink) = files
-        .open_runner(&args, &admitted, limits)
+        .open_runner(&args, &admitted, limits, &mut actions)
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions
-        .finish(code, outcome.reason())
-        .map_err(Refusal::Output)?;
+    match &outcome {
+        ReceiptOutcome::Waiting { reason, .. } | ReceiptOutcome::NotSaved { reason, .. } => {
+            actions.finish_waiting(reason)
+        }
+        _ => actions.finish(code, outcome.reason()),
+    }
+    .map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,

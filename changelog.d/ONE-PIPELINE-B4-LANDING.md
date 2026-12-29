@@ -1,0 +1,19 @@
+- Native batch supervisors publish ready pull requests and hand over green reviewed heads to the GitHub merge queue with a durable landing record.
+- A restarted batch recovers its dispatched reader and its saved landing handover. The land queue reconciles each pull request independently and records the completed run for the exact merged group.
+- Feeder commit attribution uses the served writer model across native and routed launches.
+- Batch restarts bind reader tickets to their checked basis and recover an unstarted writer turn. Required checks and commit statuses settle CI, and dropped merge groups are matched to the exact reviewed head.
+- Batch review recovery reads the current attempt's bound receipt, rejects verdicts completed after its saved deadline, and preserves each reader's artifact. The land queue reports refusals from either the observed or replacement merge group and surfaces unreadable evidence when neither group supplies a refusal.
+- Pinned reviews retain their serving evidence. Batch dispatch and recovery use the same earliest seat deadline, and replay reuses an identical saved artifact without staging a second copy.
+- The landing runner checks the claimant before acquiring epochs, keeps one review attempt while seats can still run, and requires saved turn gates before publishing a recovered head.
+- The queue carries forward prior sends and refuses a completed independent HIGH even before the writer publishes its vote.
+- The settings page names the landing queue's pull request scope and test run cancellation mode.
+- A deferred review releases its writer place, preserves its checked head and resumes on the next eligible pass. Review recovery settles expired launches and reuses a saved verdict across step attempts.
+- Historical Writer trailers with model aliases and run notes remain readable in review and landing. A direct invocation resumes its saved standalone claim and bound checkpoint, or its launcher admission. A fresh direct refusal ends the run.
+- Direct worker starts reach the controller's queue through owner-bound chain receipts. Act mode queues eligible heads with an unset selector and pauses when an unreadable handover could affect the selection.
+- Fresh batch registration honors the feeder hold. Batch reviews carry changed paths and risk tags, count stale bases against the retry budget, and expose Keeper votes only after the completed witness passes the citation checks.
+- Owner polling retries failed registry reads without discarding handovers. Without a feeder pick, a handover stays in shadow and reports why.
+- Keeper applies the ordinary witness quota checks to chain reviews and skips writer citations. Ready pull request bodies retain partial item attribution.
+- Batch votes require the same writer, head and PR in the saved handover and a recognized served model. Shadow ticks report without writing queue state or stopping runs.
+- Standalone resumes require a verified checkpoint and matching saved epochs. Version 1 checkpoints are refused with a restart instruction.
+- Landing and Keeper credit the saved serving answer, preserve independent dissent, and let a later review vote after an unanswered run. A handover needs a cited answer that backs its guarded-path coverage.
+- D-7873 covers the planned addition of exactly one entry in `tools/split/scrub_ci.toml`, the one that decision names.

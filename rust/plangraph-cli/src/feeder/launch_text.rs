@@ -29,7 +29,50 @@ pub fn card(item: &Task, repo: &str, review_dir: &str, policy: &Policy) -> Value
 fn native_trailer(card: &Value) -> String {
     let model = card["model"].as_str().expect("feeder card has a model");
     let effort = card["effort"].as_str().expect("feeder card has an effort");
-    format!("Writer: codex/{model}-{effort} (native-codex spawner run)")
+    pg_worker_core::writer_families::spawner_writer_trailer(
+        "codex",
+        &format!("{model}-{effort}"),
+        WRITER_LEG,
+    )
+}
+
+/// Attribute both launch forms even when the route label names an older model.
+#[test]
+fn native_brief_writer_trailer_attributes_the_commit() {
+    let native = native_trailer(&json!({"model":writer_model(),"effort":"high"}));
+    let routed = Writer {
+        model: "claude-sonnet-5-6".into(),
+        leg: "claude-sonnet-5-6".into(),
+        family: "anthropic".into(),
+        harness: "claude".into(),
+        effort: Some("high".into()),
+    };
+    let matching_route = routed.trailer();
+    let older_route_label = Writer {
+        leg: "claude-sonnet-5-5-high".into(),
+        ..routed
+    }
+    .trailer();
+    let sha = "a".repeat(40);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (trailer, family) in [
+        (native, "openai"),
+        (matching_route, "anthropic"),
+        (older_route_label, "anthropic"),
+    ] {
+        let attribution = pg_worker_core::writer_families::delta_commit_families(
+            std::slice::from_ref(&sha),
+            &|| pg_worker_core::writer_families::python_command(Some(&source)),
+            &|_| {
+                Ok(
+                    format!("{sha}\nparent\nFixture\nfixture@example.invalid\n{trailer}\0")
+                        .into_bytes(),
+                )
+            },
+        )
+        .unwrap();
+        assert_eq!(attribution.per_commit[0].1, [family.to_owned()].into());
+    }
 }
 
 /// The status file of one launch, directly inside the review directory: the file-safe slug of

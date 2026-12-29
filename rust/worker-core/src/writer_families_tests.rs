@@ -69,6 +69,72 @@ fn every_writer_family_of_the_range_comes_from_its_trailers() {
 }
 
 #[test]
+fn a_writer_trailer_accepts_legacy_notes_and_family_aliases() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    git(repo, &["init", "-q", "-b", "main"]);
+    commit(repo, "base.txt", "base");
+    for (index, (trailer, family)) in [
+        ("Writer: gpt-6.2 (edits by cohere command r)", "openai"),
+        ("Writer: gpt-6.2\n  edits by cohere command r", "openai"),
+        ("Writer: gemini fixture", "google"),
+        ("Writer: subq fixture", "subq"),
+        ("Writer: Sonnet legacy review", "anthropic"),
+        (
+            "Writer: claude/gpt-6.2-sol (native-codex spawner run)",
+            "openai",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let parent = git(repo, &["rev-parse", "HEAD"]);
+        commit(repo, &format!("{index}.txt"), &format!("edit\n\n{trailer}"));
+        let head = git(repo, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            writer_families(repo, &parent, &head, &[], &python).unwrap(),
+            [family]
+        );
+    }
+}
+
+#[test]
+fn writer_trailers_without_an_unambiguous_family_are_refused() {
+    let sha = "a".repeat(40);
+    for (writer, reason) in [
+        ("", "malformed Writer trailer"),
+        ("fixture only", "unknown writer family"),
+        (
+            "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219)",
+            "unknown writer family",
+        ),
+        (
+            "gpt-6.2-sol claude-3-7-sonnet-20250219 (codex)",
+            "unknown writer family",
+        ),
+        (
+            "gpt-6.2-sol run-0ad2ce51 (claude-3-7-sonnet-20250219 hand edit)",
+            "unknown writer family",
+        ),
+        (
+            "codex/gpt-6.2-sol (claude-sonnet-5-6 spawner run)",
+            "unknown writer family",
+        ),
+    ] {
+        let result = delta_commit_families(std::slice::from_ref(&sha), &python, &|_| {
+            Ok(
+                format!("{sha}\nparent\nFixture\nfixture@example.invalid\nWriter: {writer}\0")
+                    .into_bytes(),
+            )
+        });
+        assert!(
+            matches!(result, Err(error) if error.contains(reason)),
+            "{writer}"
+        );
+    }
+}
+
+#[test]
 fn a_merge_commits_writer_trailer_counts_next_to_ordinary_commits() {
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path();

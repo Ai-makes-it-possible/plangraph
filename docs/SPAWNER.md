@@ -332,9 +332,8 @@ Dry runs plan the manifest locally from the requested commits and configured
 limits, without requiring a checkout of the reviewed head or preparing seats.
 Live dispatch uses the selected legs' limits. Each seat receives its assigned
 scope and the manifest digest. Joined receipts store each seat once and share
-one prior manifest across reused witnesses. The validator also reads older
-receipts with a prior manifest embedded in each witness. Dispatch releases
-the patch plan before validating and writing the joined receipt.
+one prior manifest across reused witnesses. Retries use the new plan without reusing witnesses from a prior manifest over 40 scopes.
+The validator also reads older receipts with a prior manifest in each witness. Dispatch frees the patch plan before the joined receipt.
 On Unix, the review launch adapter uses Cargo admission's build mount configuration: with mounts it prepares a private target in the run's launch scratch, releases discarded targets (split planning included), and the supervisor reclaims received targets after their process groups exit.
 Hosts without build mounts keep the adapter's existing target; probe and compatibility launches keep the Cargo admission and lease path.
 On Unix, adapter pipes close at the capture deadline even when a descendant still holds its pipe ends.
@@ -367,7 +366,7 @@ The run records the leg, deadline, prompt size and patch size where available.
 The [review leg catalog](../catalog/review-leg-limits.json) supplies the default
 changed-line and wall-clock ceilings. A route can tighten either ceiling.
 Within its retry budget, a split scope sends the same prompt and patch to the
-next eligible leg in its required review slot. A gone model, a repeated provider refusal and an ended writer run stop dispatch, and scopes hold only changed files: see [review in parts](REVIEW-METHOD.md#review-in-parts).
+next eligible leg in its required review slot. A gone model, a repeated provider refusal and an ended writer run stop dispatch. A split requires an ancestral base and at most 40 scopes. See [review in parts](REVIEW-METHOD.md#review-in-parts).
 When attempts overlap, a change request takes precedence over a pass. A pass
 waits for any still-running attempt within the review deadline.
 
@@ -593,7 +592,7 @@ an interpreter; CRLF checkouts cannot break the doctor's deadline-limit checks.
 
 OOM wrapper lines are recognized by their known event shape, including `wrapper:` prefixes and extra metadata. The known event is retained in `events`; extra metadata is redacted into an `oom_telemetry_detail` event. Unknown or diagnostic-bearing envelopes remain in stderr. These untrusted telemetry events confer no provider identity or authorization. OpenCode structured `type=error` messages survive display-text decoding and supply attempt diagnostics. When all legs fail, the run reason selects the last real attempt before accumulated errors or stderr. The three Dell incident captures are replayed by `tests/test_spawner_oom_reason.py` using `tests/fixtures/spawner_dell_oom.json`. Failure classification also uses the route harness for jobs without command metadata and filters progress from a stored final-attempt reason.
 
-See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup. [Writer batch admission](operations/spawner-admission-contracts.md#writer-batch-admission) covers local placement, supervisor confirmation and claim recovery under the original run ID.
+See [admission contracts](operations/spawner-admission-contracts.md) for split admission and cleanup. [Writer batch admission](operations/spawner-admission-contracts.md#writer-batch-admission) covers local placement, pinned supervisor checks on replay and claim recovery under the original run ID.
 
 Quota polling considers only the newest request of a session, including a 429 without text. Timestamp-less pool observations keep their first-seen hold until recovery; database reads select the latest row per window. Gateway session tags retain the full per-launch UUID to avoid truncated-ID collisions across retries or parallel runs; see the [witness-share alert](spawner-reliability.md#witnessed-share-alerts).
 
@@ -657,12 +656,11 @@ Sonnet uses Claude restricted review tools and high effort. The seat receives th
 
 A review card can request pre-launch Rust test evidence with `expected_test` containing `package`, `binary_id` and `test_name`. Admission requires the normal green stamp and verifies the clean isolated checkout at the review head before and after nextest. It checks the inventory for one runnable exact match and verifies one passing case in a report written for this attempt. The run record stores the head, tuple, count and timings in `review_check_receipt`. Retry uses the original tuple and head with a fresh report. A dry run validates the tuple without running nextest. Both nextest phases run at [build priority](operations/run-priority.md).
 
-Seat-pool cleanup tests create their initial commit with Git plumbing in an
-isolated fixture environment, without signing, hooks, index updates or automatic
-maintenance. Fixture Git failures retain stderr; Windows fixture subprocesses
-use CREATE_NO_WINDOW. The cache-survival assertion also runs in a 50-iteration
+Seat-pool cleanup tests create their initial commit with Git plumbing in an isolated fixture environment, without signing, hooks, index updates or automatic maintenance.
+Fixture Git failures retain stderr. Windows fixture subprocesses use CREATE_NO_WINDOW. The cache-survival assertion also runs in a 50-iteration
 stress test. Windows CI and recorded reruns provide platform evidence.
 
 Native writer progress admission: [run contract](native-writer-progress-admission.md). Restart reclaims a pre-launch slot only with proven owner death, a matching queued record and evidence that no launch scope started. The Linux supervisor writes sampled `peak_rss_mb` and `cpu_seconds` to the terminal run record when measurements are available. The `plangraph_agent_health` tool reports the serve daemon's sampled `rss` and `rss_over_cap` through one dispatcher for daemon and standalone requests; tests that dispatch tools without a daemon pass no sample. Review seat admission per leg: [seat admission](checkpoints/LE-SEAT-BURST-DRAINS-SMART-REVIEW-LEG.md). Disk floor guards, allocated Cargo cap accounting and cleanup-before-refusal: [disk admission](operations/spawner-disk-admission.md).
 
 [Per-item checkpoint and status notes](checkpoints/), e.g. [keeper-refused completion deliveries](checkpoints/LE-KEEPER-REFUSED-CALL-LOOPS.md). Add new notes there, one file per item, rather than appending here. A Codex writer of any role except review gets `--add-dir` for its cwd's git common directory and the cargo pool root (`spawner/git_guard.py::codex_writer_dirs`); the spawn is refused before launch when either is not writable. A native run supervisor holds the shared cargo lease only while it launches the writer. MiMo Pro reviews with OpenCode's read-only tools (read, glob, grep, list; shell only for plain `git diff/show/status/log/rev-parse`, `cargo test` and `pytest`, with deny rules for shell metacharacters, redirects and git output, exec and config options); implement and orchestrate stay inline-only. Tools that run cargo find it in `$CARGO_HOME/bin` or `~/.cargo/bin` when PATH lacks it. A Claude writer (implement or fix) runs with `--permission-mode acceptEdits`, Read, Grep, Glob, Edit, Write and Bash only for `git status/diff/log/show/rev-parse/add/commit`, pytest and `cargo test/check/fmt/clippy`; push, config, reset, rebase, checkout, switch, worktree and hook skips are denied, and it gets no MCP server (`routing_support/claude_seat.py::claude_access_args`). It keeps the run's git identity, so an exit 0 without a commit or tree change ends `writer_no_changes`. Research and orchestrate runs stay in plan mode.
+Batch restart and review routing follow the [saved batch actions](operations/batch-step-runner-actions.md). The native reader requires the serving attempt's own saved answer after rerouting and checks it against the other stored copies. The [land queue](land-queue.md) records live and shadow ticks in separate files and reuses a handover if its reviewed head returns.

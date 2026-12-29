@@ -60,13 +60,7 @@ fn closing_round_reuses_a_standalone_checkout_before_the_worktree_step_is_saved(
     });
     let path = run.join("record.json");
     fs::write(&path, record.to_string()).unwrap();
-    let args = args(
-        &run,
-        &repo,
-        &root.path().join("brief"),
-        &tools.join("provider"),
-        &base,
-    );
+    let args = args(&run, &repo, &root.path().join("brief"), &base);
     let mut actions = Actions::new(
         Host::from_request(&request(), &record, path).unwrap(),
         record,
@@ -200,13 +194,7 @@ PATH=/usr/bin:/bin exec git "$@"
         )
         .unwrap();
     }
-    let args = args(
-        &run,
-        &repo,
-        &root.path().join("brief.md"),
-        &tools.join("pg"),
-        &base,
-    );
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
     let mut host = host(root.path(), &run, &repo, &tools);
     host.cwd = worktree.clone();
     let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
@@ -276,8 +264,6 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
         let worktree = root.path().join("worktree");
         let brief = root.path().join("brief.md");
         fs::write(&brief, "fixture prompt\n").unwrap();
-        let provider = tools.join("provider");
-        write_private_executable(&provider, "#!/bin/sh\nexit 0\n");
         let base = git(&repo, &["rev-parse", "HEAD"]);
         fs::create_dir_all(run.join("cargo")).unwrap();
         let record = json!({
@@ -288,7 +274,7 @@ fn worktree_start_checks_the_disk_floor_before_and_after_prepare() {
             "cargo_build": Placement::legacy(run.join("cargo")),
         });
         fs::write(run.join("record.json"), record.to_string()).unwrap();
-        let args = args(&run, &repo, &brief, &provider, &base);
+        let args = args(&run, &repo, &brief, &base);
         let items: Vec<String> = ITEMS.map(str::to_owned).into();
         let mut actions = Actions::new(
             Host::from_request(&request(), &record, run.join("record.json")).unwrap(),
@@ -329,7 +315,6 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
         &run,
         &root.path().join("repo"),
         &root.path().join("brief.md"),
-        &root.path().join("provider"),
         &base,
     );
     fs::create_dir_all(run.join("reviews")).unwrap();
@@ -369,4 +354,153 @@ fn failed_batch_finish_then_restart_appends_the_next_resume_number() {
     assert_eq!(rows[0]["resume_number"], Value::Null);
     assert_eq!(rows[1]["resume_number"], json!(1));
     assert_eq!(rows[1]["exit_code"], json!(0));
+}
+
+/// A new action instance can publish the receipt for an already completed writer turn.
+#[test]
+fn native_batch_write_recovers_after_receipt_publication_fails() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(&run, &repo, &root.path().join("brief"), &base);
+    let record = json!({"run_id":"run-fixture","run_kind":"native-codex","host":"fixture",
+        "status":"running","role":"implement","cwd":repo,"repo":repo});
+    fs::write(run.join("record.json"), record.to_string()).unwrap();
+    let open = |record| {
+        Actions::new(
+            host(root.path(), &run, &repo, &tools),
+            record,
+            services(root.path(), &run, &tools, &base),
+            &args,
+            "lane/fixture".into(),
+        )
+    };
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
+    let mut actions = open(record);
+    actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
+    let chain = run.join("chain");
+    let parked = run.join("parked-chain");
+    fs::rename(&chain, &parked).unwrap();
+    fs::write(&chain, "").unwrap();
+    let error = actions
+        .write(repo.to_str().unwrap(), "fixture")
+        .unwrap_err();
+    assert!(error.contains("chain path is not a directory"), "{error}");
+    let saved = git(&repo, &["rev-parse", "HEAD"]);
+    assert_ne!(saved, base);
+    fs::remove_file(&chain).unwrap();
+    fs::rename(parked, chain).unwrap();
+    let mut reopened = open(commands::read_record(&run.join("record.json")).unwrap());
+    reopened.claim(&args.items).unwrap();
+    let written = reopened.write(repo.to_str().unwrap(), "fixture").unwrap();
+    assert_eq!(written.head, saved);
+    assert_eq!(written.session, SESSION);
+    assert_eq!(
+        fs::read_to_string(root.path().join("turn-count")).unwrap(),
+        "1"
+    );
+    let receipt =
+        pg_worker_core::run::chain_record::read::<pg_worker_core::run::chain_record::Write>(
+            root.path(),
+            "run-fixture",
+        )
+        .unwrap()
+        .unwrap();
+    assert_eq!(receipt.detail.head, saved);
+}
+
+#[test]
+fn a_stop_after_writer_completion_reuses_the_original_turn() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    git(
+        &repo,
+        &["commit", "--allow-empty", "-qm", "Saved writer turn"],
+    );
+    let head = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
+    fs::write(
+        run.join("native.log"),
+        [
+            r#"{"type":"thread.started","thread_id":"fixture-other-turn"}"#,
+            r#"{"type":"turn.completed"}"#,
+        ]
+        .join("\n")
+            + "\n",
+    )
+    .unwrap();
+    let length = fs::metadata(run.join("native.log")).unwrap().len();
+    use std::io::Write;
+    writeln!(
+        fs::OpenOptions::new()
+            .append(true)
+            .open(run.join("native.log"))
+            .unwrap(),
+        "{}\n{}",
+        json!({"type":"thread.started","thread_id":"fixture-original-turn"}),
+        json!({"type":"turn.completed"})
+    )
+    .unwrap();
+    let record = json!({"run_id":"run-fixture","status":"running","host":"fixture",
+        "batch_turn_intent":{"step":"write","from":base,"log_offset":length}});
+    let mut actions = Actions::new(
+        host(root.path(), &run, &repo, &tools),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
+    actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
+
+    let refused = actions.write(repo.to_str().unwrap(), "").unwrap_err();
+    assert!(refused.contains("no saved gate outcome"), "{refused}");
+    actions.record["writer_turns"] = json!([{"guard_passed":true}]);
+    actions.record["batch_turn_intent"]["writer_turn"] = json!(0);
+
+    let written = actions.write(repo.to_str().unwrap(), "").unwrap();
+    assert_eq!(written.head, head);
+    assert_eq!(written.session, "fixture-original-turn");
+    assert!(!root.path().join("turn-count").exists());
+}
+
+#[test]
+fn a_follow_up_saved_before_launch_ignores_the_previous_completion() {
+    let (root, run, tools) = fixture();
+    let repo = root.path().join("repo");
+    let base = git(&repo, &["rev-parse", "HEAD"]);
+    let args = args(&run, &repo, &root.path().join("brief.md"), &base);
+    fs::write(
+        run.join("native.log"),
+        format!("native writer launching Codex\n{{\"type\":\"thread.started\",\"thread_id\":\"{SESSION}\"}}\n{{\"type\":\"turn.completed\"}}\n"),
+    ).unwrap();
+    let record = json!({"run_id":"run-fixture","status":"running","host":"fixture",
+        "writer_turns":[{"guard_passed":true}, {}],
+        "batch_turn_intent":{"step":"write","from":base,"session":SESSION,
+            "log_offset":0,"launch_marker":true,"writer_turn":0,"follow_up_turn":1,
+            "follow_up":"Port the fixture to Rust."}});
+    let mut actions = Actions::new(
+        host(root.path(), &run, &repo, &tools),
+        record,
+        services(root.path(), &run, &tools, &base),
+        &args,
+        "lane/fixture".into(),
+    );
+    let _stand_in = crate::native_writer_host::test_seam::install(Some(node("turn_stand_in")));
+    actions.host.prepare_turn(&mut actions.record).unwrap();
+    actions.record["batch_turn_intent"]["writer_turn"] = json!(1);
+    actions.host.save(&actions.record).unwrap();
+    actions.claim(&args.items).unwrap();
+    seed_write_admission(root.path(), &run, &base);
+    assert_eq!(
+        actions.write(repo.to_str().unwrap(), "").unwrap().session,
+        SESSION
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("turn-prompt")).unwrap(),
+        "Port the fixture to Rust."
+    );
 }

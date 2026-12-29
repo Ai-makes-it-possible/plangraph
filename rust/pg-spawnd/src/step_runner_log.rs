@@ -15,8 +15,7 @@ pub struct StepLog {
     pub path: PathBuf,
     /// `OWNER/NAME` of the landing journal, or `None` to skip the journal.
     pub journal_repo: Option<String>,
-    /// Item keys the journal rows are written under: the keeper matches a train part's rows by
-    /// item key, as the native writer keys its own rows.
+    /// Item keys used by the Keeper to find the native writer's stage rows.
     pub item_keys: Vec<String>,
     /// Head of the rows of steps that have none yet (claim, worktree, a failed write).
     pub base: String,
@@ -37,7 +36,7 @@ fn head<'a>(step: &'a Step, base: &'a str) -> &'a str {
         | Step::Fix { head, .. }
         | Step::Push { head, .. }
         | Step::CiClass { head, .. }
-        | Step::TrainJoin { head, .. } => head,
+        | Step::Handover { head, .. } => head,
         Step::Claim { .. } | Step::Worktree { .. } | Step::Write { .. } => base,
     }
 }
@@ -81,9 +80,22 @@ impl StepLog {
         bind(&bytes)?;
         atomic_write_private(&self.path, &bytes)
             .map_err(|err| format!("step list not saved: {err}"))?;
+        self.deliver_last(steps, &mut deliver);
+        Ok(())
+    }
+
+    pub(crate) fn deliver_last(
+        &self,
+        steps: &BatchSteps,
+        mut deliver: impl FnMut(&Value) -> Result<(), String>,
+    ) {
         let (Some(repo), Some(last)) = (&self.journal_repo, steps.rows.last()) else {
-            return Ok(());
+            return;
         };
+        // The queue reads landing.json for this step. The Keeper's journal has no handover stage.
+        if matches!(last.step, Step::Handover { .. }) {
+            return;
+        }
         // A journal row that cannot be delivered stays pending; the saved list is the record.
         for item in &self.item_keys {
             let row = journal_row(repo, item, &self.base, steps.rows.len(), last);
@@ -91,7 +103,6 @@ impl StepLog {
                 eprintln!("landing stage {} pending keeper delivery", row["stage"]);
             }
         }
-        Ok(())
     }
 }
 

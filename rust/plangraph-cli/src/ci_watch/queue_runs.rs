@@ -90,6 +90,17 @@ pub(crate) fn created(run: &Value) -> Option<i64> {
     Some(chrono::DateTime::parse_from_rfc3339(at).ok()?.timestamp())
 }
 
+pub(crate) fn merge_pull_number(run: &Value) -> Option<u64> {
+    run["head_branch"]
+        .as_str()?
+        .strip_prefix(BRANCHES)?
+        .strip_prefix("pr-")?
+        .split('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
 /// Read the runs before the branches, so a listed run's branch was made before the branch list.
 pub(crate) fn merge_reading(gh: &mut dyn Github, repo: &str) -> Result<Reading> {
     let mut running = Vec::new();
@@ -107,9 +118,7 @@ pub(crate) fn merge_reading(gh: &mut dyn Github, repo: &str) -> Result<Reading> 
         };
         listed.insert(id);
         let branch = run["head_branch"].as_str().unwrap_or_default();
-        let pr = branch
-            .strip_prefix(BRANCHES)
-            .and_then(|rest| rest.strip_prefix("pr-")?.split('-').next()?.parse().ok());
+        let pr = merge_pull_number(run);
         if let (Some(pr), Some(sha), "merge_group") = (
             pr,
             run["head_sha"].as_str(),

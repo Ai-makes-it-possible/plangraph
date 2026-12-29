@@ -10,6 +10,166 @@ use std::{fs, io::Write, path::Path, process::Stdio};
 const HOST: &str = "fixture-host";
 const ITEM: &str = "demo:H-1";
 
+/// Only a review citation reaches the real Rust vote command through the Python adapter.
+#[test]
+fn batch_review_citations_preserve_the_witness_policy() {
+    use pg_worker_core::run::{chain_record, record_io::atomic_write_private};
+
+    let root = tempfile::tempdir().unwrap();
+    let runs = root.path().join("runs");
+    let head = "a".repeat(40);
+    let base = "b".repeat(40);
+    let seat = |run, family, model| {
+        json!({"computer":HOST,"run_id":run,
+        "served_family":family,"served_model":model,"from":base,"through":head,
+        "verdict":"ACCEPT","high":0,"med":0,"low":0,"guarded_paths":""})
+    };
+    for (id, record) in [
+        (
+            "run-writer",
+            json!({"role":"implement","run_id":"run-writer","final_head":head,"host":HOST}),
+        ),
+        (
+            "run-cli",
+            json!({"role":"review","run_id":"run-cli","native_writer_run":"run-writer",
+            "head_sha":head,"item_keys":[ITEM],"host":HOST,"status":"completed","exit_code":0,
+            "verdict":"pass","test_gaming":false,"witness_kind":"cli_reported",
+            "served_model":"gemini-3.1-pro","served_family":"google",
+            "completion":{"head_sha":head,"finish_reason":"stop"},
+            "attempts":[{"status":"completed","served_model":"gemini-3.1-pro","witness_kind":"cli_reported"}],
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"}),
+        ),
+        (
+            "run-unaccepted",
+            json!({"role":"review","run_id":"run-unaccepted","native_writer_run":"run-writer",
+            "head_sha":head,"item_keys":[ITEM],"host":HOST}),
+        ),
+        (
+            "run-no-roster",
+            json!({"role":"review","run_id":"run-no-roster","native_writer_run":"run-writer",
+            "head_sha":head,"item_key":ITEM,"host":HOST,"status":"completed","exit_code":0,
+            "served_model":"claude-sonnet-5-6","finish_reason":"stop","attempts":[{}],
+            "completion":{"head_sha":head},
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"}),
+        ),
+        (
+            "run-writer-family-high",
+            json!({"role":"review","run_id":"run-writer-family-high","head_sha":head,"host":HOST,
+            "status":"completed","exit_code":0,"served_family":"gpt",
+            "stdout_tail":"HIGH fixture.rs:1 missing check\nVERDICT: REQUEST_CHANGES"}),
+        ),
+    ] {
+        atomic_write_private(
+            &runs.join(id).join("record.json"),
+            record.to_string().as_bytes(),
+        )
+        .unwrap();
+    }
+    let receipt: chain_record::Receipt<chain_record::Vote> = serde_json::from_value(json!({
+        "schema":1,"batch_id":"run-writer","writer_run_id":"run-writer","repository":"demo/repo",
+        "items":[{"key":ITEM,"revision":"r1"}],"time":"2026-12-26T12:00:00Z",
+        "attempt":1,"state":"accepted","head":head,"basis":{"head":head,"base":base},
+        "writer_families":["openai"],"waiting":[],"seats":[
+            seat("run-witnessed", "anthropic", "claude-sonnet-5-6"),
+            seat("run-cli", "google", "gemini-3.1-pro")],
+        "witnesses":{"run-witnessed":"witnessed","run-cli":"cli_reported"}
+    }))
+    .unwrap();
+    chain_record::write(root.path(), &receipt).unwrap();
+    let installed = root.path().join(".local/bin/plangraph");
+    fs::create_dir_all(installed.parent().unwrap()).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &installed,
+        fs::read(test_python::cargo_binary("plangraph").unwrap()).unwrap(),
+    );
+    let output = test_python::command()
+        .env_remove("PG_KEEPER_POLICY_BIN")
+        .env("HOME", root.path())
+        .env("USERPROFILE", root.path())
+        .env("PATH", "")
+        .args(["-c", r#"
+import json, sys
+from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
+runs, key, head, host = sys.argv[1:]
+adapter = SpawnerRecordAdapter(None, local_runs=runs, local_host=host)
+def read(run_id, cli, exact=False):
+    return adapter.review_seats({'key': key, 'run_ids': json.dumps([run_id])}, head, '',
+                                allow_empty=True, allow_cli_reported=cli, require_diff_head=True,
+                                require_explicit_accept=exact)
+assert read('run-writer', False) == []
+assert read('run-writer', True, exact=True) == []
+assert [(s['run_id'], s['witness_kind']) for s in read('run-cli', True, exact=True)] == [('run-cli', 'cli_reported')]
+for run, cli in [('run-cli', False), ('run-unaccepted', True), ('run-no-roster', True)]:
+    try:
+        read(run, cli, exact=True)
+    except ValueError as error:
+        assert 'accepted chain vote' in str(error), error
+    else:
+        raise AssertionError(f'{run}: raw seat counted or refusal swallowed')
+"#, runs.to_str().unwrap(), ITEM, &head, HOST]).output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// A mirror-only citation needs an accepted vote when the raw review belongs to a chain batch.
+#[test]
+fn mirror_only_batch_review_needs_the_writer_vote() {
+    let root = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    for (run, batch) in [("run-batch", true), ("run-legacy", false)] {
+        let mut row = json!({
+            "run_id":run,"host":HOST,"role":"review","item_key":ITEM,"head_sha":head,
+            "native_writer_run":"run-writer",
+            "status":"completed","exit_code":0,"served_model":"claude-sonnet-5-6",
+            "finish_reason":"stop","attempts":[{}],"completion":{"head_sha":head},
+            "stdout_tail":"FILES READ: fixture.rs:1\nVERDICT: ACCEPT\nTEST-GAMING: no"
+        });
+        if batch {
+            row["item_keys"] = json!([ITEM]);
+        }
+        let path = root.path().join(HOST).join(run);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("record.json"), row.to_string()).unwrap();
+    }
+    let output = test_python::command()
+        .env(
+            "PG_KEEPER_POLICY_BIN",
+            test_python::cargo_binary("plangraph").unwrap(),
+        )
+        .args([
+            "-c",
+            r#"
+import json, sys
+from plangraph.keeper.evidence_spawner import SpawnerRecordAdapter
+mirror, key, head = sys.argv[1:]
+adapter = SpawnerRecordAdapter(mirror)
+def read(run):
+    return adapter.review_seats({'key': key, 'run_ids': json.dumps([run])}, head, '',
+                                require_diff_head=True, require_explicit_accept=True)
+assert [seat['run_id'] for seat in read('run-legacy')] == ['run-legacy']
+try:
+    read('run-batch')
+except ValueError as error:
+    assert 'accepted chain vote' in str(error), error
+else:
+    raise AssertionError('raw batch seat counted without the writer vote')
+"#,
+            root.path().to_str().unwrap(),
+            ITEM,
+            &head,
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 #[test]
 fn clean_machine_paths_capture_the_check_result() {
     let readme = include_str!("../../../README.md");
@@ -158,7 +318,10 @@ fn local_check_proof_satisfies_the_keeper_review_gate() {
     let output = command
         .arg(STORE)
         .arg(&case)
-        .env("PG_KEEPER_POLICY_BIN", env!("CARGO_BIN_EXE_plangraph"))
+        .env(
+            "PG_KEEPER_POLICY_BIN",
+            test_python::cargo_binary("plangraph").unwrap(),
+        )
         .output()
         .unwrap();
     if output.status.code() == Some(77) {

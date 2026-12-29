@@ -50,6 +50,10 @@ scope (argument or stamped `card["review_scope"]`) is refused.
 
 ## Enforcement boundaries
 
+Review fields follow Python line boundaries. The last file-read declaration
+determines whether file evidence is present. A declaration in a list quote can
+invalidate the evidence. It cannot establish that files were read.
+
 `source` is the most-specific contributing layer label (not a filename), not
 per-field provenance. It never exposes an absolute settings path.
 Policies are deliberately read per call: edits take effect without restart.
@@ -129,6 +133,10 @@ evidence checks.
 
 ## Review in parts
 
+The planner refuses `review base is not an ancestor of head` before measuring
+the range. It refuses `review split exceeds 40 parts` before dispatch when the
+manifest would exceed 40 scopes, including integration scopes.
+
 A native batch review must cite a path in its reviewed diff. Paths without an
 extension count. If the writer discards a verdict as weak, its final diagnostic
 includes the first finding when one was reported.
@@ -188,6 +196,10 @@ For other repositories, the CLI locates the Python helpers through the local
 Plangraph checkout in the host registry or through the installed Python package.
 
 ### Review a landed head
+
+The shared review and landing reader resolves Writer trailers through the model
+family table, including historical model aliases with free-form run notes.
+An empty trailer or one without an unambiguous family blocks writer attribution.
 
 Pass the original comparison with `plangraph review --repo PATH --base BASE
 --head HEAD --item KEY`. If the head is behind main, the CLI checks that the
@@ -338,7 +350,8 @@ changes only the production code.
 
 For a native writer verdict, finish each finding with ` - ENTRY POINT path:line`
 and cite the caller or command that triggers the behavior. A malformed or missing
-entry point causes the verdict to be rejected.
+entry point causes the verdict to be rejected. An empty severity tally such as
+`HIGH: none` or `HIGH: 0` requires no entry-point citation.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
 

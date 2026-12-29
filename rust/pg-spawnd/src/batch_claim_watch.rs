@@ -4,7 +4,9 @@ use super::{
     batch_services::{launch_owned, Grant, Services},
     launch_claim::{self, pending},
 };
+use pg_spawnd::step_runner::{Outcome, Runner};
 use pg_worker_core::{
+    batch_steps::BatchSteps,
     lockfile,
     run::{
         chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
@@ -75,6 +77,9 @@ impl ClaimWatch {
                         eprintln!("batch claim alarm for {run}: {error}");
                     }
                 }
+                if !stopping.load(Ordering::Acquire) {
+                    super::batch_steps::recover_waiting_batches(&state);
+                }
                 thread::park_timeout(Duration::from_secs(30));
             }
         });
@@ -90,7 +95,6 @@ pub(crate) fn maintain_batch_claim(state: &Path, run: &str, path: &Path) -> Resu
     maintain(state, run, path, chrono::Utc::now(), |admission| {
         launch_claim::services(
             admission.common.repository.clone(),
-            &admission.common.batch_id,
             admission.detail.base_commit.clone(),
             run,
             state.into(),
@@ -153,6 +157,7 @@ fn release_reason(
         match queue.common.state.as_str() {
             "merged" => return Some("landing merged"),
             "refused" => return Some("landing refused"),
+            "ended" => return Some("landing handover ended"),
             _ => {}
         }
     }
@@ -177,14 +182,13 @@ fn release_reason(
 
 /// The most recent saved step or activation starts the claim's grace period.
 fn last_saved_step(
-    journal: &Value,
+    journal: Option<&BatchSteps>,
     record: &Value,
     admitted: chrono::DateTime<chrono::Utc>,
 ) -> chrono::DateTime<chrono::Utc> {
-    let step = journal["rows"]
-        .as_array()
-        .and_then(|rows| rows.last()?["stage"]["ended_at_ms"].as_i64())
-        .and_then(chrono::DateTime::from_timestamp_millis);
+    let step = journal
+        .and_then(|steps| steps.rows.last())
+        .and_then(|row| chrono::DateTime::from_timestamp_millis(row.stage.ended_at_ms));
     let started = record["started"]
         .as_f64()
         .and_then(|time| chrono::DateTime::from_timestamp_millis((time * 1_000.0) as i64));
@@ -195,39 +199,10 @@ fn last_saved_step(
         .unwrap_or(admitted)
 }
 
-/// Read a decision that reached its last durable batch step before the supervisor disappeared.
-fn saved_decision(
-    path: &Path,
-    journal: Value,
-    admission: &Receipt<Admission>,
-) -> Option<pg_spawnd::step_runner::Outcome> {
-    use pg_spawnd::step_runner::{Inputs, Runner};
-    let request =
-        pg_spawnd::record_file::read_json(&path.with_file_name("native-request.json")).ok()?;
-    let inputs = Inputs {
-        repo: admission.common.repository.clone(),
-        batch_key: request["card"]["batch_steps"]["batch_key"].as_str()?.into(),
-        items: admission
-            .common
-            .items
-            .iter()
-            .map(|item| item.key.clone())
-            .collect(),
-        base: admission.detail.base_commit.clone(),
-        brief: path.with_file_name("batch-brief.md").to_str()?.into(),
-    };
-    let steps = serde_json::from_value(journal).ok()?;
-    let limits =
-        pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS).ok()?;
-    Runner::resume(inputs, limits, steps).ok()?.terminal()
-}
-
 /// Distinguish a saved terminal decision from the supervisor disappearing mid-step.
 fn writer_state(
-    path: &Path,
     row: Option<&Value>,
-    journal: &Value,
-    before_first_step: bool,
+    runner: Option<&Runner>,
     admission: &Receipt<Admission>,
 ) -> WriterState {
     let Some(row) = row else {
@@ -244,7 +219,8 @@ fn writer_state(
         || row["status"]
             .as_str()
             .is_some_and(pg_worker_core::run::record::is_terminal_status);
-    if before_first_step && (terminal || interrupted) {
+    let journal = runner.map(Runner::steps);
+    if journal.is_none_or(|steps| steps.rows.is_empty()) && (terminal || interrupted) {
         return WriterState::Ended;
     }
     if row["status"] == "cancelled" {
@@ -263,10 +239,8 @@ fn writer_state(
         if written {
             return WriterState::Written(last_saved);
         }
-        return match saved_decision(path, journal.clone(), admission) {
-            Some(pg_spawnd::step_runner::Outcome::Joined { .. }) => {
-                WriterState::Written(last_saved)
-            }
+        return match runner.and_then(Runner::terminal) {
+            Some(Outcome::Queued { .. }) => WriterState::Written(last_saved),
             Some(_) => WriterState::Ended,
             None => WriterState::Interrupted(last_saved),
         };
@@ -281,20 +255,6 @@ fn writer_state(
         return WriterState::Ended;
     }
     WriterState::Active
-}
-
-/// Before the first step, a failed start has no saved work to resume.
-fn not_started(journal: &Value) -> bool {
-    journal.is_null() || journal["rows"].as_array().is_some_and(Vec::is_empty)
-}
-
-/// Missing journals are normal before startup. An unreadable journal cannot prove that fact.
-fn step_journal(path: &Path) -> Result<Value, String> {
-    match pg_spawnd::record_file::read_json(&path.with_file_name("batch-steps.json")) {
-        Ok(journal) if journal["rows"].is_array() => Ok(journal),
-        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(Value::Null),
-        _ => Err("writer batch step journal unreadable".into()),
-    }
 }
 
 /// Only locally authored admissions can control Keeper epochs on this machine.
@@ -321,14 +281,9 @@ pub(super) fn maintain(
         let cleanup = if let Some(admission) = local_admission(state, run)? {
             let service = services(&admission);
             release(state, admission, &service, &reason, now, None, false)
-        } else if let Some(released) = chain_record::read::<Admission>(state, run)
-            .map_err(|error| error.to_string())?
-            .filter(|row| row.common.state == "released")
-        {
-            // An earlier pass may have saved the receipt before its notification stalled.
-            chain_record::write(state, &released).map_err(|error| error.to_string())
         } else {
-            Ok(())
+            chain_record::notify_deferred::<Admission>(state, run)
+                .map_err(|error| error.to_string())
         };
         let publication = crate::lane_admit::settle_failed_start(state, path, &reason);
         if cleanup.and(publication)?["status"] != "running" {
@@ -336,17 +291,23 @@ pub(super) fn maintain(
         }
         return Ok(());
     }
-    if local_admission(state, run)?.is_none() {
-        return pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120));
-    }
-    // A launcher holds its batch lock through publication, independently of other launches.
-    let _registration = if matches!(
-        pg_spawnd::record_file::read_json(path),
-        Err(pg_spawnd::record_file::ReadError::Missing)
-    ) {
-        let Some(admission) = local_admission(state, run)? else {
-            return Ok(());
-        };
+    let Some(admission) = local_admission(state, run)? else {
+        pending::maintain_local(state, run, Instant::now() + Duration::from_secs(120))?;
+        return chain_record::notify_deferred::<Admission>(state, run)
+            .map_err(|error| error.to_string());
+    };
+    let read_owner = || match pg_spawnd::record_file::read_json(path) {
+        Ok(record) => Ok(Some(record)),
+        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(None),
+        Err(pg_spawnd::record_file::ReadError::Invalid) => {
+            Err("writer record unreadable".to_owned())
+        }
+    };
+    let starting = |record: &Value| {
+        record["registration_starter_pid"].is_u64() && record["batch_steps_file"].is_null()
+    };
+    // The launcher owns the batch lock through handoff, including after record publication.
+    let registration = if read_owner()?.as_ref().is_none_or(starting) {
         let lock = launch_claim::lock_path(
             state,
             &admission.common.batch_id,
@@ -367,17 +328,10 @@ pub(super) fn maintain(
     let Some(admission) = local_admission(state, run)? else {
         return Ok(());
     };
-    let read_owner = || match pg_spawnd::record_file::read_json(path) {
-        Ok(record) => Ok(Some(record)),
-        Err(pg_spawnd::record_file::ReadError::Missing) => Ok(None),
-        Err(pg_spawnd::record_file::ReadError::Invalid) => {
-            Err("writer record unreadable".to_owned())
-        }
-    };
     let record = read_owner()?;
     let local_owner = |record: Option<&Value>| {
         let Some(record) = record else {
-            return _registration.is_some();
+            return registration.is_some();
         };
         let placed = record["host"].as_str().unwrap_or_default();
         let same_host = admission.detail.computer == placed
@@ -403,20 +357,29 @@ pub(super) fn maintain(
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
     let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
-    let reason_to_release = |owner: Option<&Value>, journal: &Value| {
-        let writer = writer_state(path, owner, journal, not_started(journal), &admission);
-        release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
+    let reason_to_release = |owner: Option<&Value>| -> Result<Option<&'static str>, String> {
+        let limits = pg_spawnd::batch_steps_cli::review_limits(crate::round_progress::MAX_ROUNDS)
+            .map_err(|error| error.to_string())?;
+        let runner = pg_spawnd::batch_steps_cli::claim_checkpoint(path, owner, &admission, limits)?;
+        let writer = writer_state(owner, runner.as_ref(), &admission);
+        let current = owner.and_then(|row| row["final_head"].as_str());
+        let landing = landing
+            .as_ref()
+            .filter(|row| current == Some(row.detail.reviewed_head.as_str()));
+        let queue = queue
+            .as_ref()
+            .filter(|row| current == Some(row.detail.landing.reviewed_head.as_str()));
+        Ok(release_reason(writer, &admission, landing, queue, now))
     };
-    if reason_to_release(record.as_ref(), &step_journal(path)?).is_some() {
+    if reason_to_release(record.as_ref())?.is_some() {
         let Some(_supervisor) = crate::writer_control::try_supervisor_guard(path)? else {
             return Ok(());
         };
-        let journal = step_journal(path)?;
         let owner = read_owner()?;
         if !local_owner(owner.as_ref()) {
             return Ok(());
         }
-        if let Some(reason) = reason_to_release(owner.as_ref(), &journal) {
+        if let Some(reason) = reason_to_release(owner.as_ref())? {
             release(state, admission, &service, reason, now, None, false)?;
             if matches!(reason, INTERRUPTION_EXPIRED | LANDING_EXPIRED) {
                 eprintln!("batch claim alarm for {run}: {reason}");
@@ -424,9 +387,13 @@ pub(super) fn maintain(
             return Ok(());
         }
     }
+    // The fresh grant covers startup. Leave a pending handoff or takeover to its owner.
+    if record.as_ref().is_some_and(starting) {
+        return Ok(());
+    }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
+    let live = service.renewed_grants(&items, &grants, None)?;
     if live.len() < grants.len() {
         for grant in live {
             service.release(grant, None)?;
@@ -465,7 +432,7 @@ pub(crate) fn abort(
         return Ok(());
     };
     launch_claim::bind(&admission, card, items)?;
-    abort_admission(state, admission, reason, deadline, false)
+    abort_admission(state, admission, reason, deadline)
 }
 
 /// A fenced start can return its exact saved grants without waiting for any local lock.
@@ -478,7 +445,7 @@ pub(crate) fn abort_failed_start(
     let Some(admission) = local_admission(state, run)? else {
         return Ok(());
     };
-    abort_admission(state, admission, reason, deadline, true).or_else(|error| {
+    abort_admission(state, admission, reason, deadline).or_else(|error| {
         // The released receipt may already be saved while its lifecycle notification is pending.
         if local_admission(state, run)?.is_some() {
             Err(error)
@@ -495,11 +462,9 @@ fn abort_admission(
     admission: Receipt<Admission>,
     reason: &str,
     deadline: Instant,
-    defer_notification: bool,
 ) -> Result<(), String> {
     let service = launch_claim::services(
         admission.common.repository.clone(),
-        &admission.common.batch_id,
         admission.detail.base_commit.clone(),
         &admission.common.writer_run_id,
         state.into(),
@@ -511,7 +476,7 @@ fn abort_admission(
         reason,
         chrono::Utc::now(),
         Some(deadline),
-        defer_notification,
+        true,
     )
 }
 
@@ -596,6 +561,7 @@ mod tests {
                 false,
                 true,
             ),
+            ("moved", "completed", true, true, Some("ended"), false, true),
             (
                 "refused",
                 "failed",
@@ -604,6 +570,15 @@ mod tests {
                 Some("refused"),
                 false,
                 true,
+            ),
+            (
+                "old-head",
+                "completed",
+                true,
+                false,
+                Some("merged"),
+                false,
+                false,
             ),
             ("handed-over", "completed", true, true, None, false, false),
             ("finished", "completed", true, false, None, false, false),
@@ -629,6 +604,7 @@ mod tests {
             ("cancelled", "cancelled", true, true, None, false, true),
             ("signalled", "failed", false, false, None, true, false),
             ("failed", "failed", true, false, None, false, true),
+            ("unbound", "failed", true, false, None, false, false),
             ("blocked", "failed", false, false, None, false, true),
             (
                 "repair-rounds-used-up",
@@ -640,12 +616,39 @@ mod tests {
                 true,
             ),
             ("interrupted", "orphaned", false, false, None, true, false),
+            #[cfg(unix)]
+            ("symlink-renew", "orphaned", false, false, None, true, false),
+            #[cfg(unix)]
+            (
+                "symlink-release",
+                "orphaned",
+                false,
+                false,
+                None,
+                true,
+                true,
+            ),
+            ("staged", "orphaned", false, false, None, true, false),
+            ("custom-paths", "orphaned", false, false, None, true, false),
             ("resume-owner", "running", false, false, None, false, true),
             ("expired", "orphaned", false, false, None, true, true),
             ("registration-failed", "", false, false, None, false, true),
         ] {
             let root = tempfile::tempdir().unwrap();
-            let state = root.path();
+            let physical = root.path().join("state");
+            fs::create_dir(&physical).unwrap();
+            let physical = physical.canonicalize().unwrap();
+            #[cfg(unix)]
+            let link = root.path().join("linked-state");
+            #[cfg(unix)]
+            let state = if case.starts_with("symlink-") {
+                std::os::unix::fs::symlink(&physical, &link).unwrap();
+                link.as_path()
+            } else {
+                physical.as_path()
+            };
+            #[cfg(not(unix))]
+            let state = physical.as_path();
             let run = "run-fixture";
             let dir = run_dir(state, run).unwrap();
             let path = dir.join("record.json");
@@ -692,12 +695,17 @@ mod tests {
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
+                let starter = (case == "resume-owner").then(std::process::id);
+                let stale_start = starter.map(|pid| {
+                    pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+                        .unwrap()
+                        + 1
+                });
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
+                    "repo":physical, "cwd":dir.canonicalize().unwrap().join("worktree"),
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
-                    "supervisor_pid": (case == "resume-owner").then_some(1),
-                    "supervisor_pid_start": (case == "resume-owner").then_some(1),
-                    "registration_starter_pid": (case == "resume-owner").then_some(1),
-                    "registration_starter_start": (case == "resume-owner").then_some(1),
+                    "supervisor_pid": starter, "supervisor_pid_start": stale_start,
+                    "registration_starter_pid": starter, "registration_starter_start": stale_start,
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -706,6 +714,7 @@ mod tests {
                 || matches!(
                     case,
                     "merged"
+                        | "moved"
                         | "refused"
                         | "handed-over"
                         | "finished"
@@ -714,29 +723,69 @@ mod tests {
                         | "no-head"
                         | "cancelled"
                         | "failed"
+                        | "unbound"
                         | "blocked"
                         | "repair-rounds-used-up"
+                        | "old-head"
                 )
             {
                 let step = if case == "landing-expired" {
                     now - chrono::TimeDelta::hours(48)
-                } else if case == "expired" {
+                } else if matches!(case, "expired" | "symlink-release") {
                     now - chrono::TimeDelta::hours(6)
                 } else {
                     now - chrono::TimeDelta::seconds(31)
                 };
-                fs::write(
-                    dir.join("batch-steps.json"),
-                    json!({"rows":[{"stage":{"ended_at_ms":step.timestamp_millis()}}]}).to_string(),
-                )
-                .unwrap();
+                let filename = if case == "custom-paths" {
+                    "alternate-steps.json"
+                } else {
+                    "batch-steps.json"
+                };
+                let steps = dir.join(filename);
+                if case == "custom-paths" || case.starts_with("symlink-") {
+                    let mut owner: Value =
+                        serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+                    owner["batch_steps_file"] = json!(steps);
+                    fs::write(&path, owner.to_string()).unwrap();
+                }
+                let brief = if case == "custom-paths" {
+                    state.join("alternate-brief.md")
+                } else {
+                    dir.join("batch-brief.md")
+                };
+                let saved_dir = dir.canonicalize().unwrap();
+                save_steps_fixture(
+                    &physical,
+                    &saved_dir,
+                    &saved_dir.join(steps.file_name().unwrap()),
+                    &brief
+                        .parent()
+                        .unwrap()
+                        .canonicalize()
+                        .unwrap()
+                        .join(brief.file_name().unwrap()),
+                    &base,
+                    step.timestamp_millis(),
+                );
+                if case == "unbound" {
+                    fs::remove_file(dir.join("batch-steps-inputs.json")).unwrap();
+                }
+                if case == "staged" {
+                    let published = dir.join("batch-steps.json");
+                    let mut previous: Value =
+                        serde_json::from_slice(&fs::read(&published).unwrap()).unwrap();
+                    fs::rename(&published, dir.join("batch-steps-next.json")).unwrap();
+                    previous["rows"] = json!([]);
+                    fs::write(published, previous.to_string()).unwrap();
+                }
                 fs::create_dir(dir.join("worktree")).unwrap();
                 fs::write(dir.join("worktree/uncommitted"), "writer edit").unwrap();
             }
             let merged = queue == Some("merged");
             let landing = Landing {
+                ci: None,
                 number: 7,
-                reviewed_head: "2".repeat(40),
+                reviewed_head: if case == "old-head" { "4" } else { "2" }.repeat(40),
                 merge_run_id: merged.then(|| "run-merge".into()),
                 merge_commit: merged.then(|| "3".repeat(40)),
                 merge_time: merged.then_some(now),
@@ -757,12 +806,19 @@ mod tests {
             if let Some(queue) = queue {
                 let mut common = admission.common.clone();
                 common.state = queue.into();
-                common.reason = (queue == "refused").then_some("fixture refusal".into());
+                common.reason = match queue {
+                    "refused" => Some("fixture refusal".into()),
+                    "ended" => Some("head-moved".into()),
+                    _ => None,
+                };
                 chain_record::write(
                     state,
                     &Receipt {
                         common,
-                        detail: LandingQueue { landing },
+                        detail: LandingQueue {
+                            landing,
+                            replacement_head: (queue == "ended").then(|| "5".repeat(40)),
+                        },
                     },
                 )
                 .unwrap();
@@ -800,26 +856,21 @@ esac
                 ),
             );
             let service = |_: &Receipt<Admission>| {
-                let mut service = launch_claim::services(
-                    "demo/repo".into(),
-                    "fixture",
-                    base.clone(),
-                    run,
-                    state.into(),
-                );
+                let mut service =
+                    launch_claim::services("demo/repo".into(), base.clone(), run, state.into());
                 service.tool_path = format!("{}:/usr/bin:/bin", state.display());
                 service
             };
-            let _registration = status.is_empty().then(|| {
+            let registration = (status.is_empty() || case == "resume-owner").then(|| {
                 let lock = launch_claim::lock_path(state, "fixture", None);
                 fs::create_dir_all(lock.parent().unwrap()).unwrap();
                 lockfile::try_lock(&lock).unwrap().unwrap()
             });
-            if _registration.is_some() {
+            if registration.is_some() {
                 maintain(state, run, &path, now, service).unwrap();
                 assert!(!state.join("calls").exists());
             }
-            drop(_registration);
+            drop(registration);
             if case == "resume-owner" {
                 let _resume = crate::writer_control::supervisor_guard(&path).unwrap();
                 maintain(state, run, &path, now, service).unwrap();
@@ -831,7 +882,9 @@ esac
             }
             for _ in 0..2 {
                 let result = maintain(state, run, &path, now, service);
-                if case == "keeper-offline" {
+                if case == "unbound" {
+                    assert!(result.unwrap_err().contains("unbound batch checkpoint"));
+                } else if case == "keeper-offline" {
                     assert!(result.unwrap_err().contains("heartbeat-batch"));
                 } else {
                     result.unwrap();
@@ -858,6 +911,15 @@ esac
                 if case == "landing-expired" {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
                 }
+                if case == "moved" {
+                    assert_eq!(
+                        saved.common.reason.as_deref(),
+                        Some("landing handover ended")
+                    );
+                }
+            } else if case == "unbound" {
+                assert_eq!(saved, admission);
+                assert!(calls.is_err());
             } else {
                 assert_eq!(saved, admission, "{case}");
                 assert_eq!(
@@ -867,5 +929,39 @@ esac
                 );
             }
         }
+    }
+
+    /// Bind a real saved claim row so the watcher can use its time and state.
+    fn save_steps_fixture(
+        repo: &Path,
+        dir: &Path,
+        steps: &Path,
+        brief: &Path,
+        base: &str,
+        ended: i64,
+    ) {
+        use sha2::{Digest, Sha256};
+        let hash = |bytes: &[u8]| format!("{:x}", Sha256::digest(bytes));
+        let request = dir.join("native-request.json");
+        let origin = "https://example.invalid/demo/repo.git";
+        let prompt = "fixture";
+        let request_bytes = json!({"prompt":prompt,"card":{"batch_steps":{
+            "origin":origin,"batch_key":"fixture"
+        }}})
+        .to_string();
+        let step_bytes = json!({"version":2,"repo":"demo/repo","batch_key":"fixture","rows":[{
+            "step":{"type":"claim","items":["demo:ONE"],"result":{"status":"completed","output":{"claim":"fixture"}}},
+            "stage":{"step_index":0,"attempt":1,"started_at_ms":ended,"ended_at_ms":ended}
+        }]}).to_string();
+        fs::write(brief, prompt).unwrap();
+        fs::write(&request, &request_bytes).unwrap();
+        fs::write(steps, &step_bytes).unwrap();
+        fs::write(dir.join("batch-steps-inputs.json"), json!({
+            "files":{"repo":repo,"request":request,"request_sha256":hash(request_bytes.as_bytes()),
+                "steps":steps,"brief":brief,"brief_sha256":hash(prompt.as_bytes())},
+            "batch_key":"fixture","repo_slug":"demo/repo","origin":origin,"run_id":"run-fixture",
+            "host":"fixture","lane":"refs/heads/lane/fixture","items":["demo:ONE"],"base":base,
+            "worktree":dir.join("worktree"),"steps_sha256":hash(step_bytes.as_bytes())
+        }).to_string()).unwrap();
     }
 }

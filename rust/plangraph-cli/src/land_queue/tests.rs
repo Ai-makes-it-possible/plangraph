@@ -52,6 +52,126 @@ fn a_gate_path_or_renamed_test_needs_the_sentence() {
     assert_eq!(fixture.asked(), [3]);
 }
 
+/// Space-separated attestations cover bare removed tests and refuse unlisted entries.
+#[test]
+fn space_separated_guard_entries_must_name_the_actual_changes() {
+    use super::judge::{sentences, Facts, Listed, LostTest, Place, Votes, Work};
+    let listed = Listed {
+        base_is_main: true,
+        ..Listed::default()
+    };
+    let known = [(ITEM.into(), None)].into();
+    for (extra, expected) in [
+        ("", &[][..]),
+        (" unknown_entry", &["gate-sentence"][..]),
+        (" src/unknown.rs", &["gate-sentence"][..]),
+    ] {
+        let answer = format!("NO-CHECK-WEAKENED: deploy/unit.service also{extra}\n{PASS}");
+        assert!(pg_worker_core::landing_vote::valid_answer(
+            &answer,
+            "fixture-head"
+        ));
+        let facts = Facts {
+            head: Work {
+                keys: vec![ITEM.into()],
+                gate_paths: vec!["deploy/unit.service".into()],
+                lost_tests: vec![LostTest {
+                    path: "rust/demo/src/lib.rs".into(),
+                    name: "also".into(),
+                }],
+                votes: Votes {
+                    counting: true,
+                    sentences: sentences(&answer),
+                    ..Votes::default()
+                },
+                ..Work::default()
+            },
+            ci_green: true,
+            ..Facts::default()
+        };
+        assert_eq!(
+            super::judge::judge(&listed, &facts, Place::default(), &known),
+            expected,
+            "{answer}"
+        );
+    }
+}
+
+/// A rendered pass cannot conceal a conflicting decision in the serving tail.
+#[test]
+fn contradictory_answer_forms_supply_no_queue_vote() {
+    let mut fixture = Fixture::new();
+    for (number, tail) in [(1, "VERDICT: REJECT"), (2, PASS), (3, "VERDICT: FIX")] {
+        let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "fixture\n")]);
+        let mut record = seat(&head, "openai", tail);
+        record["rendered_review_answer"] = json!(PASS);
+        fixture.record(record);
+    }
+    let record = fixture.run(true).unwrap();
+    assert_eq!(refusals(&record, 1), ["unreadable"], "{record}");
+    assert!(record["pulls"][0]["detail"]
+        .as_str()
+        .unwrap()
+        .contains("run-1"));
+    assert!(refusals(&record, 2).is_empty(), "{record}");
+    assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
+    assert_eq!(fixture.asked(), [2]);
+}
+
+#[test]
+fn a_clean_vote_cannot_erase_a_completed_reviews_dissent() {
+    for batch in [false, true] {
+        let mut fixture = Fixture::new();
+        let mut expected = Vec::new();
+        for (number, bad) in [
+            (1, json!("HIGH: unguarded path\nVERDICT: REQUEST_CHANGES")),
+            (2, json!("VERDICT: REJECT")),
+            (3, json!({"unreadable": true})),
+        ] {
+            let head = fit(&mut fixture, number, &format!("src/{number}.txt"));
+            let run = format!("run-{}", number * 2);
+            let mut dissent = seat(&head, "google", PASS);
+            dissent["run_id"] = json!(run);
+            dissent["attempts"] = json!([{"status":"completed","stdout_tail":bad}]);
+            dissent["rendered_review_answer"] = if number == 3 {
+                json!("HIGH: missing fixture evidence\nVERDICT: PASS")
+            } else {
+                json!(PASS)
+            };
+            if batch {
+                dissent["native_writer_run"] = json!("run-writer");
+                dissent["item_keys"] = json!([ITEM]);
+            }
+            fixture.record(dissent);
+            expected.push((head, run));
+        }
+        let tick = fixture.run(true).unwrap();
+        assert!(fixture.asked().is_empty(), "{tick}");
+        for (index, (head, run)) in expected.into_iter().enumerate() {
+            assert_eq!(refusals(&tick, index as u64 + 1), ["unreadable"], "{tick}");
+            assert!(
+                tick["pulls"][index]["detail"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&run),
+                "{tick}"
+            );
+            let result = pg_worker_core::landing_vote::independent_dissent(
+                &fixture.home().join(".local/state/plangraph/runs"),
+                &head,
+                &["anthropic".into()],
+                &crate::test_python::command,
+            );
+            let expected = format!("completed independent review {run} ");
+            assert!(
+                matches!(&result, Ok(Some(id)) if id.starts_with(&expected))
+                    || matches!(&result, Err(error) if error.to_string().contains(&run)),
+                "{result:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_fourth_code_pull_request_waits_and_a_spec_one_does_not() {
     let mut fixture = Fixture::new();
@@ -185,6 +305,7 @@ fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     fit(&mut fixture, 2, "src/b.txt");
     fixture.pull(3, &[("src/c.txt", "c\n")]);
     fixture.forge.queue = vec![2];
+    fixture.advance_main();
     let record = fixture.run(false).unwrap();
     assert_eq!(record["mode"], "shadow");
     assert_eq!(fixture.asked(), [1, 2]);
@@ -200,6 +321,8 @@ fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     assert_eq!(refusals(&record, 3), ["no-vote"], "{record}");
     let log = fs::read_to_string(fixture.state("shadow.jsonl")).unwrap();
     assert_eq!(serde_json::from_str::<Value>(log.trim()).unwrap(), record);
+    assert!(!fixture.state("last.json").exists());
+    assert!(!fixture.state("checks.json").exists());
 
     // A refusal of the deployment guard is a refusal of the head, and leaves no `sent`.
     fixture.admission = Admission::Refuses;
@@ -207,6 +330,49 @@ fn the_shadow_enqueues_nothing_and_logs_the_same_judgement() {
     assert_eq!(refusals(&record, 1), ["deploy"], "{record}");
     assert_eq!(record["unreadable"], json!([]));
     assert_eq!(receipts(&fixture)[0]["state"], "checking");
+    assert_eq!(record["pulls"][2]["refusal_since"]["no-vote"], fixture.now);
+}
+
+/// The live tick starts its own refusal clock after a shadow observation.
+#[test]
+fn shadow_refusals_do_not_set_live_refusal_times() {
+    let mut fixture = Fixture::new();
+    fixture.pull(1, &[("src/first.txt", "first\n")]);
+    assert_eq!(
+        fixture.run(false).unwrap()["pulls"][0]["refusal_since"]["no-vote"],
+        fixture.now
+    );
+    fixture.now += 60;
+    assert_eq!(
+        fixture.run(true).unwrap()["pulls"][0]["refusal_since"]["no-vote"],
+        fixture.now
+    );
+}
+
+/// A shadow tick between live ticks preserves the first refusal times.
+#[test]
+fn live_refusals_survive_a_shadow_tick() {
+    let mut fixture = Fixture::new();
+    fit(&mut fixture, 1, "src/queued.txt");
+    fixture.pull(2, &[("src/unreviewed.txt", "unreviewed\n")]);
+    fixture.run(true).unwrap();
+    fixture.now += 60;
+    let first = fixture.run(true).unwrap();
+    assert_eq!(refusals(&first, 1), ["queued-before"]);
+    assert_eq!(refusals(&first, 2), ["no-vote"]);
+    let last = fs::read(fixture.state("last.json")).unwrap();
+    fixture.now += 60;
+    fixture.run(false).unwrap();
+    assert_eq!(fs::read(fixture.state("last.json")).unwrap(), last);
+    fixture.now += 60;
+    let next = fixture.run(true).unwrap();
+    for (index, reason) in [(0, "queued-before"), (1, "no-vote")] {
+        assert!(first["pulls"][index]["refusal_since"][reason].is_i64());
+        assert_eq!(
+            next["pulls"][index]["refusal_since"][reason],
+            first["pulls"][index]["refusal_since"][reason]
+        );
+    }
 }
 
 #[test]
@@ -364,14 +530,14 @@ fn the_shadow_log_keeps_to_its_own_file_and_whole_lines() {
     let dir = root.path();
     let log = dir.join("shadow.jsonl");
     fs::write(&log, "{\"torn").unwrap();
-    super::state::publish(dir, &json!({"at": 1}), true).unwrap();
+    super::state::publish(dir, &json!({"at": 1}), Some(&json!({"at": 1}))).unwrap();
     assert_eq!(fs::read_to_string(&log).unwrap(), "{\"torn\n{\"at\":1}\n");
 
     fs::remove_file(&log).unwrap();
     let other = dir.join("other");
     fs::write(&other, "kept").unwrap();
     std::os::unix::fs::symlink(&other, &log).unwrap();
-    assert!(super::state::publish(dir, &json!({"at": 2}), true).is_err());
+    assert!(super::state::publish(dir, &json!({"at": 2}), Some(&json!({"at": 2}))).is_err());
     assert_eq!(fs::read_to_string(&other).unwrap(), "kept");
 }
 
@@ -397,4 +563,27 @@ fn a_range_with_long_messages_is_still_read() {
     fixture.review(&head, "openai", PASS);
     let record = fixture.run(true).unwrap();
     assert!(refusals(&record, 1).is_empty(), "{record}");
+}
+
+/// A later answer can land after abstention. Unselected dissent still blocks its head.
+#[test]
+fn stored_review_rule_queue_retries_an_unanswered_head() {
+    let mut fixture = Fixture::new();
+    for (number, family, answer) in [
+        (1, "google", "FILES READ: src/1.txt"),
+        (2, "google", "HIGH: missing test"),
+        (3, "anthropic", "VERDICT: FAIL"),
+    ] {
+        let head = fixture.pull(number, &[(&format!("src/{number}.txt"), "text\n")]);
+        let mut row = seat(&head, family, answer);
+        row["native_writer_run"] = json!("run-other");
+        row["item_keys"] = json!([ITEM]);
+        fixture.record(row);
+        fixture.review(&head, "openai", PASS);
+    }
+    let tick = fixture.run(true).unwrap();
+    assert!(refusals(&tick, 1).is_empty(), "{tick}");
+    assert!(!refusals(&tick, 2).is_empty(), "{tick}");
+    assert!(refusals(&tick, 3).is_empty(), "{tick}");
+    assert_eq!(fixture.asked(), [1, 3]);
 }

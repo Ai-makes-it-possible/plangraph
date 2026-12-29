@@ -24,6 +24,10 @@ substring (no longer matched under `pgrep -x --`) with a systemd unit name
 
 ## Local review result capture
 
+The supervisor can bind a remote-free disposable checkout to the registered
+source when both contain the same pinned comparison and the checkout is clean
+at the exact head. The sealed result remains readable after checkout cleanup.
+
 For reviews pinned to a registered checkout and exact diff, the Rust supervisor
 saves the complete rendered answer when the terminal attempt supplies a serving
 witness. The private artifact binds the repository, item scope, range, and
@@ -58,7 +62,8 @@ refuses scoped fetches sent directly to its socket. Ordinary status, wait
 and run-result metadata queries need no result grant.
 
 The Unix owner reads trust and grant files relative to one verified directory
-descriptor. Unsupported permission models hold owner authorization. Retry a
+descriptor, using the same owner and symlink checks as Keeper's local evidence reader.
+Unsupported permission models hold owner authorization. Retry a
 signature-verifier availability error. An invalid assertion requires a fresh
 valid request. The checked answer has one unquoted HEAD field. Its verdict
 and head are verified again after redaction and on owner read-back.

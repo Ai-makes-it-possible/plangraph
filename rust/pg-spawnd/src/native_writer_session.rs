@@ -13,6 +13,7 @@ use std::{
 
 pub(super) const LANGUAGE_BASE_ENV: &str = "PG_WRITER_LANGUAGE_BASE";
 pub(super) const LANGUAGE_REFUSAL_ENV: &str = "PG_WRITER_LANGUAGE_REFUSAL";
+const TURN_LAUNCH: &str = "native writer launching Codex";
 
 /// Put the hook's record in the turn's writable directory, including under the lab jail.
 fn language_refusal_path(host: &Host, directory: &Path) -> std::path::PathBuf {
@@ -151,7 +152,7 @@ pub(super) fn execute_with_disk_guard(
     clear_hook_refusals(host)?;
     #[cfg(test)]
     if let Some(argv) = stand_in {
-        return super::test_seam::run_turn_stand_in(host, &argv, session);
+        return super::test_seam::run_turn_stand_in(host, &argv, session, prompt);
     }
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
@@ -161,7 +162,7 @@ pub(super) fn execute_with_disk_guard(
     probe(host, &codex, &command)?;
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
-        .stderr(log);
+        .stderr(log.try_clone().map_err(|e| e.to_string())?);
     let payload = follow_up_payload(host, directory, session, prompt)?;
     let mut input = tempfile::tempfile_in(directory).map_err(|e| e.to_string())?;
     input
@@ -191,6 +192,8 @@ pub(super) fn execute_with_disk_guard(
         }
     }
     pin.revalidate().map_err(|e| e.to_string())?;
+    writeln!(&log, "{TURN_LAUNCH}").map_err(|e| e.to_string())?;
+    log.sync_data().map_err(|e| e.to_string())?;
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let result = (|| {
         let status = loop {
@@ -263,6 +266,81 @@ pub(super) fn execute_with_disk_guard(
         let _ = child.wait();
     }
     result
+}
+
+/// Capture the start of a batch turn's own log interval.
+#[cfg(target_os = "linux")]
+pub(super) fn turn_log_offset(host: &Host) -> Result<u64, String> {
+    match fs::metadata(host.record_path.with_file_name("native.log")) {
+        Ok(metadata) => Ok(metadata.len()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Recover a completed or interrupted harness turn only from this attempt's log interval.
+#[cfg(target_os = "linux")]
+pub(super) fn recover_turn(
+    host: &Host,
+    intent: &Value,
+    expected: Option<&str>,
+) -> Result<(Option<String>, bool), String> {
+    let offset = intent["log_offset"]
+        .as_u64()
+        .ok_or("writer turn intent has no log offset")?;
+    let mut log = match fs::File::open(host.record_path.with_file_name("native.log")) {
+        Ok(log) => log,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && offset == 0
+                && intent["launch_marker"] == true =>
+        {
+            return Ok((expected.map(str::to_owned), false));
+        }
+        Err(error) => return Err(format!("interrupted writer turn log: {error}")),
+    };
+    if log.metadata().map_err(|error| error.to_string())?.len() < offset {
+        return Err("interrupted writer turn log was truncated".into());
+    }
+    log.seek(SeekFrom::Start(offset))
+        .map_err(|error| error.to_string())?;
+    let mut session = intent["session"].as_str().map(str::to_owned);
+    let mut completed = false;
+    let mut harness_output = intent["launch_marker"] != true;
+    for line in BufReader::new(log).lines() {
+        let line = line.map_err(|error| error.to_string())?;
+        if line == TURN_LAUNCH {
+            completed = false;
+            continue;
+        }
+        // The supervisor syncs its marker before spawn, so it does not prove a child ran.
+        harness_output |= !line.trim().is_empty();
+        let Ok(event) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
+        match event["type"].as_str() {
+            Some("thread.started") => {
+                let actual = event["thread_id"]
+                    .as_str()
+                    .filter(|id| !id.is_empty())
+                    .ok_or("interrupted writer turn reported no session id")?;
+                if session.as_deref().is_some_and(|session| session != actual) {
+                    return Err("interrupted writer turn reported a different session".into());
+                }
+                session = Some(actual.into());
+            }
+            Some("turn.completed") => completed = true,
+            Some("turn.started" | "turn.failed") => completed = false,
+            _ => {}
+        }
+    }
+    if session.is_none() && harness_output {
+        return Err("interrupted writer turn has not reported a session id".into());
+    }
+    if expected.is_some_and(|expected| Some(expected) != session.as_deref()) {
+        return Err("interrupted writer turn does not match the saved session".into());
+    }
+    Ok((session, completed))
 }
 
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
@@ -359,6 +437,23 @@ mod tests {
     }
     use crate::native_writer_host::sandbox_tests::fixture_host;
     use serde_json::json;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_interrupted_follow_up_cannot_reuse_the_preceding_completion() {
+        let dir = tempfile::tempdir().unwrap();
+        let (host, _, _) = fixture_host(&dir);
+        let log = host.record_path.with_file_name("native.log");
+        fs::create_dir(log.parent().unwrap()).unwrap();
+        fs::write(&log, format!(
+            "{TURN_LAUNCH}\n{{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}}\n{{\"type\":\"turn.completed\"}}\n{TURN_LAUNCH}\n"
+        )).unwrap();
+        let intent = json!({"log_offset":0,"launch_marker":true,"session":"fixture"});
+        assert_eq!(
+            recover_turn(&host, &intent, Some("fixture")).unwrap(),
+            (Some("fixture".into()), false)
+        );
+    }
 
     #[test]
     fn native_preflight_rejects_interactive_approval_before_launching() {

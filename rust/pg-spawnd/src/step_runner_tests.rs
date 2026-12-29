@@ -2,6 +2,7 @@ use crate::step_runner::*;
 use crate::step_runner_log::{journal_row, StepLog};
 use crate::step_runner_shell::*;
 use pg_worker_core::batch_steps::*;
+use pg_worker_core::run::chain_record::LandingCi;
 use std::{collections::VecDeque, path::Path};
 
 const BASE: &str = "0000000000000000000000000000000000000000";
@@ -27,6 +28,7 @@ struct Script {
     green: bool,
     stamp: &'static str,
     fixes: u8,
+    review_wait: Option<String>,
 }
 
 impl Script {
@@ -77,13 +79,22 @@ impl StepActions for Script {
             stamp: format!("{}-{}", self.stamp, &head[..2]),
         })
     }
-    fn review(&mut self, head: &str, _: &str) -> Result<Review, String> {
-        self.enter("review")?;
+    fn review_attempt(&mut self, head: &str, _: &str) -> Result<ReviewAttempt, String> {
+        if let Err(reason) = self.enter("review") {
+            return if reason.starts_with("base_stale:") {
+                Ok(ReviewAttempt::Waiting(reason))
+            } else {
+                Err(reason)
+            };
+        }
+        if let Some(reason) = self.review_wait.take() {
+            return Ok(ReviewAttempt::Waiting(reason));
+        }
         let verdict = self.verdicts.pop_front().unwrap_or(Verdict::Accept);
-        Ok(Review {
+        Ok(ReviewAttempt::Decided(Review {
             verdict,
             review: format!("review-{}", &head[..2]),
-        })
+        }))
     }
     fn fix(&mut self, _: &str, _: &str, _: &str) -> Result<Fix, String> {
         self.enter("fix")?;
@@ -106,16 +117,12 @@ impl StepActions for Script {
         };
         Ok(CiClass {
             classification,
-            run: 9,
-            attempt: 1,
+            evidence: LandingCi::Workflow { run: 9, attempt: 1 },
         })
     }
-    fn train_join(&mut self, _: &str, _: u64, _: u64, _: u32) -> Result<TrainJoin, String> {
-        self.enter("train_join")?;
-        Ok(TrainJoin {
-            train: "train-1".into(),
-            manifest: "manifest-1".into(),
-        })
+    fn handover(&mut self, _: &str, pr: u64, _: &LandingCi) -> Result<Handover, String> {
+        self.enter("handover")?;
+        Ok(Handover { pr })
     }
 }
 
@@ -127,6 +134,49 @@ impl StageSink for Rows {
         self.0.push(steps.rows.len());
         Ok(())
     }
+}
+
+/// Moving review bases spend the native retry budget, including across a saved restart.
+#[test]
+fn review_base_stale_retries_stop_at_the_native_review_try_budget() {
+    let reason = "base_stale: fixture basis moved";
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let mut script = Script::new(&[Verdict::Accept]);
+    script.fail.extend([("review", reason); 3]);
+    let outcome = runner.run(&mut script, &mut Rows::default(), &mut tick());
+    assert_eq!(
+        outcome,
+        Outcome::Failed {
+            step: "review",
+            step_index: 4,
+            reason: reason.into()
+        }
+    );
+    assert_eq!(
+        script
+            .calls
+            .iter()
+            .filter(|&&call| call == "review")
+            .count(),
+        3
+    );
+    let saved = serde_json::to_vec(runner.steps()).unwrap();
+    let prefix: BatchSteps = serde_json::from_slice(&saved).unwrap();
+    assert_eq!(prefix.rows.last().unwrap().stage.attempt, 3);
+    let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+    assert_eq!(
+        resumed.run(&mut script, &mut Rows::default(), &mut tick()),
+        outcome
+    );
+    assert_eq!(script.calls.last(), Some(&"review"));
+    assert_eq!(
+        script
+            .calls
+            .iter()
+            .filter(|&&call| call == "review")
+            .count(),
+        3
+    );
 }
 
 fn tick() -> impl FnMut() -> i64 {
@@ -147,15 +197,15 @@ fn names(runner: &Runner) -> Vec<&'static str> {
 }
 
 #[test]
-fn one_list_runs_from_claim_to_train_join_with_a_stage_row_per_step() {
+fn one_list_runs_from_claim_to_handover_with_a_stage_row_per_step() {
     let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
     let (mut runner, mut sink) = (Runner::new(inputs(), Limits::default()), Rows::default());
     let outcome = runner.run(&mut actions, &mut sink, &mut tick());
     assert_eq!(
         outcome,
-        Outcome::Joined {
-            train: "train-1".into(),
-            manifest: "manifest-1".into()
+        Outcome::Queued {
+            head: FIXED.into(),
+            pr: 7
         }
     );
     assert_eq!(
@@ -171,7 +221,7 @@ fn one_list_runs_from_claim_to_train_join_with_a_stage_row_per_step() {
             "review",
             "push",
             "ci_class",
-            "train_join"
+            "handover"
         ]
     );
     assert_eq!(
@@ -229,8 +279,30 @@ fn a_step_that_keeps_failing_stops_the_batch_with_its_reason() {
     );
 }
 
+/// Restoring the checkpoint cannot spend another paid review after the cap.
 #[test]
-fn a_red_ci_class_ends_the_list_without_a_train_join() {
+fn a_spent_review_budget_stays_spent_on_resume() {
+    let mut actions = Script::new(&[]);
+    actions.fail.extend([
+        ("review", "no verdict line"),
+        ("review", "review tests unavailable"),
+    ]);
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let outcome = runner.run(&mut actions, &mut Rows::default(), &mut tick());
+    assert!(matches!(outcome, Outcome::Failed { step: "review", .. }));
+    let checkpoint = serde_json::to_value(runner.steps()).unwrap();
+    let prefix = serde_json::from_value(checkpoint).unwrap();
+    let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+    let mut actions = Script::new(&[]);
+    assert_eq!(
+        resumed.run(&mut actions, &mut Rows::default(), &mut tick()),
+        outcome
+    );
+    assert!(actions.calls.is_empty());
+}
+
+#[test]
+fn a_red_ci_class_ends_the_list_without_a_handover() {
     let mut actions = Script::new(&[]);
     actions.green = false;
     let mut runner = Runner::new(inputs(), Limits::default());
@@ -242,7 +314,7 @@ fn a_red_ci_class_ends_the_list_without_a_train_join() {
             pr: 7
         }
     );
-    assert!(!actions.calls.contains(&"train_join"));
+    assert!(!actions.calls.contains(&"handover"));
 }
 
 #[test]
@@ -279,8 +351,8 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn fast_checks(&mut self, _: &str) -> Result<FastChecks, String> {
             Ok(FastChecks { stamp: " ".into() })
         }
-        fn review(&mut self, h: &str, s: &str) -> Result<Review, String> {
-            self.0.review(h, s)
+        fn review_attempt(&mut self, h: &str, s: &str) -> Result<ReviewAttempt, String> {
+            self.0.review_attempt(h, s)
         }
         fn fix(&mut self, h: &str, s: &str, r: &str) -> Result<Fix, String> {
             self.0.fix(h, s, r)
@@ -291,8 +363,8 @@ fn output_the_contract_refuses_is_not_recorded() {
         fn ci_class(&mut self, h: &str, p: u64) -> Result<CiClass, String> {
             self.0.ci_class(h, p)
         }
-        fn train_join(&mut self, h: &str, p: u64, r: u64, a: u32) -> Result<TrainJoin, String> {
-            self.0.train_join(h, p, r, a)
+        fn handover(&mut self, h: &str, p: u64, evidence: &LandingCi) -> Result<Handover, String> {
+            self.0.handover(h, p, evidence)
         }
     }
     let mut runner = Runner::new(inputs(), Limits::default());
@@ -324,8 +396,8 @@ fn a_recorded_prefix_resumes_without_repeating_its_steps() {
     let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
     let mut second = Script::new(&[]);
     let outcome = resumed.run(&mut second, &mut Rows::default(), &mut tick());
-    assert!(matches!(outcome, Outcome::Joined { .. }));
-    assert_eq!(second.calls, ["push", "ci_class", "train_join"]);
+    assert!(matches!(outcome, Outcome::Queued { .. }));
+    assert_eq!(second.calls, ["push", "ci_class", "handover"]);
     assert_eq!(
         resumed.steps().rows[before].stage.attempt,
         3,
@@ -335,9 +407,42 @@ fn a_recorded_prefix_resumes_without_repeating_its_steps() {
 }
 
 #[test]
+/// A wait does not consume an attempt or reopen the writer's turn.
+fn a_waiting_review_resumes_on_the_saved_head() {
+    let mut runner = Runner::new(inputs(), Limits::default());
+    let mut first = Script::new(&[]);
+    first.review_wait = Some("no free reader".into());
+    let out = runner.run(&mut first, &mut Rows::default(), &mut tick());
+    assert_eq!(
+        out,
+        Outcome::Waiting {
+            head: HEAD.into(),
+            reason: "no free reader".into()
+        }
+    );
+    assert_eq!(
+        names(&runner),
+        ["claim", "worktree", "write", "fast_checks"]
+    );
+    let checkpoint = serde_json::to_vec(runner.steps()).unwrap();
+    let mut resumed = Runner::resume(
+        inputs(),
+        Limits::default(),
+        serde_json::from_slice(&checkpoint).unwrap(),
+    )
+    .unwrap();
+    let mut second = Script::new(&[]);
+    let out = resumed.run(&mut second, &mut Rows::default(), &mut tick());
+    assert!(matches!(out, Outcome::Queued { .. }));
+    assert_eq!(second.calls, ["review", "push", "ci_class", "handover"]);
+    assert_eq!(resumed.steps().rows[4].stage.attempt, 1);
+    assert!(matches!(&resumed.steps().rows[4].step, Step::Review { head, .. } if head == HEAD));
+}
+
+#[test]
 fn resume_refuses_the_steps_of_another_batch() {
     let steps = BatchSteps {
-        version: 1,
+        version: pg_worker_core::batch_steps::VERSION,
         repo: "demo/repo".into(),
         batch_key: "other".into(),
         rows: vec![],
@@ -372,7 +477,13 @@ fn journal_rows_cover_the_keeper_stages_with_a_unique_attempt() {
     let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
     let mut runner = Runner::new(inputs(), Limits::default());
     let outcome = runner.run(&mut actions, &mut journal, &mut tick());
-    assert!(matches!(outcome, Outcome::Joined { .. }));
+    assert!(matches!(outcome, Outcome::Queued { .. }));
+    let checkpoint: BatchSteps =
+        serde_json::from_slice(&std::fs::read(&journal.log.path).unwrap()).unwrap();
+    assert!(matches!(
+        checkpoint.rows.last().unwrap().step,
+        Step::Handover { .. }
+    ));
     let journal = journal.rows;
     let stages: Vec<_> = journal
         .iter()
@@ -390,18 +501,17 @@ fn journal_rows_cover_the_keeper_stages_with_a_unique_attempt() {
             "fast_checks",
             "review",
             "push",
-            "ci_class",
-            "train_join"
+            "ci_class"
         ]
     );
     assert_eq!(journal[0]["head"], BASE);
     assert_eq!(journal[1]["head"], BASE);
-    assert_eq!(journal[10]["head"], FIXED);
+    assert_eq!(journal[9]["head"], FIXED);
     let attempts: Vec<_> = journal
         .iter()
         .map(|row| row["attempt"].as_u64().unwrap())
         .collect();
-    assert_eq!(attempts, (1..=11).collect::<Vec<_>>());
+    assert_eq!(attempts, (1..=10).collect::<Vec<_>>());
     assert_eq!(journal[5]["head"], FIXED);
 }
 
@@ -426,10 +536,7 @@ fn the_step_log_holds_the_whole_list_after_every_attempt() {
 #[derive(Default)]
 struct Fake {
     log: Vec<String>,
-    head: String,
     fail_on: Option<&'static str>,
-    pr_exists: bool,
-    dirty: bool,
     branch_at: String,
 }
 
@@ -443,15 +550,8 @@ impl CommandRunner for Fake {
             return Err("boom".into());
         }
         match argv[..argv.len().min(3)].join(" ").as_str() {
-            "git rev-parse HEAD" => Ok(format!("{}\n", self.head)),
             "git rev-parse refs/heads/lane/x" => Ok(format!("{}\n", self.branch_at)),
-            "git status --porcelain" if self.dirty => Ok(" M src/lib.rs\n".into()),
             "git remote get-url" => Ok("fixture-origin\n".into()),
-            "gh pr view" if !self.pr_exists => {
-                self.pr_exists = true;
-                Err("no pull request".into())
-            }
-            "gh pr view" => Ok("42\n".into()),
             _ => Ok(String::new()),
         }
     }
@@ -471,9 +571,6 @@ fn shell(dir: &Path, fake: Fake) -> ShellSteps<Fake> {
         repo_dir: dir.join("repo"),
         worktree_dir,
         branch: "lane/x".into(),
-        checks: vec![vec!["check-a".into()], vec!["check-b".into()]],
-        pr_title: "title".into(),
-        pr_body: "body".into(),
     };
     ShellSteps {
         config,
@@ -485,18 +582,11 @@ fn stamp_of(steps: &ShellSteps<Fake>, head: &str) -> std::path::PathBuf {
     pg_worker_core::worktree::fast_check_stamp(&steps.config.worktree_dir, head).unwrap()
 }
 
+/// The shell adapter requests the lane worktree and the lab draft targets that lane.
 #[test]
-fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
+fn shell_steps_create_the_worktree_and_the_lab_draft_targets_its_branch() {
     let dir = tempfile::tempdir().unwrap();
     let mut steps = shell(dir.path(), Fake::default());
-    let root = &steps.config.worktree_dir;
-    let commit = pg_worker_core::git_test_support::command(root)
-        .args(["commit", "--allow-empty", "-qm", "fixture"])
-        .output()
-        .unwrap();
-    assert!(commit.status.success(), "{commit:?}");
-    let head = pg_worker_core::git::git(root, &["rev-parse", "HEAD"]).unwrap();
-    steps.runner.head = head.clone();
     let created = steps.worktree(BASE).unwrap();
     assert_eq!(created.worktree, dir.path().join("wt").to_string_lossy());
     assert!(steps
@@ -504,70 +594,131 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
         .log
         .iter()
         .any(|line| line.starts_with("git worktree add -b lane/x ")));
-    let checked = steps.fast_checks(&head).unwrap();
-    assert_eq!(
-        Path::new(&checked.stamp),
-        stamp_of(&steps, &head),
-        "the stamp is the review gate's receipt"
-    );
-    assert!(Path::new(&checked.stamp).is_file());
-    let pushed = steps
-        .push_checked(&head, &checked.stamp, || Ok(()))
-        .unwrap();
-    assert_eq!(pushed.pr, 42);
-    let log = steps.runner.log.join("\n");
-    let designated = pg_worker_core::fast_check_stamp::receipt_ref_for("lane/x");
-    let receipt_ref = pg_worker_core::fast_check_stamp::local_receipt_ref(&head);
-    let oid =
-        pg_worker_core::git::git(&steps.config.worktree_dir, &["rev-parse", &receipt_ref]).unwrap();
-    assert!(log.contains(&format!(
-        "git --no-replace-objects push --atomic --no-follow-tags --force-with-lease={designated}: origin {head}:refs/heads/lane/x {oid}:{designated}"
-    )));
-    let receipt = std::fs::read_to_string(&checked.stamp).unwrap();
+    let mut forge = Vec::new();
+    let pr = draft_pr(
+        &steps.config.branch,
+        Some("main"),
+        "fixture",
+        "checked",
+        |argv| {
+            forge.push(argv.join(" "));
+            match &argv[2..] {
+                [verb, ..] if verb == "view" && forge.len() == 3 => Ok("42\n".into()),
+                [verb, ..] if verb == "view" => Err("no pull request".into()),
+                [verb, ..] if verb == "create" => Ok(String::new()),
+                _ => panic!("{argv:?}"),
+            }
+        },
+    )
+    .unwrap();
     assert!(
-        receipt.starts_with(&format!("head {head}\nresult green\n"))
-            && receipt.contains("check 1-check-a rc=0 wall=")
-            && receipt.contains("check 2-check-b rc=0 wall="),
-        "{receipt}"
+        forge[1].contains("pr create --draft --head lane/x"),
+        "{forge:?}"
     );
-    assert!(
-        log.contains("gh pr create --draft --head lane/x"),
-        "view failed first, so the PR is created"
-    );
+    assert_eq!(pr, 42);
 }
 
 #[test]
-fn a_stale_head_a_dirty_tree_or_a_failing_check_leaves_no_stamp_and_blocks_the_push() {
+fn a_missing_stamp_blocks_the_push() {
     let dir = tempfile::tempdir().unwrap();
-    let fake = |head: &str, dirty, fail_on| Fake {
-        head: head.into(),
-        dirty,
-        fail_on,
-        ..Fake::default()
-    };
-    let mut stale = shell(dir.path(), fake(FIXED, false, None));
-    assert!(stale.fast_checks(HEAD).unwrap_err().contains("not"));
-    let mut dirty = shell(dir.path(), fake(HEAD, true, None));
-    assert!(dirty.fast_checks(HEAD).unwrap_err().contains("uncommitted"));
-    assert!(
-        dirty
-            .runner
-            .log
-            .iter()
-            .all(|line| !line.starts_with("check-")),
-        "no check runs on a dirty tree"
-    );
-    let mut red = shell(dir.path(), fake(HEAD, false, Some("check-b")));
-    assert!(red.fast_checks(HEAD).is_err());
+    let mut red = shell(dir.path(), Fake::default());
     let stamp = stamp_of(&red, HEAD);
     assert!(!stamp.exists());
     let err = red
-        .push_checked(HEAD, &stamp.to_string_lossy(), || {
+        .publish(HEAD, &stamp.to_string_lossy(), || {
             panic!("red checks cannot reach publication")
         })
         .unwrap_err();
     assert!(err.contains("no fast-checks stamp"));
     assert!(red.runner.log.iter().all(|line| !line.contains("push")));
+}
+
+#[test]
+fn lane_publication_ignores_inherited_push_follow_tags() {
+    use pg_worker_core::{fast_check_stamp, git_test_support};
+
+    #[derive(Default)]
+    struct Git {
+        pushes: Vec<Vec<String>>,
+    }
+    impl CommandRunner for Git {
+        fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
+            if argv.iter().any(|arg| arg == "push") {
+                self.pushes.push(argv.to_vec());
+            }
+            let output = git_test_support::command(dir)
+                .env("GIT_CONFIG_COUNT", "1")
+                .env("GIT_CONFIG_KEY_0", "push.followTags")
+                .env("GIT_CONFIG_VALUE_0", "true")
+                .args(&argv[1..])
+                .output()
+                .unwrap();
+            if output.status.success() {
+                Ok(String::from_utf8(output.stdout).unwrap())
+            } else {
+                Err(String::from_utf8_lossy(&output.stderr).into_owned())
+            }
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let checkout = git_test_support::main_checkout();
+    let git = |dir: &Path, args: &[&str]| pg_worker_core::git::git(dir, args).unwrap();
+    let run = |dir: &Path, args: &[&str]| {
+        let output = git_test_support::command(dir).args(args).output().unwrap();
+        assert!(output.status.success(), "{output:?}");
+    };
+    run(root.path(), &["init", "--bare", "-q"]);
+    let remote = root.path().to_str().unwrap();
+    let dir = checkout.path();
+    run(dir, &["remote", "add", "origin", remote]);
+    run(dir, &["tag", "-a", "fixture-tag", "-m", "fixture"]);
+    let head = git(dir, &["rev-parse", "HEAD"]);
+    let stamp = fast_check_stamp::publish(
+        dir,
+        &head,
+        &[fast_check_stamp::Check {
+            label: "fixture".into(),
+            rc: 0,
+            seconds: 0.0,
+        }],
+    )
+    .unwrap();
+    assert_eq!(
+        stamp,
+        pg_worker_core::worktree::fast_check_stamp(dir, &head).unwrap()
+    );
+    assert!(stamp.is_file());
+    let mut steps = ShellSteps {
+        config: ShellConfig {
+            repo_dir: dir.into(),
+            worktree_dir: dir.into(),
+            branch: "lane/x".into(),
+        },
+        runner: Git::default(),
+    };
+    steps
+        .publish(&head, stamp.to_str().unwrap(), || Ok(()))
+        .unwrap();
+    assert_eq!(git(root.path(), &["rev-parse", "refs/heads/lane/x"]), head);
+    assert!(git(root.path(), &["tag", "--list"]).is_empty());
+    let designated = fast_check_stamp::receipt_ref_for("lane/x");
+    let oid = git(
+        dir,
+        &["rev-parse", &fast_check_stamp::local_receipt_ref(&head)],
+    );
+    assert_eq!(
+        steps.runner.pushes.iter().map(|args| args.join(" ")).collect::<Vec<_>>(),
+        [format!("git --no-replace-objects push --atomic --no-follow-tags --force-with-lease={designated}: origin {head}:refs/heads/lane/x {oid}:{designated}")]
+    );
+    fast_check_stamp::notes_commit_green(root.path(), &designated, Some(&head)).unwrap();
+
+    // The same inherited setting publishes the tag when Git gets no override.
+    let control: Vec<_> = ["git", "push", "origin", "HEAD:refs/heads/lane/control"]
+        .map(str::to_owned)
+        .into();
+    steps.runner.run(dir, &control).unwrap();
+    assert_eq!(git(root.path(), &["tag", "--list"]), "fixture-tag");
 }
 
 #[test]
@@ -631,4 +782,35 @@ fn journal_rows_are_written_per_item_key() {
     let row = &runner.steps().rows[2];
     let journal = journal_row("demo/repo", "demo:ITEM", BASE, 3, row);
     assert_eq!(journal["batch_key"], "demo:ITEM");
+}
+
+#[test]
+fn a_restart_in_each_step_goes_on_there() {
+    let mut complete = Runner::new(inputs(), Limits::default());
+    let mut actions = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
+    let outcome = complete.run(&mut actions, &mut Rows::default(), &mut tick());
+    for split in 0..=actions.calls.len() {
+        let mut saved = serde_json::to_value(complete.steps()).unwrap();
+        saved["rows"].as_array_mut().unwrap().truncate(split);
+        let prefix = serde_json::from_value(saved).unwrap();
+        let mut resumed = Runner::resume(inputs(), Limits::default(), prefix).unwrap();
+        let mut fresh = Script::new(&[Verdict::RequestChanges, Verdict::Accept]);
+        for call in &actions.calls[..split] {
+            match *call {
+                "review" => {
+                    fresh.verdicts.pop_front();
+                }
+                "fix" => {
+                    fresh.fixes += 1;
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(
+            resumed.run(&mut fresh, &mut Rows::default(), &mut tick()),
+            outcome,
+            "{split}"
+        );
+        assert_eq!(fresh.calls, actions.calls[split..]);
+    }
 }

@@ -42,6 +42,30 @@ up to a 90-second delay. The next launch discards an invalid or out-of-range
 reservation. Stale base refusals show the refresh command
 `git fetch && git merge origin/main`.
 
+## Saved batch review
+
+`pg-spawnd batch-steps` saves the committed head of each write or fix in
+`chain/write.json`. Each check attempt adds its basis and gate results. A successful
+check also records its green stamp. For single-scope review, the checked
+range starts at the admitted base on every round. The review verifies the exact
+head, roster and stamp before asking for a reviewer outside all writer families.
+`required_review_pair` takes precedence over a `review_leg` pin, including when
+the route promotes a single-reader batch to paired dispatch. The dispatch
+receipt preserves the pair requirement across restart. A batch that needs a
+split ends with a reason.
+
+The writer's `chain/vote.json` records the covered range, seat identity, verdict,
+finding counts, serving provenance and any guarded-path declaration. The command saves
+a running review's next try, then checks the same run until it ends or reaches its
+deadline. A restart uses the saved reader for the current step attempt and
+checks its review basis before using the verdict. An invalid answer consumes an attempt and
+the next attempt dispatches a new reviewer. An unavailable seat or a base that
+still needs preparation yields `waiting` with its reason and next try.
+
+A rejection stays bound to its exact head when main moves. The command saves an
+acceptance with the basis the seat reviewed and refreshes checks on a moved base
+before requesting a vote for the refreshed basis.
+
 ## Writer lifecycle
 
 The writer supervisor samples available filesystem bytes on the host at the
@@ -57,10 +81,11 @@ target preparation it needs, follows admission. Native and batch writers
 sample the 5 GiB start floor again after installation, before the first turn.
 An installation or disk refusal ends the run with its reason. A successful
 batch retry clears that reason before the turn. Fresh and resumed turns use the
-same admitted item keys at the commit hook and trailer gate, including approved scope additions. Placed batches that acquire a claim during launch save the admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks.
+same admitted item keys at the commit hook and trailer gate, including approved scope additions. Placed batches that acquire a claim during launch save the admission before the first turn and reserve the forge lane at its checked base. The [batch step runner](operations/batch-step-runner-actions.md) saves working-tree edits left by the writer through the managed commit hooks with the admitted `Plan-Item`.
 The native turn clears the previous turn's hook refusal before starting Codex
 on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
+Dispatch and recovery both apply the earliest seat deadline to every reader in a batch review group.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.
 
@@ -94,6 +119,13 @@ gates or, for `batch-steps`, the green fast-check stamp. The batch runner saves
 its check, review and publication milestones when their steps succeed. A resumed
 turn retains the milestones verified on its starting head. A changed head after
 a relaunch starts at `admitted` or `committed`.
+The batch run record pins a completed turn to its input head and session so
+the runner can retry publishing its write receipt after the commit is saved.
+A stale review basis that persists through the retry budget ends the run at
+review. A stale head, a dirty checkout or a failed check cannot issue the
+green stamp required to push.
+A first turn interrupted at the launch marker can start again when the harness
+log has no output and the checkout still matches its clean input head.
 
 Review deferral can leave the process `completed` at `gates_passed`, and an
 accepted run without a push target can end at `reviewed`. A quota stop can
@@ -230,6 +262,11 @@ reported no session ID to resume). ACCEPT starts the affected tests and lints.
 The exact-head receipt at `<git-dir>/fast-checks/<head>` keeps check timings and
 results. Read it with `plangraph fast-checks --stamp-green <head>`. The worker
 records passing fast checks only after validating the receipt for that head.
+The batch runner creates the linked checkout before checking its committed
+head, then publishes the head and its green receipt together before opening
+the ready pull request. A failed gate may retain local diagnostics.
+Stored serving and rendered review answers must agree before the writer
+can publish a batch vote.
 A missing or invalid receipt makes the fast-check result fail. A gate process that exceeds its deadline runs once more on the same head and reports a gate timeout if it expires again. Native receipts
 also enumerate named live checks that the worker skipped.
 
@@ -257,15 +294,26 @@ head ends the run with the original gate output. A successful push records
 Group independence checks the family of each observed model.
 The review seat follows the current spawner route. A card can pin a seat with
 `review_leg` and an audited `review_override_reason` of at least ten characters.
-The review record includes the selected leg and its harness. Before each
+The review record includes the selected leg and its harness. An immediate
+pinned verdict also records the served family and model and any verified
+serving witness. Before each
 automatic review attempt, the worker checks the host's route for repository-capable seats.
 A deferred review records `review_status: deferred_to_batch_seat`.
 `review_causes` copies skipped legs, reasons and evidence from the review route.
 Quota resets appear as `evidence.reset_at`. Before batch review, the worker runs
 fast checks, verifies the head and records acceptance in `writer_checks_only`.
+Batch review names its receipt by head, step and attempt. The verdict artifact
+also includes the reader run ID. A replay reads the saved artifact first and
+reuses it if its text is identical. Batch review checks every reader's completion
+against the earliest deadline in the seat records and the saved launch limit.
+The same deadline applies when the CLI output is lost or an interruption prevents
+saving the failed step.
 If missing test evidence alone prevents a verdict, single, paired and split
 reviews end after one attempt as `review_setup_gap` and record the head locally.
-Each split scope needs two independently served seats accounted for before a test gap can end the review. A resumed writer can issue a fresh ticket after a late review returns a test gap.
+Each split scope needs two independently served seats accounted for before a test gap can end the review.
+A writer without batch steps recovers a delayed review using its per-head
+receipt, which also includes the checked basis in the filename when available.
+A resumed writer can issue a fresh ticket after a late review returns a test gap.
 The card's `review_dir` selects a target-host directory; the default is
 `<worktree>/reviews`. The run record stores `writer_status_path` and
 `writer_slices_path`. A card can set either path explicitly using an absolute

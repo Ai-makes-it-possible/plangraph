@@ -153,7 +153,8 @@ fn read_config<T: serde::de::DeserializeOwned>(
     private: bool,
 ) -> Result<T, &'static str> {
     let denied = "result service configuration unavailable";
-    let file = open_config(root, name, private).ok_or(denied)?;
+    let file = pg_worker_core::run::record_file::open_owned(root, &[], name, true, private)
+        .map_err(|_| denied)?;
     let mut bytes = Vec::new();
     file.take(256 * 1024 + 1)
         .read_to_end(&mut bytes)
@@ -162,55 +163,6 @@ fn read_config<T: serde::de::DeserializeOwned>(
         return Err(denied);
     }
     serde_json::from_slice(&bytes).map_err(|_| denied)
-}
-
-/// Open both the configuration directory and the leaf before trusting their metadata.
-#[cfg(unix)]
-fn open_config(root: &Path, name: &str, private: bool) -> Option<std::fs::File> {
-    use std::{
-        ffi::CString,
-        fs::{File, OpenOptions},
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::fs::{MetadataExt, OpenOptionsExt},
-        },
-    };
-    let directory = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
-        .open(root)
-        .ok()?;
-    // SAFETY: geteuid has no arguments and the directory descriptor stays live through openat.
-    let owner = unsafe { libc::geteuid() };
-    let metadata = directory.metadata().ok()?;
-    if metadata.uid() != owner || metadata.mode() & 0o022 != 0 {
-        return None;
-    }
-    let name = CString::new(name).ok()?;
-    // SAFETY: the directory descriptor and terminated file name are valid for this call.
-    let fd = unsafe {
-        libc::openat(
-            directory.as_raw_fd(),
-            name.as_ptr(),
-            libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
-        )
-    };
-    if fd < 0 {
-        return None;
-    }
-    // SAFETY: openat returned an owned descriptor.
-    let file = unsafe { File::from_raw_fd(fd) };
-    let metadata = file.metadata().ok()?;
-    (metadata.is_file()
-        && metadata.uid() == owner
-        && metadata.mode() & if private { 0o077 } else { 0o022 } == 0)
-        .then_some(file)
-}
-
-/// Withhold owner authorization where the service ACL cannot be verified.
-#[cfg(not(unix))]
-fn open_config(_: &Path, _: &str, _: bool) -> Option<std::fs::File> {
-    None
 }
 
 /// Check the bounded lifetime against the service clock.

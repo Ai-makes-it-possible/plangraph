@@ -47,6 +47,19 @@ impl ReviewManifest {
     pub fn digest(&self) -> String {
         digest(&serde_json::to_vec(self).expect("review manifest serializes"))
     }
+
+    /// Refuse a manifest that would launch more than 40 parts.
+    pub fn require_part_limit(&self) -> Result<(), String> {
+        require_part_limit(self.parts.len())
+    }
+}
+
+/// Check the scope count before materializing review payloads.
+fn require_part_limit(count: usize) -> Result<(), String> {
+    if count > 40 {
+        return Err("review split exceeds 40 parts".into());
+    }
+    Ok(())
 }
 
 pub struct MeasuredPatch {
@@ -312,6 +325,7 @@ pub fn plan_review_parts<'a>(
     if !current.is_empty() {
         groups.push(current);
     }
+    require_part_limit(groups.len() + summaries.len())?;
     for summary in summaries {
         if !fits(&summary) {
             return Err(oversized_reason(

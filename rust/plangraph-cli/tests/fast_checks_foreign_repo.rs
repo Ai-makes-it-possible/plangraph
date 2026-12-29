@@ -293,6 +293,103 @@ fn a_head_cannot_weaken_its_declared_gate() {
     repo.receipt(&repo.owned(Some(&base)), &deleted, "repository-check", 3);
 }
 
+/// Exercise the production owned gate and the exact-head lane transport with fixture commands.
+fn run_configured_gate(fail_second: bool) {
+    use pg_worker_core::fast_check_stamp::{push_with_receipt, receipt_ref_for, text_is_green};
+
+    let repo = Repo::new();
+    repo.write_selector("");
+    let base = repo.commit("base with a gate");
+    repo.write("a.txt", "check this revision\n");
+    let head = repo.commit("exact head for both checks");
+    let bin = repo.home.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    write_executable(bin.join("cargo"), "#!/bin/sh\nexit 0\n");
+    write_executable(
+        bin.join("python3"),
+        r#"#!/bin/sh
+case "$1" in
+    tools/check_file_size.py|tools/split/scrub_check.py)
+        printf '%s %s\n' "$1" "$(git rev-parse HEAD)" >> "$CHECK_LOG" ;;
+esac
+if [ "$1" = tools/split/scrub_check.py ] && [ "$FAIL_SECOND" = true ]; then
+    exit 17
+fi
+"#,
+    );
+    let path = std::env::join_paths(
+        std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let log = repo.home.path().join("check-log");
+    let output = repo
+        .command(runtime_paths::plangraph_binary())
+        .args(["fast-checks", "--owned-worktree", "--base", &base])
+        .env("PATH", path)
+        .env("CHECK_LOG", &log)
+        .env("FAIL_SECOND", fail_second.to_string())
+        .env("CARGO_HOME", repo.home.path())
+        .env(
+            "PLANGRAPH_CARGO_TARGET_DIR",
+            repo.home.path().join("target"),
+        )
+        .env("PLANGRAPH_POOL_SLOTS", "2")
+        .output()
+        .unwrap();
+    assert_exit(&output, i32::from(fail_second));
+    assert_eq!(
+        fs::read_to_string(log).unwrap(),
+        format!("tools/check_file_size.py {head}\ntools/split/scrub_check.py {head}\n")
+    );
+    let receipt = fs::read_to_string(fast_check_stamp(&repo.root, &head).unwrap()).unwrap();
+    assert!(receipt.starts_with(&format!("head {head}\n")), "{receipt}");
+    assert!(receipt.contains("check file-size rc=0 wall="), "{receipt}");
+    let rc = if fail_second { 17 } else { 0 };
+    assert!(
+        receipt.contains(&format!("check scrub rc={rc} wall=")),
+        "{receipt}"
+    );
+    assert_eq!(text_is_green(&receipt, &head), !fail_second);
+    assert!(!fast_check_stamp(&repo.root, &base).unwrap().exists());
+
+    let target = "refs/heads/lane/fixture";
+    let mut transport = Vec::new();
+    let pushed = push_with_receipt(&repo.root, &head, target, |args| {
+        transport.push(args.join(" "));
+        match args {
+            ["remote", "get-url", ..] => Ok("fixture-origin\n".into()),
+            ["ls-remote", ..] | ["--no-replace-objects", "push", ..] => Ok(String::new()),
+            _ => panic!("unexpected transport: {args:?}"),
+        }
+    });
+    if fail_second {
+        assert!(pushed.unwrap_err().contains("not green"));
+        assert!(transport.is_empty(), "{transport:?}");
+    } else {
+        pushed.unwrap();
+        let reference = local_receipt_ref(&head);
+        let oid = repo.git(&["rev-parse", &reference]);
+        let designated = receipt_ref_for(target);
+        assert_eq!(repo.git(&["show", &format!("{reference}:{head}")]), receipt);
+        assert!(transport
+            .last()
+            .unwrap()
+            .ends_with(&format!("{head}:{target} {}:{designated}", oid.trim())));
+    }
+}
+
+/// Both configured checks run on the reviewed commit and supply the pushed receipt.
+#[test]
+fn configured_checks_produce_the_exact_head_receipt() {
+    run_configured_gate(false);
+}
+
+/// A second-check failure leaves no publishable stamp and never reaches Git transport.
+#[test]
+fn configured_checks_publish_nothing_after_the_second_check_fails() {
+    run_configured_gate(true);
+}
+
 #[test]
 fn deleting_a_base_selector_still_fails_closed() {
     let repo = Repo::new();
