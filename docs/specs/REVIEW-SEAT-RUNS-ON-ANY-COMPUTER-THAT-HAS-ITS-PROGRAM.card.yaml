@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REVIEW-SEAT-RUNS-ON-ANY-COMPUTER-THAT-HAS-ITS-PROGRAM": {
+      "outcome": "Place each required review seat on an eligible fleet host and keep a durable wait when none is available.",
+      "read_set": [
+        "rust/pg-spawnd/src/review_route.rs",
+        "rust/pg-spawnd/src/result_owner.rs",
+        "rust/pg-spawnd/src/seat_occupancy.rs",
+        "docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/native_writer_review.rs",
+        "rust/pg-spawnd/src/native_writer_review_route.rs",
+        "rust/pg-spawnd/src/native_writer_review_group.rs",
+        "rust/pg-spawnd/src/native_writer_flow.rs",
+        "rust/pg-spawnd/src/native_batch_steps_actions.rs",
+        "rust/pg-spawnd/src/late_review.rs",
+        "rust/pg-spawnd/tests/native_writer.rs",
+        "docs/SPAWNER.md",
+        "docs/native-codex-writer.md",
+        "docs/operations/batch-step-runner-actions.md",
+        "changelog.d/REVIEW-SEAT-RUNS-ON-ANY-COMPUTER-THAT-HAS-ITS-PROGRAM.md",
+        "rust/pg-spawnd/src/native_writer_checks.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_writer",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

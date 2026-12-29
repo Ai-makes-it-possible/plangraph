@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/worker-core/src/host_profile.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/build.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/rollout_handoff.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/rollout_artifacts.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/rollout_handoff_protocol.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/fleet.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/host_sync_rollout.rs	write	yes	E1	changed
+configuration/hosts/example-host.toml	write	yes	E1	changed
+docs/host-tools.md	write	yes	E1	changed
+deploy/systemd/README.md	write	yes	E1	changed
+docs/KEEPER.md	write	yes	E1	changed
+changelog.d/KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS.md	write	yes	E1	new
+rust/plangraph-cli/src/host_sync.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/claude_hooks.rs	write	yes	E1	changed
+rust/plangraph-cli/src/host_sync_release/release_bundle.rs	write	yes	E1	new
+rust/plangraph-cli/tests/host_sync_rollout/prebuilt_bundle.rs	write	yes	E1	new
+docs-map.d/e301e662a5b459084c303960234b91b905df6ae9805ca3282de8526e0d66bfc7.map	write	yes	E1	new
+docs-map.d/58bd967c3f7c8365ee7865eec054552286c93e4f55af17b75b01c120c01a4f7d.map	write	yes	E1	new
+rust/plangraph-cli/src/host_sync_release/rollout.rs	write	yes	E1	changed
+docs/schemas/examples/hosts.example.json	read	yes	E1	base
+rust/plangraph-cli/src/host_sync_release/rollout_config.rs	read	yes	E1	base
