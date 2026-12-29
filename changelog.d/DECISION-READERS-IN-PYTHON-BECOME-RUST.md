@@ -3,3 +3,4 @@
 - Treat an unclosed code fence as a broken decision source in Rust, keeping holds in place and refusing approvals and writes.
 - Resume the Git decision feed once the tip is repaired and count quoted IDs when allocating decision numbers.
 - Skip quoted copies in parseable Git logs and refuse an unclosed backtick fence even when the opening line contains more backticks.
+- Skip historical Git decision blobs when their patches add no row visible at the tip, and document saving later Keeper rows before recovery.

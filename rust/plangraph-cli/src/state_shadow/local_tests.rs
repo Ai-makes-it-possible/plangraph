@@ -41,6 +41,67 @@ fn decision_feed_does_not_deliver_a_quoted_copy() {
     assert!(events.is_empty());
 }
 
+/// A commit without a decision blob does not block the later restore.
+#[test]
+fn decision_feed_resumes_after_log_is_deleted_and_restored() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "decisions\n").unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    let base = git(&["rev-parse", "HEAD"]);
+
+    fs::remove_file(&log).unwrap();
+    git(&["commit", "-qam", "delete log"]);
+    let go = "| D-1 | demo | GO routing demo:A |";
+    fs::write(&log, format!("decisions\n{go}\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "restore log with GO"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":tip,"line":go}));
+}
+
+/// A row removed before the scan is excluded even if another addition survives.
+#[test]
+fn decision_feed_skips_a_row_removed_before_the_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "decisions\n").unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    let base = git(&["rev-parse", "HEAD"]);
+
+    let go = "| D-1 | demo | GO routing demo:A |";
+    let other = "| D-2 | another-project | GO another-role |";
+    fs::write(&log, format!("decisions\n{go}\n{other}\n")).unwrap();
+    git(&["commit", "-qam", "add two rows"]);
+    fs::write(&log, format!("decisions\n{other}\n")).unwrap();
+    git(&["commit", "-qam", "remove mistaken GO"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty());
+}
+
 /// A repaired tip lets both sources drain the Git changes the tip still shows.
 #[test]
 fn decision_feed_drains_history_after_a_fence_repair() {

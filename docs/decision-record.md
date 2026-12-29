@@ -183,14 +183,28 @@ with its commit, affected row or line and proposed disposition. Get the operator
 disposition for existing row edits, restore the preserved bytes and record approved
 effects as new rows. Land the repair and verify a fresh import before enabling the
 log-edit refusal or selecting `keeper`.
-If the stored document has an unclosed fence, pause decision writes and select
-`log` for the Keeper and its clients. Save ID reservations and use
-`GET /v1/decision_document?since=N` with full decision visibility to save later
-rows before restoring. Use the backup's last saved sequence as `N`. This read
-returns stored rows without parsing the full document. Restore a verified backup
-from before the bad import under an operator-approved recovery plan. Restoring
-it rolls back all other Keeper state written since the backup. Preserve that
-state in the recovery plan, then import the repaired protected log with the
-saved rows and ID reservations before selecting `keeper` again.
-When restoring a backup predating migration 31, select `log` and use the protected
-migration GO to install the ledger schema before selecting `keeper` again.
+If the stored document has an unclosed fence, pause decision writes and save
+later rows before restoring the backup or changing sources.
+
+1. Inspect a verified backup from before the bad import. Use the highest `seq`
+   in its `decision_rows` as `N`, or zero if it has no rows or predates the ledger.
+   From the running Keeper on `keeper`, save the `seq` and `line` values returned
+   by `GET /v1/decision_document?since=N` with full decision visibility. If Keeper
+   no longer starts, read `seq` and `line` from `decision_rows` in the current
+   database for rows with `seq > N`. Save the decision ID reservations, including
+   the highest `next_id` in the current database's `decision_imports`.
+2. Restore the verified backup under an operator-approved recovery plan that
+   accounts for other Keeper state written since the backup. Repair the protected
+   log, preserving the backed-up decision document if it has an import. Insert
+   the saved lines verbatim, highest sequence first, before older Keeper rows.
+   The ledger inserts rows after the first `|---` line in its full base, or after
+   the last base line if there is no separator. With writes paused, remove the
+   log-edit refusal and land the repaired log on protected main before selecting
+   `log` or running `decision import`. Startup on `log` requires a valid protected
+   log with matching stored rows when the restored database has ledger rows.
+3. Start Keeper on `log`. If the backup predates migration 31, use the protected
+   migration GO to install the ledger schema. Preview and apply `decision import`
+   with `--commit` set to the repaired protected tip. Use the router's `--next`
+   option for any saved reservation floor above the log and remote reservations.
+   Verify the imported bytes against the protected log and re-enable the
+   log-edit refusal before selecting `keeper`.

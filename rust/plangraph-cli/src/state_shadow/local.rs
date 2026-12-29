@@ -233,7 +233,7 @@ fn git_decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<
     command_bounded(blob, deadline, DOCUMENT_LIMIT)
 }
 
-/// Project Git additions at their original positions, using the tip after a fence repair.
+/// Project Git additions visible at the tip, checking their positions in parseable commits.
 fn decisions_through(
     config: &Config,
     since: &str,
@@ -269,8 +269,6 @@ fn decisions_through(
     )?;
     let mut events = Vec::new();
     for commit in commits.lines().take(100) {
-        let text = git_decision_log(config, commit, deadline)?;
-        let log = DecisionLog::parse(&text);
         let patch = git(
             config,
             &[
@@ -285,6 +283,7 @@ fn decisions_through(
             ],
             deadline,
         )?;
+        let mut additions = Vec::new();
         let mut line_no = None;
         for line in patch.lines() {
             if line.starts_with("@@ ") {
@@ -292,21 +291,31 @@ fn decisions_through(
                     .split_once(" +")
                     .and_then(|(_, range)| range.split([',', ' ']).next())
                     .and_then(|start| start.parse::<usize>().ok());
-            } else if let (Some(number), Some(added)) = (line_no.as_mut(), line.strip_prefix('+')) {
-                let is_row = match &log {
-                    Ok(log) => {
-                        log.lines().nth(number.saturating_sub(1)) == Some(added)
-                            && row_cells(added).is_some()
+            } else if let Some(number) = line_no.as_mut() {
+                if let Some(added) = line.strip_prefix('+') {
+                    if visible.contains(added) {
+                        additions.push((*number, added));
                     }
-                    Err(_) => visible.contains(added),
-                };
-                if is_row {
-                    if let Some(event) = decision_event(config, commit, added) {
-                        events.push(event);
-                    }
+                    *number += 1;
+                } else if line.starts_with(' ') {
+                    *number += 1;
                 }
-                *number += 1;
             }
+        }
+        if additions.is_empty() {
+            continue;
+        }
+        let text = git_decision_log(config, commit, deadline)?;
+        let log = DecisionLog::parse(&text);
+        for (number, added) in additions {
+            // A broken historical log falls back to the validated tip.
+            if log
+                .as_ref()
+                .is_ok_and(|log| log.lines().nth(number.saturating_sub(1)) != Some(added))
+            {
+                continue;
+            }
+            events.extend(decision_event(config, commit, added));
         }
     }
     let next = commits
