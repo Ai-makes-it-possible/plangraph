@@ -2,7 +2,7 @@
 use super::{list::Source, Inputs};
 use pg_worker_core::{
     host_profile::HostProfile,
-    hosts::{host_row, trusted_checkout},
+    hosts::{host_row, trusted_checkout, HostRegistry},
 };
 use serde_json::Value;
 use std::{
@@ -17,6 +17,7 @@ pub(super) struct Computer {
     /// Its registry id, else the name it is given.
     id: Option<String>,
     checkout: Option<PathBuf>,
+    pub(super) admission: Option<HostRegistry>,
 }
 
 impl Computer {
@@ -24,14 +25,15 @@ impl Computer {
     pub fn read(env: &BTreeMap<String, String>) -> Self {
         let get = |name: &str| env.get(name).filter(|value| !value.is_empty());
         let home = get("HOME").map(Path::new);
-        let registry: Value = home
+        let text = home
             .map(|home| {
                 let xdg = get("XDG_CONFIG_HOME").map(OsStr::new);
                 pg_worker_core::host_projection::config_dir_with_xdg(home, xdg).join("hosts.json")
             })
-            .and_then(|path| fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|path| fs::read_to_string(path).ok())
             .unwrap_or_default();
+        let registry: Value = serde_json::from_str(&text).unwrap_or_default();
+        let admission = HostRegistry::from_json_str(&text).ok();
         let name = get("PLANGRAPH_HOST_NAME")
             .map(String::as_str)
             .or_else(|| registry["self"].as_str());
@@ -42,7 +44,11 @@ impl Computer {
                 .to_owned()
         });
         let checkout = home.and_then(|home| trusted_checkout(&registry, home));
-        Self { id, checkout }
+        Self {
+            id,
+            checkout,
+            admission,
+        }
     }
 
     /// The name a value read here is given.

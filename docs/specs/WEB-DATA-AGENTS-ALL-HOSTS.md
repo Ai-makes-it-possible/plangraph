@@ -35,6 +35,18 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
+The SSH collector asks for private registry readings with
+`agents-view --local --json --settings-receipts`. The default local JSON reply gives the
+masked agent inventory. An older peer that rejects the option is asked for its usual reply
+and supplies no registry readings. The admission registry under `XDG_CONFIG_HOME` or
+`HOME` resolves the route and reported names to one computer, independently of the overflow
+configuration directory. The private inventory keeps the last answer for each computer and
+numeric registry key, including across a rename that retains the former name as an alias.
+An exclusive lock covers reading, merging validated receipts, and replacing that inventory.
+Receipts with timestamps ahead of the collector's clock are rejected.
+`agents-view --publish` projects the public agent schema. The
+[Settings publisher](../settings-page.md#registry-load-reports) uses the private readings.
+
 ## Call paths
 
 E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-spawnd/src/agent_view.rs::execute` merges the remote hosts collected by `agent_view_remote.rs`, run by `deploy/systemd/plangraph-agents-view.service`. E3. `src/plangraph/render.py::_published_agents_view` through `--publish` into `src/plangraph/web/page_agents.js`.

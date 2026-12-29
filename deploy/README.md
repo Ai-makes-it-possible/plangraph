@@ -48,7 +48,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | `telemetry.json` | read-only aggregates from the [telemetry stores](../docs/specs/WEB-TELEMETRY-PAGE.md), loaded when Telemetry opens |
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
-| `settings.json` | the settings in force, from `configuration/settings-page.toml` and the running services ([settings page](../docs/settings-page.md)) |
+| `settings.json` | service-reported settings and registry limits read by each computer, as listed in `configuration/settings-page.toml` ([settings page](../docs/settings-page.md)) |
 | `project-progress.json` | the [findings on Now](../docs/owner-web.md#project-standstills-on-now) from Keeper readiness, the agent list, registered Git checkouts and the feeder shadow decision |
 | `readers/<login>/plan.json`, `groups.json`, `project-progress.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields of that login's projects, with deployment dispositions and totals computed from that login's own project rows |
 
@@ -58,6 +58,8 @@ Both interface modes produce reader files. Project progress is published when `P
 The publisher uses `PG_TOKEN_FILE` from `render.env` to confirm the Keeper read and records it beside its private state. If the read fails, the publisher logs the reason and the same plan head retains its previous read time. A head with no confirmed read shows “Last check unknown”. The build stamp tooltip gives the snapshot generation timestamp as the last plan change. The publisher records the groups source file's modification time as `source_modified_at` in `groups.json`.
 
 The publisher tries `$HOME/.local/bin/pg-spawnd` after a PATH lookup miss only when HOME is set and nonempty.
+
+The Settings publisher reads computer registry limits from the private agent inventory.
 
 A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 

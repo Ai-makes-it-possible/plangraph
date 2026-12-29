@@ -3,7 +3,7 @@ import type { Setting, SettingChange } from "@/data/settings"
 import type { Owner } from "@/data/useOwner"
 import { bytes, storage } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
-import { stateOf } from "@/model/settings"
+import { READ_BY_COMPUTER, stateOf } from "@/model/settings"
 import { SettingEdit, type SettingEditState } from "./SettingEdit"
 
 const MARKS = {
@@ -33,7 +33,8 @@ export function SettingRow({ setting, now, owner, change, open, toggle, edit, up
 }) {
   const { duration, number, locale } = useFormats()
   const { name, value, file, line, hosts, projects, inForce, hidden } = setting
-  const [Icon, label] = MARKS[inForce]
+  const [Icon, mark] = MARKS[inForce]
+  const label = setting.registry && inForce === "yes" ? READ_BY_COMPUTER : mark
   const visible = hidden ? "hidden" : value ?? "not set"
   const compact = summaryValue(setting, visible, { number, locale })
   const changed = !hidden && setting.default !== null && value !== setting.default
@@ -51,7 +52,7 @@ export function SettingRow({ setting, now, owner, change, open, toggle, edit, up
         <div className="grid gap-1 border-t px-3 py-2 text-sm wrap-anywhere">
           <p className="font-mono">{visible}</p>
           <p className={inForce === "no" ? "text-warn" : "text-muted-foreground"}>{stateOf(setting, now, duration)}</p>
-          <p>Running value: {hidden ? "hidden" : setting.running ?? "not known"}</p>
+          <p>{setting.registry ? READ_BY_COMPUTER : "Running value"}: {hidden ? "hidden" : setting.running ?? "not known"}</p>
           <p>Default: {hidden ? "hidden" : setting.default ?? "not recorded"}</p>
           <p className="text-xs text-muted-foreground">Computers: {hosts} · Projects: {projects} · {file}{line !== null && ` line ${number(line)}`}</p>
           {owner.state?.canWrite && !hidden && (
