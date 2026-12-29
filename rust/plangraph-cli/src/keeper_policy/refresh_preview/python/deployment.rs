@@ -25,6 +25,7 @@ static READY_DATA: super::MethodDef = keywords(c"native_deployment_ready_data", 
 static SNAPSHOT: super::MethodDef = keywords(c"native_deployment_snapshot", read::snapshot);
 
 impl Python {
+    /// Run lease commands with the existing Keeper notification redirect policy.
     pub(in super::super) fn deployment_client(&self, args: &[String]) -> Result<i32> {
         read::install_text(self)?;
         super::project_access::install_text(self)?;
@@ -32,10 +33,21 @@ impl Python {
         super::spawner_claims::install_client(self)?;
         super::deployment_graph::install_client(self, args)?;
         let cli = self.module("plangraph.keeper.cli")?;
-        match cli
-            .attr("main")?
-            .call_preserving_error(&[&self.json(&args)?], || Ok(()))?
-        {
+        let main = cli.attr("main")?;
+        let arguments = self.json(&args)?;
+        let result = if crate::site::keeper_as::lease_write(args) {
+            let urllib = self.module("urllib.request")?;
+            let previous = urllib.attr("_opener")?;
+            let notify = self.module("plangraph.spawner.notify")?;
+            let opener = urllib.method("build_opener", &[&notify.attr("_NoRedirectHandler")?])?;
+            urllib.method("install_opener", &[&opener])?;
+            main.call_preserving_error(&[&arguments], || {
+                urllib.method("install_opener", &[&previous]).map(|_| ())
+            })?
+        } else {
+            main.call_preserving_error(&[&arguments], || Ok(()))?
+        };
+        match result {
             Some(status) => Ok(status.decode_json::<Option<i32>>()?.unwrap_or(0)),
             None => {
                 // CPython's command-line handler preserves argparse's SystemExit status.

@@ -94,11 +94,7 @@ impl ClaimWatch {
 
 /// Renew the current bound epochs of a live ordinary writer on its owning host.
 pub(super) fn maintain_single_claim(run: &str, path: &Path) -> Result<(), String> {
-    use pg_spawnd::{lane_claim, lane_keeper};
-    let file = path.with_file_name(lane_claim::FILE);
-    let Ok(saved) = pg_spawnd::record_file::read_json(&file) else {
-        return Ok(());
-    };
+    use pg_spawnd::lane_keeper::{self, confirm_live_grant, single_epochs};
     let record = pg_spawnd::record_file::read_json(path).map_err(|error| format!("{error:?}"))?;
     if record["keeper_run_claims"] != true
         || record["run_id"] != run
@@ -109,18 +105,24 @@ pub(super) fn maintain_single_claim(run: &str, path: &Path) -> Result<(), String
     {
         return Ok(());
     }
-    let epochs = lane_claim::presented(&saved).map_err(|error| error.message)?;
+    let epochs = single_epochs(path, &record)?;
     let tools = std::env::var_os("PATH").unwrap_or_default();
+    let mut errors = Vec::new();
     for (key, epoch) in epochs {
-        let show = lane_keeper::live_claim(&key, &tools, None)?;
-        if lane_claim::leased(&show) && show["epoch"] == epoch && show["claim_run_id"] == run {
-            let reply = lane_keeper::lease_write(run, "heartbeat", &key, Some(epoch))?;
-            if reply["key"] != key || reply["epoch"] != epoch || reply["run_id"] != run {
-                return Err(format!("Keeper did not renew {key} at epoch {epoch}"));
-            }
+        let renewal = confirm_live_grant(&key, None, epoch, Some(run), &tools, None)
+            .and_then(|()| lane_keeper::lease_write(run, "heartbeat", &key, Some(epoch)));
+        match renewal {
+            Ok(reply)
+                if reply["key"] == key && reply["epoch"] == epoch && reply["run_id"] == run => {}
+            Ok(_) => errors.push(format!("Keeper did not renew {key} at epoch {epoch}")),
+            Err(error) => errors.push(error),
         }
     }
-    Ok(())
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 /// Maintain the saved claim using Keeper under the original writer run identity.

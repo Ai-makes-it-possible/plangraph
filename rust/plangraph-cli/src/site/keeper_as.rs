@@ -15,6 +15,7 @@ pub(super) use deps::dependency;
 pub(super) use router_write::{evidence, lift};
 
 pub const TIMEOUT_EXIT: i32 = 124;
+#[cfg(unix)]
 pub(crate) const CLAIM_RUN_ENV: &str = "PG_CLAIM_RUN_ID";
 
 #[derive(Debug, PartialEq)]
@@ -205,27 +206,26 @@ pub fn plan(
     })
 }
 
-/// Use the native adapters for deployment and explicit run-bound lease writes.
+/// Use the native adapters for deployment and redirect-safe lease writes.
 fn deployment_verb(args: &[String]) -> bool {
     let (args, _) = client_verb(args);
     compatibility_client_verb(args)
         || matches!(args, [admin, verb, ..]
             if admin == "admin" && matches!(verb.as_str(), "import" | "export"))
-        || run_bound_lease_write(args)
+        || lease_write(args)
 }
 
-/// Identify a lease write that must send the run ID through the native client.
-pub(crate) fn run_bound_lease_write(args: &[String]) -> bool {
-    std::env::var_os(CLAIM_RUN_ENV).is_some()
-        && matches!(client_verb(args).0, [verb, ..] if matches!(
-            verb.as_str(), "claim" | "claim-batch" | "heartbeat" | "heartbeat-batch" | "release"
-        ))
+/// Identify lease writes that require the native client's redirect policy.
+pub(crate) fn lease_write(args: &[String]) -> bool {
+    matches!(client_verb(args).0, [verb, ..] if matches!(
+        verb.as_str(), "claim" | "claim-batch" | "heartbeat" | "heartbeat-batch" | "release"
+    ))
 }
 
 /// Identify verbs that can still run through the frozen compatibility client.
 pub(crate) fn compatibility_client_verb(args: &[String]) -> bool {
     matches!(client_verb(args).0, [verb, ..]
-        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest" | "whoami" | "heartbeat-batch"))
+        if matches!(verb.as_str(), "show" | "ready" | "blocked" | "critical" | "alerts" | "digest" | "whoami"))
 }
 
 /// Run with inherited stdio; kill at the timeout.

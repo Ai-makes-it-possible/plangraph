@@ -253,9 +253,9 @@ The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
 The native batch launcher requires a saved admission to resume a run-bound
-claim. Fleet sessions and ordinary writer cards use their existing claim flow.
-The batch watcher uses the acquiring run ID acknowledged by Keeper. Fresh claims
-under ordinary logins use the configured `pg` client. The PostgreSQL fixture
+claim. Fleet launches and ordinary writer cards send their own run ID under the
+spawner login. The batch watcher uses the acquiring run ID acknowledged by Keeper.
+The native client refuses redirects for lease writes. The PostgreSQL fixture
 verifies that the watcher extends the saved epoch's lease after a restart with
 issuance disabled and then returns it.
 
@@ -415,10 +415,12 @@ family,source}, seats:[{model,verdict,run_id}], native_launch_refusal]}}` on a
 When the spawner login holds the item and Keeper has stored a run binding,
 Keeper classifies the normalized report. A report carrying any writer fact must
 name the bound run at the current epoch, even if it also reports review seats.
-The `writer` block and `native_launch_refusal` carry writer facts. Unknown run
-fields also require the bound run. A foreign writer report or a binding that
+The `writer` block and unknown run fields require the bound run. A foreign writer report or a binding that
 cannot establish ownership at the current epoch returns an audited
 `409 conflict`. The completion sink treats that conflict as final.
+A competing run can journal a finished, nonzero `native_launch_refusal` with
+metadata alone. Keeper records the refusal without changing the held lease or
+granting lease rights to that run.
 
 A report with only run metadata and optional seat results follows the existing
 journal behavior for other runs. The run ID, phase, return code and item key

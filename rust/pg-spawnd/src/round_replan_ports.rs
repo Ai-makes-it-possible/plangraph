@@ -87,15 +87,20 @@ impl Exec for SystemExec<'_> {
                     .map_err(parameter);
             }
             Tool::KeeperRelease(epoch, ref run_id) => {
-                let mut command = if let Some(run_id) = run_id {
-                    let mut command = pg_spawnd::lane_keeper::lease_cli(run_id);
-                    command.args(args);
-                    command
-                } else {
-                    let mut command = module("plangraph.keeper.cli");
-                    command.env_remove("PG_CLAIM_RUN_ID");
-                    command
-                };
+                #[cfg(not(unix))]
+                if run_id.is_none() {
+                    use pg_spawnd::lane_claim::Verb;
+                    let call = pg_spawnd::lane_keeper::login(None)
+                        .ok_or_else(|| parameter("replan Keeper URL is unset"))?;
+                    let reply = call(Verb::Release(&args[3], epoch)).map_err(parameter)?;
+                    if let Some(code) = reply["error"].as_str() {
+                        let msg = reply["msg"].as_str().unwrap_or_default();
+                        return Err(parameter(format!("{RELEASE_REFUSED}{code}: {msg}")));
+                    }
+                    return Ok(reply.to_string());
+                }
+                let mut command = pg_spawnd::lane_keeper::lease_cli(run_id.as_deref());
+                command.args(args).env_remove("PG_IDEMPOTENCY_KEY");
                 // The CLI otherwise resolves the current epoch through Keeper before writing.
                 command.env("PG_EPOCH", epoch.to_string());
                 let (code, stdout, stderr) = run_command(command, COMMAND_TIMEOUT)?;

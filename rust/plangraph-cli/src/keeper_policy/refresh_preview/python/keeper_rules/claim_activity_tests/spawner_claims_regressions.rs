@@ -708,11 +708,12 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     let mut refusal = journal_body(SECOND);
     refusal["run"]["rc"] = json!(1);
     let completion = refusal.clone();
+    refusal["run"]["run_id"] = json!("run-refused");
     refusal["run"]["native_launch_refusal"] = json!("fixture launch refusal");
     let mut unknown = journal_body(SECOND);
     unknown["run"]["extra"] = json!("fixture");
     let before = snapshot(&fixture);
-    for body in [writer.clone(), mixed.clone(), refusal.clone(), unknown] {
+    for body in [writer.clone(), mixed.clone(), unknown] {
         assert_eq!(
             send(&login, body.clone()).unwrap_err(),
             "conflict: demo:LAMPS: run_id does not own this claim epoch",
@@ -722,7 +723,7 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     }
     assert_eq!(
         fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
-        "4"
+        "3"
     );
     writer["run"]["run_id"] = json!(FIRST);
     let receipt = send(&login, writer).unwrap();
@@ -741,12 +742,31 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     assert_eq!(send(&other, completion).unwrap()["run_id"], SECOND);
     let before = snapshot(&fixture);
     assert!(send(&login, mixed).unwrap_err().starts_with("conflict:"));
-    assert!(send(&login, refusal).unwrap_err().starts_with("conflict:"));
     assert_eq!(snapshot(&fixture), before);
     assert_eq!(
         fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
-        "6"
+        "4"
     );
+    assert_eq!(
+        send(&login, refusal.clone()).unwrap()["run_id"],
+        "run-refused"
+    );
+    assert_eq!(send(&login, refusal).unwrap()["duplicate"], true);
+    assert_eq!(fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_findings WHERE key='demo:LAMPS' AND code='native_launch_refused'"), "1");
+    for verb in ["heartbeat", "release"] {
+        assert!(write(
+            &fixture,
+            &login,
+            verb,
+            json!({"key":KEY,"epoch":epoch,"run_id":"run-refused"})
+        )
+        .is_err());
+    }
+    let held = fixture.show(KEY);
+    assert_eq!(held["claim_run_id"], FIRST);
+    assert_eq!(held["epoch"], epoch);
+    assert_eq!(held["lease_until"], item["lease_until"]);
+    assert_eq!(held["state"], "claimed");
 }
 
 /// A review report includes seat results and their cited run IDs.

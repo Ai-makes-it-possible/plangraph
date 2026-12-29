@@ -81,7 +81,7 @@ unsafe extern "C" fn record_run(original: Raw, args: Raw) -> Raw {
 }
 
 impl Journal {
-    /// Allow completion metadata and review facts from a run other than the bound run.
+    /// Allow completion metadata, review facts and standalone launch refusals from other runs.
     fn allows_foreign_run(&self, py: &Python) -> Result<bool> {
         // The outer record_run callback holds the input through both item checks.
         unsafe { (py.0.incref)(self.input) };
@@ -99,13 +99,15 @@ impl Journal {
         };
 
         let builtins = py.module("builtins")?;
+        let none = builtins.attr("None")?;
         let fields: Vec<String> = builtins.method("list", &[&run])?.decode_json()?;
+        let refusal = fields.iter().any(|field| field == "native_launch_refusal");
         for field in fields {
             match field.as_str() {
-                "run_id" | "phase" | "rc" | "item_key" | "seats" => {}
-                "writer"
-                    if run.method("get", &[&py.text("writer")?])?.value
-                        == builtins.attr("None")?.value => {}
+                "run_id" | "phase" | "rc" | "item_key" | "native_launch_refusal" => {}
+                "seats" if !refusal => {}
+                "writer" | "seats"
+                    if run.method("get", &[&py.text(&field)?])?.value == none.value => {}
                 _ => return Ok(false),
             }
         }

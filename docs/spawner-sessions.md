@@ -16,6 +16,7 @@ An old id is checked against `claude agents --json` before `launch` replaces a s
 relaunch proceeds: a poll that fails or returns garbage refuses the action (fail closed), and a
 listed id outside `finished`/`stopped` refuses `launch` with "use relaunch" - in `dry_run` too, as
 it only reads. Once the process has started, a record write failure still reports the started id.
+A keyed fleet launch reserves the run ID before claiming its items and registers the same ID with the lifecycle record.
 A failure result carries a scrubbed `error` and the started `session_id` when known.
 
 The config file is selected by `$PLANGRAPH_SESSIONS_CONFIG`, defaulting to

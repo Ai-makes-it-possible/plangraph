@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
@@ -87,7 +87,7 @@ pub fn parent_holds(show: &Value, principal: &str, run_id: Option<&str>) -> Resu
 pub struct Claims {
     call: Option<Call>,
     held: BTreeMap<String, u64>,
-    bound: bool,
+    bound: BTreeSet<String>,
     file: Option<PathBuf>,
     /// A writer may be running: a drop leaves the claims to their lease.
     started: bool,
@@ -249,7 +249,9 @@ pub fn take(
                 if leased(&show) {
                     if own.is_some() {
                         claims.held.insert(key.clone(), *epoch);
-                        claims.bound |= show.get("claim_run_id").is_some();
+                        if show.get("claim_run_id").is_some() {
+                            claims.bound.insert(key.clone());
+                        }
                     }
                     continue;
                 }
@@ -273,7 +275,9 @@ pub fn take(
             let epoch = answer["epoch"].as_u64().filter(|epoch| *epoch > 0);
             let epoch = epoch.ok_or_else(|| unknown("claim answer has no epoch".into()))?;
             claims.held.insert(key.clone(), epoch);
-            claims.bound |= answer["run_id"].is_string();
+            if answer["run_id"].is_string() {
+                claims.bound.insert(key.clone());
+            }
             continue;
         };
         let message = answer["msg"].as_str().unwrap_or_default();
@@ -354,8 +358,9 @@ pub fn for_run(
             .map_err(|error| format!("lane claim could not be saved: {error}"))?;
         claims.file = Some(file);
     }
-    if claims.bound || record.get("keeper_run_claims").is_some() {
-        record["keeper_run_claims"] = json!(claims.bound);
+    if !claims.bound.is_empty() || record.get("keeper_run_claims").is_some() {
+        record["keeper_run_claims"] = json!(!claims.bound.is_empty());
+        record["keeper_run_claim_keys"] = json!(claims.bound);
     }
     Ok(claims)
 }
