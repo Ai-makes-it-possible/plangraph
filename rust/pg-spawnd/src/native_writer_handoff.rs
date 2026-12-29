@@ -107,6 +107,8 @@ pub(super) fn handoff(
             return Err("writer ownership changed before handoff".into());
         }
         check_starter(record)?;
+        super::pick::check(state, record, "release", deadline.work)?;
+        check_starter(record)?;
         release_supervisor(&mut gate, record, monotonic_nanos)?;
         Ok(owned)
     });

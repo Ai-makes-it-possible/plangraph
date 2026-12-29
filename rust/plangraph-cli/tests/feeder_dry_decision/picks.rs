@@ -5,6 +5,9 @@ const LIVE: &str = ".config/plangraph/feeder-live.toml";
 const REVISION: &str = "2026-01-01T00:00:00Z";
 const ORIGIN: &str = "https://example.invalid/demo/project";
 
+#[path = "picks/hand_start.rs"]
+mod hand_start;
+
 /// Configure a trial with the same landed spec, ready list and provider inputs as the timer.
 fn trial_feeder() -> Feeder {
     let feeder = Feeder::new(HOST);
@@ -87,6 +90,15 @@ fn response(command: &mut Command) -> Value {
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {
+    let service = include_str!("../../../../deploy/systemd/pg-feeder.service");
+    let invocation = service
+        .lines()
+        .find(|line| line.starts_with("ExecStart="))
+        .unwrap();
+    assert_eq!(
+        invocation.split_once(" feed ").unwrap().1,
+        "--once --dry-run --record-shadow --live-facts"
+    );
     let feeder = trial_feeder();
     for file in ["ready.json", "snapshot.json"] {
         let mut inventory: Value =
@@ -153,6 +165,7 @@ fn trial_stores_and_shows_the_pinned_pick() {
     assert_eq!(replayed, stored);
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
+    assert!(!feeder.at(STATE).join("starts.jsonl").exists());
 }
 
 /// Readback refuses to show a valid-looking selection with a changed sealed field.

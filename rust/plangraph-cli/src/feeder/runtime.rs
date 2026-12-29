@@ -15,7 +15,9 @@ pub(super) mod judge;
 #[cfg(test)]
 pub(super) use command::options;
 pub use command::{run, run_mechanical_tick};
+mod pick_command;
 mod placement_record;
+pub(super) use pick_command::check_owner;
 mod reads;
 use reads::decision;
 mod state;

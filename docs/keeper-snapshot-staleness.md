@@ -1,5 +1,7 @@
 # Keeper snapshot: staleness contract (KEEPER-SNAPSHOT-PG)
 
+The [feeder hand-start procedure](spawner-feeder.md) also checks the current Keeper claim before release.
+
 `plan.snapshot.json` (+ `.sig`) is derived from the database. A write is committed before its HTTP
 response. One automatic writer rebuilds the file from a separate committed read transaction. Each
 attempt starts at the later of two deadlines:

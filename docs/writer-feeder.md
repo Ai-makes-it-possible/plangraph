@@ -65,7 +65,7 @@ facts leave the shared pick store alone.
 Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
 the verified ID, item, wish and validity window. The private record lives at
 `~/.local/state/plangraph/feeder/waiting-pick`. The trial records a pick for
-inspection and makes no launch or claim from that record. A torn, unreadable or
+inspection. A [hand-start command](spawner-feeder.md) authorizes the stored ID. A torn, unreadable or
 modified record appears as `pick_state_error` alongside the ordinary proposal.
 A tick without a selection withdraws the waiting pick and exposes its
 `trial_reason` on the tick and on readback.
