@@ -9,14 +9,31 @@ const ORIGIN: &str = "https://example.invalid/demo/project";
 fn trial_feeder() -> Feeder {
     let feeder = Feeder::new(HOST);
     git(&feeder, &["remote", "add", "origin", ORIGIN]);
-    git(&feeder, &["add", "--", "rules.md"]);
-    git(&feeder, &["commit", "-qm", "fixture house rules"]);
-    git(&feeder, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
-    let row = json!({"key":"plangraph:AAA-1", "state":"open", "priority":20, "epoch":10,
+    feeder.write("plan.yaml", "items: [{id: AAA-1, title: Fixture, evidence_after_deploy: fixture, files: [src/one.rs], checks: [{test: 'cargo target fixture::sample', entry: src/one.rs, result: Sample, command: sample}]}]");
+    for suffix in ["md", "card.yaml"] {
+        fs::remove_file(feeder.at(&format!("docs/specs/AAA-1.{suffix}"))).unwrap();
+    }
+    response(
+        feeder
+            .command()
+            .args(["spec", "start", "plangraph:AAA-1", ".", "plan.yaml"]),
+    );
+    land(&feeder);
+    let row = json!({"key":"plangraph:AAA-1", "project":"plangraph", "state":"open", "priority":20, "epoch":10,
         "updated_at":REVISION, "wish":"WISH-TRIAL-WRITER"});
-    let inventory = json!({"items":[row]}).to_string();
-    feeder.write("ready.json", &inventory);
-    feeder.write("snapshot.json", &inventory);
+    feeder.write("ready.json", json!({"items":[row]}).to_string());
+    feeder.write(
+        "snapshot.json",
+        json!({"items":[row,
+            {"key":"plangraph:OWNER-WISHES","depends_on":["plangraph:WISH-TRIAL-WRITER"]},
+            {"key":"plangraph:WISH-TRIAL-WRITER"}
+        ]})
+        .to_string(),
+    );
+    feeder.write(
+        "show-plangraph%3AAAA-1",
+        r#"{"key":"plangraph:AAA-1","risk_tags":[]}"#,
+    );
     feeder.write(
         LIVE,
         "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = []\n",
@@ -25,6 +42,13 @@ fn trial_feeder() -> Feeder {
         std::os::unix::fs::symlink("git", feeder.at(&format!("bin/{name}"))).unwrap();
     }
     feeder
+}
+
+/// Land the fixture packet and launch rules at the remote-tracking tip.
+fn land(feeder: &Feeder) {
+    git(feeder, &["add", "--", "rules.md", "docs/specs"]);
+    git(feeder, &["commit", "-qm", "fixture packet and rules"]);
+    git(feeder, &["update-ref", "refs/remotes/origin/main", "HEAD"]);
 }
 
 /// Set an effective origin with the real Git configuration reader.
@@ -41,7 +65,7 @@ fn trial(feeder: &Feeder) -> Command {
     let mut command = feeder.feed_command();
     command
         .args(["--dry-run", "--record-shadow"])
-        .args(FIXED_FACTS)
+        .arg("--live-facts")
         .env(
             "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
             feeder.at("bin/ci-provider"),
@@ -64,13 +88,12 @@ fn response(command: &mut Command) -> Value {
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {
     let feeder = trial_feeder();
-    let mut inventory: Value =
-        serde_json::from_slice(&fs::read(feeder.at("ready.json")).unwrap()).unwrap();
-    let mut related = inventory["items"][0].clone();
-    related["key"] = json!("plangraph:AAA-2");
-    related["priority"] = json!(10);
-    inventory["items"].as_array_mut().unwrap().push(related);
     for file in ["ready.json", "snapshot.json"] {
+        let mut inventory: Value =
+            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+        inventory["items"].as_array_mut().unwrap().push(json!({
+            "key":"plangraph:AAA-2","state":"open","priority":10,"review_tier":"high"
+        }));
         feeder.write(file, inventory.to_string());
     }
     let tick = response(&mut trial(&feeder));
@@ -99,6 +122,8 @@ fn trial_stores_and_shows_the_pinned_pick() {
     let card = &pick["card"];
     assert_eq!(card["run_kind"], "native-codex");
     assert_eq!(card["writer_cap"], 1);
+    assert_eq!(tick["would_start"][0]["card"]["effort"], "high");
+    assert_eq!(card["effort"], "medium");
     assert_eq!(card["files"], json!(["src/one.rs"]));
     assert_eq!(
         card["batch_steps"],
@@ -115,6 +140,17 @@ fn trial_stores_and_shows_the_pinned_pick() {
     );
     let read = response(feeder.feed_command().arg("--readback").args(FIXED_FACTS));
     assert_eq!(read["waiting_pick"], tick["waiting_pick"]);
+    let supplied = response(
+        feeder
+            .feed_command()
+            .args(["--dry-run", "--record-shadow"])
+            .args(FIXED_FACTS),
+    );
+    assert_eq!(supplied["decision"], "would_spawn", "{supplied}");
+    assert!(supplied["waiting_pick"].is_null(), "{supplied}");
+    let replayed: Value =
+        serde_json::from_slice(&fs::read(feeder.at(STATE).join("waiting-pick")).unwrap()).unwrap();
+    assert_eq!(replayed, stored);
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
 }
@@ -159,8 +195,9 @@ fn torn_or_unreadable_pick_preserves_the_ordinary_decision() {
         let samples: Value =
             serde_json::from_slice(&fs::read(feeder.at(STATE).join("shadow.json")).unwrap())
                 .unwrap();
-        assert_eq!(samples[0]["outcome"], "unavailable", "{samples}");
-        assert_eq!(samples[0]["reason_code"], "pick_state_error", "{samples}");
+        assert_eq!(samples[0]["outcome"], "proposed", "{samples}");
+        assert_eq!(samples[0]["reason_code"], "eligible", "{samples}");
+        assert_eq!(samples[0]["pick_state_error"], "pick_store_invalid");
         assert_eq!(
             samples[0]["batches"],
             json!([["plangraph:AAA-1"]]),
@@ -168,6 +205,68 @@ fn torn_or_unreadable_pick_preserves_the_ordinary_decision() {
         );
         assert_eq!(samples[0]["error"], false, "{samples}");
     }
+}
+
+/// Newer same-second definitions, registry misses and card risks each withdraw a waiting pick.
+#[test]
+fn trial_withdraws_pick_when_keeper_evidence_changes() {
+    for (file, pointer, replacement, reason) in [
+        (
+            "snapshot.json",
+            "/items/0",
+            json!({"description":"Edited within the same second."}),
+            "item_changed",
+        ),
+        (
+            "snapshot.json",
+            "/items/0",
+            json!({"wish":"WISH-TYPO"}),
+            "pick_wish_missing",
+        ),
+        (
+            "show-plangraph%3AAAA-1",
+            "",
+            json!({"risk_tags":["secrets"]}),
+            "touches_secrets",
+        ),
+    ] {
+        let feeder = trial_feeder();
+        let first = response(&mut trial(&feeder));
+        assert!(first["waiting_pick"]["id"].is_string(), "{first}");
+        let mut revised: Value =
+            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+        let target = revised
+            .pointer_mut(pointer)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        target.extend(replacement.as_object().unwrap().clone());
+        feeder.write(file, revised.to_string());
+        for row in [
+            response(&mut trial(&feeder)),
+            response(feeder.feed_command().arg("--readback").args(FIXED_FACTS)),
+        ] {
+            assert!(row["waiting_pick"].is_null(), "{row}");
+            assert_eq!(row["trial_reason"], reason, "{row}");
+        }
+    }
+}
+
+/// Require the full landed packet and a native batch repository.
+#[test]
+fn trial_refuses_an_incomplete_packet_or_unusable_repository() {
+    let feeder = trial_feeder();
+    for origin in ["/fixture/repo", "https://example.invalid/demo/sub/project"] {
+        git(&feeder, &["remote", "set-url", "origin", origin]);
+        let tick = response(&mut trial(&feeder));
+        assert_eq!(tick["trial_reason"], "pick_repository_ineligible", "{tick}");
+    }
+    git(&feeder, &["remote", "set-url", "origin", ORIGIN]);
+    fs::remove_file(feeder.at("docs/specs/AAA-1.tree.tsv")).unwrap();
+    land(&feeder);
+    let tick = response(&mut trial(&feeder));
+    assert_eq!(tick["trial_reason"], "spec_not_on_main", "{tick}");
+    assert_eq!(tick["decision"], "would_spawn", "{tick}");
 }
 
 /// An absent trial setting leaves the ordinary timer and readback untouched.
@@ -196,7 +295,7 @@ fn trial_refuses_an_unlanded_spec() {
     let tick = response(&mut trial(&feeder));
     assert_eq!(tick["trial_reason"], "spec_not_on_main", "{tick}");
     assert_eq!(tick["decision"], "would_spawn", "{tick}");
-    assert!(!feeder.at(STATE).join("waiting-pick").exists());
+    assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
 /// The stop file holds the trial even though the ordinary dry planner ignores it.
@@ -207,7 +306,7 @@ fn stop_file_holds_trial_publication() {
     let tick = response(&mut trial(&feeder));
     assert_eq!(tick["trial_reason"], "kill_switch", "{tick}");
     assert_eq!(tick["decision"], "would_spawn", "{tick}");
-    assert!(!feeder.at(STATE).join("waiting-pick").exists());
+    assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
 /// Refuse every credential-bearing configured address and each missing provider.
@@ -235,7 +334,7 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
         let tick = response(&mut trial(&feeder));
         assert_eq!(tick["trial_reason"], "touches_secrets", "{tick}");
         assert!(!tick.to_string().contains(address), "{tick}");
-        assert!(!feeder.at(STATE).join("waiting-pick").exists());
+        assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
     for provider in [
         "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
@@ -247,6 +346,6 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
             tick["trial_reason"], "pick_batch_provider_unavailable",
             "{tick}"
         );
-        assert!(!feeder.at(STATE).join("waiting-pick").exists());
+        assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
 }

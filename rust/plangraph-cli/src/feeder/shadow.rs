@@ -155,14 +155,6 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
     let pick_state_error = decision["pick_state_error"]
         .as_str()
         .map(pg_worker_core::redact::redact);
-    let (outcome, reason_code, reason) = match &pick_state_error {
-        Some(fault) if outcome != Outcome::Unavailable => (
-            Outcome::Unavailable,
-            "pick_state_error".into(),
-            fault.clone(),
-        ),
-        _ => (outcome, reason_code, pg_worker_core::redact::redact(reason)),
-    };
     let safe_lines = |name: &str| {
         decision[name]
             .as_array()
@@ -184,7 +176,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .unwrap_or(0)
             .saturating_sub(batches.len() as u64),
         batches,
-        reason,
+        reason: pg_worker_core::redact::redact(reason),
         outcome,
         reason_code,
         placement: decision["placement"].clone(),
@@ -224,7 +216,7 @@ fn stale_quota_and_unreadable_landing_backlog_are_unavailable() {
 /// A pick-store fault leaves the ordinary proposal in the sample and reports failed coverage.
 #[cfg(test)]
 #[test]
-fn pick_store_fault_is_unavailable_beside_the_proposal() {
+fn pick_store_fault_is_recorded_beside_the_proposal() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("shadow.json");
     let mut decision = serde_json::json!({
@@ -241,9 +233,9 @@ fn pick_store_fault_is_unavailable_beside_the_proposal() {
     assert!(ordinary.get("pick_state_error").is_none());
     let sample = &samples[1];
     assert_eq!(sample["batches"], serde_json::json!([["demo:A"]]));
-    assert_eq!(sample["outcome"], "unavailable");
-    assert_eq!(sample["reason_code"], "pick_state_error");
-    assert_eq!(sample["reason"], "pick_store_invalid");
+    assert_eq!(sample["outcome"], ordinary["outcome"]);
+    assert_eq!(sample["reason_code"], ordinary["reason_code"]);
+    assert_eq!(sample["reason"], ordinary["reason"]);
     assert_eq!(sample["pick_state_error"], "pick_store_invalid");
     assert_eq!(sample["error"], false);
 }

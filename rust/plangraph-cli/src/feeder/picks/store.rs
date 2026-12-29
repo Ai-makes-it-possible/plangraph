@@ -1,5 +1,6 @@
 //! Persistence for the single waiting pick.
 
+use chrono::{DateTime, Utc};
 use pg_worker_core::run::{
     chain_record_pick::{Pick, Sealed},
     record::new_run_id,
@@ -13,7 +14,7 @@ const INVALID: &str = "pick_store_invalid";
 const LIFETIME_SECONDS: i64 = 60 * 60;
 
 /// Read the entire sealed record before using any of its fields.
-pub(super) fn read(state: &Path) -> Result<Option<Pick>, &'static str> {
+fn read(state: &Path) -> Result<Option<Sealed>, &'static str> {
     let bytes = match read_bytes(&state.join(WAITING)) {
         Ok(bytes) => bytes,
         Err(ReadError::Missing) => return Ok(None),
@@ -24,7 +25,7 @@ pub(super) fn read(state: &Path) -> Result<Option<Pick>, &'static str> {
 }
 
 /// Expose the selected item and its window without publishing private writer inputs.
-pub(super) fn summary(pick: &Pick) -> Value {
+fn summary(pick: &Pick) -> Value {
     json!({
         "id":pick.id, "items":pick.items.iter().map(|item| &item.key).collect::<Vec<_>>(),
         "wish":pick.wish, "reason":"eligible batch selected by the feeder",
@@ -32,38 +33,117 @@ pub(super) fn summary(pick: &Pick) -> Value {
     })
 }
 
-/// Return the stored selection only during its sealed validity window.
-pub(in crate::feeder) fn waiting(state: &Path, at: i64) -> Result<Value, &'static str> {
-    Ok(read(state)?
-        .filter(|pick| (pick.made..pick.valid_until).contains(&at))
-        .as_ref()
-        .map_or(Value::Null, summary))
+pub(in crate::feeder) struct Waiting {
+    pub pick: Value,
+    pub reason: Option<String>,
 }
 
-/// Reuse an identical live pick, or publish a complete replacement under the store lock.
-pub(super) fn publish(
+impl Waiting {
+    /// Expose either the eligible pick or the reason it is held or withdrawn.
+    fn report(record: Option<&Sealed>, at: i64, off: bool) -> Self {
+        let reason = if off {
+            Some("kill_switch".into())
+        } else {
+            record.and_then(|row| row.reason.clone())
+        };
+        let pick = record
+            .and_then(|row| row.pick.as_ref())
+            .filter(|pick| !off && (pick.made..pick.valid_until).contains(&at))
+            .map_or(Value::Null, summary);
+        Self { pick, reason }
+    }
+
+    /// Copy the shared readback fields to a tick without altering its ordinary result.
+    pub(in crate::feeder) fn show(self, row: &mut Value) {
+        row["waiting_pick"] = self.pick;
+        if let Some(reason) = self.reason {
+            row["trial_reason"] = json!(reason);
+        }
+    }
+}
+
+/// Read the waiting pick or its withdrawal, honoring the current stop file.
+pub(in crate::feeder) fn waiting(
+    home: &Path,
     state: &Path,
     at: i64,
-    build: impl Fn(String, i64, i64) -> Pick,
-) -> Result<Value, &'static str> {
+) -> Result<Waiting, &'static str> {
+    Ok(Waiting::report(
+        read(state)?.as_ref(),
+        at,
+        pg_worker_core::host_launch::feeder_off(home),
+    ))
+}
+
+/// Publish the latest observation under the store lock, retaining identical picks in their window.
+pub(super) fn publish(
+    state: &Path,
+    observed: DateTime<Utc>,
+    clock: impl FnOnce() -> i64,
+    selection: Result<impl Fn(String, i64, i64) -> Pick, &str>,
+    controls: impl Fn() -> Result<bool, &'static str>,
+) -> Result<Waiting, &'static str> {
     fs::create_dir_all(state).map_err(|_| "pick_store_unavailable")?;
     let path = state.join(WAITING);
     let _lock = crate::atomic::try_lock(&path).map_err(|_| "pick_store_busy")?;
-    if let Some(current) = read(state)? {
-        if current.made > at
-            || ((current.made..current.valid_until).contains(&at)
-                && current == build(current.id.clone(), current.made, current.valid_until))
-        {
-            return Ok(summary(&current));
+    let saved = read(state)?;
+    let at = clock();
+    let current = saved.as_ref().and_then(|record| record.pick.as_ref());
+    let off = match controls() {
+        Ok(off) => off,
+        Err(reason) => {
+            return Ok(Waiting {
+                pick: Value::Null,
+                reason: Some(reason.into()),
+            })
+        }
+    };
+    if saved
+        .as_ref()
+        .and_then(|record| record.observed)
+        .is_some_and(|old| old >= observed)
+        || current.is_some_and(|pick| pick.made > at)
+    {
+        return Ok(Waiting::report(saved.as_ref(), at, off));
+    }
+    let candidate = selection.map(|build| {
+        if let Some(pick) = current.filter(|pick| (pick.made..pick.valid_until).contains(&at)) {
+            let same = build(pick.id.clone(), pick.made, pick.valid_until);
+            if *pick == same {
+                return same;
+            }
+        }
+        build(new_run_id(), at, at.saturating_add(LIFETIME_SECONDS))
+    });
+    let mut sealed = Sealed::new(observed, if off { Err("kill_switch") } else { candidate });
+    loop {
+        let bytes = serde_json::to_vec(&sealed).map_err(|_| "pick_store_write_failed")?;
+        if bytes.len() as u64 > MAX_RECORD_BYTES {
+            return Err("pick_store_too_large");
+        }
+        let mut held = None;
+        let result = crate::atomic::write_checked(&path, &bytes, || {
+            held = match controls() {
+                Ok(true) if sealed.reason.as_deref() != Some("kill_switch") => Some("kill_switch"),
+                Ok(_) => None,
+                Err(reason) => Some(reason),
+            };
+            held.map_or(Ok(()), |reason| Err(std::io::Error::other(reason)))
+        });
+        match held {
+            Some("kill_switch") => sealed = Sealed::new(observed, Err("kill_switch")),
+            Some(reason) => {
+                return Ok(Waiting {
+                    pick: Value::Null,
+                    reason: Some(reason.into()),
+                })
+            }
+            None => {
+                result.map_err(|_| "pick_store_write_failed")?;
+                return Ok(Waiting::report(Some(&sealed), at, false));
+            }
         }
     }
-    let sealed = Sealed::new(build(new_run_id(), at, at.saturating_add(LIFETIME_SECONDS)));
-    let bytes = serde_json::to_vec(&sealed).map_err(|_| "pick_store_write_failed")?;
-    if bytes.len() as u64 > MAX_RECORD_BYTES {
-        return Err("pick_store_too_large");
-    }
-    crate::atomic::write(&path, &bytes).map_err(|_| "pick_store_write_failed")?;
-    Ok(summary(&sealed.pick))
 }
 
 #[cfg(test)]
@@ -124,8 +204,12 @@ mod tests {
                     })
                 })
                 .collect(),
-            Value::String(text) => vec![json!(format!("{text} changed"))],
+            Value::String(text) => vec![DateTime::parse_from_rfc3339(text).map_or_else(
+                |_| json!(format!("{text} changed")),
+                |time| json!(time + chrono::Duration::nanoseconds(1)),
+            )],
             Value::Number(number) => vec![json!(number.as_i64().unwrap() + 1)],
+            Value::Null => vec![json!("changed")],
             other => panic!("add a typed mutation for {other}"),
         }
     }
@@ -134,12 +218,12 @@ mod tests {
     #[test]
     fn every_pick_field_is_verified_on_read() {
         let state = tempfile::tempdir().unwrap();
-        publish(state.path(), 100, pick).unwrap();
+        publish(state.path(), stamp(100, 0), || 100, Ok(pick), || Ok(false)).unwrap();
         assert!(read(state.path()).unwrap().is_some());
         let path = state.path().join(WAITING);
         let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let variants = mutations(&original);
-        assert_eq!(variants.len(), 22);
+        assert_eq!(variants.len(), 24);
         for changed in variants {
             fs::write(&path, changed.to_string()).unwrap();
             assert_eq!(
@@ -150,22 +234,75 @@ mod tests {
         }
     }
 
-    /// Keep an identical pick for one window and use a fresh ID after expiration or input drift.
+    /// Use two observations within a single wall-clock second.
+    fn stamp(at: i64, nanos: u32) -> DateTime<Utc> {
+        DateTime::from_timestamp(at, nanos).unwrap()
+    }
+
+    /// Keep an identical pick for one window and fence delayed publications even after withdrawal.
     #[test]
     fn publication_reuses_only_the_same_current_selection() {
         let state = tempfile::tempdir().unwrap();
-        let first = publish(state.path(), 100, pick).unwrap();
-        assert_eq!(publish(state.path(), 101, pick).unwrap(), first);
-        assert_eq!(waiting(state.path(), 3699).unwrap(), first);
-        assert_eq!(waiting(state.path(), 3700).unwrap(), Value::Null);
-        let next = publish(state.path(), 3700, pick).unwrap();
+        let publish_at = |at, nanos, build| {
+            publish(state.path(), stamp(at, nanos), || at, build, || Ok(false)).unwrap()
+        };
+        let first = publish_at(100, 0, Ok(pick as fn(_, _, _) -> _)).pick;
+        assert_eq!(publish_at(101, 3, Ok(pick)).pick, first);
+        assert_eq!(
+            waiting(state.path(), state.path(), 3699).unwrap().pick,
+            first
+        );
+        assert_eq!(
+            waiting(state.path(), state.path(), 3700).unwrap().pick,
+            Value::Null
+        );
+        let next = publish_at(3700, 0, Ok(pick)).pick;
         assert_ne!(next["id"], first["id"]);
-        let changed = publish(state.path(), 3701, |id, made, expires| {
+        let change = |id, made, expires| {
             let mut candidate = pick(id, made, expires);
             candidate.card["batch_steps"]["train_join_command"] = json!("new landing provider");
             candidate
-        })
-        .unwrap();
+        };
+        let changed = publish_at(3701, 2, Ok(change)).pick;
         assert_ne!(changed["id"], next["id"]);
+        assert_eq!(publish_at(3701, 1, Ok(pick)).pick, changed);
+        assert_eq!(
+            publish_at(3701, 3, Err("idle")).reason.as_deref(),
+            Some("idle")
+        );
+        let delayed = publish_at(3701, 1, Ok(pick));
+        assert_eq!(delayed.pick, Value::Null);
+        assert_eq!(delayed.reason.as_deref(), Some("idle"));
+    }
+
+    /// Stop and setting changes after staging prevent replacement with a pick.
+    #[test]
+    fn controls_are_rechecked_at_replacement() {
+        for revoked in [false, true] {
+            let state = tempfile::tempdir().unwrap();
+            let checked = std::cell::Cell::new(false);
+            let report = publish(
+                state.path(),
+                stamp(100, 0),
+                || 100,
+                Ok(pick),
+                || {
+                    if !checked.replace(true) {
+                        Ok(false)
+                    } else if revoked {
+                        Err("no_setting")
+                    } else {
+                        Ok(true)
+                    }
+                },
+            )
+            .unwrap();
+            assert!(report.pick.is_null());
+            assert_eq!(
+                report.reason.as_deref(),
+                Some(if revoked { "no_setting" } else { "kill_switch" })
+            );
+            assert_eq!(read(state.path()).unwrap().is_none(), revoked);
+        }
     }
 }

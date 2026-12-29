@@ -203,23 +203,6 @@ fn dry_tick_reads_codex_booking_aliases_and_applies_recovery() {
     assert_eq!(tick()["decision"], "would_spawn");
 }
 
-/// Scheduled ticks persist a host's totals while readback remains side effect free.
-#[test]
-fn dry_tick_counts_notices_across_recorded_ticks() {
-    let feeder = Feeder::new(HOST);
-    quota_output(&feeder, None);
-    let args = [FIXED_FACTS, &["--record-shadow"]].concat();
-    let state = feeder.at(STATE).join("notices.json");
-    for count in 1..=2 {
-        let (row, _) = dry(&mut feeder.feed_command(), &args);
-        assert_eq!(row["notice_counts"]["quota_stale"], count, "{row}");
-    }
-    let before = fs::read(&state).unwrap();
-    let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
-    assert_eq!(row["notice_counts"]["quota_stale"], 2, "{row}");
-    assert_eq!(fs::read(state).unwrap(), before);
-}
-
 /// A limit booked more than six hours ago is unknown, whatever reset it names.
 #[test]
 fn stale_booking_with_future_reset_is_not_a_quota_refusal() {

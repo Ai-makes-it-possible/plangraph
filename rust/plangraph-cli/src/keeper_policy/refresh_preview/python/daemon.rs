@@ -1,4 +1,5 @@
 //! Bind the native merge endpoint after the original Keeper server is ready.
+mod pick_card;
 use super::{
     batch::{invoke, keywords, method},
     Api, Object, Python, Raw, Result,
@@ -33,6 +34,7 @@ pub fn run_keeper_daemon(
     api.set("make_server", &serve)?;
     super::http_errors::install(&py)?;
     super::project_access::install(&py, &store)?;
+    pick_card::install(&py, &api)?;
     super::dep_audit::install(&py, &store)?;
     super::claim_activity::install(&py, &store, &data)?;
     super::batch_graph::install(&py)?;

@@ -17,7 +17,7 @@ additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision without claiming work, spawning writers,
 writing prompts or appending live events. `--record-shadow` persists the shadow decision.
-A sample with `pick_state_error` retains the ordinary proposal and reports an unavailable tick to oversight.
+A sample with `pick_state_error` reports a pick-store fault alongside its ordinary placement evidence.
 Live ticks append one JSON line to `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter errors.
 Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
@@ -47,8 +47,8 @@ There is no LLM in scheduling. Claims never update priority.
 On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
 enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
 The feeder takes the first item of the ordinary native proposal after checking
-its Keeper revision, prerequisites and landed spec packet. It seals the item key,
-epoch and revision, the spec path and a digest of its text and card, and the
+its Keeper revision, prerequisites, registered wish, card risk tags and canonical
+landed spec packet. It seals the item key, epoch and revision, a digest of the three packet files, and the
 `origin/main` commit that supplies the packet and writer instructions. The record
 also seals the repository, effective fetch and push addresses, CI and landing
 commands, complete writer card and brief, writer cap, run kind and one-hour
@@ -57,14 +57,18 @@ validity window.
 Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
 to absolute executable paths for the scheduled process. An unavailable command
 reports `pick_batch_provider_unavailable`. Login data in any effective origin
-address reports `touches_secrets`. The stop file holds publication.
+address reports `touches_secrets`. The origin must meet the native batch runner's
+repository rules. The store checks the stop file and trial setting at replacement
+and accepts observations in the order their reads began. Ticks using supplied
+facts leave the shared pick store alone.
 
 Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
 the verified ID, item, wish and validity window. The private record lives at
 `~/.local/state/plangraph/feeder/waiting-pick`. The trial records a pick for
 inspection and makes no launch or claim from that record. A torn, unreadable or
-modified record appears as `pick_state_error` alongside the ordinary proposal
-and marks the scheduled shadow sample unavailable.
+modified record appears as `pick_state_error` alongside the ordinary proposal.
+A tick without a selection withdraws the waiting pick and exposes its
+`trial_reason` on the tick and on readback.
 
 ## Activity boundaries
 

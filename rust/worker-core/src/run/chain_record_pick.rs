@@ -1,5 +1,6 @@
 //! The immutable inputs held by a feeder pick.
 
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,7 +14,7 @@ pub struct Item {
     pub revision: String,
 }
 
-/// The content of the landed spec and its card, pinned to a commit.
+/// The content of the landed spec packet, pinned to a commit.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Spec {
@@ -41,7 +42,11 @@ pub struct Pick {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Sealed {
-    pub pick: Pick,
+    pub pick: Option<Pick>,
+    #[serde(default)]
+    pub observed: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub reason: Option<String>,
     pub digest: String,
 }
 
@@ -52,17 +57,38 @@ pub fn content_digest(mut value: Value) -> String {
 }
 
 impl Sealed {
-    /// Seal the entire payload with one digest.
-    pub fn new(pick: Pick) -> Self {
-        let digest = content_digest(json!(pick));
-        Self { pick, digest }
+    /// Seal the observation and either its pick or its withdrawal reason.
+    pub fn new(observed: DateTime<Utc>, selection: Result<Pick, &str>) -> Self {
+        let (pick, reason) = match selection {
+            Ok(pick) => (Some(pick), None),
+            Err(reason) => (None, Some(reason.to_owned())),
+        };
+        let mut record = Self {
+            pick,
+            observed: Some(observed),
+            reason,
+            digest: String::new(),
+        };
+        record.digest = record.fingerprint();
+        record
     }
 
-    /// Validate every pinned field before using the payload.
-    pub fn open(self) -> Result<Pick, &'static str> {
-        if self.digest != content_digest(json!(self.pick)) {
+    /// Validate every field before using the observation or its payload.
+    pub fn open(self) -> Result<Self, &'static str> {
+        if self.pick.is_some() == self.reason.is_some()
+            || (self.observed.is_none() && self.reason.is_some())
+            || self.digest != self.fingerprint()
+        {
             return Err("pick_digest_changed");
         }
-        Ok(self.pick)
+        Ok(self)
+    }
+
+    /// Accept the original pick-only seal until the next observed tick replaces it.
+    fn fingerprint(&self) -> String {
+        match self.observed {
+            Some(observed) => content_digest(json!([observed, self.pick, self.reason])),
+            None => content_digest(json!(self.pick)),
+        }
     }
 }

@@ -140,8 +140,8 @@ revision of the inventory. The JSON includes the revision, Keeper sequence,
 record count, `active_legacy_lanes` and ordered findings. Missing export coverage
 or a Keeper filter marker makes the command refuse the export.
 
-The feeder uses the same Git inventory to pin the text and card of a
-[trial pick](writer-feeder.md#trial-picks) to its selected commit.
+The feeder validates the canonical three-file packet with the Keeper project
+before pinning a [trial pick](writer-feeder.md#trial-picks) to its selected commit.
 
 Review each active legacy match against the approved spec and decision record.
 Start with SEAT-VERDICT-RECORD-IN-RUST, FEEDER-QUOTA-PUSH-TIMER,

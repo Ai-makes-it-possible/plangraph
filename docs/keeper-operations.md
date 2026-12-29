@@ -908,6 +908,9 @@ nothing and an item that is no longer claimed:
 
 ## Decision row read for feeder live starts
 
+The feeder trial reads the item's card risk tags through authenticated
+`GET /v1/show?fmt=json&pick_card=1&key=PROJECT:ITEM`.
+
 `plangraph feed decision-row D-<number>` prints one active decision cell or the
 reason it cannot grant a start. It reads the explicit log or the
 [configured decision source](decision-record.md). A missing, ambiguous, withdrawn

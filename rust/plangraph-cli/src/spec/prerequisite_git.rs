@@ -124,13 +124,16 @@ impl Inventory {
         })
     }
 
-    /// Read the spec and card as regular blobs from the same pinned tree.
-    pub(crate) fn spec_pair(&self, stem: &str) -> Result<(String, String), String> {
+    /// Read the three regular packet blobs from the same pinned tree.
+    pub(crate) fn packet_blobs(&self, stem: &str) -> Result<[String; 3], String> {
         let slots = self.paths.get(stem).ok_or("absent_packet")?;
-        Ok((
-            self.blob(slots[0].as_deref().unwrap_or_default())?,
-            self.blob(slots[2].as_deref().unwrap_or_default())?,
-        ))
+        if slots.iter().any(Option::is_none) {
+            return Err("incomplete_packet".into());
+        }
+        let [spec, tree, card] = slots
+            .each_ref()
+            .map(|id| self.blob(id.as_deref().unwrap_or_default()));
+        Ok([spec?, tree?, card?])
     }
 
     /// Read a regular launch input from the pinned tree.
@@ -175,14 +178,7 @@ impl Inventory {
         stem: &str,
         project: Option<&str>,
     ) -> Result<(String, Option<Prerequisites>), String> {
-        let objects = self.paths.get(stem).ok_or("absent_packet")?;
-        if objects.iter().any(Option::is_none) {
-            return Err("incomplete_packet".into());
-        }
-        let [spec, tree, card] = objects
-            .each_ref()
-            .map(|object| self.blob(object.as_deref().unwrap_or_default()));
-        let (spec, tree, card) = (spec?, tree?, card?);
+        let [spec, tree, card] = self.packet_blobs(stem)?;
         let verified = packet::validate(stem, project, &spec, &tree, &card, false)
             .map_err(|_| "invalid_packet")?;
         Ok((verified.key, verified.prerequisites))

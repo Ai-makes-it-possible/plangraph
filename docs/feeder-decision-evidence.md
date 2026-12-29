@@ -9,7 +9,8 @@ evaluation. Readback makes no Keeper writes and publishes no scheduled
 observation.
 
 An unreadable or invalid [trial pick](writer-feeder.md#trial-picks) sets
-`pick_state_error` in the scheduled sample and retains the ordinary proposal.
+`pick_state_error` in the scheduled sample. Oversight reports it in
+`pick_store_faults` even when the same tick also has an ordinary source failure.
 
 The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
 these observations with the writers that run. A feeder writer whose status file is

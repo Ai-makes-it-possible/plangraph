@@ -166,6 +166,23 @@ fn booking_store(feeder: &Feeder) -> rusqlite::Connection {
     db
 }
 
+/// Scheduled ticks persist a host's totals while readback remains side effect free.
+#[test]
+fn dry_tick_counts_notices_across_recorded_ticks() {
+    let feeder = Feeder::new(HOST);
+    quota_output(&feeder, None);
+    let args = [FIXED_FACTS, &["--record-shadow"]].concat();
+    let state = feeder.at(STATE).join("notices.json");
+    for count in 1..=2 {
+        let (row, _) = dry(&mut feeder.feed_command(), &args);
+        assert_eq!(row["notice_counts"]["quota_stale"], count, "{row}");
+    }
+    let before = fs::read(&state).unwrap();
+    let (row, _) = dry(&mut feeder.feed_command(), FIXED_FACTS);
+    assert_eq!(row["notice_counts"]["quota_stale"], 2, "{row}");
+    assert_eq!(fs::read(state).unwrap(), before);
+}
+
 /// Unknown quota supplies a notice, and affirmative quota limits still stop the candidate.
 #[test]
 fn dry_tick_distinguishes_missing_quota_from_provider_limits() {

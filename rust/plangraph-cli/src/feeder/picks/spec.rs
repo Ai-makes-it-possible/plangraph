@@ -12,13 +12,25 @@ pub(super) fn pin(
     tree: &Inventory,
     commit: String,
     row: &Value,
-    ready: &Value,
+    files: &[String],
+    risk_tags: &[Value],
 ) -> Result<Spec, &'static str> {
     let stem = row["key"]
         .as_str()
         .and_then(specs::spec_stem)
         .ok_or("item_changed")?;
-    let (spec, card) = tree.spec_pair(&stem).map_err(|_| "spec_not_on_main")?;
+    let project = row["project"].as_str().ok_or("item_changed")?;
+    if row["key"]
+        .as_str()
+        .and_then(|key| key.split_once(':'))
+        .map(|(owner, _)| owner)
+        != Some(project)
+    {
+        return Err("item_changed");
+    }
+    let [spec, tsv, card] = tree.packet_blobs(&stem).map_err(|_| "spec_not_on_main")?;
+    crate::spec::validate_packet(&stem, Some(project), &spec, &tsv, &card, false)
+        .map_err(|_| "spec_packet_invalid")?;
     let path = format!("docs/specs/{stem}.md");
     let card_path = format!("docs/specs/{stem}.card.yaml");
     for (relative, landed) in [(&path, &spec), (&card_path, &card)] {
@@ -45,8 +57,7 @@ pub(super) fn pin(
     if specs::has_open_question(&headings) || specs::open_approvals(&parsed) {
         return Err("waits_for_owner");
     }
-    let files = specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")?;
-    if ready["files"] != json!(files) {
+    if specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")? != files {
         return Err("item_changed");
     }
     let entry = parsed
@@ -57,16 +68,11 @@ pub(super) fn pin(
         .as_mapping_get("risk_tags")
         .map(|tags| tags.as_sequence().ok_or("item_risk_unreadable"))
         .transpose()?;
-    let keeper_tags = row
-        .get("risk_tags")
-        .filter(|tags| !tags.is_null())
-        .map(|tags| tags.as_array().ok_or("item_risk_unreadable"))
-        .transpose()?;
     let tags = card_tags
         .into_iter()
         .flatten()
         .map(saphyr::Yaml::as_str)
-        .chain(keeper_tags.into_iter().flatten().map(Value::as_str));
+        .chain(risk_tags.iter().map(Value::as_str));
     for tag in tags {
         match tag.ok_or("item_risk_unreadable")? {
             "secret" | "secrets" | "credentials" => return Err("touches_secrets"),
@@ -89,7 +95,8 @@ pub(super) fn pin(
             _ => {}
         }
     }
-    let digest = content_digest(json!({(path.clone()):spec, (card_path):card}));
+    let digest = content_digest(json!({(path.clone()):spec, (card_path):card,
+        (format!("docs/specs/{stem}.tree.tsv")):tsv}));
     Ok(Spec {
         path,
         digest,

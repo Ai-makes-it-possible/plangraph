@@ -10,6 +10,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         readback: false,
         record_shadow: false,
         trial_pick: false,
+        pick_observed: chrono::Utc::now(),
         started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
@@ -59,7 +60,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
     if o.record_shadow && o.readback {
         return Err("--record-shadow cannot be used with --readback".into());
     }
-    o.trial_pick = (o.record_shadow && o.dry || o.readback) && picks::enabled(home);
+    o.trial_pick = (o.record_shadow && o.dry && o.live || o.readback) && picks::enabled(home);
     Ok(o)
 }
 
@@ -143,6 +144,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             .and_then(|()| lock(&state))
     });
     o.read_at = Instant::now();
+    o.pick_observed = chrono::Utc::now();
     let held_by = public.then(|| hold_unpermitted(home, env, &mut o));
     o.started = Some(start);
     let result = match &held_lock {
@@ -170,15 +172,16 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         }
     };
     if o.trial_pick && row.get("waiting_pick").is_none() {
-        match picks::waiting(&state, (o.clock)()) {
-            Ok(pick) if o.readback => row["waiting_pick"] = pick,
-            Err(reason) => {
-                row["pick_state_error"] = json!(reason);
-                if o.readback {
+        if o.readback {
+            match picks::waiting(home, &state, (o.clock)()) {
+                Ok(waiting) => waiting.show(&mut row),
+                Err(reason) => {
+                    row["pick_state_error"] = json!(reason);
                     code = 2;
                 }
             }
-            _ => {}
+        } else {
+            picks::observe(&mut row, home, &state, o.pick_observed, o.clock, None);
         }
     }
     raise_no_progress(&mut row);

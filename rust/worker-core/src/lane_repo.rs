@@ -161,6 +161,29 @@ pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
     destination_before(repo, remote, None)
 }
 
+/// Check the repository identity and tool overrides required by the native batch runner.
+pub fn check_batch_origin(
+    destination: &RepoId,
+    repo: &str,
+    origin: &str,
+    admitted_origin: Option<&str>,
+    gh_repo: Option<&str>,
+    gh_host: Option<&str>,
+) -> Result<(), String> {
+    if destination.host.is_empty()
+        || destination.path != repo
+        || repo.split('/').count() != 2
+        || admitted_origin != Some(origin)
+        || gh_repo.is_some_and(|value| !value.is_empty())
+        || gh_host.is_some_and(|value| !value.is_empty() && value != destination.host)
+    {
+        return Err(
+            "native batch origin or tool repository differs from the admitted repository".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Verify every URL of the named remote within the remaining caller deadline.
 pub fn destination_before(
     repo: &Path,

@@ -13,24 +13,35 @@ use super::capacity::Cpu;
 use super::runtime::Options;
 use super::start_record::{append, records, starts_last_hour};
 use super::{canonical_host, places, same_host, sources, Env, HostFacts, Policy, Run, Task};
-use pg_worker_core::{feeder::live::Setting as LiveSetting, host_launch::feeder_off};
+use pg_worker_core::host_launch::feeder_off;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
+const SETTING: &str = ".config/plangraph/feeder-live.toml";
 /// How long after the first reading of a tick the spawner may still be started.
 const AGE_LIMIT: Duration = Duration::from_secs(60);
 
-/// The local permission and its feeder-specific limits.
-#[derive(Clone, Debug, PartialEq)]
-pub(super) struct Setting(LiveSetting);
+/// What a person allows on this computer.
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Setting {
+    live: bool,
+    /// The decision whose row permits real starts of this computer.
+    decision: Option<String>,
+    starts_per_hour: usize,
+    /// Writers at the same time, parked ones included.
+    writers: usize,
+    projects: Vec<String>,
+}
 
 /// An all-fields specimen for checking the published settings catalogue against the reader.
 #[cfg(test)]
 pub(crate) fn complete_live_setting() -> String {
-    toml::to_string(&LiveSetting {
+    toml::to_string(&Setting {
         live: true,
         decision: Some("D-1".into()),
         starts_per_hour: 4,
@@ -41,19 +52,45 @@ pub(crate) fn complete_live_setting() -> String {
 }
 
 impl Setting {
+    /// Require an explicit local setting with automatic starts disabled.
+    pub(super) fn require_trial(home: &Path) -> Result<(), &'static str> {
+        match Self::read(home) {
+            Err("setting_off") => Ok(()),
+            Err(reason) => Err(reason),
+            Ok(_) => Err("setting_live"),
+        }
+    }
+
     /// The setting that permits real starts, or why this computer is off.
     pub(super) fn read(home: &Path) -> Result<Self, &'static str> {
-        LiveSetting::read(home).map(Self)
+        let text =
+            std::fs::read_to_string(home.join(SETTING)).map_err(|error| match error.kind() {
+                std::io::ErrorKind::NotFound => "no_setting",
+                _ => "setting_unreadable",
+            })?;
+        let setting: Self = toml::from_str(&text).map_err(|_| "setting_invalid")?;
+        if !setting.live {
+            return Err("setting_off");
+        }
+        let named = setting
+            .decision
+            .as_deref()
+            .and_then(|id| id.strip_prefix("D-"))
+            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+        if !named {
+            return Err("no_decision");
+        }
+        Ok(setting)
     }
 
     /// The id of the decision this setting names.
     pub(super) fn decision(&self) -> &str {
-        self.0.decision.as_deref().unwrap_or_default()
+        self.decision.as_deref().unwrap_or_default()
     }
 
     /// The starts of the last hour and how many an hour may hold.
     pub(super) fn room(&self, rows: &[Value], now: i64) -> (usize, usize) {
-        (starts_last_hour(rows, now), self.0.starts_per_hour)
+        (starts_last_hour(rows, now), self.starts_per_hour)
     }
 
     /// Why the starts of the last hour leave no further one.
@@ -63,7 +100,7 @@ impl Setting {
 
     /// The live ceiling shared by selection and the final start check.
     fn writer_limit(&self, policy: &Policy, host: &str) -> Option<usize> {
-        super::writer_limit(host, policy).map(|listed| listed.min(self.0.writers))
+        super::writer_limit(host, policy).map(|listed| listed.min(self.writers))
     }
 
     /// Lower the active limit for selection, which counts parked writers separately.
@@ -89,7 +126,7 @@ impl Setting {
                 let key = item["key"].as_str().unwrap_or_default();
                 let listed = key
                     .split_once(':')
-                    .is_some_and(|(project, _)| self.0.projects.iter().any(|p| p == project));
+                    .is_some_and(|(project, _)| self.projects.iter().any(|p| p == project));
                 if !listed {
                     skipped.push(json!({"item_key":key,"reason":"project_not_listed"}));
                 }
@@ -157,7 +194,7 @@ pub(super) fn report(
     state: &Path,
     now: i64,
 ) -> Value {
-    let mut row = setting.map_or_else(|| json!({}), |setting| json!(setting.0));
+    let mut row = setting.map_or_else(|| json!({}), |setting| json!(setting));
     row["held_by"] = json!(held_by);
     row["starts_last_hour"] = json!(records(state).map(|rows| starts_last_hour(&rows, now)));
     row
@@ -279,7 +316,7 @@ impl Gate {
         row["computer"] = json!(self.computer);
         row["items"] = json!(items.iter().map(|item| &item.key).collect::<Vec<_>>());
         row["reason"] = json!(format!("{kind} with priority {priority}"));
-        row["decision"] = json!(self.setting.0.decision);
+        row["decision"] = json!(self.setting.decision);
         row["status_path"] = json!(status);
         row["estimate_tokens"] = json!(self.estimate_tokens);
         append(&self.state, row).map_err(|error| (error, true))
