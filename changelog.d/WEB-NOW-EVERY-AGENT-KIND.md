@@ -1,1 +1,1 @@
-- **WEB-NOW-EVERY-AGENT-KIND:** Page Now also lists agents that run without a spawner record (Claude, Codex, OpenCode, Gemini, agy), says which were started by hand and in which folder, and counts them beside the places.
+- **WEB-NOW-EVERY-AGENT-KIND:** Page Now also lists agents that run without a spawner record (Claude, Codex, OpenCode, Gemini, agy), says which were started by hand and in which folder, and counts them beside the places. A Claude job shows its worker's details in the same row when the PID and start time match.

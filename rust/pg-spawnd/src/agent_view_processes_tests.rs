@@ -10,6 +10,26 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+#[path = "agent_view_job_tests.rs"]
+mod jobs;
+
+/// A PID recycled across the command-line read supplies no process identity.
+#[test]
+fn a_process_that_changes_during_its_read_is_omitted() {
+    let mut start = 7;
+    let found = super::command(Path::new("process"), |path| {
+        match path.file_name()?.to_str()? {
+            "stat" => Some(format!("51 (worker) S 1 51 {}{start} 0", "0 ".repeat(16))),
+            "cmdline" => {
+                start = 8;
+                Some("claude\0".to_owned())
+            }
+            _ => None,
+        }
+    });
+    assert!(found.is_none(), "{found:?}");
+}
+
 const BOOT: f64 = 1_000_000.0;
 pub(super) const NOW: f64 = BOOT + 500.0;
 pub(super) const HERE: &str = "here";
