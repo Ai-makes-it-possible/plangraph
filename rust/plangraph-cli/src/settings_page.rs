@@ -5,7 +5,7 @@ use computer::Computer;
 use list::{Format, List, Source};
 use pg_worker_core::private_words::PrivateWords;
 use pg_worker_core::settings_receipt::REGISTRY;
-use previous::{lost, previous_rows, remember};
+use previous::{lost, previous_rows, registry_rows, remember, PriorLimit};
 use registry::Registry;
 use rows::{computers, public, row, unlisted, Row};
 use running::Services;
@@ -86,6 +86,7 @@ fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) ->
     );
     let registry = Registry::read(private_inventory, inputs.now, list.agents_stale_seconds);
     let previous = previous_rows(inputs.previous);
+    let prior_limits = registry_rows(&previous, computer.admission.as_ref());
     let mut rows = Vec::new();
     let mut faults = BTreeSet::new();
     for listed in &list.source {
@@ -97,16 +98,27 @@ fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) ->
                 let reason = "no agent list was published";
                 lost(&previous, source, reason, inputs.words, &mut rows);
             }
-        } else if file_rows(source, inputs, &computer, &services, &registry, &mut rows).is_none() {
-            faults.insert(format!("{}: could not be read", source.shown()));
-            report_only_rows(source, inputs, &services, &registry, None, &mut rows);
-            let reason = "the file could not be read";
-            lost(&previous, source, reason, inputs.words, &mut rows);
+        } else {
+            let leaves = file_rows(source, inputs, &computer, &services, &registry, &mut rows);
+            report_only_rows(
+                source,
+                inputs,
+                &services,
+                &registry,
+                leaves.as_deref(),
+                &prior_limits,
+                &mut rows,
+            );
+            if leaves.is_none() {
+                faults.insert(format!("{}: could not be read", source.shown()));
+                let reason = "the file could not be read";
+                lost(&previous, source, reason, inputs.words, &mut rows);
+            }
         }
     }
     rows.iter_mut().for_each(|row| row.mask(inputs.words));
     number_repeats(&mut rows);
-    remember(&mut rows, &previous);
+    remember(&mut rows, &previous, &prior_limits);
     let faults: Vec<String> = faults.iter().map(|f| inputs.words.mask(f)).collect();
     Some(json!({"schema":1,"generated_at":running::stamp(inputs.now),
         "settings":rows,"faults":faults}))
@@ -152,7 +164,7 @@ fn file_rows(
     services: &Services,
     registry: &Registry,
     rows: &mut Vec<Row>,
-) -> Option<()> {
+) -> Option<Vec<read::Leaf>> {
     let leaves = match location(source, inputs, computer).map(fs::read_to_string) {
         Some(Ok(text)) => read::leaves(source, &text, false)?,
         Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -201,8 +213,7 @@ fn file_rows(
             ));
         }
     }
-    report_only_rows(source, inputs, services, registry, Some(&leaves), rows);
-    Some(())
+    Some(leaves)
 }
 
 /// The publisher's data file; `None` where the tree has no list. Why there is none otherwise.
@@ -274,13 +285,14 @@ fn withdraw(out: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests;
 
-/// Include catalogued registry answers even when the publisher's file has lost their keys.
+/// Keep catalogued readings and unambiguous prior registry rows if their file keys are absent.
 fn report_only_rows(
     source: &Source,
     inputs: &Inputs,
     services: &Services,
     registry: &Registry,
     leaves: Option<&[read::Leaf]>,
+    prior_limits: &BTreeMap<String, PriorLimit<'_>>,
     rows: &mut Vec<Row>,
 ) {
     if source.file != REGISTRY {
@@ -291,7 +303,11 @@ fn report_only_rows(
         .flatten()
         .map(|leaf| leaf.key.as_slice())
         .collect();
-    for key in registry.keys().filter(|key| !present.contains(key)) {
+    let known: BTreeSet<_> = registry
+        .keys()
+        .chain(prior_limits.values().map(|limit| limit.key.as_slice()))
+        .collect();
+    for key in known.difference(&present).copied() {
         if let Some(entry) = source
             .entry(key)
             .filter(|entry| entry.not_a_setting.is_none())
@@ -300,7 +316,7 @@ fn report_only_rows(
                 continue;
             }
             if let Some(captured) = entry.matches(key) {
-                rows.push(row(
+                let mut limit = row(
                     source,
                     entry,
                     (key, &captured),
@@ -308,7 +324,11 @@ fn report_only_rows(
                     services,
                     inputs.words,
                     Some(registry),
-                ));
+                );
+                if leaves.is_none() && limit.running.is_some() {
+                    limit.reason = Some("the file could not be read".into());
+                }
+                rows.push(limit);
             }
         }
     }

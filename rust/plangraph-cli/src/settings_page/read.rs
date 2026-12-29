@@ -10,6 +10,7 @@ pub struct Leaf {
     pub key: Vec<String>,
     pub value: String,
     pub line: Option<usize>,
+    pub unsigned: Option<u64>,
 }
 
 /// Every key of `text`, or `None` where it cannot be parsed. With `commented`, an env example
@@ -79,6 +80,7 @@ fn one(value: &Value, path: &mut Vec<String>, text: &str, found: &mut Vec<Leaf>)
         key: path.clone(),
         value: shown,
         line,
+        unsigned: None,
     });
 }
 
@@ -161,6 +163,7 @@ fn json(
         key: path.clone(),
         value: shown,
         line: Some(line_at(text, at)),
+        unsigned: value.as_u64(),
     });
 }
 
@@ -187,6 +190,7 @@ fn env_leaves(text: &str, commented: bool) -> Vec<Leaf> {
                 key: vec![key.into()],
                 value: value.trim().trim_matches(['"', '\'']).into(),
                 line: Some(index + 1),
+                unsigned: None,
             });
         }
     }
@@ -212,6 +216,7 @@ fn unit_leaves(text: &str) -> Vec<Leaf> {
                     key,
                     value: value.trim().into(),
                     line: Some(index + 1),
+                    unsigned: None,
                 }),
             }
         }

@@ -1,12 +1,13 @@
 //! How full this computer is: what is in use on it, and how far the spawner's own gates let
 //! that use go. Every number that cannot be measured or looked up is null, never zero.
-use super::agent_view::read;
 use crate::{native_writer::DISK_FLOOR_GB, native_writer_policy as policy};
 use pg_worker_core::{
     disk_runtime::{disk_space, DiskSpace},
     host_probe::HostProbe,
     host_profile::HostProfile,
-    settings_receipt::Receipt,
+    host_projection::config_dir,
+    hosts::HostRegistry,
+    settings_receipt::{Receipt, FIELD, REGISTRY},
     work_disks,
 };
 use serde_json::{json, Value};
@@ -40,6 +41,7 @@ pub(super) struct Configured {
     registry: Value,
     name: Option<String>,
     row: Option<Value>,
+    receipt: Option<Receipt>,
     /// The trusted product checkout of the registry's `self`, where the host profiles are.
     checkout: Option<PathBuf>,
     /// The drive variables, asked for once although two sections read them.
@@ -48,24 +50,44 @@ pub(super) struct Configured {
 
 impl Configured {
     /// Read the registry that admission reads; a missing or broken one configures nothing.
-    pub(super) fn read(home: &Path) -> Self {
-        let config = set("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), PathBuf::from);
-        Self::read_from(home, &config, set("PLANGRAPH_HOST_NAME"))
+    pub(super) fn read(home: &Path, capture_receipts: bool) -> Self {
+        Self::read_from(
+            home,
+            &config_dir(home),
+            set("PLANGRAPH_HOST_NAME"),
+            capture_receipts,
+        )
     }
 
     /// `read` with the configuration folder and the host name that the variables would give.
-    pub(super) fn read_from(home: &Path, config: &Path, name: Option<String>) -> Self {
-        let registry = read(&config.join("plangraph/hosts.json")).unwrap_or_default();
+    pub(super) fn read_from(
+        home: &Path,
+        config: &Path,
+        name: Option<String>,
+        capture_receipts: bool,
+    ) -> Self {
+        let text = fs::read_to_string(config.join(REGISTRY)).unwrap_or_default();
+        let registry: Value = serde_json::from_str(&text).unwrap_or_default();
         let name = name.or_else(|| registry["self"].as_str().map(str::to_owned));
         let row = name
             .as_deref()
             .and_then(|name| policy::host_row(&registry, name))
             .cloned();
         let checkout = policy::trusted_checkout(&registry, home);
+        let receipt = capture_receipts
+            .then(|| {
+                let trusted = HostRegistry::from_json_str(&text).ok()?;
+                let row = row
+                    .as_ref()
+                    .filter(|row| row["id"] == trusted.self_host().id)?;
+                Receipt::registry(row, chrono::Utc::now().timestamp())
+            })
+            .flatten();
         Self {
             registry,
             name,
             row,
+            receipt,
             checkout,
             held: OnceLock::new(),
         }
@@ -140,19 +162,15 @@ fn memory(from: &Sources, _: &Early) -> Value {
     let gib = |mb: u64| tenth(mb as f64 / 1024.0);
     let probe = from.probe.as_ref();
     let total = probe.map(|probe| probe.mem_total_mb);
-    let load = from.host.row.as_ref().and_then(|row| {
-        let registry = &from.host.registry;
-        let own = policy::host_row(registry, registry["self"].as_str()?)?;
-        (own["id"] == row["id"])
-            .then(|| Receipt::registry(row, chrono::Utc::now().timestamp()))
-            .flatten()
-    });
-    json!({
+    let mut result = json!({
         "used":probe.map(|p| gib(p.mem_total_mb.saturating_sub(p.mem_available_mb))),
         "allowed":total.zip(floor).map(|(total, floor)| gib(total.saturating_sub(floor))),
         "total":total.map(gib),
-        "settings_load":load,
-    })
+    });
+    if let Some(receipt) = &from.host.receipt {
+        result[FIELD] = json!([receipt]);
+    }
+    result
 }
 
 /// The drive variables of a process that has none: the user manager's, else the profile's.
@@ -317,9 +335,9 @@ pub(super) fn enter(
         .unwrap_or_default();
     let settings = numbers
         .as_object_mut()
-        .and_then(|numbers| numbers.remove("settings_loads"));
+        .and_then(|numbers| numbers.remove(FIELD));
     if let Some(settings) = settings {
-        host["settings_loads"] = settings;
+        host[FIELD] = settings;
     }
     if disks.is_null() {
         let why = late

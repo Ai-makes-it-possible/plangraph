@@ -89,6 +89,20 @@ test("WEB-NEXT-SETTINGS: without the file the page says so", async ({ app, page 
   await expect(page.locator("main")).toContainText("No data about settings yet.")
 })
 
+test("a matching registry limit says what the computer read", async ({ app, page }) => {
+  app.files["settings.json"] = {
+    settings: [row("hosts.json#hosts.sample.caps.max_runs", {
+      name: "Runs at once on sample", file: "hosts.json", registry: true, seen_on: "sample",
+    })],
+  }
+  await app.open("#/settings?area=Places+and+limits")
+  const setting = page.getByTestId("setting")
+  await expect(setting.getByRole("img", { name: "Read by this computer" })).toBeVisible()
+  await setting.locator("summary").click()
+  await expect(setting.getByText("Read by this computer (sample)", { exact: true })).toBeVisible()
+  await expect(setting.getByText("Read by this computer: 3", { exact: true })).toBeVisible()
+})
+
 test("Differs opens groups of settings with the same name", async ({ app, page }) => {
   app.files["settings.json"] = { ...settings(), settings: [
     row("x.toml#first", { name: "Writers", in_force: "no", value: "3", running: "2" }),

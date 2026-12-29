@@ -1,1 +1,1 @@
-Settings shows the numeric limits each computer loaded from its registry and keeps each setting's last answer time when the computer goes quiet. The readings travel in the private inventory and appear only in Settings.
+Settings shows the numeric limits read from each computer's registry and keeps each setting's last answer time when the computer goes quiet. The readings travel in the private inventory and appear only in Settings.

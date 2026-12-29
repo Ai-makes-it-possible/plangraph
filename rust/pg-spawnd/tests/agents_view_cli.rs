@@ -30,6 +30,45 @@ fn listed<'a>(schema: &'a Value, lists: &[&str]) -> Vec<&'a str> {
     all
 }
 
+/// A complete admission entry, with explicit limits and an optional warm-up ramp.
+fn admission_host(id: &str, aliases: &[&str], floor: u64) -> Value {
+    json!({"id":id,"aliases":aliases,"transport":"local","os":"linux",
+        "state_dir":"/var/empty","caps":{"max_runs":99,"max_writers":1,
+            "max_seats":1,"max_sessions":1,"mem_floor_mb":floor},
+        "warmup":{"warmup_s":1,"ramp_mb":{"implement":512}},"session_mb":128,
+        "roles":["implement"],"repos":{}})
+}
+
+/// Run the inventory command with independent admission and overflow directories.
+fn receipt_command(home: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    command
+        .arg("agents-view")
+        .env_clear()
+        .env("HOME", home)
+        .env("HOSTNAME", "near")
+        .env("PATH", home)
+        .env("PLANGRAPH_AGENTS_PROC", home)
+        .env("XDG_CONFIG_HOME", home.join("admission"))
+        .env(
+            "PLANGRAPH_OVERFLOW_HOSTS",
+            home.join("routing/overflow.json"),
+        )
+        .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
+        .env("PLANGRAPH_SCRUB_WORDS", home.join("words"))
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "1");
+    command
+}
+
+/// The private inventory's path, relative to the collector's home.
+const STORED: &str = ".local/state/plangraph/agents-view.json";
+
+/// One persisted registry reading under the name the answering computer used.
+fn receipt(host: &str, at: i64, cap: &str, value: u64) -> Value {
+    json!({"file":"hosts.json","host":host,"at":at,
+        "values":[{"key":["hosts",host,"caps",cap],"value":value}]})
+}
+
 #[test]
 fn the_schema_accepts_the_real_output_and_a_silent_host_keeps_its_data() {
     let home = tempfile::tempdir().unwrap();
@@ -167,58 +206,44 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path();
     let registry = |floor| {
-        json!({"self":"near","hosts":[{
-            "id":"near","caps":{"mem_floor_mb":floor,"max_runs":99}
-        }]})
+        json!({"version":1,"self":"near",
+        "hosts":[admission_host("near", &[], floor)]})
     };
     put(path, "admission/plangraph/hosts.json", registry(1024));
-    put(path, "routing/hosts.json", registry(2048));
     fs::create_dir(path.join("state")).unwrap();
     fs::write(path.join("words"), "re:^near$\n").unwrap();
     let run = |flags: &[&str]| {
-        let result = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
-            .arg("agents-view")
-            .args(flags)
-            .env_clear()
-            .env("HOME", path)
-            .env("HOSTNAME", "near")
-            .env("PATH", path)
-            .env("PLANGRAPH_AGENTS_PROC", path)
-            .env("XDG_CONFIG_HOME", path.join("admission"))
-            .env(
-                "PLANGRAPH_OVERFLOW_HOSTS",
-                path.join("routing/overflow.json"),
-            )
-            .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
-            .env("PLANGRAPH_SCRUB_WORDS", path.join("words"))
-            .output()
-            .unwrap();
+        let result = receipt_command(path).args(flags).output().unwrap();
         assert!(result.status.success(), "{result:?}");
         serde_json::from_slice::<Value>(&result.stdout).unwrap()
     };
-    let first = run(&["--local", "--json", "--write"]);
+    let default = run(&["--local", "--json"]);
+    assert_eq!(default["hosts"][0]["host"], "[redacted]");
+    assert!(!default.to_string().contains("settings_loads"));
+    assert!(!default.to_string().contains("near"));
+    let first = run(&["--local", "--json", "--settings-receipts"]);
     assert_eq!(first["hosts"][0]["host"], "[redacted]");
-    let memory = |data: &Value| {
+    let limit = |data: &Value, suffix: &str| {
         data["settings_loads"]["near"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|load| {
-                load["values"][0]["key"] == json!(["hosts", "near", "caps", "mem_floor_mb"])
-            })
+            .find(|load| load["values"][0]["key"].as_array().unwrap().last().unwrap() == suffix)
             .unwrap()
             .clone()
     };
-    assert_eq!(memory(&first)["values"][0]["value"], 1024);
-    assert!(first["settings_loads"]["near"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|load| {
-            load["values"][0]["key"] == json!(["hosts", "near", "caps", "max_runs"])
-                && load["values"][0]["value"] == 99
-        }));
-    let previous = memory(&first)["at"].clone();
+    assert_eq!(limit(&first, "mem_floor_mb")["values"][0]["value"], 1024);
+    assert_eq!(limit(&first, "max_runs")["values"][0]["value"], 99);
+    let written = run(&["--local", "--json", "--write"]);
+    assert_eq!(keys(&written), ["generated_at", "hosts"]);
+    let stored = || serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap();
+    let previous = limit(&stored(), "implement")["at"].clone();
+    let mut changed = registry(2048);
+    changed["hosts"][0]["warmup"]["ramp_mb"] = json!({});
+    put(path, "admission/plangraph/hosts.json", changed);
+    run(&["--local", "--json", "--write"]);
+    assert_eq!(limit(&stored(), "implement")["at"], previous);
+    assert_eq!(limit(&stored(), "implement")["stale"], true);
     put(
         path,
         "admission/plangraph/hosts.json",
@@ -226,29 +251,119 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
             "id":"near","caps":{"max_runs":12}
         }]}),
     );
-    let changed = run(&["--local", "--json", "--write"]);
-    assert_eq!(memory(&changed)["at"], previous);
-    assert_eq!(memory(&changed)["stale"], true);
-    fs::remove_file(path.join("admission/plangraph/hosts.json")).unwrap();
-    let later = run(&["--local", "--json", "--write"]);
-    assert_eq!(later["hosts"][0]["readable"], true);
-    assert_eq!(memory(&later)["at"], previous);
-    assert_eq!(memory(&later)["stale"], true);
-    let published = run(&["--publish"]);
-    assert!(!published.to_string().contains("settings_loads"));
-    assert!(!published.to_string().contains("near"));
+    let invalid = run(&["--local", "--json", "--settings-receipts"]);
+    assert_eq!(invalid["hosts"][0]["readable"], true);
+    assert!(invalid.get("settings_loads").is_none());
 }
 
 #[test]
 fn public_agent_schema_refuses_a_settings_receipt_field() {
-    let schema: Value = serde_json::from_str(include_str!(
-        "../../../src/plangraph/web/agents_schema.json"
-    ))
-    .unwrap();
-    let fields = listed(&schema, &["host_fields"]);
-    let accepts = |host: &Value| keys(host).iter().all(|key| fields.contains(key));
-    let mut row = json!({"host":"near","agents":[]});
-    assert!(accepts(&row));
-    row["settings_loads"] = json!([]);
-    assert!(!accepts(&row));
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::write(path.join("words"), "re:^near$\n").unwrap();
+    put(
+        path,
+        STORED,
+        json!({"hosts":[{"host":"near","readable":true,"agents":[]}],
+        "settings_loads":{"near":[{"file":"hosts.json","host":"near","at":20,
+            "values":[{"key":["hosts","near","caps","max_runs"],"value":1}]}]}}),
+    );
+    let result = receipt_command(path).arg("--publish").output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    let published: Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(keys(&published), ["generated_at", "hosts"]);
+    assert_eq!(published["hosts"][0]["host"], "[redacted]");
+    assert!(!published.to_string().contains("near"));
+}
+
+#[test]
+fn remote_history_uses_admission_names_and_rejects_future_answers() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::create_dir(path.join("state")).unwrap();
+    fs::write(path.join("words"), "").unwrap();
+    put(
+        path,
+        "routing/overflow.json",
+        json!({"hosts":{"former":{"ssh":"far.invalid","spawner_src":"/var/empty"}}}),
+    );
+    put(
+        path,
+        "admission/plangraph/hosts.json",
+        json!({"version":1,"self":"near","hosts":[
+            admission_host("near", &[], 1024), admission_host("far", &["former"], 1024)
+        ]}),
+    );
+    let now = chrono::Utc::now().timestamp();
+    put(
+        path,
+        STORED,
+        json!({"hosts":[],"settings_loads":{
+            "former":[receipt("former", now - 20, "max_runs", 9),
+                receipt("former", now - 30, "max_writers", 5)],
+            "far":[receipt("far", now + 3000, "max_writers", 100)]
+        }}),
+    );
+    let collect = |at| {
+        let reply = json!({"hosts":[{"readable":true,"agents":[]}],
+            "settings_loads":{"former":[receipt("former", at, "max_runs", 11)]}});
+        let script = format!("#!/bin/sh\n[ $# -gt 0 ] || exit 0\nprintf '%s' '{reply}'\n");
+        pg_worker_core::executable_test_support::write_ready_script(path, "ssh", &script);
+        let result = receipt_command(path).arg("--write").output().unwrap();
+        assert!(result.status.success(), "{result:?}");
+        serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap()
+    };
+    let future = collect(now + 3000);
+    let loads = |data: &Value| data["settings_loads"]["far"].clone();
+    assert!(future["settings_loads"].get("former").is_none());
+    assert_eq!(loads(&future)[0]["at"], now - 20);
+    assert_eq!(loads(&future)[0]["stale"], true);
+    assert_eq!(loads(&future)[1]["at"], now - 30);
+    let current = collect(now - 5);
+    assert_eq!(current["hosts"][1]["readable"], true);
+    assert_eq!(loads(&current)[0], receipt("far", now - 5, "max_runs", 11));
+    let mut retained = receipt("far", now - 30, "max_writers", 5);
+    retained["stale"] = true.into();
+    assert_eq!(loads(&current)[1], retained);
+}
+
+#[test]
+fn a_writer_reads_the_previous_inventory_under_the_write_lock() {
+    use pg_worker_core::lockfile::lock_private;
+    use std::{process::Stdio, thread, time::Duration};
+
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    fs::create_dir(path.join("state")).unwrap();
+    fs::write(path.join("words"), "").unwrap();
+    put(
+        path,
+        "admission/plangraph/hosts.json",
+        json!({"version":1,"self":"near","hosts":[
+            admission_host("near", &[], 1024), admission_host("far", &[], 1024)
+        ]}),
+    );
+    put(path, STORED, json!({"hosts":[]}));
+    let stored = path.join(STORED);
+    let lock = lock_private(&stored.with_extension("lock"), Duration::ZERO).unwrap();
+    let mut waiting = receipt_command(path)
+        .args(["--local", "--write"])
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    // Give the waiting collector a chance to finish measuring in an earlier clock second.
+    thread::sleep(Duration::from_millis(1500));
+    assert!(waiting.try_wait().unwrap().is_none());
+    let at = chrono::Utc::now().timestamp();
+    let answer = json!({"hosts":[],"settings_loads":{"far":[receipt("far", at, "max_runs", 11)]}});
+    pg_worker_core::run::record_io::atomic_write_private(&stored, answer.to_string().as_bytes())
+        .unwrap();
+    drop(lock);
+    assert!(waiting.wait().unwrap().success());
+    let inventory: Value = serde_json::from_slice(&fs::read(stored).unwrap()).unwrap();
+    assert_eq!(inventory["settings_loads"]["far"][0]["at"], at);
+    assert_eq!(
+        inventory["settings_loads"]["far"][0]["values"][0]["value"],
+        11
+    );
 }

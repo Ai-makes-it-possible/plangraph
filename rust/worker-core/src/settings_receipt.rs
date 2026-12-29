@@ -1,11 +1,13 @@
 //! Private evidence from the computer registry reader.
 
+use crate::hosts::HostRegistry;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
 pub const REGISTRY: &str = "hosts.json";
 pub const FIELD: &str = "settings_loads";
+pub const SSH_OPTION: &str = "--settings-receipts";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -76,12 +78,13 @@ impl Receipt {
         })
     }
 
-    /// A receipt is evidence only when its private envelope names the same computer.
-    pub fn decode(value: &Value, host: &str) -> Option<Self> {
+    /// Accept only readings from the named computer, dated no later than this collection.
+    pub fn decode(value: &Value, host: &str, now: i64) -> Option<Self> {
         let mut receipt: Self = serde_json::from_value(value.clone()).ok()?;
         if !crate::fleet_series::valid_host(host)
             || receipt.host != host
             || receipt.at <= 0
+            || receipt.at > now
             || receipt.file != REGISTRY
         {
             return None;
@@ -91,20 +94,30 @@ impl Receipt {
             .retain(|reading| registry_host(&receipt.file, &reading.key) == Some(host));
         (!receipt.values.is_empty()).then_some(receipt)
     }
+
+    /// Move a decoded receipt and all of its keys to the registry's current computer id.
+    pub fn resolved(mut self, registry: &HostRegistry) -> Option<Self> {
+        let id = &registry.resolve(&self.host)?.id;
+        self.host.clone_from(id);
+        for reading in &mut self.values {
+            reading.key.get_mut(1)?.clone_from(id);
+        }
+        Some(self)
+    }
 }
 
 /// Read the private envelope independently of the masked agent rows.
-pub fn inventory(data: &Value) -> impl Iterator<Item = Receipt> + '_ {
+pub fn inventory(data: &Value, now: i64) -> impl Iterator<Item = Receipt> + '_ {
     data[FIELD]
         .as_object()
         .into_iter()
         .flatten()
-        .flat_map(|(host, loads)| {
+        .flat_map(move |(host, loads)| {
             loads
                 .as_array()
                 .into_iter()
                 .flatten()
-                .filter_map(|value| Receipt::decode(value, host))
+                .filter_map(move |value| Receipt::decode(value, host, now))
         })
 }
 
@@ -149,12 +162,13 @@ mod tests {
             {"key":["hosts","far","caps","mem_floor_mb"],"value":1024},
             {"key":["hosts","near","caps","arbitrary"],"value":4}
         ]});
-        let own = Receipt::decode(&encoded, "near").unwrap();
+        let own = Receipt::decode(&encoded, "near", 20).unwrap();
         assert_eq!(own.values.len(), 1);
         assert_eq!(own.values[0].value, 512);
-        assert!(Receipt::decode(&encoded, "far").is_none());
+        assert!(Receipt::decode(&encoded, "far", 20).is_none());
+        assert!(Receipt::decode(&encoded, "near", 19).is_none());
         encoded["interval_seconds"] = 300.into();
-        assert!(Receipt::decode(&encoded, "near").is_none());
+        assert!(Receipt::decode(&encoded, "near", 20).is_none());
     }
 
     #[test]
@@ -170,7 +184,7 @@ mod tests {
             let encoded = json!({"file":"hosts.json","host":"near","at":20,"values":[
                 {"key":["hosts","near","caps","mem_floor_mb"],"value":invalid}
             ]});
-            assert!(Receipt::decode(&encoded, "near").is_none(), "{encoded}");
+            assert!(Receipt::decode(&encoded, "near", 20).is_none(), "{encoded}");
         }
     }
 }

@@ -29,7 +29,7 @@ pub(super) struct Row {
     pub(super) answered_at: Option<String>,
     /// The computer whose service said `running`: `in_force` holds for that one.
     pub(super) seen_on: Option<String>,
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(super) registry: bool,
 }
 
@@ -189,14 +189,23 @@ pub(super) fn row(
         row.report(services.env(name, default.as_deref(), entry.presence_only));
     } else if running.places {
         row.report(services.places(host.as_deref().unwrap_or_default()));
-    } else if let Some((mut report, host)) =
+    } else if let Some((host, at, value)) =
         registry.and_then(|registry| registry.answer(&source.file, key))
     {
-        if let Ok((value, _)) = &mut report {
-            *value = shown_value(value);
+        row.answered_at = Some(at);
+        if let Some(value) = value {
+            row.running = Some(shown_value(&value.to_string()));
+            loaded_on = Some(host);
+            if let Some(configured) = leaf.and_then(|leaf| leaf.unsigned) {
+                row.in_force = if configured == value { "yes" } else { "no" };
+            } else {
+                row.reason = Some("the file has no unsigned integer for this limit".into());
+            }
+        } else {
+            row.reason = Some("the computer's last registry answer is stale".into());
         }
-        row.report(report);
-        loaded_on = Some(host);
+    } else if from_registry {
+        row.reason = Some("the computer has no current registry reading".into());
     } else {
         row.reason = Some(UNREPORTED.into());
     }
@@ -210,16 +219,7 @@ pub(super) fn row(
         };
         row.seen_on = seen.map(|seen| public(words, seen));
     }
-    if loaded_on.is_some() && !entry.presence_only {
-        if let Some(running) = &row.running {
-            let configured = row.value.as_ref().or(row.default.as_ref());
-            row.in_force = if configured == Some(running) {
-                "yes"
-            } else {
-                "no"
-            };
-        }
-    } else {
+    if !from_registry {
         compare::judge(&mut row, running.systemd.as_deref(), services);
     }
     row.hide(entry.hidden);

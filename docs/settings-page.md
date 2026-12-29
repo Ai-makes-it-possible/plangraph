@@ -1,6 +1,6 @@
 # The page Settings
 
-The page `#/settings` shows which settings are in force. Its heading is available while
+The page `#/settings` shows which settings are in force and the registry limits read by each computer. Its heading is available while
 the data loads or when `settings.json` is unavailable. The wide layout has an area list with counts and the phone has an area selector. Differs opens first when it has rows. Otherwise the page starts in Places and limits. The address keeps the selected area. Search in the title row can find any area and shows results under their original areas and sections. On a phone the area selector is hidden during a search. The title row shows the publication age.
 
 Sections group IDs by computer, provider, model, policy part or source program. An area with more than five sections initially opens the first section. Areas with five or fewer initially open every section. Within a section, repeated names share a disclosure and keep their individual settings. The area reports how many running values are known. Rows mark in-force and differing values, and mark settings changed from their defaults. Byte counts use readable units in the summary. Open the setting for exact values, its status, scope, source and edit. When publication is off, a muted notice has an info button with the switch name. The profile language field is under Your profile and formats dates and numbers for the signed-in login.
@@ -17,7 +17,8 @@ cannot use it.
 
 The page says **Saved** when the Keeper has the request and **Waiting** with a link when the publisher
 finds its pull request. **In force** requires the source to hold the requested value and a fresh
-running-service report to confirm it. A refusal names its reason. Undo closes an open pull request
+running-service report to confirm it. A registry edit says **Read by this computer** when a
+fresh registry reading matches the requested number in the file. A refusal names its reason. Undo closes an open pull request
 and removes its verified event branch. When an undo or a newer save retires a proposal, the publisher
 keeps a branch with outside changes and finishes processing the request. If the pull request merged,
 undo proposes the previous value.
@@ -125,12 +126,17 @@ reports source availability on its charts.
 
 ## Registry load reports
 
-The resource collector reads each computer's numeric limits from its own admission registry.
+The resource collector reads each computer's numeric limits from its own validated admission registry.
 It reports unsigned whole numbers for the caps, session memory, and warm-up limits the
 registry contains. The publisher takes those readings from the private agent inventory and
 uses the verified export's catalogue to determine which rows and values to show. It masks
-computer names before writing Settings. The public agent inventory omits the private readings.
+computer names before writing Settings. Registry rows use **Read by this computer** to describe
+what the collector read. Admission would need to report its own effective limits to confirm
+what it applies. The public agent inventory omits the private readings.
 
 A receipt can give Settings a row even when the publisher's copy of the registry omits that
-key or computer. When a computer stops reporting a key, Settings shows Unknown and keeps the
-time that computer last reported that key.
+key or computer. A match or difference requires a fresh reading and an unsigned integer in
+the publisher's readable file for that key. Otherwise the comparison is **Not known**.
+When a computer stops reporting a key, Settings keeps the row and its last answer time.
+If the private inventory is unavailable, the last published document can supply this history
+for rows that still identify a single computer.

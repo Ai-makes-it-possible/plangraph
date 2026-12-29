@@ -36,10 +36,11 @@ pub(super) fn response_with_registry(
     let Some(entry) = data["hosts"].get(0).filter(|entry| entry.is_object()) else {
         return unavailable(host, "invalid_response");
     };
+    let now = chrono::Utc::now().timestamp();
     let loads = registry
         .into_iter()
         .flat_map(|registry| {
-            settings_receipt::inventory(&data)
+            settings_receipt::inventory(&data, now)
                 .filter_map(move |load| bind_load(load, host, registry))
         })
         .collect();
@@ -82,16 +83,10 @@ fn set_loads(entry: &mut Value, loads: Vec<Receipt>) {
     }
 }
 
-fn bind_load(mut load: Receipt, expected: &str, registry: &HostRegistry) -> Option<Receipt> {
-    let id = &registry.resolve(expected)?.id;
-    if *id != registry.resolve(&load.host)?.id {
-        return None;
-    }
-    load.host.clone_from(id);
-    for reading in &mut load.values {
-        reading.key[1].clone_from(id);
-    }
-    Some(load)
+/// Accept a reading only from the computer this route was meant to reach.
+fn bind_load(load: Receipt, expected: &str, registry: &HostRegistry) -> Option<Receipt> {
+    let load = load.resolved(registry)?;
+    (load.host == registry.resolve(expected)?.id).then_some(load)
 }
 /// A collector from before the list of disks sends none: a missing list like any other, named
 /// for an answer that was read or holds numbers.
@@ -197,18 +192,20 @@ pub(super) struct Computer {
     pub name: String,
     hostname: String,
     registry: Option<HostRegistry>,
+    admission: Option<HostRegistry>,
 }
 
 impl Computer {
     /// The name the registry beside the hosts file gives this computer (`self`); without a
     /// usable registry its host name.
-    pub(super) fn read(config: &Path, hostname: String) -> Self {
+    pub(super) fn read(config: &Path, hostname: String, admission: Option<HostRegistry>) -> Self {
         let registry = HostRegistry::load(&config.with_file_name("hosts.json")).ok();
         let saved = registry.as_ref().map(|registry| registry.self_host.clone());
         Self {
             name: saved.unwrap_or_else(|| hostname.clone()),
             hostname,
             registry,
+            admission,
         }
     }
 
@@ -232,7 +229,7 @@ impl Computer {
 
 /// Every other configured host, collected; `None` when there is no host configuration.
 pub(super) fn configured_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>> {
-    let registry = me.registry.clone();
+    let registry = me.admission.clone();
     hosts_from(
         read(config).map(|config| me.others(config)),
         move |host, cfg, timeout| remote_with_registry(host, cfg, timeout, registry.as_ref()),
