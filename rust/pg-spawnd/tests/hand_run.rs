@@ -66,15 +66,23 @@ impl Fixture {
 }
 
 #[test]
-fn writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
-    let fixture = Fixture::new();
+fn hand_started_writer_clone_reuses_its_leased_cargo_target() {
+    let fixture = detached_fixture();
     let marker = fixture.root.path().join("spawned");
     let writer = fixture.executable(
         "codex",
-        r#"printf '%s' "$CARGO_TARGET_DIR" > "$FIXTURE_MARKER""#,
+        r#"
+test "$CARGO_TARGET_DIR" = "$CARGO_BUILD_BUILD_DIR" || exit 2
+test "$CARGO_TARGET_DIR" != "$PLANGRAPH_CARGO_TARGET_DIR" || exit 3
+printf '%s' "$CARGO_TARGET_DIR" > "$HOME/target-path"
+if [ "$1" = resume ]; then
+    test -f "$CARGO_TARGET_DIR/warm"
+else
+    printf warm > "$CARGO_TARGET_DIR/warm"
+fi"#,
     );
     let local = fixture.checkout.join("rust/target");
-    for value in [None, Some(Path::new("")), Some(local.as_path())] {
+    for value in [Some(Path::new("")), Some(local.as_path())] {
         let output = fixture
             .command(value)
             .arg("--")
@@ -86,7 +94,7 @@ fn writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
         assert!(!marker.exists());
     }
     let output = fixture
-        .command(Some(&fixture.target))
+        .command(None)
         .arg("--")
         .arg(&writer)
         .output()
@@ -96,10 +104,37 @@ fn writer_refuses_missing_empty_or_checkout_local_target_before_spawn() {
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    let path = fixture.root.path().join("target-path");
+    let first = fs::read_to_string(&path).unwrap();
+    let target = Path::new(&first);
     assert_eq!(
-        fs::read_to_string(marker).unwrap(),
-        fixture.target.display().to_string()
+        target.parent(),
+        Some(fixture.target.with_file_name("cargo-target-pool").as_path())
     );
+    assert!(!pg_worker_core::cargo_pool::lease_file_path(target)
+        .unwrap()
+        .exists());
+    let output = fixture
+        .command(None)
+        .args(["--unit", "writer-fixture", "--result", "result", "--"])
+        .arg(&writer)
+        .arg("resume")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(fs::read_to_string(path).unwrap(), first);
+    assert!(!local.exists());
+    let output = fixture
+        .command(None)
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
+        .args(["--unit", "writer-fixture", "--result", "result", "--"])
+        .arg(&writer)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(fs::read_to_string(fixture.checkout.join("result"))
+        .unwrap()
+        .contains("0 bytes allowed"));
 }
 
 fn detached_fixture() -> Fixture {

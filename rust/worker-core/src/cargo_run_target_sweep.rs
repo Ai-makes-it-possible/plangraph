@@ -101,14 +101,13 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                     .and_then(|meta| meta.modified())
                     .unwrap_or(now);
                 let age = now.duration_since(stamp).unwrap_or_default();
-                let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, name);
-                if age < MISSING_GRACE && !cancelled {
+                if age < IDLE_GRACE && !sweep_runs::cancelled_target(state, name) {
                     report
                         .skipped
                         .push(format!("{} (idle grace)", dir.display()));
                     continue;
                 }
-                Some((lock, age, cancelled))
+                Some(lock)
             }
             #[cfg(target_os = "linux")]
             Sweep::Pressure(cleanup) => {
@@ -117,6 +116,11 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
             }
         };
         let policy = Policy::load()?;
+        #[cfg(target_os = "linux")]
+        let bound = bound_owner(&dir)?;
+        #[cfg(not(target_os = "linux"))]
+        let bound: Option<String> = None;
+        let name = bound.as_deref().unwrap_or(name);
         let owner = match scope.owner(name, &policy) {
             Ok(owner) => owner,
             Err(error) => {
@@ -134,18 +138,7 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
         }
         match scope {
             Sweep::Idle { state, apply, .. } => {
-                let (_lease, age, cancelled) = idle.expect("idle lease held");
-                let grace = if owner.known {
-                    TERMINAL_GRACE
-                } else {
-                    MISSING_GRACE
-                };
-                if age < grace && !cancelled {
-                    report
-                        .skipped
-                        .push(format!("{} (idle grace)", dir.display()));
-                    continue;
-                }
+                let _lease = idle.expect("idle lease held");
                 freed = freed.saturating_add(remove_idle(
                     &root,
                     &dir,

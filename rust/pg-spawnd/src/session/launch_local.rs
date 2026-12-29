@@ -237,8 +237,22 @@ pub(super) fn local(
         return Ok(0);
     }
     // Resolved before the durable "starting" row and the registration: a bad setting must fail the launch cleanly.
-    let (mut target_env, pin) = match cargo_env::launch_env(&paths.home, &std::env::current_dir()?)
-    {
+    let cargo = || {
+        if matches!(
+            args.role.rsplit('-').next(),
+            Some("writer" | "implement" | "fix")
+        ) && cargo_env::writer_checkout(Path::new(&args.cwd))
+        {
+            cargo_env::writer_slot(Path::new(&args.cwd)).map(|slot| (vec![], None, Some(slot)))
+        } else {
+            cargo_env::launch_env(
+                &paths.home,
+                &std::env::current_dir().map_err(|e| e.to_string())?,
+            )
+            .map(|(env, pin)| (env, pin, None))
+        }
+    };
+    let (mut target_env, pin, mut writer_slot) = match cargo() {
         Ok(env) => env,
         Err(error) => {
             log("refused", None);
@@ -279,7 +293,8 @@ pub(super) fn local(
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
@@ -288,8 +303,14 @@ pub(super) fn local(
         .env("FLEET_SESSION_NAME", &args.role)
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
-        .env_remove("FLEET_DEFER_RECORD")
-        .output();
+        .env_remove("FLEET_DEFER_RECORD");
+    let output = writer_slot
+        .as_mut()
+        .map_or(Ok(()), |slot| {
+            slot.configure(&mut command)?;
+            cargo_env::supervise(slot, lifecycle.id())
+        })
+        .and_then(|()| command.output());
     let output = match output {
         Ok(output) => output,
         Err(_) => {

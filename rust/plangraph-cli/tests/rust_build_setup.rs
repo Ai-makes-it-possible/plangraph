@@ -123,7 +123,7 @@ fn rust_build_env_refuses_unreadable_hand_writer_settings() {
     );
 }
 
-/// A shell loads the service's writer roots and uses a shared target outside its checkout.
+/// A writer shell needs a live lease before it can export a target.
 #[cfg(target_os = "linux")]
 #[test]
 fn rust_build_env_exports_the_hand_writer_pool() {
@@ -143,14 +143,10 @@ fn rust_build_env_exports_the_hand_writer_pool() {
                 })
             })
         };
-        let env = run(80 << 30).unwrap();
+        let error = run(80 << 30).unwrap_err();
         assert!(
-            env.contains(&format!("CARGO_TARGET_DIR={}", target.display())),
-            "{env:?}"
-        );
-        assert!(
-            env.contains(&format!("CARGO_BUILD_BUILD_DIR={}", target.display())),
-            "{env:?}"
+            error.to_string().contains("requires a live lease"),
+            "{error:?}"
         );
         let error = run(0).unwrap_err();
         assert!(
@@ -189,6 +185,9 @@ fn rust_build_env_exports_the_hand_writer_pool() {
             .env_remove("PLANGRAPH_ENV_FILE")
             .env_remove("PLANGRAPH_CARGO_TARGET_DIR")
             .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
+            .env_remove("PLANGRAPH_BUILD_DRIVE_POLICY")
+            .env_remove(pg_worker_core::cargo_build_target::PIN_ENV)
+            .env_remove(pg_worker_core::cargo_pool::WRITER_SLOT_ENV)
             .env_remove("PLANGRAPH_BUILD_MOUNTS");
     };
     let mut fixture = Command::new(std::env::current_exe().unwrap());
@@ -200,6 +199,34 @@ fn rust_build_env_exports_the_hand_writer_pool() {
     configure(&mut fixture);
     let output = fixture.output().unwrap();
     assert!(output.status.success(), "{output:?}");
+
+    let slot =
+        pg_worker_core::cargo_run_target::acquire_run_target(&target, "run-shell", 0).unwrap();
+    let pin = pg_worker_core::cargo_build_target::Placement::legacy(target.clone());
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_plangraph"));
+    cli.args(["rust-build", "env"]);
+    configure(&mut cli);
+    cli.env("CARGO_TARGET_DIR", &slot.path)
+        .env("CARGO_BUILD_BUILD_DIR", &slot.path)
+        .env(
+            pg_worker_core::cargo_build_target::PIN_ENV,
+            serde_json::to_string(&pin).unwrap(),
+        );
+    let output = cli.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires a live lease"));
+
+    pg_worker_core::cargo_pool::configure_writer_slot(&mut cli, &slot.path);
+    let output = cli.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let env = String::from_utf8(output.stdout).unwrap();
+    for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+        assert!(
+            env.lines()
+                .any(|line| line == format!("{key}={}", slot.path.display())),
+            "{env}"
+        );
+    }
 
     // The CLI entry point must also recognize the writer root and propagate admission refusal.
     use pg_worker_core::disk_pressure::{record, Limits};

@@ -276,6 +276,8 @@ doctests through Cargo. Preflight prints `HUNG <binary>::<test>` for a nextest
 `TIMEOUT` and fails the Rust check. The repository and preflight require a
 nonempty `# reason:` comment above any nextest timeout override.
 The Rust CLI preflight fixtures exercise the real target lease with a stub Cargo.
+Writer target fixtures also run Cargo in two checkouts and verify that a registry
+seed contributes dependencies while each checkout builds its own workspace crate.
 They check the inherited build settings, checkout toolchain pin, and train CLI
 staging before affected tests start.
 

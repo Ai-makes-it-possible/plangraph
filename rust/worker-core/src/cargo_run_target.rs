@@ -6,8 +6,8 @@
 use crate::{
     cargo_cache::{try_exclusive_lease, try_shared_lease},
     cargo_pool::{self, SlotLease},
-    cargo_pool_trim::{remove_guarded_if, slot_entry, slot_size},
-    disk_hygiene::{scan_children_until, Report},
+    cargo_pool_trim::{remove_guarded_if, slot_size},
+    disk_hygiene::Report,
 };
 use std::{
     ffi::OsStr,
@@ -16,6 +16,16 @@ use std::{
     process::Command,
     time::{Duration, SystemTime},
 };
+
+#[path = "cargo_run_seed.rs"]
+mod seed_units;
+#[cfg(target_os = "linux")]
+#[path = "cargo_writer_slot.rs"]
+mod writer_slot;
+#[cfg(target_os = "linux")]
+pub(crate) use writer_slot::bound_owner;
+#[cfg(target_os = "linux")]
+pub use writer_slot::WriterSlot;
 
 /// Directory-name prefix of a run's target in the pool root.
 pub const RUN_PREFIX: &str = "run-";
@@ -35,10 +45,8 @@ pub fn is_managed_run_target(dir: &Path) -> bool {
 
 const SEED_PREFIX: &str = ".seed-";
 const SEED_SUFFIX: &str = ".tmp";
-/// A target whose run record is gone is swept after this idle time.
-const MISSING_GRACE: Duration = Duration::from_secs(3600);
-/// A target of a terminal run (failed, stopped: resumable) is swept after this idle time.
-const TERMINAL_GRACE: Duration = Duration::from_secs(24 * 3600);
+/// Keep an idle target for a next round within this window.
+const IDLE_GRACE: Duration = Duration::from_secs(3600);
 /// Limit the logical artifact bytes replicated by any single seed.
 const MAX_SEED_BYTES: u64 = 4 << 30;
 
@@ -139,9 +147,21 @@ pub fn touch_run_target(dir: &Path) {
     }
 }
 
+pub(crate) fn last_used(dir: &Path) -> io::Result<SystemTime> {
+    fs::metadata(dir.join(STAMP))
+        .or_else(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                fs::metadata(dir)
+            } else {
+                Err(error)
+            }
+        })?
+        .modified()
+}
+
 /// Cargo's own build locks of `target`, all taken without waiting; `None` when one is held.
 #[cfg(unix)]
-fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
+pub(crate) fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
     use crate::cargo_cache::CacheLease;
     let mut held = Vec::new();
     for profile in ["debug", "release"] {
@@ -168,7 +188,7 @@ pub(crate) fn is_cargo_build_lock(name: &std::ffi::OsStr) -> bool {
 
 /// Refuse operations requiring Cargo's locks where the target pool has no lease support.
 #[cfg(not(unix))]
-fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
+pub(crate) fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
     None
 }
 
@@ -176,6 +196,13 @@ fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>>
 /// The primary is pinned with a shared lease so a concurrent spawn can still take its lease.
 /// Cargo's own output locks exclude builds while the snapshot is measured and copied.
 fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
+    let Some(home) = std::env::var_os("CARGO_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
+    else {
+        return false;
+    };
+    let registry = home.join("registry/src");
     let mut sources: Vec<(SystemTime, PathBuf)> = cargo_pool::existing_pool_slots(primary)
         .into_iter()
         .filter(|slot| !cargo_pool::is_review_slot(slot))
@@ -200,20 +227,23 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         let Some(_cargo_locks) = hold_cargo_locks(&source) else {
             continue;
         };
-        let mut left = budget.min(MAX_SEED_BYTES);
-        let mut within_budget = |bytes: u64| {
-            let Some(remaining) = left.checked_sub(bytes) else {
-                return false;
-            };
-            left = remaining;
-            true
+        let Ok(entries) = seed_units::entries(&source, &registry) else {
+            continue;
         };
-        if scan_children_until(&source, &mut within_budget, slot_entry).is_err() {
+        let mut left = budget.min(MAX_SEED_BYTES);
+        if entries.is_empty()
+            || !entries.iter().all(|entry| {
+                slot_size(&source.join(entry))
+                    .ok()
+                    .and_then(|bytes| left.checked_sub(bytes))
+                    .is_some_and(|remaining| {
+                        left = remaining;
+                        true
+                    })
+            })
+        {
             continue;
         }
-        let Ok(entries) = seed_entries(&source) else {
-            continue;
-        };
         let Ok(scratch) = crate::run::record_io::private_temp_dir(root, SEED_PREFIX, SEED_SUFFIX)
         else {
             continue;
@@ -225,7 +255,9 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
             .into_iter()
             .any(|flag| {
                 Command::new("cp")
+                    .current_dir(&source)
                     .arg("-a")
+                    .arg("--parents")
                     .args(flag)
                     .arg("--")
                     .args(&entries)
@@ -266,18 +298,6 @@ fn seed_scratch_dirs(root: &Path) -> Vec<PathBuf> {
         })
         .map(|entry| entry.path())
         .collect()
-}
-
-/// List the reusable contents of the slot while its lease is held.
-fn seed_entries(source: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut paths = Vec::new();
-    for entry in fs::read_dir(source)? {
-        let entry = entry?;
-        if slot_entry(&entry)? {
-            paths.push(entry.path());
-        }
-    }
-    Ok(paths)
 }
 
 /// Remove a private run target while its lease still excludes a concurrent resume.
@@ -331,6 +351,10 @@ fn remove_idle_target(
     apply: bool,
     journal: (Option<&Path>, Option<&Path>, &str),
 ) -> io::Result<bool> {
+    #[cfg(target_os = "linux")]
+    let checkout = writer_slot::bound_checkout(path)?;
+    #[cfg(target_os = "linux")]
+    let journal = (checkout.as_deref().or(journal.0), journal.1, journal.2);
     let mut cargo_locks = None;
     remove_guarded_if(root, path, apply, journal, |target| {
         if !crate::cargo_pool_trim::target_has_no_references(target) {
@@ -340,6 +364,32 @@ fn remove_idle_target(
         cargo_locks = hold_cargo_locks(target);
         cargo_locks.is_some()
     })
+}
+
+/// A cap reclamation holds the target lease and observes the normal owner and reference guards.
+#[cfg(target_os = "linux")]
+pub(crate) fn evict_idle(path: &Path, state: &Path) -> io::Result<bool> {
+    let name = path
+        .file_name()
+        .and_then(OsStr::to_str)
+        .ok_or_else(|| io::Error::other("invalid Cargo run target"))?;
+    let policy = crate::cleanup_policy::Policy::load()?;
+    let bound = bound_owner(path)?;
+    let owner = crate::sweep_runs::target_run_ownership(
+        state,
+        bound.as_deref().unwrap_or(name),
+        None,
+        &policy,
+    )?;
+    if owner.active || owner.protected {
+        return Ok(false);
+    }
+    remove_idle_target(
+        path.parent().expect("run target has a parent"),
+        path,
+        true,
+        (owner.repo.as_deref(), Some(state), "cargo-host-cap"),
+    )
 }
 
 #[path = "cargo_run_target_sweep.rs"]

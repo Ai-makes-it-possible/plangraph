@@ -21,6 +21,8 @@ pub use crate::cargo_pool_telemetry::{
 
 #[path = "cargo_pool_command.rs"]
 mod command;
+#[cfg(target_os = "linux")]
+pub use crate::cargo_pool_trim::admit_writer;
 pub use command::{busy_slots, configure_build_command, configure_build_command_at, host_cores};
 
 pub use crate::cargo_pool_trim::{enforce_pool_cap, enforce_review_slots};
@@ -71,6 +73,17 @@ impl SlotLease {
     /// True when the slot is held exclusively, false for the shared lease of the primary.
     pub fn exclusive(&self) -> bool {
         self.lease_file.is_some()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn lock_file(&self) -> io::Result<fs::File> {
+        self._flock.file().try_clone()
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn hand_off(&mut self) {
+        self._flock.leave_locked_on_close();
+        self.lease_file = None;
     }
 }
 
@@ -511,6 +524,38 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
         .ok()
         .flatten()
         .map(|record| (index, record)))
+}
+
+/// The target explicitly handed off by a writer launcher.
+pub const WRITER_SLOT_ENV: &str = "PG_WRITER_CARGO_LEASE";
+
+/// Pass the writer's reserved target to Cargo and child tools.
+pub fn configure_writer_slot(command: &mut std::process::Command, target: &Path) {
+    command
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_BUILD_BUILD_DIR", target)
+        .env(WRITER_SLOT_ENV, target);
+}
+
+/// Locate the live writer lease explicitly inherited from a launcher.
+#[cfg(target_os = "linux")]
+pub fn inherited_writer_slot(primary: &Path) -> io::Result<Option<(PathBuf, SlotLeaseRecord)>> {
+    let Some(path) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if std::env::var_os(WRITER_SLOT_ENV).as_deref() != Some(path.as_os_str())
+        || !path.is_absolute()
+        || !crate::cargo_run_target::is_managed_run_target(&path)
+    {
+        return Ok(None);
+    }
+    let Some((_, record)) = slot_lease(primary, &path)? else {
+        return Ok(None);
+    };
+    if path.is_symlink() || crate::cargo_cache::try_shared_lease(&path)?.is_some() {
+        return Ok(None);
+    }
+    Ok(Some((path, record)))
 }
 
 /// Read each pool slot's lease record in slot order, with missing or unreadable records as None.

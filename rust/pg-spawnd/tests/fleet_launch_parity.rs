@@ -157,6 +157,7 @@ fn check(launcher: &sandbox::Launcher) {
         restart::check(launcher);
         refusals::check_cargo_target(launcher);
         refusals::check_cargo_target_reaches_the_child(launcher);
+        refusals::check_writer_cargo_target_reuse(launcher);
         records::check_router_prompt(launcher);
         records::check_batch_prompt(launcher);
         check_leading_dash_prompt(launcher);

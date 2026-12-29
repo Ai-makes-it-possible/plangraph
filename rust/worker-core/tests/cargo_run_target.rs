@@ -17,9 +17,72 @@ use std::{
 #[path = "cargo_run_target/idle_sweep.rs"]
 mod idle_sweep;
 
+const DEP: &str = "debug/build/dep/01234567/out/libdep.rlib";
+
 fn warm(slot: &Path) {
-    fs::create_dir_all(slot.join("debug/deps")).unwrap();
-    fs::write(slot.join("debug/deps/libdep.rlib"), "compiled").unwrap();
+    let unit = slot.join("debug/build/dep/01234567");
+    let home = std::env::var_os("CARGO_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cargo")
+        });
+    fs::create_dir_all(unit.join("fingerprint")).unwrap();
+    fs::create_dir_all(unit.join("out")).unwrap();
+    fs::write(slot.join(DEP), "compiled").unwrap();
+    fs::write(
+        unit.join("out/dep.d"),
+        format!(
+            "dep: {}/registry/src/fixture/dep-0.1/src/lib.rs\n",
+            home.display()
+        ),
+    )
+    .unwrap();
+}
+
+#[test]
+fn seeding_two_clones_never_transfers_workspace_artifacts() {
+    use std::process::Command;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("pool-source");
+    let checkout = |name: &str| {
+        let path = tmp.path().join(name);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(
+            path.join("Cargo.toml"),
+            "[package]\nname = 'seed-fixture'\nversion = '0.0.0'\nedition = '2021'\n[dependencies]\nmemchr = '=2.8.3'\n",
+        )
+        .unwrap();
+        fs::write(
+            path.join("src/main.rs"),
+            format!("fn main() {{ assert_eq!(memchr::memchr(b'x', b\"x\"), Some(0)); println!({name:?}); }}"),
+        )
+        .unwrap();
+        path
+    };
+    let build = |checkout: &Path, target: &Path| {
+        let output = Command::new(env!("CARGO"))
+            .args(["run", "--offline", "--quiet"])
+            .env("CARGO_TARGET_DIR", target)
+            .env("CARGO_BUILD_BUILD_DIR", target)
+            .current_dir(checkout)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let first = checkout("first");
+    let second = checkout("second");
+    assert_eq!(build(&first, &primary), "first\n");
+    let a = acquire_run_target(&primary, "run-first", u64::MAX).unwrap();
+    let b = acquire_run_target(&primary, "run-second", u64::MAX).unwrap();
+    for slot in [&a, &b] {
+        assert!(!slot.path.join("debug/seed-fixture").exists());
+        assert!(!slot.path.join("debug/build/seed-fixture").exists());
+        assert!(slot.path.join("debug/build/memchr").exists());
+    }
+    assert_eq!(build(&first, &a.path), "first\n");
+    assert_eq!(build(&second, &b.path), "second\n");
 }
 
 #[test]
@@ -68,8 +131,8 @@ fn nested_legacy_targets_are_neither_seeded_nor_trimmed_with_the_primary() {
     warm(&primary);
     warm(&legacy);
 
-    let run = acquire_run_target(&primary, "run-current", 8).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+    let run = acquire_run_target(&primary, "run-current", u64::MAX).unwrap();
+    assert!(run.path.join(DEP).is_file());
     assert!(!run.path.join("run-12345678").exists());
     cargo_pool::enforce_pool_cap(
         &primary,
@@ -79,8 +142,8 @@ fn nested_legacy_targets_are_neither_seeded_nor_trimmed_with_the_primary() {
         &mut Report::default(),
     )
     .unwrap();
-    assert!(legacy.join("debug/deps/libdep.rlib").is_file());
-    assert!(!primary.join("debug/deps/libdep.rlib").exists());
+    assert!(legacy.join(DEP).is_file());
+    assert!(!primary.join(DEP).exists());
 }
 
 /// Acquiring the checkout's Cargo lease leaves its Git status clean.
@@ -118,11 +181,8 @@ fn a_run_target_is_seeded_from_an_idle_slot_and_cold_without_one() {
     let primary = tmp.path().join("target");
     warm(&primary);
     let seeded = acquire_run_target(&primary, "run-a", u64::MAX).unwrap();
-    assert!(seeded.path.join("debug/deps/libdep.rlib").exists());
-    assert!(
-        primary.join("debug/deps/libdep.rlib").exists(),
-        "the seed stays"
-    );
+    assert!(seeded.path.join(DEP).exists());
+    assert!(primary.join(DEP).exists(), "the seed stays");
     let cold_root = tempfile::tempdir().unwrap();
     let cold = acquire_run_target(&cold_root.path().join("target"), "run-a", u64::MAX).unwrap();
     assert!(
@@ -166,7 +226,7 @@ fn the_seed_copy_skips_a_source_whose_lease_or_cargo_lock_is_held() {
     unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_UN) };
     drop(lock);
     let run = acquire_run_target(&primary, "run-free", u64::MAX).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").exists());
+    assert!(run.path.join(DEP).exists());
 }
 
 /// A primary-target seed and legacy spawn may hold shared leases at the same time.
@@ -178,7 +238,7 @@ fn seed_is_compatible_with_a_shared_primary_lease() {
     let _spawn = try_shared_lease(&primary).unwrap().unwrap();
 
     let run = acquire_run_target(&primary, "run-shared", u64::MAX).unwrap();
-    assert!(run.path.join("debug/deps/libdep.rlib").is_file());
+    assert!(run.path.join(DEP).is_file());
 }
 
 /// A large warm target is skipped even when a single run can afford to copy it.
@@ -187,7 +247,7 @@ fn seed_caps_the_bytes_copied_per_run() {
     let tmp = tempfile::tempdir().unwrap();
     let primary = tmp.path().join("target");
     warm(&primary);
-    fs::File::create(primary.join("debug/deps/oversized.rlib"))
+    fs::File::create(primary.join(DEP))
         .unwrap()
         .set_len(5 << 30)
         .unwrap();
@@ -365,7 +425,7 @@ fn terminal_protected_run_keeps_its_external_cargo_target() {
     for apply in [false, true] {
         let mut report = Report::default();
         sweep_at_for_tests(&primary, Some(&state), apply, now, &mut report).unwrap();
-        assert!(target.join("debug/deps/libdep.rlib").is_file());
+        assert!(target.join(DEP).is_file());
         assert!(report.actions.is_empty());
         assert!(report
             .skipped

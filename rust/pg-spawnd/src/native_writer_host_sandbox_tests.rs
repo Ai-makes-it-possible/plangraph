@@ -281,7 +281,11 @@ fn writer_and_fast_checks_use_admitted_build_target() {
             vars.get(std::ffi::OsStr::new("PLANGRAPH_CARGO_TARGET_DIR")),
             Some(&Some(pin.primary.as_os_str()))
         );
-        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+        for key in [
+            "CARGO_TARGET_DIR",
+            "CARGO_BUILD_BUILD_DIR",
+            pg_worker_core::cargo_pool::WRITER_SLOT_ENV,
+        ] {
             assert_eq!(
                 vars.get(std::ffi::OsStr::new(key)),
                 Some(&Some(own.as_os_str()))

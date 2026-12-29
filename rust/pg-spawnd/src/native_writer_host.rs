@@ -233,10 +233,9 @@ impl Host {
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
         command.current_dir(&self.cwd);
         settings.apply(&mut command, jobs);
+        pg_worker_core::cargo_pool::configure_writer_slot(&mut command, cargo_target);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
-            .env("CARGO_TARGET_DIR", cargo_target)
-            .env("CARGO_BUILD_BUILD_DIR", cargo_target)
             .args(["--json"])
             .args(model_args(&self.effort))
             .args(["-c", "approval_policy=never"])

@@ -156,7 +156,7 @@ impl RustBuild {
             .collect()
     }
 
-    /// Emit host build settings, including the admitted shared target in a hand-writer checkout.
+    /// Emit host build settings and the Cargo paths owned by a live writer launcher.
     pub fn env_for_directory(
         &self,
         home: &std::path::Path,
@@ -165,20 +165,28 @@ impl RustBuild {
         sample: impl FnOnce(&std::path::Path) -> std::io::Result<crate::disk_runtime::DiskSpace>,
     ) -> std::io::Result<Vec<String>> {
         #[cfg(target_os = "linux")]
-        if let Some(placement) =
-            crate::cargo_build_target::hand_writer_target(home, effective, sample)?
         {
-            let primary = placement.primary.as_path();
-            let value = primary
-                .to_str()
-                .filter(|value| !value.chars().any(char::is_control))
-                .ok_or_else(|| {
-                    std::io::Error::other("disk_low: shared Cargo target cannot be exported")
-                })?;
-            let mut lines = self.env_lines(Some(primary));
-            lines.push(format!("CARGO_TARGET_DIR={value}"));
-            lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
-            return Ok(lines);
+            if let Some(pin) = crate::cargo_build_target::inherited_pin()? {
+                pin.revalidate()?;
+                if let Some((target, _)) = crate::cargo_pool::inherited_writer_slot(&pin.primary)? {
+                    crate::disk_pressure::admit()?;
+                    let value = target
+                        .to_str()
+                        .filter(|value| !value.chars().any(char::is_control))
+                        .ok_or_else(|| {
+                            std::io::Error::other("leased Cargo target cannot be exported")
+                        })?;
+                    let mut lines = self.env_lines(Some(&pin.primary));
+                    lines.push(format!("CARGO_TARGET_DIR={value}"));
+                    lines.push(format!("CARGO_BUILD_BUILD_DIR={value}"));
+                    return Ok(lines);
+                }
+            }
+            if crate::cargo_build_target::hand_writer_target(home, effective, sample)?.is_some() {
+                return Err(std::io::Error::other(
+                    "writer Cargo target requires a live lease from pg-spawnd hand-run or session",
+                ));
+            }
         }
         #[cfg(not(target_os = "linux"))]
         let _ = (home, effective, sample);

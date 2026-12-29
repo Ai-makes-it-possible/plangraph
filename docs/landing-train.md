@@ -292,9 +292,10 @@ a dropped part.
 
 Run a hand-started train resolver from its worktree with
 `pg-spawnd hand-run --writer-model MODEL -- PROGRAM [ARGS ...]`. Install the
-managed Git hooks with `commit-msg --install-managed CHECKOUT`. Export `CARGO_TARGET_DIR` with the
-host's configured shared target before launching it. The launcher validates
-that setting before it starts the writer.
+managed Git hooks with `commit-msg --install-managed CHECKOUT`. The launcher
+holds an exclusive Cargo pool target for the writer and returns it to idle
+when the command ends. A later launch from the same checkout can reuse it.
+Run `plangraph rust-build env` inside the launcher to export the leased paths.
 
 Use `--review` for a foreground review. For a detached user unit, add
 `--unit NAME --result PATH` before `--`; review units also pass

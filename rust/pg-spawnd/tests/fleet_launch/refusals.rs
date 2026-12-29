@@ -346,3 +346,66 @@ pub fn check_cargo_target_reaches_the_child(launcher: &Launcher) {
             .unwrap()
     );
 }
+
+/// The session launcher releases its writer lease while retaining the checkout's warm slot.
+pub fn check_writer_cargo_target_reuse(launcher: &Launcher) {
+    let s = Sandbox::new(launcher);
+    let git = pg_worker_core::git_test_support::command(&s.path("work"))
+        .args(["init", "-q"])
+        .output()
+        .unwrap();
+    assert!(git.status.success(), "{git:?}");
+    let primary = s.path("data-drive/cargo-target");
+    let launch = || {
+        let out = s
+            .launch("writer")
+            .env("PLANGRAPH_CARGO_TARGET_DIR", &primary)
+            .env_remove("CARGO_TARGET_DIR")
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(0), "{}", s.normalize(&out.stderr));
+        s.json("child.json")["cargo_target"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let first = launch();
+    let target = std::path::Path::new(&first);
+    assert_eq!(
+        target.parent(),
+        Some(primary.with_file_name("cargo-target-pool").as_path())
+    );
+    let marker = target.join("warm");
+    fs::write(&marker, b"fixture").unwrap();
+    for round in 0..2 {
+        if round == 1 {
+            assert_eq!(launch(), first);
+        }
+        let try_lease = || pg_worker_core::cargo_cache::try_exclusive_lease(target).unwrap();
+        assert!(
+            try_lease().is_none(),
+            "the detached session still owns the target"
+        );
+        let runs = s.path("xdg/plangraph/runs");
+        for entry in fs::read_dir(runs).unwrap() {
+            let path = entry.unwrap().path().join("record.json");
+            let mut row: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            row["status"] = json!("completed");
+            pg_worker_core::run::record_io::atomic_write_private(
+                &path,
+                &serde_json::to_vec(&row).unwrap(),
+            )
+            .unwrap();
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while try_lease().is_none() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "session did not release target"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+    }
+    assert!(marker.exists());
+}

@@ -161,7 +161,9 @@ pub(super) fn run_at(
             None,
             serde_json::Value::Null,
         );
-        if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
+        if let Some(slot) = super::target::Held::from_writer(&pin.primary)? {
+            Some(slot)
+        } else if let Some(slot) = super::target::Held::from_supervisor(&pin.primary)? {
             Some(slot)
         } else {
             lease_slot(root, pin, head, wait)

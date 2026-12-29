@@ -15,6 +15,54 @@ use std::{
     time::Instant,
 };
 
+/// Capacity counts live writer bytes and reclaims the oldest idle target.
+#[cfg(target_os = "linux")]
+#[test]
+fn writer_binding_survives_trim_and_releases_terminal_capacity() {
+    use pg_worker_core::{
+        cargo_build_target::Placement, cargo_pool::admit_writer,
+        cargo_run_target::acquire_run_target,
+    };
+
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("cargo-target");
+    let state = tmp.path().join("state");
+    let pin = Placement::legacy(primary.clone());
+    let run = acquire_run_target(&primary, "run-live", 0).unwrap();
+    fs::write(run.path.join("live"), vec![0; 8192]).unwrap();
+    let error = admit_writer(&pin, &state, 4096).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::StorageFull);
+    assert!(error.to_string().contains("4096 bytes allowed"));
+
+    let slot = pool_slots(&primary, 2).unwrap().pop().unwrap();
+    for dir in [&primary, &slot] {
+        fs::create_dir_all(dir).unwrap();
+        fs::write(dir.join("idle"), vec![0; 4096]).unwrap();
+    }
+    for path in [&slot, &slot.join("idle")] {
+        fs::File::open(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+    }
+    pg_worker_core::disk_runtime::test_support::with_current_process(|| {
+        let (_guard, _) = admit_writer(&pin, &state, 16384).unwrap();
+        assert!(!slot.join("idle").exists());
+        assert!(primary.join("idle").exists());
+        assert!(run.path.join("live").exists());
+        drop(_guard);
+
+        let path = run.path.clone();
+        let reader = fs::File::open(path.join("live")).unwrap();
+        drop(run);
+        assert!(admit_writer(&pin, &state, 4096).is_err());
+        assert!(path.is_dir());
+        drop(reader);
+        admit_writer(&pin, &state, 4096).unwrap();
+        assert!(!path.exists());
+    });
+}
+
 /// If a descendant still has a build artifact open after fast checks, retain the target for hygiene.
 #[cfg(target_os = "linux")]
 #[test]

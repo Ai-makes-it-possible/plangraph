@@ -1,5 +1,5 @@
 //! Admission to warm and temporary Cargo targets for fast checks.
-use super::{state_dir, MountGuard, Result, POOL_BUSY};
+use super::{state_dir, Held, MountGuard, Result, POOL_BUSY};
 use pg_worker_core::cargo_pool;
 use std::{
     io,
@@ -9,6 +9,29 @@ use std::{
 
 const SLOT_RETRY_INTERVAL: Duration = Duration::from_millis(200);
 const SLOT_WAIT_ERROR: &str = "PG_FAST_CHECK_SLOT_WAIT_S must be whole seconds from 0 to 7200";
+
+impl Held {
+    /// A writer build already has a live lease held by its launcher.
+    pub(in crate::fast_checks) fn from_writer(primary: &Path) -> Result<Option<Self>> {
+        #[cfg(target_os = "linux")]
+        return cargo_pool::inherited_writer_slot(primary)
+            .map(|slot| {
+                slot.map(|(path, record)| Self {
+                    path,
+                    primary: primary.to_path_buf(),
+                    slot_index: 0,
+                    run_id: record.run_id,
+                    _lease: None,
+                })
+            })
+            .map_err(|error| error.to_string());
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = primary;
+            Ok(None)
+        }
+    }
+}
 
 /// Validate a caller-supplied queue wait or use the standard receipt wait.
 pub(in crate::fast_checks) fn slot_wait(value: Option<&str>) -> Result<Duration> {

@@ -211,7 +211,14 @@ fn dry_run_counts_a_subtree_once_across_unit_and_profile_passes() {
         // Unit pass removes 400 of 1300; the profile fallback removes the rest of `debug` (600):
         // `release` (300) is what remains, and the loop stops there.
         // Run the shared trim with an isolated fixture. The pool's lease requires Unix.
-        trim_slot_to(&primary.canonicalize().unwrap(), 300, apply, &mut report).unwrap()
+        trim_slot_to(
+            &primary.canonicalize().unwrap(),
+            300,
+            apply,
+            None,
+            &mut report,
+        )
+        .unwrap()
     };
     assert_eq!(expected(true), 300);
     assert_eq!(expected(false), 300);

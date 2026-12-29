@@ -1,0 +1,1 @@
+Hand-started and managed writers lease a reusable target from the existing Cargo pool. New targets seed registry compiler units, and writer admission checks the host cap across pool and writer targets.

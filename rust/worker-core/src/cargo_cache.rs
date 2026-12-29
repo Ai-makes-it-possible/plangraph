@@ -217,7 +217,7 @@ pub(crate) fn expand_path_home(
 
 #[cfg(unix)]
 #[derive(Debug)]
-pub struct CacheLease(File);
+pub struct CacheLease(File, bool);
 #[cfg(unix)]
 impl CacheLease {
     /// Lock an already opened file without waiting.
@@ -229,6 +229,11 @@ impl CacheLease {
     pub(crate) fn file(&self) -> &File {
         &self.0
     }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn leave_locked_on_close(&mut self) {
+        self.1 = false;
+    }
 }
 
 #[cfg(unix)]
@@ -238,7 +243,9 @@ impl Drop for CacheLease {
         // Closing alone leaves the flock held if a concurrent fork inherited
         // this open file description before exec. End the reclaim lease now.
         // SAFETY: self owns the descriptor and reclaim has finished.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        if self.1 {
+            unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
+        }
     }
 }
 #[cfg(unix)]
@@ -418,7 +425,7 @@ fn try_lock_file(lease: File, mode: libc::c_int) -> io::Result<Option<CacheLease
     use std::os::fd::AsRawFd;
     // SAFETY: lease owns a valid descriptor; flock does not retain pointers.
     if unsafe { libc::flock(lease.as_raw_fd(), mode | libc::LOCK_NB) } == 0 {
-        return Ok(Some(CacheLease(lease)));
+        return Ok(Some(CacheLease(lease, true)));
     }
     let error = io::Error::last_os_error();
     if error.kind() == io::ErrorKind::WouldBlock {

@@ -113,16 +113,16 @@ counter differences. Run on an idle host to attribute those differences to the t
 The CLI workflow fixtures use `shlex` as a dev dependency to verify the
 quoting of pytest node IDs in `PYTEST_ADDOPTS`.
 
-The shared target cap defaults to 32 GiB per root. A valid
-`PLANGRAPH_CARGO_TARGET_CAP_GB` value takes precedence over the host file
-`cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default
-`~/.config/plangraph`). Both take a nonnegative GiB value. Above the cap, routine
-post-run trimming removes the oldest idle incremental sessions and stale
+Writer admission applies one 32 GiB default cap to pool and writer targets on
+the host, trims the oldest idle target first and reports used and allowed bytes
+if it cannot make room. `PLANGRAPH_CARGO_TARGET_CAP_GB` overrides
+`cargo-target-cap-gb` in `$XDG_CONFIG_HOME/plangraph` (default `~/.config/plangraph`).
+Both take nonnegative GiB values. Routine trimming removes the oldest idle sessions and stale
 `build/<crate>-<hash>` variants, keeping the newest compile unit and run unit per crate and profile.
 It stops at the cap. Candidates must be idle over one hour; recent, unknown and sole variants survive.
 `pg-disk-hygiene --repo` also checks the main checkout's own `rust/target` once
 idle for 24 hours, identified by Cargo's `CACHEDIR.TAG` or `.rustc_info.json`.
-The cap triggers reclamation. Protected artifacts may keep usage above it.
+Protected artifacts may keep usage above the cap.
 When the configured target moves, hygiene also checks the original
 `~/.cache/plangraph/cargo-target` and its pool with the same per-slot leases.
 The timer checks each candidate's owning path against process references and
@@ -670,9 +670,9 @@ that have sat idle alongside ready work for 15 minutes. Idle spans under
 different names for one host are joined through any intervening spans. Ticks
 consumed while the registry is unreadable interrupt idle coverage.
 
-Owned fast checks wait up to 900 seconds for a warm slot by default. Set
-`PG_FAST_CHECK_SLOT_WAIT_S` to 0 through 7200 whole seconds. Interactive checks
-without a wait setting can use a temporary target when warm slots are busy.
+Owned fast checks reuse a live slot passed by a writer launcher. Other owned
+checks wait up to 900 seconds by default (`PG_FAST_CHECK_SLOT_WAIT_S`, 0 to 7200 whole seconds).
+Interactive checks without a wait setting can use a temporary target when warm slots are busy.
 The shared Cargo pool uses CPU, memory and disk capacity. Admission records
 name the lock, holder PID and run. Final records include milliseconds waited.
 Dispatch applies each host's memory floor and load threshold, ranks eligible
