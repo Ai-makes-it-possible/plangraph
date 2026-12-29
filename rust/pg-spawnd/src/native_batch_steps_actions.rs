@@ -2,7 +2,7 @@
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 #[path = "native_batch_steps_vote.rs"]
-mod vote;
+pub(crate) mod vote;
 #[cfg(test)]
 #[path = "native_batch_steps_vote_tests.rs"]
 mod vote_tests;
@@ -269,7 +269,18 @@ impl Actions {
         } else {
             self.previous_review = None;
         }
-        native_writer::record_review(&mut self.record, run);
+        let recorded = self.record["reviews"].as_array().is_some_and(|history| {
+            history.iter().any(|row| {
+                row["run_id"] == run["run_id"]
+                    && row["head"] == run["head"]
+                    && row["review_base"] == self.record["review_base"]
+            })
+        });
+        if recorded {
+            self.record["review"] = run;
+        } else {
+            native_writer::record_review(&mut self.record, run);
+        }
     }
 
     /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
@@ -408,47 +419,51 @@ impl StepActions for Actions {
         let admission = self.vote_admission()?;
         let saved = admission
             .as_ref()
-            .and_then(|_| self.saved_vote_result(head, stamp));
+            .map_or(Ok(None), |_| self.saved_vote_result(head, stamp))?;
         let replayed = saved.is_some();
-        let run = match saved
+        let mut run = match saved
             .map(Ok)
             .unwrap_or_else(|| self.review_run(head, stamp))
         {
             Ok(run) => run,
-            Err(reason) => {
-                if let Some(common) = admission {
-                    let status = if reason.starts_with("base_stale:") {
-                        "base_stale"
-                    } else {
-                        "refused"
-                    };
-                    let vote = self.draft_vote(
-                        common,
-                        head,
-                        &json!({"head":head,"status":status,"reason":reason}),
-                    )?;
-                    self.publish_vote(vote)?;
-                }
-                return Err(reason);
-            }
+            Err(reason) if admission.is_none() => return Err(reason),
+            Err(reason) => json!({"head":head,"reason":reason,
+                "status":if reason.starts_with("base_stale:") {"base_stale"} else {"refused"}}),
         };
         let decision = Self::review_output(&run, head);
         if let Some(common) = admission {
-            let receipt = if replayed {
-                serde_json::from_value(self.record["batch_vote_review"]["vote"].clone())
-                    .map_err(|error| error.to_string())?
+            if run["batch_vote_published"] == true {
+                return Err(run["reason"].as_str().unwrap_or("review_running").into());
+            }
+            let mut receipt = if replayed {
+                self.replay_vote()?
             } else {
-                let receipt = self.draft_vote(common, head, &run)?;
-                if let Ok(output) = &decision {
+                self.draft_vote(common, head, &run)?
+            };
+            crate::result_owner::discard_checked_seats(&mut run);
+            if let Ok(output) = &decision {
+                if !replayed && receipt.common.state != "waiting" {
                     self.remember_vote(&output.review, stamp, &run, &receipt)?;
                 }
-                receipt
-            };
-            self.publish_vote(receipt)?;
-            if replayed && self.record["review"] == run {
-                return decision;
+            }
+            if receipt.common.state == "accepted" && !self.vote_basis_current(head)? {
+                receipt.common.state = "waiting".into();
+                receipt.common.reason = Some(vote::STALE_VOTE.into());
+            }
+            let published = vote::publish(&self.host.state, receipt)?;
+            let verdict = decision.as_ref().ok().map(|output| output.verdict);
+            let reason = published
+                .reason
+                .unwrap_or_else(|| "review vote did not accept".into());
+            if !matches!(
+                (published.state.as_str(), verdict),
+                ("accepted", Some(Verdict::Accept)) | ("refused", Some(Verdict::RequestChanges))
+            ) || reason == pg_worker_core::run::chain_record::VOTE_TOO_LARGE
+            {
+                return Err(reason);
             }
         }
+        crate::result_owner::discard_checked_seats(&mut run);
         let output = decision?;
         let id = &output.review;
         let verdict = output.verdict;
@@ -512,6 +527,7 @@ impl StepActions for Actions {
             ..Default::default()
         })?;
         self.clean_head(Some(head))?;
+        self.require_accepted_vote(head)?;
         self.record["review"] = accepted;
         if !native_writer::record_head_acceptance(&mut self.record, head) {
             return Err("accepted head has no native review seat evidence".into());
@@ -793,15 +809,9 @@ pub(in crate::native_writer_host) mod tests {
     /// What a test host runs in place of a review seat that accepts the requested head.
     #[test]
     fn accept_review_stand_in() {
-        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_none() {
-            return;
+        if std::env::var_os("PLANGRAPH_STAND_IN_REVIEW_HEAD").is_some() {
+            super::vote_tests::sealed_seat();
         }
-        let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
-        println!(
-            "{}",
-            json!({"run_id":"run-accept1","head":head,"verdict":"ACCEPT",
-                "text":"FIXED fixture.txt:1 - fixture finding\n"})
-        );
     }
 
     pub(in crate::native_writer_host) fn fixture(
@@ -811,6 +821,11 @@ pub(in crate::native_writer_host) mod tests {
         fs::create_dir_all(&run).unwrap();
         let repo = root.path().join("repo");
         fs::create_dir(&repo).unwrap();
+        pg_worker_core::git_test_support::host_registry(
+            &root.path().join("config"),
+            &repo,
+            root.path(),
+        );
         let remote = root.path().join("origin.git");
         git(
             root.path(),

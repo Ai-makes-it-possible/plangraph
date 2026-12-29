@@ -1,6 +1,53 @@
 //! Binding and serving provenance of a batch review vote.
 use super::*;
 
+pub const VOTE_TOO_LARGE: &str = "review_vote_too_large";
+
+pub(super) fn same_owner(host: &str, source: &str) -> bool {
+    host == source
+        || crate::hosts::HostRegistry::load(&crate::writer_hooks::host_registry()).is_ok_and(
+            |registry| {
+                registry
+                    .resolve(host)
+                    .zip(registry.resolve(source))
+                    .is_some_and(|(host, source)| host.id == source.id)
+            },
+        )
+}
+
+impl Receipt<Vote> {
+    /// Reserve provenance and the largest attempt and time before saving for replay.
+    pub fn bound_vote(&mut self, owner: &str) -> io::Result<()> {
+        let reserve = serde_json::to_vec(owner)?.len().max(65) + 64;
+        let fits = |vote: &Self| -> io::Result<bool> {
+            Ok((serde_json::to_vec(vote)?.len() + reserve) as u64 <= MAX_BYTES)
+        };
+        if !fits(self)? {
+            for reason in self
+                .common
+                .reason
+                .iter_mut()
+                .chain(self.detail.waiting.iter_mut().map(|seat| &mut seat.reason))
+            {
+                reason.truncate(reason.floor_char_boundary(80));
+            }
+        }
+        if !fits(self)? {
+            // The refusal carries no partial seat roster.
+            self.common.state = "refused".into();
+            self.common.reason = Some(VOTE_TOO_LARGE.into());
+            self.detail.seats.clear();
+            self.detail.waiting.clear();
+            self.detail.witnesses.clear();
+        }
+        validate(self, &self.common.writer_run_id)?;
+        if !fits(self)? {
+            return Err(io::Error::other(VOTE_TOO_LARGE));
+        }
+        Ok(())
+    }
+}
+
 /// Serving evidence accepted by the checked review result loader.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -82,6 +129,13 @@ impl Step for Vote {
                     && nonblank(&seat.served_model)
                     && exact_base(&seat.from)
                     && seat.through == self.head
+                    && seat.part.as_ref().is_none_or(|part| {
+                        let digest = |text: &str| text.len() == 64 && commit_id(text);
+                        self.basis["base"] == seat.from
+                            && (1..=part.total).contains(&part.index)
+                            && digest(&part.manifest_digest)
+                            && digest(&part.patch_digest)
+                    })
                     && match seat.verdict.as_str() {
                         "ACCEPT" | "REQUEST_CHANGES" => self.witnesses.contains_key(&seat.run_id),
                         "unwitnessed" => {
@@ -105,13 +159,10 @@ impl Step for Vote {
                         })
                 }
                 "refused" => self.waiting.is_empty(),
-                "waiting" => {
-                    !self.waiting.is_empty()
-                        && self
-                            .waiting
-                            .iter()
-                            .all(|seat| nonblank(&seat.seat) && nonblank(&seat.reason))
-                }
+                "waiting" => self
+                    .waiting
+                    .iter()
+                    .all(|seat| record::valid_run_id(&seat.seat) && nonblank(&seat.reason)),
                 _ => false,
             }
     }
@@ -126,26 +177,20 @@ pub fn trusted_review_vote(runs_dir: &Path, writer: &Value) -> io::Result<Option
         .as_str()
         .filter(|run| record::valid_run_id(run))
         .ok_or_else(|| io::Error::other("writer run id is invalid"))?;
-    let owner = if super::super::review_signal::is_origin_copy(writer) {
-        Some(
-            writer["host"]
-                .as_str()
-                .filter(|host| nonblank(host))
-                .ok_or_else(|| io::Error::other("writer run owner is missing"))?,
-        )
-    } else {
-        None
-    };
-    let file = open_vote(runs_dir, run);
-    let vote: Option<Receipt<Vote>> = decode_receipt(file, run, Some(owner))?;
-    let vote = vote.filter(|vote| !vote.detail.writer_families.is_empty());
+    let owner = writer["host"].as_str().filter(|host| nonblank(host));
+    let origin = super::super::review_signal::is_origin_copy(writer);
+    if origin && owner.is_none() {
+        return Err(io::Error::other("writer run owner is missing"));
+    }
     let head = writer["final_head"]
         .as_str()
-        .or(writer["head_sha"].as_str());
-    if vote.as_ref().is_some_and(|vote| match head {
-        Some(head) => vote.detail.head != head,
-        None => owner.is_none(),
-    }) {
+        .or(writer["head_sha"].as_str())
+        .filter(|head| commit_id(head))
+        .ok_or_else(|| io::Error::other("writer run has no current head"))?;
+    let file = open_vote(runs_dir, run);
+    let vote: Option<Receipt<Vote>> = decode_receipt(file, run, Some(owner.filter(|_| origin)))?;
+    let vote = vote.filter(|vote| !vote.detail.writer_families.is_empty());
+    if vote.as_ref().is_some_and(|vote| vote.detail.head != head) {
         return Err(io::Error::other("chain vote names another head"));
     }
     Ok(vote)

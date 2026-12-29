@@ -67,6 +67,7 @@ pub(super) fn run_review_stand_in(
     command
         .args(&argv[1..])
         .current_dir(&host.cwd)
+        .env("XDG_CONFIG_HOME", host.state.join("config"))
         .env("PLANGRAPH_STAND_IN_REVIEW_HEAD", head);
     let output = command.output().map_err(|error| error.to_string())?;
     if !output.status.success() {

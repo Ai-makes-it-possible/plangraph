@@ -408,10 +408,7 @@ impl Host {
                 )
             } else {
                 if checked != &writer["review_base"]
-                    || checked["head"] != head
-                    || checked["base"] != base
-                    || checked["observed_main"]
-                        != self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?
+                    || !self.review_basis_current(checked, head, base)?
                 {
                     return Ok(json!({"status":"base_stale", "head":head,
                     "reason":"base_stale: native review basis changed after preparation"}));
@@ -627,30 +624,28 @@ impl Host {
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
-            if let Some(group) = group {
-                let ids = review_group::run_ids(&group)?;
-                #[cfg(target_os = "linux")]
-                if writer["batch_steps_file"].is_string()
-                    && pg_worker_core::run::chain_record::read::<
-                        pg_worker_core::run::chain_record::Admission,
-                    >(&self.state, &self.run_id)
-                    .is_ok_and(|receipt| {
-                        receipt.is_some_and(|row| super::batch_services::launch_owned(&row.detail))
-                    })
-                {
-                    request["batch_vote_seat_run_ids"] = json!(ids);
-                }
+            #[cfg(target_os = "linux")]
+            if writer["batch_steps_file"].is_string() && checked.is_object() {
+                request["batch_writer"] = json!(self.run_id);
+                request["batch_basis"] = checked.clone();
+            }
+            if let Some(group) = &group {
+                let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],
                     "pending_replacement":group["pending_replacement"],
                     "seats":ids.iter().map(|id| json!({"run_id":id})).collect::<Vec<_>>(),
                     "replaced_run":group["replaced_run"]});
-                request["writer_families"] = json!(families);
-                request["python_src"] = json!(self.python_src);
             }
+            request["writer_families"] = json!(families);
+            request["python_src"] = json!(self.python_src);
             late_review::save_pending(&pending, &request)?;
-            let mut result = late_review::pending_result(&request);
+            let mut result = late_review::pending_result(
+                &self.state,
+                &request,
+                group.as_ref().unwrap_or(&record),
+            )?;
             if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
                     "{}; finisher launch failed: {error}",
@@ -690,6 +685,18 @@ impl Host {
         verdict["path"] = json!(path);
         Ok(verdict)
     }
+
+    pub(super) fn review_basis_current(
+        &self,
+        basis: &Value,
+        head: &str,
+        base: &str,
+    ) -> Result<bool, String> {
+        Ok(basis["head"] == head
+            && basis["base"] == base
+            && basis["observed_main"]
+                == self.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?)
+    }
 }
 pub(crate) fn review_record_verdict(
     state: &Path,
@@ -712,8 +719,13 @@ pub(super) fn scoped_review_record_verdict(
     paths: &[String],
     expected_leg: Option<&str>,
 ) -> Result<Value, String> {
-    let text = review_run_text(state, record)?;
-    scoped_review_answer_verdict(record, text, head, paths, expected_leg)
+    let mut checked = Value::Null;
+    let text = review_run_text(state, record, &mut checked)?;
+    let mut verdict = scoped_review_answer_verdict(record, text, head, paths, expected_leg)?;
+    if !checked.is_null() {
+        verdict["checked_seat"] = checked;
+    }
+    Ok(verdict)
 }
 
 /// Apply the native verdict checks to the answer already verified for this evaluation.
@@ -797,13 +809,23 @@ pub(super) fn printed_record(stdout: &str) -> Option<Value> {
         .filter(|record| record["run_id"].is_string() || record["seat_group"].is_string())
 }
 /// Verify registered review answers before applying the native decision checks.
-pub(crate) fn review_run_text(state: &Path, record: &Value) -> Result<String, String> {
+pub(crate) fn review_run_text(
+    state: &Path,
+    record: &Value,
+    checked: &mut Value,
+) -> Result<String, String> {
     if let Some(error) = record["review_binding_error"].as_str() {
         return Err(error.to_owned());
     }
     if crate::checked_run_result::requires_checked(record) {
-        return crate::result_owner::review_answer(state, record)
-            .map(|answer| crate::review_artifacts::with_sandbox_test_status(record, answer));
+        *checked = crate::result_owner::review_result(state, record)?;
+        let answer = checked["answer"]
+            .as_str()
+            .ok_or("checked review answer missing")?;
+        return Ok(crate::review_artifacts::with_sandbox_test_status(
+            record,
+            answer.into(),
+        ));
     }
     if let Some(tail) = record["rendered_review_answer"].as_str().or_else(|| {
         (record["overflow_remote"] == true)

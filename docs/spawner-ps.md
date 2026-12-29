@@ -89,7 +89,7 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
-The Linux batch review ships its vote via that owner page. The receiving daemon records the source host in `fetched_from`, and the trusted vote reader verifies it against the bound writer. The page carries the vote fields and guarded-path declarations. Sealed answers, prompts, raw streams, logs, environment and login files stay outside the lifecycle payload.
+Each lifecycle page carries a run’s chain receipts once, on its latest row in the page. Pages stay within the SSH byte limit even when receipts are large. The writer leaves space within the chain limit for `fetched_from`. The vote reader resolves the authenticated polling label and writer host through the same host registry. The payload contains the vote fields and guarded-path declarations. Sealed answers, prompts, raw streams, logs, environment and login files stay outside the lifecycle payload.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

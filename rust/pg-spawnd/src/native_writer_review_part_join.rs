@@ -18,9 +18,12 @@ pub(crate) fn verdict(
     writers: &[String],
 ) -> Result<Value, String> {
     let mut hydrated = group.clone();
+    let mut checked = std::collections::BTreeMap::new();
     if let Some(rows) = hydrated["seats"].as_array_mut() {
         for seat in rows {
-            crate::result_owner::hydrate_join(state, seat);
+            if let Some(result) = crate::result_owner::hydrate_join(state, seat) {
+                checked.insert(seat["run_id"].to_string(), result);
+            }
         }
     }
     let group = &hydrated;
@@ -46,6 +49,9 @@ pub(crate) fn verdict(
             &paths,
             record["chosen_leg"]["id"].as_str(),
         )?;
+        if let Some(result) = checked.remove(&seat["run_id"].to_string()) {
+            seat["checked_seat"] = result;
+        }
         let text = seat["text"].as_str().unwrap_or("");
         let retained = text
             .lines()

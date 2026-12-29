@@ -79,6 +79,7 @@ Native writers and batches publish startup cancellations, drive reservations,
 and startup refusals under the same lifecycle journal lock. This also applies
 when the cancellation arrives through the legacy projection command. A settled
 startup cancellation keeps its terminal receipt and stops further startup writes.
+Owner polling bounds lifecycle pages by serialized bytes and carries each run’s chain receipts once per page.
 
 A change to a run's chain records advances the run list cursor even when the
 run projection is unchanged.

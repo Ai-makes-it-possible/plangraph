@@ -9,7 +9,9 @@ pub fn owned(state: &Path, run: &str, controller: bool) -> serde_json::Map<Strin
             .map(|dir| dir.join("chain").join(T::FILE));
         // A host never serves an imported step as its own evidence.
         if let Some(value) = path
-            .and_then(|path| record_file::read_json(&path).ok())
+            .and_then(|path| record_file::read_bytes(&path).ok())
+            .filter(|bytes| bytes.len() as u64 <= MAX_BYTES)
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .filter(|value| value.get("fetched_from").is_none())
         {
             if let Ok(row) = serde_json::from_value::<Receipt<T>>(value.clone()) {

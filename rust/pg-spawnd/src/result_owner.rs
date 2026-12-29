@@ -231,15 +231,6 @@ pub(crate) fn local_bytes(state: &Path, observed: &Value) -> Result<Vec<u8>, Str
     load(state, &current, Attempt::AttemptId(attempt)).map_err(str::to_owned)
 }
 
-/// Read the admitted owner's answer using the private channel for an origin record.
-pub(crate) fn review_answer(state: &Path, observed: &Value) -> Result<String, String> {
-    let value = review_result(state, observed)?;
-    value["answer"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| "checked review answer missing".into())
-}
-
 /// Return the verified answer together with its admitted scope and serving witness.
 pub(crate) fn review_result(state: &Path, observed: &Value) -> Result<Value, String> {
     if is_origin_copy(observed) {
@@ -280,22 +271,38 @@ fn remote_result(observed: &Value) -> Result<Value, String> {
 }
 
 /// Hydrate the existing join evaluator without allowing a registered seat to fall back to a tail.
-pub(crate) fn hydrate_join(state: &Path, record: &mut Value) {
+pub(crate) fn hydrate_join(state: &Path, record: &mut Value) -> Option<Value> {
     if !crate::checked_run_result::requires_checked(record) {
         crate::review_health::retain_answer(state, record);
-        return;
+        return None;
     }
     let answer = if pg_worker_core::review_text::completed_seat(record) {
-        review_answer(state, record)
+        review_result(state, record)
     } else {
         Err("checked review is incomplete".into())
     };
     record["stdout_tail"] = Value::Null;
     match answer {
-        Ok(answer) => record["rendered_review_answer"] = json!(answer),
+        Ok(checked) => {
+            record["rendered_review_answer"] = checked["answer"].clone();
+            return Some(checked);
+        }
         Err(_) => {
             record["rendered_review_answer"] = Value::Null;
             record["review_status"] = json!("no_verdict");
+        }
+    }
+    None
+}
+
+/// Keep the checked envelope only for the caller evaluating this review.
+pub(crate) fn discard_checked_seats(result: &mut Value) {
+    if let Some(fields) = result.as_object_mut() {
+        fields.remove("checked_seat");
+    }
+    if let Some(seats) = result["seats"].as_array_mut() {
+        for seat in seats.iter_mut().filter_map(Value::as_object_mut) {
+            seat.remove("checked_seat");
         }
     }
 }

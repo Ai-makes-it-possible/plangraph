@@ -32,7 +32,7 @@ records the answer length and digest after the supervisor reads the artifact
 back. Retries clear the prior current reference. The installed queries continue
 to return run metadata.
 
-The batch vote producer reads the verified result with its scope and serving witness before publishing the receipt.
+The native verdict and batch vote use the same verified answer, scope and serving witness.
 
 ## Checked review owner wire
 

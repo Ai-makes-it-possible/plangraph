@@ -19,21 +19,12 @@ fn batch_vote_replays_a_saved_review_after_a_failed_write() {
         "review_dir":run.join("reviews"),"base_ref":"refs/heads/main",
     });
     lifecycle::publish(root.path(), &run.join("record.json"), &record).unwrap();
-    let items: Vec<_> = args
-        .items
-        .iter()
-        .map(|key| json!({"key":key,"revision":"r1"}))
-        .collect();
-    let epochs: serde_json::Map<_, _> = args
-        .items
-        .iter()
-        .map(|key| (key.clone(), json!(7)))
-        .collect();
     let admission: Receipt<Admission> = serde_json::from_value(json!({
         "schema":1,"batch_id":"fixture","writer_run_id":"run-fixture","repository":"demo/repo",
-        "time":chrono::Utc::now(),"attempt":1,"state":"admitted","items":items,
+        "time":chrono::Utc::now(),"attempt":1,"state":"admitted",
+        "items":[{"key":ITEMS[0],"revision":"r1"}],
         "claimant":"fixture","computer":"fixture","branch":"refs/heads/lane/fixture",
-        "base_commit":base,"epochs":epochs,"launch_claimed":args.items,
+        "base_commit":base,"epochs":{(ITEMS[0]):7},"launch_claimed":args.items,
     }))
     .unwrap();
     chain_record::write(root.path(), &admission).unwrap();
@@ -50,7 +41,7 @@ fn batch_vote_replays_a_saved_review_after_a_failed_write() {
     };
     let _stand_ins = super::super::test_seam::install(
         Some(node("turn_stand_in")),
-        Some(node("review_stand_in")),
+        Some(node("accept_review_stand_in")),
     );
     let mut actions = new_actions(record);
     let written = actions
@@ -59,31 +50,40 @@ fn batch_vote_replays_a_saved_review_after_a_failed_write() {
     let checks = actions.fast_checks(&written.head).unwrap();
     let path = run.join("chain/vote.json");
     fs::create_dir(&path).unwrap();
-    assert!(actions.review(&written.head, &checks.stamp).is_err());
+    let interrupted = actions.review(&written.head, &checks.stamp).unwrap_err();
     drop(actions);
     fs::remove_dir(&path).unwrap();
     let saved = pg_spawnd::record_file::read_json(&run.join("record.json")).unwrap();
-    assert!(saved["batch_vote_review"].is_object());
+    assert_eq!(
+        saved["batch_vote_review"]["vote"]["state"], "accepted",
+        "{interrupted}"
+    );
+    let checked = root.path().join("runs/run-accept1/checked-review-1.json");
+    assert!(checked.is_file());
+    let seat_record = checked.with_file_name("record.json");
+    let seat_bytes = fs::read(&seat_record).unwrap();
+    git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/main", &written.head],
+    );
+    {
+        let _unavailable = super::super::test_seam::install(None, Some(vec!["false".into()]));
+        assert!(new_actions(saved.clone())
+            .review(&written.head, &checks.stamp)
+            .is_err());
+    }
+    git(&repo, &["update-ref", "refs/remotes/origin/main", &base]);
+    fs::remove_file(checked).unwrap();
     let mut resumed = new_actions(saved);
     let result = resumed.review(&written.head, &checks.stamp).unwrap();
-    assert_eq!(result.review, "run-review1");
-    let unrelated = run.parent().unwrap().join("run-unrelated/record.json");
-    lifecycle::publish(
-        root.path(),
-        &unrelated,
-        &json!({"run_id":"run-unrelated",
-        "role":"review","host":"fixture","status":"running","started":2}),
-    )
-    .unwrap();
-    let unrelated_bytes = fs::read(&unrelated).unwrap();
+    assert_eq!(result.review, "run-accept1");
+    assert!(matches!(result.verdict, Verdict::Accept));
     let bytes = fs::read(&path).unwrap();
+    resumed.record["review"] = json!({"run_id":"run-previous"});
     let repeated = resumed.review(&written.head, &checks.stamp).unwrap();
     assert_eq!(repeated.review, result.review);
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    assert_eq!(
-        fs::read_to_string(root.path().join("review-count")).unwrap(),
-        "2"
-    );
+    assert_eq!(resumed.record["review_rounds"], 1);
     let controller = tempfile::tempdir().unwrap();
     let mut copy = resumed.record;
     copy["origin_receipt"] = json!(true);
@@ -93,15 +93,18 @@ fn batch_vote_replays_a_saved_review_after_a_failed_write() {
         &copy,
     )
     .unwrap();
-    assert_eq!(fs::read(&unrelated).unwrap(), unrelated_bytes);
+    assert_eq!(fs::read(&seat_record).unwrap(), seat_bytes);
     let page = lifecycle::page(root.path(), 0).unwrap();
     crate::run_owner_client::apply_batch_vote_test_page(controller.path(), "fixture", page);
     let runs = controller.path().join("runs");
     let imported = chain_record::trusted_review_vote(&runs, &copy)
         .unwrap()
         .unwrap();
-    let local = serde_json::from_slice::<Receipt<Vote>>(&bytes).unwrap();
-    assert_eq!(imported, local);
+    assert_eq!(imported, serde_json::from_slice(&bytes).unwrap());
+    assert_eq!(imported.detail.witnesses["run-accept1"], Witness::Witnessed);
+    copy["final_head"] = Value::Null;
+    assert!(chain_record::trusted_review_vote(&runs, &copy).is_err());
+    copy["final_head"] = json!(written.head);
     copy["host"] = json!("other");
     assert!(chain_record::trusted_review_vote(&runs, &copy).is_err());
 }
@@ -115,7 +118,6 @@ fn batch_vote_counts_only_checked_answers_for_the_exact_comparison() {
     let python = || pg_worker_core::writer_families::python_command(Some(&root));
     let accept = format!("HEAD: {head}\nFILES READ: fixture.txt\nVERDICT: ACCEPT\n");
     for (name, family, state) in [
-        ("accept", "anthropic", "accepted"),
         ("high", "anthropic", "refused"),
         ("refusal", "anthropic", "refused"),
         ("unwitnessed", "anthropic", "waiting"),
@@ -124,6 +126,7 @@ fn batch_vote_counts_only_checked_answers_for_the_exact_comparison() {
         ("other basis", "anthropic", "refused"),
         ("contradiction", "anthropic", "refused"),
         ("pending seats", "anthropic", "waiting"),
+        ("unassigned", "anthropic", "waiting"),
     ] {
         let mut vote: Receipt<Vote> = serde_json::from_value(json!({
             "schema":1,"batch_id":"fixture","writer_run_id":"run-writer","repository":"demo/repo",
@@ -139,7 +142,7 @@ fn batch_vote_counts_only_checked_answers_for_the_exact_comparison() {
                 "family":family,"model":if family == "openai" {"gpt-6.2-sol"} else {"claude-sonnet-5-6"}}});
         match name {
             "high" => {
-                let text = format!("| fixture.txt:1 | HIGH | wrong |\nMED: fixture.txt:2 - missing\nLOW: fixture.txt:3 - typo\n> HIGH: quoted\n{accept}");
+                let text = format!("I found a HIGH problem.\n| HIGH | 0 |\nMED: fixture.txt:2 - missing\nLOW: fixture.txt:3 - typo\n> HIGH: quoted\n{accept}");
                 result["text"] = json!(text);
                 checked["answer"] = json!(text);
             }
@@ -151,16 +154,16 @@ fn batch_vote_counts_only_checked_answers_for_the_exact_comparison() {
                 result = json!({"head":head,"status":"review_running",
                 "seat_run_ids":["run-review","run-other"],"reason":"review running"})
             }
+            "unassigned" => result = json!({"head":head,"status":"deferred_to_batch_seat"}),
             _ => {}
         }
-        vote::populate(&mut vote, &result, &python, |_| {
-            (name != "unwitnessed").then(|| (Value::Null, checked.clone()))
-        })
-        .unwrap();
+        if name != "unwitnessed" {
+            result["checked_seat"] = checked;
+        }
+        vote::populate(&mut vote, &result, &python).unwrap();
         assert_eq!(vote.common.state, state, "{name}");
         assert!(vote.detail.valid(&vote.common), "{name}");
         match name {
-            "accept" => assert_eq!(vote.detail.witnesses["run-review"], Witness::Witnessed),
             "high" => {
                 let seat = &vote.detail.seats[0];
                 assert_eq!((seat.high, seat.med, seat.low), (1, 1, 1));
@@ -178,4 +181,46 @@ fn batch_vote_counts_only_checked_answers_for_the_exact_comparison() {
             _ => {}
         }
     }
+}
+
+pub(super) fn sealed_seat() {
+    let head = std::env::var("PLANGRAPH_STAND_IN_REVIEW_HEAD").unwrap();
+    let cwd = std::env::current_dir().unwrap();
+    let state = cwd.parent().unwrap();
+    let writer =
+        pg_spawnd::record_file::read_json(&state.join("runs/run-fixture/record.json")).unwrap();
+    let run = "run-accept1";
+    let binding = json!({"base_sha":writer["review_base"]["diff_base"],
+        "head_sha":head,"diff_sha256":"c".repeat(64)});
+    let record = json!({
+        "run_id":run,"role":"review","status":"completed","exit_code":0,"head_sha":head,
+        "host":"a","item_key":"demo:ONE","checked_review_repository":"demo/repo",
+        "review_binding":binding,"completion":{"review_binding":binding},
+        "attempts":[{"status":"completed","witness_kind":"native_harness",
+            "served_family":"anthropic","served_model":"claude-sonnet-5-6","finish_reason":"stop"}],
+    });
+    let path = state.join("runs").join(run).join("record.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, record.to_string()).unwrap();
+    let mut seat = pg_worker_core::run::record::RunRecord::read(state, run).unwrap();
+    let answer =
+        format!("HEAD: {head}\nFILES READ: fixture.txt:1\n| HIGH | 0 |\nVERDICT: ACCEPT\n");
+    crate::checked_run_result::publish(
+        state,
+        &mut seat,
+        &record,
+        Some(&answer),
+        &Default::default(),
+    );
+    let seat = seat.to_value();
+    fs::write(&path, seat.to_string()).unwrap();
+    let verdict = crate::native_writer_host::review_record_verdict(
+        state,
+        &seat,
+        &head,
+        &["fixture.txt".into()],
+        None,
+    )
+    .unwrap();
+    println!("{verdict}");
 }

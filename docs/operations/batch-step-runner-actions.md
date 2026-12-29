@@ -36,4 +36,8 @@ The write and fix steps use the managed staged gates and save outstanding edits 
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
 
-The admitted Linux batch saves its review result and atomically publishes `chain/vote.json` before completing the review step. A restart publishes the saved result for the same head, basis and stamp. An owner-checked seat supplies its verdict and finding counts. A seat without a checked witness cannot support acceptance. A HIGH, a refusal or contradictory evidence for the same review makes the vote refused.
+## Batch review vote
+
+An admitted Linux batch publishes its owner-checked vote in `chain/vote.json` before it completes review. Only acceptance permits publication of the head. An actionable refusal follows the fix path. A wait can have no assigned seat, and a late review updates the wait after replacement and publishes the settled vote. Replays and pushes recheck the live head and basis. Split vote seats preserve the checked part index, manifest digest and patch digest.
+
+The runner bounds the vote before it saves it for replay. It shortens free-text reasons first. If the full receipt still exceeds the chain limit, the runner publishes one `review_vote_too_large` refusal and ends the step. The owner imports the vote today. The landing queue starts consuming it in part A2.

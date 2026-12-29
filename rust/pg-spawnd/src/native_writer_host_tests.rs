@@ -583,7 +583,7 @@ print(json.dumps({'run_id': 'run-rv1', 'status': 'completed', 'host': 'fixture-w
     // OpenCode legs: no result frame in the live log, the answer is the stdout tail.
     let record = json!({"run_id":"run-rv2", "status":"completed",
         "stdout_tail":format!("HIGH src/lib.rs:1 - x - ENTRY POINT src/main.rs:1\nHEAD: {head}\nVERDICT: REQUEST_CHANGES\n")});
-    let text = review_run_text(&state, &record).unwrap();
+    let text = review_run_text(&state, &record, &mut Value::Null).unwrap();
     assert_eq!(
         review_verdict(&text, &head, &[])["verdict"],
         "REQUEST_CHANGES"

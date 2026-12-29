@@ -2,7 +2,8 @@
 use serde_json::{json, Value};
 
 /// Save the latest review and its per-seat witness status in the round history.
-pub(crate) fn record_review(record: &mut Value, review: Value) {
+pub(crate) fn record_review(record: &mut Value, mut review: Value) {
+    crate::result_owner::discard_checked_seats(&mut review);
     record["review_rounds"] = json!(record["review_rounds"].as_u64().unwrap_or(0) + 1);
     let mut summary = json!({"head":review["head"], "run_id":review["run_id"], "verdict":review["verdict"],
         "host":review["host"], "leg":review["leg"], "harness":review["harness"],

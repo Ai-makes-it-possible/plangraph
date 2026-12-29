@@ -1,1 +1,1 @@
-Publish the admitted Linux batch's checked review vote before completing the review step, and carry it to the controller with owner provenance through lifecycle polling.
+Publish the bounded, checked batch review vote through owner polling and require the current accepted vote before push.

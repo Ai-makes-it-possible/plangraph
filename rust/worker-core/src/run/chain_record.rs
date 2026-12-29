@@ -128,7 +128,7 @@ pub struct Vote {
     pub witnesses: BTreeMap<String, Witness>,
 }
 
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 pub struct Seat {
     pub computer: String,
     pub run_id: String,
@@ -142,6 +142,16 @@ pub struct Seat {
     pub med: u64,
     pub low: u64,
     pub guarded_paths: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<VotePart>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct VotePart {
+    pub index: u64,
+    pub total: u64,
+    pub manifest_digest: String,
+    pub patch_digest: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -333,7 +343,9 @@ fn decode_receipt<T: Step>(
     if let Some(owner) = owner {
         let value: Value = serde_json::from_slice(&bytes)?;
         let matches = match owner {
-            Some(host) => value["fetched_from"].as_str() == Some(host),
+            Some(host) => value["fetched_from"]
+                .as_str()
+                .is_some_and(|source| vote::same_owner(host, source)),
             None => value.get("fetched_from").is_none(),
         };
         if !matches {
@@ -422,7 +434,7 @@ pub use transport::{import, owned};
 
 #[path = "chain_record_vote.rs"]
 mod vote;
-pub use vote::{trusted_review_vote, vote_coverage, Witness};
+pub use vote::{trusted_review_vote, vote_coverage, Witness, VOTE_TOO_LARGE};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]
