@@ -43,6 +43,9 @@ pub(crate) struct Shadow {
     /// The tick ended in an error instead of a decision.
     #[serde(default)]
     pub error: bool,
+    /// Why the trial could not read or update the pick store.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick_state_error: Option<String>,
 }
 
 /// Old samples can be displayed but cannot attest to successful evaluation.
@@ -149,6 +152,17 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         .or_else(|| decision["reason"].as_str())
         .unwrap_or("unknown");
     let (outcome, reason_code) = classification(decision, reason);
+    let pick_state_error = decision["pick_state_error"]
+        .as_str()
+        .map(pg_worker_core::redact::redact);
+    let (outcome, reason_code, reason) = match &pick_state_error {
+        Some(fault) if outcome != Outcome::Unavailable => (
+            Outcome::Unavailable,
+            "pick_state_error".into(),
+            fault.clone(),
+        ),
+        _ => (outcome, reason_code, pg_worker_core::redact::redact(reason)),
+    };
     let safe_lines = |name: &str| {
         decision[name]
             .as_array()
@@ -170,7 +184,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
             .unwrap_or(0)
             .saturating_sub(batches.len() as u64),
         batches,
-        reason: pg_worker_core::redact::redact(reason),
+        reason,
         outcome,
         reason_code,
         placement: decision["placement"].clone(),
@@ -185,6 +199,7 @@ pub(crate) fn record(path: &Path, at: i64, decision: &Value) -> io::Result<()> {
         live: decision["live"].clone(),
         dry_run: decision["dry_run"].as_bool(),
         error: decision["error"] == true,
+        pick_state_error,
     });
     const SAMPLE_CAP: usize = 128;
     samples.drain(..samples.len().saturating_sub(SAMPLE_CAP));
@@ -204,4 +219,31 @@ fn stale_quota_and_unreadable_landing_backlog_are_unavailable() {
             (Outcome::Unavailable, "source_unavailable".into())
         );
     }
+}
+
+/// A pick-store fault leaves the ordinary proposal in the sample and reports failed coverage.
+#[cfg(test)]
+#[test]
+fn pick_store_fault_is_unavailable_beside_the_proposal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("shadow.json");
+    let mut decision = serde_json::json!({
+        "decision":"would_spawn",
+        "reason":"eligible",
+        "would_start":[{"item_key":"demo:A"}],
+    });
+    record(&path, 1000, &decision).unwrap();
+    decision["pick_state_error"] = "pick_store_invalid".into();
+    record(&path, 1001, &decision).unwrap();
+    let samples: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let ordinary = &samples[0];
+    assert_eq!(ordinary["outcome"], "proposed");
+    assert!(ordinary.get("pick_state_error").is_none());
+    let sample = &samples[1];
+    assert_eq!(sample["batches"], serde_json::json!([["demo:A"]]));
+    assert_eq!(sample["outcome"], "unavailable");
+    assert_eq!(sample["reason_code"], "pick_state_error");
+    assert_eq!(sample["reason"], "pick_store_invalid");
+    assert_eq!(sample["pick_state_error"], "pick_store_invalid");
+    assert_eq!(sample["error"], false);
 }

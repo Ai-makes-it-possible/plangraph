@@ -16,10 +16,10 @@ path so an older editable installation cannot silently change adapter contracts;
 additional caller module paths are preserved.
 
 `--dry-run` prints one JSON decision without claiming work, spawning writers,
-writing prompts or appending live events. `--record-shadow` persists the
-shadow decision. Live ticks append one JSON line to
-`~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter
-errors. Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
+writing prompts or appending live events. `--record-shadow` persists the shadow decision.
+A sample with `pick_state_error` retains the ordinary proposal and reports an unavailable tick to oversight.
+Live ticks append one JSON line to `~/.local/state/plangraph/feeder/events.jsonl`, including refusals and adapter errors.
+Decisions are `idle`, `refused`, `would_spawn`, `pending` or `spawned`.
 Each row lists admission refusals in check order in `refusals`. A tick that
 starts a writer and then hits a capacity limit reports the final refusal list.
 Routine admission refusals exit 0 so the timer stays healthy; adapter/envelope/
