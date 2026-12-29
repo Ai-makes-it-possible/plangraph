@@ -4,6 +4,7 @@ use super::{
     MethodCall, MethodDef, Object, Python, Raw, Result,
 };
 use serde_json::json;
+mod evidence;
 
 static PAGE: MethodDef = MethodDef {
     name: c"test_native_frozen_page".as_ptr(),
@@ -22,7 +23,6 @@ static WRITE: MethodDef = MethodDef {
     doc: std::ptr::null(),
 };
 static SEATS: MethodDef = method(c"test_native_close_seats", seats);
-
 /// Install the real close policy on the reader with controlled SQL and evidence adapters.
 pub(in super::super) fn configure<'py>(
     py: &'py Python,
@@ -91,11 +91,18 @@ pub(super) fn configure_reader<'py>(
     store.set("_auto_close_one", &reader.attr("_auto_close_one")?)?;
     let proof =
         py.json(&json!([{"merge_sha":tip, "head":tip,"merged_at":"2026-12-21T09:00:00Z"}]))?;
-    let prepare = py.scoped_callable(&PREPARE, &py.arguments(&[lock, &proof])?)?;
+    let git = mock.call(&[], &[])?;
+    let empty_listing = py.module("types")?.method("SimpleNamespace", &[])?;
+    empty_listing.set("stdout", &py.text("")?)?;
+    empty_listing.set("returncode", &zero)?;
+    git.set("_run", &constant(&empty_listing)?)?;
+    let prepare = py.scoped_callable(&PREPARE, &py.arguments(&[lock, &proof, &git])?)?;
     let write = py.scoped_callable(&WRITE, &py.arguments(&[lock, reader, &writer_conn])?)?;
-    let cited = py.scoped_callable(&PREPARE, &py.arguments(&[lock, &py.dict()?])?)?;
+    let cited = py.scoped_callable(&PREPARE, &py.arguments(&[lock, &py.dict()?, &none])?)?;
     reader.set("_auto_seats", &py.scoped_callable(&SEATS, reader)?)?;
     for (name, value) in [
+        ("_adapter", constant(&none)?),
+        ("_lane_merge_decision", constant(&none)?),
         ("_merged_auto_proofs", prepare),
         ("_merge_project", constant(&py.text("demo")?)?),
         ("_merged_cited_parts", cited),
@@ -351,9 +358,17 @@ unsafe extern "C" fn current_row(payload: Raw, args: Raw) -> Raw {
 
 /// A frozen proof read, including any attempted repeat, requires the lock to be free.
 unsafe extern "C" fn prepare(payload: Raw, args: Raw) -> Raw {
-    invoke(payload, args, |_, data, _| {
+    invoke(payload, args, |py, data, _| {
         if data.tuple_at(0)?.method("_is_owned", &[])?.truth()? {
             return Err("merge proof read while writer was locked".into());
+        }
+        let git = data.tuple_at(2)?;
+        let builtins = py.module("builtins")?;
+        if git.value != builtins.attr("None")?.value {
+            py.module("plangraph.keeper.context_sources")?.method(
+                "_refs",
+                &[&git, &py.text("fixture")?, &builtins.attr("True")?],
+            )?;
         }
         data.tuple_at(1).map(Some)
     })

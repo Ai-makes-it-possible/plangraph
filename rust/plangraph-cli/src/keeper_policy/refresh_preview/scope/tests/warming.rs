@@ -56,7 +56,7 @@ from unittest.mock import Mock, patch
 from plangraph.keeper import context_sources
 from plangraph.keeper.api_routes import MergeRefresh
 from plangraph.keeper.evidence_git import GitAdapter
-from plangraph.keeper.store import Store
+from plangraph.keeper.store import Refused, Store
 
 items = [dict(key=f"{project}:ITEM-{i:02}", project=project, state="open", kind="lane")
          for project in repos for i in range(12)]
@@ -110,4 +110,15 @@ with patch.object(refresh, "_read_release_coverage", receipts), \
         assert context_sources.open_lanes(git, project, f"{project}:ITEM-00", frozen=True,
                 head=index["target"], cache=refresh._bundle["_lanes"]) == expected
     assert len(branch_reads) == 2 and set(branch_reads.values()) == {1}, branch_reads
+    refresh.expires_at = time.monotonic() + 300
+    refresh._consume()
+    store._frozen_lanes = True
+item = next(row for row in items if row["key"] == "demo:ITEM-01")
+assert git._run(repos["demo"], ["branch", "lane/item-01", "lane/item-00"]).returncode == 0
+try:
+    store._merged_auto_proofs(dict(item, _close_head=store._warmed["demo"]["target"]))
+except Refused as error:
+    assert error.msg == "unmerged_work_or_lanes_unknown", error.msg
+else:
+    raise AssertionError("automatic close accepted a lane created after warming")
 "#;

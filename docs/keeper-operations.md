@@ -38,6 +38,12 @@ the [lift reference](keeper/lift.md).
 [incidents on done items](keeper/regression-items.md).
 `plangraph keeper-policy question-report` lists the open questions that lack a part.
 
+The native merge scan uses a post-fetch branch listing to warm hosted lane
+evidence. Native automatic apply compares a fresh local listing under the write
+lock with the listing used to prepare the lane proof. A change defers the item
+to the next pass. The origin fetch and decision read finish before the write
+transaction opens.
+
 ## Registered deployment hosts
 
 Keeper resolves `Deploy-Hosts:` against the host-sync roster. If the line
@@ -423,9 +429,10 @@ Keeper itself refuses only above 500).
 ## Merge refresh readback
 
 Keeper uses `plangraph keeper-policy refresh-merged-default-ref` to fetch
-the configured remote branch before indexing a repository. The daemon
-refreshes all default refs first, with Plangraph first and aliases sharing
-one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
+the configured remote branch before indexing a repository. For `origin` the
+same fetch updates all origin heads and prunes stale refs under
+`refs/remotes/origin/`. The daemon refreshes all default refs first, with
+Plangraph first and aliases sharing one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
 20 seconds, with time apportioned across remaining repositories and unspent
 time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that

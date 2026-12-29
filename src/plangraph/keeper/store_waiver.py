@@ -260,7 +260,7 @@ class WaiverMixin:
               if warm or self.__dict__.get("_frozen_lanes") else {})
         if head is not None:
             kw["head"] = head
-        if context_sources.open_lanes(git, project, item["key"], **kw) != []:
+        if context_sources.open_lanes(git, project, item["key"], fresh=True, **kw) != []:
             raise Refused("evidence_unverified", "unmerged_work_or_lanes_unknown")
         index = self.__dict__.get("_warmed", {}).get(project)
         if self.__dict__.get("_frozen_lanes") and index and head == index.get("target"):
