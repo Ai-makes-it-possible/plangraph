@@ -1,0 +1,1 @@
+- Prepare the internal H8 batch projection with verified ownership, ambiguous retry reporting, pending merge evidence and exact commit binding for install and close proof.
