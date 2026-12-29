@@ -5,8 +5,41 @@ use syn::{visit::Visit, Expr, ExprCall, ExprLit, Item, Lit, UseTree};
 #[derive(Default)]
 struct Guard {
     aliases: HashMap<String, String>,
-    commands: std::collections::HashSet<String>,
+    /// The program of each command that a variable holds.
+    commands: HashMap<String, String>,
+    git_commands: usize,
+    git_reads: usize,
     invalid: bool,
+}
+/// The one Git command of the collector: it reads the address of a checkout's origin.
+const GIT_READ: [&str; 3] = ["remote", "get-url", "origin"];
+/// The program that a command starts, when the source names it.
+fn program(call: &ExprCall) -> Option<String> {
+    match call.args.first() {
+        Some(Expr::Lit(ExprLit {
+            lit: Lit::Str(name),
+            ..
+        })) => Some(name.value()),
+        _ => None,
+    }
+}
+/// Whether the arguments are exactly the approved Git read, all of them literal.
+fn reads_origin(call: &syn::ExprMethodCall) -> bool {
+    let Some(Expr::Array(words)) = call.args.first() else {
+        return false;
+    };
+    let words: Vec<_> = words
+        .elems
+        .iter()
+        .map(|word| match word {
+            Expr::Lit(ExprLit {
+                lit: Lit::Str(word),
+                ..
+            }) => word.value(),
+            _ => String::new(),
+        })
+        .collect();
+    call.method == "args" && words == GIT_READ
 }
 fn imports(tree: &UseTree, prefix: &str, aliases: &mut HashMap<String, String>) {
     match tree {
@@ -67,7 +100,8 @@ impl<'ast> Visit<'ast> for Guard {
         if let (syn::Pat::Ident(binding), Some(init)) = (&local.pat, &local.init) {
             if let Expr::Call(call) = &*init.expr {
                 if self.command(call) {
-                    self.commands.insert(binding.ident.to_string());
+                    let program = program(call).unwrap_or_default();
+                    self.commands.insert(binding.ident.to_string(), program);
                 }
             }
         }
@@ -75,27 +109,37 @@ impl<'ast> Visit<'ast> for Guard {
     }
     fn visit_expr_call(&mut self, call: &'ast ExprCall) {
         if self.command(call) {
-            self.invalid |= !matches!(call.args.first(), Some(Expr::Lit(ExprLit {
-                lit: Lit::Str(s), ..
-            })) if s.value() == "ssh");
+            match program(call).as_deref() {
+                Some("ssh") => {}
+                Some("git") => self.git_commands += 1,
+                _ => self.invalid = true,
+            }
         }
         syn::visit::visit_expr_call(self, call);
     }
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-        fn command_receiver(guard: &Guard, expr: &Expr) -> bool {
+        fn receiver(guard: &Guard, expr: &Expr) -> Option<String> {
             match expr {
-                Expr::Call(call) => guard.command(call),
-                Expr::Path(path) => path
-                    .path
-                    .get_ident()
-                    .is_some_and(|name| guard.commands.contains(&name.to_string())),
-                Expr::MethodCall(call) => command_receiver(guard, &call.receiver),
-                _ => false,
+                Expr::Call(call) if guard.command(call) => Some(program(call).unwrap_or_default()),
+                Expr::Path(path) => {
+                    let name = path.path.get_ident()?.to_string();
+                    guard.commands.get(&name).cloned()
+                }
+                Expr::MethodCall(call) => receiver(guard, &call.receiver),
+                _ => None,
             }
         }
-        if ["arg", "args"].iter().any(|name| call.method == *name)
-            && command_receiver(self, &call.receiver)
-        {
+        let started = ["arg", "args"]
+            .iter()
+            .any(|name| call.method == *name)
+            .then(|| receiver(self, &call.receiver))
+            .flatten();
+        if let Some(program) = started {
+            if program == "git" {
+                let approved = reads_origin(call);
+                self.git_reads += usize::from(approved);
+                self.invalid |= !approved;
+            }
             struct Words(bool);
             impl<'a> Visit<'a> for Words {
                 fn visit_lit_str(&mut self, literal: &'a syn::LitStr) {
@@ -145,10 +189,10 @@ fn collector_guard(source: &str) -> Guard {
     names.visit_file(&tree);
     let mut guard = Guard {
         aliases: names.0,
-        commands: Default::default(),
-        invalid: false,
+        ..Guard::default()
     };
     guard.visit_file(&tree);
+    guard.invalid |= guard.git_commands != guard.git_reads;
     guard
 }
 #[test]
@@ -156,6 +200,7 @@ fn process_commands_only() {
     for source in [
         r#"use std::process::Command; fn f() { Command::new("ssh").args(["host", "inventory"]); String::new(); Mutex::new(0); }"#,
         r#"use tokio::process as proc; type Runner = proc::Command; fn f() { Runner::new("ssh"); }"#,
+        r#"use std::process::Command; fn f() { let mut git = Command::new("git"); git.current_dir(root).args(["remote", "get-url", "origin"]); }"#,
     ] {
         assert!(!collector_guard(source).invalid);
     }
@@ -166,6 +211,11 @@ fn process_commands_only() {
         r#"fn f() { std::process::Command::new("ssh").arg("opencode status"); }"#,
         r#"use std::process::{Command as Runner}; type Launch = Runner; fn f() { Launch::new("other"); }"#,
         r#"use std::process::Command; fn f() { let mut child = Command::new("ssh"); child.args(["claude", "ps"]); }"#,
+        r#"use std::process::Command; fn f() { Command::new("git").args(["fetch", "origin"]); }"#,
+        r#"use std::process::Command; fn f() { Command::new("git").args(["remote", "get-url", "origin"]).arg("--all"); }"#,
+        r#"use std::process::Command; fn f() { Command::new("git").args(["remote", "get-url", remote]); }"#,
+        r#"use std::process::Command; fn f() { let mut git = Command::new("git"); git.args(words); }"#,
+        r#"use std::process::Command; fn f() { Command::new("git").output(); }"#,
     ] {
         assert!(collector_guard(source).invalid);
     }
@@ -179,6 +229,12 @@ fn no_runtime_invocation() {
         include_str!("agent_view_liveness.rs"),
         include_str!("agent_view_inventory.rs"),
         include_str!("agent_view_inventory_matches.rs"),
+        include_str!("agent_view_inventory_lanes.rs"),
+        include_str!("agent_view_harness.rs"),
+        include_str!("agent_view_harness_checkout.rs"),
+        include_str!("agent_view_harness_events.rs"),
+        include_str!("agent_view_harness_walk.rs"),
+        include_str!("agent_view_harness_wire.rs"),
         include_str!("agent_view_remote.rs"),
         include_str!("agent_view_ssh.rs"),
     ] {

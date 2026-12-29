@@ -318,7 +318,10 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     };
     // The collection has a fixed share of a second. A busy computer answers "timeout", and a
     // later run takes the sessions up.
-    let read = |page: &Value| page["hosts"][0][harness::SOURCE]["reason"] != "timeout";
+    let read = |page: &Value| {
+        let records = page["hosts"][0][harness::SOURCE]["records"].as_array();
+        records.is_some_and(|records| records.len() == 2)
+    };
     let wire = (0..20)
         .map(|_| run(&["--local", "--json"]))
         .find(read)
@@ -333,6 +336,8 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     );
     let inbox = (0..20)
         .find_map(|_| {
+            // Each run writes its own inbox, so none passes by what an earlier one stored.
+            let _ = fs::remove_file(root.join(harness::INBOX));
             let written = run(&["--write", "--json"]);
             assert!(written["hosts"][0].get(harness::SOURCE).is_none());
             let inbox = harness::Inbox::load(&root.join(harness::INBOX)).ok()?;
