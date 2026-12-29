@@ -468,6 +468,7 @@ fn timed_out_registration_returns_the_claim_when_keeper_answers() {
                 .chain(env::split_paths(&env::var_os("PATH").unwrap_or_default())),
         )
         .unwrap();
+        crate::keeper_cli_fixture::bridge(state.path());
         write_private_executable(
             state.path().join("pg"),
             r#"#!/bin/sh
@@ -489,7 +490,7 @@ release)
         exec sleep 120
     fi
     rm held
-    printf '{}';;
+    printf '{"key":"%s"}' "$3";;
 *) exit 99;;
 esac
 "#,

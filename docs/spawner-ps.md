@@ -67,6 +67,7 @@ the dispatcher free to try the next host or settle the request locally.
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.
+Imported batch admissions retain the run binding on claims acquired by the launcher.
 A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.

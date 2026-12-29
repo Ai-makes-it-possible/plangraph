@@ -14,6 +14,9 @@ const RUN: &str = "run-first";
 const PROMPT: &str = "Fixture\n\nPlan item: demo:ONE";
 const LEASE: &str = "2099-01-01T00:00:00Z";
 
+#[path = "batch_launch_claim_postgres_tests.rs"]
+mod postgres;
+
 /// Isolate the Keeper and its login from concurrent tests.
 fn fixture(test: &str) -> Option<PathBuf> {
     if let Some(path) = std::env::var_os(FIXTURE) {
@@ -21,36 +24,7 @@ fn fixture(test: &str) -> Option<PathBuf> {
     }
     let root = tempfile::tempdir().unwrap();
     let path = root.path();
-    fs::write(path.join("token"), "fixture-token").unwrap();
-    write_private_executable(
-        path.join("curl"),
-        r#"#!/bin/sh
-for arg do target=$arg; done
-case "$target" in
-    */snapshot) cat "$PG_LAUNCH_CLAIM_FIXTURE/snapshot";;
-    */show)
-        printf '%s\n' show >> "$PG_LAUNCH_CLAIM_FIXTURE/calls"
-        cat "$PG_LAUNCH_CLAIM_FIXTURE/item";;
-    *) exit 99;;
-esac
-"#,
-    );
-    write_private_executable(
-        path.join("pg"),
-        r#"#!/bin/sh
-cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
-printf '%s\n' "$1" >> calls
-case "$1" in
-    whoami) printf '%s' '{"name":"fixture-holder"}';;
-    show) cat item;;
-    claim-batch)
-        printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
-    heartbeat-batch) printf '%s' '{"error":"forbidden"}'; exit 2;;
-    release) printf '{}';;
-    *) exit 99;;
-esac
-"#,
-    );
+    write_keeper_fixtures(path);
     let paths = std::env::join_paths([path.to_owned()].into_iter().chain(std::env::split_paths(
         &std::env::var_os("PATH").unwrap_or_default(),
     )))
@@ -74,6 +48,63 @@ esac
         String::from_utf8_lossy(&output.stderr)
     );
     None
+}
+
+/// Expose a Keeper fixture that records the lease commands and their run IDs.
+fn write_keeper_fixtures(path: &Path) {
+    crate::keeper_cli_fixture::bridge(path);
+    fs::write(path.join("token"), "fixture-token").unwrap();
+    write_private_executable(
+        path.join("curl"),
+        r#"#!/bin/sh
+for arg do
+    target=$arg
+    if [ "$arg" = --fail-with-body ]; then live=yes; fi
+done
+case "$target" in
+    */snapshot) cat "$PG_LAUNCH_CLAIM_FIXTURE/snapshot";;
+    */show)
+        printf '%s\n' show >> "$PG_LAUNCH_CLAIM_FIXTURE/calls"
+        if [ "$live" = yes ] && [ -f "$PG_LAUNCH_CLAIM_FIXTURE/live-item" ]; then
+            cat "$PG_LAUNCH_CLAIM_FIXTURE/live-item"
+        else
+            cat "$PG_LAUNCH_CLAIM_FIXTURE/item"
+        fi;;
+    *) exit 99;;
+esac
+"#,
+    );
+    write_private_executable(
+        path.join("pg"),
+        r#"#!/bin/sh
+cd "$PG_LAUNCH_CLAIM_FIXTURE" || exit 99
+printf '%s\n' "$1" >> calls
+case "$1" in
+    whoami)
+        role=${PG_LAUNCH_CLAIM_ROLE:-l1}
+        printf '{"name":"fixture-holder","role":"%s"}' "$role";;
+    show) cat item;;
+    claim-batch)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
+        if [ "$PG_LAUNCH_CLAIM_RUN_BOUND" = 1 ] && [ "$PG_LAUNCH_CLAIM_ROLE" = spawner ]; then
+            printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}' "$PG_CLAIM_RUN_ID"
+        else
+            printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+        fi;;
+    heartbeat-batch)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
+        if [ -n "$PG_CLAIM_RUN_ID" ]; then
+            printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}' "$PG_CLAIM_RUN_ID"
+        else
+            printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+        fi;;
+    release)
+        printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
+        printf '{"key":"%s"}' "$3";;
+    *) exit 99;;
+esac
+"#,
+    );
 }
 
 /// Seed the item read by the lane guard, the launch snapshot and the writer claim step.
@@ -287,6 +318,7 @@ fn supplied_epoch_stays_outside_the_launch_claim_lifecycle() {
         .unwrap()
         .is_none());
     assert_eq!(fs::read_to_string(state.join("calls")).unwrap(), "show\n");
+    assert!(!state.join("lease-calls").exists());
     fs::write(state.join("verified"), []).unwrap();
 }
 

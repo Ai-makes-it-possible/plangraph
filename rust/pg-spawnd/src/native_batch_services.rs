@@ -15,11 +15,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+const RUN_BOUND_REQUEST: &str = "v2-";
+const SPAWNER_ROLE_REFUSAL: &str = "forbidden: role 'spawner' may not do this";
+const MISSING_SPAWNER_RUN: &str = "forbidden: spawner lease requests require a valid run_id";
+const SPAWNER_RESUME_NEEDS_ADMISSION: &str =
+    "batch resume needs a saved spawner admission. Use a fresh start through the spawner (D-7858).";
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Grant {
     pub(super) key: String,
     pub(super) epoch: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) run_bound: bool,
 }
 
 #[derive(Debug)]
@@ -39,6 +47,13 @@ pub(super) enum ClaimRefusal {
 enum ClaimRecord {
     Held { grants: Vec<Grant> },
     Refused,
+}
+
+#[derive(PartialEq, Eq)]
+enum ClaimAfterRefusal {
+    Ended,
+    InReview,
+    Unconfirmed,
 }
 
 pub(super) struct Services {
@@ -115,6 +130,14 @@ fn decode_response(
     if bytes.len() >= 4 * 1024 * 1024 {
         return Err(format!("{label}: response exceeds the record limit"));
     }
+    if label == "claim-batch" && code == 2 && bytes.is_empty() {
+        match diagnostic {
+            SPAWNER_ROLE_REFUSAL | MISSING_SPAWNER_RUN => {
+                return Ok((code, json!({"error":"forbidden","msg":diagnostic})));
+            }
+            _ => {}
+        }
+    }
     let value = serde_json::from_slice(bytes)
         .map_err(|_| format!("{label}: invalid JSON response (exit {code}): {diagnostic}"))?;
     Ok((code, value))
@@ -152,16 +175,34 @@ fn exact_fields(response: &Value, request: &Value, label: &str) -> Result<(), St
 }
 
 impl Services {
-    pub(super) fn new_claim_request() -> String {
-        key(&pg_worker_core::run::record::new_run_id())
+    /// Give new claims a request key that identifies the body format for replay.
+    pub(super) fn new_claim_request(run_bound: bool) -> String {
+        let request = key(&pg_worker_core::run::record::new_run_id());
+        if run_bound {
+            format!("{RUN_BOUND_REQUEST}{request}")
+        } else {
+            request
+        }
     }
 
     fn command(&self, path: &Path) -> Command {
         provider_command(path, &self.repo_dir, &self.tool_path)
     }
 
-    fn keeper(&self, verb: &str) -> Command {
-        let mut command = self.command(Path::new("pg"));
+    /// Keep the configured login and select the native client for run-bound writes.
+    fn keeper_command(&self, verb: &str, run_bound: bool) -> Command {
+        let mut command = if run_bound {
+            let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
+            command
+                .current_dir(&self.repo_dir)
+                .env("PATH", &self.tool_path)
+                .env_remove("GH_REPO");
+            command
+        } else {
+            let mut command = self.command(Path::new("pg"));
+            command.env_remove("PG_CLAIM_RUN_ID");
+            command
+        };
         command
             .args([verb, "--json"])
             .env_remove("PG_IDEMPOTENCY_KEY")
@@ -169,12 +210,23 @@ impl Services {
         command
     }
 
+    /// Use the existing Keeper CLI for reads and identity checks.
+    fn keeper(&self, verb: &str) -> Command {
+        self.keeper_command(verb, false)
+    }
+
+    /// Read an ordinary standalone checkpoint without reviving an unwatched spawner lease.
     fn read_claim(&self) -> Result<Option<ClaimRecord>, String> {
         use pg_spawnd::record_file::{read_json, ReadError};
         match read_json(&self.claim_path) {
-            Ok(value) => serde_json::from_value(value)
-                .map(Some)
-                .map_err(|error| error.to_string()),
+            Ok(value) => {
+                let claim = serde_json::from_value(value).map_err(|error| error.to_string())?;
+                if matches!(&claim, ClaimRecord::Held { grants } if grants.iter().any(|grant| grant.run_bound))
+                {
+                    return Err(SPAWNER_RESUME_NEEDS_ADMISSION.into());
+                }
+                Ok(Some(claim))
+            }
             Err(ReadError::Missing) => Ok(None),
             Err(ReadError::Invalid) => Err("invalid saved batch claim".into()),
         }
@@ -214,8 +266,12 @@ impl Services {
         Self::claim_digest(&grants)
     }
 
-    /// Preserve the standalone request key and settle any grants from a refused request.
+    /// Acquire a standalone claim through the ordinary login's existing request key.
     fn claim_standalone(&self, items: &[String]) -> Result<Vec<Grant>, String> {
+        let (_, run_bound) = self.keeper_identity(None)?;
+        if run_bound {
+            return Err(SPAWNER_RESUME_NEEDS_ADMISSION.into());
+        }
         let request = key(&format!("{}:claim:1", self.run_id));
         let answer = self.request_claim(items, &request, None)?;
         if answer.refusal.is_some() {
@@ -260,7 +316,9 @@ impl Services {
         request: &str,
         deadline: Option<Instant>,
     ) -> Result<ClaimAnswer, String> {
-        let mut command = self.keeper("claim-batch");
+        // Keeper fingerprints the full body. Replay a pending pre-upgrade request as saved.
+        let run_bound = request.starts_with(RUN_BOUND_REQUEST);
+        let mut command = self.keeper_command("claim-batch", run_bound);
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let timeout = if deadline.is_some() { 45 } else { 120 };
         let (code, answer) = invoke_keeper(command, timeout, deadline, "claim-batch")
@@ -268,12 +326,23 @@ impl Services {
         if !matches!(code, 0 | 2) {
             return Err(format!("claim-batch: outcome unknown (exit {code})"));
         }
+        if code == 2 && answer["error"] == "forbidden" {
+            return Ok(ClaimAnswer {
+                grants: Vec::new(),
+                refusal: Some(ClaimRefusal::Denied(
+                    answer["msg"].as_str().unwrap_or("forbidden").to_owned(),
+                )),
+            });
+        }
         let rows = ordered_rows(&answer, items)?;
         let mut grants = Vec::new();
         let mut refused = code != 0;
+        let mut wrong_run = false;
         for (row, item) in rows.iter().zip(items) {
             match (row["epoch"].as_u64(), row["error"].as_str()) {
                 (Some(epoch), None) if epoch > 0 => {
+                    let matches_run = row["run_id"] == self.run_id;
+                    wrong_run |= run_bound && !matches_run;
                     if !current_lease(row)
                         || row["base_sha"].as_str().is_some_and(|sha| sha != self.base)
                     {
@@ -282,11 +351,22 @@ impl Services {
                     grants.push(Grant {
                         key: item.clone(),
                         epoch,
+                        // Rollback uses the run that made the request, even if the reply
+                        // omitted or misreported it.
+                        run_bound: run_bound || matches_run,
                     });
                 }
                 (None, Some(_)) => refused = true,
                 _ => return Err("claim-batch: malformed reply, retain the same request key".into()),
             }
+        }
+        if wrong_run {
+            return Ok(ClaimAnswer {
+                grants,
+                refusal: Some(ClaimRefusal::Denied(
+                    "Keeper claim grant did not confirm the requested run_id".into(),
+                )),
+            });
         }
         let refusal = refused.then(|| {
             if let Some(item) = rows
@@ -331,32 +411,51 @@ impl Services {
 
     /// Return one fenced epoch and confirm a release that did not report success.
     pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
-        let mut command = self.keeper("release");
+        let mut command = self.keeper_command("release", grant.run_bound);
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
-        if invoke_keeper(command, 120, deadline, "release").is_ok_and(|(code, _)| code == 0) {
+        if invoke_keeper(command, 120, deadline, "release")
+            .is_ok_and(|(code, row)| code == 0 && row["key"] == grant.key)
+        {
             return Ok(());
         }
-        if self.claim_gone(grant, deadline)? {
+        if self.claim_after_refusal(grant, deadline)? == ClaimAfterRefusal::Ended {
             Ok(())
         } else {
             Err("claim release could not be confirmed".into())
         }
     }
 
-    fn claim_gone(&self, grant: &Grant, deadline: Option<Instant>) -> Result<bool, String> {
-        let mut show = self.keeper("show");
-        show.arg(&grant.key);
-        let (code, item) = invoke_keeper(show, 120, deadline, "show live claim")?;
-        Ok(code == 0
-            && item["key"] == grant.key
-            && item["epoch"].as_u64().is_some_and(|epoch| {
-                epoch != grant.epoch
-                    || item["state"]
-                        .as_str()
-                        .is_some_and(|state| state != "claimed")
-            }))
+    /// Read current Keeper evidence after a refusal. A run can resume at the same epoch after review.
+    fn claim_after_refusal(
+        &self,
+        grant: &Grant,
+        deadline: Option<Instant>,
+    ) -> Result<ClaimAfterRefusal, String> {
+        let item = pg_spawnd::lane_keeper::live_claim(&grant.key, &self.tool_path, deadline)?;
+        let epoch = item["epoch"]
+            .as_u64()
+            .filter(|&epoch| item["key"] == grant.key && epoch >= grant.epoch)
+            .ok_or_else(|| format!("Keeper did not confirm the current epoch for {}", grant.key))?;
+        let state = item["state"].as_str().unwrap_or_default();
+        if epoch > grant.epoch
+            || matches!(state, "open" | "done" | "cancelled")
+            || (!grant.run_bound && state == "in_review")
+        {
+            return Ok(ClaimAfterRefusal::Ended);
+        }
+        if grant.run_bound && matches!(state, "claimed" | "in_review") {
+            let run = item["claim_run_id"]
+                .as_str()
+                .filter(|run| pg_worker_core::run::record::valid_run_id(run));
+            match run {
+                Some(run) if run != self.run_id => return Ok(ClaimAfterRefusal::Ended),
+                Some(_) if state == "in_review" => return Ok(ClaimAfterRefusal::InReview),
+                _ => {}
+            }
+        }
+        Ok(ClaimAfterRefusal::Unconfirmed)
     }
 
     /// Check an admitted lease or renew the epochs of a standalone batch claim.
@@ -374,8 +473,7 @@ impl Services {
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
-        let encoded = serde_json::to_string(&grants).map_err(|error| error.to_string())?;
-        if claim.claim != key(&encoded) {
+        if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
         self.verify(items, &grants)
@@ -403,7 +501,12 @@ impl Services {
         {
             return Err("saved claims do not match the ordered batch items".into());
         }
-        let mut command = self.keeper("heartbeat-batch");
+        // A Keeper claim batch runs under one login, so it has one lease transport.
+        let run_bound = grants.first().is_some_and(|grant| grant.run_bound);
+        if grants.iter().any(|grant| grant.run_bound != run_bound) {
+            return Err("saved claims do not use the same lease transport".into());
+        }
+        let mut command = self.keeper_command("heartbeat-batch", run_bound);
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
@@ -412,11 +515,34 @@ impl Services {
             return Err("Keeper did not renew every saved epoch".into());
         }
         let mut live = Vec::new();
+        let mut renewed = 0;
         for (row, grant) in ordered_rows(&answer, items)?.iter().zip(grants) {
             match row["error"].as_str() {
-                None if row["epoch"] == grant.epoch && current_lease(row) => live.push(grant),
+                None if row["epoch"] == grant.epoch
+                    && (!run_bound || row["run_id"] == self.run_id)
+                    && current_lease(row) =>
+                {
+                    live.push(grant);
+                    renewed += 1;
+                }
+                Some("bad_state" | "epoch_stale" | "locked" | "forbidden")
+                    if code == 2 && run_bound =>
+                {
+                    match self.claim_after_refusal(grant, None)? {
+                        ClaimAfterRefusal::Ended => {}
+                        ClaimAfterRefusal::InReview => live.push(grant),
+                        ClaimAfterRefusal::Unconfirmed => {
+                            return Err(format!(
+                                "Keeper did not renew saved epoch for {}",
+                                grant.key
+                            ));
+                        }
+                    }
+                }
                 Some("bad_state" | "epoch_stale" | "not_found" | "locked") if code == 2 => {}
-                Some("forbidden") if code == 2 && self.claim_gone(grant, None)? => {}
+                Some("forbidden")
+                    if code == 2
+                        && self.claim_after_refusal(grant, None)? == ClaimAfterRefusal::Ended => {}
                 _ => {
                     return Err(format!(
                         "Keeper did not renew saved epoch for {}",
@@ -425,7 +551,7 @@ impl Services {
                 }
             }
         }
-        if code == 2 && live.len() == grants.len() {
+        if code == 2 && renewed == grants.len() {
             return Err("Keeper did not renew every saved epoch".into());
         }
         Ok(live)

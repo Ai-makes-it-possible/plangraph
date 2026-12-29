@@ -25,6 +25,10 @@ pub fn run_keeper_daemon(
     py.bind_store_rules()?;
     let store = py.module("plangraph.keeper.store")?.attr("Store")?;
     let data = config.attr("_data")?;
+    let spawner_claims = super::spawner_claims::enabled(&py, &data)?;
+    if spawner_claims {
+        super::spawner_claims::install_preflight(&py, &store)?;
+    }
     py.bind_spec_gate(&store, &data)?;
     super::decision_rows::install(&py, &config)?;
     super::decision_reads::install(&py, &config)?;
@@ -36,6 +40,8 @@ pub fn run_keeper_daemon(
     super::dep_audit::install(&py, &store)?;
     super::claim_activity::install(&py, &store, &data)?;
     super::batch_graph::install(&py)?;
+    super::spawner_claims::install_lease_fences(&py, &store)?;
+    super::spawner_claims::install(&py, &store, spawner_claims)?;
     let ready = py.daemon_ready(&settings)?;
     py.call_daemon(&config, &ready)
 }
