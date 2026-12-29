@@ -1,0 +1,1 @@
+- Verify the launch parent's run when adding or reusing a run-bound Keeper claim. Ordinary native writers carry their own run ID through Keeper claim, heartbeat, and release.

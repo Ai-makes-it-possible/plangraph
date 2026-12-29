@@ -388,8 +388,8 @@ prepends queued messages to its next Codex resume and records their delivery
 times in `steer_messages`. The receipt reports queue acceptance immediately.
 
 A typed steer or resume can include `add_items` and a routing `decision`.
-Keeper must show each additional key as claimed by the principal recorded at
-launch. The worker adds verified keys to the run and its `Plan-Item` trailer
+Keeper must show the launch parent's principal and, for a run-bound claim, its run ID.
+The worker adds verified keys to the run and its `Plan-Item` trailer
 allowlist. Use `--add-item KEY --decision D-ID` on the CLI. The worker checks the
 digest of `native-request.json` at reopen and at the trailer gate.
 If an admission resolves the trailer refusal for an existing commit, the

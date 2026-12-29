@@ -2,7 +2,12 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, io::Read, path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    io::Read,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
 pub(crate) struct Admission {
@@ -71,29 +76,45 @@ fn admit_with(
     }))
 }
 
-/// Verify additions through the host's read-only Keeper adapter before queueing them.
+/// Pin the local launch parent's identity while the caller's ancestry can still be checked.
+#[cfg(target_os = "linux")]
+pub(crate) fn bind_launch_parent(state: &Path, record: &mut Value) {
+    use pg_worker_core::run::{group_unix, record::run_dir};
+    let caller = || {
+        let run = std::env::var(pg_worker_core::writer_publish::WRITER_RUN_ID).ok()?;
+        let path = run_dir(state, &run).ok()?.join("record.json");
+        let parent = pg_spawnd::record_file::read_json(&path).ok()?;
+        let pid = u32::try_from(parent["supervisor_pid"].as_u64()?).ok()?;
+        let proc_root = Path::new("/proc");
+        let parent_pid = |pid: &u32| group_unix::proc_parent(proc_root, *pid);
+        let ancestors = std::iter::successors(Some(std::process::id()), parent_pid);
+        let start = group_unix::proc_start_time(proc_root, pid)?;
+        (parent["run_id"] == run
+            && parent["keeper_parent_principal"] == record["keeper_parent_principal"]
+            && parent["supervisor_pid_start"] == start
+            && ancestors.skip(1).take(64).any(|ancestor| ancestor == pid))
+        .then_some(run)
+    };
+    record["keeper_parent_run_id"] = json!(caller());
+}
+
+/// Verify additions against Keeper before queueing them.
 pub(crate) fn admit(
-    state: &Path,
     record: &Value,
     items: &[String],
     decision: Option<&str>,
 ) -> Result<Option<Admission>, String> {
+    let parent_run = record["keeper_parent_run_id"].as_str();
     admit_with(record, items, decision, |parent, keys| {
-        let request = json!({"parent":parent, "items":keys}).to_string();
-        let (code, out, stderr) = crate::adapter::Adapter(state)
-            .run_input(
-                &["verify-writer-scope".into()],
-                Duration::from_secs(30),
-                Some(&request),
-            )
-            .map_err(|error| error.into_error_data().message.into_owned())?;
-        if code != 0 {
-            return Err(format!("scope addition refused: {stderr}"));
-        }
-        let response: Value = serde_json::from_slice(&out)
-            .map_err(|_| "Keeper scope verification returned no receipt")?;
-        if response["ok"] != true {
-            return Err("Keeper scope verification did not confirm the claims".into());
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let tools = std::env::var_os("PATH").unwrap_or_default();
+        for key in keys {
+            let show = pg_spawnd::lane_keeper::live_claim(key, &tools, Some(deadline))?;
+            if !pg_spawnd::lane_claim::parent_holds(&show, parent, parent_run)
+                .map_err(|error| format!("{key}: {error}"))?
+            {
+                return Err(format!("{key} is not claimed by the native writer parent"));
+            }
         }
         Ok(())
     })

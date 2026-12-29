@@ -91,9 +91,8 @@ fn batch_lease_commands_keep_the_run_after_restart() {
     );
 }
 
-/// Capture the actual HTTP bodies across independent registration and maintenance processes.
-#[test]
-fn batch_lease_requests_keep_the_run_after_restart() {
+/// Capture the Keeper writes from a single lifecycle or independent batch phases.
+fn recorded_lease_requests(run: impl FnOnce(&Path, &Command, &str)) -> Vec<(String, Value)> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind batch lease HTTP fixture");
     let url = format!("http://{}", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
@@ -104,9 +103,15 @@ fn batch_lease_requests_keep_the_run_after_restart() {
         "fixture-token",
         &crate::test_python::command(),
     );
-    run_batch(fixture.path(), &runtime, &url);
+    run(fixture.path(), &runtime, &url);
+    keeper.join().unwrap()
+}
+
+/// Capture the actual HTTP bodies across independent registration and maintenance processes.
+#[test]
+fn batch_lease_requests_keep_the_run_after_restart() {
     assert_eq!(
-        keeper.join().unwrap(),
+        recorded_lease_requests(run_batch),
         [
             ("claim_batch".into(), json!({"keys":[ITEM],"run_id":RUN})),
             (
@@ -116,6 +121,23 @@ fn batch_lease_requests_keep_the_run_after_restart() {
             ("release".into(), json!({"key":ITEM,"epoch":7,"run_id":RUN})),
         ]
     );
+}
+
+/// The single writer uses the same Keeper client and keeps its ID through renewal and return.
+#[test]
+fn scope_claim_single_lease_requests_keep_the_run() {
+    let claim = json!({"key":ITEM,"run_id":RUN});
+    let epoch = json!({"key":ITEM,"epoch":7,"run_id":RUN});
+    let expected = [
+        ("claim", claim),
+        ("heartbeat", epoch.clone()),
+        ("release", epoch),
+    ];
+    let actual = recorded_lease_requests(|root, runtime, url| {
+        let _repo = seed_batch(root);
+        run_phase(root, runtime, url, "single");
+    });
+    assert_eq!(actual, expected.map(|(verb, body)| (verb.into(), body)));
 }
 
 /// Verify the same spawner's client against the enabled native PostgreSQL Keeper.
@@ -329,6 +351,17 @@ fn lease_fixture_child() {
     let saved_card: Value =
         serde_json::from_slice(&fs::read(root.join("card.json")).unwrap()).unwrap();
     match phase.as_str() {
+        "single" => {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut record = json!({"run_id":RUN,"run_kind":"native-codex","status":"running"});
+            crate::native_writer_host::commands::mark_process(&mut record);
+            let card = json!({"lane_admitted":true,"item_keys":[ITEM]});
+            let claims =
+                crate::native_writer_host::commands::claim_run(&path, &card, &mut record).unwrap();
+            fs::write(&path, record.to_string()).unwrap();
+            crate::native_writer_host::claim_watch::maintain_single_claim(RUN, &path).unwrap();
+            claims.release();
+        }
         "claim" => {
             register(&state, &saved_card, PROMPT, RUN).unwrap();
         }
@@ -635,7 +668,9 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
     let mut writes = Vec::new();
     let grant = json!({"key":ITEM,"epoch":7,"state":"claimed","claimed_by":"fixture-holder","claim_run_id":RUN,
         "lease_until":LEASE,"updated_at":"r1","work_exists":{"lanes":[]}});
-    while writes.len() < 3 {
+    let mut lease = grant.clone();
+    lease["run_id"] = json!(RUN);
+    loop {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -659,11 +694,8 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             "show" => grant.clone(),
             "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
             "snapshot" => json!({"items":[grant]}),
-            "claim_batch" | "heartbeat_batch" => {
-                let mut claim = grant.clone();
-                claim["run_id"] = json!(RUN);
-                json!({"results":[claim]})
-            }
+            "claim" | "heartbeat" => lease.clone(),
+            "claim_batch" | "heartbeat_batch" => json!({"results":[lease]}),
             "release" => json!({"key":ITEM,"state":"open"}),
             _ => panic!("unexpected fixture request {verb}"),
         }
@@ -672,6 +704,9 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             writes.push((verb.into(), serde_json::from_slice(&request.body).unwrap()));
         }
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+        if verb == "release" {
+            break;
+        }
     }
     writes
 }

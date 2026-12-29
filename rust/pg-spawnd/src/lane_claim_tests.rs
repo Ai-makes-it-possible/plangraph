@@ -226,6 +226,42 @@ fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
     assert_eq!(claims.epochs().get("demo:K"), Some(&2));
 }
 
+/// Reuse checks the parent's run and fences saved epochs to the resuming run.
+#[test]
+fn scope_claim_reuse_checks_the_run_at_the_right_epoch() {
+    for (saved, binding, accepted) in [
+        (false, Some("run-other"), false),
+        (false, Some("run-parent"), true),
+        (true, Some("run-other"), false),
+    ] {
+        let call: Call = Arc::new(move |verb| {
+            assert!(matches!(verb, Verb::Show("demo:K")));
+            Ok(
+                json!({"state":"claimed","epoch":7,"claimed_by":"fixture-spawner",
+                "lease_until":"2099-01-01T00:00:00Z","claim_run_id":binding}),
+            )
+        });
+        let held = Held {
+            run_id: Some("run-child".into()),
+            parent_run_id: Some("run-parent".into()),
+            parent: BTreeMap::from([("demo:K".into(), "fixture-spawner".into())]),
+            own: saved.then(|| ("demo:K".into(), 7)).into_iter().collect(),
+            ..Held::default()
+        };
+        let result = take(call, &["demo:K".into()], &held, false);
+        if accepted {
+            assert!(result.unwrap().0.epochs().is_empty());
+        } else {
+            let error = result.unwrap_err();
+            assert!(
+                error.message.contains("claim run binding"),
+                "{}",
+                error.message
+            );
+        }
+    }
+}
+
 #[test]
 fn a_started_claim_is_released_only_on_request() {
     let rows = Arc::default();

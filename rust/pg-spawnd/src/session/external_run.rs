@@ -152,7 +152,7 @@ pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Cl
 /// Immediately before launch registration: check the lanes again, then claim.
 pub(super) fn recheck(cwd: &Path, admitted: &mut Value) -> io::Result<Claims> {
     recheck_with(cwd, admitted, check_writer_lanes)?;
-    claim(crate::lane_keeper::login(), admitted)
+    claim(crate::lane_keeper::login(None), admitted)
 }
 
 /// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The

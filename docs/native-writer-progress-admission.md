@@ -206,7 +206,8 @@ counts as unanswered as well.
 - A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
+  the parent holds it. A run-bound claim must name the recorded parent run. The
+  child leaves that claim with the parent.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
@@ -217,6 +218,8 @@ counts as unanswered as well.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
+- Ordinary writers using the spawner login send their own run ID with claim,
+  heartbeat, and release through the Keeper client used for batch leases.
 - Batch claims that the launcher takes itself require an l1 or worker login, or the
   spawner login when the Keeper setting `spawner_claims_enabled` is on. The batch
   watcher renews and returns spawner claims using the acquiring run ID from the

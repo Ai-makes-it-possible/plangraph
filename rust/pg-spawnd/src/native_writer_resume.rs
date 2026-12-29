@@ -139,7 +139,6 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         #[cfg(unix)]
         ResumeMode::Request(request, _) => {
             match crate::native_writer_scope::admit(
-                state,
                 &record,
                 &request.add_items,
                 request.decision.as_deref(),
