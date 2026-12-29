@@ -11,8 +11,8 @@ use std::{
     thread,
 };
 
-const REVIEW: &str = "run-review";
-const WRITER: &str = "run-fixture";
+pub(super) const REVIEW: &str = "run-review";
+pub(super) const WRITER: &str = "run-fixture";
 
 /// Run the native action with a local Keeper response and an isolated login.
 fn with_keeper(test: impl FnOnce()) {
@@ -57,7 +57,7 @@ fn with_keeper(test: impl FnOnce()) {
 }
 
 /// Exercise the real admitted review action with its local basis and late-review recovery.
-fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
+pub(super) fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
     with_keeper(|| {
         let (root, run, tools) = fixture();
         let repo = root.path().join("repo");
@@ -115,10 +115,6 @@ fn vote_follows_the_durable_review_checkpoint() {
         let steps = accepted_review(actions, head, stamp);
         assert!(owned(state).is_null());
         let basis = actions.record["review_base"].clone();
-        git(
-            &actions.host.cwd,
-            &["update-ref", "refs/remotes/origin/main", head],
-        );
         let saved = serde_json::from_slice(&fs::read(&actions.steps).unwrap()).unwrap();
         let mut runner = Runner::resume(
             Inputs {
@@ -160,13 +156,34 @@ fn vote_follows_the_durable_review_checkpoint() {
     });
 }
 
+/// A moved basis cannot publish a saved acceptance or run the review again.
+#[test]
+fn checkpointed_acceptance_refuses_moved_main_at_publication() {
+    exercise(true, |state, actions, head, stamp| {
+        let steps = accepted_review(actions, head, stamp);
+        let saved = actions.record["batch_review_receipts"][REVIEW].clone();
+        git(
+            &actions.host.cwd,
+            &["update-ref", "refs/remotes/origin/main", head],
+        );
+        actions.after_checkpoint(&steps);
+        assert!(owned(state).is_null());
+        assert!(actions.record["vote_write_warning"]
+            .as_str()
+            .unwrap()
+            .contains("base_stale"));
+        assert_eq!(actions.record["batch_review_receipts"][REVIEW], saved);
+        assert_eq!(actions.host.reviews_started, 0);
+    });
+}
+
 /// Supply an already evaluated result to main's existing recovery path.
-fn ready(pending: &Path, result: &Value) {
+pub(super) fn ready(pending: &Path, result: &Value) {
     save(&pending.with_extension("ready.json"), result);
 }
 
 /// Let main recover and checkpoint a sealed acceptance.
-fn accepted_review(actions: &mut Actions, head: &str, stamp: &str) -> BatchSteps {
+pub(super) fn accepted_review(actions: &mut Actions, head: &str, stamp: &str) -> BatchSteps {
     ready(
         &pending(actions, head),
         &json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT"}),
@@ -177,19 +194,19 @@ fn accepted_review(actions: &mut Actions, head: &str, stamp: &str) -> BatchSteps
 }
 
 /// Resolve the fixture's exact-basis late review ticket.
-fn pending(actions: &Actions, head: &str) -> PathBuf {
+pub(super) fn pending(actions: &Actions, head: &str) -> PathBuf {
     actions
         .host
         .basis_pending_path(&actions.record["review_base"], head)
 }
 
 /// Seed a local recovery record without advancing the writer page.
-fn save(path: &Path, result: &Value) {
+pub(super) fn save(path: &Path, result: &Value) {
     crate::late_review::save_pending(path, result).unwrap();
 }
 
 /// Read the owner vote through the lifecycle page used by polling.
-fn owned(state: &Path) -> Value {
+pub(super) fn owned(state: &Path) -> Value {
     lifecycle::page(state, 0).unwrap()["rows"][0]["chain"]["vote.json"].clone()
 }
 
@@ -224,6 +241,17 @@ fn checkpoint(actions: &Actions, head: &str, stamp: &str, review: Value) -> Batc
     }
     steps.validate().unwrap();
     save(&actions.steps, &serde_json::to_value(&steps).unwrap());
+    save(
+        &actions.steps.with_file_name("batch-steps-inputs.json"),
+        &json!({
+            "files":{"repo":actions.host.cwd,"request":actions.steps.with_file_name("native-request.json"),
+                "request_sha256":"fixture","steps":actions.steps,"brief":"fixture",
+                "brief_sha256":"fixture","ci_class_command":"fixture","train_join_command":"fixture"},
+            "batch_key":steps.batch_key,"repo_slug":steps.repo,"origin":"fixture", "run_id":WRITER,
+            "host":"fixture","lane":"fixture","items":actions.items,"base":base,"worktree":actions.host.cwd,
+            "steps_sha256":digest(&fs::read(&actions.steps).unwrap())
+        }),
+    );
     steps
 }
 
@@ -233,7 +261,7 @@ fn completed(id: &str, verdict: &str) -> Value {
 }
 
 /// Checkpoint a failed action before asking the supervisor to derive its vote.
-fn failed_review(actions: &mut Actions, head: &str, stamp: &str) -> BatchSteps {
+pub(super) fn failed_review(actions: &mut Actions, head: &str, stamp: &str) -> BatchSteps {
     let why = actions.review(head, stamp).unwrap_err();
     let steps = checkpoint(
         actions,
@@ -299,6 +327,13 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
         assert_eq!(replacement["summary"]["review_run_id"], pair[0]);
         assert_eq!(families(&replacement)["meta"]["seats"], 2);
         assert!(families(&replacement)["anthropic"].is_null());
+        save(
+            &state.join(format!("runs/{}/record.json", pair[0])),
+            &json!({"run_id":pair[0],"status":"running","head_sha":"another-head"}),
+        );
+        actions.after_checkpoint(&waiting_step);
+        assert_eq!(owned(state)["summary"]["review_run_id"], pair[1]);
+        assert_eq!(families(&owned(state))["meta"]["seats"], 1);
 
         let seats: Vec<_> = (0..40).flat_map(|index| [
             json!({"run_id":format!("run-pass{index}"),"served_family":"anthropic","verdict":"ACCEPT",
@@ -333,68 +368,5 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             .unwrap()
             .unwrap();
         assert_eq!(imported.common.state, "accepted");
-    });
-}
-
-/// A vote write failure leaves a warning and the successful batch outcome.
-#[test]
-fn vote_write_permission_failure_keeps_the_terminal_outcome() {
-    use pg_worker_core::executable_test_support::write_executable_with_mode;
-    exercise(true, |state, actions, head, stamp| {
-        let steps = accepted_review(actions, head, stamp);
-        let lock = state.join("runs").join(WRITER).join("chain/lock");
-        write_executable_with_mode(&lock, b"", 0o400);
-        actions.after_checkpoint(&steps);
-        let finished = actions.finish(0, None);
-        write_executable_with_mode(&lock, b"", 0o600);
-        finished.unwrap();
-        assert!(owned(state).is_null());
-        let page = lifecycle::page(state, 0).unwrap();
-        let rows = page["rows"].as_array().unwrap();
-        let warnings: Vec<_> = rows
-            .iter()
-            .filter_map(|row| row["vote_write_warning"].as_str())
-            .collect();
-        assert_eq!(warnings.len(), 2); // The warning event and the terminal snapshot.
-        assert_eq!(warnings[0], warnings[1]);
-        assert!(warnings[0].contains("Permission denied"), "{warnings:?}");
-        assert_eq!(rows.last().unwrap()["status"], "completed");
-        vote::reconcile_file(&actions.host);
-        assert_eq!(owned(state)["state"], "refused");
-    });
-}
-
-/// A controller-visible waiting vote is refused after an external cancellation.
-#[test]
-fn cancelled_batch_reconciles_its_waiting_vote() {
-    exercise(true, |state, actions, head, stamp| {
-        let pending = pending(actions, head);
-        ready(
-            &pending,
-            &json!({"head":head,"run_id":"run-none","verdict":"no_verdict","reason":"NOREVIEW"}),
-        );
-        failed_review(actions, head, stamp);
-        let refused = owned(state);
-        assert_eq!(refused["state"], "refused");
-        assert!(refused["summary"]["review_sha256"].is_null());
-        save(
-            &pending,
-            &json!({"head":head,"run_id":REVIEW,"expected_end":4102444800_u64}),
-        );
-        save(
-            &state.join("runs").join(REVIEW).join("record.json"),
-            &json!({"run_id":REVIEW,"head_sha":head,"status":"running"}),
-        );
-        failed_review(actions, head, stamp);
-        assert_eq!(owned(state)["state"], "waiting");
-        let path = &actions.host.record_path;
-        let mut record = crate::native_writer_host::commands::read_record(path).unwrap();
-        record["status"] = json!("cancelled");
-        record["reason"] = json!("operator cancelled");
-        record["ended"] = json!(2);
-        lifecycle::publish_cancellation_projection(path, &record).unwrap();
-        vote::reconcile_terminal_vote(path);
-        assert_eq!(owned(state)["state"], "refused");
-        assert_eq!(owned(state)["reason"], "operator cancelled");
     });
 }

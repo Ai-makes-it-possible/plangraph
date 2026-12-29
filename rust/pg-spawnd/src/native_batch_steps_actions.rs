@@ -402,6 +402,14 @@ impl StepActions for Actions {
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
+        if run["head"] == head && run["verdict"] == "no_verdict" {
+            if let Some(reason) = run["reason"].as_str().filter(|s| !s.trim().is_empty()) {
+                self.record["batch_review_refusal"] =
+                    json!({"run":run,"basis":self.record["review_base"]});
+                self.host.save(&self.record)?;
+                return Err(reason.to_owned());
+            }
+        }
         let id = run["run_id"]
             .as_str()
             .filter(|id| valid_run_id(id))

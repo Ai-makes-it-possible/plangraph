@@ -160,3 +160,114 @@ mod tests {
             .contains("session differs"));
     }
 }
+
+#[cfg(test)]
+mod vote_recovery_tests {
+    use super::super::{commands, vote, vote_tests::*};
+    use pg_spawnd::step_runner::StepActions;
+    use pg_worker_core::{review_split::digest, run::lifecycle};
+    use serde_json::{json, Value};
+    use std::fs;
+
+    /// A vote write failure leaves a warning and the successful batch outcome.
+    #[test]
+    fn vote_write_permission_failure_keeps_the_terminal_outcome() {
+        use pg_worker_core::executable_test_support::write_executable_with_mode;
+        exercise(true, |state, actions, head, stamp| {
+            let steps = accepted_review(actions, head, stamp);
+            let lock = state.join("runs").join(WRITER).join("chain/lock");
+            write_executable_with_mode(&lock, b"", 0o400);
+            actions.after_checkpoint(&steps);
+            let finished = actions.finish(0, None);
+            write_executable_with_mode(&lock, b"", 0o600);
+            finished.unwrap();
+            assert!(owned(state).is_null());
+            let page = lifecycle::page(state, 0).unwrap();
+            let rows = page["rows"].as_array().unwrap();
+            let warnings: Vec<_> = rows
+                .iter()
+                .filter_map(|row| row["vote_write_warning"].as_str())
+                .collect();
+            assert_eq!(warnings.len(), 2); // The warning event and the terminal snapshot.
+            assert_eq!(warnings[0], warnings[1]);
+            assert!(warnings[0].contains("Permission denied"), "{warnings:?}");
+            assert_eq!(rows.last().unwrap()["status"], "completed");
+            let binding = actions.steps.with_file_name("batch-steps-inputs.json");
+            let saved = fs::read(&binding).unwrap();
+            let mut future: Value = serde_json::from_slice(&saved).unwrap();
+            future["steps_sha256"] = json!(digest(b"the next checkpoint"));
+            save(&binding, &future);
+            crate::records::reconcile_supervisors(state);
+            assert!(owned(state).is_null());
+            fs::write(&binding, saved).unwrap();
+            let intent = actions.steps.with_file_name("batch-steps-intent.json");
+            save(&intent, &json!({"step":"push","step_index":5,"attempt":1}));
+            crate::records::reconcile_supervisors(state);
+            assert!(owned(state).is_null());
+            fs::remove_file(intent).unwrap();
+            crate::records::reconcile_supervisors(state);
+            assert_eq!(owned(state)["state"], "refused");
+            let cursor = lifecycle::page(state, 0).unwrap()["next_cursor"].clone();
+            crate::records::reconcile_supervisors(state);
+            assert_eq!(lifecycle::page(state, 0).unwrap()["next_cursor"], cursor);
+        });
+    }
+
+    /// An in-flight acceptance snapshot cannot overwrite a durable terminal vote.
+    #[test]
+    fn stale_projector_cannot_replace_the_terminal_refusal() {
+        exercise(true, |state, actions, head, stamp| {
+            let steps = accepted_review(actions, head, stamp);
+            let before = commands::read_record(&actions.host.record_path).unwrap();
+            let path = &actions.host.record_path;
+            let mut cancelled = before.clone();
+            cancelled["status"] = json!("cancelled");
+            cancelled["reason"] = json!("operator cancelled");
+            cancelled["ended"] = json!(2);
+            lifecycle::publish_cancellation_projection(path, &cancelled).unwrap();
+            vote::reconcile_terminal_vote(path);
+            let refused = owned(state);
+            assert_eq!(refused["state"], "refused");
+            let error = vote::project(&actions.host, &before, &steps).unwrap_err();
+            assert!(error.contains("writer record changed"));
+            assert_eq!(owned(state), refused);
+        });
+    }
+
+    /// A controller-visible waiting vote is refused after an external cancellation.
+    #[test]
+    fn cancelled_batch_reconciles_its_waiting_vote() {
+        exercise(true, |state, actions, head, stamp| {
+            let pending = pending(actions, head);
+            ready(
+                &pending,
+                &json!({"head":head,"run_id":"run-none","verdict":"no_verdict","reason":"NOREVIEW"}),
+            );
+            failed_review(actions, head, stamp);
+            let refused = owned(state);
+            assert_eq!(refused["state"], "refused");
+            assert_eq!(refused["reason"], "NOREVIEW");
+            assert_eq!(refused["summary"]["review_run_id"], "run-none");
+            assert!(refused["summary"]["review_sha256"].is_string());
+            save(
+                &pending,
+                &json!({"head":head,"run_id":REVIEW,"expected_end":4102444800_u64}),
+            );
+            save(
+                &state.join("runs").join(REVIEW).join("record.json"),
+                &json!({"run_id":REVIEW,"head_sha":head,"status":"running"}),
+            );
+            failed_review(actions, head, stamp);
+            assert_eq!(owned(state)["state"], "waiting");
+            let path = &actions.host.record_path;
+            let mut record = crate::native_writer_host::commands::read_record(path).unwrap();
+            record["status"] = json!("cancelled");
+            record["reason"] = json!("operator cancelled");
+            record["ended"] = json!(2);
+            lifecycle::publish_cancellation_projection(path, &record).unwrap();
+            vote::reconcile_terminal_vote(path);
+            assert_eq!(owned(state)["state"], "refused");
+            assert_eq!(owned(state)["reason"], "operator cancelled");
+        });
+    }
+}

@@ -261,13 +261,7 @@ impl Files {
                     ));
                 }
                 let path = &sink.log.path;
-                if previous.steps_sha256 != digest(&saved) {
-                    return Err(format!(
-                        "steps file digest differs from the saved batch inputs: {}",
-                        path.display()
-                    ));
-                }
-                let runner = Runner::resume(inputs, limits, decode(&saved, path, "steps file")?)
+                let runner = Runner::resume(inputs, limits, bound_steps(path, &saved, &previous)?)
                     .map_err(|error| format!("steps file {}: {error}", path.display()))?;
                 verify_worktree(runner.steps(), &sink.binding.worktree)?;
                 if let Some(intent) = intent {
@@ -290,6 +284,42 @@ impl Files {
         };
         Ok((runner, sink))
     }
+}
+
+/// Read only the durable checkpoint belonging to this run, without clearing its intent.
+pub fn read_bound_checkpoint(path: &Path, run: &str) -> Result<BatchSteps, String> {
+    let binding: Checkpoint<Binding> =
+        read_json(&path.with_file_name(INPUTS), "saved batch inputs")?
+            .ok_or("saved batch inputs missing")?;
+    if binding.inputs.run_id != run || binding.inputs.files.steps != path {
+        return Err("batch checkpoint belongs to another run or path".into());
+    }
+    let steps = bound_steps(path, &read(path).map_err(|e| e.to_string())?, &binding)?;
+    if steps.repo != binding.inputs.repo_slug || steps.batch_key != binding.inputs.batch_key {
+        return Err("steps file differs from the bound batch identity".into());
+    }
+    steps.validate()?;
+    verify_worktree(&steps, &binding.inputs.worktree)?;
+    let intent_path = path.with_file_name(INTENT);
+    if let Some(intent) = read_json(&intent_path, "step intent")? {
+        check_intent(&intent_path, &intent, &steps)?;
+    }
+    Ok(steps)
+}
+
+/// Decode only the steps bytes authenticated by their saved input binding.
+fn bound_steps(
+    path: &Path,
+    bytes: &[u8],
+    checkpoint: &Checkpoint<Binding>,
+) -> Result<BatchSteps, String> {
+    if checkpoint.steps_sha256 != digest(bytes) {
+        return Err(format!(
+            "steps file digest differs from the saved batch inputs: {}",
+            path.display()
+        ));
+    }
+    decode(bytes, path, "steps file")
 }
 
 fn verify_worktree(steps: &BatchSteps, expected: &Path) -> Result<(), String> {
@@ -323,6 +353,12 @@ fn remove_intent(path: &Path) -> Result<(), String> {
 }
 
 fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
+    check_intent(path, intent, steps)?;
+    remove_intent(path)
+}
+
+/// Require the retained intent to match the checkpoint's last durable row.
+fn check_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
     if steps.rows.last().is_some_and(|row| {
         needs_intent(&intent.step)
@@ -330,7 +366,7 @@ fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(),
             && row.stage.step_index == intent.step_index
             && row.stage.attempt == intent.attempt
     }) {
-        return remove_intent(path);
+        return Ok(());
     }
     Err(format!(
         "uncertain {} at step {} attempt {}; retained intent {}",

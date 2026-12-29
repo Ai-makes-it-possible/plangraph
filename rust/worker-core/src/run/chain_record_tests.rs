@@ -6,11 +6,32 @@ fn compact_vote() -> Receipt<Vote> {
         "schema":1,"batch_id":"fixture","writer_run_id":"run-fixture",
         "repository":"fixture/repo","items":[],"time":"2026-12-26T14:00:00Z",
         "attempt":1,"state":"refused","reason":"fixture","head":"1".repeat(40),
-        "basis":{},"seats":[],"waiting":[],"summary":{"items_sha256":"2".repeat(64),
+        "basis":{"head":"1".repeat(40),"base":"4".repeat(40),"observed_main":"4".repeat(40),
+            "diff_base":"4".repeat(40)},"seats":[],"waiting":[],"summary":{"items_sha256":"2".repeat(64),
         "writer_families":[],"reader_families":{},"review_sha256":"3".repeat(64),
         "review_run_id":"run-review"}
     }))
     .unwrap()
+}
+
+/// An accepted vote needs an exact basis and both parts of its review reference.
+#[test]
+fn compact_acceptance_requires_exact_basis_and_paired_reference() {
+    let mut vote = compact_vote();
+    vote.common.state = "accepted".into();
+    let run = vote.common.writer_run_id.clone();
+    assert!(validate(&vote, &run).is_ok());
+    for basis in [
+        serde_json::json!({}),
+        serde_json::json!({"head":"5".repeat(40)}),
+    ] {
+        let mut invalid = vote.clone();
+        invalid.detail.basis = basis;
+        assert!(validate(&invalid, &run).is_err());
+    }
+    vote.common.state = "refused".into();
+    vote.detail.summary.as_mut().unwrap().review_sha256 = None;
+    assert!(validate(&vote, &run).is_err());
 }
 
 /// A 4 KiB wire payload round-trips after the controller adds provenance.

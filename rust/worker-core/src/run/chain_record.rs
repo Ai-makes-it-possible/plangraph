@@ -15,8 +15,8 @@ const MAX_BYTES: u64 = 32 * 1024;
 
 #[path = "chain_record_vote.rs"]
 mod vote;
-use vote::{same_items, size_limit};
-pub use vote::{ReaderFamily, VoteSummary};
+use vote::{same_items, size_limit, CheckedReplace};
+pub use vote::{write_vote_checked, ReaderFamily, VoteSummary};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Item {
@@ -328,16 +328,21 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true)
+    write_receipt(state, receipt, true, None)
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false)
+    write_receipt(state, receipt, false, None)
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
-fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
+fn write_receipt<T: Step>(
+    state: &Path,
+    receipt: &Receipt<T>,
+    notify_now: bool,
+    replace: Option<&CheckedReplace<'_>>,
+) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
@@ -349,6 +354,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
+    let path = dir.join(T::FILE);
     let sync = || -> io::Result<()> {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
@@ -362,6 +368,9 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
     let attempt = if let Some(previous) = read::<T>(state, run)? {
         if &previous == receipt {
             if notify_now && pending.try_exists()? {
+                if let Some(replace) = replace {
+                    replace(&path, None)?;
+                }
                 notify()?;
             }
             return Ok(());
@@ -390,7 +399,10 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
     // Keep the notification due across a failed journal write or interrupted publication.
     record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
     sync()?;
-    record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
+    match replace {
+        Some(replace) => replace(&path, Some(&bytes))?,
+        None => record_io::atomic_write_private_in_existing_dir(&path, &bytes)?,
+    }
     if notify_now {
         notify()
     } else {

@@ -118,6 +118,10 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
         }
     }
     if dead_supervisor(&record, id).is_none() {
+        #[cfg(target_os = "linux")]
+        if record["batch_steps_file"].is_string() && crate::run_owner_client::settled(&record) {
+            crate::native_writer_host::reconcile_terminal_vote(path);
+        }
         return record;
     }
     // A native batch between fork and PID publication owns the supervisor lock.

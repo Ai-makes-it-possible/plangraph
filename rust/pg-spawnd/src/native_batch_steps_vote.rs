@@ -16,6 +16,7 @@ use pg_worker_core::{
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
+    io,
     path::Path,
     process::Command,
 };
@@ -52,9 +53,7 @@ pub(super) fn reconcile_file(host: &Host) {
         if steps.parent() != host.record_path.parent() || !terminal(&record) {
             return Ok(());
         }
-        let value = read_json(steps).map_err(|_| "batch checkpoint unreadable")?;
-        let steps: BatchSteps = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        steps.validate()?;
+        let steps = pg_spawnd::batch_steps_cli::read_bound_checkpoint(steps, &host.run_id)?;
         project(host, &record, &steps)
     };
     if let Err(error) = attempt() {
@@ -100,7 +99,7 @@ fn short_reason(reason: &str) -> String {
 }
 
 /// Project only the latest saved review step and its exact basis.
-fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String> {
+pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String> {
     let Some((head, result, ended)) = steps.rows.iter().rev().find_map(|row| {
         if let Step::Review { head, result, .. } = &row.step {
             Some((head, result, row.stage.ended_at_ms))
@@ -117,7 +116,10 @@ fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String
     else {
         return Ok(());
     };
-    let (basis, run, state, reason, sealed) = match result {
+    let ended_run = terminal(record);
+    let previous =
+        chain_record::read::<Vote>(&host.state, &host.run_id).map_err(|error| error.to_string())?;
+    let (basis, run, state, reason) = match result {
         ResultOf::Completed { output } => {
             let run = record["batch_review_receipts"][&output.review].clone();
             let basis = record["reviews"]
@@ -137,20 +139,29 @@ fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String
             if run["run_id"] != output.review || run["head"] != *head || run["verdict"] != verdict {
                 return Err("stored review differs from the checkpoint".into());
             }
-            (basis, run, state, reason, true)
+            (basis, run, state, reason)
         }
         ResultOf::Failed { reason } => {
             let basis = &record["review_base"];
             if basis["head"] != *head {
                 return Ok(());
             }
-            match pending_seats(host, basis, head)? {
-                Some(run) => (basis, run, "waiting", "review running", false),
-                None => (basis, Value::Null, "refused", reason.as_str(), false),
+            let refusal = &record["batch_review_refusal"];
+            let run = &refusal["run"];
+            if refusal["basis"] == *basis && run["head"] == *head && run["reason"] == *reason {
+                (basis, run.clone(), "refused", reason.as_str())
+            } else if let Some(run) = if ended_run {
+                None
+            } else {
+                pending_seats(host, basis, head)?
+            } {
+                (basis, run, "waiting", "review running")
+            } else {
+                (basis, Value::Null, "refused", reason.as_str())
             }
         }
     };
-    let (state, reason) = if terminal(record) {
+    let (state, reason) = if ended_run {
         (
             "refused",
             record["reason"]
@@ -169,23 +180,49 @@ fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String
         command.env("PATH", &host.tool_path);
         command
     };
-    let review_id = run["run_id"].as_str().filter(|id| valid_run_id(id));
-    let summary = VoteSummary {
-        items_sha256: VoteSummary::items_digest(&common.items),
-        writer_families: writer_families(
-            &host.cwd,
-            base,
-            head,
-            &[super::super::WRITER_MODEL],
-            &python,
-        )?,
-        reader_families: if review_id.is_some() {
-            readers(host, head, !sealed, &run, &python)?
-        } else {
-            BTreeMap::new()
-        },
-        review_run_id: review_id.map(str::to_owned),
-        review_sha256: sealed.then(|| digest(run.to_string().as_bytes())),
+    let review_id = run["run_id"]
+        .as_str()
+        .filter(|id| valid_run_id(id))
+        .map(str::to_owned);
+    let review_sha256 = review_id
+        .as_ref()
+        .map(|_| digest(run.to_string().as_bytes()));
+    let items_sha256 = VoteSummary::items_digest(&common.items);
+    let cached = previous
+        .as_ref()
+        .filter(|vote| vote.detail.head == *head && vote.detail.basis == *basis)
+        .and_then(|vote| vote.detail.summary.as_ref())
+        .filter(|s| {
+            s.items_sha256 == items_sha256
+                && (ended_run || !s.writer_families.is_empty())
+                && ((s.review_run_id == review_id && s.review_sha256 == review_sha256)
+                    || ended_run && run.is_null())
+        });
+    let summary = if let Some(cached) = cached {
+        cached.clone()
+    } else {
+        // Terminal recovery is part of changed-since and uses only local saved evidence.
+        VoteSummary {
+            items_sha256,
+            writer_families: if ended_run {
+                Vec::new()
+            } else {
+                writer_families(
+                    &host.cwd,
+                    base,
+                    head,
+                    &[super::super::WRITER_MODEL],
+                    &python,
+                )?
+            },
+            reader_families: if !ended_run && review_id.is_some() {
+                readers(host, head, &run, &python)?
+            } else {
+                BTreeMap::new()
+            },
+            review_run_id: review_id,
+            review_sha256,
+        }
     };
     common.state = state.into();
     common.reason = Some(short_reason(reason));
@@ -200,9 +237,7 @@ fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String
         summary: Some(summary),
     };
     common.attempt = 1;
-    if let Some(previous) =
-        chain_record::read::<Vote>(&host.state, &host.run_id).map_err(|error| error.to_string())?
-    {
+    if let Some(previous) = previous {
         common.attempt = previous.common.attempt;
         if previous.detail != detail || previous.common != common {
             common.attempt = common
@@ -211,7 +246,26 @@ fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String
                 .ok_or("vote attempt overflow")?;
         }
     }
-    chain_record::write(&host.state, &Receipt { common, detail }).map_err(|error| error.to_string())
+    chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, |current| {
+        if current != record {
+            return Err(io::Error::other(
+                "writer record changed before vote publication",
+            ));
+        }
+        if state == "accepted"
+            && (current["review_base"] != *basis
+                || basis["observed_main"]
+                    != host
+                        .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
+                        .map_err(io::Error::other)?)
+        {
+            return Err(io::Error::other(
+                "base_stale: saved review basis changed before vote publication",
+            ));
+        }
+        Ok(())
+    })
+    .map_err(|error| error.to_string())
 }
 
 /// Read the current seats without consuming review evidence or refreshing remote state.
@@ -221,19 +275,33 @@ fn pending_seats(host: &Host, basis: &Value, head: &str) -> Result<Option<Value>
         Err(ReadError::Missing) => return Ok(None),
         _ => return Err("pending review record unreadable or for another head".into()),
     };
-    if request["group"].is_null() {
-        return Ok(Some(request));
-    }
-    let group = review_group::reload_local(&host.state, &request["group"], head)?;
-    let seats = review_group::seats(&group)?;
-    Ok(Some(json!({"run_id": seats[0]["run_id"], "seats": seats})))
+    let group = if request["group"].is_null() {
+        let single = request["run_id"].as_str().and_then(|id| {
+            let row = read_json(&run_dir(&host.state, id).ok()?.join("record.json")).ok()?;
+            (row["run_id"] == id).then_some(row)
+        });
+        json!({"seats":single.into_iter().collect::<Vec<_>>()})
+    } else {
+        review_group::reload_local(&host.state, &request["group"], head)?
+    };
+    let seats: Vec<_> = group["seats"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|seat| {
+            seat["head_sha"] == head && seat["ended"].is_null() && crate::late_review::live(seat)
+        })
+        .map(|seat| json!({"run_id":seat["run_id"],"served_family":identity(host, head, seat)}))
+        .collect();
+    Ok(seats
+        .first()
+        .map(|seat| json!({"run_id":seat["run_id"],"seats":seats})))
 }
 
 /// Count effective seat verdicts and existing finding tokens by canonical reader family.
 fn readers(
     host: &Host,
     head: &str,
-    waiting: bool,
     run: &Value,
     python: &dyn Fn() -> Command,
 ) -> Result<BTreeMap<String, ReaderFamily>, String> {
@@ -248,8 +316,8 @@ fn readers(
     let names = seats
         .iter()
         .map(|(_, name)| name.clone())
-        .collect::<BTreeSet<_>>();
-    let table = keeper_family_table(&names.into_iter().collect::<Vec<_>>(), python)?;
+        .collect::<Vec<_>>();
+    let table = keeper_family_table(&names, python)?;
     let mut readers = BTreeMap::<String, ReaderFamily>::new();
     for (seat, name) in seats {
         let family = table
@@ -259,7 +327,7 @@ fn readers(
             .map_or("unknown", String::as_str);
         let total = readers.entry(family.into()).or_default();
         total.seats += 1;
-        total.accepted += u64::from(!waiting && seat["verdict"] == "ACCEPT");
+        total.accepted += u64::from(seat["verdict"] == "ACCEPT");
         for (severity, _) in
             unquoted_lines(seat["text"].as_str().unwrap_or_default()).filter_map(finding_head)
         {
