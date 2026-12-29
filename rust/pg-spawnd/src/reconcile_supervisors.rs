@@ -162,6 +162,9 @@ pub(super) fn refresh(state: &Path, path: &Path, record: Value) -> Value {
     }
     if let Err(error) = publish_recovered(state, path, &current, &finished) {
         eprintln!("supervisor reconciliation for {id}: {error}");
+    } else {
+        #[cfg(target_os = "linux")]
+        crate::native_writer_host::reconcile_terminal_vote(path);
     }
     super::read_record_file(path).unwrap_or(current)
 }

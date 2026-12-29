@@ -593,7 +593,7 @@ once two hourly runs see it.
 is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
 record in the last ten is a warning. A shadow history that cannot be read does
 not show that the unit writes none. An unreadable start record or timer state
-makes the pass incomplete.
+makes the pass incomplete. See the [feeder decision evidence](feeder-decision-evidence.md) for pick-store faults.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,

@@ -12,31 +12,56 @@ pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
 impl Services {
     /// Confirm the process's configured login, without returning or storing its credential.
     pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
+        self.keeper_identity(deadline).map(|(name, _)| name)
+    }
+
+    /// Read the authenticated claimant and whether its role requires run-bound writes.
+    pub(in super::super) fn keeper_identity(
+        &self,
+        deadline: Option<Instant>,
+    ) -> Result<(String, bool), String> {
         let (code, who) = invoke_keeper(self.keeper("whoami"), 15, deadline, "Keeper claimant")?;
         who["name"]
             .as_str()
             .filter(|name| code == 0 && !name.is_empty())
-            .map(str::to_owned)
+            .map(|name| (name.to_owned(), who["role"] == "spawner"))
             .ok_or_else(|| "Keeper claimant has no authenticated name".into())
     }
 
-    /// Verify the live holder and epoch for every admitted item without renewing the lease.
+    /// Verify the live grants of an admitted batch without renewing its leases.
     pub(in super::super) fn confirm(&self, claimant: &str, grants: &[Grant]) -> Result<(), String> {
-        grants.iter().try_for_each(|grant| {
-            let key = &grant.key;
-            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)?;
-            if row["error"] == "not_found" {
-                return Err(format!("Keeper claim on {key}: item missing"));
-            }
-            if row["key"] != *key || !row["state"].is_string() {
-                return Err(format!("Keeper did not return the live claim on {key}"));
-            }
-            live_grant(Some(&row), key, claimant, grant).map(|_| ())
-        })
+        grants
+            .iter()
+            .try_for_each(|grant| self.confirm_grant(claimant, grant, None))
     }
 
-    /// Read each item's revision and validate its grant in the same live Keeper snapshot.
+    /// Confirm the holder, epoch, lease and any required run binding in the live item response.
+    fn confirm_grant(
+        &self,
+        claimant: &str,
+        grant: &Grant,
+        deadline: Option<Instant>,
+    ) -> Result<(), String> {
+        let key = &grant.key;
+        let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, deadline)?;
+        if row["error"] == "not_found" {
+            return Err(format!("Keeper claim on {key}: item missing"));
+        }
+        if row["key"] != *key || !row["state"].is_string() {
+            return Err(format!("Keeper did not return the live claim on {key}"));
+        }
+        live_grant(Some(&row), key, claimant, grant)?;
+        if grant.run_bound && row["claim_run_id"] != self.run_id {
+            return Err(format!(
+                "Keeper claim on {key}: run differs from the recorded grant"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read the revisions from a live snapshot and confirm bound runs through the item endpoint.
     pub(in super::super) fn admission_revisions(
+        &self,
         items: &[String],
         claimant: &str,
         grants: &[Grant],
@@ -54,7 +79,11 @@ impl Services {
             .zip(grants)
             .map(|(key, grant)| {
                 let row = rows.iter().find(|row| row["key"] == *key);
-                live_grant(row, key, claimant, grant)?["updated_at"]
+                let row = live_grant(row, key, claimant, grant)?;
+                if grant.run_bound {
+                    self.confirm_grant(claimant, grant, Some(deadline))?;
+                }
+                row["updated_at"]
                     .as_str()
                     .filter(|text| !text.trim().is_empty())
                     .map(str::to_owned)
@@ -71,7 +100,7 @@ impl Services {
     }
 
     /// Resolve the chain admission for a launch-backed batch.
-    pub(in super::super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
+    pub(super) fn read_admission(&self) -> Result<Option<Receipt<Admission>>, String> {
         if !self.uses_launcher_admission() {
             return Ok(None);
         }
@@ -106,13 +135,21 @@ impl Services {
             .map(|key| Grant {
                 key: key.clone(),
                 epoch: admission.detail.epochs[key],
+                run_bound: admission.detail.run_bound,
             })
             .collect())
     }
 
     /// Match the durable transaction to the runner's existing claim checkpoint.
     pub(super) fn claim_digest(grants: &[Grant]) -> Result<Claim, String> {
-        let encoded = serde_json::to_string(grants).map_err(|error| error.to_string())?;
+        let epochs: Vec<_> = grants
+            .iter()
+            .map(|grant| Grant {
+                run_bound: false,
+                ..grant.clone()
+            })
+            .collect();
+        let encoded = serde_json::to_string(&epochs).map_err(|error| error.to_string())?;
         Ok(Claim {
             claim: key(&encoded),
         })

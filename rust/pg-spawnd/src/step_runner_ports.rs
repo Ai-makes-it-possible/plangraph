@@ -10,6 +10,9 @@ pub trait StepActions {
         Ok(())
     }
 
+    /// Update derived reports from a bound checkpoint without affecting the outcome.
+    fn after_checkpoint(&mut self, _steps: &BatchSteps) {}
+
     /// Record the disposition while the admitted supervisor lock is still held.
     fn finish(&mut self, _code: i32, _reason: Option<&str>) -> Result<(), String> {
         Ok(())

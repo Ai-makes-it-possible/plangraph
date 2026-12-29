@@ -13,7 +13,7 @@ mod spawnd_env;
 mod work_root;
 
 use batch_steps_cli_fixture::{Fixture, BASE, ITEMS};
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{fs, os::unix::fs::symlink, path::Path, process::Command};
 
 #[test]
@@ -103,16 +103,21 @@ fn real_batch_steps_command(fixture: &Fixture) -> Command {
         tools.join("pg"),
         r#"#!/bin/sh
 cd "$B27_FIXTURE_REPO" || exit 94
-if [ "$1" = whoami ]; then printf '%s\n' '{"name":"fixture-claimant"}'; exit 0; fi
+if [ "$1" = whoami ]; then
+    printf '%s\n' '{"name":"fixture-claimant","role":"spawner"}'
+    exit 0
+fi
 if [ "$1" = release ]; then
+    test -z "$B27_EXPECTED_CLAIM_RUN" || test "$PG_CLAIM_RUN_ID" = "$B27_EXPECTED_CLAIM_RUN" || exit 91
     test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 97
     test -e fixture-keeper-held || exit 96
     rm fixture-keeper-held
     touch fixture-keeper-released
-    printf '{}'
+    printf '{"key":"%s"}' "$3"
     exit 0
 fi
 test "$1" = claim-batch || exit 99
+test -z "$B27_EXPECTED_CLAIM_RUN" || test "$PG_CLAIM_RUN_ID" = "$B27_EXPECTED_CLAIM_RUN" || exit 91
 first=
 test -e "$(pwd)/fixture-keeper-calls" || first=1
 printf '%s\n' "$PG_IDEMPOTENCY_KEY" >> "$(pwd)/fixture-keeper-calls"
@@ -124,7 +129,7 @@ if [ "$first" = 1 ]; then
 fi
 if [ -e fixture-keeper-held ]; then
     test "$PG_IDEMPOTENCY_KEY" = "$(head -1 fixture-keeper-calls)" || exit 95
-    printf '%s\n' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}'
+    printf '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z","run_id":"%s"}]}\n' "$PG_CLAIM_RUN_ID"
     exit 0
 fi
 printf '%s\n' '{"results":[{"key":"demo:ONE","error":"fixture_refused"}]}'
@@ -133,7 +138,7 @@ exit 2
     );
     write_private_executable(
         tools.join("plangraph"),
-        "#!/bin/sh\ncat >/dev/null\nexit 0\n",
+        "#!/bin/sh\nif [ \"$1 $2 $3\" = 'keeper-policy client --' ]; then shift 3; exec \"${0%/*}/pg\" \"$@\"; fi\ncat >/dev/null\nexit 0\n",
     );
     let provider = tools.join("provider");
     write_private_executable(&provider, "#!/bin/sh\ntouch provider-called\nexit 99\n");
@@ -225,6 +230,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
         let mut command = Command::new(daemon);
         let mut child = writer_proc::idle(command.env_clear())
             .env("HOME", root)
+            .env("B27_EXPECTED_CLAIM_RUN", "run-launch")
             .env("B27_FIXTURE_DAEMON", daemon)
             .env("B27_FIXTURE_REPO", &repo)
             .env("PLANGRAPH_HOST_NAME", "fixture")
@@ -271,7 +277,7 @@ fn native_batch_steps_resumes_interrupted_claim_through_real_entry() {
     let calls = fs::read_to_string(repo.join("fixture-keeper-calls")).unwrap();
     let keys: Vec<_> = calls.lines().collect();
     assert_eq!(keys.len(), 4);
-    assert_eq!(keys[0].len(), 64);
+    assert_eq!(keys[0].strip_prefix("v2-").map(str::len), Some(64));
     assert_eq!(keys[0], keys[1]);
     assert_ne!(keys[1], keys[2]);
     assert_ne!(keys[2], keys[3]);
@@ -339,7 +345,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grant
     chain_record::write(root, &receipt).unwrap();
     write_private_executable(
         root.join("bin/pg"),
-        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{}'",
+        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{\"key\":\"%s\"}' \"$3\"",
     );
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -372,28 +378,51 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grant
 
 #[test]
 fn closing_round_standalone_resume_ignores_obsolete_batch_claims_input() {
+    let obsolete_claims = json!([{"key":"demo:ONE","epoch":99}]);
+    let (_, attempted) = standalone_claim_attempt("l1", Some(obsolete_claims));
+    assert!(attempted);
+}
+
+/// A standalone resume cannot start a lease the batch watcher cannot track.
+#[test]
+fn standalone_resume_refuses_a_spawner_login_before_claiming() {
+    let (receipt, attempted) = standalone_claim_attempt("spawner", None);
+    assert!(!attempted);
+    assert!(
+        receipt
+            .to_string()
+            .contains("fresh start through the spawner"),
+        "{receipt}"
+    );
+}
+
+/// Observe whether a standalone resume reaches the Keeper claim endpoint for this login.
+fn standalone_claim_attempt(role: &str, obsolete_claims: Option<Value>) -> (Value, bool) {
     use pg_worker_core::executable_test_support::write_private_executable;
-    use serde_json::Value;
 
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
-    request["batch_claims"] = json!([{"key":"demo:ONE","epoch":99}]);
+    if let Some(claims) = obsolete_claims {
+        request["batch_claims"] = claims;
+    }
     fs::write(fixture.request(), request.to_string()).unwrap();
     write_private_executable(
         fixture.root().join("bin/pg"),
         r#"#!/bin/sh
+if [ "$1" = whoami ]; then printf '{"name":"fixture-claimant","role":"%s"}\n' "$FIXTURE_KEEPER_ROLE"; exit 0; fi
 test "$1" = claim-batch || exit 99
 touch claim-requested
 printf '%s' '{"results":[{"key":"demo:ONE","error":"fixture_refused"},{"key":"demo:TWO","error":"fixture_refused"}]}'
 exit 2
 "#,
     );
-    let output = command.output().unwrap();
+    let output = command.env("FIXTURE_KEEPER_ROLE", role).output().unwrap();
     let receipt: Value =
         serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
     assert_eq!(receipt["outcome"], "failed", "{receipt}");
     assert_eq!(receipt["step"], "claim", "{receipt}");
-    assert!(fixture.root().join("repo/claim-requested").exists());
+    let attempted = fixture.root().join("repo/claim-requested").exists();
+    (receipt, attempted)
 }
 
 /// A pinned live starter owns admission. Its exit leaves the sampled admission resumable.
@@ -439,7 +468,7 @@ case "$1" in
     release)
         case "$3:$PG_EPOCH" in demo:ONE:7|demo:TWO:8) ;; *) exit 97;; esac
         printf '%s\n' "$3:$PG_EPOCH" >> "$PG_TOKEN_FILE.released"
-        printf '{}';;
+        printf '{"key":"%s"}' "$3";;
     *) exit 99;;
 esac
 "#,
@@ -861,7 +890,7 @@ esac
 case "$1" in
     whoami) printf '%s' '{"name":"fixture-claimant"}';;
     claim-batch) printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
-    release) test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 94; printf '{}';;
+    release) test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 94; printf '{"key":"%s"}' "$3";;
     *) exit 92;;
 esac
 "#,

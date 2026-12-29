@@ -750,7 +750,7 @@ impl Driver for Host {
                 return run_review_stand_in(self, &argv, head);
             }
         }
-        self.review_run(head, previous, None)
+        self.review_run(head, previous)
     }
     fn small_check_fix(&self, accepted: &str, fixed: &str) -> bool {
         self.check_fix_within_review(accepted, fixed)
@@ -885,6 +885,8 @@ pub(crate) use claim_watch::{abort as abort_batch_launch, abort_failed_start};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;
+#[cfg(target_os = "linux")]
+pub(crate) use batch_steps_actions::vote::reconcile_terminal_vote;
 #[path = "native_writer_cargo.rs"]
 mod cargo;
 #[path = "native_writer_context.rs"]

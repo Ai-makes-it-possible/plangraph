@@ -61,6 +61,14 @@ pub(in crate::keeper_policy::refresh_preview) fn interpreter_with<T>(
 /// Start the daemon through its production entry with `run` replaced, which leaves bound what
 /// must hold before the HTTP thread takes a connection.
 pub(in crate::keeper_policy::refresh_preview) fn start_daemon_without_serving(py: &Python) {
+    start_daemon_with_rules_without_serving(py, &serde_json::json!({}));
+}
+
+/// Bind production callbacks using a fixture Keeper configuration.
+pub(in crate::keeper_policy::refresh_preview) fn start_daemon_with_rules_without_serving(
+    py: &Python,
+    rules: &serde_json::Value,
+) {
     let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
     let served = [("return_value", &py.int(0).unwrap())];
     let daemon = py.module("plangraph.keeper.daemon").unwrap();
@@ -69,6 +77,6 @@ pub(in crate::keeper_policy::refresh_preview) fn start_daemon_without_serving(py
         .unwrap();
     let types = py.module("types").unwrap();
     let config = types.method("SimpleNamespace", &[]).unwrap();
-    config.set("_data", &py.dict().unwrap()).unwrap();
+    config.set("_data", &py.json(rules).unwrap()).unwrap();
     assert_eq!(py.run_daemon(&config, &py.dict().unwrap()), Ok(0));
 }

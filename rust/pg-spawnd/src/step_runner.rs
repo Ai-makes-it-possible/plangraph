@@ -327,6 +327,7 @@ impl Runner {
         sink: &mut dyn StageSink,
         clock: &mut dyn FnMut() -> i64,
     ) -> Outcome {
+        actions.after_checkpoint(&self.steps);
         loop {
             if let Some(outcome) = self.terminal() {
                 return outcome;
@@ -368,6 +369,7 @@ impl Runner {
                     reason,
                 };
             }
+            actions.after_checkpoint(&self.steps);
             self.last_end = ended;
             let step = &self.steps.rows.last().expect("row just pushed").step;
             let reason = failure(step).unwrap_or_default().to_owned();

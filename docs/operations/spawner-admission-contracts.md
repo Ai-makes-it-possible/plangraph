@@ -80,7 +80,9 @@ and startup refusals under the same lifecycle journal lock. This also applies
 when the cancellation arrives through the legacy projection command. A settled
 startup cancellation keeps its terminal receipt and stops further startup writes.
 
-A change to a run's chain records advances the run list cursor even when the
-run projection is unchanged.
+Chain record changes advance the run list cursor after publication. Compact
+votes make one journal attempt per pass and retain interrupted notifications.
 
 A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
+
+Keeper acknowledges the stored run ID on a grant to the spawner login. The admission retains the binding across restarts. Renewal and return check both the run ID and epoch.

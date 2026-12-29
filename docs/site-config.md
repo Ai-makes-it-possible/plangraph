@@ -92,6 +92,21 @@ paused = false                                        # true: it may stand still
 state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of characters
 ```
 
+### Work places
+
+```toml
+[work_places]
+hand_writer_root = "/example/work/writers"
+build_root = "/example/build/cargo"
+must_not_grow = ["/example/shared"]
+```
+
+Use existing absolute directories or paths starting with `~/`. The
+`must_not_grow` list contains the mount paths whose contents must not grow.
+Setup checks both the named and resolved paths against those boundaries. Use
+the [work places component](setup-components.md#work-places) to populate and
+check the corresponding settings on this computer.
+
 ## Commands that read it
 
 | Command | Keys | Replaces |
@@ -308,3 +323,5 @@ When the destination host profile has worktree drives, `host-run` uses
 shared linked checkout lifecycle, reports cleanup failures with the command
 result, and updates the checkout row when the work-copy registry is configured.
 `work_dir` supplies the checkout location for hosts without worktree drives.
+
+When the command runs for one spawner run, `plangraph keeper` reads the run id from `PG_CLAIM_RUN_ID` and sends it with claim, renewal and return.

@@ -57,6 +57,23 @@ pub(crate) fn reload(
     head: &str,
     python_src: Option<&Path>,
 ) -> Result<Value, String> {
+    reload_with(state, group, head, python_src, false)
+}
+
+/// Resolve the active seats using the local group and run records.
+#[cfg(target_os = "linux")]
+pub(super) fn reload_local(state: &Path, group: &Value, head: &str) -> Result<Value, String> {
+    reload_with(state, group, head, None, true)
+}
+
+/// Validate the same seat replacement with or without a remote refresh.
+fn reload_with(
+    state: &Path,
+    group: &Value,
+    head: &str,
+    python_src: Option<&Path>,
+    local_only: bool,
+) -> Result<Value, String> {
     let id = group_id(group)?;
     let path = state.join("seat-groups").join(format!("{id}.json"));
     let read = || {
@@ -64,7 +81,8 @@ pub(crate) fn reload(
             .map_err(|error| error.into_error_data().message.into_owned())
     };
     let mut receipt = read()?;
-    if receipt["seat_group"] == id
+    if !local_only
+        && receipt["seat_group"] == id
         && receipt["overflow_remote"] == true
         && receipt["expected_head"] == head
     {
@@ -92,7 +110,7 @@ pub(crate) fn reload(
         return Err("review seat group run ids changed".into());
     }
     let mut group = group.clone();
-    group["seats"] = json!(read_records(state, &new_ids)?);
+    group["seats"] = json!(read_records(state, &new_ids, local_only)?);
     group["pending_replacement"] = receipt["pending_replacement"].clone();
     if replacement {
         group["replaced_run"] = receipt["replaced_run"].clone();
@@ -101,11 +119,18 @@ pub(crate) fn reload(
     Ok(group)
 }
 
-fn read_records(state: &Path, ids: &[String]) -> Result<Vec<Value>, String> {
+/// Read the pinned run IDs, optionally limiting evidence to the saved local records.
+fn read_records(state: &Path, ids: &[String], local_only: bool) -> Result<Vec<Value>, String> {
     ids.iter()
         .map(|id| {
-            let record = crate::records::read_record(state, &json!(id))
-                .map_err(|error| error.into_error_data().message.into_owned())?;
+            let record = if local_only {
+                let path = pg_worker_core::run::record::run_dir(state, id)
+                    .map_err(|error| error.to_string())?;
+                crate::records::read_record_file(&path.join("record.json"))
+            } else {
+                crate::records::read_record(state, &json!(id))
+            }
+            .map_err(|error| error.into_error_data().message.into_owned())?;
             if record["run_id"] != *id {
                 return Err("review seat run id changed".into());
             }
@@ -144,7 +169,7 @@ pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, St
             .collect::<Result<Vec<_>, _>>()?
     };
     let mut group = fallback.clone();
-    group["seats"] = json!(read_records(state, &ids)?);
+    group["seats"] = json!(read_records(state, &ids, false)?);
     group["replaced_run"] = record["run_id"].clone();
     Ok(Some(group))
 }

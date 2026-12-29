@@ -9,7 +9,7 @@ fn chain_update_advances_the_lifecycle_cursor() {
     publish(state.path(), &path, &record).unwrap();
     publish(state.path(), &path, &record).unwrap();
     assert_eq!(page(state.path(), 0).unwrap()["next_cursor"], 1);
-    chain_changed(state.path(), "run-chain").unwrap();
+    chain_changed_for(state.path(), "run-chain", LOCK_WAIT).unwrap();
     let update = page(state.path(), 1).unwrap();
     assert_eq!(update["next_cursor"], 2);
     assert_eq!(update["rows"][0]["run_id"], "run-chain");
@@ -36,7 +36,7 @@ fn chain_update_uses_the_record_recovered_under_the_journal_lock() {
     )
     .unwrap();
 
-    chain_changed(state, "run-chain").unwrap();
+    chain_changed_for(state, "run-chain", LOCK_WAIT).unwrap();
 
     assert_eq!(page(state, 2).unwrap()["next_cursor"], 3);
     assert_eq!(

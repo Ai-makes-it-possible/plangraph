@@ -30,9 +30,9 @@ fn compact_vote_wire_limit_excludes_import_provenance() {
     assert_eq!(read::<Vote>(controller.path(), run).unwrap(), Some(vote));
 }
 
-/// The pre-rename check can refuse with both locks held, and an interrupted notification replays.
+/// The compact vote survives an unavailable journal and an identical pass repairs its notification.
 #[test]
-fn compact_vote_checks_staged_bytes_and_recovers_notification() {
+fn compact_vote_replays_notification_after_rename() {
     let state = tempfile::tempdir().unwrap();
     let state = state.path();
     let vote = compact_vote();
@@ -40,31 +40,59 @@ fn compact_vote_checks_staged_bytes_and_recovers_notification() {
     let run_dir = record::run_dir(state, run).unwrap();
     let path = run_dir.join("chain/vote.json");
     let journal = state.join("run-lifecycle");
-    let entry = journal.join("2.json");
     let cursor = || super::super::lifecycle::page(state, 1).unwrap()["next_cursor"].clone();
     let row = serde_json::json!({"run_id":run,"status":"running"});
     super::super::lifecycle::publish(state, &run_dir.join("record.json"), &row).unwrap();
-    for stale in [true, false] {
-        assert!(write_vote_checked(state, &vote, || {
-            if !record_io::synced(&path) {
-                return Ok(());
-            }
-            let lock = crate::lockfile::try_lock(&journal.join("lock")).unwrap();
-            assert!(lock.is_none());
-            if stale {
-                Err(io::ErrorKind::InvalidData.into())
-            } else {
-                fs::create_dir(&entry)
-            }
-        })
-        .is_err());
-        assert_eq!(path.exists(), !stale);
-    }
+    let lock = crate::lockfile::try_lock(&journal.join("lock"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        write(state, &vote).unwrap_err().kind(),
+        io::ErrorKind::WouldBlock
+    );
+    let bytes = fs::read(&path).unwrap();
     assert_eq!(read::<Vote>(state, run).unwrap(), Some(vote.clone()));
-    fs::remove_dir(&entry).unwrap();
+    drop(lock);
     assert_eq!(cursor(), 1);
-    write_vote_checked(state, &vote, || Ok(())).unwrap();
+    write(state, &vote).unwrap();
+    assert_eq!(fs::read(path).unwrap(), bytes);
     assert_eq!(cursor(), 2);
+}
+
+/// A run-bound receipt must account for every recorded epoch with a launch-owned key.
+#[test]
+fn run_bound_admission_requires_launch_claims_for_all_epochs() {
+    let state = tempfile::tempdir().unwrap();
+    let run = "run-fixture";
+    let dir = directory(state.path(), run).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(Admission::FILE);
+    let mut row = serde_json::json!({
+        "schema": SCHEMA,
+        "batch_id": "pick-fixture",
+        "writer_run_id": run,
+        "repository": "fixture/repo",
+        "items": [{"key": "fixture:ONE", "revision": "r1"}],
+        "time": "2026-12-26T14:00:00Z",
+        "attempt": 1,
+        "state": "admitted",
+        "claimant": "fixture-principal",
+        "epochs": {"fixture:ONE": 7},
+        "launch_claimed": ["fixture:ONE"],
+        "run_bound": true,
+        "computer": "fixture-worker",
+        "branch": "refs/heads/lane/fixture",
+        "base_commit": "1".repeat(40),
+    });
+    fs::write(&path, row.to_string()).unwrap();
+    assert!(read::<Admission>(state.path(), run).unwrap().is_some());
+
+    for keys in [serde_json::json!([]), Value::Null] {
+        row["launch_claimed"] = keys;
+        fs::write(&path, row.to_string()).unwrap();
+        let error = read::<Admission>(state.path(), run).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
 }
 
 #[test]
@@ -95,6 +123,7 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     };
     let detail = Admission {
         launch_claimed: Default::default(),
+        run_bound: false,
         implicit_launch: None,
         claimant: "fixture-principal".into(),
         epochs: BTreeMap::from([("fixture:ONE".into(), 7)]),

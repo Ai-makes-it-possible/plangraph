@@ -1,1 +1,1 @@
-- Controllers can read compact batch review votes. After controller rollout, an opted-in Linux writer card can publish them and retry an interrupted write with the saved review result.
+- Opted-in Linux batch supervisors derive compact controller votes from saved review checkpoints and repair interrupted publication on later passes without delaying review recovery.

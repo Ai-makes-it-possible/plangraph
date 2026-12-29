@@ -67,6 +67,7 @@ the dispatcher free to try the next host or settle the request locally.
 The serving daemon advances each host's cursor in
 `run-lifecycle/owner-projection.json`. A contiguous page can contain malformed
 rows. The daemon skips those rows and alarms with their sequence numbers.
+Imported batch admissions retain the run binding on claims acquired by the launcher.
 A discontinuous page keeps its previous cursor. A final page, including an
 empty one, records the host's current watermark. Top-level adapter failures
 carry their reported reason in PS and the daemon log.
@@ -91,6 +92,10 @@ same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
 The controller reads compact votes with a roster digest and original votes with
 an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
+Run journal rows expose `vote_write_warning` for an interrupted compact vote publication.
+
+A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
+record. The feeder shows it through `feed --once --readback`.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

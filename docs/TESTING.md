@@ -501,6 +501,8 @@ The Keeper PostgreSQL job runs both part-credit service tests in
 `keeper_events`. A missing service fails either test. The general Nextest
 `ci` profile leaves these two cases to the PostgreSQL job while keeping the
 part-credit dry run.
+The same job selects the Keeper spawner lease authorization unit tests and
+runs their database scenarios with the disposable service DSN.
 The `postgres-fixtures` job runs the batch graph cases in
 `keeper_storage_schema`. The runner checks `PLANGRAPH_TEST_PG_DSN` at runtime
 and reports those cases as ignored when the setting is absent. To run them

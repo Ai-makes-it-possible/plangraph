@@ -2,6 +2,7 @@
 
 mod batch;
 mod packet;
+pub(crate) use packet::validate as validate_packet;
 pub(crate) mod prerequisite_git;
 mod prerequisite_report;
 pub(crate) mod prerequisites;

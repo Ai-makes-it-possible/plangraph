@@ -1,6 +1,5 @@
 #[cfg(unix)]
-#[path = "../../test_support/keeper_postgres.rs"]
-mod keeper_postgres;
+use crate::keeper_postgres;
 use crate::test_python;
 
 use super::*;

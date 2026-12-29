@@ -82,6 +82,7 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
             let current = commands::read_record(&record_path)?;
             if current["status"] == "running" && current["ended"].is_null() {
                 commands::refuse_start(current, &record_path, code, error.clone())?;
+                super::reconcile_terminal_vote(&record_path);
             }
         }
     } else {
@@ -519,18 +520,14 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let origin = git(&["remote", "get-url", "origin"])?;
     let destination = pg_worker_core::lane_repo::destination(&args.repo, "origin")?;
     let repo = text(pins, "repo")?.to_ascii_lowercase();
-    if destination.host.is_empty()
-        || destination.path != repo
-        || repo.split('/').count() != 2
-        || pins["origin"] != origin
-        || std::env::var("GH_REPO").is_ok_and(|value| !value.is_empty())
-        || std::env::var("GH_HOST")
-            .is_ok_and(|value| !value.is_empty() && value != destination.host)
-    {
-        return Err(
-            "native batch origin or tool repository differs from the admitted repository".into(),
-        );
-    }
+    pg_worker_core::lane_repo::check_batch_origin(
+        &destination,
+        &repo,
+        &origin,
+        pins["origin"].as_str(),
+        std::env::var("GH_REPO").ok().as_deref(),
+        std::env::var("GH_HOST").ok().as_deref(),
+    )?;
     if let Some(previous) = stale_owner {
         // A failed launch may have to fence this run while its child holds the journal.
         let lock = takeover_lock.expect("a stale starter has launcher admission");

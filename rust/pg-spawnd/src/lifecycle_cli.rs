@@ -206,11 +206,16 @@ pub(crate) fn execute(verb: &str, args: &[String], out: &mut dyn Write) -> Resul
             let id = value["run_id"].as_str().ok_or("missing run id")?;
             let path = record::run_dir(&state, id).map_err(|error| error.to_string())?;
             let path = path.join("record.json");
-            if options.is_empty() {
+            let published = if options.is_empty() {
                 lifecycle::publish(&state, &path, &value)
             } else {
                 lifecycle::publish_cancellation_projection(&path, &value)
+            };
+            #[cfg(target_os = "linux")]
+            if published.is_ok() && value["batch_steps_file"].is_string() {
+                crate::native_writer_host::reconcile_terminal_vote(&path);
             }
+            published
         }
         _ => return Err(LIFECYCLE_USAGE.into()),
     };

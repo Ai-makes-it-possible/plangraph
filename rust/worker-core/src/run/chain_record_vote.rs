@@ -1,14 +1,17 @@
 //! Compact owner votes alongside the original seat receipts.
-use super::{commit_id, record, Common, Item, Step, Vote};
+use super::{commit_id, record, Common, Item, Receipt, Step, Vote, MAX_BYTES};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+const COMPACT_VOTE_BYTES: u64 = 4 * 1024;
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct VoteSummary {
     pub items_sha256: String,
     pub writer_families: Vec<String>,
     pub reader_families: BTreeMap<String, ReaderFamily>,
-    pub review_sha256: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_sha256: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub review_run_id: Option<String>,
 }
@@ -48,7 +51,10 @@ impl Step for Vote {
                 && self.basis.is_object()
                 && matches!(common.state.as_str(), "accepted" | "refused" | "waiting")
                 && digest(&summary.items_sha256)
-                && digest(&summary.review_sha256)
+                && summary
+                    .review_sha256
+                    .as_deref()
+                    .map_or(common.state != "accepted", digest)
                 && summary.review_run_id.as_deref().map_or_else(
                     || common.state == "refused" && summary.reader_families.is_empty(),
                     record::valid_run_id,
@@ -66,4 +72,21 @@ impl Step for Vote {
             .as_ref()
             .map(|summary| summary.items_sha256.as_str())
     }
+}
+
+/// Bind both forms of a vote to the same ordered roster on replacement.
+pub(super) fn same_items<T: Step>(left: &Receipt<T>, right: &Receipt<T>) -> bool {
+    match (left.detail.items_digest(), right.detail.items_digest()) {
+        (None, None) => left.common.items == right.common.items,
+        (Some(a), Some(b)) => a == b,
+        (Some(digest), None) => digest == VoteSummary::items_digest(&right.common.items),
+        (None, Some(digest)) => digest == VoteSummary::items_digest(&left.common.items),
+    }
+}
+
+/// Compact votes have their own limit within the unchanged chain budget.
+pub(super) fn size_limit(detail: &impl Step) -> u64 {
+    detail
+        .items_digest()
+        .map_or(MAX_BYTES, |_| COMPACT_VOTE_BYTES)
 }

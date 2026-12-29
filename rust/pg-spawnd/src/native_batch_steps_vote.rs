@@ -1,94 +1,95 @@
-//! Publish a bounded projection of the review that the native step just evaluated.
-use super::{Host, Verdict};
-use crate::late_review;
+//! Project the native runner's durable evidence into one bounded owner vote.
+use super::Host;
+use crate::native_writer_host::{batch_services::launch_owned, commands, review_group};
 use pg_worker_core::{
+    batch_steps::{BatchSteps, ResultOf, Step, Verdict},
     review_split::{digest, unquoted_lines},
     review_text::{finding_head, stated_identity},
     run::{
-        chain_record::{self, Common, ReaderFamily, Receipt, Vote, VoteSummary},
-        lifecycle::durable_write,
-        record::run_dir,
+        chain_record::{self, Admission, ReaderFamily, Receipt, Vote, VoteSummary},
+        lifecycle,
+        record::{is_terminal_status, run_dir, valid_run_id},
+        record_file::{read_json, ReadError},
     },
     writer_families::{keeper_family_table, python_command, writer_families},
 };
 use serde_json::{json, Value};
 use std::{
-    cell::Cell,
     collections::{BTreeMap, BTreeSet},
-    io,
+    path::Path,
     process::Command,
-    time::Duration,
 };
 
-/// Keep one exact-basis result and retry publication within the same review attempt.
-pub(super) fn review(
-    host: &mut Host,
-    common: Common,
-    basis: &Value,
-    head: &str,
-    previous: Option<&Value>,
-) -> Result<Value, String> {
-    let path = host.reviews.join("vote-pending.json");
-    let saved = retry(|| late_review::read_pending(&path));
-    let kept = Cell::new(false);
-    let keep = |run: &Value| {
-        let bytes = json!({"basis":basis,"run":run}).to_string();
-        retry(|| durable_write(&path, bytes.as_bytes()));
-        kept.set(true);
+/// Keep cancellation and detached supervisor reconciliation on the same projection path.
+pub(crate) fn reconcile_terminal_vote(path: &Path) {
+    let Ok(record) = commands::read_record(path) else {
+        return;
     };
-    let run = if let Some(saved) =
-        saved.filter(|saved| saved["basis"] == *basis && saved["run"]["head"] == head)
+    if record["batch_steps_file"].is_null()
+        || !terminal(&record)
+        || record["origin_receipt"] == true
+        || record["overflow_remote"] == true
     {
-        let pending = host.basis_pending_path(basis, head);
-        retry(|| late_review::consume_kept(&pending, &saved["run"]));
-        kept.set(true);
-        saved["run"].clone()
-    } else {
-        host.review_run(head, previous, Some(&keep))?
+        return;
+    }
+    let request = path.with_file_name("native-request.json");
+    if let Ok(request) = crate::native_writer_scope::read_verified_request(&record, &request) {
+        if request["card"]["batch_steps"]["publish_review_vote"] == true {
+            if let Ok(host) = Host::from_request(&request, &record, path.to_owned()) {
+                reconcile_file(&host);
+            }
+        }
+    }
+}
+
+/// Use the checkpoint already on disk when the batch publishes its terminal record.
+pub(super) fn reconcile_file(host: &Host) {
+    let attempt = || {
+        let record = commands::read_record(&host.record_path)?;
+        let Some(steps) = record["batch_steps_file"].as_str().map(Path::new) else {
+            return Ok(());
+        };
+        if steps.parent() != host.record_path.parent() || !terminal(&record) {
+            return Ok(());
+        }
+        let value = read_json(steps).map_err(|_| "batch checkpoint unreadable")?;
+        let steps: BatchSteps = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        steps.validate()?;
+        project(host, &record, &steps)
     };
-    if run["status"] == "base_stale" || run["head"] != head {
-        return Ok(run);
-    }
-    if !kept.get() {
-        keep(&run);
-    }
-    let live = retry(|| publish(host, common.clone(), basis, &run));
-    retry(|| durable_write(&path, b"null"));
-    if live {
-        Ok(run)
-    } else {
-        Ok(json!({"head":head,"status":"base_stale",
-            "reason":"base_stale: review basis moved before vote publication"}))
+    if let Err(error) = attempt() {
+        warn(host, &error);
     }
 }
 
-/// Derive the same actionable verdict used by the native batch step.
-pub(super) fn verdict(run: &Value) -> Option<Verdict> {
-    match run["verdict"].as_str() {
-        Some("ACCEPT") => Some(Verdict::Accept),
-        Some("REQUEST_CHANGES")
-            if run["text"]
-                .as_str()
-                .is_some_and(|text| !text.trim().is_empty()) =>
-        {
-            Some(Verdict::RequestChanges)
-        }
-        _ => None,
-    }
+/// Attempt one publication on each supervisor pass, including a replay of a saved checkpoint.
+pub(super) fn reconcile(host: &Host, steps: &BatchSteps) -> Option<Value> {
+    let result =
+        commands::read_record(&host.record_path).and_then(|row| project(host, &row, steps));
+    result.err().map(|error| warn(host, &error))
 }
 
-/// Retry durable publication without spending a seat or returning a step failure.
-fn retry<T, E: std::fmt::Display>(mut operation: impl FnMut() -> Result<T, E>) -> T {
-    loop {
-        match operation() {
-            Ok(result) => return result,
-            Err(error) => eprintln!("vote_write: {error}"),
-        }
-        std::thread::sleep(Duration::from_secs(1));
+/// Record a bounded journal warning once per distinct write error.
+fn warn(host: &Host, error: &str) -> Value {
+    let warning = json!(short_reason(&format!("vote_write: {error}")));
+    if let Err(error) = lifecycle::try_update(&host.state, &host.record_path, |row| {
+        Ok((row["vote_write_warning"] != warning).then(|| {
+            let mut next = row.clone();
+            next["vote_write_warning"] = warning.clone();
+            next
+        }))
+    }) {
+        eprintln!("{}: {warning} (journal: {error})", host.run_id);
     }
+    warning
 }
 
-/// Bound refusals carried on the wire, using the evaluator's reason when present.
+/// Classify the durable run snapshot, including legacy terminal status spellings.
+fn terminal(record: &Value) -> bool {
+    record["ended"].is_number() || record["status"].as_str().is_some_and(is_terminal_status)
+}
+
+/// Bound the reason carried by the vote or journal.
 fn short_reason(reason: &str) -> String {
     reason
         .trim()
@@ -98,51 +99,77 @@ fn short_reason(reason: &str) -> String {
         .collect()
 }
 
-/// Replace a still-live review's public waiting state when the batch records its outcome.
-pub(super) fn refuse_waiting(host: &Host, reason: &str) {
-    let Some(mut vote) = retry(|| chain_record::read::<Vote>(&host.state, &host.run_id))
-        .filter(|vote| vote.detail.summary.is_some())
+/// Project only the latest saved review step and its exact basis.
+fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String> {
+    let Some((head, result, ended)) = steps.rows.iter().rev().find_map(|row| {
+        if let Step::Review { head, result, .. } = &row.step {
+            Some((head, result, row.stage.ended_at_ms))
+        } else {
+            None
+        }
+    }) else {
+        return Ok(());
+    };
+    let Some(mut common) = chain_record::read::<Admission>(&host.state, &host.run_id)
+        .map_err(|error| error.to_string())?
+        .filter(|receipt| launch_owned(&receipt.detail))
+        .map(|receipt| receipt.common)
     else {
-        return;
+        return Ok(());
     };
-    let reason = Some(short_reason(reason));
-    if vote.common.state == "waiting" {
-        vote.common.attempt += 1;
-        vote.common.time = chrono::Utc::now();
-        vote.common.state = "refused".into();
-        vote.common.reason = reason.clone();
-    }
-    if vote.common.state == "refused" && vote.common.reason == reason {
-        retry(|| chain_record::write(&host.state, &vote));
-    }
-}
-
-/// Publish a bounded receipt or report a stale basis to the native review loop.
-fn publish(host: &Host, mut common: Common, basis: &Value, run: &Value) -> Result<bool, String> {
-    let review_id = run["run_id"]
-        .as_str()
-        .filter(|id| pg_worker_core::run::record::valid_run_id(id));
-    let (state, reason) = match verdict(run).filter(|_| review_id.is_some()) {
-        Some(Verdict::Accept) => ("accepted", "review accepted"),
-        Some(Verdict::RequestChanges) => ("refused", "review requested changes"),
-        None if run["status"] == "review_running" => ("waiting", "review running"),
-        None => (
+    let (basis, run, state, reason, sealed) = match result {
+        ResultOf::Completed { output } => {
+            let run = record["batch_review_receipts"][&output.review].clone();
+            let basis = record["reviews"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .rev()
+                .find(|row| row["head"] == *head && row["run_id"] == output.review)
+                .map(|row| &row["review_base"])
+                .ok_or("stored review basis missing")?;
+            let (state, reason, verdict) = match output.verdict {
+                Verdict::Accept => ("accepted", "review accepted", "ACCEPT"),
+                Verdict::RequestChanges => {
+                    ("refused", "review requested changes", "REQUEST_CHANGES")
+                }
+            };
+            if run["run_id"] != output.review || run["head"] != *head || run["verdict"] != verdict {
+                return Err("stored review differs from the checkpoint".into());
+            }
+            (basis, run, state, reason, true)
+        }
+        ResultOf::Failed { reason } => {
+            let basis = &record["review_base"];
+            if basis["head"] != *head {
+                return Ok(());
+            }
+            match pending_seats(host, basis, head)? {
+                Some(run) => (basis, run, "waiting", "review running", false),
+                None => (basis, Value::Null, "refused", reason.as_str(), false),
+            }
+        }
+    };
+    let (state, reason) = if terminal(record) {
+        (
             "refused",
-            run["reason"]
+            record["reason"]
                 .as_str()
-                .filter(|reason| !reason.trim().is_empty())
-                .unwrap_or("review has no actionable verdict"),
-        ),
+                .or(record["status"].as_str())
+                .unwrap_or("batch ended"),
+        )
+    } else {
+        (state, reason)
     };
-    let head = run["head"].as_str().ok_or("review head missing")?;
-    let base = basis["base"].as_str().ok_or("review basis missing")?;
+    let base = basis["base"]
+        .as_str()
+        .ok_or("stored review basis missing")?;
     let python = || {
         let mut command = python_command(host.python_src.as_deref());
         command.env("PATH", &host.tool_path);
         command
     };
-    let result = serde_json::to_vec(run).map_err(|error| error.to_string())?;
-    let review_sha256 = digest(&result);
+    let review_id = run["run_id"].as_str().filter(|id| valid_run_id(id));
     let summary = VoteSummary {
         items_sha256: VoteSummary::items_digest(&common.items),
         writer_families: writer_families(
@@ -153,66 +180,53 @@ fn publish(host: &Host, mut common: Common, basis: &Value, run: &Value) -> Resul
             &python,
         )?,
         reader_families: if review_id.is_some() {
-            readers(host, head, state == "waiting", run, &python)?
+            readers(host, head, !sealed, &run, &python)?
         } else {
             BTreeMap::new()
         },
         review_run_id: review_id.map(str::to_owned),
-        review_sha256,
+        review_sha256: sealed.then(|| digest(run.to_string().as_bytes())),
     };
-    let artifact = host
-        .reviews
-        .join(format!("vote-{}.json", summary.review_sha256));
     common.state = state.into();
     common.reason = Some(short_reason(reason));
     common.items.clear();
+    common.time =
+        chrono::DateTime::from_timestamp_millis(ended).ok_or("invalid review checkpoint time")?;
     let detail = Vote {
-        head: head.into(),
+        head: head.clone(),
         basis: basis.clone(),
         seats: Vec::new(),
         waiting: Vec::new(),
         summary: Some(summary),
     };
-    let previous =
-        chain_record::read::<Vote>(&host.state, &host.run_id).map_err(|error| error.to_string())?;
     common.attempt = 1;
-    common.time = chrono::Utc::now();
-    if let Some(previous) = previous {
-        if previous.detail == detail
-            && previous.common.state == state
-            && previous.common.reason == common.reason
-        {
-            common.attempt = previous.common.attempt;
-            common.time = previous.common.time;
-        } else {
-            common.attempt = previous
-                .common
+    if let Some(previous) =
+        chain_record::read::<Vote>(&host.state, &host.run_id).map_err(|error| error.to_string())?
+    {
+        common.attempt = previous.common.attempt;
+        if previous.detail != detail || previous.common != common {
+            common.attempt = common
                 .attempt
                 .checked_add(1)
                 .ok_or("vote attempt overflow")?;
         }
     }
+    chain_record::write(&host.state, &Receipt { common, detail }).map_err(|error| error.to_string())
+}
 
-    durable_write(&artifact, &result).map_err(|error| error.to_string())?;
-    let stale = Cell::new(false);
-    let written =
-        chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, || {
-            let current = host
-                .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
-                .map_err(io::Error::other)?;
-            if basis["observed_main"] != current {
-                stale.set(true);
-                return Err(io::Error::other(
-                    "review basis moved before vote publication",
-                ));
-            }
-            Ok(())
-        });
-    if stale.get() {
-        Ok(false)
-    } else {
-        written.map(|()| true).map_err(|error| error.to_string())
+/// Read the current seats without consuming review evidence or refreshing remote state.
+fn pending_seats(host: &Host, basis: &Value, head: &str) -> Result<Option<Value>, String> {
+    let request = match read_json(&host.basis_pending_path(basis, head)) {
+        Ok(request) if request["head"] == head => request,
+        Err(ReadError::Missing) => return Ok(None),
+        _ => return Err("pending review record unreadable or for another head".into()),
+    };
+    if request["group"].is_null() {
+        return Ok(Some(request));
     }
+    let group = review_group::reload_local(&host.state, &request["group"], head)?;
+    let seats = review_group::seats(&group)?;
+    Ok(Some(json!({"run_id": seats[0]["run_id"], "seats": seats})))
 }
 
 /// Count effective seat verdicts and existing finding tokens by canonical reader family.

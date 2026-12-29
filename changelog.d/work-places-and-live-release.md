@@ -1,0 +1,1 @@
+- Set up hand-writer and build directories from site configuration, honor operator environment file precedence, and show proposed writes only after validation.

@@ -150,6 +150,7 @@ On each attended pass, read `plangraph oversight run --check feeder.shadow`
 and `plangraph oversight inbox --hosts all`. The comparison reports recent
 failed evaluations, missing hosts, idle places, and feeder writers without a
 permitted start.
+A pick-store fault raises its own warning and leaves the placement comparison available.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
 comparisons are shown for each scheduled host. A live feeder-origin writer whose

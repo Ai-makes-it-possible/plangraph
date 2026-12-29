@@ -56,6 +56,16 @@ Pull requests also select the PostgreSQL suite for changes to the Keeper batch
 graph (`batch_graph.rs` and `batch_graph/`), its hook installer (`daemon.rs`),
 or the storage-schema integration tests (`tests/keeper_storage_schema.rs`,
 `tests/keeper_storage_schema/`, and `tests/keeper_batch_graph/` in `plangraph-cli`).
+Changes to the Keeper claim hooks (`spawner_claims.rs` and `spawner_claims/` in
+`plangraph-cli`) or the Spawner lease client (`rust/pg-spawnd/src/lane_keeper.rs`)
+also select the PostgreSQL suite.
+The claim activity hooks (`claim_activity.rs` and `claim_activity/bindings.rs`)
+also select that suite. So do the native batch claim and lease paths in
+`pg-spawnd` (`batch_launch_claim.rs`, `batch_claim_services.rs`,
+`batch_claim_watch.rs`, and `native_batch_services.rs`).
+The selector also covers the PostgreSQL spawner lease fixtures, the native
+Keeper client entry point and its lease wiring, and the saved admission format
+in `worker-core/src/run/chain_record.rs`.
 
 The run summary lists suite jobs left outside the pull request selection.
 
