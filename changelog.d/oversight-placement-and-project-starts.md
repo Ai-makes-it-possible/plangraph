@@ -1,1 +1,1 @@
-The overseer skill leaves writer starts to the project's session, checks CPU, memory and every work drive for placement, and ends a pause only on the operator's word.
+The project's session normally starts its writers. At a standstill, the overseer can start one batch through the spawner after attended-impl retires the original request and confirms sole dispatch ownership. The skill checks CPU, memory, resolved paths, every work drive and all required volumes. Queued starts stay held until the operator lifts the pause.

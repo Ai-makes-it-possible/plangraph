@@ -14,11 +14,15 @@ arrive twice; a summary that starts with `recovered:` was still due when its con
 2. A writer told to commit again
 3. Flaky tests on unrelated heads
 4. Build capacity
+   - 4a. Placement and drives
 5. Review seats
 6. Claims that lapse
 7. Quota runway
 8. Duplicate work
 9. Stale waits
+   - 9a. Hand steps and hosts
+   - 9b. Standstill recovery
+   - 9c. Queued starts during a pause
 10. Changes on the same path
 
 Throughput item counts match repository names without regard to case.
@@ -65,6 +69,34 @@ cargo target, the size of the primary target between beats (a drop during builds
 cache was trimmed in use), fast-check wall time against its budget. Slots below what disk and
 memory allow, a slot held by a process that has ended, or wall time over budget on two heads
 in a row is a finding with the measured numbers.
+
+## 4a. Placement and drives
+
+Count runs per host and role alongside effective CPU, available memory and free space on every
+work drive. Flag concentration by role when another host admits that work, including all writers
+or all build-capable review seats on one host. Flag an unused drive only when eligible demand for
+its configured purpose goes unserved under the drive policy. A fallback stays idle when the
+preferred drive can serve all demand. Flag a chooser that ranks by memory alone. Keep these checks
+after placement items are done.
+
+Before dispatch, verify the spawner's resolved host and paths against the configured drives for
+the worktree, Cargo target, caches and run state. Resolve symlinks and identify the mounted
+filesystems, since a path can point back to root or home despite its name. Every movable work
+path must resolve to a drive allowed for its purpose. Include fixed state and every other
+required volume in the floor check. Read free space on each required volume and its backing
+drive. For a virtual disk, use the smaller free-space reading from inside it and from the drive
+that holds its file. Require CPU and memory headroom and the free-space floor on every required
+filesystem. Block a start on any mismatch or missing evidence and have the dispatch owner correct
+it. When the run starts, check the actual host and paths in the saved run record against
+the verified placement. Have the dispatch owner address any discrepancy. A queued receipt alone
+does not verify placement.
+
+Verify what filled root or home. When work lies in the wrong place there, flag the affected runs,
+build folders or caches. With room on an eligible work drive, report a placement finding and have
+the owning role move the work, handle cleanup and repair the drive setting. Report verified failures
+of non-movable state, such as Keeper or merge-close cursor writes, even with spare space elsewhere.
+Give the affected filesystem, measured cause, failed operation, risk and required intervention.
+Escalate when recovery needs the operator.
 
 ## 5. Review seats
 
@@ -136,6 +168,31 @@ Write the count into the checkpoint line: sessions running, sessions waiting, li
 Evidence: operator tasks closed since the last beat, shell commands in the operator's messages and in session handoffs or command records, `plangraph setup check` and every explicit component check per host.
 Finding: a host step, also on its first run, with neither a setup component nor a recorded one-time reason, a check that reads fewer components than the host-setup guide names, a program that
 the guide requires and a running host lacks. Action: item, and the step joins the installer; the hand script is deleted after it.
+
+## 9b. Standstill recovery
+
+Verify delivery of the start request to the current coordinator and check its liveness. File the
+missing supply as an item in the same turn. Route recovery to attended-impl if delivery, liveness
+or ownership is uncertain or a live coordinator still owns the work. Check the handoff, request,
+run and claim records for competing work.
+
+Have attended-impl retire the original request and its pending launch authority and settle any
+queued start. Read back the retired request and launch authority in the existing records and verify
+the sole owner and batch scope in the project handoff. Require proof of retirement beyond a queue
+snapshot or handoff note. Before taking over, confirm that the original coordinator cannot act on
+the request after recovery and that no active run or launch is pending. If any proof is missing, or
+any hold applies, leave recovery with attended-impl. Recheck authority, pauses and competing work
+just before the one spawner start, using the placement checks in section 4a. Keep ownership until
+a live coordinator acknowledges the batch and accepts dispatch in the handoff.
+
+## 9c. Queued starts during a pause
+
+Have the dispatch owner hold or cancel affected queued starts and suspend their retries. Preserve
+the batch and its work for resumption. Read back each affected run's held or cancelled state from
+the queue and run records. Record that evidence with the pause, its scope and recovery condition
+in the handoff. If a hold is unverified or a queued run has already started, report the gap and
+have the dispatch owner apply the pause to that work. Keep the hold in force until the operator
+lifts it, including when capacity returns or quota resets.
 
 ## 10. Changes on the same path
 
