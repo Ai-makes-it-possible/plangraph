@@ -9,6 +9,47 @@ fn host(name: &str, load: f64, free: u64) -> Value {
             "tokens_ok":true,"trust_ok":true,"keeper_ok":true,"run_root_ok":true}})
 }
 
+/// A current minute sample loses disk headroom at the independent readiness boundary.
+#[test]
+fn feeder_reader_expires_disk_headroom_with_readiness() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/plangraph");
+    let state = home.path().join(".local/state/plangraph");
+    std::fs::create_dir_all(&config).unwrap();
+    let registry = json!({"version":1,"self":"fern","hosts":[{
+        "id":"fern","aliases":[],"transport":"local","os":"linux","roles":["implement"],
+        "state_dir":state,"caps":{"max_runs":4,"max_writers":4,"max_seats":0,
+        "max_sessions":1,"mem_floor_mb":1024},"warmup":{"warmup_s":1,"ramp_mb":{}},
+        "session_mb":1,"repos":{}
+    }]});
+    std::fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    let mut sample = host("fern", 0.5, 32768);
+    sample["ts"] = json!(1599);
+    sample["state_disk_free_bytes"] = json!(77_u64 << 30);
+    admission::shadow::write_writer(
+        &state,
+        1599,
+        admission::Demand {
+            mem_mb: 4096,
+            cores: 1.0,
+        },
+        &[serde_json::from_value(sample).unwrap()],
+    )
+    .unwrap();
+    let read_at = |now| read(home.path(), &Env::new(), now, None, &Policy::default());
+    let fresh = read_at(1600);
+    let row = &fresh["candidates"]["fern"];
+    assert_eq!(row["state_disk_free_bytes"], 77_u64 << 30, "{fresh}");
+    assert_eq!(row["build_free_bytes"], 190_u64 << 30, "{fresh}");
+    assert!(row["refusal"].is_null(), "{fresh}");
+    let expired = read_at(1601);
+    let row = &expired["candidates"]["fern"];
+    assert_eq!(row["refusal"], "unknown: readiness 601 s old", "{expired}");
+    assert!(row["state_disk_free_bytes"].is_null(), "{expired}");
+    assert!(row["build_free_bytes"].is_null(), "{expired}");
+    assert_eq!(row["free_memory_mb"], 32768, "{expired}");
+}
+
 #[test]
 fn feeder_placement_records_rank_refusals_and_counts() {
     let request: Request = serde_json::from_value(json!({
