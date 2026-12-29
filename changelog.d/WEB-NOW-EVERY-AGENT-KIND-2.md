@@ -1,0 +1,1 @@
+- Now ties Claude jobs to their recorded workers, keeps unresolved open jobs visible, and counts manual resumes separately.

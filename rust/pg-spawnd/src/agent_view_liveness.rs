@@ -51,6 +51,48 @@ pub(super) fn ended(record: &Value) -> bool {
 /// The Claude daemon's running workers; `None` when its roster cannot be read.
 pub(super) struct Roster(Option<Value>);
 
+#[derive(Clone, Copy)]
+pub(super) struct Worker {
+    pub(super) pid: u32,
+    pub(super) start: Option<u64>,
+}
+
+impl Worker {
+    pub(super) fn read(record: &Value) -> Option<Self> {
+        let pid = u32::try_from(record["pid"].as_u64()?)
+            .ok()
+            .filter(|pid| *pid > 0)?;
+        let start = ["procStart", "pid_start", "start_time"]
+            .into_iter()
+            .find_map(|key| {
+                let value = &record[key];
+                value.as_u64().or_else(|| value.as_str()?.parse().ok())
+            });
+        Some(Self { pid, start })
+    }
+
+    pub(super) fn compare_start(self, found: u64) -> Life {
+        match self.start {
+            Some(start) if found == start => Life::Alive,
+            Some(start) if found > start => Life::Dead,
+            _ => Life::Unknown,
+        }
+    }
+
+    pub(super) fn life(self) -> Life {
+        if exited(self.pid) {
+            return Life::Dead;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(found) =
+            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), self.pid)
+        {
+            return self.compare_start(found);
+        }
+        Life::Unknown
+    }
+}
+
 /// The worker map of a roster; any other form is invalid data.
 fn workers(path: &Path) -> io::Result<Value> {
     let mut roster: Value = serde_json::from_slice(&fs::read(path)?)?;
@@ -85,42 +127,37 @@ impl Roster {
         }
     }
 
-    /// The fleet's one rule for a live background session (`row_is_live`), on a worker that
-    /// records when its process started. Without that a living process id may belong to any
-    /// process, so it leaves the life undecided.
-    #[cfg(target_os = "linux")]
-    fn life(&self, job: Option<&str>, session: Option<&str>) -> Life {
-        let Some(workers) = &self.0 else {
-            return Life::Unknown;
-        };
-        let row = serde_json::json!({"id": job, "sessionId": session, "state": "working"});
-        let start_of = |pid: i64| {
-            let pid = u32::try_from(pid).ok().filter(|pid| !exited(*pid))?;
-            pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
-                .map(|start| start.to_string())
-        };
-        let started = workers
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, worker)| {
-                worker["procStart"]
-                    .as_str()
-                    .is_some_and(|start| !start.is_empty())
-            });
-        let started = Value::Object(started.map(|(id, w)| (id.clone(), w.clone())).collect());
-        if pg_spawnd::session::row_is_live(&row, &started, &start_of) {
-            Life::Alive
-        } else if pg_spawnd::session::row_is_live(&row, workers, &start_of) {
-            Life::Unknown
-        } else {
-            Life::Dead
-        }
+    pub(super) fn worker(&self, job: Option<&str>) -> Option<Worker> {
+        Worker::read(self.0.as_ref()?.get(job?)?)
     }
 
-    #[cfg(not(target_os = "linux"))]
-    fn life(&self, _: Option<&str>, _: Option<&str>) -> Life {
-        Life::Unknown
+    pub(super) fn session_worker(&self, session: Option<&str>) -> Option<Worker> {
+        let session = session?;
+        let mut matches = self
+            .0
+            .as_ref()?
+            .as_object()?
+            .values()
+            .filter(|worker| worker["sessionId"] == session);
+        let worker = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        Worker::read(worker)
+    }
+
+    /// A launcher session expects a roster entry once there is a readable roster.
+    fn life(&self, job: Option<&str>, session: Option<&str>) -> Life {
+        self.worker(job)
+            .or_else(|| self.session_worker(session))
+            .map(Worker::life)
+            .unwrap_or_else(|| {
+                if self.0.is_some() {
+                    Life::Dead
+                } else {
+                    Life::Unknown
+                }
+            })
     }
 }
 
@@ -184,10 +221,10 @@ fn recorded(record: &Value) -> Life {
 }
 
 /// What recorded identities and the roster tell us before the process scan is considered.
-pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &Roster) -> Life {
+pub(super) fn life(source: Source, record: &Value, roster: &Roster) -> Life {
     match source {
         // The inventory checks process evidence before it uses a job's terminal state.
-        Source::ClaudeJob => roster.life(job, record["sessionId"].as_str()),
+        Source::ClaudeJob => Life::Unknown,
         _ if ended(record) => Life::Dead,
         Source::Run | Source::Lane => recorded(record),
         Source::Session => match record["session_id"].as_str() {

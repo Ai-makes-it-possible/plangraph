@@ -38,6 +38,7 @@ Added in batch ui-15: the collector publishes the role, the age of the last sign
 
 `ui/tests/now.spec.ts` (Playwright, three sizes); `agent_view_signs_tests.rs` for the sign of life and the limits, which it holds to the watchdog's line. The silent-writer fixture gives the collector a complete, empty process scan.
 The silent-writer test launches a real supervised process with plain confinement so it also runs without a systemd user manager.
+The settings model test uses the same kind of scan and keeps an open Claude job visible when the collector has no recorded worker to probe.
 
 ## Non-goals
 

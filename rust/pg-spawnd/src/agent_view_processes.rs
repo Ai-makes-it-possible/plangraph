@@ -1,22 +1,22 @@
 //! The agent processes of one computer, read from its process table.
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
-use crate::agent_view_programs::{classify, item_key, Agent};
+use crate::agent_view_liveness::{Life, Worker};
+use crate::agent_view_programs::item_key;
 use crate::agent_view_signs::session_sign;
-use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
+use crate::agent_view_waits::{rank, started_in, Wait};
+#[path = "agent_view_process_table.rs"]
+mod process_table;
+use process_table::{table, text, Process};
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
-    fs,
-    io::{self, Read},
+    fs, io,
     path::{Path, PathBuf},
     sync::mpsc,
     thread,
+    time::SystemTime,
 };
-
-/// The measurement beside the scan has the same limit.
-/// Of a command line, a brief or a registry file, as much as is read.
-const BYTES: u64 = 262_144;
 
 /// One running agent, reduced to what may be published and what joins it to a record.
 pub(super) struct Running {
@@ -30,6 +30,8 @@ pub(super) struct Running {
     pub(super) started: Option<f64>,
     /// Its own process and those above it up to the next agent, each with its start time.
     pub(super) identities: Vec<(u32, u64)>,
+    /// How many identities are the agent and its identified interpreter.
+    identified: usize,
     /// The id of its Claude session.
     pub(super) session: Option<String>,
     /// Its last sign of life, in seconds since the epoch.
@@ -41,94 +43,10 @@ pub(super) struct Running {
     pub(super) wait: Option<Wait>,
 }
 
-struct Process {
-    parent: u32,
-    start: u64,
-    agent: Option<Agent>,
-    item: Option<String>,
-    /// What its command line says that an agent above it waits for.
-    wait: Option<Wait>,
-}
-
-/// The first bytes of a regular file or of a process table entry, as text.
-fn text(path: &Path) -> Option<String> {
-    read_text(path).ok()
-}
-
-/// Read bounded process text, keeping the reason a live entry could not be read.
-fn read_text(path: &Path) -> io::Result<String> {
-    let mut bytes = Vec::new();
-    fs::File::open(path)?.take(BYTES).read_to_end(&mut bytes)?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// Parent and start time of one process; a process that has exited is none.
-fn stat(line: &str) -> io::Result<Option<(u32, u64)>> {
-    let parsed = || {
-        let fields: Vec<_> = line.rsplit_once(')')?.1.split_ascii_whitespace().collect();
-        if matches!(*fields.first()?, "Z" | "X") {
-            return Some(None);
-        }
-        Some(Some((
-            fields.get(1)?.parse().ok()?,
-            fields.get(19)?.parse().ok()?,
-        )))
-    };
-    parsed().ok_or_else(|| io::ErrorKind::InvalidData.into())
-}
-
-/// The processes of the table and the first unreadable entry that did not disappear.
-fn table(proc: &Path) -> io::Result<(HashMap<u32, Process>, Option<io::Error>)> {
-    let mut found = HashMap::new();
-    let mut incomplete = None;
-    for entry in fs::read_dir(proc)? {
-        let entry = entry?;
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|name| name.parse().ok())
-        else {
-            continue;
-        };
-        let folder = entry.path();
-        let process = || {
-            let Some((parent, start)) = stat(&read_text(&folder.join("stat"))?)? else {
-                return Ok(None);
-            };
-            let line = read_text(&folder.join("cmdline"))?;
-            Ok(Some((parent, start, line)))
-        };
-        let (parent, start, line) = match process() {
-            Ok(Some(found)) => found,
-            Ok(None) => continue,
-            Err(error) => {
-                if !matches!(fs::metadata(&folder), Err(gone) if gone.kind() == io::ErrorKind::NotFound)
-                {
-                    incomplete.get_or_insert(error);
-                }
-                continue;
-            }
-        };
-        let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
-        let agent = classify(&argv);
-        let item = agent
-            .is_some()
-            .then(|| {
-                argv.iter()
-                    .find_map(|word| item_key(word))
-                    .map(str::to_owned)
-            })
-            .flatten();
-        let process = Process {
-            parent,
-            start,
-            wait: agent.is_none().then(|| wait_of(&argv)).flatten(),
-            agent,
-            item,
-        };
-        found.insert(pid, process);
+impl Running {
+    pub(super) fn agent_identities(&self) -> &[(u32, u64)] {
+        &self.identities[..self.identified]
     }
-    Ok((found, incomplete))
 }
 
 /// The clock of the start times in the process table.
@@ -268,14 +186,40 @@ fn asks(session: &Value, wait: &Option<Wait>) -> bool {
 }
 
 /// Observed agents and the reason their scan cannot prove absence, if any.
-#[derive(Default)]
 pub(super) struct Scan {
     pub(super) agents: Vec<Running>,
     pub(super) incomplete: Option<io::Error>,
+    pub(super) started: SystemTime,
+    starts: HashMap<u32, u64>,
+    host_proc: bool,
+}
+
+impl Scan {
+    pub(super) fn worker_life(&self, worker: Worker) -> Life {
+        match self.starts.get(&worker.pid) {
+            Some(&start) => worker.compare_start(start),
+            None if self.host_proc => worker.life(),
+            None => Life::Unknown,
+        }
+    }
+}
+
+#[cfg(test)]
+impl Default for Scan {
+    fn default() -> Self {
+        Self {
+            agents: Vec::new(),
+            incomplete: None,
+            started: SystemTime::now(),
+            starts: HashMap::new(),
+            host_proc: false,
+        }
+    }
 }
 
 /// The agents in the process table below `proc`, for the user whose home is `home`.
 pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
+    let started = SystemTime::now();
     let (table, incomplete) = table(proc)?;
     let (boot, ticks) = (boot(proc), ticks());
     // An interpreter and the program that it runs are one agent: the program stands for both.
@@ -310,6 +254,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
         if let Some((pid, outer)) = outer {
             identities.push((pid, outer.start));
         }
+        let identified = identities.len();
         let (parent, between) = above(&table, top);
         identities.extend(between);
         let folder = proc.join(pid.to_string());
@@ -355,6 +300,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
             folder: folder_name,
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
+            identified,
             session: own.map(str::to_owned),
             above: parent,
             started_in: text(&folder.join("environ"))
@@ -367,6 +313,12 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Scan> {
     Ok(Scan {
         agents: found,
         incomplete,
+        started,
+        starts: table
+            .into_iter()
+            .map(|(pid, process)| (pid, process.start))
+            .collect(),
+        host_proc: proc == Path::new("/proc"),
     })
 }
 

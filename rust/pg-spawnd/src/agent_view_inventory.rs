@@ -26,9 +26,12 @@ pub(super) struct Inventory<'a> {
     now: f64,
     roster: Roster,
     agents: Vec<Value>,
-    /// The row of each id and nameless record that is listed, and whether it is a job's.
-    seen: HashMap<(Option<String>, Option<PathBuf>), (usize, bool)>,
+    /// The row of each id and nameless record that is listed.
+    seen: HashMap<(Option<String>, Option<PathBuf>), usize>,
     claims: Vec<Claim>,
+    job_sessions: HashSet<String>,
+    job_rows: HashSet<usize>,
+    job_processes: HashMap<usize, usize>,
     /// Ids that one record names together: they are one session.
     joined: HashMap<String, String>,
     /// The role of each run id.
@@ -48,6 +51,9 @@ impl<'a> Inventory<'a> {
             agents: vec![],
             seen: HashMap::new(),
             claims: vec![],
+            job_sessions: HashSet::new(),
+            job_rows: HashSet::new(),
+            job_processes: HashMap::new(),
             joined: HashMap::new(),
             roles: HashMap::new(),
             limits: HashMap::new(),
@@ -81,36 +87,8 @@ impl<'a> Inventory<'a> {
         path: PathBuf,
         optional: bool,
     ) -> Option<Found> {
-        self.find_scanned(source, kind, path, optional, None)
-    }
-
-    /// Read a record and use its claimed process, where a scan observed one.
-    fn find_scanned(
-        &mut self,
-        source: &'static str,
-        kind: Source,
-        path: PathBuf,
-        optional: bool,
-        scan: Option<&Scan>,
-    ) -> Option<Found> {
-        let record = match read(&path) {
-            Ok(record) => record,
-            // Empty/in-progress run and job directories are absent records, not failed sources.
-            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                self.fail(source, &error);
-                return None;
-            }
-        };
-        // A mirror of another host's run is listed by the host that runs it.
-        if pg_worker_core::run::review_signal::is_origin_copy(&record) {
-            return None;
-        }
-        let life = life(kind, &record, folder(&path), &self.roster);
-        let life = match kind {
-            Source::ClaudeJob => Claim::of(&record, None).claude_life(life, scan, ended(&record)),
-            _ => life,
-        };
+        let record = self.read_record(source, &path, optional)?;
+        let life = life(kind, &record, &self.roster);
         if life == Life::Dead {
             self.claims.push(Claim::of(&record, None));
             return None;
@@ -122,6 +100,21 @@ impl<'a> Inventory<'a> {
             life,
         })
     }
+
+    fn read_record(&mut self, source: &'static str, path: &Path, optional: bool) -> Option<Value> {
+        let record = match read(path) {
+            Ok(record) => record,
+            // Empty/in-progress run and job directories are absent records, not failed sources.
+            Err(error) if optional && error.kind() == io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                self.fail(source, &error);
+                return None;
+            }
+        };
+        // A mirror of another host's run is listed by the host that runs it.
+        (!pg_worker_core::run::review_signal::is_origin_copy(&record)).then_some(record)
+    }
+
     /// The one id that stands for `id` and every id joined to it.
     fn root<'id>(&'id self, mut id: &'id str) -> String {
         while let Some(next) = self.joined.get(id) {
@@ -141,7 +134,7 @@ impl<'a> Inventory<'a> {
     }
     /// Give the record its row, unless its session has one. Of the records other than jobs the
     /// live ones come first (`Life`), so one of them counts before one that proves nothing.
-    fn enter(&mut self, found: Found) {
+    fn enter(&mut self, found: Found, process: Option<usize>) {
         let Found {
             kind,
             path,
@@ -191,10 +184,19 @@ impl<'a> Inventory<'a> {
         let role = record["run_id"].as_str().zip(record["role"].as_str());
         self.roles
             .extend(role.map(|(id, role)| (id.to_owned(), role.to_owned())));
-        if let Some(&(first, of_job)) = ids.iter().find_map(|id| self.seen.get(id)) {
-            self.claims.push(Claim::of(&record, Some(first)));
-            newer(&mut self.agents[first], record_age(&record, self.now));
-            if own && !of_job {
+        if let Some(&first) = ids.iter().find_map(|id| self.seen.get(id)) {
+            if !own {
+                self.claims.push(Claim::of(&record, Some(first)));
+                newer(&mut self.agents[first], record_age(&record, self.now));
+            } else if self.job_rows.insert(first) {
+                for id in ids {
+                    self.seen.entry(id).or_insert(first);
+                }
+                self.job_processes.extend(process.map(|at| (at, first)));
+                newer(&mut self.agents[first], record_age(&record, self.now));
+                if self.agents[first]["item"].is_null() {
+                    self.agents[first]["item"] = row["item"].take();
+                }
                 // A verified job takes precedence. An unverified job can explain an empty wait.
                 let known = row["state"] != "unknown";
                 if known {
@@ -207,23 +209,40 @@ impl<'a> Inventory<'a> {
             return;
         }
         let at = self.agents.len();
-        self.claims.push(Claim::of(&record, Some(at)));
-        self.seen.extend(ids.into_iter().map(|id| (id, (at, own))));
+        if own {
+            self.job_rows.insert(at);
+            self.job_processes
+                .extend(process.map(|process| (process, at)));
+        } else {
+            self.claims.push(Claim::of(&record, Some(at)));
+        }
+        self.seen.extend(ids.into_iter().map(|id| (id, at)));
         self.limits
             .insert(at, limit_of(&record, self.table.as_ref()));
         self.agents.push(row);
     }
     /// Join each running agent to the row of its record, or give it a row of its own.
     fn attach(&mut self, running: Vec<Running>) {
-        let mut joined = HashSet::new();
+        let mut joined: HashSet<_> = self.job_processes.values().copied().collect();
         let mut related = Vec::new();
-        for mut process in running {
+        for (index, mut process) in running.into_iter().enumerate() {
             let by_pid = |claim: &&Claim| claim.by_pid(&process);
-            let by_session = |claim: &&Claim| claim.row.is_some() && claim.by_session(&process);
-            let claim = (self.claims.iter().find(|c| c.row.is_some() && by_pid(c)))
-                .or_else(|| self.claims.iter().find(by_session))
-                .or_else(|| self.claims.iter().find(by_pid));
-            let claimed = claim.map(|claim| claim.row);
+            let job = self.job_processes.get(&index).copied();
+            let claimed = job.map(Some).or_else(|| {
+                let job_session = process
+                    .session
+                    .as_ref()
+                    .is_some_and(|id| self.job_sessions.contains(id));
+                let by_session = |claim: &&Claim| {
+                    !job_session && claim.row.is_some() && claim.by_session(&process)
+                };
+                self.claims
+                    .iter()
+                    .find(|c| c.row.is_some() && by_pid(c))
+                    .or_else(|| self.claims.iter().find(by_session))
+                    .or_else(|| self.claims.iter().find(by_pid))
+                    .map(|claim| claim.row)
+            });
             let at = claimed.flatten().unwrap_or(self.agents.len());
             related.push(Relation {
                 at,
@@ -236,7 +255,7 @@ impl<'a> Inventory<'a> {
             match claimed {
                 // Further processes of one record are parts of that run.
                 Some(Some(at)) => {
-                    if joined.insert(at) {
+                    if job.is_some() || joined.insert(at) {
                         self.fill(at, process);
                     }
                 }
@@ -349,20 +368,9 @@ pub(crate) fn local(
         inventory.join(&found.record);
     }
     for found in records {
-        inventory.enter(found);
+        inventory.enter(found, None);
     }
-    let scan = running.as_ref().and_then(|result| result.as_ref().ok());
-    for path in inventory.list("claude-jobs", &home.join(".claude/jobs")) {
-        if fs::metadata(&path).is_ok_and(|m| !m.is_dir()) {
-            continue;
-        }
-        let path = path.join("state.json");
-        if let Some(job) =
-            inventory.find_scanned("claude-jobs", Source::ClaudeJob, path, true, scan)
-        {
-            inventory.enter(job);
-        }
-    }
+    inventory.jobs(home, running.as_ref());
     match running {
         // A process table that was read says which agents run, also when none does.
         Some(Ok(scan)) => {

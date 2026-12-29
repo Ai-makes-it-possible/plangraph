@@ -179,7 +179,7 @@ pub(super) fn classify(argv: &[String]) -> Option<Agent> {
                 || (program.name == "claude" && first.contains("/claude/versions/"))
         })?
     };
-    let mut words = rest.iter();
+    let mut words = rest.iter().peekable();
     while let Some(&word) = words.next() {
         if matches!(
             word,
@@ -187,7 +187,9 @@ pub(super) fn classify(argv: &[String]) -> Option<Agent> {
         ) {
             return None;
         }
-        if program.valued.contains(&word) {
+        if program.name == "claude" && matches!(word, "--resume" | "-r") {
+            words.next_if(|value| !value.starts_with('-'));
+        } else if program.valued.contains(&word) {
             words.next();
         } else if !word.starts_with('-') {
             if program.helpers.contains(&word) {

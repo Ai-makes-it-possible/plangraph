@@ -98,21 +98,22 @@ fn a_blocked_job_keeps_why_it_waits_beside_the_run_of_its_session() {
     put(
         path,
         ".claude/jobs/job-1/state.json",
-        json!({"sessionId":"sess-1","state":"blocked","name":"asker"}),
+        json!({"sessionId":"sess-1","state":"blocked","name":"asker","item_key":"example:BUILD-4"}),
     );
     // The daemon of Claude names a live process for the job, so its word counts.
     let own = std::process::id();
     let start = proc_start_time(Path::new("/proc"), own).unwrap();
+    process(path, own, 1, start, &["claude"]);
     put(
         path,
         ".claude/daemon/roster.json",
         json!({"workers":{"job-1":{"sessionId":"sess-1","pid":own,"procStart":start.to_string()}}}),
     );
-    let data = view(path, "/nonexistent", &["--json", "--local"]);
-    let rows = data["hosts"][0]["agents"].as_array().unwrap();
-    assert_eq!(rows.len(), 1, "{data}");
-    assert_eq!(rows[0]["state"], "blocked", "{data}");
-    assert_eq!(rows[0]["wait"], "owner", "{data}");
+    let rows = of_processes(path, &["--json", "--local"]);
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["state"], "blocked", "{rows:?}");
+    assert_eq!(rows[0]["wait"], "owner", "{rows:?}");
+    assert_eq!(rows[0]["item"], "example:BUILD-4", "{rows:?}");
 }
 
 /// Wait reasons from records survive even when there is no process evidence.
@@ -140,18 +141,21 @@ fn a_blocked_job_keeps_why_it_waits_without_a_readable_roster() {
         "state/runs/queued/record.json",
         json!({"status":"queued","name":"queued"}),
     );
-    for invalid in [false, true] {
+    for (invalid, missing) in [(false, true), (true, true), (true, false)] {
         if invalid {
             put(path, ".claude/daemon/roster.json", "{");
         }
+        if !missing {
+            fs::create_dir_all(path.join("proc")).unwrap();
+        }
         let mut collect = command(path, "/nonexistent");
         collect
-            .env("PLANGRAPH_AGENTS_PROC", path.join("missing-process-table"))
+            .env("PLANGRAPH_AGENTS_PROC", path.join("proc"))
             .args(["agents-view", "--json", "--local"]);
         let data = printed(collect);
         let host = &data["hosts"][0];
         assert_eq!(failed(host, "claude-roster", "invalid"), invalid, "{host}");
-        assert!(failed(host, "processes", "missing"), "{host}");
+        assert_eq!(failed(host, "processes", "missing"), missing, "{host}");
         let rows = host["agents"].as_array().unwrap();
         assert_eq!(rows.len(), 3, "{host}");
         assert_eq!(row(rows, "asker")["state"], "unknown", "{host}");

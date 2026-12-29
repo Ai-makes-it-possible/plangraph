@@ -156,6 +156,7 @@ fn a_claude_job_is_listed_while_its_process_lives_whatever_its_state_says() {
         ("between", "waiting"),
         ("halted", "waiting"),
         ("idling", "idle"),
+        ("quiet", "unknown"),
     ];
     assert_eq!(listed(&data), pairs(&living), "{data}");
     cleanup(&home);

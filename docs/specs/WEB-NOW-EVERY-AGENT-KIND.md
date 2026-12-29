@@ -24,9 +24,9 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ### Claude job identity
 
-- The roster's PID and process start time establish whether the recorded worker still lives. When the roster rules out that worker, a Claude process that resumes the same session has its own row and counts as started by hand if it has no other record.
-- When roster evidence is inconclusive, a matching process identity or Claude session links a job to its process. The collector uses the session file for that PID when its start time matches. An explicit UUID from `--session-id` or `--resume` can supply the session when the file cannot. A fork's resume argument names its source session.
-- A complete scan can rule out an unmatched job when every possible Claude process can be identified. A live Claude process with no usable session ID, an unreadable process entry, or a failed scan leaves an otherwise unproven job `unknown` and keeps its work and wait details. A confirmed live job stays visible between passes when its job state says `done`.
+- A worker recorded by PID and process start time in the roster or job takes precedence over a matching session name. When several jobs share a session, the job with the worker evidence supplies the row. A separate process that resumes the session gets its own row and counts as started by hand if it has no record.
+- An open job without a recorded worker can use a unique session match. The collector uses the session file for that PID when its start time matches. An explicit UUID from `--session-id` or `--resume` can supply the session when the file cannot. A fork's resume argument names its source session.
+- A recorded PID that has exited or has a later start time proves the old worker ended. The collector only uses negative process evidence for a job record older than the scan. Missing start times, unreadable commands, helpers and workers omitted by a scan leave open jobs `unknown` with their work and wait details. An unresolved terminal job is omitted unless there is positive evidence that its own worker lives. A proven live job stays visible as `waiting` when its job state says `done` or `stopped`.
 
 ## Reuse
 

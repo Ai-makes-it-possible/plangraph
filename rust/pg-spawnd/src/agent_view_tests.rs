@@ -676,8 +676,18 @@ fn a_claude_job_or_session_runs_only_with_a_live_daemon_worker() {
         json!({"workers":{"aaaa":{"sessionId":"s-live","pid":own,"procStart":start.to_string()}}}),
     );
     let data = local(&home, &home.join("state"), "local", 20.0);
-    assert_eq!(names(&data), ["live"]);
-    let row = &data["agents"][0];
+    assert_eq!(names(&data), ["dead", "live"]);
+    assert!(data["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["name"] == "dead" && row["state"] == "unknown"));
+    let row = data["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "live")
+        .unwrap();
     assert_eq!(row["state"], "working");
     assert_eq!(row["model"], "a-model");
     assert_eq!(row["age_s"], 9.5);

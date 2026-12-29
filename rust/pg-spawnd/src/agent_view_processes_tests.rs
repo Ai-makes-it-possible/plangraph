@@ -338,3 +338,46 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
         json!([{"source":"processes","reason":"missing"}])
     );
 }
+
+#[test]
+fn an_unreadable_cmdline_keeps_the_process_in_the_run_ancestry() {
+    let computer = Computer::new();
+    let wrapper = Sleeper::new();
+    let pid = wrapper.0.id();
+    computer.started(pid, 1, wrapper.1, &["wrapper"], "home/trees/build");
+    fs::remove_file(computer.path(&format!("proc/{pid}/cmdline"))).unwrap();
+    computer.process(21, pid, 100, &["codex"], "home/trees/build");
+    computer.put(
+        "state/runs/wrapped/record.json",
+        json!({"run_id":"wrapped","pid":pid,"pid_start":wrapper.1,"status":"running"}),
+    );
+    let view = computer.view();
+    assert_eq!(view["agents"].as_array().unwrap().len(), 1, "{view}");
+    assert_eq!(view["agents"][0]["started_by"], "spawner", "{view}");
+    assert_eq!(view["agents"][0]["folder"], "build", "{view}");
+    assert_eq!(view["failed_sources"][0]["source"], "processes", "{view}");
+}
+
+#[test]
+fn a_resume_name_is_not_a_claude_subcommand() {
+    for flag in ["--resume", "-r"] {
+        let computer = Computer::new();
+        computer.process(21, 1, 100, &["claude", flag, "doctor"], "home/trees/build");
+        let rows = computer.rows();
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["started_by"], "hand");
+    }
+}
+
+#[test]
+fn proc_permission_denials_for_other_users_are_expected() {
+    use std::io::{Error, ErrorKind};
+    let hidden = super::process_table::hidden_by_proc;
+    for (error, owner, collector, expected) in [
+        (ErrorKind::PermissionDenied, 1, 2, true),
+        (ErrorKind::PermissionDenied, 2, 2, false),
+        (ErrorKind::InvalidData, 1, 2, false),
+    ] {
+        assert_eq!(hidden(&Error::from(error), owner, collector), expected);
+    }
+}
