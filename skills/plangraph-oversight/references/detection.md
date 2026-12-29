@@ -72,24 +72,28 @@ in a row is a finding with the measured numbers.
 
 ## 4a. Placement and drives
 
-Count runs per host and role alongside effective CPU, available memory and free space on every
-work drive. Flag concentration by role when another host admits that work, including all writers
-or all build-capable review seats on one host. Flag an unused drive only when eligible demand for
-its configured purpose goes unserved under the drive policy. A fallback stays idle when the
+Each beat, count runs per host and role alongside effective CPU and available memory. Read free
+space on every work drive and every required volume and its backing drive, including fixed run
+state, even when no start is planned. For a virtual disk, use the smaller free-space reading
+from inside it and from the drive that holds its file. Flag concentration by role when another
+host admits that work, including all writers or all build-capable review seats on one host.
+Flag an unused drive only when eligible demand for its configured purpose goes unserved under
+the drive policy. A fallback stays idle when the
 preferred drive can serve all demand. Flag a chooser that ranks by memory alone. Keep these checks
 after placement items are done.
 
-Before dispatch, verify the spawner's resolved host and paths against the configured drives for
-the worktree, Cargo target, caches and run state. Resolve symlinks and identify the mounted
-filesystems, since a path can point back to root or home despite its name. Every movable work
-path must resolve to a drive allowed for its purpose. Include fixed state and every other
-required volume in the floor check. Read free space on each required volume and its backing
-drive. For a virtual disk, use the smaller free-space reading from inside it and from the drive
-that holds its file. Require CPU and memory headroom and the free-space floor on every required
-filesystem. Block a start on any mismatch or missing evidence and have the dispatch owner correct
-it. When the run starts, check the actual host and paths in the saved run record against
-the verified placement. Have the dispatch owner address any discrepancy. A queued receipt alone
-does not verify placement.
+Before dispatch, verify CPU, memory and the free-space floor on every required filesystem for
+eligible configured candidates. Include worktrees, Cargo targets, caches, run state and their
+backing drives. Resolve known paths through symlinks and mounts. Movable work must use a drive
+allowed for its purpose. Reject a candidate with a wrong drive or a failed floor. When the start
+path exposes resolved paths in advance, check those paths before dispatch. A native batch's
+placement acknowledgement checks host eligibility. Use its supported admission to select and
+reserve the final paths. Native writer dry run is unsupported.
+
+After launch, read the owning host's saved run record for the actual host and paths, including
+`cwd` and `cargo_build` for native writers. Check the recorded placement against the configured
+drives and mounts. Treat missing evidence as a gap and have the dispatch owner handle any
+discrepancy. Use the admitted run to report placement. A queued receipt marks a pending start.
 
 Verify what filled root or home. When work lies in the wrong place there, flag the affected runs,
 build folders or caches. With room on an eligible work drive, report a placement finding and have
@@ -171,28 +175,56 @@ the guide requires and a running host lacks. Action: item, and the step joins th
 
 ## 9b. Standstill recovery
 
+Read the live sources for every project in the first line of each beat. Count ready items (open,
+without an open predecessor and outside the operator's work), running writers, minutes since
+the last push and minutes since the last close. Ready work with no writer for 60 minutes and no
+operator pause or hold is a standstill, even when items close, a push lands or the session waits.
+Remove the cause that turn. Have its session start the next batch, ask attended-impl to restart
+the session, answer the question, select an allowed model or move unaffected work forward.
+Keep a background watch between beats that exits and wakes you at the first standstill. Restart
+it after each exit and report standstills without waiting to be asked. A missing watch or unreadable
+source is a finding. Answer every coordinating session's latest question from its state file and
+messages, including questions to your predecessor.
+
 Verify delivery of the start request to the current coordinator and check its liveness. File the
 missing supply as an item in the same turn. Route recovery to attended-impl if delivery, liveness
 or ownership is uncertain or a live coordinator still owns the work. Check the handoff, request,
 run and claim records for competing work.
 
-Have attended-impl retire the original request and its pending launch authority and settle any
-queued start. Read back the retired request and launch authority in the existing records and verify
-the sole owner and batch scope in the project handoff. Require proof of retirement beyond a queue
-snapshot or handoff note. Before taking over, confirm that the original coordinator cannot act on
-the request after recovery and that no active run or launch is pending. If any proof is missing, or
-any hold applies, leave recovery with attended-impl. Recheck authority, pauses and competing work
-just before the one spawner start, using the placement checks in section 4a. Keep ownership until
-a live coordinator acknowledges the batch and accepts dispatch in the handoff.
+For a takeover, attended-impl must settle the original launch and prove the old request and any
+pending authority cannot be used by the coordinator or a successor. Read the authority the launch
+path enforces and the confirmed sole owner and batch scope in the handoff. The native
+[registration protocol](../../../docs/operations/spawner-admission-contracts.md#writer-batch-admission)
+fences a retired run from late startup. Read `chain/admission.json` and the terminal run receipt
+for that run ID. A released admission can be followed by fresh registration, so it
+cannot prove retirement of a delivered request. Leave recovery with attended-impl wherever
+the dispatch path lacks an enforceable block on replay, a hold applies or proof is missing.
+
+Before the single attempt, record the batch identity and recheck ownership, holds, placement
+and that no competing launch or run exists. On a missing receipt, reconcile the same attempt
+using the batch ID, item keys and push ref, the owning host's admission and run records, and any
+linked or matching child. Keep dispatch blocked while its outcome is uncertain. Never resubmit
+to find out if it ran. For an admitted run, hand back its identity only when a live coordinator
+acknowledges the batch and accepts dispatch ownership. If blocked by a pause, bad placement or
+verified refusal, get attended-impl's acknowledged return of ownership with the outcome and
+resumption condition. Attended-impl can also accept unresolved recovery with an explicit no-start
+hold until reconciliation. Keep sole ownership without launching until the recipient acknowledges.
 
 ## 9c. Queued starts during a pause
 
-Have the dispatch owner hold or cancel affected queued starts and suspend their retries. Preserve
-the batch and its work for resumption. Read back each affected run's held or cancelled state from
-the queue and run records. Record that evidence with the pause, its scope and recovery condition
-in the handoff. If a hold is unverified or a queued run has already started, report the gap and
-have the dispatch owner apply the pause to that work. Keep the hold in force until the operator
-lifts it, including when capacity returns or quota resets.
+Record the pause, its scope and the way back in the handoff at once. Have the dispatch owner hold
+or cancel queued starts within scope and preserve their work. Verify queue state and separately
+read the authoritative admission and run records by batch identity. Follow `child_run_id` when
+present and check the owning host for matching launches and live children even if the queue is
+cancelled. A child can start before cancellation settles. Have the owner apply the pause to any
+in-scope child and verify the supervisor and process state, including survivors. Independently
+read back that retries and resumes are suspended at their dispatch sources, including the
+coordinator and any feeder or supervisor that can resume the work.
+
+Record the evidence and report an unverified hold while any launch, child or retry is unresolved.
+Check the hold before every start, wake, restart or handback. Keep it through capacity return,
+a quota reset, a green run or a peer message. Resume only after the operator explicitly lifts it
+and the owner reconciles the original batch and its children to avoid a duplicate start.
 
 ## 10. Changes on the same path
 

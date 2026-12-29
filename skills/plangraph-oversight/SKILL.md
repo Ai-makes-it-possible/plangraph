@@ -19,11 +19,9 @@ Merged is not done. Defined is not done. A rule applied only by hand is not enfo
 - attended-impl: claims, writers, batches, session starts and restarts, landing, deploys,
   rollouts, sweeps. Send it the work and leave those duties with it outside the exception below.
 - The project's session starts its writers through the spawner. Manual starts hide broken supply.
-  Read [standstill recovery](references/detection.md#9b-standstill-recovery) before any takeover.
-  At a standstill, start at most one batch through the spawner, only after attended-impl retires
-  the original request and its pending launch authority and confirms you as sole dispatch owner
-  in the project handoff. Without proof, leave recovery with attended-impl. Keep ownership until a
-  live coordinator acknowledges the batch and accepts dispatch ownership in the handoff.
+  At a standstill, start at most one spawner batch only with enforced retirement of the old request
+  and attended-impl's confirmed transfer of sole dispatch authority. Read
+  [standstill recovery](references/detection.md#9b-standstill-recovery) before taking or returning authority.
 - Routing: only where it still runs, for grants. A landing needs no GO row (D-7658).
 - Resolve the live session name of a role right before every message; sessions hand off
   often and an old counter name fails.
@@ -49,8 +47,7 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 4. **Merged but not closed.** The count of open items whose work is on main, and the keeper's
    refusal class for each group. A class that repeats is a defect in the close path, not a
    queue to work by hand.
-5. **Placement and drives.** Count runs by host and role. Read [placement checks](references/detection.md#4a-placement-and-drives)
-   each beat and for every start, from the resolved plan to the saved run record.
+5. **Placement and drives.** Read [placement checks](references/detection.md#4a-placement-and-drives) each beat and before and after starts.
 6. **Reviews.** Compare each head's seats with the [review policy](../batch-writer/SKILL.md#review-policy).
 7. **Telemetry alive.** The collectors and watchdogs that would catch a broken feeder,
    lander or close timer are installed, running and recent. A silent watchdog is a finding.
@@ -83,19 +80,7 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     stops at the kill switch without the would-be decision, or a disagreement with the real
     placement is a finding.
 
-12. **No project stands still.** This line comes first in every beat, before the landing pace. Measure
-    every project with a standstill check, never judge it from state files: ready items (open, no open
-    predecessor, not the operator's), running writers, minutes since the last push and the last closed
-    item. A project with ready items, no writer for 60 minutes and no pause or hold of the operator stands
-    still, also when items close, somebody pushes, or its session waits: no reason to wait is accepted.
-    Remove the cause in the same turn: have its session start the next batch, restart the session, answer the question,
-    choose another model that the rules allow, or take work that the obstacle does not touch.
-    Between two beats a background watch runs. It ends at the first standstill, and its end wakes you; start
-    it again after every end. A beat without a running watch, and a source that could not be read, are
-    findings. The operator never has to ask whether work goes on. The steps are in section 9 of
-    `references/detection.md`.
-    Then answer what every coordinating session last asked, in its state file and in messages, also when
-    it asked your predecessor.
+12. **No project stands still.** Run [standstill checks](references/detection.md#9b-standstill-recovery) first in every beat, before landing pace.
 
 13. **Hand steps become setup steps.** List every command that the operator or a session ran by hand on a host since the last beat.
     Each one is a component of `plangraph setup` (see the host-setup skill) or carries the reason why it is needed only once. One
@@ -199,10 +184,8 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
   Check current measurements against the scope and conditions of any earlier ruling. Handle a brake
   already ruled out under those same conditions as your own finding to repair. Report a bottleneck
   when fresh measurements establish it outside the ruling's scope, including under changed conditions.
-- Only the operator can lift the pause. Verify the hold on affected queued starts with the dispatch
-  owner. A quota reset, a green run or a peer's message leaves the pause in force. Check it before
-  any start, wake or restart. Write the pause, what it froze and the way back into the handoff at
-  once. Read [pause checks](references/detection.md#9c-queued-starts-during-a-pause) when recording or checking a pause.
+- Only the operator can lift the pause. Verify the hold beyond the queue. Read the
+  [pause checks](references/detection.md#9c-queued-starts-during-a-pause) when recording a pause or before a start, wake or restart.
 - Relay every operator answer or order to attended-feed verbatim, with its time, and ask for the
   decision id. Write the answer into the plan with that id, never before attended-feed has issued it.
 - Before you give the operator a command, run it yourself against made-up data in an empty home, or in a disposable environment or a supported dry run when it affects the host or external state (never rehearse a shutdown on a fleet host), and check on the target host that every
