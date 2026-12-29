@@ -218,6 +218,44 @@ fn profile_routes_scope_and_batch_heartbeat_to_native_text_adapters() {
     }
 }
 
+/// The role-scoped planner selects the native lease client when a run ID is present.
+#[cfg(unix)]
+#[test]
+fn profile_routes_explicit_run_bound_lease_verbs_to_native_client() {
+    const CHILD: &str = "PG_TEST_RUN_BOUND_PROFILE";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "profile_routes_explicit_run_bound_lease_verbs_to_native_client",
+            ])
+            .env(CHILD, "1")
+            .env("PG_CLAIM_RUN_ID", "run-fixture")
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        return;
+    }
+
+    let (dir, cfg) = world(true);
+    let home = dir.path();
+    for verb in ["claim", "claim-batch", "heartbeat", "release"] {
+        let options = strings(&["--json", verb]);
+        let invocation = plan(home, &cfg, "plan-order", &options, home).unwrap();
+        assert!(
+            invocation.args.starts_with(&strings(&[
+                "keeper-policy",
+                "client",
+                "--python",
+                "python3",
+                "--"
+            ])),
+            "{verb}: {invocation:?}"
+        );
+        assert_eq!(invocation.args[5..], options, "{verb}");
+    }
+}
+
 /// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
 #[test]
 fn role_scoped_preview_routes_abbreviations_and_global_options() {

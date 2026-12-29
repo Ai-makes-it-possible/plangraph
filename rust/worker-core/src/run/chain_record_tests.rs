@@ -1,5 +1,41 @@
 use super::*;
 
+/// A run-bound receipt must account for every recorded epoch with a launch-owned key.
+#[test]
+fn run_bound_admission_requires_launch_claims_for_all_epochs() {
+    let state = tempfile::tempdir().unwrap();
+    let run = "run-fixture";
+    let dir = directory(state.path(), run).unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let path = dir.join(Admission::FILE);
+    let mut row = serde_json::json!({
+        "schema": SCHEMA,
+        "batch_id": "pick-fixture",
+        "writer_run_id": run,
+        "repository": "fixture/repo",
+        "items": [{"key": "fixture:ONE", "revision": "r1"}],
+        "time": "2026-12-26T14:00:00Z",
+        "attempt": 1,
+        "state": "admitted",
+        "claimant": "fixture-principal",
+        "epochs": {"fixture:ONE": 7},
+        "launch_claimed": ["fixture:ONE"],
+        "run_bound": true,
+        "computer": "fixture-worker",
+        "branch": "refs/heads/lane/fixture",
+        "base_commit": "1".repeat(40),
+    });
+    fs::write(&path, row.to_string()).unwrap();
+    assert!(read::<Admission>(state.path(), run).unwrap().is_some());
+
+    for keys in [serde_json::json!([]), Value::Null] {
+        row["launch_claimed"] = keys;
+        fs::write(&path, row.to_string()).unwrap();
+        let error = read::<Admission>(state.path(), run).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    }
+}
+
 #[test]
 /// Duplicate publication preserves one atomic receipt, while stale and invalid writes fail closed.
 fn admission_attempts_bind_the_same_run_and_ordered_items() {

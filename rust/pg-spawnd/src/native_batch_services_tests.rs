@@ -370,6 +370,26 @@ esac
     None
 }
 
+/// Confirm a refused legacy release via the Keeper show command.
+#[test]
+fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
+    let dir = tempfile::tempdir().unwrap();
+    let services = fixture(dir.path());
+    let deadline = Instant::now() + Duration::from_secs(45);
+    write_private_executable(dir.path().join("pg"), format!(
+        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}'; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
+    ));
+    let items = vec!["demo:ONE".into()];
+    // The epoch already advanced, so `release` refuses; `show` must confirm the release
+    // without the `--live` flag the keeper CLI does not have.
+    let answer = services
+        .request_claim(&items, &Services::new_claim_request(false), Some(deadline))
+        .unwrap();
+    assert!(answer.refusal.is_some());
+    assert_eq!(answer.grants[0].epoch, 17);
+    services.release(&answer.grants[0], Some(deadline)).unwrap();
+}
+
 /// Use current Keeper evidence to settle a failed return.
 #[test]
 fn refused_release_requires_a_live_current_epoch() {
