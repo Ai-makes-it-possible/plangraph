@@ -10,7 +10,7 @@ The publisher applies the release's private-word mask to computer names, reasons
 
 ## Producer records
 
-The shared `pg_worker_core::run::chain_record` module is the wire contract. Each file lives under `runs/<writer_run_id>/chain/` in the spawner state directory. The first attempt is 1 and a replacement increments it by one. An identical replay leaves the file untouched. A common header carries `schema`, `attempt`, `batch_id`, `writer_run_id`, `repository`, ordered `items` with `key` and integer `revision`, RFC 3339 UTC `time`, and `state`. An unsuccessful or pending state carries `reason`. A nullable proof field is explicitly null while pending.
+The shared `pg_worker_core::run::chain_record` module is the wire contract. Each file lives under `runs/<writer_run_id>/chain/` in the spawner state directory. The reader rejects linked run directories, chain directories and receipt files. The first attempt is 1 and a replacement increments it by one. An identical replay leaves the receipt untouched. A common header carries `schema`, `attempt`, `batch_id`, `writer_run_id`, `repository`, ordered `items` with `key` and string `revision`, RFC 3339 `time`, and `state`. Pending and unsuccessful receipts require `reason`. A write is running when saved and done when checked.
 
 | File | Producer | What the page reads |
 | --- | --- | --- |
@@ -23,13 +23,13 @@ The shared `pg_worker_core::run::chain_record` module is the wire contract. Each
 | `install.json` | B6 host-sync | Activation readbacks, watch interval, goal answers and optional incident item key |
 | `outcome.json` | B6 Keeper gate | Close state, goal proof lines and references, and optional incident item key |
 
-A valid queue receipt takes precedence over the matching handover. While the newest write has no head, its review and landing are shown as missing. Retained legacy landing and completion histories continue to supply throughput separately. A landing or an installation never fills a missing Keeper outcome.
+A valid queue receipt takes precedence over the matching handover. While the newest write has no head, its review and landing are shown as missing. A completed write needs a check stamp, an accepted vote needs its seats, and an installed batch needs an activation. A close with missing goals has no completed proof. Retained legacy landing and completion histories continue to supply throughput separately.
 
-An admission receipt in state `released` shows as done when its reason is `landing merged`. Other releases show as broken, including when the receipt omits the reason.
+An admission receipt in state `released` shows as done when its reason is `landing merged`. Other valid releases show as broken. A release without a reason fails receipt validation and the page shows the step as missing.
 
 ## Remote ownership and incident delivery
 
-A local writer receipt is bound to a run record for the controller's own computer, including `local` and registry aliases. Now counts retained runs in the repository whose computer cannot be matched and names their computers under the private-word policy. A remote writer receipt must match the digest recorded from its authenticated owner at `hosts.<computer>.runs.<writer_run_id>.chain.<filename>` in the existing `run-lifecycle/owner-projection.json` snapshot. If the snapshot is missing or unreadable, Now names the file and the reason alongside the available local rows. The digest is lowercase SHA-256 over the exact fetched file bytes. The daemon must publish that manifest alongside the fetched files. The controller reads its own `landing-queue.json` and `outcome.json` directly from the run directory. The fetch excludes these two files. The owner transport on the starting revision supplies lifecycle metadata only. Until its chain extension lands, remote writer stages lack evidence.
+A local writer receipt is bound to a run record for the controller's own computer, including `local` and registry aliases. Now counts retained runs in the repository whose computer cannot be matched and names their computers under the private-word policy. For a remote writer, the authenticated owner in `run-lifecycle/owner-projection.json` must match the `fetched_from` host that the daemon recorded when it imported the receipt. If the snapshot is missing or unreadable, Now names the file and the reason alongside the available local rows. The controller reads its own `landing-queue.json` and `outcome.json` directly from the run directory.
 
 On publication, the first broken stage among Pick through Land requests a Keeper incident for pipeline-plan. The publisher resolves the stage owner from a unique original `plangraph:ONE-PIPELINE-<lane>-` item in the plan. Lane H1 owns Pick, B1 owns Place and claim, B4 owns Write and check and Land, and B3 owns Review. A completed owner can receive a linked Keeper regression. The existing live-page alert ledger remembers delivery by batch. Install and watch and Close display the incident recorded by B6.
 

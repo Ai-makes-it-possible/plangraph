@@ -2,30 +2,83 @@
 //! feeder asks, so the first drive of each list with room for one more start beside the writers
 //! of this computer whose first check has not ended.
 use crate::records::unbuilt_writers;
+use pg_spawnd::state::writer_admission_lock;
 use pg_worker_core::{
     cargo_build_target::Placement,
     work_copies,
     work_disks::{self, CheckoutKind},
     writer_start::{self, Drives, Unbuilt},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
     io,
     path::{Path, PathBuf},
 };
 
-/// Choose the build placement and prepare the checkout under the selected work root for `record`.
+/// Choose and publish the drives for `record` before another native start inventories them.
 /// Use `default` on a host with no configured work drive, and recheck the admitted build `pin`.
-pub(super) fn start_drives(
+/// Sample CPU here for fresh starts that have not already been sampled by registration.
+pub(super) fn reserve_drives(
     state: &Path,
-    record: &Value,
+    path: &Path,
+    record: &mut Value,
     pin: Option<&Value>,
     default: PathBuf,
-) -> Result<(PathBuf, Placement), String> {
-    start_drives_with(state, record, pin, default, writer_start::take_drives)
+    sample_cpu: bool,
+) -> Result<(), String> {
+    reserve_drives_with(
+        state,
+        path,
+        record,
+        pin,
+        default,
+        writer_start::take_drives,
+        || {
+            if sample_cpu {
+                crate::native_writer_cpu::check().map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        },
+    )
 }
 
-/// [`start_drives`] with the reading of this computer's drives given by the caller.
+/// Hold the admission lock from the CPU sample through drive selection and durable reservation.
+/// Propagate an interrupted reservation without recording disk pressure.
+fn reserve_drives_with(
+    state: &Path,
+    path: &Path,
+    record: &mut Value,
+    pin: Option<&Value>,
+    default: PathBuf,
+    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &str) -> io::Result<Drives>,
+    check_cpu: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let _admission = writer_admission_lock(state)
+        .map_err(|error| format!("disk_low: writer admission lock: {error}"))?;
+    check_cpu()?;
+    let (cwd, placement) = start_drives_with(state, record, pin, default, take)?;
+    record["cwd"] = json!(cwd);
+    record["cargo_build"] = json!(placement);
+    super::commands::mark_process(record);
+    pg_worker_core::run::lifecycle::publish(state, path, record).map_err(|error| {
+        if error.kind() == io::ErrorKind::Interrupted {
+            error.to_string()
+        } else {
+            format!("disk_low: could not publish writer drive reservation: {error}")
+        }
+    })?;
+    // A concurrent cancellation can replace the published reservation.
+    if !pg_spawnd::record_file::read_json(path).is_ok_and(|saved| {
+        saved["status"] == record["status"]
+            && saved["cwd"] == record["cwd"]
+            && saved["cargo_build"] == record["cargo_build"]
+    }) {
+        return Err("writer drive reservation is no longer active".into());
+    }
+    Ok(())
+}
+
+/// Resolve the drives for an inventory without publishing a reservation.
 fn start_drives_with(
     state: &Path,
     record: &Value,

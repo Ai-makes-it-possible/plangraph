@@ -234,6 +234,7 @@ impl Queue {
         cli.current_dir(root)
             .env("HOME", root)
             .env("PATH", path)
+            .env_remove("XDG_STATE_HOME")
             .env_remove("PLANGRAPH_ENV_FILE")
             .env_remove("PLANGRAPH_THROUGHPUT_RUNS")
             .env_remove("PLANGRAPH_THROUGHPUT_QUOTA")
@@ -248,4 +249,18 @@ fn output(command: &mut Command) -> String {
     let result = command.output().unwrap();
     assert!(result.status.success(), "{result:?}");
     String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+/// Keep the current repository valid while sending its former name elsewhere.
+pub fn forge_with_unrelated_redirect(gh: &std::path::Path) {
+    write_executable(
+        gh,
+        r#"#!/bin/sh
+request=$(cat)
+case "$request" in
+  *'former'*) printf '%s\n' '{"data":{"repository":{"nameWithOwner":"unrelated/repo"}}}' ;;
+  *) cat forge.json ;;
+esac
+"#,
+    );
 }

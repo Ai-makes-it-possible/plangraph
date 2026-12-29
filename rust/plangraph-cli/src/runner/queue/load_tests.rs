@@ -1,11 +1,15 @@
 use super::*;
-use crate::runner::queue::load::{self, LoadReading};
+use crate::runner::queue::load::{self, LoadReading, Sampling};
 use pg_worker_core::host_probe::{HostProbe, DEFAULT_CPU_LOAD_THRESHOLD};
 use pg_worker_core::hosts::HostRegistry;
 
 impl PoolWriter for Fake {
     /// Supply the fixture's load reading for the authenticated label.
-    fn load_readings(&mut self, labels: &[&str]) -> Option<BTreeMap<String, LoadReading>> {
+    fn load_readings(
+        &mut self,
+        labels: &[&str],
+        _: &mut Sampling,
+    ) -> Option<BTreeMap<String, LoadReading>> {
         if self.no_host_list {
             return None;
         }
@@ -59,7 +63,7 @@ fn queue_refresh_excludes_loaded_and_unreadable_hosts() {
         let mut api = forge();
         api.load1 = load;
         api.label(7, POOL, true).unwrap();
-        let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+        let observed = api.refresh(&labels, 100).unwrap();
         assert_eq!(
             observed.pool.placement(42, 100).is_err(),
             excluded,
@@ -93,7 +97,7 @@ fn queue_refresh_without_a_host_list_changes_no_place() {
     let labels = canary_labels(&json!({"first": LABEL}).to_string()).unwrap();
     let mut api = forge();
     api.no_host_list = true;
-    let observed = refresh(&mut api, 42, POOL, &labels, &[11], || 100).unwrap();
+    let observed = api.refresh(&labels, 100).unwrap();
     assert_eq!(observed.pool.placement(42, 100), Ok(POOL));
     assert!(observed.excluded.is_empty() && !observed.load_judged);
     assert!(!observed.failed(true));
@@ -132,13 +136,18 @@ fn queue_load_resolves_labels_through_the_host_list() {
         .unwrap();
         (id.to_owned(), Some(probe))
     };
-    let probed = load::readings(registry.clone(), &names, |sampled| {
+    let probed = load::readings(registry.clone(), &names, &mut Vec::new(), |sampled| {
         let count = |id: &str| sampled.hosts.iter().filter(|h| h.id == id).count();
         assert_eq!((count(&ids[0]), count(&ids[1])), (1, 1));
         Ok(vec![sample(&ids[0], 36, 9.0), sample(&ids[1], 4, 9.0)])
     });
     let overloaded = |name: &str| load::rejection(probed.get(name)).is_some();
     assert_eq!(names.map(overloaded), [false, false, true, true]);
-    let failed = load::readings(registry, &names, |_| Err("no probe".into()));
+    let failed = load::readings(
+        registry,
+        &names,
+        &mut Vec::new(),
+        |_| Err("no probe".into()),
+    );
     assert!(failed.is_empty());
 }

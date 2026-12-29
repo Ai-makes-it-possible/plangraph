@@ -346,23 +346,46 @@ fn hand_writer_gate_protection_refuses_error_and_empty() {
     }
 }
 
-/// An empty or failed inventory protects the target. A partial reply with a cwd permits cleanup.
+/// Empty inventories are refused and writer output requires complete owner evidence.
 #[test]
 fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     const CHILD: &str = "PG_TEST_HAND_WRITER_PROCESS_ERRORS";
     if env::var_os(CHILD).is_none() {
         let temp = tempfile::tempdir().unwrap();
         let reader = temp.path().join("reader");
-        let mut reply = serde_json::json!({
-            "version": 1,
-            "cwds": [],
-            "open_paths": [],
-            "cargo_targets": [],
-        });
-        for case in ["error", "empty", "partial"] {
-            if case == "partial" {
+        for case in [
+            "error",
+            "empty",
+            "empty-explicit",
+            "writer-empty-complete",
+            "partial",
+            "partial-incomplete",
+            "writer-partial",
+            "writer-complete",
+            "malformed",
+            "unreadable",
+        ] {
+            let mut reply = serde_json::json!({
+                "version": 1,
+                "cwds": [],
+                "open_paths": [],
+                "cargo_targets": [],
+            });
+            if !matches!(
+                case,
+                "error" | "empty" | "empty-explicit" | "writer-empty-complete"
+            ) {
                 reply["cwds"] = serde_json::json!([temp.path().as_os_str().as_encoded_bytes()]);
                 reply["unreadable_processes"] = serde_json::json!({ "17": "fixture" });
+            }
+            if !matches!(case, "empty" | "partial") {
+                reply["own_processes_complete"] =
+                    serde_json::json!(matches!(case, "writer-complete" | "writer-empty-complete"));
+                reply["blocking_processes"] = if case == "writer-partial" {
+                    serde_json::json!(["17"])
+                } else {
+                    serde_json::json!([])
+                };
             }
             let script = if case == "error" {
                 "#!/bin/sh\nexit 1\n".to_owned()
@@ -383,6 +406,7 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
                 .env("PG_PINS", temp.path().join("pins.json"))
                 .env("HOME", temp.path())
                 .env("XDG_CONFIG_HOME", temp.path())
+                .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
                 .output().unwrap();
             assert_child(output);
         }
@@ -392,16 +416,53 @@ fn hand_writer_gate_refuses_empty_inventory_and_accepts_partial_replies() {
     let fixture = Fixture::new();
     let clone = fixture.clone("one");
     let target = cache(&clone);
-    let report = with_cleanup(Duration::from_secs(30), |cleanup, report| {
-        fixture.inspect(cleanup, Mode::TargetsOnly, &|_, _, _| Ok(closed()), report);
-    })
-    .unwrap();
-    let reason = match env::var(CHILD).unwrap().as_str() {
+    let case = env::var(CHILD).unwrap();
+    let site = PathBuf::from(env::var_os("HOME").unwrap()).join(".config/plangraph");
+    fs::create_dir_all(&site).unwrap();
+    let settings = site.join("hand-writer-reaper.env");
+    match case.as_str() {
+        "writer-partial" | "writer-complete" | "writer-empty-complete" => {
+            fs::write(
+                &settings,
+                format!(
+                    "PLANGRAPH_HAND_WRITER_ROOTS={}\n",
+                    fixture.roots[0].display()
+                ),
+            )
+            .unwrap();
+        }
+        "malformed" => fs::write(&settings, "malformed\n").unwrap(),
+        "unreadable" => fs::create_dir(&settings).unwrap(),
+        _ => {}
+    }
+    let result = hand_writer_roots().and_then(|roots| {
+        with_cleanup(Duration::from_secs(30), &roots, |cleanup, report| {
+            fixture.inspect(cleanup, Mode::TargetsOnly, &|_, _, _| Ok(closed()), report);
+        })
+    });
+    if matches!(case.as_str(), "malformed" | "unreadable") {
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("hand-writer settings unavailable"));
+        assert!(target.is_dir());
+        fs::remove_dir_all(site).unwrap();
+        return;
+    }
+    if settings.exists() {
+        fs::remove_file(settings).unwrap();
+    }
+    let report = result.unwrap();
+    let reason = match case.as_str() {
         "error" => "process inventory unavailable",
-        "empty" => {
+        "empty" | "empty-explicit" => {
             "process inventory unavailable: empty process inventory (no working directories)"
         }
-        "partial" => {
+        "writer-partial" => {
+            "process inventory unavailable: process_inventory_unreadable: PID 17 (fixture)"
+        }
+        "writer-empty-complete" => "process inventory unavailable: process_inventory_unreadable",
+        "partial" | "partial-incomplete" | "writer-complete" => {
             assert!(!target.exists(), "{report:?}");
             assert!(clone.is_dir(), "{report:?}");
             assert!(report.freed_bytes > 0, "{report:?}");

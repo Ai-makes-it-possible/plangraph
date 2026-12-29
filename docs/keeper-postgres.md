@@ -4,6 +4,12 @@ The keeper uses PostgreSQL. The contract, storage, and migration tests exercise
 that backend, with its own PostgreSQL service in CI.
 The Rust storage-schema fixture can also use the test runner's disposable
 PostgreSQL cluster for a local run.
+The same target runs the native Keeper batch graph against a fresh schema per
+fixture in the `postgres-fixtures` CI job. A pull request selects that job when
+it changes the batch graph, its daemon hook installer, or the storage-schema
+integration test program and its batch and storage modules. The runner lists
+batch graph and snapshot acceptance cases as ignored when the authorized test
+DSN is absent.
 The same test program checks the committed examples: a pull request that changes
 a file `tools/split/build_examples.py` reads runs the PostgreSQL suite, and that
 run fails when the examples are stale.
@@ -140,9 +146,16 @@ migration 24 stores terminal spawn attempt outcomes. Migration 25 adds the claim
 
 For a batch that advances the keeper schema, copy the GO request's standalone
 `MIGRATION <version>` field into the GO decision for the exact batch head.
+Native migration checks that this decision is still active, including withdrawals that list several decision IDs.
+With the Keeper decision source, the GO must have been recorded by a router principal.
 The landing commands (`tools/merge_batch.py land`, `pg go-row check`, `land-train go-verify`, `land-train finish`) and `ci-gate` (`land-train require-migration`) enforce or emit that field on the exact head.
 The Rust schema-gate fixtures use the same frozen `Migration` dataclass and tuple as
 the runtime registry. The CLI test checks that both readers report the same version.
+Native migration 31 adds the append-only decision ledger. Its import receipts
+record the full base and the highest sequence verified against the protected log.
+Protected deployment applies
+all pending native migrations in one transaction. The minimum startup version remains
+30 with the default source. See [switch the decision source](decision-record.md#switch-the-decision-source).
 
 For the merged-unit restart, the access owner provisions a regular file owned by
 the deploy user with mode `0600`. It holds the migration role's DSN for the same

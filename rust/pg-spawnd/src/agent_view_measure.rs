@@ -4,6 +4,7 @@
 //! process of that session before it goes on, however the measurement ended.
 use super::agent_view_resources::{Configured, Section, Sources, MEASURED, SECTIONS};
 use pg_worker_core::host_probe::{probe_load_optional, HostProbe};
+use pg_worker_core::settings_receipt::{FIELD, SSH_OPTION};
 use serde_json::{json, Map, Value};
 use std::{
     env,
@@ -37,6 +38,7 @@ pub(super) fn report(
     home: &Path,
     state: &Path,
     deadline: &str,
+    capture_receipts: bool,
     out: &mut dyn Write,
 ) -> Result<(), String> {
     let deadline = deadline.parse().map_err(|_| "invalid measure deadline")?;
@@ -47,7 +49,7 @@ pub(super) fn report(
         home.to_owned(),
         state.to_owned(),
         Instant::now() + left,
-        Configured::read,
+        move |home| Configured::read(home, capture_receipts),
         || probe_load_optional("local", Path::new("/proc")).ok(),
         &MEASURED,
         out,
@@ -152,7 +154,7 @@ pub(super) struct Measurement {
 }
 
 /// Start measuring this computer in a process of its own.
-pub(super) fn start(state: &Path) -> Measurement {
+pub(super) fn start(state: &Path, capture_receipts: bool) -> Measurement {
     let budget = budget();
     let (read_until, until) = collector_waits(Instant::now(), budget);
     let deadline = (SystemTime::now() + budget)
@@ -169,6 +171,9 @@ pub(super) fn start(state: &Path) -> Measurement {
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
+            if capture_receipts {
+                command.arg(SSH_OPTION);
+            }
             lead_session(&mut command);
             command.spawn()
         })
@@ -222,37 +227,12 @@ impl Measurement {
         if let Some(disks) = disks {
             numbers["disks"] = disks;
         }
+        if let Some(loads) = found["memory_gb"].get(FIELD) {
+            numbers[FIELD] = loads.clone();
+        }
         let drive = found["disk_gb"]["limited_by_drive"].as_str();
         let drive = drive.map(str::to_owned);
         (numbers, drive, late)
-    }
-}
-
-/// Put what one measurement found into the entry of this computer. Disks that are missing
-/// are named like a number that is.
-pub(super) fn enter(
-    host: &mut Value,
-    mut numbers: Value,
-    drive: Option<String>,
-    mut late: Vec<Value>,
-) {
-    let disks = numbers
-        .as_object_mut()
-        .and_then(|numbers| numbers.remove("disks"))
-        .unwrap_or_default();
-    if disks.is_null() {
-        let why = late
-            .first()
-            .map_or_else(|| json!("unreadable"), |late| late["reason"].clone());
-        late.push(json!({"source":"disks","reason":why}));
-    }
-    host["resources"] = numbers;
-    host["disks"] = disks;
-    if let Some(drive) = drive {
-        host["limited_by_drive"] = json!(drive);
-    }
-    if let Some(failed) = host["failed_sources"].as_array_mut() {
-        failed.extend(late);
     }
 }
 
@@ -343,7 +323,7 @@ mod tests {
             home.path().to_owned(),
             home.path().join("state"),
             until,
-            Configured::read,
+            |home| Configured::read(home, false),
             || None,
             &PARTS,
             &mut printed,
@@ -384,7 +364,7 @@ mod tests {
             Instant::now() + LIMIT,
             move |home| {
                 registry[0].fetch_add(1, Ordering::SeqCst);
-                Configured::read(home)
+                Configured::read(home, false)
             },
             move || {
                 probe[1].fetch_add(1, Ordering::SeqCst);

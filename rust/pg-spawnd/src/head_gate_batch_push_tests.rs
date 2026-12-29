@@ -10,19 +10,28 @@ use std::fs;
 /// The positive path publishes the accepted head and its receipt together.
 #[test]
 fn accepted_review_reaches_the_lane_push() {
-    try_publication(false);
+    try_publication(false, None);
 }
 
 /// Protected policy refusal happens before both Git transport and draft PR creation.
 #[test]
 fn writer_provenance_batch_push_refuses_before_transport() {
     if !crate::native_writer_host::isolate_publication_fixture() {
-        try_publication(true);
+        try_publication(true, None);
     }
 }
 
+#[test]
+fn losing_the_claim_at_publication_stops_the_batch() {
+    if super::lifecycle_tests::isolate_keeper_fixture() {
+        return;
+    }
+    try_publication(false, Some("ls-remote"));
+    try_publication(false, Some("pr-view"));
+}
+
 /// Drive the same accepted Actions boundary with and without a protected policy refusal.
-fn try_publication(refuse: bool) {
+fn try_publication(refuse: bool, lose_claim: Option<&str>) {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let brief = root.path().join("brief.md");
@@ -60,7 +69,6 @@ fn try_publication(refuse: bool) {
             ],
         );
     }
-    let head = git(&repo, &["rev-parse", "HEAD"]);
     fs::create_dir_all(run.join("cargo")).unwrap();
     let record = json!({
         "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
@@ -72,21 +80,96 @@ fn try_publication(refuse: bool) {
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
-    let _stand_ins = test_seam::install(None, Some(node("accept_review_stand_in")));
-    let mut host = host(root.path(), &run, &repo, &tools);
-    host.brief = format!("Plan item: {}", ITEMS[0]);
+    let _stand_ins = test_seam::install(
+        Some(node("turn_stand_in")),
+        Some(node("accept_review_stand_in")),
+    );
+    let mut services = services(root.path(), &run, &tools, &base);
+    if lose_claim.is_some() {
+        use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
+        services.claim_path = run.join("chain/admission.json");
+        chain_record::write(
+            root.path(),
+            &Receipt {
+                common: Common {
+                    schema: 1,
+                    batch_id: "fixture".into(),
+                    writer_run_id: "run-fixture".into(),
+                    repository: "demo/repo".into(),
+                    items: vec![Item {
+                        key: items[0].clone(),
+                        revision: "r1".into(),
+                    }],
+                    time: chrono::Utc::now(),
+                    attempt: 1,
+                    state: "admitted".into(),
+                    reason: None,
+                },
+                detail: Admission {
+                    claimant: "fixture-holder".into(),
+                    epochs: [(items[0].clone(), 7)].into(),
+                    launch_claimed: Some(items.iter().cloned().collect()),
+                    implicit_launch: None,
+                    branch: "refs/heads/lane/fixture".into(),
+                    base_commit: base.clone(),
+                    computer: "fixture".into(),
+                    reserved_head: None,
+                },
+            },
+        )
+        .unwrap();
+        write_private_executable(
+            tools.join("curl"),
+            r#"#!/bin/sh
+lease=2099-01-01T00:00:00Z
+test ! -e "${0%/*}/pg.ended" || lease=2000-01-01T00:00:00Z
+printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch":7,"lease_until":"%s"}\n' "$lease"
+"#,
+        );
+    }
     let mut actions = Actions::new(
-        host,
+        host(root.path(), &run, &repo, &tools),
         record.clone(),
-        services(root.path(), &run, &tools, &base),
+        services,
         &args,
         "lane/fixture".into(),
     );
     let claim = actions.claim(&items).unwrap();
+    let head = if refuse {
+        git(&repo, &["rev-parse", "HEAD"])
+    } else {
+        actions.activate().unwrap();
+        let written = actions.write(repo.to_str().unwrap(), "").unwrap();
+        assert_progress(&run, "committed", &written.head);
+        written.head
+    };
     let checks = actions.fast_checks(&head).unwrap();
+    assert_progress(&run, "gates_passed", &head);
     let accepted = actions.review(&head, &checks.stamp).unwrap();
     assert!(matches!(accepted.verdict, Verdict::Accept));
-    if refuse {
+    assert_progress(&run, "reviewed", &head);
+    if refuse || lose_claim.is_some() {
+        match lose_claim {
+            Some("ls-remote") => {
+                write_private_executable(
+                    tools.join("git"),
+                    r#"#!/bin/sh
+if [ "$1" = ls-remote ]; then touch "${0%/*}/pg.ended"; fi
+PATH=/usr/bin:/bin exec git "$@"
+"#,
+                );
+            }
+            Some("pr-view") => write_private_executable(
+                tools.join("gh"),
+                r#"#!/bin/sh
+case "$2" in
+view) touch "${0%/*}/pg.ended"; exit 1;;
+create) touch "$0.called"; exit 1;;
+esac
+"#,
+            ),
+            _ => {}
+        }
         use pg_spawnd::{
             step_runner::{Inputs, Limits, Outcome, Runner},
             step_runner_log::StepLog,
@@ -130,24 +213,32 @@ fn try_publication(refuse: bool) {
             base,
         };
         let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
+        let reason = if refuse {
+            "missing Writer trailer"
+        } else {
+            "claim on demo:ONE"
+        };
         assert!(
-            matches!(outcome, Outcome::Failed { step: "push", ref reason, .. } if reason.contains("missing Writer trailer")),
+            matches!(outcome, Outcome::Failed { step: "push", reason: ref error, .. }
+            if error.contains(reason)),
             "{outcome:?}"
         );
         let recorded = fs::read_to_string(sink.path).unwrap();
-        assert!(recorded.contains("missing Writer trailer"), "{recorded}");
-        assert!(git(
+        assert!(recorded.contains(reason), "{recorded}");
+        let refs = git(
             &root.path().join("origin.git"),
-            &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"]
-        )
-        .is_empty());
+            &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"],
+        );
+        assert_eq!(refs.is_empty(), lose_claim != Some("pr-view"), "{refs}");
         assert!(!tools.join("gh.called").exists());
+        assert_progress(&run, "reviewed", &head);
         return;
     }
     let pushed = actions
         .push(&head, &checks.stamp, &accepted.review)
         .unwrap();
     assert_eq!(pushed.pr, 7);
+    assert_progress(&run, "pushed", &head);
     assert_eq!(
         git(
             &root.path().join("origin.git"),
@@ -161,4 +252,14 @@ fn try_publication(refuse: bool) {
         head
     );
     assert!(tools.join("gh.called").is_file());
+}
+
+/// Check the evidence available to a reader before the next batch step can run.
+fn assert_progress(run: &Path, stage: &str, head: &str) {
+    let record: Value =
+        serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+    assert_eq!(
+        record["pipeline_progress"],
+        json!({"stage":stage,"head":head})
+    );
 }

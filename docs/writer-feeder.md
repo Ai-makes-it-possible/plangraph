@@ -117,7 +117,9 @@ unreachable-host diagnostics do not prove a writer exists.
 Fleet-launch writers also consume a slot on their host and hold every plangraph
 item key on their card. The feeder matches launcher records to spawner rows by
 run ID and counts each run once. A recent working job record, an active Claude
-roster entry or a live PID establishes liveness for sessions absent from ps.
+roster entry or a live PID establishes liveness for sessions absent from ps. On
+Linux, the kernel can confirm a PID even when the feeder's procfs hides its entry.
+The feeder also recognizes its own PID as live.
 Whole item-key tokens in fleet-session rows carry the same scope before the
 launcher's session record appears.
 An item-level claim refusal records its key/reason in `skipped` and tries the next
@@ -144,6 +146,11 @@ record that changes is read again, and so is an ended one that a launch receipt,
 a continuation or another computer's listing names. An absent or damaged index only means that every
 record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
 the index, so the first tick after an install reads every record once.
+
+The native supervisor samples CPU under the drive reservation lock before choosing drives or
+publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
+It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
+and return the start budget.
 
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
@@ -201,8 +208,8 @@ Live hosts admit by free RAM above `ram_floor_bytes`, divided by
 `writer_places` or `max_writers` caps the resulting writer limit, with the
 feeder's configured limit as the fallback. Low work disk or a build queue with
 at least one waiting writer per pool slot pauses new writers. Active builds
-consume pool slots. Parked writers count toward the queue while their run
-is still active and their writer place has been released for the build lease.
+consume pool slots. Live selection and the final start check use the smaller of
+the local and policy caps. Parked writers count toward both the ceiling and the queue.
 The native writer supervisor publishes the affected build host and the start
 of the wait during backoff, then clears the wait before retrying.
 The decision records the queue depth and limit, writer ceiling and the
@@ -250,6 +257,7 @@ checking it stops admission and preserves pending receipts and their claim epoch
 While the marker is present, a tick that fails to gather its required facts still
 refuses with `kill_switch` and exits 0, with the error in `detail`. Capacity uses active writers on
 the facts host. Overlap and duplicate detection use all runs.
+Duplicate preflight compares the keys named in the requested card against those runs.
 
 Quota prefers the existing read-only
 `plangraph.routing_support.quota_snapshots.fetch_snapshot_rows` reader, including
@@ -278,12 +286,12 @@ limits its own account or leg; an older booking is unknown, whatever reset it na
 bookings apply to their combo. An active unscoped limit on the native writer leg
 stops that leg. Codex harness limits cover all the aliases written for the same
 credential scope. A real success or a verified quota reprobe can clear older
-harness alias bookings in that scope. An unreadable booking store adds
+harness alias bookings in that scope. The feeder reads the [routing ledger](spawner-leg-state.md). An unreadable booking store adds
 `quota_booking_unreadable` (D-7462).
 
 For manual planning, run `plangraph batch form [--repo PATH] [--reviews PATH] [--policy PATH]`.
 It reads Keeper ready items and the feeder's live writer inventory, then prints JSON spawn
-cards in priority order. Each proposed batch contains five to twenty related items. The command
+cards in priority order. The [chain batching policy](../skills/phase-batch-orchestration/SKILL.md#form-the-batch) governs the planned roster. The current selector
 loads `deploy/feeder/policy.toml` from the selected checkout by default and uses the configured
 token estimate and batch limit, with the limit bounded to five through twenty.
 The command uses the spec write set when present and otherwise uses the Keeper item's file metadata.
@@ -296,10 +304,11 @@ one to four items can carry `batch_reason: "fix-round: <reason>"` for an earlier
 checks Keeper directly using the batch members' key areas and write sets.
 Cards with more than twenty items are refused.
 
-Policy `batch_max_items` defaults to 6 in both the shipped policy loaded by the feeder service
-and the built-in policy. The range is 1..=20. Set it to 1 for single-item runs. A value outside
-the range refuses the tick as `invalid_policy`. A batch holds the
-first eligible item in launch order plus later eligible items of its family or sharing its
+Policy `batch_max_items` defaults to 6 when the source leaves it unset. The feeder loads its
+configured batch size and per-computer caps from the deployed policy. The batch size range is 1..=20.
+Set it to 1 for single-item runs. A value outside
+the range refuses the tick as `invalid_policy`. The tick reports `limits.batch_max_items` for settings readback.
+A batch holds the first eligible item in launch order plus later eligible items of its family or sharing its
 files, in launch order. Every item is claimed on its own, then checked against the claimed
 items of every host (the keeper snapshot, queued runs included): a claim whose files overlap
 another live claim outside the batch is released by its own epoch and skipped as
@@ -394,10 +403,21 @@ proposal behavior until they declare `writer_models`.
 
 ## Operations
 
+With `PLANGRAPH_BASE_DECISIONS_FILE` unset or empty, the live grant uses the
+site's `keeper.decision_source`. The `log` source holds with
+`decision_log_unconfigured`. The `keeper` source reads `/v1/decision_document`
+and requires a complete document from the Keeper ledger. Configuration or read
+failures, including withheld rows, hold with `decision_unreadable`. The row
+check holds with `decision_missing`, `decision_ambiguous`, or
+`decision_withdrawn` for an absent, duplicate, or retired grant.
+A later withdrawal can retire several grants in one decision. The feeder checks
+every D-id in the list with either source.
+
 See [writer feeder operation](writer-feeder-operation.md) for
 <a id="one-name-per-computer"></a>[host identity](writer-feeder-operation.md#one-name-per-computer),
 <a id="free-disk-for-a-new-start"></a>[disk admission](writer-feeder-operation.md#free-disk-for-a-new-start),
 <a id="batch-roster-admission"></a>[batch admission](writer-feeder-operation.md#batch-roster-admission),
+[owner-named incidents](writer-feeder-operation.md#owner-named-p10-incidents),
 <a id="writer-model-and-effort"></a>[writer model and effort](writer-feeder-operation.md#writer-model-and-effort),
 <a id="batch-brief-rendering"></a>[batch briefs](writer-feeder-operation.md#batch-brief-rendering),
 <a id="codex-pool-pace"></a>[pool pace](writer-feeder-operation.md#codex-pool-pace),
@@ -410,6 +430,8 @@ See [writer feeder operation](writer-feeder-operation.md) for
 <a id="windows-task-samples"></a>[Windows samples](writer-feeder-operation.md#windows-task-samples),
 <a id="independent-admission-limits"></a>[admission limits](writer-feeder-operation.md#independent-admission-limits)
 and <a id="postgresql-test-fixture-admission"></a>[PostgreSQL fixtures](writer-feeder-operation.md#postgresql-test-fixture-admission).
+On the placed host, recording an owner incident uses the remaining writer
+admission time.
 See <a id="native-codex-quota-observations"></a>[native quota observations](writer-feeder-quota.md#native-codex-quota-observations)
 and <a id="publishing-the-quota-snapshot"></a>[snapshot publishing](writer-feeder-quota.md#publishing-the-quota-snapshot)
 for the quota producers.

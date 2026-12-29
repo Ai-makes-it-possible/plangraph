@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_review.rs	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_review_route.rs	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_review_group.rs	write	yes	E1	changed
+rust/pg-spawnd/src/native_writer_flow.rs	write	yes	E1	changed
+rust/pg-spawnd/src/native_batch_steps_actions.rs	write	yes	E1	changed
+rust/pg-spawnd/src/late_review.rs	write	yes	E1	changed
+rust/pg-spawnd/tests/native_writer.rs	write	yes	E1	changed
+docs/SPAWNER.md	write	yes	E1	changed
+docs/native-codex-writer.md	write	yes	E1	changed
+docs/operations/batch-step-runner-actions.md	write	yes	E1	changed
+changelog.d/REVIEW-SEAT-RUNS-ON-ANY-COMPUTER-THAT-HAS-ITS-PROGRAM.md	write	yes	E1	new
+rust/pg-spawnd/src/native_writer_checks.rs	write	yes	E1	changed
+rust/pg-spawnd/src/review_route.rs	read	yes	E1	base
+rust/pg-spawnd/src/result_owner.rs	read	yes	E1	base
+rust/pg-spawnd/src/seat_occupancy.rs	read	yes	E1	base
+docs/specs/NATIVE-REVIEW-PLACEMENT-REMOTE-SWITCH.md	read	yes	E1	base

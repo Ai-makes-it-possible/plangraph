@@ -1,5 +1,4 @@
 //! The eight stages published on Now from the receipts that still exist.
-use pg_worker_core::run::chain_record::{utc, ChainRecord, Evidence, Step};
 use serde::Serialize;
 use std::{cmp::Reverse, collections::BTreeMap};
 
@@ -8,7 +7,7 @@ mod sources;
 pub(crate) use sources::{read, UnmatchedRun};
 #[path = "batches_steps.rs"]
 mod steps;
-use steps::milestone;
+use steps::Observation;
 
 pub(crate) const WINDOW: i64 = 48 * 60 * 60;
 const DATA_LINK: &str = "./batches.json";
@@ -17,7 +16,7 @@ pub(crate) struct Run {
     id: String,
     computer: String,
     batch: Option<BatchIdentity>,
-    receipts: Vec<(Step, ChainRecord)>,
+    receipts: Vec<(Slot, Observation)>,
 }
 
 struct BatchIdentity {
@@ -27,7 +26,7 @@ struct BatchIdentity {
     at: i64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
     Pick,
@@ -40,6 +39,12 @@ pub(crate) enum Stage {
     Shown,
 }
 
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum Slot {
+    Stage(Stage),
+    Queue,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Status {
@@ -50,13 +55,13 @@ pub(crate) enum Status {
     Missing,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct Proof {
     pub line: String,
     pub link: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub(crate) struct Milestone {
     pub step: Stage,
     pub state: Status,
@@ -67,6 +72,21 @@ pub(crate) struct Milestone {
     pub proofs: Vec<Proof>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incident: Option<String>,
+}
+
+impl Milestone {
+    /// A missing receipt supplies neither a time nor proof.
+    fn missing(step: Stage) -> Self {
+        Self {
+            step,
+            state: Status::Missing,
+            at: None,
+            reason: None,
+            link: None,
+            proofs: vec![],
+            incident: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -143,15 +163,15 @@ pub(crate) fn project(runs: impl IntoIterator<Item = Run>, now: i64) -> Vec<Batc
 
 struct Candidate {
     identity: BatchIdentity,
-    revisions: Vec<(String, u64)>,
+    revisions: Vec<(String, String)>,
     run_id: String,
     computer: String,
-    steps: BTreeMap<Step, Attempt>,
+    steps: BTreeMap<Slot, Attempt>,
 }
 
 struct Attempt {
-    number: u32,
-    record: Option<ChainRecord>,
+    number: u64,
+    record: Option<Observation>,
 }
 
 impl Attempt {
@@ -170,12 +190,14 @@ impl Attempt {
 fn candidates(run: Run, now: i64) -> impl Iterator<Item = Candidate> {
     let mut groups: BTreeMap<_, Candidate> = BTreeMap::new();
     for (step, record) in run.receipts {
-        let h = &record.header;
-        let Some(at) = utc(&h.time).filter(|at| *at <= now) else {
-            continue;
-        };
-        if h.writer_run_id != run.id
-            || matches!(&record.evidence, Evidence::Admission(a) if a.computer != run.computer)
+        let h = &record.common;
+        let at = h.time.timestamp();
+        if at > now
+            || h.writer_run_id != run.id
+            || record
+                .writer
+                .as_ref()
+                .is_some_and(|name| name != &run.computer)
         {
             continue;
         }
@@ -192,7 +214,7 @@ fn candidates(run: Run, now: i64) -> impl Iterator<Item = Candidate> {
         let revisions: Vec<_> = h
             .items
             .iter()
-            .map(|item| (item.key.clone(), item.revision))
+            .map(|item| (item.key.clone(), item.revision.clone()))
             .collect();
         let group = groups
             .entry((h.repository.clone(), h.batch_id.clone(), revisions.clone()))
@@ -250,8 +272,8 @@ impl Candidate {
     /// Prefer the latest recorded admission for a batch that was placed again.
     fn rank(&self) -> (bool, i64, i64, &str) {
         let admission = self
-            .get(Step::Admission)
-            .and_then(|row| utc(&row.header.time));
+            .get(Slot::Stage(Stage::Admission))
+            .map(|row| row.common.time.timestamp());
         (
             admission.is_some(),
             admission.unwrap_or(self.identity.at),
@@ -261,64 +283,53 @@ impl Candidate {
     }
 
     /// Read only a receipt whose latest attempt has a single value.
-    fn get(&self, step: Step) -> Option<&ChainRecord> {
+    fn get(&self, step: Slot) -> Option<&Observation> {
         self.steps.get(&step)?.record.as_ref()
     }
 
     /// An old vote or landing row cannot prove the latest writer head.
-    fn proves_head(&self, recorded: &str) -> bool {
-        !self.steps.contains_key(&Step::Write)
-            || matches!(self.get(Step::Write).map(|row| &row.evidence),
-                Some(Evidence::Write(write)) if write.head.as_deref() == Some(recorded))
+    fn proves_head(&self, row: &Observation) -> bool {
+        let write = Slot::Stage(Stage::Write);
+        !self.steps.contains_key(&write)
+            || (row.head.is_some() && self.get(write).is_some_and(|write| write.head == row.head))
     }
 
     /// Prefer the queue's state for the same PR and head, leaving a stale queue row unused.
-    fn landing(&self) -> Option<&ChainRecord> {
+    fn landing(&self) -> Option<&Observation> {
         let handoff = self
-            .get(Step::Landing)
-            .filter(|record| match &record.evidence {
-                Evidence::Landing(landing) => self.proves_head(&landing.reviewed_head),
-                _ => false,
-            });
-        self.get(Step::LandingQueue)
-            .filter(|record| match &record.evidence {
-                Evidence::Landing(queue) => {
-                    self.proves_head(&queue.reviewed_head)
-                        && handoff.is_none_or(|writer| match &writer.evidence {
-                            Evidence::Landing(landing) => {
-                                landing.number == queue.number
-                                    && landing.reviewed_head == queue.reviewed_head
-                            }
-                            _ => false,
-                        })
-                }
-                _ => false,
+            .get(Slot::Stage(Stage::Land))
+            .filter(|row| self.proves_head(row));
+        self.get(Slot::Queue)
+            .filter(|queue| {
+                self.proves_head(queue)
+                    && handoff
+                        .is_none_or(|writer| writer.pull == queue.pull && writer.head == queue.head)
             })
             .or(handoff)
     }
 
     /// Select each stage independently, so a later receipt cannot fill an earlier gap.
     fn row(self, now: i64) -> Batch {
-        let stage = |step, row| milestone(step, row);
+        let show = |stage, row: Option<&Observation>| {
+            row.map_or_else(|| Milestone::missing(stage), |row| row.milestone.clone())
+        };
+        let stage = |stage| show(stage, self.get(Slot::Stage(stage)));
         let vote = self
-            .get(Step::Vote)
-            .filter(|record| match &record.evidence {
-                Evidence::Vote(vote) => self.proves_head(&vote.head),
-                _ => false,
-            });
+            .get(Slot::Stage(Stage::Review))
+            .filter(|row| self.proves_head(row));
         let steps = [
-            stage(Stage::Pick, self.get(Step::Pick)),
-            stage(Stage::Admission, self.get(Step::Admission)),
-            stage(Stage::Write, self.get(Step::Write)),
-            stage(Stage::Review, vote),
-            stage(Stage::Land, self.landing()),
-            stage(Stage::Install, self.get(Step::Install)),
-            stage(Stage::Close, self.get(Step::Outcome)),
+            stage(Stage::Pick),
+            stage(Stage::Admission),
+            stage(Stage::Write),
+            show(Stage::Review, vote),
+            show(Stage::Land, self.landing()),
+            stage(Stage::Install),
+            stage(Stage::Close),
             Milestone {
                 state: Status::Done,
                 at: Some(now),
                 link: Some(DATA_LINK.into()),
-                ..milestone(Stage::Shown, None)
+                ..Milestone::missing(Stage::Shown)
             },
         ];
         Batch {

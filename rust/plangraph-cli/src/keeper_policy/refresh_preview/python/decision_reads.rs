@@ -1,5 +1,8 @@
 //! One read of the decisions per request, taken before the request lock.
-pub(super) mod head;
+pub(in crate::keeper_policy::refresh_preview) mod head;
+mod ledger;
+#[cfg(test)]
+mod tests;
 
 use super::{
     batch::{invoke, method},
@@ -59,7 +62,11 @@ fn scoped<T>(work: impl FnOnce(&mut Scope) -> T) -> Option<T> {
 }
 
 /// Wrap the request's steps; the Keeper's own code stays as it is.
-pub(super) fn install(py: &Python) -> Result<()> {
+pub(in crate::keeper_policy::refresh_preview) fn install(
+    py: &Python,
+    config: &Object<'_>,
+) -> Result<()> {
+    ledger::install(py, config)?;
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     wrap(py, &handler, "_handle", &HANDLE)?;
     wrap(py, &handler, "_write", &WRITE)?;
@@ -125,7 +132,9 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
     }
     let adapter = adapter(py, handler)?;
     let from_origin = adapter.attr_or_none("_from_origin")?.truth()?;
-    if !from_origin || !adapter.attr_or_none("_path")?.truth()? {
+    if ledger::config(&adapter)?.is_none()
+        && (!from_origin || !adapter.attr_or_none("_path")?.truth()?)
+    {
         return Ok(());
     }
     enter(handler, &adapter)?;
@@ -238,32 +247,42 @@ fn read(py: &Python, adapter: &Object<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Run the verb; when the decisions moved before its commit, read again and run it again.
+/// Retry a moved-head write only after its original writer survives the rollback.
 unsafe extern "C" fn write(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
+        if scoped(|_| ()).is_none() {
+            return original.forward_keywords(&args, ptr::null_mut());
+        }
+        let handler = args.tuple_at(0)?;
+        let store = handler.attr("server")?.attr("store")?;
+        let writer = store.attr("conn")?;
         let signal = head::moved_signal(py)?;
         loop {
-            let armed = scoped(|scope| {
+            scoped(|scope| {
                 scope.armed = true;
                 (scope.used, scope.committed, scope.moved) = (false, false, false);
             });
             let reply = original.forward_keywords(&args, ptr::null_mut())?;
-            let moved = armed.and_then(|()| {
-                scoped(|scope| {
-                    scope.armed = false;
-                    scope.moved
-                })
+            let moved = scoped(|scope| {
+                scope.armed = false;
+                scope.moved
             });
-            // Only the signal of a moved head, back unchanged from the roll back, runs it again.
-            // Anything else, a lost database among it, goes up to the daemon.
-            if moved != Some(true)
-                || reply.is_some()
-                || unsafe { (py.0.error_matches)(signal.value) } == 0
-            {
+            // A rollback error wins over the signal that requested the rollback.
+            if moved != Some(true) || reply.is_some() || !py.clear_if(&signal) {
                 return Ok(reply);
             }
-            py.clear_exception();
-            again(py, &args.tuple_at(0)?)?;
+            if store.attr("conn")?.value != writer.value {
+                let kind = py
+                    .module("plangraph.keeper.errors")?
+                    .attr("ConnectionLost")?;
+                let error = kind.call(&[], &[])?;
+                unsafe { (py.0.set_exception)(kind.value, error.value) };
+                return Ok(None);
+            }
+            // A successful unwind can leave a disconnect pending until the next SQL statement.
+            // Probe under the request lock so loss reaches the HTTP handler before another fetch.
+            writer.raising("execute", &[&py.text("SELECT 1")?])?;
+            again(py, &handler)?;
         }
     })
 }
@@ -280,4 +299,80 @@ fn again(py: &Python, handler: &Object<'_>) -> Result<()> {
         scoped(|scope| (scope.head, scope.failed) = (None, None));
         read(py, &adapter)
     })
+}
+
+/// Exercise the real commit fence with a stale stamp and a transaction-local append.
+#[cfg(all(test, unix))]
+pub(super) fn assert_keeper_commit_fence(py: &Python, conn: &Object<'_>) {
+    use super::decision_rows::store;
+    let signal = head::moved_signal(py).unwrap();
+    let before = ledger::stamp(&store::head(py, conn).unwrap());
+    conn.method("execute", &[&py.text("BEGIN IMMEDIATE").unwrap()])
+        .unwrap();
+    conn.method(
+        "execute",
+        &[&py
+            .text(
+                "INSERT INTO decision_rows(id,project,line,kind,recorded_by) VALUES
+        (19999,'demo','fixture stale premise','decision','fixture-router')",
+            )
+            .unwrap()],
+    )
+    .unwrap();
+    SCOPE.set(Some(Scope {
+        armed: true,
+        used: true,
+        head: Some(before.clone()),
+        ..Scope::default()
+    }));
+    let commit = conn
+        .attr("execute")
+        .unwrap()
+        .call_preserving_error(&[&py.text("COMMIT").unwrap()], || Ok(()))
+        .unwrap();
+    assert!(commit.is_none(), "an outdated document committed");
+    assert!(py.clear_if(&signal));
+    assert_eq!(scoped(|scope| scope.moved), Some(true));
+    SCOPE.set(None);
+    conn.method("execute", &[&py.text("ROLLBACK").unwrap()])
+        .unwrap();
+    assert_eq!(ledger::stamp(&store::head(py, conn).unwrap()), before);
+}
+
+/// A COMMIT whose decision head query loses its session fails in the statement phase.
+#[cfg(test)]
+pub(super) fn assert_keeper_commit_session_loss(
+    py: &Python,
+    conn: &Object<'_>,
+    terminate: impl FnOnce(i64),
+) {
+    use super::decision_rows::store;
+
+    let before = ledger::stamp(&store::head(py, conn).unwrap());
+    let pid = store::select(py, conn, "SELECT pg_backend_pid()::text", &[]).unwrap();
+    conn.method("execute", &[&py.text("BEGIN IMMEDIATE").unwrap()])
+        .unwrap();
+    let execute = conn.attr("execute").unwrap();
+    let commit = py.text("COMMIT").unwrap();
+    SCOPE.set(Some(Scope {
+        armed: true,
+        used: true,
+        head: Some(before),
+        ..Scope::default()
+    }));
+    terminate(pid);
+    let result = execute
+        .call_preserving_error(&[&commit], || Ok(()))
+        .unwrap();
+    SCOPE.set(None);
+    assert!(result.is_none(), "a lost session appeared to commit");
+    let (kind, error, _) = py.take_exception().unwrap();
+    assert_eq!(
+        py.decode(&kind.attr("__name__").unwrap()).unwrap(),
+        "ConnectionLost"
+    );
+    assert_eq!(
+        py.decode(&error.attr("phase").unwrap()).unwrap(),
+        "statement"
+    );
 }

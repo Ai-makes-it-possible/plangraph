@@ -92,3 +92,31 @@ impl HostProfile {
             .collect()
     }
 }
+
+impl Drive {
+    /// Check ordered limits and ensure their GiB values convert to bytes.
+    pub(super) fn validate_hygiene_limits(&self) -> Result<(), String> {
+        if self
+            .alarm_free_gb
+            .into_iter()
+            .chain(self.cleanup_free_gb)
+            .any(|value| value > (u64::MAX >> 30))
+        {
+            return Err(format!(
+                "host profile: hygiene free-space limit of {} cannot fit in bytes",
+                self.path
+            ));
+        }
+        if self
+            .alarm_free_gb
+            .zip(self.cleanup_free_gb)
+            .is_some_and(|(alarm, cleanup)| cleanup <= alarm)
+        {
+            return Err(format!(
+                "host profile: cleanup_free_gb of {} must exceed alarm_free_gb",
+                self.path
+            ));
+        }
+        Ok(())
+    }
+}

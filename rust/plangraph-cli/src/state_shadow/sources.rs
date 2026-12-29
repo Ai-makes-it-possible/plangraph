@@ -196,11 +196,13 @@ fn read_runs(
     Ok((value["next_cursor"].clone(), events, failed))
 }
 
+/// Gather one source, passing along the collector's configured decision authority.
 pub(super) fn read(
     source: &str,
     config: &Config,
     keeper: &Client,
     cursor: Value,
+    decisions: Result<crate::site::config::Keeper>,
 ) -> Result<Observation> {
     let deadline = Instant::now() + TIMEOUT;
     let seq = cursor.as_u64().unwrap_or(0);
@@ -276,11 +278,25 @@ pub(super) fn read(
         }),
         "inbox" => local::lines(config, source, &config.inbox, cursor),
         "transcript" => local::lines(config, source, &config.transcript, cursor),
-        "decisions" => local::decisions(config, cursor, deadline),
+        "decisions" => local::decision_source(config, keeper, &decisions?, cursor, deadline),
         "github" => github::history(config, cursor, deadline),
         "main" => github::main(config, cursor, deadline),
         _ => Err("unknown source".into()),
     }
+}
+
+/// Provide a common role and watch list to shadow source tests.
+#[cfg(test)]
+pub(super) fn fixture(root: &std::path::Path) -> Config {
+    serde_json::from_value(json!({
+        "role":"routing", "principal":"routing-reader", "directory":root,
+        "inbox":root.join("inbox"), "transcript":root.join("session.jsonl"),
+        "session_id":"session", "data_repo":root, "decision_base":"a".repeat(40),
+        "github_repo":"example/demo", "github_since":"2026-01-01T00:00:00Z",
+        "quota":root.join("quota.json"), "item_keys":["demo:A"],
+        "lease_margin_seconds":600
+    }))
+    .unwrap()
 }
 
 #[cfg(test)]

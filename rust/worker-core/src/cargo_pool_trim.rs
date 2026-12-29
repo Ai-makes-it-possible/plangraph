@@ -225,9 +225,16 @@ mod artifact_walk {
     use crate::main_target::GitMarkers;
     use std::{collections::HashMap, os::unix::fs::MetadataExt};
 
-    type Stamp = (u64, u64, i64, i64);
+    type Stamp = (u64, u64, i64, i64, i64, i64);
     pub(crate) fn stamp(meta: &fs::Metadata) -> Stamp {
-        (meta.dev(), meta.ino(), meta.ctime(), meta.ctime_nsec())
+        (
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.mtime(),
+            meta.mtime_nsec(),
+        )
     }
 
     #[derive(Default)]
@@ -249,6 +256,40 @@ mod artifact_walk {
             self.seen.first().map(|(_, stamp)| *stamp)
         }
 
+        /// The paths proven to be inside the measured tree.
+        pub(crate) fn paths(&self) -> impl Iterator<Item = &Path> {
+            self.seen.iter().map(|(path, _)| path.as_path())
+        }
+
+        /// Rename changes the root ctime. Descendant identity and all mtimes must still match.
+        pub(crate) fn unchanged_after_rename(
+            &self,
+            original: &Path,
+            parked: &Path,
+            room: impl Fn() -> bool,
+        ) -> bool {
+            self.seen.iter().all(|(path, observed)| {
+                if !room() {
+                    return false;
+                }
+                let relative = path.strip_prefix(original).expect("measured below root");
+                let current = if relative.as_os_str().is_empty() {
+                    parked.to_path_buf()
+                } else {
+                    parked.join(relative)
+                };
+                fs::symlink_metadata(current).is_ok_and(|meta| {
+                    let found = stamp(&meta);
+                    if path == original {
+                        (found.0, found.1, found.4, found.5)
+                            == (observed.0, observed.1, observed.4, observed.5)
+                    } else {
+                        found == *observed
+                    }
+                })
+            })
+        }
+
         pub(crate) fn unchanged(&self, room: impl Fn() -> bool) -> Option<bool> {
             for (path, observed) in &self.seen {
                 if !room() {
@@ -265,10 +306,11 @@ mod artifact_walk {
         pub(crate) fn step(
             &mut self,
             root: &Path,
-            cutoff: SystemTime,
+            cutoff: Option<SystemTime>,
             dev: u64,
             uid: u32,
             fixtures: bool,
+            hand_writer: bool,
         ) -> Result<(), &'static str> {
             let path = if self.seen.is_empty() {
                 root.to_path_buf()
@@ -295,6 +337,9 @@ mod artifact_walk {
                 _ => "probe_unavailable",
             })?;
             let kind = meta.file_type();
+            if hand_writer && path == root && kind.is_symlink() {
+                return Err("symlink");
+            }
             if meta.dev() != dev
                 || meta.uid() != uid
                 || !(kind.is_dir() || kind.is_file() || kind.is_symlink())
@@ -311,7 +356,7 @@ mod artifact_walk {
             // Test fixtures may carry mtimes far in the future; no live writer makes those.
             let future =
                 fixtures && modified > SystemTime::now() + std::time::Duration::from_secs(60);
-            if modified >= cutoff && !future {
+            if cutoff.is_some_and(|cutoff| modified >= cutoff) && !future {
                 return Err("young");
             }
             let bytes = meta.blocks().saturating_mul(512);
@@ -338,13 +383,8 @@ mod artifact_walk {
 /// Whether the lease record of pool `slot` still keeps it. `lock_held` says that the caller
 /// holds the lock of the slot, so no other holder does.
 pub(crate) fn hygiene_slot_leased(slot: &Path, state: &Path, lock_held: bool) -> io::Result<bool> {
-    use crate::cargo_pool::{lease_file_path, stale_reason, SlotLeaseRecord};
-    let bytes = match fs::read(lease_file_path(slot)?) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
-    };
-    let row = serde_json::from_slice::<SlotLeaseRecord>(&bytes).ok();
+    use crate::cargo_pool::{lease_file_path, read_slot_record, stale_reason, SlotLeaseRecord};
+    let row = read_slot_record(&lease_file_path(slot)?)?;
     // A holder in another process id namespace is alive exactly while it holds the lock,
     // with or without a run record.
     if row.as_ref().is_some_and(SlotLeaseRecord::foreign) {
@@ -417,8 +457,9 @@ pub(crate) fn validate_mounted_slots(
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let base = name.split('.').next().unwrap_or_default();
-        if base.starts_with("slot-")
-            || crate::cargo_run_target::is_run_target_name(std::ffi::OsStr::new(base))
+        let base = std::ffi::OsStr::new(base);
+        if crate::cargo_pool::pool_slot_name(base)
+            || crate::cargo_run_target::is_run_target_name(base)
         {
             if !name.contains('.') {
                 check(&entry.path(), true)?;
@@ -445,8 +486,7 @@ pub(crate) fn trusted_slot(primary: &Path, slot: &Path) -> io::Result<Option<Pat
         let root = crate::cargo_pool::pool_root(primary)?;
         let named = slot
             .file_name()
-            .and_then(|n| n.to_str())
-            .is_some_and(|n| n.starts_with("slot-") && !n.contains('.'));
+            .is_some_and(crate::cargo_pool::pool_slot_name);
         if slot.parent() != Some(root.as_path()) || !named {
             return Err(io::Error::other("not a direct slot of the pool"));
         }

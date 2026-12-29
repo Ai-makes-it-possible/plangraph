@@ -3,6 +3,7 @@
 
 use super::installation;
 use super::python::Result;
+use crate::decision_ledger::{is_retired, retired_ids};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -12,14 +13,7 @@ const RETIRED: [&str; 4] = ["withdrawn", "superseded", "replaced", "corrected"];
 
 /// The decision cell of `id` as `{"cell":...}`, or `{"held":...}` naming why it decides nothing.
 pub(crate) fn read(python: Option<PathBuf>, log: &Path, id: &str) -> Value {
-    match row(python, log, id) {
-        Ok(Ok(cell)) => json!({ "cell": cell }),
-        Ok(Err(held)) => json!({ "held": held }),
-        Err(error) => {
-            eprintln!("decision log: {}", pg_worker_core::redact::redact(&error));
-            json!({"held":"decision_unreadable"})
-        }
-    }
+    report(row(python, log, id), "decision log")
 }
 
 /// Read the one active row of `id`; the inner error names a row that decides nothing.
@@ -34,14 +28,47 @@ fn row(
     let adapter = module
         .attr("DecisionsAdapter")?
         .call(&[&py.text(log)?], &[("from_origin", &py.int(1)?)])?;
-    // The strict read raises when the log cannot be fetched or read.
-    let rows = adapter.method("_rows_strict", &[])?;
-    let id: Option<String> = adapter
+    let text = adapter
+        .attr("_read_document")?
+        .call(&[], &[("_strict", &py.int(1)?)])?;
+    check_row(&py, &text, id)
+}
+
+/// Evaluate the same grant semantics on text from the Keeper transport.
+pub(crate) fn read_text(python: Option<PathBuf>, text: &str, id: &str) -> Value {
+    let result = (|| {
+        let py = installation::load(&installation::executable(python)?)?;
+        let text = py.text(text)?;
+        check_row(&py, &text, id)
+    })();
+    report(result, "Keeper decision document")
+}
+
+/// Report transport or parser faults separately from decisions that hold a start.
+fn report(result: Result<std::result::Result<String, &'static str>>, source: &str) -> Value {
+    match result {
+        Ok(Ok(cell)) => json!({"cell":cell}),
+        Ok(Err(held)) => json!({"held":held}),
+        Err(error) => {
+            eprintln!("{source}: {}", pg_worker_core::redact::redact(&error));
+            json!({"held":"decision_unreadable"})
+        }
+    }
+}
+
+/// Parse one Keeper grant row and check it against the document's retirement list.
+pub(in crate::keeper_policy::refresh_preview) fn check_row(
+    py: &super::Python,
+    text: &super::Object<'_>,
+    id: &str,
+) -> Result<std::result::Result<String, &'static str>> {
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let rows = module.method("parse_rows", &[text])?;
+    let id: Option<String> = module
+        .attr("DecisionsAdapter")?
         .method("_canonical", &[&py.text(id)?])?
         .decode_json()?;
     let lines: BTreeMap<String, Vec<String>> = rows.decode_json()?;
-    let retired: BTreeMap<String, String> =
-        module.method("superseded_map", &[&rows])?.decode_json()?;
     let Some((id, lines)) = id.and_then(|id| lines.get(&id).map(|found| (id, found))) else {
         return Ok(Err("decision_missing"));
     };
@@ -52,7 +79,9 @@ fn row(
     let opening = cell
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
-    if retired.contains_key(&id) || RETIRED.iter().any(|word| opening.starts_with(word)) {
+    if is_retired(&retired_ids(&py.decode(text)?), &id)
+        || RETIRED.iter().any(|word| opening.starts_with(word))
+    {
         return Ok(Err("decision_withdrawn"));
     }
     Ok(Ok(cell))

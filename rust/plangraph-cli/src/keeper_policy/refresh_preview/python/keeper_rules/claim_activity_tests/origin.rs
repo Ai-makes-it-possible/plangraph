@@ -235,7 +235,12 @@ fn claim_activity_watchdog_checks_a_protected_origin_at_the_release_boundary() {
     fixture.store.set("_check_principal", &original).unwrap();
     assert_eq!(fixture.show(KEY)["state"], "claimed");
     assert_eq!(action(), "held");
-    git(&upstream, &["revert", "--no-edit", "HEAD"], START);
+    fs::write(
+        upstream.join("DECISIONS.md"),
+        format!("{hold}\n| D-3 | demo | Withdraws D-0 and D-1. |\n"),
+    )
+    .unwrap();
+    git(&upstream, &["commit", "-qam", "Withdraw hold"], START);
     change_origin(None);
     assert_eq!(action(), "hold_unreadable");
     fixture.store.set("_check_principal", &original).unwrap();

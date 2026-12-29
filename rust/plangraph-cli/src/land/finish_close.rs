@@ -33,7 +33,7 @@ pub(super) fn check_go(
     f: &Finish,
     host: &mut dyn Host,
     landed: &Landed,
-    decision: u64,
+    decision: Option<u64>,
     cell: &str,
 ) -> Result<Option<&'static str>, String> {
     let recorded = go_statement::statement(cell)
@@ -41,8 +41,9 @@ pub(super) fn check_go(
     let blocked = (landed.repo_head != landed.head
         || recorded.is_some_and(|(_, head)| head != landed.head))
     .then_some("Keeper closure requires a literal GO head matching the forge and local history");
+    let target = decision.map_or_else(|| format!("GO #{}", f.pr), |id| format!("D-{id}"));
     if let Some(reason) = blocked.filter(|_| f.apply) {
-        return Err(format!("D-{decision}: {reason}"));
+        return Err(format!("{target}: {reason}"));
     }
     let answer = host
         .run(keeper(
@@ -62,10 +63,7 @@ pub(super) fn check_go(
         ))
         .unwrap_or_else(|refusal| refusal);
     if answer.trim() != "accept" {
-        return Err(format!(
-            "go-row check refused D-{decision}: {}",
-            answer.trim()
-        ));
+        return Err(format!("go-row check refused {target}: {}", answer.trim()));
     }
     Ok(blocked)
 }

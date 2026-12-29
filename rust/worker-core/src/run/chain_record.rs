@@ -1,236 +1,386 @@
-//! The versioned receipts in a writer's run directory.
-use super::{
-    record::{valid_item_key, valid_run_id},
-    record_file::{open_record, ReadError},
-    record_io::{atomic_write_private_in_existing_dir, ensure_private_dir},
-};
-use serde::Serialize;
+//! Versioned, private step receipts shared by the participants in a writer run.
+use super::{record, record_file, record_io};
+use chrono::{DateTime, Utc};
+use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
-    fs,
-    io::{self, Read},
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
-mod fields;
-pub use fields::*;
+pub const SCHEMA: u32 = 1;
+const MAX_BYTES: u64 = 32 * 1024;
 
-const MAX_BYTES: u64 = 128 * 1024;
-
-/// The file identifies its producer and therefore the evidence payload to decode.
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum Step {
-    Pick,
-    Admission,
-    Write,
-    Vote,
-    Landing,
-    LandingQueue,
-    Install,
-    Outcome,
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Item {
+    pub key: String,
+    pub revision: String,
 }
 
-impl Step {
-    pub const ALL: [Self; 8] = [
-        Self::Pick,
-        Self::Admission,
-        Self::Write,
-        Self::Vote,
-        Self::Landing,
-        Self::LandingQueue,
-        Self::Install,
-        Self::Outcome,
-    ];
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Common {
+    pub schema: u32,
+    pub batch_id: String,
+    pub writer_run_id: String,
+    pub repository: String,
+    pub items: Vec<Item>,
+    pub time: DateTime<Utc>,
+    pub attempt: u64,
+    pub state: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
 
-    /// File name within the run's chain directory.
-    pub const fn file(self) -> &'static str {
-        match self {
-            Self::Pick => "pick.json",
-            Self::Admission => "admission.json",
-            Self::Write => "write.json",
-            Self::Vote => "vote.json",
-            Self::Landing => "landing.json",
-            Self::LandingQueue => "landing-queue.json",
-            Self::Install => "install.json",
-            Self::Outcome => "outcome.json",
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Receipt<T> {
+    #[serde(flatten)]
+    pub common: Common,
+    #[serde(flatten)]
+    pub detail: T,
+}
+
+/// Payloads name their single file and the states from which consumers may proceed.
+pub trait Step: Serialize + DeserializeOwned + PartialEq {
+    const FILE: &'static str;
+    const GOOD: &'static [&'static str];
+
+    /// Check the payload's binding to the ordered roster where that binding is required.
+    fn valid(&self, _: &Common) -> bool {
+        true
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Pick {
+    pub wish: Value,
+    pub card_digest: String,
+    pub brief_digest: String,
+    pub created: DateTime<Utc>,
+    pub expires: DateTime<Utc>,
+    pub start_given_by: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Admission {
+    pub claimant: String,
+    pub epochs: BTreeMap<String, u64>,
+    /// Keys whose recorded epochs this launch acquired. Older receipts prove no ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launch_claimed: Option<BTreeSet<String>>,
+    /// Identifies retries of the same card and brief when the caller supplied no batch ID.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub implicit_launch: Option<String>,
+    pub computer: String,
+    pub branch: String,
+    pub base_commit: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reserved_head: Option<String>,
+}
+
+impl Step for Admission {
+    const FILE: &'static str = "admission.json";
+    const GOOD: &'static [&'static str] = &["admitted"];
+
+    fn valid(&self, common: &Common) -> bool {
+        nonblank(&self.claimant)
+            && nonblank(&self.computer)
+            && self
+                .branch
+                .strip_prefix("refs/heads/")
+                .is_some_and(nonblank)
+            && commit_id(&self.base_commit)
+            && self
+                .reserved_head
+                .as_ref()
+                .is_none_or(|head| head == &self.base_commit)
+            && self.epochs.len() == common.items.len()
+            && self
+                .launch_claimed
+                .as_ref()
+                .is_none_or(|keys| keys.iter().all(|key| self.epochs.contains_key(key)))
+            && common
+                .items
+                .iter()
+                .all(|item| self.epochs.get(&item.key).is_some_and(|epoch| *epoch > 0))
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Write {
+    pub head: String,
+    pub basis: Value,
+    pub gates: Vec<Value>,
+    pub check_stamp: String,
+    pub saved_step: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Vote {
+    pub head: String,
+    pub basis: Value,
+    pub seats: Vec<Seat>,
+    pub waiting: Vec<WaitingSeat>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Seat {
+    pub computer: String,
+    pub run_id: String,
+    pub served_family: String,
+    pub from: String,
+    pub through: String,
+    pub verdict: String,
+    pub high: u64,
+    pub med: u64,
+    pub low: u64,
+    pub guarded_paths: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct WaitingSeat {
+    pub seat: String,
+    pub reason: String,
+    pub next_try: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Landing {
+    pub number: u64,
+    pub reviewed_head: String,
+    pub merge_run_id: Option<String>,
+    pub merge_commit: Option<String>,
+    pub merge_time: Option<DateTime<Utc>>,
+    pub since: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct LandingQueue {
+    #[serde(flatten)]
+    pub landing: Landing,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Install {
+    pub entries: Vec<Activation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Activation {
+    pub computer: String,
+    pub contains_merge_commit: bool,
+    pub activation: String,
+    pub revision: String,
+    pub acceptance_digest: String,
+    pub answers: BTreeMap<String, GoalAnswer>,
+    pub watch_start: DateTime<Utc>,
+    pub watch_end: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GoalAnswer {
+    Passed,
+    Failed,
+    Unclear,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Outcome {
+    pub missing_goals: Vec<String>,
+    pub proofs: BTreeMap<String, Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct Proof {
+    pub line: String,
+    pub reference: String,
+}
+
+macro_rules! step {
+    ($kind:ty, $file:literal, $($good:literal),+ $(,)?) => {
+        impl Step for $kind {
+            const FILE: &'static str = $file;
+            const GOOD: &'static [&'static str] = &[$($good),+];
         }
-    }
-
-    /// These files belong to the controller, even in a remote writer's run directory.
-    pub const fn controller_owned(self) -> bool {
-        matches!(self, Self::LandingQueue | Self::Outcome)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ChainRecord {
-    #[serde(flatten)]
-    pub header: Header,
-    #[serde(flatten)]
-    pub evidence: Evidence,
-}
-
-impl ChainRecord {
-    /// Decode the full schema for the named file, including fields that are not on the page.
-    pub fn decode(step: Step, value: Value) -> Result<Self, ReadError> {
-        let parse = |_| ReadError::Invalid;
-        let header = serde_json::from_value(value.clone()).map_err(parse)?;
-        let evidence = match step {
-            Step::Pick => Evidence::Pick(serde_json::from_value(value).map_err(parse)?),
-            Step::Admission => Evidence::Admission(serde_json::from_value(value).map_err(parse)?),
-            Step::Write => Evidence::Write(serde_json::from_value(value).map_err(parse)?),
-            Step::Vote => Evidence::Vote(serde_json::from_value(value).map_err(parse)?),
-            Step::Landing | Step::LandingQueue => {
-                Evidence::Landing(serde_json::from_value(value).map_err(parse)?)
-            }
-            Step::Install => Evidence::Install(serde_json::from_value(value).map_err(parse)?),
-            Step::Outcome => Evidence::Outcome(serde_json::from_value(value).map_err(parse)?),
-        };
-        let record = Self { header, evidence };
-        record
-            .valid(step)
-            .then_some(record)
-            .ok_or(ReadError::Invalid)
-    }
-
-    /// Every receipt must identify the same writer and item revisions as the rest of its chain.
-    pub fn same_chain(&self, other: &Self) -> bool {
-        let (a, b) = (&self.header, &other.header);
-        a.batch_id == b.batch_id
-            && a.writer_run_id == b.writer_run_id
-            && a.repository == b.repository
-            && a.items == b.items
-    }
-
-    /// Validate the header and the evidence needed for its declared state.
-    fn valid(&self, step: Step) -> bool {
-        let h = &self.header;
-        h.schema == 1
-            && h.attempt > 0
-            && valid_run_id(&h.writer_run_id)
-            && label(&h.batch_id, 128)
-            && valid_repo(&h.repository)
-            && utc(&h.time).is_some()
-            && !h.items.is_empty()
-            && h.items.len() <= super::record::MAX_ITEM_KEYS
-            && h.items.iter().enumerate().all(|(i, item)| {
-                valid_item_key(&item.key) && !h.items[..i].iter().any(|prior| prior.key == item.key)
-            })
-            && (h.state.good() && step != Step::Pick
-                || h.state == State::Released && h.reason.is_none()
-                || h.reason.as_ref().is_some_and(|s| !s.trim().is_empty()))
-            && self.evidence.valid(step, h.state)
-    }
-}
-
-/// Parse a timestamp in UTC, with an explicit zero offset.
-pub fn utc(text: &str) -> Option<i64> {
-    let at = chrono::DateTime::parse_from_rfc3339(text).ok()?;
-    (at.offset().local_minus_utc() == 0).then(|| at.timestamp())
-}
-
-/// Recognize a label safe for identity and path segments.
-pub fn label(text: &str, limit: usize) -> bool {
-    (1..=limit).contains(&text.len())
-        && text.as_bytes()[0].is_ascii_alphanumeric()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
-}
-
-/// GitHub repository identity, without a host, path traversal or extra components.
-fn valid_repo(text: &str) -> bool {
-    text.split_once('/')
-        .is_some_and(|(owner, name)| label(owner, 100) && label(name, 100))
-}
-
-/// Accept an existing real directory. Creating it is reserved for the producer.
-fn directory(path: &Path, create: bool) -> io::Result<PathBuf> {
-    if create {
-        ensure_private_dir(path)?;
-    }
-    if !fs::symlink_metadata(path)?.is_dir() {
-        return Err(io::Error::other("chain path is not a directory"));
-    }
-    Ok(path.to_owned())
-}
-
-/// Read one bounded, regular receipt without following a linked run or chain directory.
-pub fn read(run: &Path, step: Step) -> Result<ChainRecord, ReadError> {
-    read_file(run, step, None)
-}
-
-/// Require the digest recorded by the owner transport before using a mirrored file.
-pub fn read_fetched(run: &Path, step: Step, digest: &str) -> Result<ChainRecord, ReadError> {
-    if step.controller_owned() {
-        return Err(ReadError::Invalid);
-    }
-    read_file(run, step, Some(digest))
-}
-
-/// Use one descriptor for both digest verification and decoding.
-fn read_file(run: &Path, step: Step, digest: Option<&str>) -> Result<ChainRecord, ReadError> {
-    let read_bytes = || -> io::Result<Vec<u8>> {
-        directory(run, false)?;
-        let path = directory(&run.join("chain"), false)?.join(step.file());
-        let mut bytes = Vec::new();
-        open_record(&path)?
-            .take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes)
     };
-    let bytes = read_bytes().map_err(|error| match error.kind() {
-        io::ErrorKind::NotFound => ReadError::Missing,
-        _ => ReadError::Invalid,
-    })?;
-    if bytes.len() as u64 > MAX_BYTES
-        || digest.is_some_and(|digest| format!("{:x}", Sha256::digest(&bytes)) != digest)
-    {
-        return Err(ReadError::Invalid);
-    }
-    let value = serde_json::from_slice(&bytes).map_err(|_| ReadError::Invalid)?;
-    let record = ChainRecord::decode(step, value)?;
-    if run.file_name().and_then(|name| name.to_str()) != Some(&record.header.writer_run_id) {
-        return Err(ReadError::Invalid);
-    }
-    Ok(record)
 }
 
-/// Publish privately once per attempt. An identical replay leaves the file and its time intact.
-pub fn write(run: &Path, step: Step, record: &ChainRecord) -> io::Result<bool> {
-    if !record.valid(step)
-        || run.file_name().and_then(|name| name.to_str()) != Some(&record.header.writer_run_id)
-    {
-        return Err(io::Error::other("invalid chain receipt"));
+step!(Pick, "pick.json", "picked");
+step!(Write, "write.json", "saved", "checked");
+step!(Vote, "vote.json", "accepted");
+impl Step for Landing {
+    const FILE: &'static str = "landing.json";
+    const GOOD: &'static [&'static str] = &["handed over"];
+
+    fn valid(&self, _: &Common) -> bool {
+        self.number > 0 && commit_id(&self.reviewed_head)
     }
-    directory(run, true)?;
-    let chain = directory(&run.join("chain"), true)?;
-    let path = chain.join(step.file());
-    let _held = crate::lockfile::lock_for(
-        &path.with_extension("lock"),
-        std::time::Duration::from_secs(2),
-    )
-    .map_err(io::Error::other)?;
-    match read(run, step) {
-        Ok(previous) if previous == *record => return Ok(false),
-        Ok(previous)
-            if previous.same_chain(record)
-                && previous.header.attempt.checked_add(1) == Some(record.header.attempt) => {}
-        Err(ReadError::Missing) if record.header.attempt == 1 => {}
-        _ => {
-            return Err(io::Error::other(
-                "chain receipt requires the next attempt of the same run",
-            ))
+}
+
+impl Step for LandingQueue {
+    const FILE: &'static str = "landing-queue.json";
+    const GOOD: &'static [&'static str] = &["queued", "merged"];
+
+    fn valid(&self, common: &Common) -> bool {
+        self.landing.valid(common)
+            && (common.state != "merged"
+                || self.landing.merge_commit.as_deref().is_some_and(commit_id)
+                    && self
+                        .landing
+                        .merge_run_id
+                        .as_deref()
+                        .is_some_and(record::valid_run_id)
+                    && self.landing.merge_time.is_some())
+    }
+}
+step!(Install, "install.json", "installed");
+step!(Outcome, "outcome.json", "merged", "installed", "done");
+
+/// A required text field cannot be empty or carry controls.
+fn nonblank(text: &str) -> bool {
+    !text.trim().is_empty() && !text.chars().any(char::is_control)
+}
+
+/// A chain commit pin is a full lowercase Git object ID.
+fn commit_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// A chain record is unreadable if its schema, binding or required fields are invalid.
+fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
+    let row = &receipt.common;
+    let slug = |part: &str| {
+        !part.is_empty()
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"-_.".contains(&b))
+    };
+    let repo = row
+        .repository
+        .split_once('/')
+        .is_some_and(|(owner, name)| slug(owner) && slug(name));
+    let mut unique = BTreeSet::new();
+    let items = !row.items.is_empty()
+        && row.items.iter().all(|item| {
+            record::valid_item_key(&item.key)
+                && nonblank(&item.revision)
+                && unique.insert(&item.key)
+        });
+    if row.schema != SCHEMA
+        || row.writer_run_id != run
+        || !record::valid_run_id(run)
+        || !nonblank(&row.batch_id)
+        || row.attempt == 0
+        || !repo
+        || !items
+        || !nonblank(&row.state)
+        || (!T::GOOD.contains(&row.state.as_str()) && !row.reason.as_deref().is_some_and(nonblank))
+        || !receipt.detail.valid(row)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("invalid chain {}", T::FILE),
+        ));
+    }
+    Ok(())
+}
+
+/// Resolve a chain file using the run directory shared by every step producer.
+fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
+    let dir = record::run_dir(state, run)
+        .map_err(io::Error::other)?
+        .join("chain");
+    if let Ok(meta) = fs::symlink_metadata(&dir) {
+        if !meta.is_dir() {
+            return Err(io::Error::other("chain path is not a directory"));
         }
     }
-    let bytes = serde_json::to_vec(record)?;
-    if bytes.len() as u64 > MAX_BYTES {
-        return Err(io::Error::other("chain receipt exceeds its size limit"));
-    }
-    atomic_write_private_in_existing_dir(&path, &bytes)?;
-    Ok(true)
+    Ok(dir)
 }
+
+/// Publish an entire receipt once. Changes require exactly the next attempt for this run.
+pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, true)
+}
+
+/// Save a timed rollback receipt without waiting for a journal notification.
+pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
+    write_receipt(state, receipt, false)
+}
+
+/// Persist the receipt and leave its notification pending when the caller must return promptly.
+fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
+    let run = &receipt.common.writer_run_id;
+    validate(receipt, run)?;
+    let dir = directory(state, run)?;
+    record_io::ensure_private_dir(&dir)?;
+    let wait = if notify_now {
+        Duration::from_secs(3)
+    } else {
+        Duration::ZERO
+    };
+    let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
+    let pending = dir.join(format!("{}.notify-pending", T::FILE));
+    let notify = || {
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        super::lifecycle::chain_changed(state, run)?;
+        fs::remove_file(&pending)
+    };
+    let attempt = if let Some(previous) = read::<T>(state, run)? {
+        if &previous == receipt {
+            if notify_now && pending.try_exists()? {
+                notify()?;
+            }
+            return Ok(());
+        }
+        if previous.common.batch_id != receipt.common.batch_id
+            || previous.common.repository != receipt.common.repository
+            || previous.common.items != receipt.common.items
+        {
+            return Err(io::Error::other("chain receipt identity changed"));
+        }
+        previous
+            .common
+            .attempt
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("chain attempt overflow"))?
+    } else {
+        1
+    };
+    if receipt.common.attempt != attempt {
+        return Err(io::Error::other("chain receipt needs the next attempt"));
+    }
+    let bytes = serde_json::to_vec(receipt)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other("chain record exceeds size limit"));
+    }
+    // Keep the notification due across a failed journal write or interrupted publication.
+    record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
+    #[cfg(unix)]
+    fs::File::open(&dir)?.sync_all()?;
+    record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
+    if notify_now {
+        notify()
+    } else {
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    }
+}
+
+#[path = "chain_record_transport.rs"]
+mod transport;
+pub use transport::{import, owned, read, read_fetched};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

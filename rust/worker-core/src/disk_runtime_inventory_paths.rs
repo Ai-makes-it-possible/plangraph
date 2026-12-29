@@ -35,18 +35,23 @@ pub(super) fn insert_link(
     link: &Path,
     paths: &mut BTreeSet<Vec<u8>>,
     foreign: Option<&Foreign>,
+    required: bool,
 ) -> io::Result<()> {
     let name = match fs::read_link(link) {
         Ok(name) if name.is_absolute() => name,
         Ok(_) => return Ok(()),
-        Err(error) if vanished(&error) => return Ok(()),
+        Err(error) if !required && vanished(&error) => return Ok(()),
         Err(error) => return Err(error),
     };
     let meta = match fs::metadata(link) {
         Ok(meta) => meta,
         Err(error) => {
             retain_visible_name(paths, &name);
-            return if vanished(&error) { Ok(()) } else { Err(error) };
+            return if !required && vanished(&error) {
+                Ok(())
+            } else {
+                Err(error)
+            };
         }
     };
     match place(&name, Some(&meta), foreign) {
@@ -173,7 +178,7 @@ mod tests {
                 fs::metadata(&link).unwrap_err().kind(),
                 io::ErrorKind::PermissionDenied
             );
-            assert!(insert_link(&link, &mut paths, None).is_err());
+            assert!(insert_link(&link, &mut paths, None, false).is_err());
             assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
             assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
         }
@@ -199,7 +204,7 @@ mod tests {
         )
         .is_err());
         paths.clear();
-        insert_link(&link, &mut paths, Some(&mounts)).unwrap();
+        insert_link(&link, &mut paths, Some(&mounts), false).unwrap();
         assert!(paths.contains(alias.join("artifact").as_os_str().as_bytes()));
         assert!(paths.contains(physical.join("artifact").as_os_str().as_bytes()));
     }

@@ -13,6 +13,7 @@ use std::{
     fs, io,
     os::unix::{ffi::OsStringExt, fs::MetadataExt},
     path::Path,
+    sync::{Arc, Mutex},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -298,8 +299,25 @@ fn partial_progress_below_alarm_floor_enqueues_and_reports_end_sample() {
 #[path = "../../../tests/support/disk_hygiene.rs"]
 pub(super) mod support;
 
+/// Report unsafe entries without creating candidates, and apply the moderate-pressure age limit.
+#[test]
+fn writer_age_and_diagnostics_under_moderate_pressure() {
+    writer_age_and_diagnostics(2 * 60, 15 << 30);
+}
+
+/// Healthy drives keep both targets and classify them at the 24-hour age boundary.
 #[test]
 fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
+    writer_age_and_diagnostics(24 * 60, 90 << 30);
+}
+
+/// Exercise the age boundary and empty-root diagnostics with complete owner evidence.
+fn writer_age_and_diagnostics(age_minutes: u64, free: u64) {
+    if !support::isolated_test(|command| {
+        command.env("PLANGRAPH_HAND_WRITER_APPLY", "1");
+    }) {
+        return;
+    }
     let (tmp, repo, trees) = support::fixture();
     let home = tmp.path().canonicalize().unwrap();
     let writers = home.join("writers");
@@ -319,7 +337,11 @@ fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
         "--apply",
     ]
     .map(str::to_owned);
-    let run = || {
+    let inventory = serde_json::json!({
+        "version": 1, "cwds": [home.as_os_str().as_encoded_bytes()],
+        "open_paths": [], "cargo_targets": [], "own_processes_complete": true
+    });
+    let run = |free| {
         super::execute_with(
             &args,
             crate::release::ReleasePolicy::Unrestricted,
@@ -330,10 +352,10 @@ fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
             std::slice::from_ref(&writers),
             &Budget::new(Instant::now(), &Instant::now),
             Duration::ZERO,
-            |_| Ok(HygieneInventory::default()),
-            |_| {
+            |_| HygieneInventory::decode(inventory.to_string().as_bytes()),
+            move |_| {
                 Ok(pg_worker_core::disk_runtime::DiskSpace {
-                    free: 90 << 30,
+                    free,
                     total: 100 << 30,
                 })
             },
@@ -342,44 +364,54 @@ fn empty_writer_root_has_no_candidates_and_the_pass_uses_a_day_of_idle_time() {
         )
         .unwrap()
     };
-    let empty = run();
+    let empty = run(90 << 30);
     let device = writers.metadata().unwrap().dev();
     assert_eq!(empty.devices[&device].root, writers);
+    assert!(empty.summary.actions.is_empty(), "{empty:?}");
+    assert!(writers.join("alias").is_symlink());
+    assert!(writers.join("no-target/rust").is_file());
+    let diagnostics = empty
+        .kept
+        .iter()
+        .filter(|row| row.path.starts_with(&writers));
     assert!(
-        !empty.kept.iter().any(|row| row.path.starts_with(&writers)),
+        diagnostics
+            .map(|row| (row.path.as_path(), row.reason))
+            .eq([(writers.join("alias").as_path(), "symlink")]),
         "{empty:?}"
     );
 
-    let [younger, older] = [24 * 60 - 2, 24 * 60 + 2].map(|minutes| {
+    let [younger, older] = [age_minutes - 2, age_minutes + 2].map(|minutes| {
         let clone = writers.join(format!("writer-{minutes}"));
-        support::git(
-            &repo,
-            &[
-                "clone",
-                "-q",
-                repo.to_str().unwrap(),
-                clone.to_str().unwrap(),
-            ],
-        );
-        let target = clone.join("rust/target");
+        let target = support::idle_writer_target(&repo, &clone);
         let idle_since = SystemTime::now() - Duration::from_secs(minutes * 60);
-        pg_worker_core::private_targets::seed_cargo_fixture(&target, idle_since, true).unwrap();
-        fs::write(
-            target.join("CACHEDIR.TAG"),
-            "Signature: 8a477f597d28d172789f06886806bc55",
-        )
-        .unwrap();
         age_tree(&target, idle_since);
         target
     });
-    let calm = run();
-    assert!(!older.exists(), "{calm:?}");
+    if free < 90 << 30 {
+        let healthy = run(90 << 30);
+        assert!(older.is_dir() && younger.is_dir(), "{healthy:?}");
+    }
+    let report = run(free);
+    if free == 90 << 30 {
+        assert!(older.is_dir(), "{report:?}");
+        assert!(
+            report
+                .kept
+                .iter()
+                .any(|row| row.path == older && row.reason == "floor_met"),
+            "{report:?}"
+        );
+    } else {
+        assert!(!older.exists(), "{report:?}");
+    }
     assert!(younger.is_dir());
     assert!(
-        calm.kept
+        report
+            .kept
             .iter()
             .any(|row| row.path == younger && row.reason == "young"),
-        "{calm:?}"
+        "{report:?}"
     );
 }
 
@@ -754,7 +786,8 @@ fn discovers_all_mounted_build_pools() {
         "--shared-target-cap-bytes".into(),
         "1".into(),
     ];
-    let checked = RefCell::new(Vec::new());
+    let checked = Arc::new(Mutex::new(Vec::new()));
+    let (sampled, sample_root) = (checked.clone(), a.clone());
     let start = Instant::now();
     let clock = || start;
     let budget = Budget::new(start, &clock);
@@ -769,10 +802,14 @@ fn discovers_all_mounted_build_pools() {
         &budget,
         Duration::ZERO,
         |_| Ok(HygieneInventory::default()),
-        |path| {
-            checked.borrow_mut().push(path.to_path_buf());
+        move |path| {
+            sampled.lock().unwrap().push(path.to_path_buf());
             Ok(DiskSpace {
-                free: if path == a { 2 << 30 } else { 15 << 30 },
+                free: if path == sample_root {
+                    2 << 30
+                } else {
+                    15 << 30
+                },
                 total: 100 << 30,
             })
         },
@@ -787,7 +824,8 @@ fn discovers_all_mounted_build_pools() {
         ),
     )
     .unwrap();
-    assert!(checked.borrow().contains(&a) && checked.borrow().contains(&b));
+    let checked = checked.lock().unwrap();
+    assert!(checked.contains(&a) && checked.contains(&b));
     assert!(report.kept.iter().any(|row| row.path == offline));
     assert!(report.kept.iter().any(|row| row.path.starts_with(&kept)));
     let actions = report.summary.actions.join("\n");

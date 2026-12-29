@@ -1252,6 +1252,11 @@ jobs:
         with: {fetch-depth: 0}
       - uses: ./.github/actions/setup-rust
       - uses: ./.github/actions/setup-nextest
+      # Match the test environment so Cargo can reuse the hosted build.
+      - name: Set up Python 3.12
+        timeout-minutes: 3
+        uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
       - name: Build PostgreSQL fixtures
         if: needs.postgres-fixtures-build.result != 'success'
         # A GitHub runner compiles these without a compiler cache, in 11 to 18 minutes depending on its speed.
@@ -1261,13 +1266,10 @@ jobs:
           seconds: 1785
           command: |
             cd rust
+            export PATH="$PWD/target/debug:$PATH"
             cargo build --locked -p pg-spawnd --lib
             read -ra targets <<< "$FIXTURE_TARGETS"
             cargo nextest run --locked "${targets[@]}" --no-run
-      - name: Set up Python 3.12
-        timeout-minutes: 3
-        uses: actions/setup-python@v5
-        with: {python-version: "3.12"}
       # D-1393: pip wheel cache keyed on the requirements hash.
       - name: Restore pip cache
         timeout-minutes: 3
@@ -1717,7 +1719,7 @@ jobs:
         with: {python-version: "3.12"}
       - &rust-pytest
         name: Install pinned Python dependencies for Rust integration tests
-        if: needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')
+        if: needs.select.outputs.affected == 'true' || needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')
         run: 'python -m pip install --quiet --require-hashes --only-binary=:all: -r ../requirements-ci.txt'
       - uses: ./.github/actions/setup-nextest
       - name: Build pg-jail helper

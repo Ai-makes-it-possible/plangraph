@@ -30,7 +30,7 @@ fn the_owner_projection_failure_names_the_file_and_reason() {
 /// Local aliases keep their receipts, and unmatched runs keep their identity without untrusted proof.
 #[test]
 fn local_names_resolve_and_unmatched_writers_are_reported() {
-    use pg_worker_core::run::chain_record::{write, ChainRecord, Step};
+    use pg_worker_core::run::chain_record::{write, Admission, Receipt};
 
     let root = tempfile::tempdir().unwrap();
     let mut env = publisher_env(root.path());
@@ -52,20 +52,19 @@ fn local_names_resolve_and_unmatched_writers_are_reported() {
     )
     .unwrap();
     fs::write(root.path().join("scrub"), "").unwrap();
-    pick_receipt(root.path(), "pick-fixture", "done");
+    pick_receipt(root.path(), "pick-fixture", "picked");
     let folder = root.path().join("runs/run-fixture");
-    let admission = ChainRecord::decode(
-        Step::Admission,
+    let admission = serde_json::from_value::<Receipt<Admission>>(
         json!({
             "schema":1, "attempt":1, "batch_id":"pick-fixture", "writer_run_id":"run-fixture",
-            "repository":REPO, "items":[{"key":"sample:BUILD","revision":1}],
-            "time":"2026-12-26T10:00:00Z", "state":"done", "claimant":"fixture-claimant",
-            "epochs":{"sample:BUILD":1}, "computer":"fixture-alias", "branch":"batch/fixture",
-            "base":"a".repeat(40),
+            "repository":REPO, "items":[{"key":"sample:BUILD","revision":"r1"}],
+            "time":"2026-12-26T10:00:00Z", "state":"admitted", "claimant":"fixture-claimant",
+            "epochs":{"sample:BUILD":1}, "computer":"fixture-alias", "branch":"refs/heads/batch/fixture",
+            "base_commit":"a".repeat(40),
         }),
     )
     .unwrap();
-    write(&folder, Step::Admission, &admission).unwrap();
+    write(root.path(), &admission).unwrap();
     let path = folder.join("record.json");
     let mut files = Files::from([("plan.json".into(), plan().to_string().into_bytes())]);
     for (host, computer, stage) in [

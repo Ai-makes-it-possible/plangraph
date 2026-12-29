@@ -16,11 +16,17 @@ The owner's choice of React and TypeScript below `ui/` (D-7467), the item text o
 
 ## State and ownership
 
-No state is stored. `agents.json` owns the runs; without it `plan.json.agents_view` is shown. Load, memory and disk come from `plan.json.fleet`, matched by host name.
+`agents.json` owns the runs and resource readings. The older plan agent list and fleet samples are fallbacks. The address keeps the agent grouping. Provider is the default with claude, codex, agy and opencode in that order. Project, Type and All count the same agents in different rows. A provider without agents shows its name in a quiet 28 px row. Icons distinguish waits, silence and old readings. A hand marks a group with work awaiting the owner, and opening the group reveals the link to the question. Roles come from the published field. Fix runs count as writers, judge and research runs as reviewers, checks as testers, and orchestrate and drive runs as coordinators. Missing or unrecognised roles count as Not known. Open a group for agent names, models, state, running time and links to work.
+
+## Card behaviour
+
+On an unread computer the card shows any retained runs with their old status. On readable computers, empty provider rows name providers with no runs. The linked work in each compact run row shows the project name next to its mark and offers the full name on hover.
 
 ## Call paths
 
 `ui/src/App.tsx::App` shows `ui/src/pages/NowPage.tsx::NowPage`, which draws `ui/src/model/now.ts::hostCards` of `ui/src/data/agents.ts::readAgents`.
+
+Now lists the last 48 hours of batches from the owner-only `batches.json` alongside the host cards, with broken and waiting batches first. Each batch shows eight stages with Done, Running, Waiting, Broken or Missing states, plus timestamps and proof links where available. The Now model translates known reason codes into readable labels and displays other batch reasons as reported.
 
 ## Reuse
 
@@ -37,7 +43,7 @@ The silent-writer test launches a real supervised process with plain confinement
 
 ## Non-goals
 
-Collecting agent data beyond the two sources; steering or stopping agents; history.
+Collecting agent data beyond the published sources or steering or stopping agents.
 
 ## Acceptance
 
@@ -47,4 +53,4 @@ Written by the implementer before the code; no separate design review ran.
 
 ### Resource history
 
-On Now, each resource card shows the preceding 24 hours, with the observed minimum, median and maximum. Unavailable readings leave gaps. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.
+Each card shows the computer name and agent count before the last 24 hours of processor, memory and disk use. Each line shares the time axis and scales from zero to allowance, or to the observed maximum. Unavailable readings leave gaps. Warning counts remain visible above the closed Details section, which contains the observed minimum, median and maximum, a progress bar for places used out of the allowance, machine totals and source and contact ages. The [resource history contract](WEB-NOW-RESOURCE-HISTORY.md) describes collection and retention.

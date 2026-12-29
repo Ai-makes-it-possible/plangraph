@@ -5,19 +5,35 @@ use super::go_verify::{
 };
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
+use crate::decision_ledger::{active_lines, retired_ids};
 use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+};
 
-/// Read project-scoped GO decisions with their literal heads, including historical matches.
+/// Read active project-scoped GO decisions with their literal heads, including historical matches.
 pub(super) fn approvals(
     text: &str,
     observed: &Observed,
     aliases: &Aliases,
 ) -> Result<Vec<Approval>, String> {
+    approvals_with_router_gos(text, observed, aliases, None)
+}
+
+/// Keeper migration proposals additionally need an authenticated router GO.
+fn approvals_with_router_gos(
+    text: &str,
+    observed: &Observed,
+    aliases: &Aliases,
+    router_gos: Option<&BTreeSet<String>>,
+) -> Result<Vec<Approval>, String> {
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
-    for row in text.lines() {
+    let retired = retired_ids(text);
+    for row in active_lines(text, &retired) {
         let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
@@ -34,6 +50,10 @@ pub(super) fn approvals(
         if pr != observed.pr || !aliases.same(&head, &observed.pr_head) {
             continue;
         }
+        let migration = go_statement::migration_field(statement);
+        if migration != Ok(None) && router_gos.is_some_and(|ids| !ids.contains(*id)) {
+            continue;
+        }
         let computed = super::go_publish::computed(statement, &observed.repo)?;
         if computed.is_some() && head != observed.pr_head {
             continue;
@@ -43,7 +63,7 @@ pub(super) fn approvals(
             repo: observed.repo.clone(),
             pr: observed.pr,
             head,
-            migration: go_statement::migration_field(statement)?,
+            migration: migration?,
             computed,
         };
         if result
@@ -56,8 +76,20 @@ pub(super) fn approvals(
     Ok(result.into_values().collect())
 }
 
-/// Read the decisions log from the data repository's forge main, rechecking the ref before use.
-fn decision_ledger(data: &Path, observed: &Observed) -> Result<Vec<Approval>, String> {
+/// Read the Keeper or the pinned data repository main according to site configuration.
+fn decision_ledger(
+    home: &Path,
+    env: &BTreeMap<String, String>,
+    data: &Path,
+    observed: &Observed,
+    read_document: impl FnOnce(&str) -> Result<(String, BTreeSet<String>, Aliases), String>,
+) -> Result<Vec<Approval>, String> {
+    use crate::decision_ledger::{self, Source};
+    if decision_ledger::source(home, env)? == Source::Keeper {
+        let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
+        let (text, router_gos, aliases) = read_document(project)?;
+        return approvals_with_router_gos(&text, observed, &aliases, Some(&router_gos));
+    }
     let repo = origin(data)?;
     let mut data_gh = Gh { repo };
     let read_tip = |gh: &mut Gh| {
@@ -146,6 +178,7 @@ pub(super) fn collect_live(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<Evidence, String> {
+    let env = crate::env::configured_process()?;
     let need = |key| flags.get(key).ok_or_else(|| format!("missing --{key}"));
     let id = |key| {
         need(key)?
@@ -195,10 +228,7 @@ pub(super) fn collect_live(
             .split_terminator('\0')
             .map(str::to_owned)
             .collect();
-        let keeper_schema = KeeperSchema {
-            base: super::keeper_schema::at(repo, base, python)?,
-            head: super::keeper_schema::at(repo, head, python)?,
-        };
+        let keeper_schema = KeeperSchema::between(repo, base, head, python)?;
         let delta = review_run.map(|run_id| DeltaAcceptance {
             run_id,
             head: head.clone(),
@@ -208,7 +238,10 @@ pub(super) fn collect_live(
         Ok(Local {
             tree,
             workflow_sha256: format!("{:x}", Sha256::digest(workflow)),
-            approvals: decision_ledger(data, observed)?,
+            approvals: decision_ledger(home, &env, data, observed, |project| {
+                let (text, router_gos) = crate::decision_ledger::read_go_document(home, &env)?;
+                Ok((text, router_gos, Aliases::configured(project)?))
+            })?,
             delta,
             changed_paths,
             main,
@@ -222,6 +255,78 @@ pub(super) fn collect_live(
 mod tests {
     use super::*;
     use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// Collection omits both retired approvals before the landing and publication gates run.
+    #[test]
+    fn keeper_go_collection_refuses_withdrawn_computed_and_migration_approvals() {
+        use crate::land::go_verify::{verify_candidate, verify_computed};
+        use crate::land::go_verify_tests::{green, pins};
+
+        let mut e = green();
+        e.manifest = "a".repeat(64);
+        e.replay.manifest = e.manifest.clone();
+        e.delta.as_mut().unwrap().manifest = e.manifest.clone();
+        let computed = format!(
+            "| D-8002 | name | GO #{} GO-HEAD {} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {} CI-RUN {} CI-ATTEMPT {} GO-KEYS [name:ITEM] |\n",
+            e.pr, e.head, e.repo, e.base, e.tree, e.manifest, e.ci.run_id, e.ci.attempt
+        );
+        let migration = format!(
+            "| D-8000 | name | GO #{} GO-HEAD {}; MIGRATION {}; GO-KEYS [name:ITEM] |\n",
+            e.pr,
+            e.head,
+            e.keeper_schema.head + 1
+        );
+        let active = computed + &migration;
+        let withdrawn = format!("{active}| D-8003 | name | Withdraws D-8000 and D-8002. |\n");
+        e.approvals = approvals(&active, &e.observed, &Aliases::default()).unwrap();
+        assert!(verify_computed(&e, &pins()).is_empty());
+        e.keeper_schema.head += 1;
+        assert!(verify_candidate(&e, &pins()).is_empty());
+
+        e.approvals = approvals(&withdrawn, &e.observed, &Aliases::default()).unwrap();
+        let refusals = verify_computed(&e, &pins());
+        assert!(refusals.iter().any(|r| r.code == "approval_missing"));
+        assert!(verify_candidate(&e, &pins())
+            .iter()
+            .any(|r| r.code == "migration_missing"));
+    }
+
+    /// Keeper collects ordinary GOs and authenticates migration GOs without a data checkout.
+    #[test]
+    fn keeper_go_collection_uses_the_configured_document() {
+        let root = tempfile::tempdir().unwrap();
+        let site = root.path().join("site.toml");
+        std::fs::write(&site, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+        let env = BTreeMap::from([("PLANGRAPH_SITE_CONFIG".into(), site.display().to_string())]);
+        let evidence = crate::land::go_verify_tests::green();
+        let observed = &evidence.observed;
+        let project = observed.repo.rsplit('/').next().unwrap();
+        let go = format!("GO #{} GO-HEAD {}", observed.pr, observed.pr_head);
+        let approved = decision_ledger(
+            root.path(),
+            &env,
+            &root.path().join("absent"),
+            observed,
+            |scope| {
+                assert_eq!(scope, project);
+                Ok((
+                    format!(
+                        "| D-42 | {project} | {go} |\n\
+                             | D-43 | {project} | {go}; MIGRATION 31 | operator |\n\
+                             | D-44 | {project} | {go}; MIGRATION 31 | fixture |"
+                    ),
+                    BTreeSet::from(["D-44".into()]),
+                    Aliases::default(),
+                ))
+            },
+        )
+        .unwrap();
+        assert_eq!(approved.len(), 2);
+        assert_eq!(approved[0].d_id, "D-42");
+        assert_eq!(approved[0].migration, None);
+        assert_eq!(approved[1].d_id, "D-44");
+        assert_eq!(approved[1].migration, Some(31));
+    }
 
     /// Collection can read an approved decision committed after the local data checkout was cloned.
     #[test]

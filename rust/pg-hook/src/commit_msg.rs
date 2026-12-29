@@ -1,4 +1,5 @@
 //! Git entry point. Trailer block parsing and value policy live in ci_commit_gate.py.
+mod hook_result;
 #[path = "managed_git_hooks.rs"]
 mod managed_hooks;
 mod writer_commit;
@@ -182,6 +183,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         eprintln!("commit-msg: {violation}");
     }
     if !violations.is_empty() {
+        hook_result::record_hook_result(Some(&violations.join("\n")))?;
         return Ok(1);
     }
     if let Some(allowed) =
@@ -204,6 +206,7 @@ fn run() -> Result<i32, Box<dyn std::error::Error>> {
         edit.write_all(&proposed)?;
         edit.persist(path)?;
     }
+    hook_result::record_hook_result(None)?;
     Ok(0)
 }
 
@@ -243,6 +246,11 @@ fn main() -> ExitCode {
                 "commit-msg"
             };
             eprintln!("{hook}: {error}");
+            if !pre_push {
+                if let Err(save) = hook_result::record_hook_result(Some(&error.to_string())) {
+                    eprintln!("{hook}: could not save refusal: {save}");
+                }
+            }
             ExitCode::FAILURE
         }
     }

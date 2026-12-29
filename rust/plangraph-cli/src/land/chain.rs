@@ -26,9 +26,14 @@ pub(super) enum Step {
 pub(super) const MAIN_REF: &str = "refs/remotes/origin/main";
 
 /// The object ID format required by the train chain and combination checks.
-pub(super) fn full_sha(sha: &str) -> bool {
-    sha.len() == 40
-        && sha
+pub(crate) fn full_sha(sha: &str) -> bool {
+    lowercase_hex(sha, 40)
+}
+
+/// Validate lowercase hexadecimal object names and transfer digests by width.
+pub(crate) fn lowercase_hex(value: &str, width: usize) -> bool {
+    value.len() == width
+        && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

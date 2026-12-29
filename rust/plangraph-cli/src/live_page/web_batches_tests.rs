@@ -168,7 +168,7 @@ fn a_pipeline_alarm_can_open_a_regression_on_a_done_owner() {
 
 /// Seed the local writer receipt read by the publisher.
 fn pick_receipt(root: &Path, batch_id: &str, state: &str) {
-    use pg_worker_core::run::chain_record::{write, ChainRecord, Step};
+    use pg_worker_core::run::chain_record::{write, Pick, Receipt};
 
     let run = root.join("runs/run-fixture");
     fs::create_dir_all(&run).unwrap();
@@ -180,14 +180,15 @@ fn pick_receipt(root: &Path, batch_id: &str, state: &str) {
         .to_string(),
     )
     .unwrap();
-    let record = ChainRecord::decode(Step::Pick, json!({
+    let record = serde_json::from_value::<Receipt<Pick>>(json!({
         "schema":1,"attempt":1,"batch_id":batch_id,"writer_run_id":"run-fixture",
-        "repository":REPO,"items":[{"key":"sample:BUILD","revision":1}],
+        "repository":REPO,"items":[{"key":"sample:BUILD","revision":"r1"}],
         "time":"2026-12-26T10:00:00Z","state":state,"reason":"Its prerequisites passed.",
         "wish":"sample:BUILD","card_digest":"card","brief_digest":"brief",
         "created":"2026-12-26T10:00:00Z","expires":"2026-12-26T10:00:00Z","start_given_by":"owner"
-    })).unwrap();
-    write(&run, Step::Pick, &record).unwrap();
+    }))
+    .unwrap();
+    write(root, &record).unwrap();
 }
 
 /// Use the fixture's state and scrub list without reading the host configuration.
@@ -210,7 +211,7 @@ fn publisher_env(root: &Path) -> BTreeMap<String, String> {
 fn the_live_data_publisher_reads_the_writers_chain_and_reuses_the_release_time() {
     let root = tempfile::tempdir().unwrap();
     fs::write(root.path().join("scrub"), "").unwrap();
-    pick_receipt(root.path(), "pick-fixture", "done");
+    pick_receipt(root.path(), "pick-fixture", "picked");
     let env = publisher_env(root.path());
     let mut files = Files::from([
         ("plan.json".into(), plan().to_string().into_bytes()),

@@ -335,7 +335,7 @@ fn deployment_state(args: &[String]) -> Result<serde_json::Value, String> {
                 };
                 return Err(format!("Keeper schema change is committed. {reason}. {recovery}"));
             }
-            Ok(serde_json::json!({"migration": deployment::VERSION,"startup":"verified"}))
+            Ok(serde_json::json!({"migration": deployment::LATEST,"startup":"verified"}))
         }
         _ => Err("usage: keeper-restart --deployment-state --dry-run --close-keys FILE --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE | --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE".into()),
     }

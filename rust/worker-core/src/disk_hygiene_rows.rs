@@ -6,6 +6,24 @@ pub(super) fn timed_out(error: &io::Error) -> bool {
     error.kind() == io::ErrorKind::TimedOut
 }
 
+/// Keep the report's stable reason and attach the PID and name when its owner probe failed.
+pub(super) fn hand_writer_reason(
+    inventory: &crate::disk_hygiene::HygieneInventory,
+    item: &Candidate,
+    lease: &Path,
+    skipped: &mut Vec<String>,
+) -> Option<&'static str> {
+    let reason = inventory.hand_writer_blocking_reason(&item.scope, lease, &item.nested);
+    if reason == Some("process_inventory_unreadable") {
+        skipped.push(format!(
+            "{}: {}",
+            display_path(&item.path),
+            inventory.hand_writer_inventory_error()
+        ));
+    }
+    reason
+}
+
 /// Order the candidates and ask each for its protection, measuring the targets first.
 /// Returns the rows and whether every protection read could be used.
 pub(super) fn protected_rows(
@@ -34,7 +52,15 @@ pub(super) fn protected_rows(
         let mut late = false;
         let reason = match &initial {
             Ok(inv) => item.safe(uid).err().or_else(|| {
-                let blocked = || inv.blocking_reason(&item.scope, Path::new(""), &item.nested);
+                let mut blocked = || {
+                    if item.hand_writer_original.is_some() {
+                        None
+                    } else if item.hand_writer {
+                        hand_writer_reason(inv, &item, Path::new(""), &mut report.summary.skipped)
+                    } else {
+                        inv.blocking_reason(&item.scope, Path::new(""), &item.nested)
+                    }
+                };
                 late = now() >= ranking_end;
                 if late {
                     return blocked();

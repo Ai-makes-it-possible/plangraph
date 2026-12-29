@@ -8,6 +8,8 @@ use super::{
     web_release::{self, Files},
     web_source, web_stamp, web_telemetry, Config,
 };
+#[path = "web_settings.rs"]
+mod web_settings;
 use serde::{de::IgnoredAny, Deserialize};
 use std::{
     collections::BTreeMap,
@@ -17,6 +19,8 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
+use web_settings::publish_settings;
+pub(super) use web_settings::{sync_settings, SettingsPublication};
 
 /// The element of the rendered page that holds the plan it was rendered from.
 const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
@@ -131,20 +135,8 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
         }
     }
     let mut faults = data(cfg, web, &html, &mut files)?;
-    if let Some(path) = &web.readers {
-        faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
-    }
     if !web.old {
-        web_deployment::add(&mut files);
-    }
-    let faults = faults.join("; ");
-    if faults.is_empty() {
-        alerts.clear("data");
-    } else {
-        let message = format!("plangraph web release: {faults}");
-        alerts.raise("data", &faults, &message);
-    }
-    if !web.old {
+        publish_settings(cfg, web, &mut files, &mut faults);
         web_batches::publish(
             &mut files,
             &web.env,
@@ -163,9 +155,26 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
             },
         );
     }
-    if !web.old && web.env.contains_key("PG_TOKEN_FILE") {
+    if web
+        .env
+        .get("PG_TOKEN_FILE")
+        .is_some_and(|path| !path.is_empty())
+    {
         let progress = cfg.state.with_file_name("project-no-progress.json");
         crate::owner_web::progress::publish(&progress, &web.env, &mut files);
+    }
+    if let Some(path) = &web.readers {
+        faults.extend(web_readers::add(path, &mut files).map(str::to_owned));
+    }
+    if !web.old {
+        web_deployment::add(&mut files);
+    }
+    let faults = faults.join("; ");
+    if faults.is_empty() {
+        alerts.clear("data");
+    } else {
+        let message = format!("plangraph web release: {faults}");
+        alerts.raise("data", &faults, &message);
     }
     let site = cfg.out.join("site");
     if let Some(warning) = web_release::publish(&site, &web.npm.sha, &files, &|_| Ok(()))? {
@@ -221,7 +230,15 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
     let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
-    output.status.success().then_some(output.stdout)
+    let bytes = output.status.success().then_some(output.stdout)?;
+    let mut view: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    if !view.is_object() {
+        return None;
+    }
+    if crate::settings_page::strip_inventory(&mut view) {
+        return serde_json::to_vec(&view).ok();
+    }
+    Some(bytes)
 }
 
 /// Find the same spawner in an interactive shell and in a service with a reduced PATH.
@@ -254,28 +271,38 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
             )
         }),
     )];
-    let agents = web
+    let mut private = None;
+    let mut agents = None;
+    if let Some(path) = web
         .env
         .get("HOME")
         .filter(|home| !home.is_empty())
-        .map(|home| Path::new(home).join(".local/state/plangraph/agents-view.json"));
-    if let Some(path) = agents {
+        .map(|home| Path::new(home).join(".local/state/plangraph/agents-view.json"))
+    {
         // Read here only to refuse a link and to skip a host without a list.
-        if web_source::file(&path, "agents.json")?.is_some() {
+        private = web_source::file(&path, "agents.json")?;
+        if private.is_some() {
             match published_agents(web) {
-                Some(view) => found.push(("agents.json", Some(view))),
+                Some(view) => agents = Some(view),
                 None => faults.push(
                     "agents.json: left out, pg-spawnd agents-view --publish failed".to_owned(),
                 ),
             }
         }
     }
-    match crate::settings_page::published(&cfg.export(), &cfg.out, &web.env, &found) {
+    match crate::settings_page::published(
+        &cfg.export(),
+        &cfg.out,
+        &web.env,
+        agents.as_deref(),
+        private.as_deref(),
+    ) {
         Ok(settings) => found.push(("settings.json", settings)),
         Err(reason) => faults.push(format!("settings.json: left out, {reason}")),
     }
+    found.push(("agents.json", agents));
     if let Some(path) = &web.groups {
-        found.push(("groups.json", groups_source(path)?));
+        found.push(("groups.json", web_source::groups(path)?));
     }
     for (name, path) in [
         (
@@ -331,25 +358,6 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         files.insert("telemetry.json".into(), telemetry);
     }
     Ok(faults)
-}
-
-/// Keep the groups source clock when a new release rewrites the copied bytes.
-fn groups_source(path: &Path) -> io::Result<Option<Vec<u8>>> {
-    Ok(
-        web_source::file_with_metadata(path, "groups.json")?.map(|(bytes, metadata)| {
-            let Ok(mut groups) =
-                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes)
-            else {
-                return bytes;
-            };
-            let stamp = metadata
-                .modified()
-                .ok()
-                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).timestamp());
-            groups.insert("source_modified_at".into(), serde_json::json!(stamp));
-            serde_json::Value::Object(groups).to_string().into_bytes()
-        }),
-    )
 }
 
 #[cfg(test)]

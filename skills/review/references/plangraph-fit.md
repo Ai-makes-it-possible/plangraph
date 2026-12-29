@@ -4,7 +4,7 @@
   gate requires an opened repository path. Use LSP or `pg-ctx nav <symbol|path|key>`
   in Codex and agy. Use grep for text that is not a symbol. Apply the 400-line limit.
 - Replay a fails-at-base note using its quoted pytest node IDs in the scrubbed
-  environment from `skills/batch-writer/SKILL.md` step 4. Run authorized tests for
+  environment described by the batch writer's pre-commit procedure. Run authorized tests for
   touched crates in the shared cargo target. The full suite is the pipeline's job.
 - Use [test coverage](../../test-coverage/SKILL.md) to verify affected checks.
 - Check each regression's `Class-Search:` with `pg-policy --class-search FIX_SHA`.

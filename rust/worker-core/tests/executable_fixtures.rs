@@ -303,6 +303,10 @@ fn computed_mode_is_not_a_fixture(path: &str, line: &str) -> bool {
         "worker-core/src/cargo_pool_trim.rs" => {
             line.trim() == "fs::set_permissions(dir, fs::Permissions::from_mode(mode | 0o700))?;"
         }
+        // Removing a hand writer's output gives a directory's owner access through its held descriptor.
+        "worker-core/src/hand_writer_output.rs" => {
+            line.trim() == "dir.set_permissions(fs::Permissions::from_mode(meta.mode() | 0o700))?;"
+        }
         // These tests walk non-executable subjects (a credential file, a socket directory) through modes
         // to see them refused.
         "og-memory/src/credentials.rs" => line.trim()

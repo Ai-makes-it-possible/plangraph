@@ -200,7 +200,7 @@ impl Host {
         }
         let pin = self.base_pin();
         let head = self.git(&["rev-parse", "HEAD"])?;
-        let keys = self.gate_item_keys()?;
+        let keys = crate::native_writer_scope::trailer_keys(&self.record_path, &self.brief)?;
         let gate = pg_spawnd::head_gate::Gate {
             cwd: &self.cwd,
             base: &pin,
@@ -233,25 +233,6 @@ impl Host {
         )
     }
 
-    /// Collect the brief's keys and the typed steering admissions for this run.
-    fn gate_item_keys(&self) -> Result<Vec<String>, String> {
-        let mut assigned = context::item_keys(&self.brief);
-        if self.record_path.is_file() {
-            let mut writer = crate::records::read_record_file(&self.record_path)
-                .map_err(|error| error.into_error_data().message.into_owned())?;
-            let directory = self
-                .record_path
-                .parent()
-                .ok_or("writer record directory missing")?;
-            crate::native_writer_scope::verify_request(
-                &writer,
-                &directory.join("native-request.json"),
-            )?;
-            crate::native_steer::project_admissions(directory, &mut writer)?;
-            assigned.extend(crate::native_writer_scope::admitted_keys(&writer));
-        }
-        Ok(assigned)
-    }
     /// Item-context evidence of the versioned review brief, from the writer brief and the
     /// exact diff: item keys, whole done criteria, invariants, both SHAs, the public symbols
     /// the diff adds with their first callers, and the exact-head check and session logs.
@@ -354,7 +335,10 @@ impl Host {
         pg_spawnd::batch_writer_brief::include_required_tests(&mut inventory, &required_tests)?;
         prompt.push_str(&inventory);
         let messages = self.git(&[
+            "-c",
+            pg_worker_core::writer_publish::TRAILER_SEPARATOR_CONFIG,
             "log",
+            "--no-merges",
             "--reverse",
             "--topo-order",
             "-z",

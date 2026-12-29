@@ -90,20 +90,155 @@ fn git(config: &Config, args: &[&str], deadline: Instant) -> Result<String> {
     command(cmd, deadline)
 }
 
-pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Result<Observation> {
-    let since = cursor.as_str().unwrap_or(&config.decision_base);
+/// Observe the configured decision source using the shadow's authenticated Keeper client.
+pub(super) fn decision_source(
+    config: &Config,
+    keeper: &crate::keeper_events::Client,
+    settings: &crate::site::config::Keeper,
+    cursor: Value,
+    deadline: Instant,
+) -> Result<Observation> {
+    use crate::decision_ledger::{self, Source};
+    if settings.decision_source == Source::Log {
+        return decisions(
+            config,
+            cursor,
+            settings.decision_rollback.as_ref(),
+            deadline,
+        );
+    }
+    // These events are observations. Scoped visibility is sufficient to advance over hidden rows.
+    ledger_decisions(config, cursor, deadline, |query| {
+        decision_ledger::read_response(keeper, query, "state-shadow", true)
+    })
+}
+
+/// Drain protected Git history through the import before advancing to appended rows.
+fn ledger_decisions(
+    config: &Config,
+    cursor: Value,
+    deadline: Instant,
+    read: impl Fn(&str) -> Result<Value>,
+) -> Result<Observation> {
+    let bookmark = cursor["keeper"]
+        .as_str()
+        .or_else(|| cursor.as_str())
+        .unwrap_or(&config.decision_base);
+    let mut events = Vec::new();
+    let (since, imported): (u64, String) = if let Some(seq) = bookmark.strip_prefix("keeper:") {
+        (
+            seq.parse()
+                .map_err(|_| "invalid Keeper decision bookmark")?,
+            cursor["git"]
+                .as_str()
+                .unwrap_or(&config.decision_base)
+                .to_owned(),
+        )
+    } else if sha(bookmark) {
+        let head = read("?head=1")?;
+        let imported = head["import_commit"]
+            .as_str()
+            .filter(|commit| sha(commit))
+            .ok_or("Keeper decision document did not report the import commit")?;
+        let protected = "refs/remotes/origin/main";
+        git(
+            config,
+            &["merge-base", "--is-ancestor", imported, protected],
+            deadline,
+        )?;
+        // The log may already be read through a later non-decision commit on main.
+        if git(
+            config,
+            &["merge-base", "--is-ancestor", imported, bookmark],
+            deadline,
+        )
+        .is_err()
+        {
+            let (drained, unseen, _) = decisions_through(config, bookmark, imported, deadline)?;
+            if drained != imported {
+                return Ok((drained, unseen, false));
+            }
+            events = unseen;
+        }
+        (
+            head["switch_seq"]
+                .as_u64()
+                .ok_or("Keeper decision document did not report the switch sequence")?,
+            imported.to_owned(),
+        )
+    } else {
+        return Err("invalid decision bookmark".into());
+    };
+    let reply = read(&format!("?since={since}"))?;
+    let next = reply["seq"]
+        .as_u64()
+        .filter(|seq| *seq >= since)
+        .ok_or("Keeper decision sequence moved backwards or was omitted")?;
+    let mut previous = since;
+    for row in reply["rows"]
+        .as_array()
+        .ok_or("Keeper decision changes omitted rows")?
+    {
+        let seq = row["seq"]
+            .as_u64()
+            .filter(|seq| *seq > previous && *seq <= next)
+            .ok_or("invalid sequence in Keeper decision changes")?;
+        let line = row["line"]
+            .as_str()
+            .ok_or("missing line in Keeper decision changes")?;
+        if let Some(event) = decision_event(config, &format!("keeper:{seq}"), line) {
+            events.push(event);
+        }
+        previous = seq;
+    }
+    Ok((
+        json!({"keeper":format!("keeper:{next}"), "git":imported}),
+        events,
+        false,
+    ))
+}
+
+/// Observe the decision lines introduced by protected Git commits.
+fn decisions(
+    config: &Config,
+    cursor: Value,
+    rollback: Option<&crate::site::config::DecisionRollback>,
+    deadline: Instant,
+) -> Result<Observation> {
+    let bookmark = cursor["keeper"]
+        .as_str()
+        .or_else(|| cursor.as_str())
+        .unwrap_or(&config.decision_base);
+    let since = if let Some(seq) = bookmark.strip_prefix("keeper:") {
+        let mapping = rollback.ok_or("Keeper decision bookmark requires a rollback mapping")?;
+        if seq.parse::<u64>().ok() != Some(mapping.seq) || !sha(&mapping.commit) {
+            return Err("rollback mapping must name the drained sequence and a Git commit".into());
+        }
+        &mapping.commit
+    } else {
+        bookmark
+    };
+    let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
+    decisions_through(config, since, tip.trim(), deadline)
+}
+
+/// Project at most one page of Git changes without advancing beyond the requested commit.
+fn decisions_through(
+    config: &Config,
+    since: &str,
+    tip: &str,
+    deadline: Instant,
+) -> Result<Observation> {
     if !sha(since) {
         return Err("invalid decision bookmark".into());
     }
-    let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
-    let tip = tip.trim();
     git(
         config,
         &["merge-base", "--is-ancestor", since, tip],
         deadline,
     )?;
     let range = format!("{since}..{tip}");
-    let path = "router/docs/decisions-log.md";
+    let path = crate::land::finish_row::DECISIONS_LOG;
     let commits = git(
         config,
         &[
@@ -137,26 +272,9 @@ pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Re
             .filter_map(|line| line.strip_prefix('+'))
             .filter(|line| !line.starts_with("++"))
         {
-            let words: Vec<_> = line
-                .split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
-                .collect();
-            if !words.iter().any(|word| {
-                *word == config.role
-                    || *word == config.principal
-                    || config.item_keys.iter().any(|key| word == key)
-            }) {
-                continue;
+            if let Some(event) = decision_event(config, commit, line) {
+                events.push(event);
             }
-            let kind = if words.contains(&"GO") {
-                "go"
-            } else if words.iter().any(|word| word.eq_ignore_ascii_case("grant")) {
-                "grant"
-            } else {
-                "decision"
-            };
-            let mut event = Event::new("decisions", kind, json!({"commit":commit,"line":line}));
-            event.urgent = kind == "go" || kind == "grant";
-            events.push(event);
         }
     }
     let next = commits
@@ -164,6 +282,30 @@ pub(super) fn decisions(config: &Config, cursor: Value, deadline: Instant) -> Re
         .nth(100)
         .map_or(tip, |_| commits.lines().nth(99).unwrap());
     Ok((json!(next), events, false))
+}
+
+/// Project a decision line into an event for the role, principal, or a watched item.
+fn decision_event(config: &Config, bookmark: &str, line: &str) -> Option<Event> {
+    let words: Vec<_> = line
+        .split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
+        .collect();
+    if !words.iter().any(|word| {
+        *word == config.role
+            || *word == config.principal
+            || config.item_keys.iter().any(|key| word == key)
+    }) {
+        return None;
+    }
+    let kind = if words.contains(&"GO") {
+        "go"
+    } else if words.iter().any(|word| word.eq_ignore_ascii_case("grant")) {
+        "grant"
+    } else {
+        "decision"
+    };
+    let mut event = Event::new("decisions", kind, json!({"commit":bookmark,"line":line}));
+    event.urgent = kind == "go" || kind == "grant";
+    Some(event)
 }
 
 pub(super) fn quota(config: &Config, cursor: Value) -> Result<Observation> {
@@ -189,63 +331,5 @@ pub(super) fn quota(config: &Config, cursor: Value) -> Result<Observation> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {
-        let dir = tempfile::tempdir().unwrap();
-        let config = super::super::fixture(dir.path());
-        fs::write(&config.quota, "{}").unwrap();
-        assert!(quota(&config, Value::Null).is_ok());
-        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
-        File::options()
-            .write(true)
-            .open(&config.quota)
-            .unwrap()
-            .set_modified(old)
-            .unwrap();
-        assert_eq!(
-            quota(&config, Value::Null).err().as_deref(),
-            Some("quota status is stale")
-        );
-    }
-
-    #[test]
-    fn observes_scoped_go_from_data_commits_without_a_message() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = super::super::fixture(dir.path());
-        let git = |args: &[&str]| {
-            let mut command = Command::new("git");
-            command
-                .current_dir(dir.path())
-                .args(args)
-                .env("GIT_AUTHOR_NAME", "Fixture")
-                .env("GIT_COMMITTER_NAME", "Fixture")
-                .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-                .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
-            super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
-        };
-        git(&["init", "-q"]);
-        let log = dir.path().join("router/docs/decisions-log.md");
-        fs::create_dir_all(log.parent().unwrap()).unwrap();
-        fs::write(&log, "decisions\n").unwrap();
-        git(&["add", "router/docs/decisions-log.md"]);
-        git(&["commit", "-qm", "initial"]);
-        config.decision_base = git(&["rev-parse", "HEAD"]).trim().into();
-        fs::write(
-            &log,
-            "decisions\n| D-1 | GO routing demo:A |\n| D-2 | GO another-role |\n",
-        )
-        .unwrap();
-        git(&["commit", "-qam", "two decisions"]);
-        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
-        let deadline = Instant::now() + std::time::Duration::from_secs(5);
-        let (cursor, events, _) = decisions(&config, Value::Null, deadline).unwrap();
-        assert_eq!(events.len(), 1);
-        assert_eq!(events[0].kind, "go");
-        assert!(events[0].urgent);
-        assert!(events[0].data["line"].as_str().unwrap().contains("D-1"));
-        assert!(decisions(&config, cursor, deadline).unwrap().1.is_empty());
-    }
-}
+#[path = "local_tests.rs"]
+mod tests;

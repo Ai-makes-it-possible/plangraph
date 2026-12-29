@@ -34,7 +34,7 @@ impl AutomaticDetails {
     }
 
     /// Keep one private, atomic full report under the shared cleanup lock.
-    pub(crate) fn persist(report: &mut Report, state: &Path, name: &str) -> io::Result<()> {
+    fn persist(report: &mut Report, state: &Path, name: &str) -> io::Result<()> {
         let file = state.join(name);
         let data = json!({
             "report": report,
@@ -43,6 +43,18 @@ impl AutomaticDetails {
         record_io::atomic_write_private_in_existing_dir(&file, &serde_json::to_vec(&data)?)?;
         report.automatic.file = Some(file);
         Ok(())
+    }
+
+    /// Keep a publication fault visible even when the journal already has a cleanup error.
+    pub(crate) fn publish(report: &mut Report, state: &Path, name: &str, description: &str) {
+        if let Err(error) = Self::persist(report, state, name) {
+            let fault = format!("{description} unavailable: {error}");
+            if report.error.is_some() {
+                report.skipped.insert(0, fault);
+            } else {
+                report.error = Some(fault);
+            }
+        }
     }
 }
 

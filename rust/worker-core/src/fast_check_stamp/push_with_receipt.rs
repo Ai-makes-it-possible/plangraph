@@ -177,9 +177,10 @@ impl Pending {
                 &receipt_ref_for(&self.target),
                 &self.desired.receipt,
                 &self.previous.receipt,
-                Some(&lease),
+                &[&lease],
                 &mut run,
             )
+            .map(|_| ())
         } else {
             run(&[
                 "--no-replace-objects",

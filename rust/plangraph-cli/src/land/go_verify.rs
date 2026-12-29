@@ -5,6 +5,7 @@
 //! main) and the pins compiled into this binary (the workflow definition, the expected job matrix, the
 //! operator-class paths). It binds every piece to one repository, pull request, base, head, tree,
 //! manifest, workflow run and attempt, and returns every refusal it finds, not only the first.
+pub use super::keeper_schema::KeeperSchema;
 use super::main_gh::{matrix_from_toml, MATRIX};
 use super::main_state::{Matrix, State};
 use serde::{Deserialize, Serialize};
@@ -126,13 +127,6 @@ impl Computed {
     }
 }
 
-/// The keeper schema version at the train base and at its head (`land-train keeper-schema`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct KeeperSchema {
-    pub base: u32,
-    pub head: u32,
-}
-
 /// The accepted review of the train delta, as `land-train admit` proved it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeltaAcceptance {
@@ -205,13 +199,14 @@ fn valid_d_id(id: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
 }
 
-fn migration_approved(e: &Evidence) -> bool {
+/// Check the exact train approval for the migration it must install.
+fn migration_approved(e: &Evidence, version: u32) -> bool {
     e.approvals.iter().any(|a| {
         a.repo == e.repo
             && a.pr == e.pr
             && a.head == e.head
             && valid_d_id(&a.d_id)
-            && a.migration == Some(e.keeper_schema.head)
+            && a.migration == Some(version)
     })
 }
 
@@ -320,18 +315,17 @@ fn verify_with_approval(e: &Evidence, pins: &Pins, mode: ApprovalMode) -> Vec<Re
         }
     }
     let schema = &e.keeper_schema;
-    if schema.head < schema.base {
-        out.push(no(
-            "migration_regressed",
-            format!("keeper schema goes from {} to {}", schema.base, schema.head),
-        ));
-    } else if schema.head > schema.base && !migration_approved(e) {
+    if let Some(regression) = schema.regression() {
+        out.push(no("migration_regressed", regression));
+    } else if let Some(version) = schema
+        .migration()
+        .filter(|&version| !migration_approved(e, version))
+    {
         out.push(no(
             "migration_missing",
             format!(
-                "keeper schema rises {} -> {}: the GO for this head needs `MIGRATION {}`, and the deploy is `{}`, never a plain restart",
-                schema.base, schema.head, schema.head,
-                super::keeper_schema::restart_command(schema.head)
+                "the Keeper schema rises: the GO for this head needs `MIGRATION {version}`, and the deploy is `{}`",
+                super::keeper_schema::restart_command(version)
             ),
         ));
     }

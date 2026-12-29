@@ -1,10 +1,15 @@
 //! Bind receipt reads to the writer and to controller-owned facts.
-use super::{BatchIdentity, Run};
+use super::{
+    steps::{Observation, Show},
+    BatchIdentity, Run, Slot,
+};
 use pg_worker_core::{
     hosts::names::{host_id, same_host, KnownNames},
     run::{
-        chain_record::{self, label, ChainRecord, Evidence, Step},
-        record::{run_dir, valid_item_key, valid_run_id},
+        chain_record::{
+            self, Admission, Install, Landing, LandingQueue, Outcome, Pick, Vote, Write,
+        },
+        record::{valid_item_key, valid_run_id},
         record_file::{self, ReadError},
         review_signal::is_origin_copy,
     },
@@ -73,14 +78,7 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
                 }
                 let name = base["host"].as_str().unwrap_or_default();
                 let (computer, receipts) = if matches_local(name) {
-                    let receipts = Step::ALL
-                        .into_iter()
-                        .filter_map(|step| {
-                            let mut row = chain_record::read(&path, step).ok()?;
-                            normalize_admission(&mut row, &local, matches_local);
-                            Some((step, row))
-                        })
-                        .collect();
+                    let receipts = receipts(state, &id, None, &local, matches_local);
                     (local.clone(), receipts)
                 } else {
                     if remote.contains_key(id.as_str()) {
@@ -116,20 +114,9 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
     for (id, (host, base)) in remote {
         // A retained writer record takes precedence over a fetched copy of it.
         runs.entry(id.to_owned()).or_insert_with(|| {
-            let path = run_dir(state, id).expect("validated writer run ID");
-            let receipts = Step::ALL
-                .into_iter()
-                .filter_map(|step| {
-                    let mut row = if step.controller_owned() {
-                        chain_record::read(&path, step).ok()
-                    } else {
-                        let digest = base["chain"][step.file()].as_str()?;
-                        chain_record::read_fetched(&path, step, digest).ok()
-                    }?;
-                    normalize_admission(&mut row, host, |name| same_host(name, host, known));
-                    Some((step, row))
-                })
-                .collect();
+            let receipts = receipts(state, id, Some(host), host, |name| {
+                same_host(name, host, known)
+            });
             Run {
                 id: id.into(),
                 computer: host.into(),
@@ -145,13 +132,67 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
     }
 }
 
-/// Keep the receipt on its verified writer when the admission used another name for it.
-fn normalize_admission(row: &mut ChainRecord, computer: &str, matches: impl Fn(&str) -> bool) {
-    if let Evidence::Admission(admission) = &mut row.evidence {
-        if matches(&admission.computer) {
-            computer.clone_into(&mut admission.computer);
+/// Use the producer's reader for each step and admit remote writer data only from its owner.
+fn receipts(
+    state: &Path,
+    run: &str,
+    owner: Option<&str>,
+    computer: &str,
+    matches: impl Fn(&str) -> bool,
+) -> Vec<(Slot, Observation)> {
+    let writer = Writer { state, run, owner };
+    let controller = Writer {
+        owner: None,
+        ..writer
+    };
+    let mut rows: Vec<_> = [
+        writer.read::<Pick>(),
+        writer.read::<Admission>(),
+        writer.read::<Write>(),
+        writer.read::<Vote>(),
+        writer.read::<Landing>(),
+        writer.read::<Install>(),
+        controller.read::<Outcome>(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(|mut row| {
+        if let Some(name) = row.writer.as_mut().filter(|name| matches(name)) {
+            computer.clone_into(name);
         }
+        (Slot::Stage(row.milestone.step), row)
+    })
+    .collect();
+    if let Some(row) = controller.read::<LandingQueue>() {
+        rows.push((Slot::Queue, row));
     }
+    rows
+}
+
+struct Writer<'a> {
+    state: &'a Path,
+    run: &'a str,
+    owner: Option<&'a str>,
+}
+
+impl Writer<'_> {
+    /// Read a typed receipt from the local producer or through the owner transport.
+    fn read<T: Show>(&self) -> Option<Observation> {
+        let receipt = match self.owner {
+            Some(owner) => chain_record::read_fetched(self.state, self.run, owner),
+            None => chain_record::read(self.state, self.run),
+        };
+        receipt.ok().flatten().map(Observation::from_receipt::<T>)
+    }
+}
+
+/// Retain bounded labels suitable for a public batch or computer name.
+fn label(text: &str, limit: usize) -> bool {
+    (1..=limit).contains(&text.len())
+        && text.as_bytes()[0].is_ascii_alphanumeric()
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
 /// A remote receipt's provenance is the authenticated host map, never a host field in a local copy.

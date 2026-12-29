@@ -64,15 +64,21 @@ pub(super) fn health(
                     .filter(|&version| version > 0)
                     .ok_or("keeper health omits its applied schema version")?;
                 let expected = expected()?;
-                if actually == u64::from(expected) {
+                let latest = if expected == crate::keeper_deployment_schema::VERSION {
+                    crate::keeper_deployment_schema::LATEST
+                } else {
+                    expected
+                };
+                if (u64::from(expected)..=u64::from(latest)).contains(&actually) {
                     return Ok((Vec::new(), 0));
                 }
                 let mut signal = Signal::new(
                     "schema-mismatch",
                     Severity::Urgent,
-                    "keeper health reports a schema version different from this CLI",
+                    "keeper health reports a schema version outside this CLI's supported range",
                 );
-                signal.evidence = json!({"expected": expected, "actual": actually});
+                signal.evidence =
+                    json!({"expected": expected, "latest": latest, "actual": actually});
                 signal
             }
         },

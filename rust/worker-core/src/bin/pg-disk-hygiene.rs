@@ -19,10 +19,6 @@ mod transient_units;
 #[path = "pg_disk_hygiene/copies.rs"]
 mod copies;
 
-#[cfg(target_os = "linux")]
-#[path = "pg_disk_hygiene/pressure.rs"]
-mod pressure;
-
 #[cfg(any(windows, test))]
 #[path = "pg_disk_hygiene/windows.rs"]
 mod windows_hygiene;
@@ -45,7 +41,7 @@ use pg_worker_core::{
 };
 
 #[cfg(target_os = "linux")]
-/// Run cleanup using the site's process inventory scope.
+/// Run cleanup only after loading the writer roots that bound the pass.
 fn execute(
     args: &[String],
     state: &Path,
@@ -56,6 +52,7 @@ fn execute(
         .map(PathBuf::from)
         .ok_or_else(|| io::Error::other("HOME unset"))?;
     let units = sweep_facts::systemd_user_dir()?;
+    let writer_roots = pg_worker_core::automatic_reap::hand_writer_roots()?;
     execute_with(
         args,
         release::ReleasePolicy::configured(),
@@ -63,7 +60,7 @@ fn execute(
         &home,
         &units,
         work_disks::configured_mounts(),
-        &pg_worker_core::automatic_reap::hand_writer_roots(),
+        &writer_roots,
         budget,
         started,
         disk_runtime::hygiene_cleanup_references,
@@ -101,7 +98,7 @@ fn run() -> io::Result<()> {
         });
     }
     if env::args().skip(1).eq(["--sample-pressure".to_owned()]) {
-        return pressure::tick();
+        return pg_worker_core::disk_pressure_tick::tick();
     }
     let mut budget = Budget::new(Instant::now(), &Instant::now);
     let (pass_for, grace) = hygiene_watchdog::times(budget.pass_for);
@@ -179,6 +176,9 @@ mod protection_tests;
 #[path = "pg_disk_hygiene/review_cache_tests.rs"]
 mod review_cache_tests;
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "pg_disk_hygiene/hand_writer_tests.rs"]
+mod hand_writer_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "pg_disk_hygiene/linux_pass_tests.rs"]
 mod tests;

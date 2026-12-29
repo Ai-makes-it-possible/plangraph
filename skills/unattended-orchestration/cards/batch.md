@@ -1,44 +1,28 @@
 # Batch
 
-Role: the batch-mode orchestrator and its writers. One strong writer takes several related
-cards, starts an independent reviewer on its head and fixes findings in the same session.
-The orchestrator returns each batch head for its own pull request to main.
+Follow [phase-batch orchestration](../../phase-batch-orchestration/SKILL.md), the [batch writer](../../batch-writer/SKILL.md) and the D-7786 model fallback in AGENTS.md.
 
-R-batch-01: Give one strong writer a package of 5 to 20 related cards with disjoint write sets, in one worktree at the fetched origin default head; it owns code, tests, fixes and the PR end to end.
-  Never split related ready items across writers, for any agent type; a batch of one is right only when no related item is ready.
-  Follow AGENTS.md for writer admission at the quota ceiling. Single-task (`piecewise`) runs follow the worker card.
-  Launch with the agent-neutral writer driver (today plan-order `bin/writer.sh NAME WORKTREE BRIEF`; the spawner route picks the leg).
-  (why: one context per change set avoids per-card handoffs and cold restarts; source: routing DECISIONS 3.56 (1) D-6357, plangraph:BATCH-PORT-WRITER-DRIVER, LE-BATCH-DRIVER-SINGLE-AGENT)
-R-batch-02: Every brief names the goal, Plan-Item keys, scope files, checks, commit trailers, round cap and status file ending `<NAME> DONE`.
-  (why: fixed fields let the driver check completion; source: briefs-0511/SKILLMODES-1.md, plangraph:BATCH-PORT-WRITER-DRIVER)
-R-batch-03: Run fast checks on the exact head before review; require its fast-checks stamp before starting the seat.
-  (why: review and CI must not find gate failures first; source: plan-order/bin/fast-checks.sh and review.sh)
-R-batch-04: Start an other-family review with repository access on the exact head, fix confirmed HIGH/MED findings and repeat while progress permits.
-  Native admission: `rust/pg-spawnd/src/round_progress.rs` records confirmed HIGH+MED per writer round.
-  Stop rule (one owner): 3 rounds in a row that bring the count no lower than the best so far refuse the next writer with `no_progress`;
-  from round 3 on a count still above half of the round-1 count refuses with `slow_progress`; round 9 always refuses with `round_cap`.
-  See `docs/SPAWNER.md` for verdict-file binding and the single narrow fix exception.
-  At the cap, close the PR unmerged and have the strongest available planner define slices <=800 changed lines (excluding Cargo.lock and generated files) with all open findings verbatim.
-  Exception: one or two confirmed MED findings with clear fixes permit one narrow fix round. A HIGH, three or more MED, or a second miss closes and replans.
-  (why: an in-session fix loop avoids relaunch cost; source: routing DECISIONS 3.35, D-5909, D-5927, D-5964)
-R-batch-05: Follow AGENTS.md for review order and exclude every writer family of the diff.
-  The writer runs them itself with the agent-neutral review command `plangraph review` (plangraph:REVIEW-CMD) as its REVIEW_CMD;
-  it spawns role review with every writer family excluded in a no-remote checkout.
-  Credential, auth, access and secrets reviews require witnessed review. Every verdict names the exact head.
-  Scripts and rules name the role, never one agent (review.sh, writer.sh).
-  (why: independent review uses separate quota; source: AGENTS.md, Branches and landing)
-R-batch-06: Use `VERDICT: ACCEPT` or `VERDICT: REQUEST_CHANGES` for writer reviews, naming the full head sha in the review.
-  Never translate a reviewer's verdict yourself.
-  (why: bind review evidence to the head it covers; source: plangraph:BATCH-PORT-WRITER-DRIVER)
+R-batch-01: Form and assign the batch under phase-batch orchestration.
+  (why: the chain step determines the roster; source: skills/phase-batch-orchestration/SKILL.md)
+R-batch-02: Render the brief and run values from the batch-writer skill.
+  (why: fixed fields let the driver check completion; source: skills/batch-writer/SKILL.md)
+R-batch-03: Use the batch-writer gates.
+  (why: check the candidate before accepting it; source: skills/batch-writer/SKILL.md)
+R-batch-04: Follow the [batch-writer repair limit](../../batch-writer/SKILL.md#when-all-items-are-committed).
+  (why: the coordinator owns the repair limit; source: skills/batch-writer/SKILL.md)
+R-batch-05: Use `plangraph review` for the review of a new head.
+  `plangraph land-train review-queued` only repeats the counted review of an accepted, queued head whose review stopped counting.
+  (why: the repeat needs the ticket of a queued head; source: rust/plangraph-cli/src/land/review_retry.rs)
+R-batch-06: Use the review skill's exact-head verdict format.
+  (why: bind review evidence to the head it covers; source: skills/review/SKILL.md)
 R-batch-07: Admit runs only with at least 5 GB free on `/` on every host; stop running writers at 2 GB free, with no percentage threshold.
   Share one Cargo dependency cache per host; each concurrent run gets its own target for its final binaries.
   The run removes its target at its end; the disk guard deletes idle ones.
   (why: full disks, and shared binaries failed parallel tests; source: D-5946, plangraph:LE-WORKTREE-CARGO-TARGET-FILLS-DISK)
-R-batch-08: Place writers through spawner host admission and overflow using free RAM and disk, trying dell first; never use a host-local launcher.
+R-batch-08: Place writers through spawner host admission and overflow using free RAM and disk.
   (why: a local launch left a free host idle; source: routing DECISIONS 7.1, plangraph:LE-PLAN-ORDER-WRITERS-BYPASS-HOST-PLACEMENT)
-R-batch-09: Hand off each batch for its own PR to main with accepted keeper-bound reviews and green fast gates.
-  Record every part's review run ID. Follow AGENTS.md for merge queue admission and let required queue checks govern landing.
-  (why: independent pull requests keep moving when a batch fails; source: AGENTS.md, Branches and landing)
+R-batch-09: Land with the phase-batch orchestration skill.
+  (why: one owner keeps the chain's evidence; source: skills/phase-batch-orchestration/SKILL.md)
 R-batch-10: Bind keeper close evidence to the PR, full head sha, each part's keeper-bound review run and CI result. Keep the rule 3.17 block where a GO row requires it.
   Its exact format is `PLAN <keeper key> conforms=yes|no deviations=<text|none>`; `conforms=no` requires stated deviations.
   Follow AGENTS.md for planned additions to guarded lists. Gate/workflow edits (GATE_PATHS in tools/ci_commit_gate.py) carry D-7658 in the Gate-Edit trailer only when the vote
@@ -49,26 +33,21 @@ R-batch-10: Bind keeper close evidence to the PR, full head sha, each part's kee
 R-batch-11: Record every incident or workaround in the same beat: every session, router included, sends plan-order one line `LESSON <what> <evidence>`.
   plan-order attaches it to an existing LE item or defines a new one, names its writer run and starts the fix.
   (why: unrecorded lessons repeat; one converter keeps one item per root cause; source: routing DECISIONS 2.12 D-5852, 3.56 (2) D-6357)
-R-batch-12: After merge, close merged items with GO and review evidence; sweep their branches and clean, idle worktrees using a restore list.
-  Preserve dirty trees, unpushed work and live or unit-referenced worktrees.
-  (why: stale worktrees waste disk and obscure live work; source: plangraph:MERGED-WORKTREE-BRANCH-SWEEP, LE-CLOSE-MERGED-AFTER-BATCH-MERGE)
+R-batch-12: Verify live proof and clean idle worktrees under phase-batch orchestration.
+  (why: the recorded proof governs close; source: skills/phase-batch-orchestration/SKILL.md)
 
 R-batch-16: Facts first: the brief carries the measured cause, the done criteria and the files; an unknown cause gets a short research run before the writer, never inside it.
   (why: writers that researched causes themselves spent most of their tokens on it; source: 2026-12-05 Opus package runs, measured briefs)
-R-batch-17: Review each PR under the applicable seat policy. The owner handles all findings in the same round.
-  Re-review only the delta since the last reviewed head. Reuse a stored pass for unchanged reviewed blobs after a rebase, main-only merge or `.docs-map` union.
-  (why: 509 of 1419 reviews were repeats of failed or stale ones; source: plangraph PR #1349, D-7171, plangraph:EVIDENCE-SURVIVES-CLEAN-REBASE)
-R-batch-18: The writer finishes the package, has its head reviewed through REVIEW_CMD, fixes the findings, then runs the affected tests and lints on a connected host and reports;
-  the report quotes the summary lines. Run required CI through the production pull request and the merge queue.
-  (why: writers without tests and hand-started seats were the slowest steps; source: plangraph:WRITERS-COMPILE-AND-TEST-BEFORE-REPORT, plangraph PR #1356 host-run)
+R-batch-17: Use the batch-writer review policy for prior coverage and deltas.
+  (why: unchanged reviewed blobs retain coverage; source: skills/batch-writer/SKILL.md)
+R-batch-18: Quote writer gate summaries and run the required landing CI.
+  (why: receipts carry exact gate results; source: skills/batch-writer/SKILL.md, skills/phase-batch-orchestration/SKILL.md)
 R-batch-19: Route writers and seats by measured success (share of runs ending with a commit and passing tests, per leg), not price; no hand pins, and a pin keeps the route's fallthrough.
   (why: 70% of runs were pinned; pinned writers died silently on a 429; source: plangraph PR #1359, route-shadow report)
 R-batch-20: A broken tool is the first priority: it gets an owner in the same pass and the briefs carry the workaround; every run's end reaches the session that spawned it.
   (why: a broken wait and an unread inbox cost 9 hours; source: plangraph PRs #1355, spawner parent-inbox)
-R-batch-21: Queue independent pull requests when ready and let GitHub merge them automatically when green.
-  Drop a red pull request from the queue and fix it on its own branch. Use `plangraph land-train finish --apply` for the keeper close after rollout.
-  Claim a package once at its start.
-  (why: ready pull requests proceed while other branches are fixed; source: AGENTS.md, Branches and landing)
+R-batch-21: Use phase-batch orchestration for claims, queue and closure.
+  (why: keeper proof follows the chain; source: skills/phase-batch-orchestration/SKILL.md)
 
 ## Port to code
 
@@ -93,10 +72,7 @@ already ship. When a port lands and enforces the rule, replace its procedure wit
 | R-batch-20 | spawner parent-inbox delivery, CI-WAIT-RETURNS-WHEN-CI-ENDS |
 | R-batch-21 | AGENTS.md, Branches and landing, plangraph PR #1355 (land-train finish) |
 
-R-batch-13: Start batches from green main and hold ordinary queue admissions while
-  main's latest tests run is not completed green on its tip. Only a GO row naming
-  the exact head and `EXCEPTION:main-red-fix` waives the freeze for a repair pull
-  request. The repair still needs its own full green CI and reviews. Trial runner
+R-batch-13: Use phase-batch orchestration for the red-main hold and its repair exception. Trial runner
   variables on a non-main branch with a full green workflow_dispatch run first,
   and record that run, head and labels in the D-row before switching runners.
   See docs/ci-parallel.md for the runner trial procedure.
@@ -108,7 +84,7 @@ R-batch-14: Every writer commit fixing or implementing keeper items carries one
   --item-text PART.txt`; CI reads the PR title/body from the GitHub event.
   Coverage policy: `rust/pg-policy/src/plan_items.rs`, called by `tools/ci_commit_gate.py`.
   (why: parent-only trailers prevent close-merged proof; source: D-6054)
-R-batch-15: Before plan-order sends DONE, run `pg close-merged KEY GO-D-ID`
-  without `--apply` for every item being reported DONE. Require a proposed transition
-  to done. On refusal report the key and exact refusal reason.
+R-batch-15: Preview `pg close-merged KEY GO-D-ID` without `--apply` before reporting an item DONE.
+  An item without a `Live:` clause may close with a valid `no deploy needed:` declaration or a docs-only landed diff.
+  Other items need live proof. Require a proposed transition to done and report the key and exact reason on refusal.
   (why: merged fixes need verifiable keeper evidence; source: D-6054)

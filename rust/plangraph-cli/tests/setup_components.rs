@@ -260,3 +260,131 @@ fn unknown_host_does_not_touch_home() {
         }
     }
 }
+
+/// Prepare a keeper with verified rename evidence and discoverable local quota data.
+fn telemetry_fixture() -> Fixture {
+    let fixture = Fixture::new();
+    fixture.registry("fixture", true, false);
+    fs::create_dir_all(fixture.home.join("code/plangraph")).unwrap();
+    let config = fixture.home.join(".config/plangraph");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("throughput.env"),
+        "PLANGRAPH_THROUGHPUT_REPO=Former/Repo\nPLANGRAPH_THROUGHPUT_PROJECT=operator\n",
+    )
+    .unwrap();
+    let quota = fixture.home.join(".omniroute");
+    fs::create_dir(&quota).unwrap();
+    rusqlite::Connection::open(quota.join("storage.sqlite"))
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE quota_snapshots(id,provider,connection_id,window_key,
+            remaining_percentage,is_exhausted,next_reset_at,created_at);",
+        )
+        .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        fixture.bin.join("git"),
+        "#!/bin/sh\nprintf '%s\\n' https://github.com/fixture/repo.git\n",
+    );
+    pg_worker_core::executable_test_support::write_executable(
+        fixture.bin.join("gh"),
+        "#!/bin/sh\nprintf '%s\\n' '{\"data\":{\"repository\":{\"nameWithOwner\":\"Fixture/Repo\"}}}'\n",
+    );
+    fixture
+}
+
+/// Check and dry run expose distinct actions and leave every settings file untouched.
+#[test]
+fn telemetry_setup_check_and_dry_run_write_nothing() {
+    let fixture = telemetry_fixture();
+    let before = snapshot(&fixture.home);
+    let check = fixture.run(&["check", "--component", "telemetry"], None, 1);
+    row(&check, "telemetry PLANGRAPH_THROUGHPUT_REPO renamed");
+    row(&check, "telemetry PLANGRAPH_THROUGHPUT_RUNS missing");
+    assert_eq!(snapshot(&fixture.home), before);
+    let dry = fixture.run(&["apply", "--component", "telemetry", "--dry-run"], None, 0);
+    row(
+        &dry,
+        "telemetry PLANGRAPH_THROUGHPUT_REPO would-repair-rename",
+    );
+    row(&dry, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR would-add");
+    assert_eq!(snapshot(&fixture.home), before);
+}
+
+/// Apply refreshes all configured units through the installed setup command.
+#[test]
+fn telemetry_setup_apply_preserves_operator_settings() {
+    let fixture = telemetry_fixture();
+    let rows = fixture.run(&["apply", "--component", "telemetry"], None, 0);
+    row(&rows, "telemetry PLANGRAPH_THROUGHPUT_REPO repaired-rename");
+    row(&rows, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
+    let path = fixture.home.join(".config/plangraph/throughput.env");
+    let installed = fs::read_to_string(&path).unwrap();
+    assert!(installed.contains("PLANGRAPH_THROUGHPUT_PROJECT=operator\n"));
+    assert!(installed.contains("PLANGRAPH_THROUGHPUT_FORMER_REPO=\"Former/Repo\""));
+    let check = fixture.run(&["check", "--component", "telemetry"], None, 0);
+    row(&check, "telemetry PLANGRAPH_THROUGHPUT_REPO ok");
+    assert_eq!(fs::read_to_string(&path).unwrap(), installed);
+
+    let operator_spelling = installed.replace("REPO=\"fixture/repo\"", "REPO=\"Fixture/Repo\"");
+    fs::write(&path, &operator_spelling).unwrap();
+    let rows = fixture.run(&["apply", "--component", "telemetry"], None, 0);
+    row(&rows, "telemetry PLANGRAPH_THROUGHPUT_REPO ok");
+    assert_eq!(fs::read_to_string(path).unwrap(), operator_spelling);
+}
+
+/// An invalid weekly file still leaves the collector's rows visible in the setup result.
+#[test]
+fn telemetry_setup_keeps_successful_rows_on_invalid_encoding() {
+    let fixture = telemetry_fixture();
+    let weekly = fixture.home.join(".config/plangraph/five-numbers.env");
+    fs::write(&weekly, [0xff]).unwrap();
+    let rows = fixture.run(&["apply", "--component", "telemetry"], None, 2);
+    row(&rows, "telemetry PLANGRAPH_THROUGHPUT_REPO repaired-rename");
+    row(&rows, "telemetry five-numbers.env invalid-encoding");
+    assert_eq!(fs::read(weekly).unwrap(), [0xff]);
+}
+
+/// With no usable origin or stored repository, setup only prepares the weekly settings.
+#[test]
+fn telemetry_setup_withholds_unusable_collector_file() {
+    let fixture = telemetry_fixture();
+    let collector = fixture.home.join(".config/plangraph/throughput.env");
+    fs::remove_file(&collector).unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        fixture.bin.join("git"),
+        "#!/bin/sh\nexit 1\n",
+    );
+    let rows = fixture.run(&["apply", "--component", "telemetry"], None, 1);
+    row(
+        &rows,
+        "telemetry PLANGRAPH_THROUGHPUT_REPO checkout-origin-unavailable",
+    );
+    row(&rows, "telemetry PLANGRAPH_WEEKLY_EVIDENCE_DIR added");
+    assert!(!collector.exists());
+
+    let path = std::env::join_paths(
+        std::iter::once(fixture.bin.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    let install = std::process::Command::new(env!("CARGO_BIN_EXE_host-sync"))
+        .env("HOME", &fixture.home)
+        .env("PATH", path)
+        .env_remove("XDG_STATE_HOME")
+        .args(["--install-env", "throughput"])
+        .output()
+        .unwrap();
+    assert!(!install.status.success(), "{install:?}");
+    let stderr = String::from_utf8_lossy(&install.stderr);
+    assert!(
+        stderr.contains(&format!(
+            "cannot read origin in {}",
+            fixture.home.join("code/plangraph").display()
+        )),
+        "{stderr}"
+    );
+}
+
+#[path = "setup_components/telemetry_origin.rs"]
+mod telemetry_origin;

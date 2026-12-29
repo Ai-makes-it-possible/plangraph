@@ -1,0 +1,1 @@
+- Keep Telemetry styles stable across ranges and groupings, distinguish isolated readings in plots and legends, and use the Telemetry palette for project-only series. Show exhausted disk allowances on Now.

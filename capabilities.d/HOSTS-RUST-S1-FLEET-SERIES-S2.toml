@@ -1,2 +1,5 @@
 ["pg-fleet-series sample"]
 documentation = "docs/fleet-series.md"
+
+["pg-fleet-series --version"]
+documentation = "docs/fleet-series.md"

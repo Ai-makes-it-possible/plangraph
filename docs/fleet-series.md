@@ -12,6 +12,8 @@ Lost sessions require adjacent reachable samples with an increasing OOM counter.
 Terminal runs get a host-specific `oom_kill_delta` when both ends are covered.
 The same observations feed the [placement request](feeder-decision-evidence.md#placement-report).
 Host-sync installs the timer on hosts with the `worker` or `wsl` deployment role.
+Its rollout probe uses `pg-fleet-series --version`, which prints the binary name
+and version without reading or writing host state.
 Check that `systemctl --user is-active pg-fleet-series.timer` succeeds and that
 the newest row in this host's history is reachable and at most 120 seconds old.
 

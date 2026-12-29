@@ -90,7 +90,7 @@ fn a_host_behind_windows_is_asked_through_the_step_runner_of_its_wsl_distributio
         plan,
         json!({"cwd":"/srv/tree of it/src","env_file":"/srv/worker/plangraph.env",
             "host_env_defaults":true,"steps":[{
-                "argv":["/proc/self/exe","agents-view","--json","--local","--state","/srv/worker state"],
+                "argv":["/proc/self/exe","agents-view","--json","--local","--settings-receipts","--state","/srv/worker state"],
                 "env":{"PLANGRAPH_AGENTS_TIMEOUT_S":"7",
                     "PATH":"/srv/worker/.local/bin:/usr/bin:/bin"}}]})
     );
@@ -220,11 +220,33 @@ fn a_host_without_a_wsl_distribution_gets_one_shell_line() {
     let (view, _) = collect(home.path(), &recording(home.path()), &entry, &[]);
     assert_eq!(view["hosts"][1]["readable"], true, "{view}");
     let line = "cd '/srv/tree' && set -a && . '/srv/far.env' && set +a && \
-                PLANGRAPH_AGENTS_TIMEOUT_S=7 pg-spawnd agents-view --json --local \
+                PLANGRAPH_AGENTS_TIMEOUT_S=7 pg-spawnd agents-view --json --local --settings-receipts \
                 --state '/srv/state'";
     let expected = [&SSH_OPTIONS[..], &["far.invalid", line][..]].concat();
     assert_eq!(argv(home.path()), expected);
     assert_eq!(fs::read(home.path().join("stdin")).unwrap(), b"");
+}
+
+#[test]
+fn old_peers_still_answer_without_the_private_option() {
+    let answer = json!({"hosts":[{"readable":true,"agents":[],"resources":{}}]});
+    let script = format!(
+        r#"case "$*" in *wsl.exe*) request=$(cat);; *) request=$*;; esac
+case "$request" in
+  *--settings-receipts*) printf 'unknown or duplicate flag\n' >&2; exit 2;;
+esac
+printf '%s' '{answer}'"#
+    );
+    for distro in [Value::Null, json!("Ubuntu")] {
+        let home = tempfile::tempdir().unwrap();
+        let entry = json!({"ssh":"far.invalid","spawner_src":"/srv/tree","wsl_distro":distro});
+        let (view, _) = collect(home.path(), &script, &entry, &["--write"]);
+        assert_eq!(view["hosts"][1]["readable"], true, "{view}");
+        let stored =
+            fs::read_to_string(home.path().join(".local/state/plangraph/agents-view.json"))
+                .unwrap();
+        assert!(!stored.contains("settings_loads"));
+    }
 }
 
 /// The Windows shell joins the words, so the helper refuses a guest PATH with a space.

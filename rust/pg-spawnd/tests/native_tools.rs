@@ -4,13 +4,39 @@
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
-use std::{fs, os::unix::fs::PermissionsExt, process::Command};
+use pg_worker_core::executable_test_support::write_executable;
+use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command};
 
+/// Give lane admission real Git while the tool probe sees only the fixture tools.
+fn launch_environment<'a>(command: &'a mut Command, fixture: &Path) -> &'a mut Command {
+    let binary = fixture.join("spawnd-shim");
+    write_executable(
+        &binary,
+        "#!/bin/sh\nif [ \"$1\" = lane-admit ]; then export PATH=\"$ADMISSION_PATH\"; fi\nexec \"$REAL_NATIVE_BINARY\" \"$@\"\n",
+    );
+    command
+        .env("NATIVE_BINARY", binary)
+        .env("REAL_NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env("ADMISSION_PATH", std::env::var_os("PATH").unwrap())
+        .env_remove("PLANGRAPH_SPAWN_ITEM")
+        .env_remove("PG_URL")
+}
+
+/// Fill the probe's prompt with an explicit assignment before evaluating the fixture.
+fn launch_script(script: &str) -> String {
+    script.replace(
+        "prompt='unused'",
+        "prompt='Plan item: demo:NATIVE-TOOLS-FIXTURE'",
+    )
+}
+
+/// A launch with an item reaches tool admission before a record can be created.
 #[test]
 fn native_spawn_refuses_each_missing_tool_before_record_creation() {
     let dir = std::env::temp_dir().join(format!("native-tools-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let python = test_python::command()
         .args(["-c", "import sys; print(sys.executable)"])
         .output()
@@ -28,17 +54,17 @@ fn native_spawn_refuses_each_missing_tool_before_record_creation() {
                 );
             }
         }
-        let out = Command::new(python.trim())
-            .current_dir(&root)
+        let out = launch_environment(&mut Command::new(python.trim()), &dir)
+            .current_dir(repo.path())
             .env("PYTHONPATH", root.join("src"))
             .env("PATH", &bin)
             // harness_path adds ~/.cargo/bin and ~/.local/bin when a tool is absent from
             // PATH; an empty HOME keeps the result independent of the host's installs.
             .env("HOME", &dir)
             .env_remove("NVM_DIR")
-            .env("NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
             .env("MISSING", missing)
-            .args(["-c", r#"
+            .arg("-c")
+            .arg(launch_script(r#"
 import asyncio, os
 from unittest.mock import patch
 from pathlib import Path
@@ -57,7 +83,7 @@ async def check():
         save.assert_not_called()
         path.assert_not_called()
 asyncio.run(check())
-"#])
+"#))
             .output()
             .unwrap();
         assert!(
@@ -105,9 +131,11 @@ fn native_tools_record_absolute_paths_and_refuse_nonexecutables() {
     );
 }
 
+/// A launch with an item records a sandbox probe refusal before worktree creation.
 #[test]
 fn native_spawn_refuses_a_failed_sandbox_probe_before_worktree_creation() {
     let tmp = tempfile::tempdir().unwrap();
+    let repo = pg_worker_core::git_test_support::main_checkout();
     let bin = tmp.path().join("bin");
     fs::create_dir(&bin).unwrap();
     for tool in ["cargo", "git", "codex"] {
@@ -119,12 +147,12 @@ fn native_spawn_refuses_a_failed_sandbox_probe_before_worktree_creation() {
         };
         pg_worker_core::executable_test_support::write_executable(&path, body);
     }
-    let out = test_python::command()
-        .current_dir(tmp.path())
+    let out = launch_environment(&mut test_python::command(), tmp.path())
+        .current_dir(repo.path())
         .env("HOME", tmp.path())
         .env("PATH", &bin)
-        .env("NATIVE_BINARY", env!("CARGO_BIN_EXE_pg-spawnd"))
-        .args(["-c", r#"
+        .arg("-c")
+        .arg(launch_script(r#"
 import asyncio, os
 from pathlib import Path
 from unittest.mock import patch
@@ -142,7 +170,7 @@ async def check():
     assert service.result(denied['run_id'])['reason'] == denied['reason']
     assert not service.tasks and not list(service.state.rglob('native-request.json'))
 asyncio.run(check())
-"#])
+"#))
         .output()
         .unwrap();
     assert!(

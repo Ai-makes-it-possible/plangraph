@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LE-READY-ACK-TEST-READS-HOST-STATE": {
+      "outcome": "Carry the ready-ack hard-cap regression into a watchdog test whose state is completely fixture-owned.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/restart/context_watch/decide.rs",
+        "rust/pg-spawnd/tests/fleet_launch/watchdog.rs",
+        "rust/pg-spawnd/src/session/restart/card.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/restart/context_watch/tests.rs",
+        "docs/watchdog-migration.md",
+        "changelog.d/LE-READY-ACK-TEST-READS-HOST-STATE.md",
+        "capabilities.d/LE-READY-ACK-TEST-READS-HOST-STATE.toml",
+        "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/lifecycle_tests.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib ready_ack_hard_cap_status_uses_the_watchdog_fixture_only",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

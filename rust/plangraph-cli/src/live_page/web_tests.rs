@@ -15,6 +15,10 @@ mod build;
 mod deployment_release;
 #[path = "web_jail_tests.rs"]
 mod jail;
+#[path = "web_owner_release_tests.rs"]
+mod owner_release;
+#[path = "web_settings_receipts_tests.rs"]
+mod settings_receipts;
 #[path = "web_data_tests.rs"]
 mod switch;
 #[path = "web_telemetry_release_tests.rs"]

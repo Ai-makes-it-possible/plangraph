@@ -52,7 +52,7 @@ fn non_empty(key: &str) -> Option<OsString> {
     env::var_os(key).filter(|value| !value.is_empty())
 }
 
-fn candidates(home: &Path) -> io::Result<Vec<PathBuf>> {
+pub(super) fn candidates(home: &Path) -> io::Result<Vec<PathBuf>> {
     if let Some(path) = non_empty("QUOTA_SNAPSHOT_DB") {
         return Ok(vec![path.into()]);
     }
@@ -71,7 +71,7 @@ fn candidates(home: &Path) -> io::Result<Vec<PathBuf>> {
     ])
 }
 
-fn readable(path: &Path) -> bool {
+pub(super) fn readable(path: &Path) -> bool {
     path.is_file()
         && Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
             .is_ok_and(|db| {

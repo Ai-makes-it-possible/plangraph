@@ -8,7 +8,7 @@
 
 ## Objective
 
-A tree of who started whom, also across computers, and for each waiting agent what it waits for.
+The closed Who started whom section below the Now cards gives the number of trees and warnings. Open it to see who started whom across computers and what each waiting agent waits for.
 
 ## Decision sources
 
