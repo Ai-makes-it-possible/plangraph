@@ -310,3 +310,29 @@ fn hand_writer_idle_keeps_output_when_pulls_are_unavailable() {
     assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
     kept(&report, &clone, "PR lookup unavailable");
 }
+
+/// An interrupted root listing blocks approval because the clone inventory is incomplete.
+#[test]
+fn hand_writer_root_iterator_failure_blocks_approval() {
+    let fixture = Fixture::new();
+    let cleanup = fixture.cleanup(&|_, _| panic!("must skip before probing processes"));
+    let pass = hand_writer::Pass {
+        cleanup: &cleanup,
+        pulls: &|_, _, _| panic!("must skip before probing PRs"),
+        config: None,
+        apply: false,
+        allow_local_origins: false,
+        now: SystemTime::now(),
+    };
+    let root = &fixture.roots[0];
+    let mut report = Report::default();
+    if let Err(error) = pass.inspect_entries(
+        root,
+        Mode::TargetsOnly,
+        &mut report,
+        [Err(io::Error::from_raw_os_error(libc::EIO))],
+    ) {
+        keep(&mut report, root, error);
+    }
+    assert!(report.automatic.blocking_error.is_some(), "{report:?}");
+}

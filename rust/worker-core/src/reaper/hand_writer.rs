@@ -40,8 +40,10 @@ fn candidate_unavailable(context: &'static str, source: io::Error) -> io::Error 
 
 /// Use the same reportable failure for discovery and the final clone proof.
 fn pending_output(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
-    crate::hand_writer_output::pending(clone)
-        .map_err(|error| candidate_unavailable("parked output unavailable", error))
+    crate::hand_writer_output::pending(clone).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => error,
+        _ => candidate_unavailable("parked output unavailable", error),
+    })
 }
 
 /// Resolve the environment file read by the installed units, even under a custom XDG config.
@@ -226,20 +228,23 @@ impl Pass<'_> {
     fn inspect_root(&self, root: &Path, mode: Mode, report: &mut Report) -> io::Result<()> {
         self.cleanup.validate_root(root)?;
         validate_hand_writer_root(root).map_err(root_io)?;
-        for entry in fs::read_dir(root).map_err(root_io)? {
+        let entries = fs::read_dir(root)
+            .map_err(root_io)?
+            .map(|entry| entry.map(|entry| entry.path()));
+        self.inspect_entries(root, mode, report, entries)
+    }
+
+    /// Inspect each discovered clone without hiding failures of the root iterator.
+    pub(super) fn inspect_entries(
+        &self,
+        root: &Path,
+        mode: Mode,
+        report: &mut Report,
+        entries: impl IntoIterator<Item = io::Result<PathBuf>>,
+    ) -> io::Result<()> {
+        for entry in entries {
             self.cleanup.check_time()?;
-            let clone = match entry {
-                Ok(entry) => entry.path(),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    keep(
-                        report,
-                        root,
-                        candidate_unavailable("cleanup directory entry unreadable", error),
-                    );
-                    continue;
-                }
-            };
+            let clone = entry.map_err(root_io)?;
             if let Err(error) = self.reap_clone(root, &clone, mode, report) {
                 keep(report, &clone, error);
             }

@@ -249,10 +249,11 @@ pub(crate) fn reclaim(
     require_location(&parent, original.parent().unwrap())?;
     in_time(end)?;
     match descriptor_path(&parent).join(leaf).symlink_metadata() {
-        Ok(_) => check()?,
+        Ok(_) => (),
         Err(error) if error.kind() == io::ErrorKind::NotFound => (),
         Err(error) => return Err(error),
     }
+    check()?;
     // The process scan can outlast a move or mount at the parked name.
     crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
     checked_directory(&state, parked, id)?;

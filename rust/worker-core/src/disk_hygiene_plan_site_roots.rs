@@ -40,7 +40,8 @@ pub(super) fn hand_writer_targets(
             continue;
         }
         sampled.push(root.clone());
-        let Some(entries) = candidate_read(fs::read_dir(root), root, report) else {
+        let Ok(entries) = fs::read_dir(root) else {
+            report.keep_boundary(root.clone(), "root_unavailable");
             continue;
         };
         for entry in entries {

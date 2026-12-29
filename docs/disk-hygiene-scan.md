@@ -111,7 +111,8 @@ report.
 - A complete size can be reused for 24 hours while the directory's device,
   inode and modification time match.
 - Other candidates resume measurement after their saved path in path order and
-  wrap. Reclamation takes the largest measured candidates first. Measurements
+  wrap. Protection and initial ranking share one entry allowance. Reclamation
+  takes the largest measured candidates first within each group. Measurements
   of paths that have gone are dropped.
 
 Stored sizes only order the work. A removal needs the full proof, the lease and the process

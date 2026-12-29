@@ -85,7 +85,8 @@ pub(super) fn rank_slices(
 ) -> Option<PathBuf> {
     // SAFETY: geteuid has no preconditions.
     let uid = unsafe { libc::geteuid() };
-    let mut left = budget.rank_entries;
+    let spent = rows.iter().map(|(_, row)| row.work).sum();
+    let mut left = budget.rank_entries.saturating_sub(spent);
     let mut reached = None;
     for targets in [true, false] {
         let mut turns: Vec<usize> = (0..rows.len())
@@ -126,10 +127,8 @@ pub(super) fn rank_slices(
             (
                 row.late,
                 !row.target,
-                row.target && row.wrapped,
                 !item.hand_writer,
                 std::cmp::Reverse(row.size()),
-                row.wrapped,
             )
         };
         order(a, ra).cmp(&order(b, rb)).then(a.path.cmp(&b.path))

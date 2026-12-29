@@ -246,8 +246,8 @@ See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
 approval report. An unreadable clone index or parking receipt keeps that clone
 and records an error in the hand-writer report. The approval command still runs.
-Failures such as unreadable pins or a failed report write stop the pre-start
-command. The pass uses GitHub
+A root listing I/O failure, unreadable pins or a failed report write stops the
+pre-start command. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
@@ -338,8 +338,8 @@ On a healthy device the pass keeps the output and uses a 24-hour idle boundary
 for its diagnostics.
 The pass keeps the checkout, including local edits and unpublished commits.
 A vanished entry is skipped and an unreadable candidate is kept and named.
-After parking output the pass checks processes across the whole checkout. If
-the original name is occupied before unlink, it refreshes that same check.
+After parking output the pass checks processes across the whole checkout. It
+refreshes that check after syncing the deletion receipt and before unlinking.
 A probe that runs out of time keeps the target as `run_budget`.
 Hygiene samples each configured filesystem even when it has no eligible output.
 See [device reporting](operations/worker-disks.md#reclamation-and-reporting).
