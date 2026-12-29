@@ -131,7 +131,9 @@ wire row is recorded as incomplete coverage.
 Each host offers up to 256 summaries per poll, prioritizing settled sessions
 and rotating through the least recently offered ones. Checkout branch and
 brief item are bound when first seen. A recorded role and item take precedence,
-and resolution of a missing repository can be retried. The private reply
+and resolution of a missing repository can be retried. The repository is the
+`origin` address in the checkout's own Git configuration file; no Git process
+starts, and an address that needs a rewrite rule stays unresolved. The private reply
 carries a session digest, repository digest, times, attribution and token
 counters. Codex supplies cumulative usage and turn boundaries. Claude supplies
 per-message counters and is settled after an hour without activity.

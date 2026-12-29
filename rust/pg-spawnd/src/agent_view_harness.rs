@@ -67,7 +67,7 @@ impl Cursor {
                 self.identified = true;
             }
             if self.summary.repository.is_none() && Instant::now() < until {
-                self.summary.repository = checkout::resolve(cwd, repositories, until);
+                self.summary.repository = checkout::resolve(cwd, repositories);
             }
         }
     }

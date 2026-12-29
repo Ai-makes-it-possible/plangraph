@@ -9,7 +9,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    time::{Duration, Instant},
 };
 
 /// Read bounded checkout metadata only when the entire file fits.
@@ -56,10 +55,29 @@ pub(crate) fn writer_branch(branch: &str) -> bool {
         .is_some_and(|name| !name.is_empty())
 }
 
-/// Resolve the effective fetch origin through Git, within the checkout scan's budget.
-fn repository(root: &Path, until: Instant) -> Option<String> {
-    let until = until.min(Instant::now() + Duration::from_millis(80));
-    let identity = lane_repo::fetch_repository_before(root, "origin", until)?;
+/// The first address of `origin` in a checkout's own configuration. Quoted and escaped values
+/// are left unresolved; address rewrites and included files are not followed.
+pub(super) fn origin(config: &str) -> Option<&str> {
+    let mut inside = false;
+    for line in config.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == "[remote \"origin\"]";
+        } else if let Some((key, url)) = line.split_once('=').filter(|_| inside) {
+            if key.trim().eq_ignore_ascii_case("url") {
+                let url = url.trim();
+                return (!url.contains(['"', '\\', '#', ';', ' '])).then_some(url);
+            }
+        }
+    }
+    None
+}
+
+/// Name the hosted repository of a checkout from its files, also for a linked worktree.
+fn repository(git: &Path) -> Option<String> {
+    let common = text(&git.join("commondir"), 4096)
+        .map_or_else(|| git.to_owned(), |common| git.join(common.trim()));
+    let config = text(&common.join("config"), 256 * 1024)?;
+    let identity = lane_repo::parse(origin(&config)?)?;
     if identity.host.is_empty() {
         return None;
     }
@@ -93,12 +111,11 @@ pub(crate) fn brief_item(root: &Path) -> Option<String> {
 pub(super) fn resolve(
     cwd: &Path,
     repositories: &mut BTreeMap<PathBuf, Option<String>>,
-    until: Instant,
 ) -> Option<String> {
-    let (root, _) = git_dir(cwd)?;
+    let (root, git) = git_dir(cwd)?;
     repositories
         .entry(root.into())
-        .or_insert_with(|| repository(root, until))
+        .or_insert_with(|| repository(&git))
         .clone()
 }
 

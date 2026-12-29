@@ -234,3 +234,34 @@ fn harness_pages_reach_old_sessions_during_steady_load() {
         }
     }
 }
+
+/// The origin comes from files alone, and an address that only Git could resolve stays open.
+#[test]
+fn a_checkout_names_its_origin_without_starting_git() {
+    use super::checkout::{origin, resolve};
+    let root = tempfile::tempdir().unwrap();
+    let (common, tree) = (root.path().join("main/.git"), root.path().join("tree"));
+    let linked = common.join("worktrees/tree");
+    fs::create_dir_all(&linked).unwrap();
+    fs::create_dir(&tree).unwrap();
+    fs::write(linked.join("commondir"), "../..\n").unwrap();
+    fs::write(tree.join(".git"), format!("gitdir: {}\n", linked.display())).unwrap();
+    let config = "[remote \"fork\"]\n\turl = https://github.com/other/repo\n[remote \"origin\"]\n\
+        \tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = git@github.com:fixture/repo.git\n\
+        \tpushurl = https://github.com/other/push\n";
+    fs::write(common.join("config"), config).unwrap();
+    let tag =
+        pg_worker_core::resource_history::harness::repository_tag("github.com", "fixture/repo");
+    assert!(tag.is_some());
+    for checkout in [&tree, &root.path().join("main")] {
+        assert_eq!(resolve(checkout, &mut BTreeMap::new()), tag);
+    }
+    for config in [
+        "",
+        "[remote \"fork\"]\nurl = https://github.com/other/repo\n",
+        "[remote \"origin\"]\npushurl = https://github.com/other/repo\n",
+        "[remote \"origin\"]\nurl = \"https://github.com/other/repo\"\n",
+    ] {
+        assert_eq!(origin(config), None, "{config}");
+    }
+}

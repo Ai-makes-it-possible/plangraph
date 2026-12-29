@@ -155,16 +155,6 @@ pub fn token_address(repo: &Path, remote: &str) -> Result<TokenAddress, String> 
     })
 }
 
-/// The repository that `git fetch` of `remote` reads first, found within the caller's deadline.
-pub fn fetch_repository_before(repo: &Path, remote: &str, deadline: Instant) -> Option<RepoId> {
-    let mut git = crate::remote_auth::git_command(repo, None);
-    crate::host_command::isolate_git(&mut git);
-    git.args(["remote", "get-url", remote]);
-    let url = crate::host_command::output_before(&mut git, Duration::from_secs(30), Some(deadline))
-        .ok()?;
-    parse(std::str::from_utf8(&url).ok()?)
-}
-
 /// Every fetch URL and every push URL of `remote` (`pushurl`, `insteadOf` applied) must reduce to
 /// one repository identity; returns it. A named push can reach several destinations, so all count.
 pub fn destination(repo: &Path, remote: &str) -> Result<RepoId, String> {
@@ -342,29 +332,5 @@ mod tests {
         assert!(destination(tmp.path(), "mix").is_ok());
         git(&["config", "--add", "remote.mix.pushurl", mirror]);
         assert!(destination(tmp.path(), "mix").is_err());
-    }
-
-    /// Another push address does not hide what a fetch reads, and an over deadline finds nothing.
-    #[test]
-    fn a_fetch_repository_ignores_the_push_address_and_keeps_the_deadline() {
-        let temp = tempfile::tempdir().unwrap();
-        for args in [
-            &["init", "-q"][..],
-            &["remote", "add", "origin", "short:owner/repo"],
-            &["config", "url.https://example.com/.insteadOf", "short:"],
-            &[
-                "config",
-                "remote.origin.pushurl",
-                "https://example.com/owner/other",
-            ],
-        ] {
-            let mut git = crate::git_test_support::command(temp.path());
-            assert!(git.args(args).status().unwrap().success());
-        }
-        let find = |deadline| fetch_repository_before(temp.path(), "origin", deadline);
-        let found = find(Instant::now() + Duration::from_secs(10)).unwrap();
-        assert_eq!((&*found.host, &*found.path), ("example.com", "owner/repo"));
-        assert!(find(Instant::now()).is_none());
-        assert!(destination(temp.path(), "origin").is_err());
     }
 }
