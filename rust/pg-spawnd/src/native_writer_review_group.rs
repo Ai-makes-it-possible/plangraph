@@ -114,40 +114,6 @@ fn read_records(state: &Path, ids: &[String]) -> Result<Vec<Value>, String> {
         .collect()
 }
 
-/// Rebuild the group's receipt when the launch CLI died before returning its acknowledgement.
-pub(super) fn recover_group(state: &Path, id: &str) -> Result<Value, String> {
-    let mut group = json!({"seat_group":id});
-    group_id(&group)?;
-    let path = state.join("seat-groups").join(format!("{id}.json"));
-    let receipt = crate::records::read_record_file(&path)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
-    if receipt["seat_group"] != id {
-        return Err("review seat group id changed".into());
-    }
-    let ids: Vec<String> = serde_json::from_value(receipt["runs"].clone())
-        .map_err(|_| "review seat group run ids unreadable")?;
-    group["overflow_remote"] = receipt["overflow_remote"].clone();
-    if receipt["overflow_remote"] == true {
-        return Ok(group);
-    }
-    let seats = ids
-        .iter()
-        .map(|id| {
-            let row = crate::records::read_local_record(state, id)
-                .map_err(|error| error.into_error_data().message.into_owned())?;
-            if row["run_id"] != *id {
-                return Err("review seat run id changed".into());
-            }
-            Ok(row)
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-    group["seats"] = json!(seats);
-    group["pending_replacement"] = receipt["pending_replacement"].clone();
-    group["replaced_run"] = receipt["replaced_run"].clone();
-    run_ids(&group)?;
-    Ok(group)
-}
-
 pub(crate) fn attached(state: &Path, record: &Value) -> Result<Option<Value>, String> {
     let fallback = &record["seat_fallback"];
     if fallback.is_null() {
@@ -316,7 +282,7 @@ pub(crate) fn verdict(
             return Err(format!("review seats share reviewer family {reviewer}"));
         }
         let mut result = review_record_verdict(state, seat, head, paths, Some(leg_id))?;
-        if multiple || result["witness_kind"].is_null() {
+        if result["witness_kind"].is_null() {
             result["served_family"] = seat["served_family"].clone();
             result["served_model"] = seat["served_model"].clone();
             // Without a served-family witness, the eligible reservation supplies the family.

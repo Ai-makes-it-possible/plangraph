@@ -37,8 +37,7 @@ pub(crate) fn batch_runs(state: &Path, batch: &str) -> Result<Vec<Value>, ToolEr
                     && ledger_identity(&record) == Some(batch)
                     && !(record["round_void"] == true
                         && released(&record)
-                        && record["status"] != "completed"
-                        && !crate::native_writer_host::unresolved_batch_reader(state, &record))
+                        && record["status"] != "completed")
                     && !matches!(record["status"].as_str(), Some("dry_run" | "refused"))
                 {
                     if (record["round_cause"] == INITIAL || record["writer_round"].is_u64())

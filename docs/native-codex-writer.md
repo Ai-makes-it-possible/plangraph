@@ -176,9 +176,6 @@ the witnessed served family or the observed model belongs to a writer family, th
 worker reports which evidence caused the refusal. When the served family differs
 from the assignment and is outside the writer-family set, the verdict and round
 history record both families in the seat's `family_note`.
-When a Python Claude seat still has the structured init and result frames,
-the Rust single-reader verdict carries its recovered serving witness. Rust
-retries journal publication if that write fails.
 
 The review worker owns the checkout and its Cargo target under one disposable run directory.
 For a local Codex review, the process monitor reaps the child group before
@@ -198,9 +195,7 @@ available. The local verdict drives the writer before CI evidence exists.
 The review's `verdict.json` records the host, head and item key alongside the
 skipped Keeper seat delivery. The last `VERDICT:` line must be
 canonical. ACCEPT requires repository access and evidence in a `FILES READ:`
-line. A `PROCESS:` remark without a file and line may accompany a vote. A
-`PROCESS:` finding with a file and line must cite its entry point, and the
-`PROCESS:` prefix cannot wrap a severity. The review record sets `tested` from the reviewer's standalone `TESTS:`
+line. The review record sets `tested` from the reviewer's standalone `TESTS:`
 report. A successful run exposes `review_test_status` as `reported` or `untested`
 in its terminal record. An absent report or `TESTS: none:` is untested. A seat
 that cannot run commands still votes: the driver runs the affected checks on the

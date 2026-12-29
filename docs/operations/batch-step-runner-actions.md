@@ -34,12 +34,4 @@ The launch receipt records each item's `updated_at` from the same live Keeper sn
 
 The write and fix steps use the managed staged gates and save outstanding edits with one `Plan-Item:` trailer for the admitted item. A clean older multi-item checkpoint can finish. A multi-item checkpoint with pending edits keeps those edits in the tree and reports a refusal. The managed hook and head gate use the main branch's trailer rules until the trailer-reader change lands separately. The fast-check step checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 
-Before a review, the runner requires the exact-head fast-check stamp and records the review basis. It revalidates that basis against `origin/main` before replaying a saved vote. When the basis moves after the saved checks, the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The third stale report fails the step. Replaying a recorded reader receipt adds no round or history entry.
-
-The native batch single-reader step gives an unusable answer one more reading of the same head. It includes the diagnosis and output rules, including when the reader finished without a verdict. A card's pinned leg stays pinned. The private `vote.json` keeps the answers and their diagnoses. Two unusable answers fail the step with both reasons. An actionable change request goes to the writer's existing fix step.
-
-The step saves the launch card identity before dispatch on the writer's machine and gives the spawner its 180-second admission window plus a margin. A confirmed failure leaves its cause in `waiting.reason`. When the route has no available seat, the step retries with increasing pauses within the one-hour limit. A lost acknowledgement is reconciled from the local run store.
-
-If a forwarded launch or an expired wait leaves a reader unresolved, the batch stops with `batch_reader_launch_unresolved`. Admission holds later writers while the previous reader can still own a process. A settled review failure can release admission when it left no verdict file.
-
-The batch reader can find uncollected symbols and callers in the checkout. Its prompt includes up to forty quoted, redacted lines from the exact-head fast-check log.
+Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.

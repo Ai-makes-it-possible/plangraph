@@ -2,7 +2,7 @@ use super::*;
 
 /// Carry Python's native Claude serving proof into the stored run and recovered verdict.
 #[test]
-fn repair_late_python_claude_review_recovers_structured_serving_proof() {
+fn reader_fault_regression_late_python_claude_recovers_serving_proof() {
     let head = "a".repeat(40);
     let answer =
         format!("HEAD: {head}\nFILES READ: src/lib.rs\nTESTS: fixture passed\nVERDICT: ACCEPT");
@@ -84,21 +84,33 @@ fn repair_late_python_claude_review_recovers_structured_serving_proof() {
                 assert_eq!(vote[key], saved[key]);
                 assert_eq!(saved[key], saved["attempts"][0][key]);
             }
-            let group = json!({"seat_group":format!("seats-{}", "b".repeat(32)),"seats":[record]});
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let grouped = review_group::verdict(
-                state,
-                &group,
-                &head,
-                &["src/lib.rs".into()],
-                &["openai".into()],
-                Some(&source),
-            )
-            .unwrap();
-            assert_eq!(grouped["verdict"], "ACCEPT");
-            assert_eq!(grouped["seats"][0]["served_family"], "anthropic");
-            assert_eq!(grouped["seats"][0]["witness_kind"], "native_harness");
-            assert_eq!(grouped["seats"][0]["finish_reason"], "end_turn");
+            let leg = json!({"id":"fixture-other","family":"zhipu","harness":"opencode"});
+            let second = json!({"run_id":"run-other","role":"review","status":"completed",
+                "exit_code":0,"head_sha":head,"host":"fixture","chosen_leg":leg,
+                "plan":{"legs":[leg]},"rendered_review_answer":answer});
+            for seats in [vec![record.clone()], vec![record.clone(), second]] {
+                let group = json!({"seat_group":format!("seats-{}", "b".repeat(32)),"seats":seats});
+                let grouped = review_group::verdict(
+                    state,
+                    &group,
+                    &head,
+                    &["src/lib.rs".into()],
+                    &["openai".into()],
+                    Some(&source),
+                )
+                .unwrap();
+                assert_eq!(grouped["verdict"], "ACCEPT");
+                for key in [
+                    "served_family",
+                    "served_model",
+                    "witness_kind",
+                    "finish_reason",
+                ] {
+                    assert_eq!(grouped[key], saved[key]);
+                    assert_eq!(grouped["seats"][0][key], saved[key]);
+                }
+            }
         } else {
             assert_eq!(saved, record);
             assert!(vote["witness_kind"].is_null());

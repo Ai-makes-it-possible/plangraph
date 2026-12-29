@@ -204,17 +204,6 @@ pub(super) fn resume(
     }
     Ok(())
 }
-/// An actionable vote must resolve the head the writer sent.
-pub(crate) fn actionable_review(review: &Value, head: &str) -> bool {
-    review["head"] == head
-        && ["ACCEPT", "REQUEST_CHANGES"].contains(&review["verdict"].as_str().unwrap_or(""))
-}
-
-/// Keep the verdict validator's diagnosis when asking for another answer.
-pub(crate) fn review_answer_reason(review: &Value) -> &str {
-    review["reason"].as_str().unwrap_or("weak_verdict")
-}
-
 /// Retry an ordinary missing verdict. A seat that needs driver test evidence leaves a setup gap.
 pub(super) fn review_round(
     driver: &mut impl Driver,
@@ -227,7 +216,13 @@ pub(super) fn review_round(
             Ok(review) if review["head"] == head && review["status"] == REVIEW_DEFERRED => {
                 return Ok(review)
             }
-            Ok(review) if actionable_review(&review, head) => return Ok(review),
+            Ok(review)
+                if review["head"] == head
+                    && ["ACCEPT", "REQUEST_CHANGES"]
+                        .contains(&review["verdict"].as_str().unwrap_or("")) =>
+            {
+                return Ok(review)
+            }
             Ok(review) if review["status"] == "client_missing" => {
                 return Err((
                     10,
@@ -261,7 +256,12 @@ pub(super) fn review_round(
                     ),
                 ));
             }
-            Ok(review) => last = review_answer_reason(&review).to_owned(),
+            Ok(review) => {
+                last = review["reason"]
+                    .as_str()
+                    .unwrap_or("weak_verdict")
+                    .to_owned()
+            }
             Err(error) => last = error,
         }
     }

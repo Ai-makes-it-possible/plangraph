@@ -339,20 +339,17 @@ changes only the production code.
 For a native writer verdict, finish each finding with ` - ENTRY POINT path:line`
 and cite the caller or command that triggers the behavior. A malformed or missing
 entry point causes the verdict to be rejected.
-Use `PROCESS:` for remarks about the reading. A remark with a file and line
-needs the same entry point as a finding. Timestamps and numeric ratios can
-appear in a process remark. A severity belongs at the start of a finding,
-outside the `PROCESS:` prefix.
+Use `PROCESS:` for remarks about the reading. A remark citing a file and line
+needs an entry point. Put each severity-tagged finding on its own line.
 An ACCEPT needs changed-file evidence. A change request needs at least one
 unquoted finding. It can cite a defect outside the diff.
 
-When Rust consumes a completed review from the Python Claude client, it checks
-the saved harness stream for the model from the init frame and a successful
-terminal result. It saves the `native_harness` witness, the `anthropic` family,
-and the result's finish reason on the run and its completed attempt. A review
-without the required stream evidence gains no serving proof. Rust retries
-journal publication independently of the verdict. If the journal stays
-unavailable, the validated proof remains available to the verdict.
+For a completed Python Claude review, Rust can recover the `native_harness`
+witness from the saved stream's init and successful result frames. The run,
+its completed attempt, and individual and grouped verdicts carry the served
+model, `anthropic` family, and finish reason. Rust retries publication against
+matching terminal records and can still use the proof in a verdict while the
+journal is unavailable.
 
 ## Attended fix handoff
 

@@ -228,9 +228,6 @@ pub(super) fn exit_of(code: i32, failure: &str) -> i32 {
 }
 #[path = "native_writer_checks.rs"]
 mod checks;
-#[cfg(target_os = "linux")]
-pub(super) use checks::actionable_review;
-pub(super) use checks::review_answer_reason;
 use checks::{
     fast_checks_through_infra, final_gates, push_failure, resume, review_round, round_cap,
 };

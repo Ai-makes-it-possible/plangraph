@@ -882,9 +882,6 @@ pub(crate) use claim_watch::maintain_batch_claim;
 pub(crate) use claim_watch::ClaimWatch;
 #[cfg(target_os = "linux")]
 pub(crate) use claim_watch::{abort as abort_batch_launch, abort_failed_start};
-#[path = "native_batch_review.rs"]
-mod batch_review;
-pub(crate) use batch_review::{ended_without_review, unresolved_batch_reader};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;

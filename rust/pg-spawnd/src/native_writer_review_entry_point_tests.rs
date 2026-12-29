@@ -27,37 +27,3 @@ fn review_refuses_a_finding_missing_its_entry_point() {
         "REQUEST_CHANGES"
     );
 }
-
-/// A process remark may omit a citation. Findings disguised as remarks still fail.
-#[test]
-fn review_process_remarks_preserve_the_finding_citation_rule() {
-    let paths = ["src/lib.rs".to_owned()];
-    for (remark, verdict) in [
-        ("PROCESS: writer notes were unreadable", "ACCEPT"),
-        (
-            "PROCESS: notes were unreadable at `src/lib.rs:3`",
-            "no_verdict",
-        ),
-        ("PROCESS: src/lib.rs:3: check failed", "no_verdict"),
-        ("PROCESS: /checkout/src/lib.rs:3 check failed", "no_verdict"),
-        (
-            "PROCESS: src/lib.rs:3 - process defect - ENTRY POINT src/main.rs:9",
-            "ACCEPT",
-        ),
-        (
-            "PROCESS: HIGH src/lib.rs:3 - broken - ENTRY POINT src/main.rs:9",
-            "no_verdict",
-        ),
-        (
-            "PROCESS: **NEW-REQ** src/lib.rs:3 - still broken - ENTRY POINT src/main.rs:9",
-            "no_verdict",
-        ),
-    ] {
-        let answer = format!("FILES READ: src/lib.rs\n{remark}\nVERDICT: ACCEPT\n");
-        assert_eq!(
-            review_verdict(&answer, "head", &paths)["verdict"],
-            verdict,
-            "{remark}"
-        );
-    }
-}
