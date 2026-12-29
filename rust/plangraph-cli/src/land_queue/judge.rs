@@ -6,9 +6,9 @@ use std::collections::BTreeSet;
 /// The most code pull requests the merge queue may hold (D-7449).
 pub(crate) const QUEUE_CAP: usize = 3;
 /// The line of a review that names every changed gate path and lost test.
-pub(crate) const SENTENCE: &str = "NO-CHECK-WEAKENED:";
+pub(crate) use pg_worker_core::review_text::NO_CHECK_WEAKENED as SENTENCE;
 /// The line of a review that names gate paths as the planned addition of one item.
-const PLANNED: &str = "PLANNED-ADDITION:";
+use pg_worker_core::review_text::{guarded_path_words, PLANNED_ADDITION as PLANNED};
 
 /// What one counting review names for a change of gates or tests.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -136,17 +136,7 @@ pub(crate) struct Place {
 /// The words of every line of a review that starts with `prefix`.
 fn listed<'a>(answer: &'a str, prefix: &'a str) -> impl Iterator<Item = Vec<String>> + 'a {
     pg_worker_core::review_split::unquoted_lines(answer).filter_map(move |line| {
-        let line = line
-            .trim()
-            .trim_start_matches(['-', '*', ' '])
-            .strip_prefix(prefix)?;
-        Some(
-            line.split(|c: char| c.is_whitespace() || c == ',' || c == ';')
-                .map(|word| word.trim_matches(['`', '*']).trim_end_matches('.'))
-                .filter(|word| !word.is_empty())
-                .map(str::to_owned)
-                .collect(),
-        )
+        guarded_path_words(line, prefix).map(|words| words.map(str::to_owned).collect())
     })
 }
 

@@ -885,8 +885,6 @@ pub(crate) use claim_watch::{abort as abort_batch_launch, abort_failed_start};
 #[cfg(target_os = "linux")]
 #[path = "native_batch_steps_actions.rs"]
 mod batch_steps_actions;
-#[cfg(target_os = "linux")]
-pub(crate) use batch_steps_actions::vote::publish_late;
 #[path = "native_writer_cargo.rs"]
 mod cargo;
 #[path = "native_writer_context.rs"]

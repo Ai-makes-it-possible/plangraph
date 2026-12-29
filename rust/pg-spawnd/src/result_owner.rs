@@ -299,10 +299,13 @@ pub(crate) fn hydrate_join(state: &Path, record: &mut Value) -> Option<Value> {
 pub(crate) fn discard_checked_seats(result: &mut Value) {
     if let Some(fields) = result.as_object_mut() {
         fields.remove("checked_seat");
+        fields.remove("vote_reuse");
+        fields.remove("vote_waiting_seats");
     }
     if let Some(seats) = result["seats"].as_array_mut() {
         for seat in seats.iter_mut().filter_map(Value::as_object_mut) {
             seat.remove("checked_seat");
+            seat.remove("vote_reuse");
         }
     }
 }

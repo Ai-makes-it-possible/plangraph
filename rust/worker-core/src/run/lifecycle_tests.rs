@@ -140,3 +140,56 @@ fn cancelled_native_activation_can_reopen() {
         assert_eq!(saved, active);
     }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn chain_import_accepts_a_new_label_for_the_same_owner() {
+    use super::super::chain_record::{import, trusted_review_vote};
+
+    let state_var = "PLANGRAPH_CHAIN_ALIAS_TEST_STATE";
+    let Some(state) = std::env::var_os(state_var) else {
+        let state = tempfile::tempdir().unwrap();
+        let config = state.path().join("config");
+        let registry = crate::git_test_support::host_registry(&config, state.path(), state.path());
+        let mut hosts: Value = serde_json::from_slice(&std::fs::read(&registry).unwrap()).unwrap();
+        hosts["hosts"][0]["aliases"] = json!(["fixture-alias"]);
+        std::fs::write(registry, hosts.to_string()).unwrap();
+        let outcome = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "run::lifecycle::tests::chain_import_accepts_a_new_label_for_the_same_owner",
+            ])
+            .env(state_var, state.path())
+            .env("XDG_CONFIG_HOME", config)
+            .output()
+            .unwrap();
+        assert!(
+            outcome.status.success()
+                && String::from_utf8_lossy(&outcome.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&outcome.stdout)
+        );
+        return;
+    };
+    let state = Path::new(&state);
+    let run = "run-aliased";
+    let head = "a".repeat(40);
+    let writer =
+        json!({"run_id":run,"role":"implement","origin_receipt":true,"host":"a","final_head":head});
+    let mut vote = json!({"schema":1,"batch_id":"fixture","writer_run_id":run,"repository":"demo/repo",
+        "items":[{"key":"demo:ONE","revision":"r1"}],"attempt":1,"time":chrono::Utc::now(),
+        "state":"waiting","reason":"review pending","head":head,"basis":{"head":head,"base":"b".repeat(40)},
+        "writer_families":["openai"],"seats":[],"waiting":[]});
+    import(state, run, "a", "vote.json", &vote, false).unwrap();
+    vote["attempt"] = json!(2);
+    vote["state"] = json!("accepted");
+    vote.as_object_mut().unwrap().remove("reason");
+    import(state, run, "fixture-alias", "vote.json", &vote, false).unwrap();
+    vote["attempt"] = json!(3);
+    import(state, run, "fixture-other", "vote.json", &vote, false).unwrap();
+    let imported = trusted_review_vote(&state.join("runs"), &writer)
+        .unwrap()
+        .unwrap();
+    assert_eq!(imported.common.attempt, 2);
+    assert_eq!(imported.common.state, "accepted");
+}

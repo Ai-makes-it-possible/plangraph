@@ -78,7 +78,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
         }
     };
     if response_live(&record) {
-        return pending_result(state, &request, &record).map(Some);
+        return Ok(Some(pending_result(&request)));
     }
     Ok(finish_pending(state, pending, &request, &record, None)?
         .filter(|result| !missing_driver_tests(result)))
@@ -109,38 +109,13 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
     Ok(record)
 }
 
-pub(crate) fn pending_result(
-    state: &Path,
-    request: &Value,
-    record: &Value,
-) -> Result<Value, String> {
-    let ids = if record["seat_group"].is_string() {
-        review_group::run_ids(record)?
-    } else {
-        Vec::new()
-    };
-    let primary = ids
-        .first()
-        .map_or_else(|| request["run_id"].clone(), |id| json!(id));
-    let mut pending = json!({
-        "status":"review_running","head":request["head"],"run_id":primary,
+pub(crate) fn pending_result(request: &Value) -> Value {
+    json!({
+        "status":"review_running","head":request["head"],"run_id":request["run_id"],
         "expected_end":request["expected_end"],
         "reason":format!("review_running: {} expected end {} (Unix time)",
-            primary, request["expected_end"])
-    });
-    if !ids.is_empty() {
-        pending["seat_run_ids"] = json!(ids);
-    }
-    update_batch_vote(state, request, &mut pending)?;
-    Ok(pending)
-}
-
-fn update_batch_vote(state: &Path, request: &Value, result: &mut Value) -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    crate::native_writer_host::publish_late(state, request, result)?;
-    #[cfg(not(target_os = "linux"))]
-    let _ = (state, request, result);
-    Ok(())
+            request["run_id"], request["expected_end"])
+    })
 }
 
 fn publish(
@@ -201,21 +176,7 @@ fn finish_pending(
     ready: Option<&Path>,
 ) -> Result<Option<Value>, String> {
     // Unusable evidence must not prevent a fresh run for this head.
-    let mut result = publish(state, pending, request, record).unwrap_or(None);
-    if let Some(result) = &mut result {
-        update_batch_vote(state, request, result)?;
-        if request["batch_writer"].is_null() {
-            crate::result_owner::discard_checked_seats(result);
-        }
-    } else {
-        update_batch_vote(
-            state,
-            request,
-            &mut json!({
-                "head":request["head"],"status":"refused","reason":"late review produced no usable verdict"
-            }),
-        )?;
-    }
+    let result = publish(state, pending, request, record).unwrap_or(None);
     if let (Some(result), Some(ready)) = (&result, ready) {
         save_pending(ready, result)?;
     }
@@ -286,9 +247,6 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             if now() >= expected_end + GRACE_SECONDS {
                 remove(pending)?;
                 return Err("late review did not reach terminal status".into());
-            }
-            if request["batch_writer"].is_string() {
-                pending_result(state, &request, &record)?;
             }
         }
         std::thread::sleep(Duration::from_secs(2));

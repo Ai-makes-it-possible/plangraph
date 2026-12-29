@@ -68,31 +68,10 @@ impl Witness {
 
 /// Recognize guarded-path declarations without retaining surrounding review prose.
 pub fn vote_coverage(line: &str) -> bool {
-    let line = line.trim().trim_start_matches(['-', '*', ' ']);
-    let paths = if let Some(value) = line.strip_prefix("NO-CHECK-WEAKENED:") {
-        value
-    } else if let Some((_, paths)) = line
-        .strip_prefix("PLANNED-ADDITION:")
-        .and_then(|value| value.trim().split_once(char::is_whitespace))
-        .filter(|(item, _)| record::valid_item_key(item))
-    {
-        paths
-    } else {
-        return false;
-    };
-    let mut paths = paths
-        .split([',', ';'])
-        .flat_map(str::split_whitespace)
-        .peekable();
-    paths.peek().is_some()
-        && paths.all(|path| {
-            let path = path.trim_matches(['`', '*']).trim_end_matches('.');
-            crate::review_split::valid_diff_path(path)
-                && path
-                    .replace("::", "")
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-/".contains(&byte))
-        })
+    use crate::review_text::{guarded_path_words, NO_CHECK_WEAKENED, PLANNED_ADDITION};
+    guarded_path_words(line, NO_CHECK_WEAKENED).is_some()
+        || guarded_path_words(line, PLANNED_ADDITION)
+            .is_some_and(|mut words| words.nth(1).is_some())
 }
 
 impl Step for Vote {
@@ -107,18 +86,14 @@ impl Step for Vote {
         {
             return true;
         }
-        let exact_base = |base: &str| {
-            commit_id(base)
-                && base != self.head
-                && (self.basis["base"] == base || self.basis["diff_base"] == base)
-        };
         let mut ids = BTreeSet::new();
+        let digest = |text: &str| text.len() == 64 && commit_id(text);
         commit_id(&self.head)
             && self.basis["head"] == self.head
             && self.basis["diff_base"]
                 .as_str()
                 .or_else(|| self.basis["base"].as_str())
-                .is_some_and(exact_base)
+                .is_some_and(|base| commit_id(base) && base != self.head)
             && !self.writer_families.is_empty()
             && self.writer_families.iter().all(|family| nonblank(family))
             && self.seats.iter().all(|seat| {
@@ -127,12 +102,19 @@ impl Step for Vote {
                     && ids.insert(&seat.run_id)
                     && nonblank(&seat.served_family)
                     && nonblank(&seat.served_model)
-                    && exact_base(&seat.from)
-                    && seat.through == self.head
+                    && commit_id(&seat.from)
+                    && seat.from != seat.through
+                    && commit_id(&seat.through)
+                    && seat
+                        .reuse
+                        .as_ref()
+                        .map_or(seat.through == self.head, |reuse| {
+                            reuse.head == self.head
+                                && (1..=reuse.total).contains(&reuse.index)
+                                && digest(&reuse.manifest_digest)
+                        })
                     && seat.part.as_ref().is_none_or(|part| {
-                        let digest = |text: &str| text.len() == 64 && commit_id(text);
-                        self.basis["base"] == seat.from
-                            && (1..=part.total).contains(&part.index)
+                        (1..=part.total).contains(&part.index)
                             && digest(&part.manifest_digest)
                             && digest(&part.patch_digest)
                     })
@@ -149,16 +131,7 @@ impl Step for Vote {
             })
             && self.witnesses.keys().all(|id| ids.contains(id))
             && match common.state.as_str() {
-                "accepted" => {
-                    self.waiting.is_empty()
-                        && !self.seats.is_empty()
-                        && self.seats.iter().all(|seat| {
-                            seat.verdict == "ACCEPT"
-                                && seat.high == 0
-                                && !self.writer_families.contains(&seat.served_family)
-                        })
-                }
-                "refused" => self.waiting.is_empty(),
+                "accepted" | "refused" => self.waiting.is_empty(),
                 "waiting" => self
                     .waiting
                     .iter()

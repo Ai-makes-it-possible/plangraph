@@ -2,7 +2,7 @@
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
 #[path = "native_batch_steps_vote.rs"]
-pub(crate) mod vote;
+mod vote;
 #[cfg(test)]
 #[path = "native_batch_steps_vote_tests.rs"]
 mod vote_tests;
@@ -269,18 +269,7 @@ impl Actions {
         } else {
             self.previous_review = None;
         }
-        let recorded = self.record["reviews"].as_array().is_some_and(|history| {
-            history.iter().any(|row| {
-                row["run_id"] == run["run_id"]
-                    && row["head"] == run["head"]
-                    && row["review_base"] == self.record["review_base"]
-            })
-        });
-        if recorded {
-            self.record["review"] = run;
-        } else {
-            native_writer::record_review(&mut self.record, run);
-        }
+        native_writer::record_review(&mut self.record, run);
     }
 
     /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
@@ -419,49 +408,38 @@ impl StepActions for Actions {
         let admission = self.vote_admission()?;
         let saved = admission
             .as_ref()
-            .map_or(Ok(None), |_| self.saved_vote_result(head, stamp))?;
-        let replayed = saved.is_some();
-        let mut run = match saved
-            .map(Ok)
-            .unwrap_or_else(|| self.review_run(head, stamp))
-        {
-            Ok(run) => run,
-            Err(reason) if admission.is_none() => return Err(reason),
-            Err(reason) => json!({"head":head,"reason":reason,
-                "status":if reason.starts_with("base_stale:") {"base_stale"} else {"refused"}}),
+            .map_or(Ok(None), |_| self.saved_vote(head, stamp))?;
+        let (mut run, vote) = match saved {
+            Some((run, vote)) => (run, Some(vote)),
+            None => match self.review_run(head, stamp) {
+                Ok(run) => (run, None),
+                Err(reason) => {
+                    if let Some(common) = admission {
+                        let vote = self.draft_vote(common, head, &Value::Null, Err(&reason))?;
+                        self.publish_vote(vote)?;
+                    }
+                    return Err(reason);
+                }
+            },
         };
         let decision = Self::review_output(&run, head);
         if let Some(common) = admission {
-            if run["batch_vote_published"] == true {
-                return Err(run["reason"].as_str().unwrap_or("review_running").into());
-            }
-            let mut receipt = if replayed {
-                self.replay_vote()?
-            } else {
-                self.draft_vote(common, head, &run)?
-            };
-            crate::result_owner::discard_checked_seats(&mut run);
-            if let Ok(output) = &decision {
-                if !replayed && receipt.common.state != "waiting" {
-                    self.remember_vote(&output.review, stamp, &run, &receipt)?;
+            let receipt = match vote {
+                Some(receipt) => receipt,
+                None => {
+                    let verdict = decision
+                        .as_ref()
+                        .map(|output| output.verdict)
+                        .map_err(String::as_str);
+                    let receipt = self.draft_vote(common, head, &run, verdict)?;
+                    if decision.is_ok() {
+                        crate::result_owner::discard_checked_seats(&mut run);
+                        self.remember_vote(stamp, &run, &receipt)?;
+                    }
+                    receipt
                 }
-            }
-            if receipt.common.state == "accepted" && !self.vote_basis_current(head)? {
-                receipt.common.state = "waiting".into();
-                receipt.common.reason = Some(vote::STALE_VOTE.into());
-            }
-            let published = vote::publish(&self.host.state, receipt)?;
-            let verdict = decision.as_ref().ok().map(|output| output.verdict);
-            let reason = published
-                .reason
-                .unwrap_or_else(|| "review vote did not accept".into());
-            if !matches!(
-                (published.state.as_str(), verdict),
-                ("accepted", Some(Verdict::Accept)) | ("refused", Some(Verdict::RequestChanges))
-            ) || reason == pg_worker_core::run::chain_record::VOTE_TOO_LARGE
-            {
-                return Err(reason);
-            }
+            };
+            self.publish_vote(receipt)?;
         }
         crate::result_owner::discard_checked_seats(&mut run);
         let output = decision?;
@@ -481,7 +459,16 @@ impl StepActions for Actions {
         }
         self.save_review(run, verdict);
         stage::reached(&mut self.record, stage::Reached::Reviewed, head);
-        self.host.save(&self.record)?;
+        let pending = self
+            .record
+            .as_object_mut()
+            .and_then(|record| record.remove("batch_vote_review"));
+        if let Err(error) = self.host.save(&self.record) {
+            if let Some(pending) = pending {
+                self.record["batch_vote_review"] = pending;
+            }
+            return Err(error);
+        }
         Ok(output)
     }
 
@@ -527,7 +514,6 @@ impl StepActions for Actions {
             ..Default::default()
         })?;
         self.clean_head(Some(head))?;
-        self.require_accepted_vote(head)?;
         self.record["review"] = accepted;
         if !native_writer::record_head_acceptance(&mut self.record, head) {
             return Err("accepted head has no native review seat evidence".into());

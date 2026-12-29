@@ -7,7 +7,7 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
-/// The positive path publishes the accepted head and its receipt together.
+/// A saved native review can proceed to push before a batch vote exists.
 #[test]
 fn accepted_review_reaches_the_lane_push() {
     try_publication(false, None);
@@ -85,7 +85,7 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
         Some(node("accept_review_stand_in")),
     );
     let mut services = services(root.path(), &run, &tools, &base);
-    if lose_claim.is_some() {
+    if !refuse {
         use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
         services.claim_path = run.join("chain/admission.json");
         chain_record::write(
@@ -234,6 +234,7 @@ esac
         assert_progress(&run, "reviewed", &head);
         return;
     }
+    fs::remove_file(run.join("chain/vote.json")).unwrap();
     let pushed = actions
         .push(&head, &checks.stamp, &accepted.review)
         .unwrap();

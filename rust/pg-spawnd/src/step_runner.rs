@@ -214,11 +214,9 @@ impl Runner {
     /// Report a terminal outcome from the saved prefix without opening another step.
     pub fn terminal(&self) -> Option<Outcome> {
         if let Some(row) = self.steps.rows.last() {
-            if let Some(reason) = failure(&row.step).filter(|reason| {
-                reason.starts_with("gate timed out:")
-                    || (matches!(row.step, Step::Review { .. })
-                        && *reason == pg_worker_core::run::chain_record::VOTE_TOO_LARGE)
-            }) {
+            if let Some(reason) =
+                failure(&row.step).filter(|reason| reason.starts_with("gate timed out:"))
+            {
                 return Some(Outcome::Failed {
                     step: step_name(&row.step),
                     step_index: row.stage.step_index,

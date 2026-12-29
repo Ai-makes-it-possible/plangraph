@@ -28,6 +28,7 @@ pub(crate) fn verdict(
     }
     let group = &hydrated;
     let (manifest, joined) = inspected_review_join(group, head, writers)?;
+    let digest = &group["manifest_digest"];
     let mut families = vec![BTreeSet::new(); manifest.parts.len()];
     let mut seats = Vec::new();
     let mut missing = Vec::new();
@@ -49,7 +50,8 @@ pub(crate) fn verdict(
             &paths,
             record["chosen_leg"]["id"].as_str(),
         )?;
-        if let Some(result) = checked.remove(&seat["run_id"].to_string()) {
+        if let Some(mut result) = checked.remove(&seat["run_id"].to_string()) {
+            result.as_object_mut().unwrap().remove("answer");
             seat["checked_seat"] = result;
         }
         let text = seat["text"].as_str().unwrap_or("");
@@ -72,6 +74,10 @@ pub(crate) fn verdict(
             .as_str()
             .and_then(|id| joined.delivered.get(id))
         {
+            if record["head_sha"] != head || &record["review_group"]["manifest_digest"] != digest {
+                seat["vote_reuse"] = json!({"head":head,"index":scope + 1,
+                    "total":manifest.parts.len(),"manifest_digest":digest});
+            }
             if let Some(leg) = record["chosen_leg"]["id"]
                 .as_str()
                 .and_then(required_review_leg)
@@ -112,6 +118,18 @@ pub(crate) fn verdict(
     }
     result["head"] = json!(head);
     result["verdict"] = json!(review);
+    if review == "no_verdict" && joined.verdict == SeatVerdict::Pending {
+        let live: Vec<_> = group["seats"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|seat| crate::late_review::live(seat))
+            .map(|seat| &seat["run_id"])
+            .collect();
+        if !live.is_empty() {
+            result["vote_waiting_seats"] = json!(live);
+        }
+    }
     result["status"] = json!(if review == "no_verdict" {
         "no_verdict"
     } else {

@@ -38,6 +38,6 @@ Before a review, the runner requires the exact-head fast-check stamp and records
 
 ## Batch review vote
 
-An admitted Linux batch publishes its owner-checked vote in `chain/vote.json` before it completes review. Only acceptance permits publication of the head. An actionable refusal follows the fix path. A wait can have no assigned seat, and a late review updates the wait after replacement and publishes the settled vote. Replays and pushes recheck the live head and basis. Split vote seats preserve the checked part index, manifest digest and patch digest.
+An admitted Linux batch publishes the review step's decision in `chain/vote.json`. A waiting vote is updated when the review step observes the result. The receipt records the head, review basis, and counts from structured finding lines. A reused split seat keeps its original head, part and serving witness, with the join's mapping to the new head and part.
 
-The runner bounds the vote before it saves it for replay. It shortens free-text reasons first. If the full receipt still exceeds the chain limit, the runner publishes one `review_vote_too_large` refusal and ends the step. The owner imports the vote today. The landing queue starts consuming it in part A2.
+The runner saves a completed review result before publishing its vote, so the next pass can retry an interrupted write. A write failure fails the review step. If the receipt still exceeds the chain limit after shortening reasons, the step publishes a `review_vote_too_large` refusal. The owner imports the vote. Part A2 uses the recorded head and basis to decide whether the vote is current.

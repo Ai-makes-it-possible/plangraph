@@ -60,7 +60,13 @@ pub fn import(
             .map_err(io::Error::other)?;
         let path = dir.join(T::FILE);
         match record_file::read_json(&path) {
-            Ok(prior) if prior["fetched_from"] != owner => return Ok(()),
+            Ok(prior)
+                if !prior["fetched_from"]
+                    .as_str()
+                    .is_some_and(|source| vote::same_owner(owner, source)) =>
+            {
+                return Ok(());
+            }
             Ok(prior) => {
                 let last: Receipt<T> = serde_json::from_value(prior)?;
                 validate(&last, run)?;

@@ -1,1 +1,1 @@
-Publish the bounded, checked batch review vote through owner polling and require the current accepted vote before push.
+Publish the batch review step's decision and verified seat evidence through owner polling, including the original witness and mapped scope for an unchanged split part.

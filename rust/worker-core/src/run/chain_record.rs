@@ -144,6 +144,9 @@ pub struct Seat {
     pub guarded_paths: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part: Option<VotePart>,
+    /// Destination of a part whose original witness was reused by the split join.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reuse: Option<VoteReuse>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -152,6 +155,14 @@ pub struct VotePart {
     pub total: u64,
     pub manifest_digest: String,
     pub patch_digest: String,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct VoteReuse {
+    pub head: String,
+    pub index: u64,
+    pub total: u64,
+    pub manifest_digest: String,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]

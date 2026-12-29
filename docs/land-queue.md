@@ -40,7 +40,6 @@ fences, unless the words around it say there is none (`0 HIGH`, `no HIGH`, `HIGH
 finding line that says more after that, as in `HIGH: none of the callers checks it`, is a HIGH; a
 line that only says there is none names no finding. A `REQUEST_CHANGES` answer that names no
 finding is no HIGH and no vote.
-The landing reader and batch receipt use the same finding rules.
 
 The gate sentence is one line in the answer of a counting review, naming every changed gate path
 and every lost test (the test name, or `file::name`):
@@ -56,6 +55,8 @@ commit of the head:
 ```
 PLANNED-ADDITION: plangraph:SOME-ITEM deploy/manifest.toml
 ```
+
+The batch review receipt uses the same parser to preserve these declarations.
 
 Votes are read on the computer that runs the tick: run records and stored approvals. A run record
 votes with the family witnessed for its run (`served_family`): without a known one it is no vote,
