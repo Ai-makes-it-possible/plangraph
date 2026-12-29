@@ -16,6 +16,30 @@ use std::{
 
 const FOLLOW_UP: &str = "\n\n# Follow-up\n\n";
 
+/// Match the exact filesystem denial independently of the selected profile name.
+fn denies(args: &[&str], path: &Path) -> bool {
+    let rule = format!("{}=\"none\"", serde_json::to_string(path).unwrap());
+    args.windows(2).any(|pair| {
+        pair[0] == "-c"
+            && pair[1]
+                .strip_prefix("permissions.writer.filesystem={")
+                .is_some_and(|table| table.split([',', '}']).any(|entry| entry == rule))
+    })
+}
+
+/// Use the same configured location for native-tools, fresh and resumed fixture launches.
+fn fixture_rules_apply(args: &[&str]) -> bool {
+    let config = env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap()).join(".config"));
+    args.contains(&"default_permissions=\"writer\"")
+        && denies(args, &config.join("plangraph/keeper.json"))
+        && !args
+            .iter()
+            .any(|arg| arg.starts_with("sandbox_mode=") || *arg == "--sandbox")
+}
+
 /// Launch the fixture child with the real CLI arguments and a separate protocol stream.
 pub(super) fn script(shebang: &str) -> String {
     let executable = env::current_exe().unwrap();
@@ -45,15 +69,20 @@ fn codex_child() {
             return;
         }
         "sandbox" => {
-            if args.contains(&"cat") && args.contains(&"default_permissions=\"writer\"") {
-                output
-                    .write_all(&fs::read(args[args.len() - 2]).unwrap())
-                    .unwrap();
-                eprintln!("cat: Permission denied");
-                process::exit(1);
+            let child = args.iter().position(|arg| *arg == "--").unwrap() + 1;
+            if let [_, "--child-start", control, denied] = &args[child..] {
+                if fixture_rules_apply(&args[..child])
+                    && denies(&args[..child], Path::new(denied).parent().unwrap())
+                {
+                    assert_eq!(fs::read(control).unwrap(), b"public stand-in\n");
+                    output
+                        .write_all(pg_worker_core::host_readiness::READ_BAN_OK)
+                        .unwrap();
+                    return;
+                }
             }
-            let status = Command::new(arg_after(&args, "--"))
-                .args(&args[args.iter().position(|arg| *arg == "--").unwrap() + 2..])
+            let status = Command::new(args[child])
+                .args(&args[child + 1..])
                 .stdout(Stdio::from(output))
                 .status()
                 .unwrap();
@@ -61,6 +90,10 @@ fn codex_child() {
         }
         _ => {}
     }
+    assert!(
+        fixture_rules_apply(&args),
+        "native writer profile omitted a required denial"
+    );
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
     if input.contains("sandbox error marker") {

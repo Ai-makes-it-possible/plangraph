@@ -33,6 +33,7 @@ use std::{
 fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::Result<bool> {
     let first = args.next();
     if first.as_deref() == Some("--child-start") {
+        host_readiness::child_start(&args.collect::<Vec<_>>(), out)?;
         return Ok(true);
     }
     if first.as_deref() == Some("--child-commit") {

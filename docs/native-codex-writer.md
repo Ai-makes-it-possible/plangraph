@@ -30,13 +30,13 @@ and current `core.hooksPath` values before head admission.
 ## Host preflight
 
 Before every Codex turn, including a resume, the target checks the client version and the
-unattended approval policy, then checks that a shell can run and Git can read
-the worktree HEAD inside the writer sandbox. Each probe has a 30-second bound.
-The native supervisor checks the selected client's Codex home for interactive
+unattended approval policy, then checks the shell, Git HEAD and a stand-in read
+through the resolved writer sandbox. Each probe has a 30-second bound.
+The native supervisor checks the effective Codex home for interactive
 approval settings before it starts preflight.
 Set a routing leg's `minimum_client_version` to require a newer Codex CLI.
 Failed preflights retry after 60, 180 and 600 seconds and then report
-`preflight_version`, `preflight_approval`, `preflight_shell` or `preflight_head`.
+`preflight_version`, `preflight_approval`, `preflight_shell`, `preflight_head` or `sandbox_unavailable`.
 When one-minute load exceeds the CPU count, each reservation adds 45 seconds
 up to a 90-second delay. The next launch discards an invalid or out-of-range
 reservation. Stale base refusals show the refresh command
@@ -322,10 +322,11 @@ the supervisor, including host secrets, is dropped. A canary run on a worker hos
 after a change to either list.
 Set `[sandbox]` and `additional_read_bans = ["~/extra-login"]` in the host site
 settings to add absolute or home-relative credential paths. The defaults and
-`PG_TOKEN_FILE` still apply. `site.toml` remains readable.
+`PG_TOKEN_FILE` apply. Plangraph's private files are covered under the default
+config root and an absolute `XDG_CONFIG_HOME`. Public site settings remain readable.
 
 Package placement requires a fresh `workspace-write` record from `pg-host-readiness`.
-The probe verifies a stand-in read is refused and commits in a scratch worktree using the
+An installed readiness binary verifies a stand-in read is refused and commits in a scratch worktree using the
 same sandbox overrides as the writer. On Linux, the writer account's AppArmor policy
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.

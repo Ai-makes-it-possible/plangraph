@@ -337,3 +337,44 @@ fn refuses_mismatched_pins_before_start() {
     let cwd = Path::new(prior["cwd"].as_str().unwrap());
     assert_eq!(git(cwd, &["rev-parse", "HEAD"]), prior["final_head"]);
 }
+
+/// The fake Codex runs the real child if either the turn or the stand-in denial is missing.
+#[test]
+fn read_ban_fixture_refuses_a_profile_missing_its_deny_rule() {
+    use pg_worker_core::host_readiness::{probe_read_ban, ReadBanProbe};
+    let root = tempfile::tempdir().unwrap();
+    let codex = root.path().join("codex");
+    pg_worker_core::executable_test_support::write_executable(
+        &codex,
+        codex_fixture::script("/bin/bash"),
+    );
+    let probe = ReadBanProbe::new(root.path()).unwrap();
+    let cfg = root.path().join(".config/plangraph/keeper.json");
+    let needed = format!(",{}=\"none\"", serde_json::to_string(&cfg).unwrap());
+    let profile = [
+        "-c".into(),
+        "default_permissions=\"writer\"".into(),
+        "-c".into(),
+        format!("permissions.writer.filesystem={{\":root\"=\"read\"{needed}}}"),
+    ];
+    let mut args = probe
+        .args(&profile, Path::new(env!("CARGO_BIN_EXE_pg-spawnd")))
+        .unwrap();
+    let check = |args: &[std::ffi::OsString]| {
+        probe_read_ban(
+            Command::new(&codex)
+                .env("HOME", root.path())
+                .env_remove("XDG_CONFIG_HOME")
+                .args(args),
+        )
+    };
+    assert!(check(&args).is_ok());
+    for missing in [
+        args[4].to_str().unwrap().replace(&needed, ""),
+        profile[3].clone(),
+    ] {
+        args[4] = missing.into();
+        let refused = check(&args).unwrap_err();
+        assert!(refused.to_string().contains("credential read ban"));
+    }
+}

@@ -428,7 +428,7 @@ Run `pg-host-readiness --project PATH --registry FILE --state DIR` on each
 candidate. The registry's `self` entry sets the recorded host. The default
 sandbox is `workspace-write`, matching the native Codex writer. The tool
 checks trust, login, CLI version, and sandbox startup in
-a scratch directory. The [credential read probe](native-codex-writer.md#codex-credential-read-bans) runs first.
+scratch. The installed binary runs the [read probe](native-codex-writer.md#codex-credential-read-bans) first.
 It tests a worktree and packed clone and checks
 [Cargo toolchain readiness](TESTING.md#fast-writer-l2-and-pr-checks). The probe gives the sandbox writable access
 to the Git directories for each checkout and fails admission if either commit

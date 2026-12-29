@@ -61,3 +61,13 @@ fn tilde_paths_expand_from_home() {
     assert_eq!(expand(home, "/abs"), Path::new("/abs"));
     assert_eq!(expand(home, "~other/x"), Path::new("~other/x"));
 }
+
+/// Site validation catches the same invalid paths that would invalidate a writer launch.
+#[test]
+fn site_config_validates_read_bans_when_loaded() {
+    let result = SiteConfig::parse("[sandbox]\nadditional_read_bans = ['relative']");
+    assert!(result
+        .unwrap_err()
+        .contains("requires absolute or ~/ paths"));
+    assert!(SiteConfig::parse("[sandbox]\nadditional_read_bans = ['~/stand-in']").is_ok());
+}

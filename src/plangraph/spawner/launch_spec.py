@@ -388,19 +388,6 @@ def _run_group(argv, text, cwd, env, timeout=60):
     return SimpleNamespace(returncode=child.returncode, stdout=out)
 
 
-def native_codex_preflight(argv):
-    """Run the common preflight with the native writer's resolved sandbox options."""
-    import sys
-    client, state, *sandbox = argv
-    try:
-        codex_writer_preflight(client, os.getcwd(), dict(os.environ), state,
-                               sandbox=sandbox, approval='never')
-    except LaunchRefused as exc:
-        sys.stderr.write(_refusal_line(exc))
-        return 2
-    return 0
-
-
 def fresh_main():
     """Import launch construction in the fetched SHA tree, not the daemon's package."""
     import subprocess, sys

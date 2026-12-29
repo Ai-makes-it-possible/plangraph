@@ -14,7 +14,10 @@ use hooks::hook_source_trusted;
 
 #[path = "host_readiness_native.rs"]
 mod native;
-pub use native::{clone_writer_checkout, commit_child, probe_read_ban, Native};
+pub use native::{
+    child_start, clone_writer_checkout, commit_child, probe_read_ban, Native, ReadBanProbe,
+    READ_BAN_OK,
+};
 
 pub const WRITER_SANDBOX: &str = "workspace-write";
 pub(crate) const MAX_AGE_SECS: u64 = 120;

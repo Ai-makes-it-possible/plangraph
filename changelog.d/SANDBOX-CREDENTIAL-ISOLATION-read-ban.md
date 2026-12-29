@@ -1,1 +1,1 @@
-Native Codex writers use a shared credential read ban with additive site settings. Host readiness refuses a Codex sandbox that cannot block a stand-in credential read.
+Native Codex writers use a shared credential read ban with additive site settings. The installed readiness binary proves the ban through the resolved profile before a turn, within the existing retry budget.

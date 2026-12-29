@@ -1,5 +1,5 @@
 //! Filesystem permissions shared by Codex writers and host readiness.
-use serde::Deserialize;
+use serde::{de::Error as _, Deserialize, Deserializer};
 use std::{
     collections::BTreeSet,
     env, fs, io,
@@ -13,18 +13,33 @@ const HOME_BANS: &[&str] = &[
     ".gemini", ".aws", ".azure", ".config/gcloud", ".kube", ".docker/config.json",
     ".npmrc", ".pypirc", concat!(".cargo/", "credentials.toml"), ".gnupg", ".password-store",
     ".local/share/plangraph/keeper.json",
-    ".config/plangraph/*.token", ".config/plangraph/*.key", ".config/plangraph/*.pem",
-    ".config/plangraph/claim-heartbeat", ".config/plangraph/plangraph.env",
-    ".config/plangraph/og-memory.env", ".config/plangraph/gh-token.env",
-    ".config/plangraph/land-queue.env", ".config/plangraph/render.env",
-    ".config/plangraph/keeper-backup.env",
+];
+#[rustfmt::skip]
+const PLANGRAPH_BANS: &[&str] = &[
+    "keeper.json", "keeper.json.*", "*.token", "*.key", "*.pem", "claim-heartbeat", "plangraph.env",
+    "og-memory.env", "gh-token.env", "land-queue.env", "render.env", "keeper-backup.env",
 ];
 const PROFILE: &str = "writer";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SandboxSettings {
-    pub additional_read_bans: Vec<PathBuf>,
+    #[serde(deserialize_with = "absolute_or_home_paths")]
+    additional_read_bans: Vec<PathBuf>,
+}
+
+/// Validate the path syntax when either consumer deserializes the site settings.
+fn absolute_or_home_paths<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<PathBuf>, D::Error> {
+    let paths = Vec::<PathBuf>::deserialize(de)?;
+    if paths
+        .iter()
+        .any(|path| !path.is_absolute() && path.strip_prefix("~/").is_err())
+    {
+        return Err(D::Error::custom(
+            "additional_read_bans requires absolute or ~/ paths",
+        ));
+    }
+    Ok(paths)
 }
 
 pub struct ReadBans(BTreeSet<PathBuf>);
@@ -48,6 +63,10 @@ impl ReadBans {
         let site = path("PLANGRAPH_SITE_CONFIG")
             .unwrap_or_else(|| home.join(".config/plangraph/site.toml"));
         let mut bans = Self::load(&home, &site)?;
+        if let Some(config) = path("XDG_CONFIG_HOME").filter(|path| path.is_absolute()) {
+            bans.add(&config.join("gh"));
+            bans.add_plangraph(&config);
+        }
         for token in [path("PG_TOKEN_FILE"), path("OG_MEMORY_TOKEN_FILE")]
             .into_iter()
             .flatten()
@@ -83,19 +102,26 @@ impl ReadBans {
         for path in HOME_BANS {
             bans.add(&home.join(path));
         }
+        bans.add_plangraph(&home.join(".config"));
         for path in settings.additional_read_bans {
             let path = path
                 .strip_prefix("~/")
                 .map(|p| home.join(p))
                 .unwrap_or(path);
-            if !path.is_absolute() {
-                return Err(io::Error::other(
-                    "sandbox additional_read_bans requires absolute or ~/ paths",
-                ));
-            }
             bans.add(&path);
         }
         Ok(bans)
+    }
+
+    /// Keep public site settings accessible while denying private Plangraph files at this root.
+    fn add_plangraph(&mut self, config: &Path) {
+        let directory = config.join("plangraph");
+        let canonical = directory.canonicalize().ok();
+        for root in [Some(directory), canonical].into_iter().flatten() {
+            for name in PLANGRAPH_BANS {
+                self.add(&root.join(name));
+            }
+        }
     }
 
     /// Deny both the supplied path and the resolved target of any symlink.
@@ -137,7 +163,7 @@ impl ReadBans {
 }
 
 /// Encode a filesystem path as a quoted TOML key.
-fn quote(path: &Path) -> io::Result<String> {
+pub(super) fn quote(path: &Path) -> io::Result<String> {
     let path = path
         .to_str()
         .ok_or_else(|| io::Error::other("sandbox path is not UTF-8"))?;
@@ -147,6 +173,26 @@ fn quote(path: &Path) -> io::Result<String> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    /// Both site consumers reject a relative setting, and XDG changes where tools find private data.
+    #[test]
+    fn site_settings_and_xdg_credentials() {
+        let home = tempfile::tempdir().unwrap();
+        let xdg = home.path().join("xdg");
+        let bans = ReadBans::from_env(|key| match key {
+            "HOME" => Some(home.path().to_owned()),
+            "XDG_CONFIG_HOME" => Some(xdg.clone()),
+            _ => None,
+        })
+        .unwrap();
+        for path in [home.path().join(".config"), xdg] {
+            assert!(bans.0.contains(&path.join("plangraph/keeper.json")));
+            assert!(bans.0.contains(&path.join("plangraph/*.token")));
+            assert!(!bans.0.contains(&path.join("plangraph/site.toml")));
+        }
+        assert!(toml::from_str::<SandboxSettings>("additional_read_bans = ['relative']").is_err());
+        assert!(toml::from_str::<SandboxSettings>("additional_read_bans = ['~/stand-in']").is_ok());
+    }
 
     /// A site can append an alias and its target while retaining every default.
     #[test]
@@ -202,7 +248,18 @@ mod tests {
             .unwrap()
             .args(Some(&[]))
             .unwrap();
-        for (path, legacy) in [(&file, false), (&alias, false), (&file, true)] {
+        let keeper = home.join(".config/plangraph/keeper.json");
+        fs::create_dir_all(keeper.parent().unwrap()).unwrap();
+        fs::write(&keeper, "private stand-in").unwrap();
+        let site = keeper.with_file_name("site.toml");
+        fs::write(&site, "public stand-in").unwrap();
+        for (path, legacy) in [
+            (&file, false),
+            (&alias, false),
+            (&file, true),
+            (&keeper, false),
+            (&site, false),
+        ] {
             let mut cmd = Command::new("codex");
             cmd.env_clear()
                 .envs([("HOME", home), ("CODEX_HOME", home)])
@@ -213,15 +270,16 @@ mod tests {
             if legacy {
                 cmd.args(["-c", "sandbox_mode=\"read-only\""]);
             }
-            let result = cmd.args(["--", "cat", "--"]).arg(path).output();
-            if result
-                .as_ref()
-                .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
-            {
-                eprintln!("SKIP codex_read_bans_live: codex is unavailable");
-                return;
+            let output = cmd
+                .args(["--", "cat", "--"])
+                .arg(path)
+                .output()
+                .expect("explicit live probe requires an installed Codex");
+            if path == &site {
+                assert!(output.status.success(), "{output:?}");
+                assert_eq!(output.stdout, b"public stand-in");
+                continue;
             }
-            let output = result.unwrap();
             let error = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(1));
             assert!(output.stdout.is_empty());

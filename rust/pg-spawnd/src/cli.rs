@@ -136,8 +136,9 @@ pub(crate) fn execute(
         return writeln!(out, "{}", crate::fleet_snapshot::run()?)
             .map_err(|_| "fleet output failed".into());
     }
-    if first.as_deref() == Some("--child-start") && args.len() == 0 {
-        return Ok(());
+    if first.as_deref() == Some("--child-start") {
+        return pg_worker_core::host_readiness::child_start(args.as_slice(), out)
+            .map_err(|error| error.to_string());
     }
     if first.as_deref() == Some("native-tools") {
         let check_sandbox = match args.as_slice() {
