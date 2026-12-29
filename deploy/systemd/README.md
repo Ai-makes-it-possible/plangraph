@@ -643,7 +643,7 @@ from `disk-hygiene.env` after those defaults, including its claims reader and to
 Both disk units read `plangraph.env`, `host-link.env`, `disk-hygiene.env`,
 `hand-writer-reaper.env` and `disk-hygiene-service.env` in that order.
 The installer supplies the commented hand-writer template when the file is
-absent and preserves existing settings. Set `PLANGRAPH_HAND_WRITER_ROOTS` there
+absent and preserves existing settings. Use [work places setup](../../docs/setup-components.md#work-places)
 to give both units the same checkout roots as the reaper. Configure
 `PLANGRAPH_BUILD_MOUNTS` in the per-worker
 `plangraph.env` and give the long-lived worker the same environment.

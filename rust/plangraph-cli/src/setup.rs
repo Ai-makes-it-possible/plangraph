@@ -23,6 +23,9 @@ mod components;
 mod fleet;
 #[path = "setup_opencode.rs"]
 mod opencode;
+#[cfg(target_os = "linux")]
+#[path = "setup_work_places.rs"]
+mod work_places;
 pub(crate) mod wsl_interop;
 
 pub const MANIFEST: &str = include_str!("../../../setup/manifest.toml");
@@ -84,6 +87,10 @@ pub fn run_selected_with_env(
     if mode == Mode::Check && component == Some(crate::owner_web::COMPONENT) {
         return crate::owner_web::check_notices(home, env);
     }
+    #[cfg(target_os = "linux")]
+    if component == Some(work_places::COMPONENT) {
+        return work_places::run(home, mode, true);
+    }
     if component == Some(wsl_interop::COMPONENT) {
         return wsl_interop::run(mode, true);
     }
@@ -122,7 +129,14 @@ pub fn run_selected_with_env(
     // After the files: the environment file it adds to is one of them.
     let (path_code, path_rows) = opencode::run(home, mode);
     rows.extend(path_rows);
-    (fleet_code.max(file_code).max(path_code), rows)
+    let code = fleet_code.max(file_code).max(path_code);
+    #[cfg(target_os = "linux")]
+    let code = {
+        let (code_places, places_rows) = work_places::run(home, mode, false);
+        rows.extend(places_rows);
+        code.max(code_places)
+    };
+    (code, rows)
 }
 
 /// Apply the file-component manifest without depending on a fleet registry.

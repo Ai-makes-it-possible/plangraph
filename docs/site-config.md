@@ -92,6 +92,21 @@ paused = false                                        # true: it may stand still
 state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of characters
 ```
 
+### Work places
+
+```toml
+[work_places]
+hand_writer_root = "/example/work/writers"
+build_root = "/example/build/cargo"
+must_not_grow = ["/example/shared"]
+```
+
+Use existing absolute directories or paths starting with `~/`. The
+`must_not_grow` list contains the mount paths whose contents must not grow.
+Setup checks both the named and resolved paths against those boundaries. Use
+the [work places component](setup-components.md#work-places) to populate and
+check the corresponding settings on this computer.
+
 ## Commands that read it
 
 | Command | Keys | Replaces |

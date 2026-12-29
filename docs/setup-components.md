@@ -76,6 +76,21 @@ It checks that `pass_dir` has evidence from a pass wait and that `overseer_role`
 has a usable destination there. The check leaves the settings and pass folder
 untouched. See [Owner web](owner-web.md).
 
+## Work places
+
+Run `plangraph setup check --component work-places` to check [the site's work
+directories](site-config.md#work-places). The report names the computer, the
+setting, and any missing directory, disallowed drive, or operator override.
+The component is available on Linux, including WSL. General setup includes it
+when the site file declares work places.
+
+`plangraph setup apply --component work-places` adds the missing settings to
+`~/.config/plangraph/hand-writer-reaper.env` once the directories are present
+and allowed. Setup checks operator values using the environment file order of
+the affected services and reports and keeps different values. Dry-run shows
+proposed additions after the work-place settings pass validation. The
+hand-writer root is also the default scan root for the cleaner.
+
 ## WSL executable interop
 
 `plangraph setup check --component wsl-interop` reports `missing`, `wrong`,
