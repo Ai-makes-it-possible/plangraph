@@ -763,8 +763,9 @@ and the free CPU, memory and disk that were read.
 Check the effective `ExecStart` with `systemctl --user cat pg-feeder.service`. A
 local override that drops `--record-shadow` leaves the oversight without a shadow
 record, and the `feeder.shadow` check reports it.
+The dry trial rechecks the local stop file and trial setting immediately before replacing its waiting record.
 
-`feeder.off` stops live starts only. Host sync enables the feeder timer whether
+`feeder.off` stops live starts and withdraws trial picks. Host sync enables the feeder timer whether
 or not the marker is there, so the dry decisions go on; the program reads the
 marker before each live start. A hold that an earlier release left for this
 timer is lifted by the next release. To stop the timer itself, disable or mask
