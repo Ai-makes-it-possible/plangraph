@@ -23,7 +23,7 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
     py: &Python,
     cfg: &Object<'_>,
     mode: ProofMode,
-) -> Result<std::result::Result<Proof, &'static str>> {
+) -> Result<std::result::Result<Proof, String>> {
     let adapter = py
         .module("plangraph.keeper.config")?
         .method("verifier_context", &[cfg])?
@@ -31,7 +31,9 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
     let path = adapter.attr("_path")?;
     let path = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
     if !std::path::Path::new(&path).ends_with(DECISIONS_LOG) {
-        return Ok(Err("decisions_file must name router/docs/decisions-log.md"));
+        return Ok(Err(
+            "decisions_file must name router/docs/decisions-log.md".into()
+        ));
     }
     let timing = py.module("plangraph.keeper.timing")?;
     let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
@@ -40,7 +42,7 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
     within(py, &limit, |over| {
         let at = Beside::new(py, &adapter)?;
         let Some(origin) = at.git(&["remote", "get-url", "origin"], 5.0)? else {
-            return Ok(Err(UNREAD));
+            return Ok(Err(UNREAD.into()));
         };
         let origin = decision_ledger::digest(py.decode(&origin)?.trim_end().as_bytes());
         let fetch_limit = if startup { seconds / 2.0 } else { seconds }.min(60.0);
@@ -52,23 +54,27 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
                     .git(&["ls-remote", "origin", "refs/heads/main"], seconds / 4.0)?
                     .is_some()
                 {
-                    return Ok(Err(UNREAD));
+                    return Ok(Err(UNREAD.into()));
                 }
                 let Some(head) = at.cached_tip(&origin)? else {
-                    return Ok(Err("DecisionsFetchFailed and no matching last fetched tip"));
+                    return Ok(Err(
+                        "DecisionsFetchFailed and no matching last fetched tip".into()
+                    ));
                 };
                 (head, true)
             }
-            Err(reason) => return Ok(Err(reason)),
+            Err(reason) => return Ok(Err(reason.into())),
         };
         let Some(text) = at.blob(&head)? else {
-            return Ok(Err(UNREAD));
+            return Ok(Err(UNREAD.into()));
         };
         let text = py.decode(&text)?;
         if decision_ledger::log_text(text.as_bytes()).is_err() {
-            return Ok(Err(UNREAD));
+            return Ok(Err(UNREAD.into()));
         }
-        decision_ledger::DecisionLog::parse(&text)?;
+        if let Err(reason) = decision_ledger::DecisionLog::parse(&text) {
+            return Ok(Err(reason));
+        }
         if !cached {
             at.remember_tip(&origin, &head)?;
         }
@@ -78,14 +84,14 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
                 5.0,
             )?
             else {
-                return Ok(Err("cannot read remote decision reservations"));
+                return Ok(Err("cannot read remote decision reservations".into()));
             };
             decision_ledger::transfer::reservation_floor(&py.decode(&refs)?)?
         } else {
             1
         };
         Ok(if over()? {
-            Err(UNREAD)
+            Err(UNREAD.into())
         } else {
             Ok(Proof {
                 head,

@@ -24,7 +24,7 @@ pub(crate) fn open_fence_positions(row: &str) -> [(usize, String); 3] {
     ]
 }
 
-const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
+pub(crate) const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
 const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial] | decision check-spawn-base D-ID BASE ORIGIN";
 
 /// Ignore numeric padding while preserving the letter suffix and at least one digit.

@@ -24,7 +24,7 @@ pub(super) fn run(
     review_run: Option<String>,
     python: &dyn Fn() -> Command,
 ) -> Result<String, String> {
-    use crate::decision_ledger::{self, DecisionLog, Source};
+    use crate::decision_ledger::{self, Source};
     let env = crate::env::configured_process()?;
     let source = decision_ledger::source(home, &env)?;
     let data = flags.get("data-repo").ok_or("missing --data-repo")?;
@@ -151,7 +151,7 @@ pub(super) fn run(
                 evidence.pr, evidence.head
             ));
         }
-        let decision = rows::next_decision(&[&DecisionLog::parse(&text)?.prose()]);
+        let decision = rows::next_decision(&[&text]);
         let table_row = rows::table_row(decision, project, &cell);
         let branch = row_branch(decision, evidence.pr, &tip, &table_row);
         let mut revalidate = |host: &mut dyn Host| {

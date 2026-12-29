@@ -84,7 +84,7 @@ impl Repo<'_> {
                 Some(id) => id.checked_add(1).ok_or("the reserved ids are exhausted")?,
                 None => 0,
             };
-            let id = rows::next_decision(&[&parsed.prose()]).max(highest);
+            let id = rows::next_decision(&[&log]).max(highest);
             with_row(&log, id, request)?;
             let tree = self.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
             let commit = self.git(&["commit-tree", tree.trim(), "-m", &own])?;

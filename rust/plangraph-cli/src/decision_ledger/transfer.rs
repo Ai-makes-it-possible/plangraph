@@ -292,7 +292,7 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         .map_err(|_| "invalid --next")?
         .unwrap_or(1);
     let next = next
-        .max(finish_row::next_decision(&[&parsed.prose()]))
+        .max(finish_row::next_decision(&[log]))
         .max(remote_floor(repo, Duration::from_secs(20))?);
     let blob_sha256 = digest(&bytes);
     let chunks = parts(log, &blob_sha256)?;

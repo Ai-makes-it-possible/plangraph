@@ -83,7 +83,8 @@ fn startup_refuses_advanced_tracking_ref_with_changed_log() {
             assert_eq!(
                 configured_origin(py, config, ProofMode::Startup)
                     .unwrap()
-                    .err(),
+                    .err()
+                    .as_deref(),
                 Some(NO_PROOF)
             );
         },
@@ -101,7 +102,8 @@ fn startup_refuses_rewound_tracking_ref() {
             assert_eq!(
                 configured_origin(py, config, ProofMode::Startup)
                     .unwrap()
-                    .err(),
+                    .err()
+                    .as_deref(),
                 Some(NO_PROOF)
             );
         },

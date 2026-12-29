@@ -55,12 +55,11 @@ pub(super) fn close(
         let before = String::from_utf8_lossy(&before);
         let after = git::bytes(git_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
         let after = String::from_utf8_lossy(&after);
-        if owns_row(
-            &DecisionLog::parse(&before)?,
-            &DecisionLog::parse(&after)?,
-            id,
-            evidence,
-        ) {
+        let before = DecisionLog::parse(&before)
+            .map_err(|reason| format!("{branch} at {parent}: {reason}"))?;
+        let after =
+            DecisionLog::parse(&after).map_err(|reason| format!("{branch} at {head}: {reason}"))?;
+        if owns_row(&before, &after, id, evidence) {
             finish::data::close_open_pr(host, slug, branch)?;
         }
     }

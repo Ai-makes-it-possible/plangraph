@@ -109,7 +109,7 @@ the caller has pinned to one revision, and it fetches and writes nothing.
 at `·`, at the next named field (such as `Waives:`) or at the end of the cell, and holds
 nothing else. Write one field per `host` and `unit` pair. The row counts only when the
 header of its own table has `decision` as its third column and as many columns as the row;
-the table ends at the first line that does not start with `|`. Prose, a quoted field, a
+the table ends at the first line that does not start with `|`. Prose, a quoted field and a
 field with any other word give no hold. The Rust hold reader uses rows outside
 code fences and keeps deployment held if a fence lacks a closing marker of the
 same character and at least the same length. A hold ends when its day passes or when a later row

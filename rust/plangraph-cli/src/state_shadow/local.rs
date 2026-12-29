@@ -1,6 +1,8 @@
-use super::sources::{command, level, urgent_message, CAP};
+use super::sources::{command, command_bounded, level, urgent_message, CAP};
 use super::{Config, Event, Observation, Result};
+use crate::decision_ledger::{row_cells, DecisionLog, DOCUMENT_LIMIT};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -222,7 +224,7 @@ fn decisions(
     decisions_through(config, since, tip.trim(), deadline)
 }
 
-/// Project at most one page of Git changes without advancing beyond the requested commit.
+/// Project one page of Git additions using the rows visible at the requested tip.
 fn decisions_through(
     config: &Config,
     since: &str,
@@ -239,6 +241,14 @@ fn decisions_through(
     )?;
     let range = format!("{since}..{tip}");
     let path = crate::land::finish_row::DECISIONS_LOG;
+    let mut blob = Command::new("git");
+    blob.current_dir(&config.data_repo)
+        .args(["cat-file", "blob", &format!("{tip}:{path}")]);
+    let text = command_bounded(blob, deadline, DOCUMENT_LIMIT)?;
+    let visible: HashSet<_> = DecisionLog::parse(&text)?
+        .lines()
+        .filter(|line| row_cells(line).is_some())
+        .collect();
     let commits = git(
         config,
         &[
@@ -253,8 +263,6 @@ fn decisions_through(
     )?;
     let mut events = Vec::new();
     for commit in commits.lines().take(100) {
-        let text = git(config, &["show", &format!("{commit}:{path}")], deadline)?;
-        let log = crate::decision_ledger::DecisionLog::parse(&text)?;
         let patch = git(
             config,
             &[
@@ -269,22 +277,13 @@ fn decisions_through(
             ],
             deadline,
         )?;
-        let mut line_no = None;
-        for line in patch.lines() {
-            if line.starts_with("@@ ") {
-                line_no = line
-                    .split_once(" +")
-                    .and_then(|(_, range)| range.split([',', ' ']).next())
-                    .and_then(|start| start.parse::<usize>().ok());
-            } else if let (Some(number), Some(added)) = (line_no.as_mut(), line.strip_prefix('+')) {
-                if log.lines().nth(number.saturating_sub(1)) == Some(added) {
-                    if let Some(event) = decision_event(config, commit, added) {
-                        events.push(event);
-                    }
-                }
-                *number += 1;
-            }
-        }
+        events.extend(
+            patch
+                .lines()
+                .filter_map(|line| line.strip_prefix('+'))
+                .filter(|line| visible.contains(line))
+                .filter_map(|line| decision_event(config, commit, line)),
+        );
     }
     let next = commits
         .lines()

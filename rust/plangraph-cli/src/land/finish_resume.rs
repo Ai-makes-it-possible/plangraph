@@ -45,16 +45,16 @@ pub(super) fn log_stage(
     log: &str,
     changelog: &str,
 ) -> Result<(u64, String, Stage), String> {
-    let log = DecisionLog::parse(log)?;
-    let retired = log.retired();
-    if let Some((decision, cell)) = find_row(log.active(&retired), f.pr, landed)? {
+    let parsed = DecisionLog::parse(log)?;
+    let retired = parsed.retired();
+    if let Some((decision, cell)) = find_row(parsed.active(&retired), f.pr, landed)? {
         return Ok((decision, cell, Stage::Merged));
     }
     let stale = if let Some((decision, cell, stage)) = pushed_row(host, &f.data_repo, f.pr, landed)?
     {
-        refuse_retired_cell(&log, &retired, landed, &cell)?;
+        refuse_retired_cell(&parsed, &retired, landed, &cell)?;
         match stage {
-            Stage::Pushed { branch, .. } if taken(&log, changelog, decision) => {
+            Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
                 Some((decision, branch))
             }
             Stage::Pushed { .. } if retired.contains(&decision) => {
@@ -68,8 +68,8 @@ pub(super) fn log_stage(
     let time = host.time();
     let go = landed.go(f, &time);
     let cell = row::go_cell(&go);
-    refuse_retired_cell(&log, &retired, landed, &cell)?;
-    let decision = row::next_decision(&[&log.prose(), changelog]);
+    refuse_retired_cell(&parsed, &retired, landed, &cell)?;
+    let decision = row::next_decision(&[log, changelog]);
     let stage = Stage::New {
         table_row: row::table_row(decision, &landed.project, &cell),
         line: row::changelog_line(decision, &landed.project, &go),
@@ -176,7 +176,7 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let log = DecisionLog::parse(&log)?;
+    let log = DecisionLog::parse(&log).map_err(|reason| format!("{branch} at {sha}: {reason}"))?;
     let (decision, cell) = find_row(log.active(&log.retired()), pr, landed)?.ok_or_else(|| {
         format!(
             "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
@@ -188,7 +188,7 @@ pub(super) fn pushed_row(
 
 /// Whether the decisions log or changelog on main already holds decision `id` (the pushed row
 /// itself is not on main, so any holder is another row).
-fn taken(log: &DecisionLog<'_>, changelog: &str, id: u64) -> bool {
+fn taken(log: &str, changelog: &str, id: u64) -> bool {
     let row = format!("| D-{id} |");
     let line = format!("- D-{id}:");
     log.lines().any(|l| l.starts_with(&row)) || changelog.lines().any(|l| l.starts_with(&line))

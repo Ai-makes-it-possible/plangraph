@@ -232,9 +232,7 @@ fn publish<'py>(
         .import_id
         .map(|id| store::import_receipt(py, conn, id))
         .transpose()?;
-    let Ok(floor) = i64::try_from(finish_row::next_decision(&[
-        &DecisionLog::parse(log)?.prose()
-    ])) else {
+    let Ok(floor) = i64::try_from(finish_row::next_decision(&[log])) else {
         return refused(
             py,
             "validation",

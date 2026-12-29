@@ -109,6 +109,13 @@ mod tests {
         assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
     }
 
+    /// A backtick in an opening line's suffix leaves the following GO visible.
+    #[test]
+    fn go_document_keeps_rows_after_inline_backticks() {
+        let result = rows("   ```example```\n| D-43 | project | GO #13 | OPERATOR |\n").unwrap();
+        assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
+    }
+
     #[test]
     fn round_two_fences_require_the_opening_marker_and_length() {
         let result = rows(concat!(

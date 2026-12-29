@@ -62,7 +62,9 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         if let Some(config) = ledger::config(&adapter)? {
             return match ledger::document(py, &config) {
                 Ok((head, text)) => {
-                    let text = decision_prose(py, &text)?;
+                    let Some(text) = decision_prose(py, &text)? else {
+                        return Ok(None);
+                    };
                     scoped(|scope| {
                         scope.head.get_or_insert(head);
                         scope.used |= scope.armed;
@@ -89,7 +91,10 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         }
         match read_at_a_commit(py, &adapter)? {
             Ok(Document { head, text, .. }) => {
-                let text = decision_prose(py, &text)?;
+                let Some(text) = decision_prose(py, &text)? else {
+                    scoped(|scope| scope.failed = strict.then_some(UNREAD));
+                    return Ok(None);
+                };
                 // The first commit stays: a later read of a newer one counts as moved.
                 scoped(|scope| {
                     scope.head.get_or_insert(head);
@@ -104,14 +109,20 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     })
 }
 
-/// Keep the pinned read's line breaks when supplying validated prose to the Python adapter.
-fn decision_prose<'py>(py: &'py Python, text: &Object<'py>) -> Result<Object<'py>> {
+/// Supply validated prose or raise the adapter's unreadable-source error.
+fn decision_prose<'py>(py: &'py Python, text: &Object<'py>) -> Result<Option<Object<'py>>> {
     let text = py.decode(text)?;
-    let mut prose = crate::decision_ledger::DecisionLog::parse(&text)?.prose();
+    let mut prose = match crate::decision_ledger::DecisionLog::parse(&text) {
+        Ok(log) => log.prose(),
+        Err(reason) => {
+            eprintln!("keeper: {reason}");
+            return unreadable(py, UNREAD);
+        }
+    };
     if text.ends_with('\n') {
         prose.push('\n');
     }
-    py.text(&prose)
+    py.text(&prose).map(Some)
 }
 
 /// Note that the running verb took the document: only then does its commit ask for the head.

@@ -9,7 +9,17 @@ use std::time::{Duration, Instant};
 const TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) const CAP: u64 = 8 * 1024 * 1024;
 
-pub(super) fn command(mut command: Command, deadline: Instant) -> Result<String> {
+/// Read ordinary source commands with the shared source limit.
+pub(super) fn command(command: Command, deadline: Instant) -> Result<String> {
+    command_bounded(command, deadline, CAP)
+}
+
+/// Read a source command with its own output limit.
+pub(super) fn command_bounded(
+    mut command: Command,
+    deadline: Instant,
+    limit: u64,
+) -> Result<String> {
     let buffer = tempfile::tempfile().map_err(|_| "cannot create source buffer")?;
     let mut read = buffer
         .try_clone()
@@ -35,10 +45,10 @@ pub(super) fn command(mut command: Command, deadline: Instant) -> Result<String>
     read.seek(SeekFrom::Start(0))
         .map_err(|_| "source seek failed")?;
     let mut text = String::new();
-    read.take(CAP + 1)
+    read.take(limit + 1)
         .read_to_string(&mut text)
         .map_err(|_| "invalid source output")?;
-    if text.len() as u64 > CAP {
+    if text.len() as u64 > limit {
         return Err("source output exceeds limit".into());
     }
     Ok(text)

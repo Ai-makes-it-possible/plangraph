@@ -1,6 +1,78 @@
 //! File and decision-source observations for the shadow collector.
 use super::*;
 
+/// Run Git in the fixture with a local commit identity.
+fn fixture_git(dir: &Path, args: &[&str]) -> String {
+    let mut command = Command::new("git");
+    command
+        .current_dir(dir)
+        .args(args)
+        .env("GIT_AUTHOR_NAME", "Fixture")
+        .env("GIT_COMMITTER_NAME", "Fixture")
+        .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
+        .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
+    super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
+}
+
+/// A repaired tip lets both sources drain the Git changes the tip still shows.
+#[test]
+fn decision_feed_drains_history_after_a_fence_repair() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    // Keep the blob above the ordinary 8 MiB source cap while its patches are small.
+    let preface = "x".repeat(CAP as usize);
+    fs::write(&log, format!("{preface}\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    config.decision_base = git(&["rev-parse", "HEAD"]);
+    let go = "| D-2 | demo | GO routing demo:A |";
+    let grant = "| D-3 | demo | grant routing demo:A |";
+    let quoted = "| D-1 | demo | GO routing demo:A |";
+    fs::write(&log, format!("{preface}\n~~~\n{quoted}\n{go}\n")).unwrap();
+    git(&["commit", "-qam", "open fence"]);
+    let broken = git(&["rev-parse", "HEAD"]);
+    let tracking = "refs/remotes/origin/main";
+    git(&["update-ref", tracking, &broken]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    assert_eq!(
+        decisions(&config, Value::Null, None, deadline)
+            .err()
+            .as_deref(),
+        Some("unclosed code fence in decision log at line 2")
+    );
+
+    fs::write(
+        &log,
+        format!("{preface}\n~~~\n{quoted}\n~~~\n{go}\n{grant}\n"),
+    )
+    .unwrap();
+    git(&["commit", "-qam", "close fence"]);
+    let repaired = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", tracking, &repaired]);
+    let (cursor, events, _) = decisions(&config, Value::Null, None, deadline).unwrap();
+    assert_eq!(cursor, repaired);
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].data, json!({"commit":broken,"line":go}));
+    assert_eq!(events[1].data, json!({"commit":repaired,"line":grant}));
+
+    let read = |query: &str| match query {
+        "?head=1" => Ok(json!({"import_commit":repaired,"switch_seq":12})),
+        "?since=12" => Ok(json!({"seq":12,"rows":[]})),
+        _ => panic!("unexpected projection {query}"),
+    };
+    let (cursor, drained, _) = ledger_decisions(&config, Value::Null, deadline, read).unwrap();
+    assert_eq!(cursor, json!({"keeper":"keeper:12","git":repaired}));
+    assert_eq!(drained.len(), events.len());
+    for (drained, observed) in drained.iter().zip(events) {
+        assert_eq!(drained.data, observed.data);
+    }
+}
+
 #[test]
 fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {
     let dir = tempfile::tempdir().unwrap();
@@ -25,17 +97,7 @@ fn a_stale_quota_file_fails_the_source_and_a_fresh_one_reads() {
 fn rollback_maps_keeper_bookmark_to_export_commit() {
     let dir = tempfile::tempdir().unwrap();
     let mut config = super::super::fixture(dir.path());
-    let git = |args: &[&str]| {
-        let mut command = Command::new("git");
-        command
-            .current_dir(dir.path())
-            .args(args)
-            .env("GIT_AUTHOR_NAME", "Fixture")
-            .env("GIT_COMMITTER_NAME", "Fixture")
-            .env("GIT_AUTHOR_EMAIL", "fixture@example.invalid")
-            .env("GIT_COMMITTER_EMAIL", "fixture@example.invalid");
-        super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
-    };
+    let git = |args: &[&str]| fixture_git(dir.path(), args);
     git(&["init", "-qb", "main"]);
     let remote = tempfile::tempdir().unwrap();
     git(&["init", "--bare", "-q", remote.path().to_str().unwrap()]);

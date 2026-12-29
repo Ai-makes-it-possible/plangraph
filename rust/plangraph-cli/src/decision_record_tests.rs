@@ -281,6 +281,20 @@ fn two_calls_at_once_get_two_ids_and_both_rows_land() {
     assert_eq!(fixture.rows("old row").len(), 1);
 }
 
+/// A closed fence hides a row from authority checks without releasing its ID.
+#[test]
+fn decision_record_allocates_above_the_highest_quoted_id() {
+    let fixture = Fixture::new(&format!("{LOG}\n~~~\n| D-9000 | demo | example |\n~~~\n"));
+    let mut host = fixture.host();
+    let (code, line) = record(&fixture.request("new decision"), &mut host);
+    assert_eq!(code, 0, "{line}");
+    assert!(line.starts_with("D-9001 on main "), "{line}");
+    assert_eq!(
+        fixture.refs("refs/decision-ids"),
+        "refs/decision-ids/D-9001"
+    );
+}
+
 /// The record command checks that its row would be visible before reserving an ID.
 #[test]
 fn a_refused_row_is_not_published() {
