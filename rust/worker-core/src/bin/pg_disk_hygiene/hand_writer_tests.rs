@@ -2,6 +2,15 @@
 use super::*;
 use std::{fs, os::unix::fs::MetadataExt};
 
+/// Write the Cargo cache marker used by the target fixtures.
+fn write_cache_tag(target: &Path) {
+    fs::write(
+        target.join("CACHEDIR.TAG"),
+        "Signature: 8a477f597d28d172789f06886806bc55\n",
+    )
+    .unwrap();
+}
+
 /// Create a standalone checkout with ignored build output and a local source edit.
 fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
     let clone = root.join(name);
@@ -17,7 +26,7 @@ fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
     git(&["init", "-q"]);
     fs::write(
         clone.join(".gitignore"),
-        "rust/target/\nnode_modules/\n*.plangraph-lock\n",
+        "/target/\nrust/target/\nnode_modules/\n*.plangraph-lock\n",
     )
     .unwrap();
     fs::write(clone.join("source"), "committed").unwrap();
@@ -30,11 +39,7 @@ fn built(root: &Path, name: &str, minutes: u64) -> (PathBuf, [PathBuf; 2]) {
         fs::create_dir_all(output).unwrap();
         fs::write(output.join("artifact"), [0; 512]).unwrap();
     }
-    fs::write(
-        target.join("CACHEDIR.TAG"),
-        "Signature: 8a477f597d28d172789f06886806bc55\n",
-    )
-    .unwrap();
+    write_cache_tag(&target);
     for output in [&target, &modules] {
         pressure_tests::age_tree(
             output,
@@ -79,6 +84,19 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     let writers = [first.path().join("writers"), second.path().join("writers")];
     let (_, healthy) = built(&writers[0], "healthy", 180);
     let (idle, outputs) = built(&writers[1], "idle", 30);
+    let managed = pg_worker_core::work_disks::worktree_root(first.path());
+    let reviews = managed.join("fixture/review");
+    let (review, _) = built(&reviews, "arbitrary-clone-name", 180);
+    let count_only = [idle.join("target"), review.join("target")];
+    for target in &count_only {
+        fs::create_dir(target).unwrap();
+        fs::write(target.join("artifact"), [0; 4096]).unwrap();
+        write_cache_tag(target);
+        pressure_tests::age_tree(target, SystemTime::now() - Duration::from_secs(10_800));
+    }
+    let unavailable = first.path().join("unlistable/review");
+    fs::create_dir(unavailable.parent().unwrap()).unwrap();
+    fs::write(&unavailable, "").unwrap();
     let (process, busy) = built(&writers[1], "busy", 30);
     let (holder, open) = built(&writers[1], "open-file", 30);
     let (_, locked) = built(&writers[1], "locked", 30);
@@ -156,6 +174,10 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
         repo.to_str().unwrap(),
         "--root",
         first.path().to_str().unwrap(),
+        "--root",
+        managed.to_str().unwrap(),
+        "--root",
+        unavailable.to_str().unwrap(),
         "--pins",
         pins.to_str().unwrap(),
         "--alarm-free-bytes",
@@ -217,6 +239,25 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
 
     let moderate = run(15 << 30, false, false, false);
     assert!(outputs.iter().all(|path| path.exists()), "{moderate:?}");
+    let json = moderate.report_json().unwrap();
+    for target in [&healthy[0], &count_only[0], &count_only[1]] {
+        assert!(
+            json["counted_targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| {
+                    row["path"] == target.to_str().unwrap()
+                        && row["bytes"].as_u64().unwrap() >= 4096
+                }),
+            "{json}"
+        );
+    }
+    assert!(moderate.summary.alarm);
+    assert!(moderate
+        .kept
+        .iter()
+        .any(|row| row.path == unavailable && row.reason == "root_unavailable"));
     if apply == "0" {
         let report = run(0, false, false, false);
         assert!(outputs.iter().all(|path| path.exists()), "{report:?}");
@@ -249,6 +290,12 @@ fn hand_writer_pressure_cleans_only_the_low_device() {
     assert_eq!(outputs.iter().filter(|path| path.exists()).count(), 1);
     let report = run(0, false, false, false);
     assert!(outputs.iter().all(|path| !path.exists()), "{report:?}");
+    assert!(
+        count_only
+            .iter()
+            .all(|path| path.join("artifact").is_file()),
+        "{report:?}"
+    );
     assert!(healthy.iter().all(|path| path.exists()), "{report:?}");
     assert!(links[0].is_symlink());
     assert_eq!(

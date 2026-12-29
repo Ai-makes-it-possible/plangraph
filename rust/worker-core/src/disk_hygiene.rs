@@ -23,8 +23,9 @@ pub(crate) use hygiene_report::OuterDriveProbeFailure;
 pub use hygiene_report::{Device, HygieneReport, KeptPath};
 #[cfg(target_os = "linux")]
 pub use plan::{
-    rank_candidates, reclaim, reclaim_in_order, reclaim_with_final_protection, refresh_ranking,
-    Budget, Candidate, FinalProof, Layout, Ranked, ReclaimChecks, StatedThresholds,
+    count_clone_targets, rank_candidates, reclaim, reclaim_in_order, reclaim_with_final_protection,
+    refresh_ranking, Budget, Candidate, FinalProof, Layout, Ranked, ReclaimChecks,
+    StatedThresholds,
 };
 #[cfg(any(target_os = "linux", windows))]
 #[path = "disk_hygiene_outcome.rs"]
@@ -233,6 +234,7 @@ mod hygiene_report {
         #[cfg(target_os = "linux")]
         pub(crate) outer_drive_mounts: Vec<PathBuf>,
         pub kept: Vec<KeptPath>,
+        pub counted_targets: Vec<KeptPath>,
         pub started_at: Duration,
         pub time_to_first_removal: Option<f64>,
         pub first_removal_deadline_missed: bool,
@@ -279,6 +281,7 @@ mod hygiene_report {
                 "missing_run_records": self.missing_run_records,
                 "unreadable_process_count": self.unreadable_processes.len(),
                 "unreadable_processes": self.unreadable_processes, "devices": self.devices.values().collect::<Vec<_>>(), "kept": self.kept,
+                "counted_targets": self.counted_targets,
                 "started_at": self.started_at.as_secs(), "time_to_first_removal": self.time_to_first_removal,
                 "first_removal_deadline_missed": self.first_removal_deadline_missed,
                 "stage_durations": self.stage_durations, "budget_exhausted": self.budget_exhausted,

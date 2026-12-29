@@ -50,6 +50,7 @@ The report row has:
 | `partial` | a time or listing limit left work for the next pass |
 | `not_reached` | at most 50 of those paths with their reason, largest known first |
 | `not_reached_count` | how many there are |
+| `counted_targets` | measured or reusable allocated sizes of idle `target` and `rust/target` folders in writer and review clones |
 
 A partial pass exits 0 unless a real error occurred. A partial pass that freed nothing below the
 cleanup floor queues its alert as a complete one does, without the zero-progress error. A
@@ -97,12 +98,15 @@ Kept paths and cleanup targets belong to their innermost configured mount.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was
-made; and the cursor, the last path of the other candidates it began to measure. A dry run reads
-the file and writes nothing. A file that cannot be read counts as empty and is replaced.
+made. The target rounds record the paths they settled. The other candidates resume after the last
+settled path in path order. A dry run only reads the file. A damaged position is reported as
+`scan state reset` and the scan starts at the beginning.
 
 - A complete size is reused while device, inode and modification time are unchanged and it is
   younger than 24 hours. An older stored size only orders the targets.
-- The next pass measures the other candidates from after the cursor, in path order, and wraps.
+- A completed measurement, reusable size or definitive exclusion settles a path for the current
+  round. An unmeasured floor skip, incomplete process inventory or interrupted measurement leaves
+  it pending. The target rounds wrap when every target has had a turn.
 - Entries of paths that are gone are dropped. Concurrent passes keep the last write.
 
 Stored sizes only order the work. A removal needs the full proof, the lease and the process

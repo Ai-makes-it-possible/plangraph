@@ -3,7 +3,7 @@ use super::{scan::Scan, *};
 use rows::{close_streams, hand_writer_reason, keep, protected_rows, run_between, timed_out};
 use std::collections::BTreeMap;
 #[path = "disk_hygiene_rows.rs"]
-mod rows;
+pub(super) mod rows;
 
 /// Fresh protection, process and space samples are supplied by the invocation.
 pub struct ReclaimChecks<'a> {
@@ -70,8 +70,9 @@ pub fn reclaim_in_order(
     }
     let apply = !report.summary.dry_run;
     let hand_writer_apply = crate::automatic_reap::hand_writer_apply();
-    let mut scan = Scan::load(state);
-    let (mut rows, protected) = protected_rows(report, candidates, &initial, &scan, budget, checks);
+    let mut scan = Scan::load(state, report, false);
+    let (mut rows, protected) =
+        protected_rows(report, candidates, &initial, &mut scan, budget, checks);
     usable &= protected;
     let mut seen: BTreeSet<_> = rows.iter().map(|(item, _)| item.path.clone()).collect();
     let mut proof: Option<FinalProof> = None;
@@ -116,8 +117,7 @@ pub fn reclaim_in_order(
             rows.extend(variants);
         }
         if first {
-            let reached = rank_slices(&mut rows, budget, ranking_end, false, None);
-            scan.stopped_at(reached);
+            rank_slices(&mut rows, budget, ranking_end, false, None);
             // Kept now: the pass may be stopped before its end.
             keep(&mut scan, &rows, report);
         } else {
@@ -383,6 +383,9 @@ pub fn reclaim_in_order(
     }
     if !others_run && usable {
         run_between(report, &mut free, checks, after_targets);
+    }
+    if usable && initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()) {
+        scan.advance(&rows);
     }
     keep(&mut scan, &rows, report);
     for (item, row) in rows {

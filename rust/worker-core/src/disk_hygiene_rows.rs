@@ -30,7 +30,7 @@ pub(super) fn protected_rows(
     report: &mut HygieneReport,
     mut candidates: Vec<Candidate>,
     initial: &io::Result<crate::disk_hygiene::HygieneInventory>,
-    scan: &Scan,
+    scan: &mut Scan,
     budget: &Budget<'_>,
     checks: &ReclaimChecks<'_>,
 ) -> (Vec<(Candidate, Ranked)>, bool) {
@@ -41,7 +41,10 @@ pub(super) fn protected_rows(
     let mut usable = true;
     let mut seen = BTreeSet::new();
     candidates.retain(|item| seen.insert(item.path.clone()));
-    scan.order(&mut candidates);
+    scan.order(
+        &mut candidates,
+        initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()),
+    );
     let targets = candidates.iter().take_while(|item| is_target(item)).count();
     let mut rows: Vec<(Candidate, Ranked)> = Vec::with_capacity(candidates.len());
     for (index, item) in candidates.into_iter().enumerate() {
@@ -86,7 +89,7 @@ pub(super) fn protected_rows(
             reason,
             target: index < targets,
             cached: scan.unchanged(&item.path),
-            wrapped: index >= targets && scan.passed(&item.path),
+            wrapped: scan.passed(&item, index < targets),
             ..Ranked::default()
         };
         rows.push((item, row));
@@ -127,7 +130,11 @@ fn freed(report: &HygieneReport) -> u64 {
 }
 
 /// Keep this pass's measurements for the next one.
-pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut HygieneReport) {
+pub(in crate::disk_hygiene::plan) fn keep(
+    scan: &mut Scan,
+    rows: &[(Candidate, Ranked)],
+    report: &mut HygieneReport,
+) {
     if report.summary.dry_run {
         return;
     }

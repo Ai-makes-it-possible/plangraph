@@ -120,15 +120,18 @@ impl HygieneInventory {
 
     /// Under the target and build locks, only verified foreign gaps are admissible.
     pub(crate) fn pressure_block(&self, scope: &Path) -> Option<&'static str> {
-        if self.own_processes_complete != Some(true)
-            || self
-                .unreadable_processes
-                .keys()
-                .any(|pid| !self.foreign_unreadable_processes.contains(pid))
-        {
+        if !self.complete_for_hygiene() {
             return Some("process_inventory_unreadable");
         }
         self.blocking_reason(scope, Path::new(""), &[])
+    }
+
+    pub(crate) fn complete_for_hygiene(&self) -> bool {
+        self.own_processes_complete == Some(true)
+            && self
+                .unreadable_processes
+                .keys()
+                .all(|pid| self.foreign_unreadable_processes.contains(pid))
     }
 
     /// A hand-writer output can be reclaimed only with complete evidence for its owner.

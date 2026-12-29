@@ -1,11 +1,11 @@
 //! What earlier passes measured and where the last one stopped, kept in the state directory.
-use super::{rank::is_target, Candidate, Ranked};
+use super::{display_path, rank::is_target, Candidate, HygieneReport, Ranked};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     time::{Duration, UNIX_EPOCH},
 };
@@ -28,46 +28,94 @@ struct Entry {
 struct Saved {
     entries: BTreeMap<String, Entry>,
     cursor: Option<String>,
+    #[serde(default)]
+    targets_reached: BTreeSet<String>,
+    #[serde(default)]
+    clones_reached: BTreeSet<String>,
+    #[serde(default)]
+    clone_sizes: BTreeMap<String, Entry>,
 }
 
 /// The stored scan of one state directory; without one it holds and writes nothing.
 pub(super) struct Scan {
     file: Option<PathBuf>,
     saved: Saved,
+    clones: bool,
 }
 
 impl Scan {
-    /// Read the stored scan. A file that cannot be read or understood counts as empty.
-    pub fn load(state: Option<&Path>) -> Self {
+    /// Read the stored scan and report a position that cannot be reused.
+    pub fn load(state: Option<&Path>, report: &mut HygieneReport, clones: bool) -> Self {
         let file = state.map(|state| state.join(FILE));
-        let read = file.as_ref().and_then(|file| fs::read(file).ok());
-        let saved = read.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let saved = file.as_deref().map_or_else(|| Ok(Saved::default()), read);
+        let saved = saved.unwrap_or_else(|error| {
+            let message = format!("scan state reset: {error}");
+            if !report.summary.skipped.contains(&message) {
+                report.summary.skipped.push(message);
+            }
+            Saved::default()
+        });
         Self {
             file,
-            saved: saved.unwrap_or_default(),
+            saved,
+            clones,
         }
     }
 
-    /// Put targets first, by their stored size, then those an earlier pass has not come to.
-    /// Candidates that are alike keep the order they were discovered in.
-    pub fn order(&self, candidates: &mut [Candidate]) {
+    /// Start with targets still due a turn, largest stored size first.
+    pub fn order(&mut self, candidates: &mut [Candidate], complete_inventory: bool) {
+        let targets: BTreeSet<_> = candidates
+            .iter()
+            .filter(|item| is_target(item))
+            .map(|item| display_path(&item.path))
+            .collect();
+        let reached = self.reached();
+        reached.retain(|path| targets.contains(path));
+        if complete_inventory && targets.is_subset(reached) {
+            reached.clear();
+        }
         candidates.sort_by_cached_key(|item| {
             let target = is_target(item);
             let hint = target.then(|| self.entry(&item.path)).flatten();
-            let wrapped = !target && self.passed(&item.path);
-            (!target, Reverse(hint.map(|entry| entry.bytes)), wrapped)
+            (
+                !target,
+                self.passed(item, target),
+                Reverse(hint.map(|entry| entry.bytes)),
+            )
         });
     }
 
-    /// Whether an earlier pass already came as far as `path`.
-    pub fn passed(&self, path: &Path) -> bool {
-        let cursor = self.saved.cursor.as_deref();
-        cursor.is_some_and(|cursor| path <= Path::new(cursor))
+    /// Whether an earlier pass already came as far as this candidate.
+    pub fn passed(&self, item: &Candidate, target: bool) -> bool {
+        if target {
+            let reached = if self.clones {
+                &self.saved.clones_reached
+            } else {
+                &self.saved.targets_reached
+            };
+            return reached.contains(&display_path(&item.path));
+        }
+        self.saved
+            .cursor
+            .as_deref()
+            .is_some_and(|cursor| item.path.as_path() <= Path::new(cursor))
     }
 
-    /// The stored entry of `path`.
+    fn reached(&mut self) -> &mut BTreeSet<String> {
+        if self.clones {
+            &mut self.saved.clones_reached
+        } else {
+            &mut self.saved.targets_reached
+        }
+    }
+
     fn entry(&self, path: &Path) -> Option<&Entry> {
-        self.saved.entries.get(path.to_str()?)
+        let sizes = if self.clones {
+            &self.saved.clone_sizes
+        } else {
+            &self.saved.entries
+        };
+        sizes.get(path.to_str()?)
     }
 
     /// The stored size of a directory unchanged since a complete measurement of the last day.
@@ -82,6 +130,11 @@ impl Scan {
 
     /// Take the measurements this pass made of `rows`.
     pub fn record(&mut self, rows: &[(Candidate, Ranked)]) {
+        let sizes = if self.clones {
+            &mut self.saved.clone_sizes
+        } else {
+            &mut self.saved.entries
+        };
         for (item, row) in rows.iter().filter(|(_, row)| row.measured) {
             let (Some(path), Ok(meta)) = (item.path.to_str(), fs::symlink_metadata(&item.path))
             else {
@@ -95,14 +148,21 @@ impl Scan {
                 complete: row.walk.complete,
                 measured_at: now(),
             };
-            self.saved.entries.insert(path.to_owned(), entry);
+            sizes.insert(path.to_owned(), entry);
         }
     }
 
-    /// Keep the point this pass came to as the start of the next one.
-    pub fn stopped_at(&mut self, path: Option<PathBuf>) {
-        if let Some(path) = path.as_deref().and_then(Path::to_str) {
-            self.saved.cursor = Some(path.to_owned());
+    /// Advance only past items whose measurement or exclusion was settled.
+    pub fn advance(&mut self, rows: &[(Candidate, Ranked)]) {
+        self.reached().extend(
+            rows.iter()
+                .filter(|(_, row)| row.target && done(row))
+                .map(|(item, _)| display_path(&item.path)),
+        );
+        let mut others: Vec<_> = rows.iter().filter(|(_, row)| !row.target).collect();
+        others.sort_by_key(|(item, row)| (row.wrapped, &item.path));
+        if let Some((item, _)) = others.into_iter().take_while(|(_, row)| done(row)).last() {
+            self.saved.cursor = item.path.to_str().map(str::to_owned);
         }
     }
 
@@ -111,14 +171,50 @@ impl Scan {
         let Some(file) = &self.file else {
             return Ok(());
         };
-        let entries = &mut self.saved.entries;
-        entries.retain(|path, _| fs::symlink_metadata(path).is_ok());
+        for sizes in [&mut self.saved.entries, &mut self.saved.clone_sizes] {
+            sizes.retain(|path, _| fs::symlink_metadata(path).is_ok());
+        }
         let bytes = serde_json::to_vec(&self.saved)?;
         crate::run::record_io::atomic_write_private(file, &bytes)
     }
 }
 
-/// Seconds since the epoch.
+fn done(row: &Ranked) -> bool {
+    !row.late
+        && match row.reason {
+            Some("young") => row.measured,
+            Some("protected_project" | "unrecognized" | "symlink" | "vanished" | "covered") => true,
+            None | Some("floor_met" | "hand_writer_report_only") => {
+                row.complete() || row.cached.is_some()
+            }
+            _ => false,
+        }
+}
+
+fn read(file: &Path) -> io::Result<Saved> {
+    let input = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(file)
+    {
+        Ok(input) if input.metadata()?.is_file() => input,
+        Ok(_) => return Err(io::Error::other("scan state is not a regular file")),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Saved::default()),
+        Err(error) => return Err(error),
+    };
+    let saved: Saved = serde_json::from_reader(io::BufReader::new(input))?;
+    if saved
+        .cursor
+        .iter()
+        .chain(&saved.targets_reached)
+        .chain(&saved.clones_reached)
+        .any(|path| !Path::new(path).is_absolute())
+    {
+        return Err(io::Error::other("non-absolute scan position"));
+    }
+    Ok(saved)
+}
+
 fn now() -> u64 {
     UNIX_EPOCH.elapsed().unwrap_or_default().as_secs()
 }
