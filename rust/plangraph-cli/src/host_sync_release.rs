@@ -9,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::{env, fs};
 
-pub(crate) const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
+const ARTIFACT_RECEIPT_ENV: &str = "PLANGRAPH_RELEASE_ARTIFACT_RECEIPT";
 
 #[path = "host_sync_release/build.rs"]
 mod build;
@@ -191,8 +191,6 @@ fn install_with<T>(
     let _lock = pg_worker_core::lockfile::try_lock(&state.join("release-install.lock"))
         .map_err(io::Error::other)?
         .ok_or_else(|| io::Error::other("another host release install is running"))?;
-    #[cfg(target_os = "linux")]
-    live_services::release::resume(home)?;
     let stamp = stamp_path(&state, keeper);
     let release = ReleaseStamp::from_repo(&repo)?;
     let explicit = changes.explicit;

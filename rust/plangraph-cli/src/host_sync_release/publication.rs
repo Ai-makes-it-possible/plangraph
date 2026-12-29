@@ -103,7 +103,7 @@ pub(super) fn publish_release(
     Ok(())
 }
 
-/// Reconcile units and restart an eligible owner web before issuing the release receipt.
+/// Refresh settings only after the binaries are on disk and before arming their units.
 pub(super) fn install_units(
     repo: &Path,
     release: &ReleaseStamp,
@@ -115,15 +115,7 @@ pub(super) fn install_units(
         telemetry_settings(repo, release, host.home, Mode::Apply, Some(journal))?;
     }
     let plan = unit_plan::prepare(repo, release, host.home, explicit, host.systemd())?;
-    let records = units::install(plan, host, snapshot.as_deref_mut())?;
-    #[cfg(target_os = "linux")]
-    super::live_services::release::restart(host.home, || {
-        if let Some(journal) = snapshot {
-            journal.capture_owner_web_restart()?;
-        }
-        Ok(())
-    })?;
-    Ok(records)
+    units::install(plan, host, snapshot)
 }
 
 /// Apply the pinned setup selector and return the files a dry run would make usable.

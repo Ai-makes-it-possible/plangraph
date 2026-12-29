@@ -63,9 +63,6 @@ impl RealSys {
         let mut command = Command::new(cmd);
         command.args(args);
         let mut run = |command: &mut Command| {
-            if *cmd == "host-sync" && args.first() == Some(&"--check-release") {
-                command.env(crate::host_sync::release::ARTIFACT_RECEIPT_ENV, "1");
-            }
             command.stdin(Stdio::null());
             command.stdout(Stdio::piped()).stderr(Stdio::piped());
             pg_worker_core::stall::spawn_retrying_with(|| command.spawn(), &mut pause)
@@ -351,7 +348,7 @@ impl Step<'_> {
         invocation_id(unit, |argv| self.sys.run(argv).map(|(_, stdout)| stdout))
     }
 
-    /// Read unit state or verify installed artifacts independently of running services.
+    /// Read unit state or verify the installed release identity.
     pub fn read(&self, unit: &str) -> Result<RunRead, String> {
         if let Some(bin) = unit.strip_prefix("bin:") {
             let installed = match self.require_landed() {

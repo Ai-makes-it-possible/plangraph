@@ -91,13 +91,6 @@ pub(super) fn prepare_with_receipt(
     prepare_with_settings(repo, release, home, explicit, sys, already_activated, &[])
 }
 
-/// Read the inventory from the pinned revision even if its working-tree copy was edited.
-pub(super) fn release_manifest(repo: &Path, head: &str) -> io::Result<Manifest> {
-    let body = committed_blob(repo, head, MANIFEST_PATH)?
-        .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
-    Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?).map_err(io::Error::other)
-}
-
 /// Evaluate planned telemetry inputs alongside files already on disk.
 pub(super) fn prepare_with_settings(
     repo: &Path,
@@ -108,7 +101,10 @@ pub(super) fn prepare_with_settings(
     already_activated: Option<&UnitRecords>,
     generated: &[&str],
 ) -> io::Result<Plan> {
-    let manifest = release_manifest(repo, &release.head)?;
+    let body = committed_blob(repo, &release.head, MANIFEST_PATH)?
+        .ok_or_else(|| io::Error::other(format!("{MANIFEST_PATH} is missing from the release")))?;
+    let manifest = Manifest::parse(std::str::from_utf8(&body).map_err(io::Error::other)?)
+        .map_err(io::Error::other)?;
     // A binary-only release has no role selection. Registry projections still validate their input.
     let roles = if manifest.unit.is_empty() {
         BTreeSet::new()

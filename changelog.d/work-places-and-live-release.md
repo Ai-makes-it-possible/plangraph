@@ -1,3 +1,1 @@
 - Set up hand-writer and build directories from site configuration, honor operator environment file precedence, and show proposed writes only after validation.
-- Defer stale owner-web restarts from :58 through :05 on the host clock, wait for the service socket on activation and rollback, and preserve restart intent across an upgrade from an older host-sync.
-- Check managed service executables against the pinned release inventory and let deployment probes verify installed binaries independently.

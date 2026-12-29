@@ -6,7 +6,7 @@ use super::{
 use std::{
     collections::BTreeMap,
     ffi::OsString,
-    fs::{self, File},
+    fs,
     io::{self, Read},
     path::Path,
 };
@@ -27,7 +27,6 @@ pub(super) fn readback(
     keeper: bool,
     scope: Readback,
 ) -> io::Result<serde_json::Value> {
-    let _lock = lock_release(home)?;
     readback_with(repo, expected, home, keeper, scope, true)
 }
 
@@ -39,15 +38,7 @@ pub(super) fn readback_local(
     keeper: bool,
     scope: Readback,
 ) -> io::Result<serde_json::Value> {
-    let _lock = lock_release(home)?;
     readback_with(repo, expected, home, keeper, scope, false)
-}
-
-fn lock_release(home: &Path) -> io::Result<File> {
-    let lock = File::open(state_path(home).join("release-install.lock"))?;
-    lock.try_lock_shared()
-        .map_err(|err| io::Error::other(format!("release install lock: {err}")))?;
-    Ok(lock)
 }
 
 /// Verify the artifact envelope before selecting the decoder that owns the manifest.
@@ -63,6 +54,9 @@ fn readback_with(
         return Err(io::Error::other("expected a full checkout commit ID"));
     }
     let state = state_path(home);
+    let lock = fs::File::open(state.join("release-install.lock"))?;
+    lock.try_lock_shared()
+        .map_err(|err| io::Error::other(format!("release install lock: {err}")))?;
     let release = ReleaseStamp::from_repo(repo)?;
     let head = &release.head;
     let tree = &release.rust_tree;
@@ -104,10 +98,6 @@ fn readback_with(
             &receipt.units,
             matches!(scope, Readback::Receipted { .. }),
         )?;
-    }
-    #[cfg(target_os = "linux")]
-    if matches!(scope, Readback::Receipted { .. }) {
-        super::live_services::release::check_receipted(home)?;
     }
     if git(repo, &["rev-parse", "HEAD"])? != *head {
         return Err(io::Error::other(
@@ -181,26 +171,12 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
             let repo = Path::new(repo);
             let keeper =
                 super::keeper_backup(&home, keeper.then_some(true)).map_err(io::Error::other)?;
-            let _lock = lock_release(&home)?;
             let receipt = if head == "--current" {
                 current_readback(repo, &home, keeper, scope)
             } else {
-                readback_with(repo, head, &home, keeper, scope, true)
+                readback(repo, head, &home, keeper, scope)
             }?;
             super::rollout::check_mirrors(repo, &home, env.xdg_config_home.as_deref())?;
-            #[cfg(target_os = "linux")]
-            if matches!(scope, Readback::Full) {
-                let observed = receipt["head"]
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("release readback has no head"))?;
-                let manifest = super::unit_plan::release_manifest(repo, observed)?;
-                super::live_services::release::check(&manifest, &home)?;
-                if git(repo, &["rev-parse", "HEAD"])? != observed {
-                    return Err(io::Error::other(
-                        "checkout HEAD moved during release readback",
-                    ));
-                }
-            }
             Ok(receipt)
         });
     match result {
@@ -216,18 +192,18 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
 }
 
 /// Read back either installed release profile at the current checkout's commit.
-fn current_readback(
+pub(super) fn current_readback(
     repo: &Path,
     home: &Path,
     keeper: bool,
     scope: Readback,
 ) -> io::Result<serde_json::Value> {
     let head = git(repo, &["rev-parse", "HEAD"])?;
-    readback_with(repo, &head, home, keeper, scope, true).or_else(|error| {
+    readback(repo, &head, home, keeper, scope).or_else(|error| {
         if keeper || error.kind() == io::ErrorKind::TimedOut {
             Err(error)
         } else {
-            readback_with(repo, &head, home, true, scope, true)
+            readback(repo, &head, home, true, scope)
         }
     })
 }

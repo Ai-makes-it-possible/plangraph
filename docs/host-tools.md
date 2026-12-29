@@ -489,9 +489,9 @@ After merge, install the matching spawner and `pg-host-readiness` binaries on
 the three hosts and ensure noninteractive SSH can find them. Configure the
 registry on each host so `self` names that host. `host-sync --install-release`
 refreshes both projections and installs role-scoped user units during release
-activation, including `plangraph` for the live-page gate and publisher.
-[`host-sync --check-release`](../deploy/systemd/README.md#installed-is-what-runs) checks running services against the pinned release inventory.
-After a registry-only edit, run `python3 -m plangraph.fleet_sync genconfig write` to refresh the projections.
+activation. It installs the `plangraph` binary used by the live-page gate and publisher. `host-sync --check-release` reports manifest unit
+members and explicit unit copies. After a registry-only edit,
+run `python3 -m plangraph.fleet_sync genconfig write` to refresh them immediately.
 Host sync, Oversight, and the flow snapshot share the deploy role resolver.
 It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.

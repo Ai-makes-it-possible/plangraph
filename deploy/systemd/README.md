@@ -339,25 +339,8 @@ an operator investigates a missing drive or an environment mismatch.
 
 #### Installed is what runs
 
-Host-sync restarts the separately provisioned `pg-owner-web.service` when it
-is enabled and still running a replaced executable. From minute :58 through
-:05 on the host clock, a required restart reports `NOT LIVE` and exits nonzero
-so the next cycle can retry. An owner web running a replaced executable while
-disabled also reports `NOT LIVE`. Stopped or disabled owner-web units keep
-their disposition.
-
-After activation or rollback restarts the service, host-sync waits for the
-installed process to accept a connection on the configured owner-web socket.
-Failure to answer within the deadline fails the release and names the unit.
-The restart record survives rollback by an older host-sync so a later
-activation can restore service even if the older process deleted its journal.
-
-A full `host-sync --check-release` uses the pinned manifest and the release
-install lock to identify every running, installed managed user service on a
-deleted or replaced executable, including separately provisioned units.
-
 Only a host whose `host-sync.env` sets `PLANGRAPH_RESTART_STALE_SERVICES=1`
-restarts other services because their executables were replaced, and replaces a
+restarts a service because its executable was replaced, and replaces a
 hand-started spawner unit. Every other host lists such a service without failing
 for it or recording it; `host-sync run --dry-run` there still shows what the
 setting would restart. On every host the spawner is checked for readiness and an

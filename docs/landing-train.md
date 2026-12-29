@@ -165,10 +165,6 @@ first, and the run goes on only when they are off. Settlement wiring, GO binding
 other keeper items (`plangraph:TRAIN-SETTLE-RUNS-DEPLOY-APPLY`,
 `plangraph:TRAIN-DEPLOY-DERIVE-LANDED-PATH-ATTRIBUTION`).
 
-For a `bin:<name>` target, the deployment read verifies the artifact in the
-release receipt. Running service executables are checked by the full host
-release readback.
-
 `plangraph land-train go-verify --evidence FILE` checks the evidence of a GO from protected sources
 (repository ref, workflow run jobs, approvals, delta review, replay, main state). It is pinned to this
 binary's `tests.yml` digest and job matrix, binds repository, pull request, base, head, tree, manifest,
