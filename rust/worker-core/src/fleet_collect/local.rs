@@ -97,6 +97,26 @@ fn collect_local_with(
 #[cfg(all(test, target_os = "linux"))]
 #[test]
 fn publishes_disk_measurement_from_snapshot_directory() {
+    assert_disk_projection(
+        Some(DiskSpace {
+            free: 37,
+            total: 80,
+        }),
+        None,
+    );
+}
+
+/// A failed disk probe leaves physical readings and readiness semantics intact.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn publishes_host_when_disk_probe_fails() {
+    assert_disk_projection(None, None);
+    assert_disk_projection(None, Some("fixture readiness failed"));
+}
+
+/// Check a controlled probe and readiness result through the local and round publishers.
+#[cfg(all(test, target_os = "linux"))]
+fn assert_disk_projection(disk: Option<DiskSpace>, refusal: Option<&str>) {
     use super::{publish, Readiness};
     use serde_json::json;
     let scratch = tempfile::tempdir().unwrap();
@@ -119,28 +139,43 @@ fn publishes_disk_measurement_from_snapshot_directory() {
         |_| {
             collect_local_with(&registry, &state, |dir| {
                 assert_eq!(dir, snapshot.join("fleet"));
-                Ok(DiskSpace {
-                    free: 37,
-                    total: 80,
-                })
+                disk.ok_or_else(|| io::Error::other("fixture disk unavailable"))
             })
         },
-        |_| {
-            Ok(Readiness {
+        |_| match refusal {
+            Some(reason) => Err(reason.into()),
+            None => Ok(Readiness {
                 capabilities: serde_json::from_value(json!({"checked_at": super::now()})).unwrap(),
-                work_free_bytes: None,
-                cargo_free_bytes: None,
-            })
+                work_free_bytes: Some(200),
+                cargo_free_bytes: Some(190),
+            }),
         },
     )
     .unwrap();
     let local = read_json(&snapshot.join("fleet/local.json")).unwrap();
     let request = read_json(&state.join("placement-shadow/implement.json")).unwrap();
+    let host = &request["hosts"][0];
     let history = crate::fleet_series::read(&state.join("fleet/fern.ndjson")).unwrap();
-    assert_eq!(local["state_disk_free_bytes"], 37);
-    assert_eq!(request["hosts"][0]["state_disk_free_bytes"], 37);
-    assert_eq!(local["disk_pct"], 53.75);
-    assert_eq!(history[0].disk_pct, Some(53.75));
+    let bytes = disk.map(|_| json!(37));
+    let pct = disk.map(|_| 53.75);
+    assert_eq!(local.get("state_disk_free_bytes"), bytes.as_ref());
+    assert_eq!(host.get("state_disk_free_bytes"), bytes.as_ref());
+    assert_eq!(local["disk_pct"], json!(pct));
+    assert_eq!(history[0].disk_pct, pct);
+    assert!(host["load1"].is_number());
+    assert!(host["mem_available_mb"].as_u64().is_some_and(|mb| mb > 0));
+    assert_eq!(host["load1"], local["probe"]["load1"]);
+    assert_eq!(host["mem_available_mb"], local["probe"]["mem_available_mb"]);
+    assert!(host["observation_error"].is_null());
+    assert_eq!(host["readiness_refusal"].as_str(), refusal);
+    assert_eq!(
+        host["work_free_bytes"].as_u64(),
+        refusal.is_none().then_some(200)
+    );
+    assert_eq!(
+        host["cargo_free_bytes"].as_u64(),
+        refusal.is_none().then_some(190)
+    );
 }
 
 #[derive(Default)]

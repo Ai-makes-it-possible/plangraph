@@ -1,5 +1,99 @@
 use pg_worker_core::{fleet_collect::Observation, host_probe::HostProbe};
 
+/// Publish at the readiness boundary and after a peer advances the round past it.
+#[test]
+fn publisher_rechecks_readiness_after_peer_reads() {
+    use super::{admission, fleet_collect, writer_host, HostRegistry, Readiness};
+    use serde_json::json;
+    use std::{
+        io,
+        sync::{
+            atomic::{AtomicU64, Ordering},
+            mpsc, Mutex,
+        },
+        time::Duration,
+    };
+
+    let state = tempfile::tempdir().unwrap();
+    let host = |id, transport| writer_host(state.path(), id, transport);
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern","hosts":[host("fern","local"),host("heather","ssh")]})
+            .to_string(),
+    )
+    .unwrap();
+    let checked_at = 401;
+    let sampled_at = 1000;
+    let disk_free = 125_u64 << 30;
+    let work_free = 200_u64 << 30;
+    let cargo_free = 190_u64 << 30;
+    for (finished_at, refusal) in [(1001, None), (1002, Some("unknown: readiness 601 s old"))] {
+        let clock = AtomicU64::new(sampled_at);
+        let (verified, pending) = mpsc::channel();
+        let pending = Mutex::new(pending);
+        fleet_collect::publish(
+            state.path(),
+            &registry,
+            || clock.load(Ordering::Relaxed),
+            |host| {
+                if host.id == "heather" {
+                    pending
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(5))
+                        .unwrap();
+                    clock.store(finished_at, Ordering::Relaxed);
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "fixture peer timed out",
+                    ));
+                }
+                let mut snapshot = serde_json::to_value(observed(&host.id, sampled_at)).unwrap();
+                snapshot["state_disk_free_bytes"] = json!(disk_free);
+                Ok(serde_json::from_value::<fleet_collect::Snapshot>(snapshot).unwrap())
+            },
+            |_| {
+                admission::host_ready_age(clock.load(Ordering::Relaxed), checked_at)?;
+                let ready = Readiness {
+                    capabilities: serde_json::from_value(json!({"checked_at":checked_at})).unwrap(),
+                    work_free_bytes: Some(work_free),
+                    cargo_free_bytes: Some(cargo_free),
+                };
+                verified.send(()).unwrap();
+                Ok(ready)
+            },
+        )
+        .unwrap();
+        let path = state.path().join("placement-shadow/implement.json");
+        let request: admission::Request =
+            serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(request.now, finished_at);
+        let local = &request.hosts[0];
+        assert_eq!(local.ts, sampled_at);
+        assert_eq!(local.load1, Some(2.0));
+        assert_eq!(local.mem_available_mb, Some(16000));
+        assert_eq!(local.observation_error, None);
+        assert_eq!(local.readiness_refusal.as_deref(), refusal);
+        assert_eq!(
+            local.state_disk_free_bytes,
+            refusal.is_none().then_some(disk_free)
+        );
+        assert_eq!(
+            local.work_free_bytes,
+            refusal.is_none().then_some(work_free)
+        );
+        assert_eq!(
+            local.cargo_free_bytes,
+            refusal.is_none().then_some(cargo_free)
+        );
+        let peer = &request.hosts[1];
+        assert!(!peer.reachable);
+        assert_eq!(
+            peer.observation_error.as_deref(),
+            Some("fixture peer timed out")
+        );
+    }
+}
+
 /// A probe reply with the previous real counter observation already projected.
 pub(super) fn observed(host: &str, at: u64) -> Observation {
     Observation {

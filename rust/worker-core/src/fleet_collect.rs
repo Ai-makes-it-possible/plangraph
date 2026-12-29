@@ -106,7 +106,7 @@ fn has_deploy_role(host: &HostEntry, role: &str) -> bool {
     })
 }
 
-/// Serialize an entire collection round so a later request cannot be overwritten by an overlap.
+/// Serialize each collection round and evaluate freshness at its final timestamp.
 pub fn publish<T: Into<Snapshot>>(
     state: &Path,
     registry: &HostRegistry,
@@ -152,7 +152,11 @@ pub fn publish<T: Into<Snapshot>>(
                 let ts = row.observation.probe.ts_ms / 1000;
                 match admission::reading_age(now, ts) {
                     Ok(()) => {
-                        let (sample, reading) = project(host, row, readiness);
+                        let current_readiness = readiness.and_then(|ready| {
+                            admission::host_ready_age(now, ready.capabilities.checked_at)?;
+                            Ok(ready)
+                        });
+                        let (sample, reading) = project(host, row, current_readiness);
                         (sample, reading, None)
                     }
                     Err(reason) => (
