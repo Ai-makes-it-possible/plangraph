@@ -316,7 +316,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             wait = Some(Wait::Code("owner"));
         }
         let own = session["sessionId"].as_str();
-        found.push(Running {
+        let running = Running {
             program: agent.program,
             name: session_name(&session, folder_name.as_deref())
                 .unwrap_or_else(|| format!("{}-{pid}", agent.program)),
@@ -336,7 +336,16 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
                 .filter(|started| Some(started.as_str()) != own),
             wait,
             sign: session_sign(home, &session),
-        });
+        };
+        // Details from a recycled PID must never be attached to the old worker's identity.
+        let still_same = |&(pid, start): &(u32, u64)| {
+            text(&proc.join(pid.to_string()).join("stat"))
+                .and_then(|line| stat(&line))
+                .is_some_and(|(_, found)| found == start)
+        };
+        if running.worker_identities().iter().all(still_same) {
+            found.push(running);
+        }
     }
     Ok(found)
 }

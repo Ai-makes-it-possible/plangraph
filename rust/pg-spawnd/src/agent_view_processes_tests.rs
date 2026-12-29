@@ -355,3 +355,27 @@ fn a_process_table_that_cannot_be_read_fails_only_its_own_part() {
         json!([{"source":"processes","reason":"missing"}])
     );
 }
+
+/// Recycling during the last detail read invalidates even an exact job identity.
+#[test]
+fn a_process_recycled_while_reading_environ_is_omitted() {
+    use std::{ffi::CString, io::Write, os::unix::ffi::OsStrExt};
+
+    let computer = Computer::new();
+    computer.process(51, 1, 100, &["claude"], "home/trees/worker");
+    let environ = computer.path("proc/51/environ");
+    let path = CString::new(environ.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the path is a valid C string in the fixture directory.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let stat = computer.path("proc/51/stat");
+    let recycled = fs::read_to_string(&stat).unwrap().replace("10000", "10001");
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut file = fs::OpenOptions::new().write(true).open(environ).unwrap();
+            fs::write(stat, recycled).unwrap();
+            file.write_all(b"CLAUDE_CODE_SESSION_ID=other\0").unwrap();
+        });
+        let running = scan(&computer.path("proc"), &computer.path("home")).unwrap();
+        assert!(running.is_empty());
+    });
+}

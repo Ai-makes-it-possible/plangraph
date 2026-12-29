@@ -170,12 +170,15 @@ fn process_commands_only() {
         assert!(collector_guard(source).invalid);
     }
 }
+/// Inventory modules read files and process state without starting agent runtimes.
 #[test]
 fn no_runtime_invocation() {
     for source in [
         include_str!("agent_view.rs"),
         include_str!("agent_view_projection.rs"),
         include_str!("agent_view_liveness.rs"),
+        include_str!("agent_view_inventory.rs"),
+        include_str!("agent_view_inventory_matches.rs"),
         include_str!("agent_view_remote.rs"),
         include_str!("agent_view_ssh.rs"),
     ] {
