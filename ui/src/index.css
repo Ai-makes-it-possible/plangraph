@@ -171,7 +171,7 @@
   from { opacity: 0; }
 }
 
-/* Resource colours are shared by Now and Telemetry. Disk slots follow inventory order. */
+/* Disk colours are shared by Now and Telemetry. Disk slots follow published ordinals. */
 [data-kind="cpu"] { --kind-ink: #165bc4; }
 [data-kind="memory"] { --kind-ink: #6d35b1; }
 [data-kind="disk-0"] { --kind-ink: #af4c08; }
@@ -180,7 +180,6 @@
 [data-kind="disk-3"] { --kind-ink: #677418; }
 [data-kind="disk-4"] { --kind-ink: #744423; }
 [data-kind="disk-5"] { --kind-ink: #007696; }
-[data-kind="writers"] { --kind-ink: #247847; }
 [data-computer-colour="0"] { --computer-ink: #1857ae; }
 [data-computer-colour="1"] { --computer-ink: #ab4c12; }
 [data-computer-colour="2"] { --computer-ink: #00776c; }
@@ -197,7 +196,6 @@
   [data-kind="disk-3"] { --kind-ink: #c7d579; }
   [data-kind="disk-4"] { --kind-ink: #c6a181; }
   [data-kind="disk-5"] { --kind-ink: #75c7ef; }
-  [data-kind="writers"] { --kind-ink: #78d891; }
   [data-computer-colour="0"] { --computer-ink: #7baaff; }
   [data-computer-colour="1"] { --computer-ink: #ffac69; }
   [data-computer-colour="2"] { --computer-ink: #65d9c3; }
@@ -215,7 +213,6 @@
 
 
 :root { --metric-neutral: #5f7081; }
-[data-kind="neutral"] { --kind-ink: var(--metric-neutral); }
 @media (prefers-color-scheme: dark) {
   :root { --metric-neutral: #a4b4c4; }
 }

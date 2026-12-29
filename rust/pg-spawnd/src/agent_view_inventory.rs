@@ -14,6 +14,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "agent_view_inventory_lanes.rs"]
+mod lanes;
+
 fn children(path: &Path) -> io::Result<Vec<PathBuf>> {
     fs::read_dir(path)?
         .map(|entry| entry.map(|entry| entry.path()))
@@ -27,6 +30,9 @@ pub(super) struct Inventory<'a> {
     /// The row of each id and nameless record that is listed, and whether it is a job's.
     seen: HashMap<(Option<String>, Option<PathBuf>), (usize, bool)>,
     claims: Vec<Claim>,
+    running: Vec<Running>,
+    /// The row reserved for each exact Claude worker, by its index in `running`.
+    job_rows: HashMap<usize, usize>,
     /// Ids that one record names together: they are one session.
     joined: HashMap<String, String>,
     /// The role of each run id.
@@ -47,6 +53,8 @@ impl<'a> Inventory<'a> {
             agents: vec![],
             seen: HashMap::new(),
             claims: vec![],
+            running: vec![],
+            job_rows: HashMap::new(),
             joined: HashMap::new(),
             roles: HashMap::new(),
             harness_roles: Roles::default(),
@@ -72,8 +80,7 @@ impl<'a> Inventory<'a> {
             }
         }
     }
-    /// The record in `path`, if it can get a row. One that is over is dropped here, so it is
-    /// not kept and hides no other.
+    /// Read the record and keep it if its liveness or an exact Claude worker permits a row.
     pub(super) fn find(
         &mut self,
         source: &'static str,
@@ -97,16 +104,25 @@ impl<'a> Inventory<'a> {
         if matches!(kind, Source::Run | Source::Session) {
             self.harness_roles.observe(&record);
         }
-        let life = life(kind, &record, folder(&path), &self.roster);
+        let job = folder(&path);
+        let worker = match kind {
+            Source::ClaudeJob => self
+                .roster
+                .worker(job, &record, &self.running)
+                .filter(|worker| !self.job_rows.contains_key(worker)),
+            _ => None,
+        };
+        let life = life(kind, &record, job, &self.roster);
         if life == Life::Dead {
             self.claims.push(Claim::of(&record, None));
-            return None;
+            worker?;
         }
         Some(Found {
             kind,
             path,
             record,
             life,
+            worker,
         })
     }
     /// The one id that stands for `id` and every id joined to it.
@@ -126,14 +142,14 @@ impl<'a> Inventory<'a> {
             }
         }
     }
-    /// Give the record its row, unless its session has one. Of the records other than jobs the
-    /// live ones come first (`Life`), so one of them counts before one that proves nothing.
+    /// Give the record its session's row, reserving a distinct row for a different job worker.
     fn enter(&mut self, found: Found) {
         let Found {
             kind,
             path,
             record,
             life,
+            worker,
         } = found;
         let job = folder(&path);
         let own = matches!(kind, Source::ClaudeJob);
@@ -163,7 +179,8 @@ impl<'a> Inventory<'a> {
             Some("blocked") if own => Some("owner"),
             _ => None,
         });
-        row["state"] = json!(match (life, row["state"].as_str()) {
+        let shown = worker.map_or(life, |_| Life::Alive);
+        row["state"] = json!(match (shown, row["state"].as_str()) {
             // Only a Claude job is listed although it says it is over: its session waits.
             (Life::Alive, _) if ended(&record) => "waiting",
             (Life::Alive, Some(state)) if state != "unknown" => state,
@@ -178,8 +195,20 @@ impl<'a> Inventory<'a> {
         let role = record["run_id"].as_str().zip(record["role"].as_str());
         self.roles
             .extend(role.map(|(id, role)| (id.to_owned(), role.to_owned())));
-        if let Some(&(first, of_job)) = ids.iter().find_map(|id| self.seen.get(id)) {
-            self.claims.push(Claim::of(&record, Some(first)));
+        let listed = life != Life::Dead;
+        let shared = ids.iter().find_map(|id| self.seen.get(id)).copied();
+        let joined = shared.filter(|(at, of_job)| {
+            listed
+                && (worker.is_none() || (!of_job && !self.job_rows.values().any(|row| row == at)))
+        });
+        let at = joined.map_or(self.agents.len(), |(first, _)| first);
+        // Only the row that the records alone would use can claim other processes.
+        if listed {
+            let legacy = shared.map_or(at, |(first, _)| first);
+            self.claims.push(Claim::of(&record, Some(legacy)));
+        }
+        self.job_rows.extend(worker.map(|index| (index, at)));
+        if let Some((first, of_job)) = joined {
             newer(&mut self.agents[first], record_age(&record, self.now));
             if own && !of_job {
                 // A verified job takes precedence. An unverified job can explain an empty wait.
@@ -193,30 +222,34 @@ impl<'a> Inventory<'a> {
             }
             return;
         }
-        let at = self.agents.len();
-        self.claims.push(Claim::of(&record, Some(at)));
-        self.seen.extend(ids.into_iter().map(|id| (id, (at, own))));
+        if worker.is_some() {
+            row["id"] = json!(job.map(|job| tag(&format!("claude-job:{job}"))));
+        }
+        if listed && shared.is_none() {
+            self.seen.extend(ids.into_iter().map(|id| (id, (at, own))));
+        }
         self.limits
             .insert(at, limit_of(&record, self.table.as_ref()));
         self.agents.push(row);
     }
     /// Join each running agent to the row of its record, or give it a row of its own.
-    fn attach(&mut self, running: Vec<Running>) {
-        let mut joined = HashSet::new();
+    fn attach(&mut self) {
+        let mut joined: HashSet<_> = self.job_rows.values().copied().collect();
         let mut related = Vec::new();
-        for mut process in running {
-            let by_pid = |claim: &&Claim| {
-                process
-                    .identities
-                    .iter()
-                    .any(|one| claim.pids.contains(one))
-            };
+        for (index, mut process) in std::mem::take(&mut self.running).into_iter().enumerate() {
+            let by_pid =
+                |claim: &&Claim| claim.pids.iter().any(|id| process.identities.contains(id));
             let by_session =
                 |claim: &&Claim| process.session.is_some() && claim.session == process.session;
-            let claim = (self.claims.iter().find(|c| c.row.is_some() && by_pid(c)))
-                .or_else(|| self.claims.iter().find(by_session))
-                .or_else(|| self.claims.iter().find(by_pid));
-            let claimed = claim.map(|claim| claim.row);
+            let exact = self.job_rows.get(&index).copied();
+            let claimed = exact.map(Some).or_else(|| {
+                self.claims
+                    .iter()
+                    .find(|c| c.row.is_some() && by_pid(c))
+                    .or_else(|| self.claims.iter().find(by_session))
+                    .or_else(|| self.claims.iter().find(by_pid))
+                    .map(|claim| claim.row)
+            });
             let at = claimed.flatten().unwrap_or(self.agents.len());
             related.push(Relation {
                 at,
@@ -229,7 +262,7 @@ impl<'a> Inventory<'a> {
             match claimed {
                 // Further processes of one record are parts of that run.
                 Some(Some(at)) => {
-                    if joined.insert(at) {
+                    if exact.is_some() || joined.insert(at) {
                         self.fill(at, process);
                     }
                 }
@@ -271,37 +304,6 @@ impl<'a> Inventory<'a> {
         let row = project(&source, self.host, Some(process.program), None);
         self.agents.push(row);
     }
-    fn lanes(&mut self, home: &Path, records: &mut Vec<Found>) {
-        let source = "opencode-lanes";
-        let config = match read(&home.join(".config/autoos/oc-l1.json")) {
-            Ok(config) => config,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return,
-            Err(error) => return self.fail(source, &error),
-        };
-        let lanes = config.get("lanes").unwrap_or(&config);
-        let lanes: Vec<_> = match lanes {
-            Value::Object(map) => map.values().collect(),
-            Value::Array(array) => array.iter().collect(),
-            _ => {
-                self.failed.insert((source, "invalid"));
-                return;
-            }
-        };
-        self.read = true;
-        for lane in lanes {
-            if !lane.is_object() {
-                self.failed.insert((source, "invalid"));
-                continue;
-            }
-            if let Some(file) = lane["state_file"].as_str() {
-                let path = file
-                    .strip_prefix("~/")
-                    .map(|file| home.join(file))
-                    .unwrap_or_else(|| file.into());
-                records.extend(self.find(source, Source::Lane, path, false));
-            }
-        }
-    }
 }
 /// The name of the folder that holds `path`: for a job, its id.
 fn folder(path: &Path) -> Option<&str> {
@@ -332,6 +334,14 @@ pub(crate) fn collect(
     let mut inventory = Inventory::new(host, now, roster);
     if let Some(error) = roster_error {
         inventory.fail("claude-roster", &error);
+    }
+    match running {
+        Some(Ok(running)) => {
+            inventory.read = true;
+            inventory.running = running;
+        }
+        Some(Err(error)) => inventory.fail("processes", &error),
+        None => {}
     }
     // All records are read before any gets a row, so that of several records of one session
     // a live one counts before one that proves nothing, whatever the order of reading.
@@ -365,15 +375,7 @@ pub(crate) fn collect(
             inventory.enter(job);
         }
     }
-    match running {
-        // A process table that was read says which agents run, also when none does.
-        Some(Ok(running)) => {
-            inventory.read = true;
-            inventory.attach(running);
-        }
-        Some(Err(error)) => inventory.fail("processes", &error),
-        None => {}
-    }
+    inventory.attach();
     mark(&mut inventory.agents, &inventory.limits);
     let failed: Vec<_> = inventory
         .failed

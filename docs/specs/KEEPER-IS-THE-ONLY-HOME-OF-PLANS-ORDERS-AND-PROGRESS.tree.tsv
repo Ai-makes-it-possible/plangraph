@@ -1,0 +1,23 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed
+rust/plangraph-cli/src/lib.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_item_messages.rs	write	yes	E1	new
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/item_messages.rs	write	yes	E1	new
+rust/plangraph-cli/src/owner_web/progress.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/keeper_item_messages.rs	write	yes	E1	new
+rust/plangraph-cli/src/owner_web/serve.rs	write	yes	E1	changed
+docs/keeper-operations.md	write	yes	E1	changed
+docs/owner-web.md	write	yes	E1	changed
+docs-map.d/0091020c40e6e0bdddae0baa25abf81660c1b0c3afe705698e0dd1805c9fe281.map	write	yes	E1	new
+docs-map.d/046ecade172a4408424a64cf728bf02f0cd7f23ae1876dbf7b082ec72c905a2a.map	write	yes	E1	new
+changelog.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.md	write	yes	E1	new
+capabilities.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.toml	write	yes	E1	new
+ui/src/pages/ProjectProgress.tsx	write	yes	E1	changed
+docs-map.d/bd6eefd9051fb2393b18585f2fa3cb520cbe73f0701fe88fafd0c9ab6a09cce5.map	write	yes	E1	changed
+docs-map.d/26019b3f3cf5337b147abe46ac9934578153bef7b67eab144ace47cb67387e3e.map	write	yes	E1	new
+rust/plangraph-cli/src/owner_web/requests.rs	write	yes	E1	changed
+src/plangraph/keeper/store_messages.py	read	yes	E1	base
+src/plangraph/keeper/api_routes.py	read	yes	E1	base
+src/plangraph/keeper/messages_poll.py	read	yes	E1	base

@@ -1,11 +1,11 @@
-import { Trend } from "@/components/Trend"
+import { Trend, TrendSwatch } from "@/components/Trend"
 import { observedRange, type HostHistory } from "@/data/resourceHistory"
 import { BYTES_PER_GIB, compactStorage, GIB } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
 import { diskColour, metricInk, type MetricColour } from "@/model/metricColours"
 import { meters, type HostCard, type Meter } from "@/model/now"
 
-type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; unit: "cores" | typeof GIB; disk?: boolean; warn?: boolean }
+type Metric = Meter & { colour: MetricColour; values: readonly (number | null)[]; unit: "cores" | typeof GIB; disk?: boolean; capacityScale?: boolean }
 
 /** Use the published host disk order to join each disk to its history and capacity. */
 export function hostMetrics(card: HostCard, history: HostHistory | undefined, { number, storageNumber }: ReturnType<typeof useFormats>) {
@@ -19,8 +19,13 @@ export function hostMetrics(card: HostCard, history: HostHistory | undefined, { 
   metrics[1]!.label = "Memory used"
   if (!card.disks?.length) {
     const free = card.load.diskFreeBytes
-    const { used, total } = card.resources?.diskGb ?? {}
-    metrics.push({ label: "Disk", warn: used != null && !!total && used / total >= 0.9, text: free === null ? "not measured" : `${compactStorage(free / BYTES_PER_GIB, null, storageNumber)} free`, share: null, ...disk, colour: diskColour(0), values: [], unit: GIB })
+    const { used, total, allowed } = card.resources?.diskGb ?? {}
+    const capacityScale = total != null && total > 0 && (allowed == null || total <= allowed)
+    const limit = capacityScale ? total : allowed
+    const share = used == null || limit == null ? null : limit === 0 ? Number(used > 0) : Math.min(1, used / limit)
+    const compact = capacityScale && used != null ? compactStorage(used, total, storageNumber) : disk?.compact
+    metrics.push({ label: "Disk", text: free === null ? "not measured" : `${compactStorage(free / BYTES_PER_GIB, null, storageNumber)} free`,
+      ...disk, compact, share, capacityScale, colour: diskColour(0), values: [], unit: GIB })
   } else {
     const values = new Map(history?.disks.map(({ index, values }) => [index, values]))
     card.disks.forEach((drive, index) => {
@@ -40,14 +45,15 @@ export function ResourceHistory({ metrics }: { metrics: Metric[] }) {
   return (
     <div data-testid="load" className="min-w-0 px-3 pb-1">
       {history && <p className="text-xs text-muted-foreground">Last 24 hours</p>}
-      {metrics.map(({ label, text, compact, share, allowed, values, colour, disk, warn = share !== null && share >= 0.9 }) => {
+      {metrics.map(({ label, text, compact, share, allowed, values, colour, disk, capacityScale = disk }) => {
         const reading = observedRange(values)
         const value = compact ?? text
+        const warn = share !== null && share >= 0.9
         return (
           <div key={label} data-testid={disk ? "disk" : undefined} className="grid min-h-10 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-b py-1 last:border-b-0">
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1 text-xs font-medium" title={label}>
-                <span {...metricInk(colour)} className={`h-0 w-3 shrink-0 border-t-2 border-current ${colour.dashed ? "border-dashed" : ""}`} aria-hidden />
+                <TrendSwatch colour={colour} />
                 <span className="truncate">{label}</span>
               </div>
               <p className={`pl-4 text-xs tabular-nums wrap-anywhere ${warn ? "font-semibold text-warn" : "text-muted-foreground"}`}>{value}</p>
@@ -56,7 +62,7 @@ export function ResourceHistory({ metrics }: { metrics: Metric[] }) {
               <Trend label={label} lines={[{ label, values, colour, fill: true }]} range={[0, allowed ?? reading[2]]}
                 positions={values.map((_, i) => i / Math.max(1, count - 1))} />
             ) : (
-              <div role={share === null ? undefined : "progressbar"} aria-label={`${label} used of ${disk ? "drive capacity" : "what is allowed"}`}
+              <div role={share === null ? undefined : "progressbar"} aria-label={`${label} used of ${capacityScale ? "drive capacity" : "what is allowed"}`}
                 aria-valuemin={0} aria-valuemax={100} aria-valuenow={share === null ? undefined : Math.round(share * 100)}
                 className="h-1.5 overflow-hidden rounded-full bg-muted">
                 <div {...metricInk(colour)} className="h-full bg-current" style={{ ...metricInk(colour).style, width: `${(share ?? 0) * 100}%` }} />

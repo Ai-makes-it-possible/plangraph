@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "LE-ENDED-LOGIN-OF-A-SESSION-UNSEEN": {
+      "outcome": "Report a tracked coordinating session's ended Claude login through the existing oversight census.",
+      "read_set": [
+        "rust/pg-session-resume/src/record.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/sessions.rs",
+        "rust/plangraph-cli/src/oversight/checks/sessions/local.rs",
+        "rust/plangraph-cli/src/oversight/checks/sessions/local_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/sessions_tests.rs",
+        "rust/plangraph-cli/src/oversight/runtime_checks.toml",
+        "docs/operations/oversight-inbox.md",
+        "changelog.d/LE-ENDED-LOGIN-OF-A-SESSION-UNSEEN.md",
+        "capabilities.d/LE-ENDED-LOGIN-OF-A-SESSION-UNSEEN.toml",
+        "rust/plangraph-cli/src/oversight/checks/mod.rs",
+        "rust/plangraph-cli/src/oversight/config.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib ended_claude_logins_are_reported_once_per_computer && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib login_reading_requires_a_provider_error",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

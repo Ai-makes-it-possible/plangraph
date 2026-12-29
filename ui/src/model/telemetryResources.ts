@@ -4,12 +4,18 @@ import { DAY, FIVE_MINUTES, type Chart, type Series, type TelemetryRange } from 
 
 type History = ReturnType<typeof readResourceHistory>
 
-/** Resolve disk metadata from the matching agents publication by computer and ordinal. */
-export function diskDetails(agents: AgentsFile | undefined, history: History | undefined, series: Series) {
+/** Read the zero-based disk ordinal from either form of the published label. */
+export function diskOrdinal(series: Series) {
   const label = series.label ?? ""
   const prefix = `${series.computer} · `
   const match = /^Disk ([1-9]\d*)$/.exec(label.startsWith(prefix) ? label.slice(prefix.length) : label)
-  const slot = match ? Number(match[1]) - 1 : undefined
+  const ordinal = Number(match?.[1])
+  return Number.isSafeInteger(ordinal) ? ordinal - 1 : undefined
+}
+
+/** Resolve disk metadata from the matching agents publication by computer and ordinal. */
+export function diskDetails(agents: AgentsFile | undefined, history: History | undefined, series: Series) {
+  const slot = diskOrdinal(series)
   if (slot === undefined || !series.computer) return {}
   const hosts = agents?.hosts.filter(({ host }) => host === series.computer)
   const published = hosts?.length === 1 ? hosts[0]?.disks?.find(({ index }) => index === slot) : undefined
@@ -18,7 +24,7 @@ export function diskDetails(agents: AgentsFile | undefined, history: History | u
     ? published : undefined
   const sameRelease = !drive || !history?.generated || !agents?.generatedAt || history.generated === agents.generatedAt
   const matching = sameRelease ? named : undefined
-  return { slot, name: matching?.name, capacity: matching?.totalGb || undefined }
+  return { name: matching?.name, capacity: matching?.totalGb || undefined }
 }
 
 /** The release publishes one bounded UTC day in five-minute slots. */

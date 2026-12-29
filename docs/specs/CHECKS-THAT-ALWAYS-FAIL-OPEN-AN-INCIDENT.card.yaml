@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "CHECKS-THAT-ALWAYS-FAIL-OPEN-AN-INCIDENT": {
+      "outcome": "Show one open inbox row per cause with its count, first time, owner and Keeper item.",
+      "read_set": [
+        "rust/plangraph-cli/src/oversight/checks/always_failing.rs",
+        "rust/plangraph-cli/src/oversight/checks/always_failing/delivery.rs",
+        "rust/plangraph-cli/src/oversight/checks/always_failing_tests.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/config.rs",
+        "rust/plangraph-cli/src/oversight/checks.toml",
+        "rust/plangraph-cli/src/oversight/host_checks.toml",
+        "rust/plangraph-cli/src/oversight/runtime_checks.toml",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/oversight/inbox_tests.rs",
+        "docs/operations/oversight-inbox.md",
+        "docs/host-tools.md",
+        "changelog.d/CHECKS-THAT-ALWAYS-FAIL-OPEN-AN-INCIDENT.md",
+        "rust/plangraph-cli/src/oversight/runner.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

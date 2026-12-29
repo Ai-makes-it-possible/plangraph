@@ -1,0 +1,49 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE": {
+      "outcome": "Cap the recurring work of the full feeder tick and meet its existing deadline on all three shadow hosts.",
+      "read_set": [
+        "rust/plangraph-cli/src/feeder/runtime/command.rs",
+        "rust/plangraph-cli/src/feeder/deadline.rs",
+        "rust/worker-core/src/run/ended_runs.rs",
+        "skills/profiling/SKILL.md",
+        "skills/evidence-acquisition/SKILL.md"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/feeder/runtime.rs",
+        "rust/plangraph-cli/src/feeder/runtime/judge.rs",
+        "rust/plangraph-cli/src/feeder/places.rs",
+        "rust/plangraph-cli/src/feeder/records.rs",
+        "rust/plangraph-cli/src/land/waiting.rs",
+        "rust/plangraph-cli/tests/feeder_safety/records.rs",
+        "docs/writer-feeder.md",
+        "docs/landing-train.md",
+        "docs/host-tools.md",
+        "changelog.d/FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE.md",
+        "rust/plangraph-cli/src/feeder/backlog.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs",
+        "rust/plangraph-cli/src/oversight/mod.rs",
+        "rust/plangraph-cli/src/land/review_retry.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 26000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

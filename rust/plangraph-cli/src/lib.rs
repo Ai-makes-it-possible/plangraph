@@ -24,6 +24,7 @@ pub mod fleet_client;
 pub mod fleet_msg;
 pub mod flow_snapshot;
 pub mod gate_alert;
+pub(crate) mod github_answers;
 pub mod handoff_check;
 pub mod handoff_form;
 pub mod host_link_bridge;

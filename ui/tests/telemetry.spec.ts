@@ -272,6 +272,8 @@ test("short resource ranges use and export the same five-minute readings", async
     await expect(page.getByRole("region", { name: new RegExp(`^${title}`) }).getByRole("img").locator("path")).toHaveCount(2)
   }
   const memory = page.getByRole("region", { name: /^Memory used/ })
+  await expect(memory.getByRole("heading")).toHaveText("Memory used")
+  await expect(disk.getByRole("heading")).toHaveText("Disk used")
   await expect(memory.getByText("1.96 TiB", { exact: true }).first()).toBeVisible()
   const plot = memory.getByRole("img")
   await plot.focus()
@@ -290,6 +292,37 @@ test("short resource ranges use and export the same five-minute readings", async
   expect(csv).toMatch(/^minute_utc,end_utc_exclusive,series,value_gib,observations/)
   expect(csv).toContain(',"Fixture node · /sample",1380,1')
   expect(reads).toBe(1)
+})
+
+test("the 25th telemetry series repeats a style and the legend says so", async ({ app, page }) => {
+  const values = [
+    { at: today - 3 * DAY, value: 1, samples: 1 }, { at: today - 2 * DAY, value: 2, samples: 1 },
+    { at: today, value: 2, samples: 1 },
+  ]
+  app.files["telemetry.json"] = { today, charts: [{
+    id: "tokens", title: "Tokens", source: "Fixture", unit: "tokens",
+    series: Array.from({ length: 25 }, (_, index) => ({ label: `Track ${index + 1}`, values })),
+  }] }
+  await app.open("#/telemetry")
+  const legend = page.getByRole("group", { name: "Series" })
+  await expect(legend.getByRole("button")).toHaveCount(25)
+  await expect(legend.getByText("Line styles repeat.", { exact: true })).toBeVisible()
+  const styles = (selector: string) => page.locator(selector).evaluateAll((paths) => paths.map((path) => {
+    const { stroke, strokeDasharray, strokeLinecap } = getComputedStyle(path)
+    return [stroke, strokeDasharray, strokeLinecap]
+  }))
+  const plotted = await styles('svg[role="img"] path[stroke]:not([data-trend-point])')
+  expect(new Set(plotted.slice(0, 24).map((style) => style.join(" "))).size).toBe(24)
+  expect(plotted[24]).toEqual(plotted[0])
+  expect(plotted.filter(([, dash]) => dash !== "none").every(([, , cap]) => cap === "butt")).toBe(true)
+  expect(await styles('[aria-label="Series"] svg line')).toEqual(plotted)
+  const markers = (selector: string) => page.locator(`${selector} [data-trend-point]`).evaluateAll((paths) =>
+    paths.map((path) => [getComputedStyle(path).stroke, path.getAttribute("d")]))
+  const points = await markers('svg[role="img"]')
+  expect(points).toHaveLength(25)
+  expect(new Set(points.slice(0, 24).map((point) => point.join(" "))).size).toBe(24)
+  expect(points[24]).toEqual(points[0])
+  expect(await markers('[aria-label="Series"]')).toEqual(points)
 })
 
 test("a plot reads the selected mouse, touch and keyboard positions", async ({ app, page }, info) => {
@@ -322,4 +355,34 @@ test("a plot reads the selected mouse, touch and keyboard positions", async ({ a
   await expect(readout).toHaveText(/UTC · Items done 17$/)
   await page.keyboard.press("ArrowRight")
   await expect(readout).toHaveText(/UTC · Items done 29$/)
+})
+
+test("disk plots separate computers and capacity scales and retain ordinal styles", async ({ app, page }) => {
+  const hosts = [
+    { host: "Alder", disks: [{ name: "Bench", total_gb: 100 }, { name: "Shelf" }] },
+    { host: "Birch", disks: [{ name: "Tray", total_gb: 200 }] },
+  ]
+  app.files["agents.json"] = { hosts }
+  const values = [{ at: today - DAY, value: 20, samples: 1 }, { at: today, value: 30, samples: 1 }]
+  app.files["telemetry.json"] = { today, charts: [{
+    id: "disk", title: "Disk used", source: "Fixture", unit: "GiB",
+    series: hosts.flatMap(({ host, disks }) => disks.map((_, index) => ({
+      computer: host, label: `${host} · Disk ${index + 1}`, values,
+    }))).reverse(),
+  }] }
+  await app.open("#/telemetry")
+  const card = page.getByRole("region", { name: "Disk used", exact: true })
+  await expect(card.getByRole("img", { name: "Disk used · Alder", exact: true })).toHaveCount(2)
+  await expect(card.getByRole("img", { name: "Disk used · Birch", exact: true })).toHaveCount(1)
+  for (const [name, axis, kind] of [["Shelf", "30 GiB", "disk-1"], ["Bench", "100 %", "disk-0"], ["Tray", "100 %", "disk-0"]]) {
+    const legend = card.getByRole("group", { name: "Series" }).filter({ has: page.getByRole("button", { name: new RegExp(`^${name} `) }) })
+    await expect(legend.getByRole("button")).toHaveCount(1)
+    const plotGroup = legend.locator("..")
+    await expect(plotGroup.getByLabel("Value axis").locator("span").first()).toHaveText(axis!)
+    await expect(legend.locator("svg[data-kind]")).toHaveAttribute("data-kind", kind!)
+    const line = plotGroup.getByRole("img").locator("path[stroke]")
+    await expect(line).toHaveCount(1)
+    expect(await line.evaluate((node) => getComputedStyle(node).stroke)).toBe(
+      await legend.locator("svg line").evaluate((node) => getComputedStyle(node).stroke))
+  }
 })

@@ -26,16 +26,16 @@ The connection audit reads `last_observed_at`, the newest included frame's Unix 
 
 ## Card and Details
 
-Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A disk reading at or above 90 percent of the drive’s total uses the warning colour.
+Now draws each track beside its current reading and shows a bar when history is absent. Each memory or disk amount uses GiB below 1,024 GiB and TiB from 1,024 GiB on, dividing by 1,024. A listed drive uses its capacity for the bar and warns from 90 percent of capacity. When the computer reports only a disk summary, the reading and bar use the smaller of the positive drive total and the recorded allowance, or whichever limit is known. A zero allowance remains the limit and positive use fills the bar and triggers the warning. For a positive limit the warning starts at 90 percent. Memory uses its allowance for the bar and warns from 90 percent of the allowance.
 
 Details uses cores for processor extents and the same GiB and TiB rule for memory and disk extents, machine totals and free space. Readings use the signed-in reader’s profile language or the browser’s default locale.
 
 ## Reuse
 
-Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields and the same palette of metric kinds and gap-aware trend component as Telemetry.
+Use worker-core's private lock and atomic record replacement. Use the existing agent view's host contact and resource fields. Now keeps processor and memory colours by metric. Both pages use the disk ordinal for colour and line pattern and share the gap-aware trend component. Isolated readings use a marker matched to the line pattern.
 
 ## Tests
-resource_history::tests checks missing slots, unreachable hosts, bounds, retention and concurrent writers. The live-page release test reads the resource store under the fixture HOME and checks the switched release. ui/tests/resource-history.spec.ts checks the named computer join, a gap, bounds and the summary.
+resource_history::tests checks missing slots, unreachable hosts, bounds, retention and concurrent writers. The live-page release test reads the resource store under the fixture HOME and checks the switched release. ui/tests/resource-history.spec.ts checks the named computer join, a gap, bounds and the disk summary with a present, missing or exhausted allowance.
 
 ## Non-goals
 New host probes or synthetic readings. Legacy numbers carried for the current card never become history observations.

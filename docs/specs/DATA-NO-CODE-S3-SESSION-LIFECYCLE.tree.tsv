@@ -1,0 +1,15 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/tests/session_lifecycle.rs	write	yes	E1	implementation (changed)
+deploy/manifest.toml	write	yes	E1	implementation (changed)
+docs/watchdog-migration.md	write	yes	E1	implementation (changed)
+changelog.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.md	write	yes	E1	change record (new)
+capabilities.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.toml	write	yes	E1	capability and documentation (new)
+rust/pg-spawnd/Cargo.toml	write	yes	E1	implementation scope (changed)
+rust/pg-spawnd/src/bin/ctx-watchdog.rs	write	yes	E1	native compatibility entry (new)
+docs-map.d/176693737fe452fb1a005bbc2d36a6f91dcbd2286ca2caf0644ef85e98b65b02.map	write	yes	E1	rust/pg-spawnd/src/bin/ctx-watchdog.rs -> docs/watchdog-migration.md (new)
+rust/pg-spawnd/src/main.rs	read	yes	E1	base
+rust/pg-spawnd/src/session/restart/cli.rs	read	yes	E1	base
+rust/pg-spawnd/src/session/restart/context_watch/compare_tests.rs	read	yes	E1	base
+deploy/bootstrap.sh	read	yes	E1	base
+tests/test_bootstrap_ctx_watchdog.py	read	yes	E1	base
+deploy/ctx-watchdog/ctx-watchdog.service.in	read	yes	E1	base

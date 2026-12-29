@@ -32,6 +32,7 @@ pub(super) struct Running {
     pub(super) started: Option<f64>,
     /// Its own process and those above it up to the next agent, each with its start time.
     pub(super) identities: Vec<(u32, u64)>,
+    worker_identity_count: usize,
     /// The id of its Claude session.
     pub(super) session: Option<String>,
     /// Its last sign of life, in seconds since the epoch.
@@ -41,6 +42,13 @@ pub(super) struct Running {
     /// The session in which it was started, as its environment says.
     pub(super) started_in: Option<String>,
     pub(super) wait: Option<Wait>,
+}
+
+impl Running {
+    /// The agent process and its wrapper, with any other ancestors excluded.
+    pub(super) fn worker_identities(&self) -> &[(u32, u64)] {
+        &self.identities[..self.worker_identity_count]
+    }
 }
 
 struct Process {
@@ -85,6 +93,18 @@ fn stat(line: &str) -> Option<(u32, u64)> {
         .then_some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
 }
 
+/// The process identity and command line read from one process directory.
+fn command(
+    folder: &Path,
+    mut read: impl FnMut(&Path) -> Option<String>,
+) -> Option<(u32, u64, String)> {
+    let path = folder.join("stat");
+    let (parent, start) = stat(&read(&path)?)?;
+    let line = read(&folder.join("cmdline")).unwrap_or_default();
+    let (_, after) = stat(&read(&path)?)?;
+    (start == after).then_some((parent, start, line))
+}
+
 /// The processes of the table. One that ends or hides while it is read is left out.
 fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
     let mut found = HashMap::new();
@@ -98,10 +118,9 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
             continue;
         };
         let folder = entry.path();
-        let Some((parent, start)) = text(&folder.join("stat")).and_then(|line| stat(&line)) else {
+        let Some((parent, start, line)) = command(&folder, text) else {
             continue;
         };
-        let line = text(&folder.join("cmdline")).unwrap_or_default();
         let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
         let agent = classify(&argv);
         let item = agent
@@ -283,6 +302,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         if let Some((pid, outer)) = outer {
             identities.push((pid, outer.start));
         }
+        let worker_identity_count = identities.len();
         let (parent, between) = above(&table, top);
         identities.extend(between);
         let folder = proc.join(pid.to_string());
@@ -326,6 +346,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             folder: folder_name,
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
+            worker_identity_count,
             session: own.map(str::to_owned),
             above: parent,
             started_in: text(&folder.join("environ"))

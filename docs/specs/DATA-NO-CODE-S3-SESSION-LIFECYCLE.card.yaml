@@ -1,0 +1,46 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "DATA-NO-CODE-S3-SESSION-LIFECYCLE": {
+      "outcome": "Expose and verify the legacy watchdog command name as a Rust shadow entry point.",
+      "read_set": [
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/compare_tests.rs",
+        "deploy/bootstrap.sh",
+        "tests/test_bootstrap_ctx_watchdog.py",
+        "deploy/ctx-watchdog/ctx-watchdog.service.in"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "deploy/manifest.toml",
+        "docs/watchdog-migration.md",
+        "changelog.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.md",
+        "capabilities.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.toml",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/pg-spawnd/src/bin/ctx-watchdog.rs",
+        "docs-map.d/176693737fe452fb1a005bbc2d36a6f91dcbd2286ca2caf0644ef85e98b65b02.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib session::restart::context_watch && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

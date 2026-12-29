@@ -1,4 +1,5 @@
 //! Whether the process or unit behind an inventory record is alive now.
+use crate::agent_view_processes::Running;
 use pg_worker_core::{
     run::record::is_terminal_status,
     slots::{GroupLiveness, GroupState, ProcessState},
@@ -32,6 +33,54 @@ pub(super) struct Found {
     pub(super) path: PathBuf,
     pub(super) record: Value,
     pub(super) life: Life,
+    pub(super) worker: Option<usize>,
+}
+
+/// What a record says of the processes that are it.
+pub(super) struct Claim {
+    /// Its row; a record that is over has none.
+    pub(super) row: Option<usize>,
+    pub(super) pids: Vec<(u32, u64)>,
+    pub(super) session: Option<String>,
+}
+
+impl Claim {
+    /// Read process identities and keep the session join only for a listed record.
+    pub(super) fn of(record: &Value, row: Option<usize>) -> Self {
+        let pids = recorded_identities(record).collect();
+        // A session that is over may be taken up again by hand.
+        let session = row
+            .and(
+                record["session_id"]
+                    .as_str()
+                    .or_else(|| record["sessionId"].as_str()),
+            )
+            .map(str::to_owned);
+        Self { row, pids, session }
+    }
+}
+
+/// The PID and start-time pairs already used to attach records to processes.
+fn recorded_identities(record: &Value) -> impl Iterator<Item = (u32, u64)> + '_ {
+    [
+        (&record["proc"], "pid", "start_time"),
+        (record, "pid", "pid_start"),
+        (record, "supervisor_pid", "supervisor_pid_start"),
+        (&record["external_child"], "pid", "start"),
+    ]
+    .into_iter()
+    .filter_map(|(at, pid, start)| {
+        Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
+    })
+}
+
+/// Claude's own PID and start time, recorded as a pair.
+fn claude_identity(record: &Value) -> Option<(u32, u64)> {
+    let pid = u32::try_from(record["pid"].as_u64()?)
+        .ok()
+        .filter(|pid| *pid > 0)?;
+    let start = record["procStart"].as_str()?.parse().ok()?;
+    Some((pid, start))
 }
 
 /// The record itself says that it is over.
@@ -83,6 +132,26 @@ impl Roster {
                 (Self(None), broken.then_some(error))
             }
         }
+    }
+
+    /// Find the scanned worker by its exact identity, trying the job's roster entry first.
+    pub(super) fn worker(
+        &self,
+        job: Option<&str>,
+        record: &Value,
+        running: &[Running],
+    ) -> Option<usize> {
+        let entry = self.0.as_ref().and_then(|workers| workers.get(job?));
+        entry
+            .into_iter()
+            .chain([record])
+            .filter_map(claude_identity)
+            .chain(recorded_identities(record))
+            .find_map(|identity| {
+                running.iter().position(|process| {
+                    process.program == "claude" && process.worker_identities().contains(&identity)
+                })
+            })
     }
 
     /// The fleet's one rule for a live background session (`row_is_live`), on a worker that
