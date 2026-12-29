@@ -1,4 +1,4 @@
-//! Which session of a role is older: one on another computer does not make a recycle wait.
+//! Order sessions of the same role by generation and start time.
 
 use super::lifecycle::{counter_of, session_id, started_at};
 use serde_json::Value;

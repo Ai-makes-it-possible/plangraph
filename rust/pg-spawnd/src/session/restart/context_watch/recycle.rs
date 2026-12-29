@@ -10,7 +10,6 @@ use crate::session::{
     placement::name_is_local,
     restart::{
         lifecycle::{in_role, launch_spec, own_role, read_json, session_id},
-        newer::older,
         successor::Outcome,
     },
 };
@@ -103,8 +102,7 @@ fn keep(path: &Path, record: &Map<String, Value>) -> io::Result<()> {
     atomic_write_private_in_existing_dir(path, &serde_json::to_vec(record)?)
 }
 
-/// Why this role must wait: it is recorded on a computer that cannot be read, or a session of
-/// it that is not older may live elsewhere.
+/// Why this role must wait: its recorded computer cannot be read or a peer may live elsewhere.
 fn held(watch: &Watch, row: &Value, around: &Around<'_>) -> Option<String> {
     let (_, spec) = spec_for(&watch.state, row);
     let place = spec.as_ref().and_then(|s| s["host"].as_str());
@@ -118,10 +116,6 @@ fn held(watch: &Watch, row: &Value, around: &Around<'_>) -> Option<String> {
     around
         .elsewhere
         .iter()
-        .find(|other| {
-            session_id(other) != session_id(row)
-                && in_role(other, &role, record)
-                && !older(other, row, &role, record)
-        })
+        .find(|other| session_id(other) != session_id(row) && in_role(other, &role, record))
         .map(|other| format!("{} of {role} may be live", name_of(other)))
 }

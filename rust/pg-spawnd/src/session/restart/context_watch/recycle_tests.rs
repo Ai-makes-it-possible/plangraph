@@ -81,10 +81,10 @@ fn a_role_recorded_on_the_unknown_computer_is_not_recycled() {
     assert_eq!(fleet.recycled.borrow().len(), 1);
 }
 
-/// A successor that runs elsewhere already owns the role; an older session does not.
+/// A live peer elsewhere blocks recycle even if its generation is older.
 #[test]
-fn a_newer_session_on_another_computer_blocks_the_recycle_and_an_older_one_does_not() {
-    for (name, recycled) in [("build-0002", 0), ("build-0000", 1), ("other-0009", 1)] {
+fn a_session_on_another_computer_blocks_recycle_for_its_role() {
+    for (name, recycled) in [("build-0002", 0), ("build-0000", 0), ("other-0009", 1)] {
         let site = Site::new();
         site.spec("build", json!({}));
         let other = json!({"sessionId": NEW, "name": name, "status": "idle"});

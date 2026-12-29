@@ -189,8 +189,7 @@ impl WatchHost for Observed<'_> {
 
     /// Seconds since the transcript was last written.
     fn idle_s(&self, session_id: &str) -> Option<f64> {
-        let (modified, _) = self.transcript(session_id)?;
-        Some(modified.elapsed().map_or(0.0, |d| d.as_secs_f64()))
+        self.machine.idle_s(session_id)
     }
 
     /// Put one line into the router's inbox.

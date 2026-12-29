@@ -48,6 +48,15 @@ A chart finding clears on a fresh
 observation. SQLite lock contention defers that reading. If coverage is unreadable,
 chart and source freshness are assessed from the evidence that was read.
 
+## Handoff check
+
+The ready successor calls `plangraph oversight handoff-check --session ID --role ROLE`.
+An open, unacknowledged friction finding warns when every contributor names a
+different session or role. A match on either field, missing attribution for any
+contributor, or incomplete oversight blocks the handover. Pre-push refusals and
+CI failures without session or role attribution still block. With both flags
+omitted, every open, unacknowledged friction finding blocks as before.
+
 ## Sessions waiting
 
 `sessions.waiting` runs on the keeper host every ten minutes and reports to the overseer as

@@ -18,13 +18,16 @@ struct Fake {
     mute: bool,
     refusals: RefCell<Vec<&'static str>>,
     attended: Vec<&'static str>,
+    idle: std::collections::BTreeMap<&'static str, f64>,
     unstoppable: Vec<&'static str>,
     ghost: RefCell<Option<&'static str>>,
     handoff_refusal: Option<&'static str>,
+    handoff_scopes: RefCell<Vec<Option<(String, String)>>>,
     stop_during_resume: Option<std::path::PathBuf>,
     turns: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
     alerts: RefCell<Vec<String>>,
+    notices: RefCell<Vec<String>>,
     clock: RefCell<f64>,
 }
 
@@ -41,13 +44,16 @@ impl Fake {
             mute: false,
             refusals: RefCell::default(),
             attended: Vec::new(),
+            idle: Default::default(),
             unstoppable: Vec::new(),
             ghost: RefCell::default(),
             handoff_refusal: None,
+            handoff_scopes: RefCell::default(),
             stop_during_resume: None,
             turns: RefCell::new(turns),
             calls: RefCell::default(),
             alerts: RefCell::default(),
+            notices: RefCell::default(),
             clock: RefCell::new(1000.0),
         }
     }
@@ -114,6 +120,9 @@ impl Host for Fake {
     fn attended(&self, id: &str, _window_s: u64) -> bool {
         self.attended.contains(&id)
     }
+    fn idle_s(&self, id: &str) -> Option<f64> {
+        self.idle.get(id).copied()
+    }
     fn run_captured(&self, argv: &[String]) -> io::Result<(i32, String, String)> {
         if argv.iter().any(|a| a == "--respawn") && !self.refusals.borrow().is_empty() {
             self.calls.borrow_mut().push(argv.join(" "));
@@ -128,8 +137,14 @@ impl Host for Fake {
         }
         self.run(argv).map(|(code, out)| (code, out, String::new()))
     }
-    fn handoff_check(&self) -> Result<(), String> {
+    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String> {
+        self.handoff_scopes
+            .borrow_mut()
+            .push(ready.map(|(sid, role)| (sid.into(), role.into())));
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
+    }
+    fn notice(&self, line: &str) {
+        self.notices.borrow_mut().push(line.to_owned());
     }
     fn assistant_turn(&self, id: &str) -> bool {
         if let Some(stop) = &self.stop_during_resume {
@@ -527,7 +542,7 @@ fn terminal_states_of_the_listing_are_not_live() {
 }
 
 #[test]
-fn an_older_live_session_of_the_role_also_blocks_the_successor() {
+fn an_older_live_session_without_proven_idle_time_blocks_the_successor() {
     let dir = tempfile::tempdir().unwrap();
     let marker = setup(dir.path());
     let rows = vec![
@@ -542,6 +557,9 @@ fn an_older_live_session_of_the_role_also_blocks_the_successor() {
     );
     assert_eq!(host.launches(), 0);
 }
+
+#[path = "lifecycle_tests/ready_peers.rs"]
+mod ready_peers;
 
 #[test]
 fn an_edited_snapshot_falls_back_to_the_original_and_two_bad_files_launch_nothing() {

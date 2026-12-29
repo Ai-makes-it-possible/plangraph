@@ -25,12 +25,19 @@ pub trait Host {
     }
     /// Whether the session's transcript holds an assistant turn.
     fn assistant_turn(&self, session_id: &str) -> bool;
-    /// Admit a handoff against the current oversight inbox.
     /// Whether the owner typed into the session within `window_s` seconds.
     fn attended(&self, _session_id: &str, _window_s: u64) -> bool {
         false
     }
-    fn handoff_check(&self) -> Result<(), String>;
+    /// Seconds since the newest transcript was written.
+    fn idle_s(&self, _session_id: &str) -> Option<f64> {
+        None
+    }
+    /// Admit a handoff against the current oversight inbox. Ready supplies session and role.
+    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String>;
+    fn notice(&self, line: &str) {
+        eprintln!("session-lifecycle: {line}");
+    }
     fn alert(&self, line: &str);
     fn now(&self) -> f64;
     fn wait(&self, seconds: f64);
@@ -58,6 +65,8 @@ pub fn spec_host_is_local(spec: &Value, local: &str) -> bool {
 
 /// A launch confirmation that fails after this many seconds triggers the one retry.
 pub const CONFIRM_S: f64 = 180.0;
+/// Transcript idle threshold in minutes for the watchdog and ready successor.
+pub(super) const IDLE_MIN: u64 = 30;
 /// One launch per role and handoff inside this window, as the watchdog keeps it.
 const QUIET_S: f64 = 180.0;
 

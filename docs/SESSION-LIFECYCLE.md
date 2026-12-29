@@ -204,9 +204,9 @@ reason=done|idle ram_freed_mb=<MemAvailable delta or unknown> handle=<id>` (`sto
 `stop-failed` carry `why=` or `error=` instead of the last fields). A line that cannot be
 appended makes the run exit 2.
 
-Ready and boot relaunches run `plangraph oversight handoff-check` before
-claiming the handoff or launching a successor. A refusal leaves the session
-and its retry eligibility intact.
+The ready successor checks oversight with the outgoing session and role before
+claiming the handoff. Boot relaunches check the whole inbox. A refusal leaves
+the session and its retry eligibility intact.
 
 The context guard's `ready` step also runs `plangraph handoff-form check <handoff>`
 (`rust/plangraph-cli/src/handoff_form.rs`): exit 1 prints one reason per line and refuses
@@ -277,10 +277,11 @@ For a session of this computer the pass:
 - recycles a session whose ready marker names a handoff, when it has a launch record and its
   role was not stopped on purpose, through the successor step that `ready` runs.
 
-A recycle waits when the role is recorded on an unknown computer, or when a session of the role
-that is not older (higher counter, else later start, or named by the launch record) may live
-elsewhere. Any other live session of the role on this computer, older or newer, holds the
-successor back. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+A recycle waits when the role is recorded on an unknown computer or a live peer may be
+elsewhere. A verified ready card allows launch beside a local idle peer with a transcript quiet
+for more than 30 minutes, no active attendance and an older counter or start. The successor names
+that peer and leaves it running. The current launch record's peer always blocks the start.
+A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a

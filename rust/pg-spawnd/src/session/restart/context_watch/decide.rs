@@ -5,7 +5,7 @@ use super::{Watch, WatchHost};
 use crate::session::{
     paths::basename,
     policy,
-    restart::lifecycle::{read_json, role_stopped, session_id},
+    restart::lifecycle::{read_json, role_stopped, session_id, IDLE_MIN},
     role_of,
 };
 use serde_json::Value;
@@ -17,8 +17,6 @@ use std::{
 
 /// The role that has its own kind and launch record rules.
 const ROUTER: &str = "routing";
-/// A session idle this long after a hard-cap warning of this age is reported.
-const IDLE_MIN: u64 = 30;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {

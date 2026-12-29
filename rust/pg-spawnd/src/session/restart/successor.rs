@@ -3,9 +3,11 @@
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
 use super::lifecycle::{
-    claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped, session_id,
-    sha256_of, start_role, stop_verified, Ctx, Host, LockError,
+    claim_stamp, in_role, launch_spec, lock_role, own_role, read_json, role_stopped, session_id,
+    sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError, IDLE_MIN,
 };
+use super::newer::older;
+use crate::session::policy::attended_window;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +54,57 @@ pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
     Err(problems.join("; "))
 }
 
+fn verified_card(marker: &Value) -> bool {
+    let base = resolved(Path::new("/"), &marker["cwd"]).unwrap_or_else(|| PathBuf::from("/"));
+    marker["card_sha256"].as_str().is_some_and(|expected| {
+        ["card_snapshot", "card"].iter().any(|key| {
+            resolved(&base, &marker[*key])
+                .and_then(|path| sha256_of(&path))
+                .as_deref()
+                == Some(expected)
+        })
+    })
+}
+
+fn idle_peers(
+    host: &dyn Host,
+    ctx: &Ctx,
+    rows: &[Value],
+    role: &str,
+    sid: &str,
+) -> Result<Vec<String>, String> {
+    let spec = launch_spec(&ctx.state, role).unwrap_or_default();
+    let committed =
+        read_json(&ctx.state.join("launch").join(format!("{role}.json"))).unwrap_or_default();
+    let record = spec["session_id"].as_str();
+    let recorded = committed["session_id"].as_str();
+    let window = attended_window(spec.get("attended_window_s"));
+    let outgoing = rows.iter().find(|row| session_id(row) == sid);
+    let mut idle = Vec::new();
+    for row in rows {
+        let peer = session_id(row);
+        if peer == sid || !(in_role(row, role, record) || recorded == Some(peer)) || !host.live(row)
+        {
+            continue;
+        }
+        if peer.is_empty()
+            || recorded == Some(peer)
+            || !outgoing.is_some_and(|own| older(row, own, role, record))
+            || !spec_host_is_local(row, &ctx.host)
+            || row["status"] != "idle"
+            || matches!(row["state"].as_str(), Some("working" | "blocked"))
+            || host.attended(peer, window)
+            || !host
+                .idle_s(peer)
+                .is_some_and(|s| s > (IDLE_MIN * 60) as f64)
+        {
+            return Err(format!("live session {peer} of {role}"));
+        }
+        idle.push(peer.to_owned());
+    }
+    Ok(idle)
+}
+
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     let Some(marker) = read_json(marker_path) else {
         return Outcome::Skipped("ready marker unreadable".to_owned());
@@ -67,9 +120,8 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return Outcome::Skipped(format!("session {sid} is not in the agents roster"));
     };
     let role = own_role(&ctx.state, own);
-    // Another live session of the role (older or newer, interactive or resumed) already owns it.
-    if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
-        return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
+    if let Err(why) = idle_peers(host, ctx, &rows, &role, sid) {
+        return Outcome::Skipped(why);
     }
     let handoff = match verified_handoff(&marker) {
         Ok(path) => path,
@@ -102,23 +154,33 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if role_stopped(&ctx.state, &role) {
         return Outcome::Skipped("role deliberately stopped".to_owned());
     }
-    // Under the lock the roster is read again: a launcher that held it before may have started one.
-    match host.roster() {
-        Ok(rows) => {
-            if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
-                return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
-            }
-        }
-        Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
-    }
-    if let Err(reason) = host.handoff_check() {
+    if let Err(reason) = host.handoff_check(Some((sid, &role))) {
         return fail(host, &role, reason);
+    }
+    // Re-read under the lock after the inbox check, immediately before claiming the launch.
+    let peers = match host.roster() {
+        Ok(rows) => match idle_peers(host, ctx, &rows, &role, sid) {
+            Ok(peers) => peers,
+            Err(why) => return Outcome::Skipped(why),
+        },
+        Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
+    };
+    if !peers.is_empty() && !(marker["handoff_sha256"].is_string() && verified_card(&marker)) {
+        return Outcome::Skipped(format!(
+            "live session {} of {role}; no verified ready card",
+            peers[0]
+        ));
     }
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);
     }
     match start_role(host, ctx, &role, &spec, &handoff) {
         Ok(id) => {
+            for peer in peers {
+                host.notice(&format!(
+                    "ready successor {role}: left idle session {peer} running"
+                ));
+            }
             // The ready session has handed the role over; the watchdog stops it too, but a
             // session that stays live (an interactive one) is reported.
             if !stop_verified(host, sid) {

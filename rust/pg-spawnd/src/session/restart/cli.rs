@@ -85,20 +85,32 @@ impl Host for Machine {
         crate::session::is_attended_for_stop(&marker, window_s, self.now())
     }
 
-    fn handoff_check(&self) -> Result<(), String> {
+    fn idle_s(&self, session_id: &str) -> Option<f64> {
+        let (modified, _) = crate::context_usage::newest_transcript(&self.config, session_id)?;
+        Some(modified.elapsed().map_or(0.0, |d| d.as_secs_f64()))
+    }
+
+    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String> {
         let sibling = std::env::current_exe()
             .ok()
             .map(|path| path.with_file_name("plangraph"));
         let program = sibling
             .filter(|path| path.is_file())
             .unwrap_or_else(|| "plangraph".into());
-        let (rc, output) = self
-            .run(&[
-                program.to_string_lossy().into_owned(),
-                "oversight".into(),
-                "handoff-check".into(),
-            ])
+        let mut argv = vec![
+            program.to_string_lossy().into_owned(),
+            "oversight".into(),
+            "handoff-check".into(),
+        ];
+        if let Some((sid, role)) = ready {
+            argv.extend(["--session".into(), sid.into(), "--role".into(), role.into()]);
+        }
+        let (rc, output, diagnostic) = self
+            .run_captured(&argv)
             .map_err(|e| format!("oversight handoff-check unavailable: {e}"))?;
+        if ready.is_some() && !diagnostic.is_empty() {
+            eprint!("{diagnostic}");
+        }
         if rc == 0 {
             return Ok(());
         }
