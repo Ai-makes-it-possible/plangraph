@@ -1,12 +1,12 @@
 //! Live CPU admission at the destination's native writer start.
-use pg_worker_core::admission::{writer_capacity_reason, StartCpuRefusal, CPU_LOAD, CPU_SHORT};
+use pg_worker_core::admission::{writer_capacity_reason, StartCpuRefusal, NO_WRITER_PLACE};
 
 pub(crate) const EXIT_CODE: i32 = 3;
 pub(crate) const BATCH_EXIT_CODE: i32 = 2;
 
-/// Recover the stable CPU code from a refusal carried through a text boundary.
+/// Recover the stable receiving capacity code from a refusal carried through a text boundary.
 pub(crate) fn reason(message: &str) -> Option<&'static str> {
-    writer_capacity_reason(message).filter(|code| matches!(*code, CPU_SHORT | CPU_LOAD))
+    writer_capacity_reason(message).filter(|code| *code != NO_WRITER_PLACE)
 }
 
 /// Read the destination once, using its configured limits if the host is registered.

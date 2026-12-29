@@ -21,6 +21,7 @@ use std::{
 mod parked;
 #[path = "disk_hygiene_drive_settings.rs"]
 mod settings;
+pub(crate) use settings::outer_file;
 pub use settings::{configured, sample_final, DriveLimits};
 #[path = "disk_hygiene_drive_targets.rs"]
 mod targets;

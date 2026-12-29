@@ -17,7 +17,7 @@ pub(crate) fn age(now: u64, ts: u64, name: &str, limit: u64) -> Result<(), Strin
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct HostReading {
-    #[serde(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) live: Option<super::live::LiveResources>,
     pub host: String,
     #[serde(default)]
@@ -87,10 +87,8 @@ impl HostReading {
         );
         let live = self.live.as_ref().map_or_else(String::new, |live| {
             format!(
-                " psi_cpu_avg10={} psi_io_avg10={} cpu_limit={}",
-                metric(self.psi_cpu_avg10),
-                metric(live.io),
-                live.cpu_limit
+                " psi_cpu_avg10={} psi_io_avg10={} psi_cpu_avg60={} writer_profile_load={} writer_profile_pressure={}",
+                metric(self.psi_cpu_avg10), metric(live.io), metric(live.cpu_avg60), live.load_limit, live.pressure_limit
             )
         });
         format!(

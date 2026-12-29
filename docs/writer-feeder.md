@@ -175,7 +175,7 @@ a continuation or another computer's listing names. An absent or damaged index o
 record is read. A tick that records nothing (`--dry-run` without `--record-shadow`) does not write
 the index, so the first tick after an install reads every record once.
 
-The native supervisor checks CPU before drive selection and [rechecks the exact selected mounts](feeder-decision-evidence.md#live-seat-placement)
+The native supervisor checks CPU before drive selection and [rechecks the exact selected mounts](feeder-decision-evidence.md#live-writer-placement)
 under the reservation lock before publishing the start. An initial CPU refusal leaves drive
 cursors and checkout directories in place. The launch status path lets the feeder settle a
 queue continuation as capacity and return the start budget.

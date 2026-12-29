@@ -25,6 +25,9 @@ use std::{
 #[derive(Debug, Deserialize, Serialize)]
 pub struct Observation {
     pub probe: HostProbe,
+    /// Resource evidence from the same host and minute as the counters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Result<admission::live::LiveResources, String>>,
     pub swap_in_pages_per_s: Option<f64>,
     pub disk_pct: Option<f64>,
     pub runs: u64,
@@ -148,7 +151,10 @@ pub fn publish(
             }
             Err(error) => (
                 unavailable_sample(host, now),
-                empty_reading(host, now),
+                HostReading {
+                    readiness_refusal: Some(error.to_string()),
+                    ..empty_reading(host, now)
+                },
                 Some(error.to_string()),
             ),
         };
@@ -242,6 +248,15 @@ fn project(
         top_rss: Some(sample.top_rss.clone()),
         ..empty_reading(host, ts)
     };
+    if host.roles.contains(&Role::Implement) && reading.readiness_refusal.is_none() {
+        match row
+            .placement
+            .unwrap_or_else(|| Err("unknown: live writer resources".into()))
+        {
+            Ok(resources) => resources.apply(&mut reading),
+            Err(reason) => reading.readiness_refusal = Some(reason),
+        }
+    }
     reading.apply_writer_capacity(host.writer_capacity());
     (sample, reading)
 }

@@ -134,3 +134,92 @@ fn readings_stored_under_a_former_name_are_read_for_the_computer() {
     assert_eq!(row["build_free_bytes"], 77, "{record}");
     assert_eq!(row["load_per_core"], 0.25, "{record}");
 }
+
+/// The feeder reopens the production publisher's snapshot and preserves its live ranking and refusals.
+#[test]
+fn feeder_placement_records_rank_refusals_and_counts_from_publisher() {
+    use pg_worker_core::fleet_collect::{self, Observation, Readiness};
+    use std::{fs, io};
+
+    for reverse in [false, true] {
+        let home = tempfile::tempdir().unwrap();
+        let state = fleet_collect::state_path(home.path(), |_| None);
+        let config = home.path().join(".config/plangraph");
+        fs::create_dir_all(&config).unwrap();
+        let now = 100_000_u64;
+        let mut ids = [
+            "fixture-busy",
+            "fixture-idle",
+            "fixture-wrong",
+            "fixture-tools",
+            "fixture-missing",
+        ];
+        if reverse {
+            ids.reverse();
+        }
+        let hosts = ids.map(|id| json!({
+            "id":id,"aliases":[],"os":"linux","transport":if id=="fixture-busy" {"local"} else {"ssh"},
+            "roles":["implement"],"state_dir":state,"session_mb":4096,
+            "warmup":{"warmup_s":1,"ramp_mb":{"implement":4096}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "repos":{}
+        }));
+        let registry = json!({"version":1,"self":"fixture-busy","hosts":hosts}).to_string();
+        fs::write(config.join("hosts.json"), &registry).unwrap();
+        let registry = HostRegistry::from_json_str(&registry).unwrap();
+
+        fleet_collect::publish(&state, &registry, || now, |host| {
+            let host_id = if host.id == "fixture-wrong" { "fixture-idle" } else { &host.id };
+            let load = if host.id == "fixture-idle" { 1.0 } else { 3.0 };
+            let placement = if host.id == "fixture-missing" {
+                Value::Null
+            } else {
+                json!({"Ok":{"work":["/fixture/work",30_u64<<30],"build":["/fixture/ssd",30_u64<<30],
+                    "ramp_mb":4096,"load_limit":0.85,"pressure_limit":20.0,"cpu_avg60":1.0,"io":2.0}})
+            };
+            serde_json::from_value::<Observation>(json!({
+                "probe":{"host_id":host_id,"ts_ms":now*1000,"os":"linux","cpus":8,
+                    "mem_total_mb":32000,"mem_available_mb":24000,"load1":load,
+                    "swap_total_mb":0,"swap_free_mb":0,"psi_cpu_avg10":1.0,"psi_mem_avg10":0.0},
+                "placement":placement,"runs":0,"ready":0,"running_writers":0,
+                "swap_in_pages_per_s":0.0,"sessions":[],"top_rss":[]
+            })).map_err(io::Error::other)
+        }, |host| Ok(Readiness {
+            capabilities: serde_json::from_value(json!({
+                "checked_at":now,"sandbox_ok":true,"tools_ok":host.id != "fixture-tools",
+                "tokens_ok":true,"trust_ok":true,"keeper_ok":true,"run_root_ok":true,
+                "target_dir_ok":true,"python_ok":true
+            })).unwrap(),
+            work_free_bytes:Some(200_u64<<30),cargo_free_bytes:Some(200_u64<<30),
+        })).unwrap();
+
+        let record = read(
+            home.path(),
+            &Env::new(),
+            now as i64,
+            None,
+            &Policy::default(),
+        );
+        assert_eq!(record["evaluated"], true, "{record}");
+        assert_eq!(record["winner"], "fixture-idle", "{record}");
+        let candidates = &record["candidates"];
+        assert_eq!(candidates["fixture-idle"]["rank"], 1, "{record}");
+        assert_eq!(candidates["fixture-busy"]["rank"], 2, "{record}");
+        assert_eq!(
+            candidates["fixture-idle"]["free_memory_mb"],
+            candidates["fixture-busy"]["free_memory_mb"]
+        );
+        assert_eq!(candidates["fixture-idle"]["build_free_bytes"], 30_u64 << 30);
+        for (id, reason) in [
+            ("fixture-wrong", "identity mismatch"),
+            ("fixture-tools", "tools"),
+            ("fixture-missing", "live writer resources"),
+        ] {
+            assert!(candidates[id]["rank"].is_null());
+            assert!(
+                candidates[id]["refusal"].as_str().unwrap().contains(reason),
+                "{record}"
+            );
+        }
+    }
+}

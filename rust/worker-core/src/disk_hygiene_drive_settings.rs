@@ -51,7 +51,7 @@ pub fn configured() -> io::Result<Vec<DriveLimits>> {
 }
 
 /// Resolve the backing file from Windows into the mounted Windows filesystem.
-fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
+pub(crate) fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
     let bytes = crate::host_command::output_before(
         Command::new("wslpath").arg("-u").arg(backing),
         SPACE_PROBE_FOR,

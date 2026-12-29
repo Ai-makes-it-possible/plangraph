@@ -40,7 +40,7 @@ pub(crate) use sources::names_policy;
 mod specs;
 mod start_disk;
 pub(crate) mod start_record;
-mod windows_ram;
+use pg_worker_core::wsl_memory as windows_ram;
 mod workflow;
 mod writer_order;
 pub(crate) use adapters::{

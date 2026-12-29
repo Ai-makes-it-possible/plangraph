@@ -5,6 +5,14 @@ use std::cell::RefCell;
 #[test]
 fn only_capacity_refusals_use_no_start() {
     for (run, outcome) in [
+        (
+            json!({"status":"refused","error":"disk_capacity: reserved mount below floor"}),
+            "capacity",
+        ),
+        (
+            json!({"status":"refused","error":"host_capacity: I/O pressure"}),
+            "capacity",
+        ),
         (json!({"status":"completed","exit_code":0}), "success"),
         (
             json!({"status":"completed","terminal_outcome":"blocked_no_diff"}),

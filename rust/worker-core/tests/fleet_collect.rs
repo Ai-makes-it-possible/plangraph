@@ -18,6 +18,11 @@ fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json
 /// A probe reply with the previous real counter observation already projected.
 fn observed(host: &str, at: u64) -> Observation {
     Observation {
+        placement: Some(Ok(serde_json::from_value(json!({
+            "work":["/fixture/work",200_u64<<30],"build":["/fixture/ssd",100_u64<<30],
+            "ramp_mb":4096,"load_limit":0.85,"pressure_limit":20.0,"cpu_avg60":1.0,"io":2.0
+        }))
+        .unwrap())),
         probe: HostProbe {
             host_id: host.into(),
             os: "linux".into(),

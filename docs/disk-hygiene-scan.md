@@ -116,3 +116,6 @@ again.
 The proof of a clone ends at the pass deadline and within the 30 s limit of one Git read; a read
 past it is `TimedOut` and the clone stays. Its Git calls take nothing from the caller's `GIT_*`
 variables.
+
+Writer placement also uses the disk service's backing-file resolver to find
+the mounted Windows filesystem of a configured virtual disk.

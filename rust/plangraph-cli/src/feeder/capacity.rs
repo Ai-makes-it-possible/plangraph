@@ -98,13 +98,19 @@ pub(super) fn sample(
     let wsl_free_ram_bytes = metrics.mem_available_mb.saturating_mul(1024 * 1024);
     let version = std::fs::read_to_string(proc_root.join("version")).unwrap_or_default();
     let mut windows_error = None;
-    let windows = if windows_ram::is_wsl(&version, env.get("WSL_INTEROP").map(String::as_str)) {
+    let windows = if crate::setup::wsl_interop::is_wsl(
+        &version,
+        env.get("WSL_INTEROP").map(String::as_str),
+    ) {
         check_source()?;
         let cached = if let Some(path) = env.get("PLANGRAPH_WINDOWS_RAM_SAMPLE").map(Path::new) {
             windows_ram::read_task_sample(path, observed_at, policy.facts_max_age_seconds)
         } else {
-            let live = windows_ram::read_powershell(env)
-                .inspect_err(|why| windows_error = Some(why.clone()));
+            let live = windows_ram::read_powershell(
+                |key| env.get(key).map(Into::into),
+                super::deadline::source_deadline(),
+            )
+            .inspect_err(|why| windows_error = Some(why.clone()));
             check_source()?;
             windows_ram::read_with_cache(
                 || live,
@@ -112,6 +118,7 @@ pub(super) fn sample(
                 observed_at,
                 policy.facts_max_age_seconds,
                 options.dry,
+                crate::atomic::write,
             )
         };
         cached

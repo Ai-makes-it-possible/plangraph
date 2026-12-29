@@ -21,11 +21,11 @@ mod manual;
 #[cfg(target_os = "linux")]
 pub(crate) use manual::hand_writer_target;
 
-pub(super) struct BuildConfig {
+pub(crate) struct BuildConfig {
     host: Option<String>,
     #[cfg(target_os = "linux")]
     pub(super) drives: Vec<crate::host_profile::Drive>,
-    pub(super) mounts: Option<OsString>,
+    pub(crate) mounts: Option<OsString>,
     policy: Option<OsString>,
     managed_writer: bool,
     selection: Option<OsString>,
@@ -231,7 +231,7 @@ impl BuildConfig {
     }
 
     /// Resolve the local host's build configuration from the supplied environment lookup.
-    fn local_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::Result<Self> {
+    pub(crate) fn local_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> io::Result<Self> {
         let home = lookup("HOME")
             .and_then(|value| value.into_string().ok())
             .unwrap_or_default();
@@ -385,7 +385,7 @@ impl BuildConfig {
     }
 
     /// Parse the drive rule and mount floors emitted together by the profile.
-    fn policy(&self) -> io::Result<Option<DrivePolicy>> {
+    pub(crate) fn policy(&self) -> io::Result<Option<DrivePolicy>> {
         self.policy
             .as_deref()
             .map(|value| {

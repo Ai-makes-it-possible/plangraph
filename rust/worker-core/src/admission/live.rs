@@ -1,232 +1,200 @@
-//! Resource observations from registered seat targets, for the shared chooser.
-use super::{decide, Choice, Demand, HostReading, Policy, Request, RunClass};
+//! Live writer readings shared by the fleet publisher and the receiving spawner.
+use super::{Demand, HostReading, Policy, Request, RunClass, StartCpuLimits};
 use crate::{
+    disk_runtime,
     host_probe::{self, HostProbe},
-    host_profile::{DriveRole, HostProfile},
-    hosts::{HostEntry, HostRegistry, Role, Transport},
-    work_disks::{Volume, VolumeSet},
-    writer_start::{Drives, Unbuilt},
+    host_profile::HostProfile,
+    hosts::HostEntry,
+    writer_start::Drives,
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
-#[derive(Debug, Deserialize, Serialize)]
-pub struct Sample {
-    probe: HostProbe,
-    psi_io_avg10: Option<f64>,
-    swap_in_pages_per_s: Option<f64>,
-    cpu_limit: f64,
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct LiveResources {
+    pub(crate) ramp_mb: u64,
+    pub(crate) load_limit: f64,
+    pub(crate) pressure_limit: f64,
+    pub(crate) cpu_avg60: Option<f64>,
+    pub(crate) io: Option<f64>,
     windows_free_mb: Option<u64>,
-    work: Option<VolumeSet>,
-    build: Option<VolumeSet>,
+    work: (PathBuf, u64),
+    build: (PathBuf, u64),
 }
 
-#[derive(Clone, Debug)]
-pub(crate) struct LiveResources {
-    pub ramp_mb: u64,
-    pub cpu_limit: f64,
-    pub io: Option<f64>,
-    pub work: Option<Volume>,
-    pub build: Option<Volume>,
+/// An already measured start could not acquire enough room on the receiving host.
+#[derive(Debug, thiserror::Error)]
+pub enum Capacity {
+    #[error("disk_capacity: {0}")]
+    Disk(std::io::Error),
+    #[error("host_capacity: {0}")]
+    Host(String),
 }
 
 impl LiveResources {
-    /// Apply measured I/O pressure and the host CPU limit before projecting the next seat.
-    pub(super) fn ceiling(&self, limit: f64) -> Result<f64, String> {
-        use super::reading::nonnegative;
-        const MAX_IO_PRESSURE: f64 = 40.0;
-        let io = nonnegative(Some(self.io.unwrap_or_default()), "I/O pressure")?;
-        if io >= MAX_IO_PRESSURE {
-            return Err(format!("I/O pressure {io:.2}% >= {MAX_IO_PRESSURE:.2}%"));
+    /// Apply the existing writer pressure rule and the chooser's workload load ceiling.
+    pub(super) fn ceiling(&self, class: RunClass, ceiling: f64) -> Result<f64, String> {
+        const IO_LIMIT: f64 = 40.0;
+        if let Some(io) = self.io.filter(|io| *io >= IO_LIMIT) {
+            return Err(format!("I/O pressure {io:.2}% >= {IO_LIMIT:.2}%"));
         }
-        Ok(limit.min(nonnegative(Some(self.cpu_limit), "host CPU load limit")?))
+        if class != RunClass::Writer && !class.builds() {
+            return Ok(ceiling);
+        }
+        match self.cpu_avg60 {
+            Some(pressure) if pressure >= self.pressure_limit => Err(format!(
+                "CPU pressure avg60 {pressure:.2}% >= {:.2}%",
+                self.pressure_limit
+            )),
+            Some(_) => Ok(ceiling),
+            None => Ok(ceiling.min(self.load_limit)),
+        }
     }
 
-    /// Name the selected work and build filesystems and the floors used for them.
+    /// Describe the selected paths and the effective free space read on them.
     pub(super) fn drives(&self) -> String {
-        [("work", self.work.as_ref()), ("build", self.build.as_ref())]
-            .into_iter()
-            .filter_map(|(role, volume)| {
-                volume.map(|v| format!("; {role} {} floor {} bytes", v.path.display(), v.floor))
-            })
-            .collect()
-    }
-}
-
-impl Sample {
-    /// Judge only the exact mounts the target picked. The checkout fallback is a real path.
-    pub fn for_reservation(mut self, drives: &Drives, fallback: Option<&Path>) -> Self {
-        if let Some(path) = fallback {
-            self.work = Some(VolumeSet::checkout(path.to_owned()));
-        } else if let Some(work) = &mut self.work {
-            work.bind(drives.work.as_ref().map(|(path, _)| path.as_path()), true);
-        }
-        if let Some(build) = &mut self.build {
-            build.bind(
-                drives.build.as_ref().and_then(|p| p.mount.as_deref()),
-                false,
-            );
-        }
-        self
+        format!(
+            "; work {} {} bytes; Cargo {} {} bytes",
+            self.work.0.display(),
+            self.work.1,
+            self.build.0.display(),
+            self.build.1
+        )
     }
 
-    /// Read local resource counters and both configured drive roles.
+    /// Read limits and pressure from the receiver, with the already admitted disk measurements.
     pub fn measure(
         host: &HostEntry,
         checkout: &Path,
-        profile: Option<&HostProfile>,
-        others: &[Unbuilt],
+        proc: &Path,
+        drives: &Drives,
+        fallback: &Path,
     ) -> Result<Self, String> {
-        let proc = Path::new("/proc");
-        let error = |e: std::io::Error| e.to_string();
-        let began = Instant::now();
-        let probe = host_probe::probe_load_optional(&host.id, proc).map_err(|e| e.to_string())?;
-        #[cfg(windows)]
-        let probe = HostProbe {
-            load1: windows_cpu().map(|busy| busy * probe.cpus as f64),
-            ..probe
+        let ramp_mb = RunClass::Writer
+            .seed(&host.warmup, 1.0)
+            .ok_or("missing writer demand")?
+            .mem_mb;
+        let StartCpuLimits {
+            load_per_cpu,
+            pressure_avg60,
+        } = HostProfile::placement_cpu_limits(checkout, &host.id);
+        let pressure = |resource, average| {
+            host_probe::read_pressure(proc, resource, average).map_err(|e| e.to_string())
         };
-        let state = crate::cleanup_policy::site_state()
-            .unwrap_or_else(|_| crate::remote_steps::expand_home(&host.state_dir).into());
-        let home = std::env::home_dir().ok_or("placement home unavailable")?;
-        let drives = |role| {
-            profile
-                .filter(|profile| !profile.drives_for(role).is_empty())
-                .map(|profile| {
-                    VolumeSet::measure(
-                        profile,
-                        home.to_str().unwrap_or_default(),
-                        role,
-                        others,
-                        &state,
-                    )
-                })
-                .transpose()
-                .map_err(error)
-        };
-        let work =
-            drives(DriveRole::Worktree)?.or_else(|| Some(VolumeSet::checkout(checkout.into())));
-        let build = drives(DriveRole::Build)?;
-        let swap_in_pages_per_s = if probe.swap_total_mb == 0 || cfg!(windows) {
-            Some(0.0)
+        let windows_free_mb = (cfg!(target_os = "linux")
+            && (host.wsl_distro.is_some() || std::env::var_os("WSL_DISTRO_NAME").is_some()))
+        .then(|| crate::wsl_memory::read_powershell(|key| std::env::var_os(key), None))
+        .transpose()?
+        .map(|bytes| bytes >> 20);
+        let build = drives
+            .build
+            .as_ref()
+            .and_then(|b| Some((b.mount.clone()?, b.free_bytes?)))
+            .ok_or("missing build drive reading")?;
+        let work = if let Some((root, space)) = &drives.work {
+            (root.clone(), space.free)
         } else {
-            std::thread::sleep(Duration::from_millis(100).saturating_sub(began.elapsed()));
-            std::fs::read_to_string(proc.join("vmstat"))
-                .ok()
-                .and_then(|text| host_probe::parse_swap_in(&text))
-                .and_then(|pages| pages.checked_sub(probe.swap_in_pages?))
-                .map(|pages| pages as f64 / began.elapsed().as_secs_f64())
+            let free = disk_runtime::disk_space(fallback)
+                .map_err(|e| e.to_string())?
+                .free;
+            if free < crate::work_disks::MIN_FREE_BYTES {
+                return Err("fallback work directory below disk floor".into());
+            }
+            (fallback.into(), free)
         };
         Ok(Self {
-            probe,
+            ramp_mb,
+            load_limit: load_per_cpu,
+            pressure_limit: pressure_avg60,
+            cpu_avg60: pressure("cpu", "avg60")?,
+            io: pressure("io", "avg10")?,
+            windows_free_mb,
             work,
             build,
-            swap_in_pages_per_s,
-            cpu_limit: HostProfile::placement_cpu_threshold(checkout, &host.id, None),
-            psi_io_avg10: host_probe::read_pressure(proc, "io", "avg10").map_err(error)?,
-            windows_free_mb: (host.wsl_distro.is_some()
-                || std::env::var_os("WSL_DISTRO_NAME").is_some())
-            .then(windows_free_mb)
-            .transpose()?,
         })
+    }
+
+    /// Replace only resource values. Preserve gate, identity and freshness evidence.
+    pub(crate) fn apply(self, row: &mut HostReading) {
+        if let Some(windows) = self.windows_free_mb {
+            row.mem_available_mb = row.mem_available_mb.map(|mb| mb.min(windows));
+        }
+        row.work_free_bytes = Some(self.work.1);
+        row.cargo_free_bytes = Some(self.build.1);
+        row.live = Some(self);
     }
 }
 
-/// Read physical memory available to Windows when running in a WSL guest.
-fn windows_free_mb() -> Result<u64, String> {
-    let bytes = crate::host_command::output(
-        std::process::Command::new("powershell.exe").args([
-            "-NoProfile",
-            "-Command",
-            "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory",
-        ]),
-        Duration::from_secs(1),
-    )
-    .map_err(|_| "Windows placement counter unavailable")?;
-    String::from_utf8_lossy(&bytes)
-        .replace('\0', "")
-        .trim()
-        .parse::<u64>()
-        .map(|kb| kb / 1024)
-        .map_err(|_| "invalid Windows placement counter".into())
-}
-
-/// Sample native Windows busy time. Kernel time includes idle time.
-#[cfg(windows)]
-fn windows_cpu() -> Option<f64> {
-    use windows_sys::Win32::{Foundation::FILETIME, System::Threading::GetSystemTimes};
-    let read = || {
-        let [mut idle, mut kernel, mut user] = [FILETIME::default(); 3];
-        // SAFETY: Each argument is a distinct writable FILETIME.
-        let ok = unsafe { GetSystemTimes(&mut idle, &mut kernel, &mut user) };
-        (ok != 0).then(|| {
-            [idle, kernel, user]
-                .map(|t| (u64::from(t.dwHighDateTime) << 32) | u64::from(t.dwLowDateTime))
-        })
-    };
-    let [idle, kernel, user] = read()?;
+/// Observe local swap activity over a bounded interval for an immediate start.
+pub fn swap_rate(probe: &HostProbe, proc: &Path) -> Option<f64> {
+    if probe.swap_total_mb == 0 || cfg!(windows) {
+        return Some(0.0);
+    }
+    let began = Instant::now();
     std::thread::sleep(Duration::from_millis(100));
-    let [next_idle, next_kernel, next_user] = read()?;
-    let total = next_kernel.checked_sub(kernel)? + next_user.checked_sub(user)?;
-    let busy = total.checked_sub(next_idle.checked_sub(idle)?)?;
-    (total != 0).then(|| busy as f64 / total as f64)
+    let pages = host_probe::parse_swap_in(&std::fs::read_to_string(proc.join("vmstat")).ok()?)?;
+    Some(pages.checked_sub(probe.swap_in_pages?)? as f64 / began.elapsed().as_secs_f64())
 }
 
-/// Probe the admitted registry candidates concurrently and pass them to the shared chooser.
-pub fn choose(
-    registry: &HostRegistry,
-    class: RunClass,
-    target: bool,
-    probe: impl Fn(&HostEntry, bool) -> Result<Sample, String> + Sync,
-) -> Result<(Request, Choice), String> {
-    let role = match class {
-        RunClass::Writer => Role::Implement,
-        RunClass::Reviewer | RunClass::ReviewerBuild => Role::Review,
-        RunClass::Research => Role::Research,
-        _ => return Err("unsupported live seat class".into()),
+/// Load the receiver's profile through its registered product checkout.
+pub fn profile(host: &HostEntry) -> Result<(PathBuf, Option<HostProfile>), String> {
+    let repo = host
+        .repo("plangraph")
+        .ok_or("placement checkout unavailable")?;
+    let checkout = PathBuf::from(crate::remote_steps::expand_home(&repo.root));
+    let path = HostProfile::path_in(&checkout, &host.id);
+    let profile = path
+        .try_exists()
+        .map_err(|e| e.to_string())?
+        .then(|| HostProfile::load(&path))
+        .transpose()?;
+    if profile.as_ref().is_some_and(|p| p.host != host.id) {
+        return Err("placement profile host mismatch".into());
+    }
+    Ok((checkout, profile))
+}
+
+/// Supply the exact receiver's resource inputs to the shared admission policy.
+pub fn received(
+    host: &HostEntry,
+    probe: HostProbe,
+    swap_rate: Option<f64>,
+    resources: LiveResources,
+) -> Result<HostReading, String> {
+    if host.inventory_only() || host.writer_capacity() == 0 {
+        return Err("writer placement closed at receiver".into());
+    }
+    let mut row = HostReading {
+        host: host.id.clone(),
+        controller: host.orchestration_only,
+        ts: probe.ts_ms / 1000,
+        mem_floor_mb: host.caps.mem_floor_mb,
+        cpus: Some(probe.cpus),
+        load1: probe.load1,
+        mem_total_mb: Some(probe.mem_total_mb),
+        mem_available_mb: Some(probe.mem_available_mb),
+        psi_mem_avg10: probe.psi_mem_avg10,
+        psi_cpu_avg10: probe.psi_cpu_avg10,
+        swap_in_pages_per_s: swap_rate,
+        ..HostReading::default()
     };
-    let local = &registry.self_host().id;
-    let samples = std::thread::scope(|scope| {
-        let probe = &probe;
-        let mut pending = Vec::new();
-        for host in &registry.hosts {
-            let here = &host.id == local;
-            let remote = !target && host.remote_placement && host.transport == Transport::Ssh;
-            if host.inventory_only()
-                || !host.roles.contains(&role)
-                || (!here && !remote)
-                || host.caps.max_runs == 0
-                || class == RunClass::Writer && host.writer_capacity() == 0
-            {
-                continue;
-            }
-            if let Some(ramp) = class.seed(&host.warmup, 1.0) {
-                pending.push((host, ramp, scope.spawn(move || probe(host, here))));
-            }
-        }
-        pending
-            .into_iter()
-            .map(|(host, ramp, task)| {
-                let reply = task.join().map_err(|_| "placement probe failed".to_owned());
-                (host, ramp, reply.and_then(|sample| sample))
-            })
-            .collect::<Vec<_>>()
-    });
-    let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+    resources.apply(&mut row);
+    Ok(row)
+}
+
+/// Evaluate the receiving host after the native launcher has admitted the seat.
+pub fn admit_received(row: HostReading) -> Result<String, Capacity> {
     let request = Request {
-        now: now / 1000,
-        class,
+        now: row.ts,
+        class: RunClass::Writer,
         demand: Demand {
             mem_mb: 1,
             cores: 1.0,
         },
-        hosts: samples
-            .into_iter()
-            .map(|(host, ramp, sample)| reading(host, ramp, now, sample, class))
-            .collect(),
+        hosts: Vec::new(),
         reservations: Vec::new(),
         policy: Policy::default(),
         last_host: None,
@@ -234,80 +202,7 @@ pub fn choose(
         completed_runs: Vec::new(),
         oom_runs: Vec::new(),
     };
-    let choice = decide(&request)?;
-    Ok((request, choice))
-}
-
-/// Bind the sample to its host and timestamp before translating its measured values.
-fn reading(
-    host: &HostEntry,
-    ramp: Demand,
-    now: u64,
-    sample: Result<Sample, String>,
-    class: RunClass,
-) -> HostReading {
-    let mut base = HostReading {
-        host: host.id.clone(),
-        host_class: host.class,
-        controller: host.orchestration_only,
-        placement_fallback: host.placement_fallback,
-        placement_open: true,
-        mem_floor_mb: host.caps.mem_floor_mb,
-        ..HostReading::default()
-    };
-    let sample = sample.and_then(|sample| {
-        if sample.probe.host_id != host.id {
-            return Err("placement probe host mismatch".into());
-        }
-        if sample.probe.ts_ms > now {
-            return Err("unknown: future placement reading".into());
-        }
-        super::reading_age(now / 1000, sample.probe.ts_ms / 1000)?;
-        Ok(sample)
-    });
-    let sample = match sample {
-        Ok(sample) => sample,
-        Err(reason) => {
-            base.readiness_refusal = Some(reason);
-            return base;
-        }
-    };
-    let work = sample.work.as_ref().and_then(|v| v.select(false));
-    let build = sample.build.as_ref().and_then(|v| v.select(true));
-    let missing = match (work, build) {
-        (None, _) => Some(("work", &sample.work)),
-        (_, None) if class.builds() || class == RunClass::Writer => Some(("build", &sample.build)),
-        _ => None,
-    };
-    let readiness_refusal =
-        missing.map(|(role, volumes)| format!("disk_low: no eligible {role} disk ({volumes:?})"));
-    let p = sample.probe;
-    HostReading {
-        readiness_refusal,
-        ts: p.ts_ms / 1000,
-        reachable: true,
-        mem_total_mb: Some(p.mem_total_mb),
-        mem_available_mb: match sample.windows_free_mb {
-            Some(windows) => Some(windows.min(p.mem_available_mb)),
-            None if host.wsl_distro.is_some() => None,
-            None => Some(p.mem_available_mb),
-        },
-        cpus: Some(p.cpus),
-        load1: p.load1,
-        psi_cpu_avg10: p.psi_cpu_avg10,
-        psi_mem_avg10: p.psi_mem_avg10,
-        swap_total_mb: Some(p.swap_total_mb),
-        swap_used_mb: p.swap_total_mb.checked_sub(p.swap_free_mb),
-        swap_in_pages_per_s: sample.swap_in_pages_per_s,
-        work_free_bytes: work.and_then(|v| v.free(false)),
-        cargo_free_bytes: build.and_then(|v| v.free(true)),
-        live: Some(LiveResources {
-            ramp_mb: ramp.mem_mb,
-            cpu_limit: sample.cpu_limit,
-            io: sample.psi_io_avg10,
-            work: work.cloned(),
-            build: build.cloned(),
-        }),
-        ..base
-    }
+    super::decide::fit(&row, &request, &mut Default::default())
+        .map(|fit| fit.detail)
+        .map_err(Capacity::Host)
 }

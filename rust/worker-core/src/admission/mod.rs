@@ -23,13 +23,11 @@ pub const NO_WRITER_PLACE: &str = "no_writer_place";
 
 /// Return the resource code at the start of a writer capacity refusal.
 pub fn writer_capacity_reason(message: &str) -> Option<&'static str> {
+    let prefix = message.split_once(':').map_or(message, |(code, _)| code);
     [NO_WRITER_PLACE, CPU_SHORT, CPU_LOAD]
         .into_iter()
-        .find(|code| {
-            message
-                .strip_prefix(code)
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with(':'))
-        })
+        .chain(["host_capacity", "disk_capacity"])
+        .find(|&code| code == prefix)
 }
 
 /// Apply admission's age limit to a host reading at the time it is consumed.

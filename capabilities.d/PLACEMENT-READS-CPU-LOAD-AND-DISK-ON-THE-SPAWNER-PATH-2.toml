@@ -1,5 +1,2 @@
-["pg-spawnd place --live"]
-documentation = "docs/feeder-decision-evidence.md#live-seat-placement"
-
-["pg-spawnd place --sample"]
-documentation = "docs/feeder-decision-evidence.md#live-seat-placement"
+["Live fleet resource decisions and native writer drive rechecks"]
+documentation = "docs/feeder-decision-evidence.md#live-writer-placement"

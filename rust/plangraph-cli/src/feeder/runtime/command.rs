@@ -114,7 +114,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
     }
     if let [verb, path] = args {
         if verb == "windows-ram-sample" {
-            return match super::windows_ram::publish_sample(Path::new(path)) {
+            return match super::windows_ram::publish_sample(Path::new(path), crate::atomic::write) {
                 Ok(()) => 0,
                 Err(error) => {
                     eprintln!("windows-ram-sample: {error}");

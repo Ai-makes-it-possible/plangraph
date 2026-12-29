@@ -397,3 +397,7 @@ ownership, mount, and write-access checks.
 a build hold.
 a build hold. A hand-writer shell can obtain the same shared-target placement with
 [`plangraph rust-build env`](../setup.md#cargo-from-a-hand-writer-clone).
+
+The native writer reads effective drive policy before selection, takes backing
+headroom into account in the existing drive picker, and rechecks the chosen
+mounts before it publishes the drive reservation.

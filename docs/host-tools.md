@@ -861,7 +861,7 @@ drive is writable and prints a path in the native spelling that Git accepts.
 `plangraph host-sync --install-host-profile PROFILE` applies a specific file.
 The generated environment carries ordered build and worktree mount lists,
 drive policies and the writer cap. An eligible build drive supplies the default Cargo target.
-[Live placement](feeder-decision-evidence.md#live-seat-placement) checks configured backing volumes.
+[Live placement](feeder-decision-evidence.md#live-writer-placement) checks configured backing volumes.
 Host sync preserves other assignments and verifies the environment of any service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and

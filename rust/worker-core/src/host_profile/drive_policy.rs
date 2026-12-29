@@ -13,7 +13,7 @@ pub const BUILD_POLICY: &str = "PLANGRAPH_BUILD_DRIVE_POLICY";
 pub const WORKTREE_POLICY: &str = "PLANGRAPH_WORKTREE_DRIVE_POLICY";
 
 /// How one role picks among its drives.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Selection {
     /// The eligible drive with the most free space.
@@ -243,7 +243,7 @@ pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
 }
 
 /// Read an atomically published cursor, with a new role starting at the first drive.
-pub(crate) fn read_drive_cursor(path: &Path) -> io::Result<u64> {
+fn read_drive_cursor(path: &Path) -> io::Result<u64> {
     match fs::read_to_string(path) {
         Ok(value) => value.trim().parse::<u64>().map_err(io::Error::other),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),

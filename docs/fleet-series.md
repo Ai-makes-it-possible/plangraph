@@ -24,3 +24,7 @@ DNS names and former names like the feeder. Legacy records without a host belong
 to the local inventory. The writer count uses the native admission cap's record
 rule. Unreadable records close writer placement and identify the affected record
 while the physical probe and counts from readable records remain available.
+
+Writer snapshots include the effective work and Cargo mount readings and
+the host-side CPU and I/O pressure used by placement. Failed resource reads
+are carried separately from the history sample and close that writer candidate.

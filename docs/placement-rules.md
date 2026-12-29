@@ -561,3 +561,7 @@ The worker library's `bus_receipt` module reads the receipt line of `fleet-msg s
 `pg_worker_core::nextest_archive` is exported beside the placement modules but takes no part
 in placement. It builds one test archive per build key; see
 [test fixtures](test-fixtures.md#nextest-archive-store).
+
+The native start receipt also recognizes `host_capacity` and `disk_capacity`
+from the receiving resource check. These capacity refusals use the existing
+writer deferral and backoff handling.

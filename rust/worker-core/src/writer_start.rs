@@ -10,6 +10,8 @@ use crate::{
     work_disks,
 };
 use serde_json::Value;
+mod receiving;
+pub use receiving::{backing_space, Receiver, DISK_WINDOW};
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -165,17 +167,27 @@ pub fn next_start(
     work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     build_probe: &impl MountProbe,
 ) -> io::Result<Drives> {
+    let once = OneReading::new(build_probe, |path: &Path| build_probe.sample(path));
+    next_start_with(lookup, unbuilt, pin, host, intent, work_sample, &once)
+}
+
+/// Admit using one cached view of each build mount.
+fn next_start_with(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    pin: Option<&Placement>,
+    host: &str,
+    intent: Intent,
+    work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+    once: &impl MountProbe,
+) -> io::Result<Drives> {
     crate::disk_pressure::admit_with(lookup)?;
-    let once = OneReading {
-        inner: build_probe,
-        read: RefCell::default(),
-    };
     if let Some(pin) = pin {
-        pin.check_supplied(&once)?;
+        pin.check_supplied(once)?;
     }
     let work = next_work_drive(lookup, unbuilt, intent, work_sample)?;
     let probe = StartProbe {
-        inner: &once,
+        inner: once,
         unbuilt,
         work: work_drives(lookup(work_disks::DRIVE_VARIABLES[0])),
     };
@@ -230,12 +242,24 @@ fn work_drives(mounts: Option<OsString>) -> Vec<PathBuf> {
 type Reading = Result<DiskSpace, (io::ErrorKind, String)>;
 
 /// A build mount probe that reads each drive once: a later question gets the first answer.
-struct OneReading<'a, P> {
+struct OneReading<'a, P, F> {
     inner: &'a P,
+    sample: F,
     read: RefCell<HashMap<PathBuf, Reading>>,
 }
 
-impl<P: MountProbe> MountProbe for OneReading<'_, P> {
+impl<'a, P, F> OneReading<'a, P, F> {
+    /// Cache readings for a mount probe with the caller’s space policy.
+    fn new(inner: &'a P, sample: F) -> Self {
+        Self {
+            inner,
+            sample,
+            read: RefCell::default(),
+        }
+    }
+}
+
+impl<P: MountProbe, F: Fn(&Path) -> io::Result<DiskSpace>> MountProbe for OneReading<'_, P, F> {
     fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
         self.inner.mount_points()
     }
@@ -247,7 +271,7 @@ impl<P: MountProbe> MountProbe for OneReading<'_, P> {
     }
     fn sample(&self, path: &Path) -> io::Result<DiskSpace> {
         let read = || {
-            let sample = self.inner.sample(path);
+            let sample = (self.sample)(path);
             sample.map_err(|error| (error.kind(), error.to_string()))
         };
         let mut known = self.read.borrow_mut();

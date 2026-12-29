@@ -1,1 +1,1 @@
-- Live spawner placement compares fresh CPU, I/O, memory and work and build volume readings. Placement receipts explain host refusals and native starts recheck the guest and backing free-space floor on their selected mounts.
+- The fleet's existing writer placement request uses current CPU, I/O, memory and role-specific volume readings. Native starts use backing space while selecting a mount and recheck the reserved work and Cargo mounts before publishing. Transient resource refusals settle as capacity.

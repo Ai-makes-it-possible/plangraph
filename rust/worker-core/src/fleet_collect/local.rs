@@ -1,9 +1,8 @@
 //! Take the local minute reading once and publish it for bounded SSH reads from peers.
 use super::{Observation, Rss};
 use crate::{
-    admission::source::swap_in_rate,
+    admission::{live, source::swap_in_rate},
     disk_runtime::disk_space,
-    host_probe,
     hosts::{
         names::{registry_names, same_host},
         HostEntry, HostRegistry,
@@ -13,10 +12,12 @@ use crate::{
         record_file::{read_json, ReadError},
         record_io::{atomic_write_private, ensure_private_dir},
     },
+    work_disks,
+    writer_start::{self, Receiver, Unbuilt},
 };
 use std::{
     collections::BTreeSet,
-    fs, io,
+    env, fs, io,
     path::{Path, PathBuf},
 };
 
@@ -49,14 +50,38 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
         }
         prior => prior,
     };
-    let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
+    let probe = crate::host_probe::probe_load_optional(&host.id, proc).map_err(io::Error::other)?;
     let swap_in_pages_per_s = prior
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.probe, &probe));
     let counts = run_counts(state, registry)?;
+    let placement = host
+        .roles
+        .contains(&crate::hosts::Role::Implement)
+        .then(|| {
+            let (checkout, profile) = live::profile(host)?;
+            let env = |key: &str| env::var_os(key);
+            let receiver = Receiver::new(&env, profile.as_ref()).map_err(|e| e.to_string())?;
+            let end = std::time::Instant::now() + writer_start::DISK_WINDOW;
+            let drives = receiver
+                .choose(
+                    &host.id,
+                    &counts.unbuilt,
+                    None,
+                    None,
+                    &writer_start::system_probe(),
+                    (
+                        |path| work_disks::mounted_space_before(path, Some(end), None),
+                        |file| writer_start::backing_space(file, end),
+                    ),
+                )
+                .map_err(|e| e.to_string())?;
+            live::LiveResources::measure(host, &checkout, proc, &drives, state)
+        });
     let row = Observation {
+        placement,
+        swap_in_pages_per_s: swap_in_pages_per_s.or((probe.swap_total_mb == 0).then_some(0.0)),
         probe,
-        swap_in_pages_per_s,
         disk_pct: disk_space(path.parent().expect("snapshot parent"))
             .ok()
             .filter(|s| s.total > 0)
@@ -85,6 +110,7 @@ struct RunCounts {
     writers: u64,
     sessions: BTreeSet<String>,
     inventory_error: Option<String>,
+    unbuilt: Vec<Unbuilt>,
 }
 
 /// Count local records with the native writer-cap rule and retain the first invalid record.
@@ -123,6 +149,17 @@ fn run_counts(state: &Path, registry: &HostRegistry) -> io::Result<RunCounts> {
         let status = row["status"].as_str().unwrap_or_default();
         if counts_against_writer_cap(&row) {
             counts.writers += 1;
+            if let Some(unbuilt) = writer_start::build_to_come(
+                row["role"].as_str().unwrap_or_default(),
+                row["run_kind"].as_str().unwrap_or_default(),
+                status,
+                &row["first_check_ended"],
+                &row["fast_checks"],
+                &row["cwd"],
+                &row["cargo_build"],
+            ) {
+                counts.unbuilt.push(unbuilt);
+            }
         }
         match status {
             "queued" => counts.ready += 1,

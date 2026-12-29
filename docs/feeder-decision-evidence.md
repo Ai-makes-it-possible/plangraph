@@ -64,28 +64,23 @@ the launch's status path before settling the reservation.
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.
 
-## Live seat placement
+## Live writer placement
 
-`pg-spawnd place --live --class reviewer_build --log FILE` makes a placement
-decision from current samples. The command also accepts `writer`, `reviewer`
-and `research`. The receiving `pg-spawnd place --sample HOST` checks the host ID
-against its own registry. The origin probes eligible hosts concurrently with
-a five-second deadline per reply. The receipt records stale, missing and
-timed-out readings alongside CPU, I/O and available memory evidence.
+The fleet sampler reads the receiver’s work and Cargo mounts and publishes
+resource evidence with the existing writer request. Peers use the bounded
+snapshot read. Missing readings and failed probes refuse that candidate.
+Readiness, tool capability, writer occupancy, and controller policy still
+apply. The receipt records CPU load, pressure and the applied limits.
 
-The shared chooser ranks hosts within the same policy tier by memory
-headroom, CPU load per core, work-disk headroom and stable host ID. Each
-target reads its work and build volumes in profile order. Build placement
-requires an SSD with the build role. Work can use any eligible worktree
-volume. For a configured virtual disk the floor uses the lesser of guest
-and backing free space. Another eligible volume can satisfy the role when
-the selected drive policy permits it.
+Work folders can use eligible hard drives. Build mounts follow the SSD
+policy. For a configured virtual disk the floor uses the smaller free-space
+reading from the guest and the volume of its backing file. The next eligible
+volume can satisfy the request when the drive policy allows it.
 
-The live command prints a decision and optionally appends its receipt.
-Native writer admission checks the exact work and build mounts picked at the
-destination before publishing the reservation. The run's
-`placement.target_resources` field carries the check. A failed exact-mount
-check refuses that start, including when a different mount still has room.
+The native spawner rechecks the exact selected work and Cargo mounts before
+publishing the reservation. The run receipt records the approved headroom.
+The feeder settles transient disk and host capacity refusals through the
+existing start-budget return path.
 
 ## Parked work
 

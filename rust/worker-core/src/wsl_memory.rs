@@ -2,35 +2,37 @@
 //! so admission takes the lower of it and Windows' own free physical memory (read through WSL
 //! interop), less a Windows floor. On failure the caller uses WSL memory alone and
 //! can still report a fresh cached Windows reading alongside the failure notice.
-use super::{deadline::source_deadline, Env};
-pub(super) use crate::setup::wsl_interop::is_wsl;
-use pg_worker_core::host_command;
+use crate::host_command;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
+use std::{ffi::OsString, time::Instant};
 
 /// Longest wait for the PowerShell read before the host falls back to the cached value.
 const READ_TIMEOUT: Duration = Duration::from_secs(15);
 const CACHE_FILE: &str = "windows-free-ram.json";
 
 /// Read an independently sampled Windows reading with the normal freshness bound.
-pub(super) fn read_task_sample(path: &Path, now: i64, max_age: i64) -> Result<WindowsRam, String> {
+pub fn read_task_sample(path: &Path, now: i64, max_age: i64) -> Result<WindowsRam, String> {
     cached_sample(path, now, max_age, "windows_task")
         .ok_or_else(|| format!("windows_ram_unreadable: no Windows task sample within {max_age}s"))
 }
 
 /// Publish the Windows host probe for a scheduled task to share with WSL.
-pub(super) fn publish_sample(path: &Path) -> Result<(), String> {
+pub fn publish_sample(
+    path: &Path,
+    write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
     if !cfg!(windows) {
         return Err("run this command on Windows".into());
     }
-    let memory = pg_worker_core::host_probe::probe("local").map_err(|error| error.to_string())?;
+    let memory = crate::host_probe::probe("local").map_err(|error| error.to_string())?;
     let row = serde_json::json!({
         "free_bytes":memory.mem_available_mb.saturating_mul(1024 * 1024),
         "at":chrono::Utc::now().timestamp()
     });
-    crate::atomic::write(path, row.to_string().as_bytes()).map_err(|error| error.to_string())
+    write(path, row.to_string().as_bytes()).map_err(|error| error.to_string())
 }
 
 /// Decode a fresh sample and reject values from the future.
@@ -44,7 +46,7 @@ fn cached_sample(path: &Path, now: i64, max_age: i64, source: &'static str) -> O
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct WindowsRam {
+pub struct WindowsRam {
     pub free_bytes: u64,
     /// `live` for a fresh read, `cached` for the last value after a failed read.
     pub source: &'static str,
@@ -55,45 +57,40 @@ fn parse_free_kb(out: &str) -> Result<u64, String> {
     out.trim()
         .parse::<u64>()
         .map(|kb| kb.saturating_mul(1024))
-        .map_err(|_| {
-            format!(
-                "unexpected powershell output {:?}",
-                out.trim().chars().take(40).collect::<String>()
-            )
-        })
+        .map_err(|_| "unexpected Windows memory counter".into())
 }
 
 /// Windows' free physical memory in bytes via `powershell.exe`, killed after `READ_TIMEOUT`.
-pub(super) fn read_powershell(env: &Env) -> Result<u64, String> {
-    let mut command = powershell_command(env).map_err(|e| format!("powershell.exe: {e}"))?;
+pub fn read_powershell(
+    lookup: impl Fn(&str) -> Option<OsString>,
+    end: Option<Instant>,
+) -> Result<u64, String> {
+    let mut command = powershell_command_with(&lookup, discover_interop)
+        .map_err(|e| format!("powershell.exe: {e}"))?;
     command.args([
         "-NoProfile",
         "-NonInteractive",
         "-Command",
         "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory",
     ]);
-    let out = host_command::output_before(&mut command, READ_TIMEOUT, source_deadline())
+    let out = host_command::output_before(&mut command, READ_TIMEOUT, end)
         .map_err(|e| format!("powershell.exe: {e}"))?;
     parse_free_kb(&String::from_utf8_lossy(&out))
 }
 
 /// Reconstruct Windows interop for a user service without the interactive WSL environment.
-fn powershell_command(env: &Env) -> Result<Command, String> {
-    powershell_command_with(env, discover_interop)
-}
-
 fn powershell_command_with(
-    env: &Env,
+    lookup: &dyn Fn(&str) -> Option<OsString>,
     discover: impl FnOnce() -> Result<PathBuf, String>,
 ) -> Result<Command, String> {
-    let supplied = env.get("WSL_INTEROP").filter(|path| !path.is_empty());
-    let configured_exe = env.get("PATH").and_then(|path| {
-        std::env::split_paths(path)
+    let supplied = lookup("WSL_INTEROP").filter(|path| !path.is_empty());
+    let configured_exe = lookup("PATH").and_then(|path| {
+        std::env::split_paths(&path)
             .map(|path| path.join("powershell.exe"))
             .find(|path| path.is_file())
     });
     let exe = configured_exe.unwrap_or_else(|| {
-        PathBuf::from("/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe")
+        Path::new("/mnt/c/Windows/System32").join("WindowsPowerShell/v1.0/powershell.exe")
     });
     let interop = supplied.map_or_else(discover, |path| Ok(path.into()))?;
     let mut command = Command::new(exe);
@@ -131,19 +128,20 @@ fn newest_interop_socket(dir: &Path, sockets: &str) -> Option<std::path::PathBuf
 /// The Windows free RAM from `read`; a failed read uses the cached last value while it is at
 /// most `max_age` seconds old and otherwise refuses with `windows_ram_unreadable`. A live
 /// value is cached unless `dry` (a dry run writes no state).
-pub(super) fn read_with_cache(
+pub fn read_with_cache(
     read: impl FnOnce() -> Result<u64, String>,
     cache_dir: &Path,
     now: i64,
     max_age: i64,
     dry: bool,
+    write: impl FnOnce(&Path, &[u8]) -> std::io::Result<()>,
 ) -> Result<WindowsRam, String> {
     let cache = cache_dir.join(CACHE_FILE);
     match read() {
         Ok(free_bytes) => {
             if !dry {
                 let row = serde_json::json!({"free_bytes":free_bytes,"at":now});
-                let _ = crate::atomic::write(&cache, row.to_string().as_bytes());
+                let _ = write(&cache, row.to_string().as_bytes());
             }
             Ok(WindowsRam {
                 free_bytes,
@@ -157,11 +155,7 @@ pub(super) fn read_with_cache(
 }
 
 /// Free RAM admission may use: WSL's view, capped by Windows free memory less its floor.
-pub(super) fn effective_free(
-    wsl_bytes: u64,
-    windows: Option<WindowsRam>,
-    windows_floor: u64,
-) -> u64 {
+pub fn effective_free(wsl_bytes: u64, windows: Option<WindowsRam>, windows_floor: u64) -> u64 {
     windows.map_or(wsl_bytes, |w| {
         wsl_bytes.min(w.free_bytes.saturating_sub(windows_floor))
     })
@@ -172,6 +166,10 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    fn write(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        fs::write(path, bytes)
+    }
+
     const GB: u64 = 1_000_000_000;
 
     /// A configured executable wins even if the unit has no interactive interop variable.
@@ -180,7 +178,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let fake = dir.path().join("powershell.exe");
         fs::write(&fake, "fixture").unwrap();
-        let env = Env::from([("PATH".into(), dir.path().to_string_lossy().into_owned())]);
+        let env = |key: &str| (key == "PATH").then(|| dir.path().as_os_str().to_owned());
         let socket = dir.path().join("fixture_interop");
         let command = powershell_command_with(&env, || Ok(socket.clone())).unwrap();
         assert_eq!(command.get_program(), fake.as_os_str());
@@ -192,8 +190,10 @@ mod tests {
                 .1,
             Some(socket.as_os_str())
         );
-        let mut supplied = env;
-        supplied.insert("WSL_INTEROP".into(), socket.to_string_lossy().into());
+        let supplied = |key: &str| match key {
+            "WSL_INTEROP" => Some(socket.as_os_str().to_owned()),
+            _ => env(key),
+        };
         let command =
             powershell_command_with(&supplied, || panic!("supplied socket wins")).unwrap();
         assert_eq!(command.get_program(), fake.as_os_str());
@@ -237,16 +237,6 @@ mod tests {
     }
 
     #[test]
-    fn wsl_is_told_from_the_kernel_string_or_the_interop_variable() {
-        assert!(is_wsl("Linux version 6.18-microsoft-standard-WSL2", None));
-        assert!(is_wsl(
-            "Linux version 6.8 generic",
-            Some("/run/WSL/1_interop")
-        ));
-        assert!(!is_wsl("Linux version 6.8.0-generic", None));
-        assert!(!is_wsl("Linux version 6.8.0-generic", Some("")));
-    }
-    #[test]
     fn powershell_output_is_kib_and_anything_else_is_refused() {
         assert_eq!(parse_free_kb("18874368\r\n").unwrap(), 18_874_368 * 1024);
         assert!(parse_free_kb("").is_err());
@@ -274,7 +264,7 @@ mod tests {
     fn a_failed_read_uses_the_cache_for_one_window_then_refuses_with_the_reason() {
         let d = tempfile::tempdir().unwrap();
         let now = 1_800_000_000;
-        let ok = read_with_cache(|| Ok(19 * GB), d.path(), now, 300, false).unwrap();
+        let ok = read_with_cache(|| Ok(19 * GB), d.path(), now, 300, false, write).unwrap();
         assert_eq!(
             ok,
             WindowsRam {
@@ -287,7 +277,7 @@ mod tests {
             calls.set(calls.get() + 1);
             Err("powershell.exe timed out after 15s".to_string())
         };
-        let cached = read_with_cache(fail, d.path(), now + 120, 300, false).unwrap();
+        let cached = read_with_cache(fail, d.path(), now + 120, 300, false, write).unwrap();
         assert_eq!(
             cached,
             WindowsRam {
@@ -295,15 +285,15 @@ mod tests {
                 source: "cached"
             }
         );
-        let err = read_with_cache(fail, d.path(), now + 301, 300, false).unwrap_err();
+        let err = read_with_cache(fail, d.path(), now + 301, 300, false, write).unwrap_err();
         assert!(
             err.starts_with("windows_ram_unreadable: powershell.exe timed out"),
             "{err}"
         );
         // No cache at all refuses too, and a dry run writes none.
         let empty = tempfile::tempdir().unwrap();
-        assert!(read_with_cache(fail, empty.path(), now, 300, false).is_err());
-        read_with_cache(|| Ok(GB), empty.path(), now, 300, true).unwrap();
+        assert!(read_with_cache(fail, empty.path(), now, 300, false, write).is_err());
+        read_with_cache(|| Ok(GB), empty.path(), now, 300, true, write).unwrap();
         assert!(!empty.path().join(CACHE_FILE).exists());
     }
 }

@@ -838,3 +838,6 @@ They also check host apt calls for a deadline and a three-attempt retry loop.
 The policy check rejects new whole-file content reads by `pytest_ignore_collect`,
 including hooks defined conditionally and reads delegated to module-level helpers.
 Use individually named skips with reasons for tests that need an exception.
+
+The focused placement fixtures cover the fleet snapshot through the existing
+spawner receipt, and the native drive reservation through its publish boundary.

@@ -71,7 +71,7 @@ Use the [review policy](../skills/batch-writer/SKILL.md#review-policy) to choose
 On the deployed two-seat admission path, the allocator assigns each spare family to one seat.
 It refuses before booking if it cannot fill the requested group.
 
-A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)).
+A native writer places its fast checks on the least-loaded eligible fleet host (see [native writer run contract](native-codex-writer.md#fast-check-placement)); `plangraph-spawn resume RUN_ID --prompt-file PATH` resumes a fix round on the owning host ([resume](native-codex-writer.md#resume-a-fix-round)). The receiver rechecks the selected work and Cargo mounts before recording the start.
 The placement probe receives the writer's Cargo target reservation. The check runner configures Cargo on the host that executes the check. Standalone native preflight uses the mount settings carried by its request when it has no launcher pin.
 The writer passes its previous named fast-check failures to that host for replay before the affected suite and retries on its own host when the remote check times out under load.
 
