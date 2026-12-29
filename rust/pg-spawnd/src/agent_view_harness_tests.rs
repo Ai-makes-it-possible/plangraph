@@ -247,11 +247,13 @@ fn a_checkout_names_its_origin_without_starting_git() {
     fs::write(linked.join("commondir"), "../..\n").unwrap();
     fs::write(tree.join(".git"), format!("gitdir: {}\n", linked.display())).unwrap();
     let config = "[remote \"fork\"]\n\turl = https://github.com/other/repo\n[remote \"origin\"]\n\
-        \tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = git@github.com:fixture/repo.git\n\
+        \tfetch = +refs/heads/*:refs/remotes/origin/*\n\turl = git@example.invalid:fixture/repo.git\n\
         \tpushurl = https://github.com/other/push\n";
     fs::write(common.join("config"), config).unwrap();
-    let tag =
-        pg_worker_core::resource_history::harness::repository_tag("github.com", "fixture/repo");
+    let tag = pg_worker_core::resource_history::harness::repository_tag(
+        "example.invalid",
+        "fixture/repo",
+    );
     assert!(tag.is_some());
     for checkout in [&tree, &root.path().join("main")] {
         assert_eq!(resolve(checkout, &mut BTreeMap::new()), tag);
