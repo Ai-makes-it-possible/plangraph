@@ -33,7 +33,7 @@ pub(crate) use registry::strip_inventory;
 
 const UNREPORTED: &str = "no running service reports this value";
 const UNMASKED: &str = "the private word list cannot be read";
-const NAME: &str = "settings.json";
+pub(crate) const NAME: &str = "settings.json";
 
 /// What one document is made from.
 pub struct Inputs<'a> {
@@ -226,7 +226,7 @@ pub(crate) fn published(
 ) -> Result<Option<Vec<u8>>, &'static str> {
     let Some(words) = words(env) else {
         // The list may have been readable when this publication began.
-        withdraw(out)
+        withdraw_files(out, &[NAME])
             .map_err(|_| "the settings kept by earlier releases could not be withdrawn")?;
         return match tree.join(list::PATH).exists() {
             true => Err(UNMASKED),
@@ -248,18 +248,8 @@ pub(crate) fn published(
     Ok(document.map(|document| document.to_string().into_bytes()))
 }
 
-/// Without a readable word list no release, served or kept, may hold settings: they were
-/// masked with a list that may no longer be complete.
-pub(crate) fn withdraw_unmasked(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
-    if words(env).is_some() {
-        return Ok(());
-    }
-    withdraw(out)
-}
-
-/// Remove the settings of every release folder. A link may lead into a folder that is not the
-/// publisher's, so none is followed.
-fn withdraw(out: &Path) -> io::Result<()> {
+/// Remove private files from every real release directory without following directory links.
+pub(crate) fn withdraw_files(out: &Path, names: &[&str]) -> io::Result<()> {
     let site = out.join("site");
     for folder in [&site, &site.join("releases")] {
         match fs::symlink_metadata(folder) {
@@ -274,9 +264,11 @@ fn withdraw(out: &Path) -> io::Result<()> {
         if !release.file_type()?.is_dir() {
             continue;
         }
-        match fs::remove_file(release.path().join(NAME)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            _ => {}
+        for name in names {
+            match fs::remove_file(release.path().join(name)) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+                _ => {}
+            }
         }
     }
     Ok(())

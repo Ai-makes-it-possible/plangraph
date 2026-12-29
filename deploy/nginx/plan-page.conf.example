@@ -49,6 +49,15 @@ location @old {
     access_log off;
 }
 
+# Replace this refusal with the hand-over's owner-only rule before enabling batch publication.
+location = /batches.json {
+    satisfy all;
+    auth_basic "plangraph";
+    auth_basic_user_file /etc/nginx/plan-page.htpasswd;
+    add_header Cache-Control "no-store" always;
+    return 403;
+}
+
 # index.html and the data files: always ask whether they changed.
 location / {
     satisfy all;

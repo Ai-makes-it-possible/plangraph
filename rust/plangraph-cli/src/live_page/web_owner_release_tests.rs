@@ -1,4 +1,5 @@
 use super::*;
+use pg_worker_core::run::chain_record;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -118,12 +119,18 @@ fn release_projects_fresh_progress_and_its_failures_for_each_reader() {
     assert!(!site.served("index.html").unwrap().contains("tools"));
 }
 
+#[path = "web_batches_access_tests.rs"]
+mod batch_access;
+
 /// An ungranted project's batch is published only in the owner data.
 #[test]
 fn release_keeps_batch_evidence_out_of_reader_data() {
     let mut site = Fixture::new();
     cached_interface(&site);
     site.write("scrub-words", "");
+    site.cfg.repo = "Owner/Repo".into();
+    site.env
+        .insert(crate::live_page::web_batches::SETTING.into(), "on".into());
     site.write("readers.toml", "[readers]\nguest = [\"demo\"]\n");
     for (name, path) in [
         ("PLANGRAPH_WEB_READERS", "readers.toml"),
@@ -145,12 +152,19 @@ fn release_keeps_batch_evidence_out_of_reader_data() {
     );
     site.write(
         "spawn/runs/run-fixture/record.json",
-        &json!({
-            "run_id":"run-fixture", "host":"fixture-node", "batch_id":"pick-fixture",
-            "repository":"owner/repo", "item_keys":["tools:BUILD"], "started":now.timestamp()
-        })
-        .to_string(),
+        r#"{"run_id":"run-fixture","host":"fixture-node"}"#,
     );
+    let receipt = json!({
+        "schema":1, "batch_id":"pick-fixture", "writer_run_id":"run-fixture", "repository":"owner/repo",
+        "items":[{"key":"tools:BUILD","revision":"r1"}], "time":now, "attempt":1, "state":"admitted",
+        "claimant":"fixture-writer","epochs":{"tools:BUILD":1},"computer":"fixture-node",
+        "branch":"refs/heads/lane/fixture","base_commit":"a".repeat(40)
+    });
+    chain_record::write::<chain_record::Admission>(
+        &site.path("spawn"),
+        &serde_json::from_value(receipt).unwrap(),
+    )
+    .unwrap();
 
     assert_eq!(
         publish(&site.cfg, &site.web(), &site.path("staged.html"), &|_| true),

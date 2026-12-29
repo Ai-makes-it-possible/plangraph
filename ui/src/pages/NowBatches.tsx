@@ -14,12 +14,12 @@ const PROOF_LINK = "flex min-h-10 items-center text-sm font-medium underline und
 
 /** Show the owner projection when access is granted, including any publication gaps. */
 export function BatchList({ batches }: { batches: Loaded<BatchesFile> | undefined }) {
-  if (!batches || (!batches.ok && (batches.status === 401 || batches.status === 403))) return null
+  if (!batches || (!batches.ok && (batches.reason === "missing" || batches.status === 401 || batches.status === 403))) return null
   return (
     <section aria-labelledby="now-batches" className="min-w-0 space-y-2">
       <h2 id="now-batches" className="text-base font-semibold">Batches</h2>
       {!batches.ok ? (
-        <p className="text-sm text-muted-foreground">{batches.reason === "missing" ? "Batch records have yet to be published." : "The batch records could not be read."}</p>
+        <p className="text-sm text-muted-foreground">The batch records could not be read.</p>
       ) : (
         <>
           {batches.data.reason && <p className="text-sm text-warn">{batches.data.reason}</p>}
@@ -35,7 +35,7 @@ export function BatchList({ batches }: { batches: Loaded<BatchesFile> | undefine
                 {batch.items.map((item) => <a key={item} href={hrefOf({ page: "item", key: item })} className={PROOF_LINK}>{item}</a>)}
               </div>
               <ol className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                {batch.steps.map((step) => <BatchMilestone key={step.step} step={step} />)}
+                {batch.steps.map((step) => <BatchMilestone key={step.step} step={step} firstBroken={step === batch.steps.find((stage) => stage.state === "broken")} />)}
               </ol>
             </article>
           ))}
@@ -46,7 +46,7 @@ export function BatchList({ batches }: { batches: Loaded<BatchesFile> | undefine
 }
 
 /** Use distinct text and styling for missing, waiting and broken proof. */
-function BatchMilestone({ step }: { step: BatchStep }) {
+function BatchMilestone({ step, firstBroken }: { step: BatchStep; firstBroken: boolean }) {
   const title = LABELS[step.step]
   const status = step.state === "broken" ? "text-destructive" : step.state === "waiting" ? "text-warn" : step.state === "missing" ? "text-muted-foreground" : "text-foreground"
   const time = step.at === null ? null : new Date(step.at * 1000)
@@ -56,6 +56,7 @@ function BatchMilestone({ step }: { step: BatchStep }) {
         <span className="font-medium">{title}</span>
         <span className={status}>{stateWords(step.state)}</span>
       </div>
+      {firstBroken && <p className="text-xs text-destructive">First broken stage</p>}
       {time && <time dateTime={time.toISOString()} className="text-xs text-muted-foreground">{CLOCK.format(time)}</time>}
       {step.reason && step.state !== "done" && <p className="text-xs">{reasonWords(step.reason, true)}</p>}
       {step.link && <a href={step.link} className={PROOF_LINK}>{title} proof</a>}

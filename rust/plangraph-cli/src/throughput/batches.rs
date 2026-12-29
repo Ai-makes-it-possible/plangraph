@@ -1,6 +1,9 @@
 //! The eight stages published on Now from the receipts that still exist.
-use serde::Serialize;
-use std::{cmp::Reverse, collections::BTreeMap};
+use serde::{Deserialize, Serialize};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet},
+};
 
 #[path = "batches_sources.rs"]
 mod sources;
@@ -10,13 +13,18 @@ mod steps;
 use steps::Observation;
 
 pub(crate) const WINDOW: i64 = 48 * 60 * 60;
-const DATA_LINK: &str = "./batches.json";
+pub(crate) const DATA_LINK: &str = "./batches.json";
+const NOT_WRITTEN: &str = "The receipt has not been written yet.";
+const UNREADABLE: &str = "The receipt is unreadable or invalid.";
+const FOREIGN: &str = "The receipt belongs to a different owner.";
 
 pub(crate) struct Run {
     id: String,
     computer: String,
     batch: Option<BatchIdentity>,
+    started: Option<i64>,
     receipts: Vec<(Slot, Observation)>,
+    gaps: BTreeMap<Slot, &'static str>,
 }
 
 struct BatchIdentity {
@@ -26,7 +34,7 @@ struct BatchIdentity {
     at: i64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Stage {
     Pick,
@@ -39,13 +47,26 @@ pub(crate) enum Stage {
     Shown,
 }
 
+impl Stage {
+    pub(crate) const ALL: [Self; 8] = [
+        Self::Pick,
+        Self::Admission,
+        Self::Write,
+        Self::Review,
+        Self::Land,
+        Self::Install,
+        Self::Close,
+        Self::Shown,
+    ];
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Slot {
     Stage(Stage),
     Queue,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Status {
     Done,
@@ -55,20 +76,20 @@ pub(crate) enum Status {
     Missing,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub(crate) struct Proof {
     pub line: String,
     pub link: Option<String>,
 }
 
-#[derive(Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub(crate) struct Milestone {
     pub step: Stage,
     pub state: Status,
     pub at: Option<i64>,
     pub reason: Option<String>,
     pub link: Option<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub proofs: Vec<Proof>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incident: Option<String>,
@@ -76,12 +97,12 @@ pub(crate) struct Milestone {
 
 impl Milestone {
     /// A missing receipt supplies neither a time nor proof.
-    fn missing(step: Stage) -> Self {
+    fn missing(step: Stage, reason: &str) -> Self {
         Self {
             step,
             state: Status::Missing,
             at: None,
-            reason: None,
+            reason: Some(reason.into()),
             link: None,
             proofs: vec![],
             incident: None,
@@ -89,7 +110,7 @@ impl Milestone {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 pub(crate) struct Batch {
     pub id: String,
     #[serde(skip)]
@@ -100,53 +121,31 @@ pub(crate) struct Batch {
     pub steps: [Milestone; 8],
 }
 
-impl Batch {
-    /// The first failed stage owned by H1, B1, B4 or B3.
-    pub(crate) fn first_broken(&self) -> Option<&Milestone> {
-        self.steps[..5]
-            .iter()
-            .find(|step| step.state == Status::Broken)
-    }
-}
-
 /// Project each batch once, attributed to the writer whose matching chain is selected.
-pub(crate) fn project(runs: impl IntoIterator<Item = Run>, now: i64) -> Vec<Batch> {
-    use std::collections::btree_map::Entry;
+pub(crate) fn project(runs: impl IntoIterator<Item = Run>, repo: &str, now: i64) -> Vec<Batch> {
     let mut writers = BTreeMap::<_, Candidate>::new();
-    for candidate in runs.into_iter().flat_map(|run| candidates(run, now)) {
+    let candidates = runs.into_iter().filter_map(|run| candidate(run, now));
+    for candidate in candidates.filter(|row| row.identity.repo.eq_ignore_ascii_case(repo)) {
         let key = (
-            candidate.identity.repo.clone(),
             candidate.identity.id.clone(),
             candidate.run_id.clone(),
             candidate.computer.clone(),
-            candidate.revisions.clone(),
         );
-        match writers.entry(key) {
-            Entry::Vacant(slot) => {
-                slot.insert(candidate);
-            }
-            Entry::Occupied(mut slot) => slot.get_mut().join(candidate),
+        if let Some(writer) = writers.get_mut(&key) {
+            writer.join(candidate);
+        } else {
+            writers.insert(key, candidate);
         }
     }
-    let mut batches = BTreeMap::<_, Candidate>::new();
-    for candidate in writers.into_values() {
-        let key = (
-            candidate.identity.repo.clone(),
-            candidate.identity.id.clone(),
-        );
-        match batches.entry(key) {
-            Entry::Vacant(slot) => {
-                slot.insert(candidate);
-            }
-            Entry::Occupied(mut slot) if candidate.rank() > slot.get().rank() => {
-                slot.insert(candidate);
-            }
-            Entry::Occupied(_) => {}
-        }
-    }
-    let mut rows: Vec<_> = batches
+    let mut eligible: Vec<_> = writers
         .into_values()
-        .filter(|batch| batch.identity.at >= now.saturating_sub(WINDOW))
+        .filter(|row| row.identity.at >= now.saturating_sub(WINDOW))
+        .collect();
+    eligible.sort_by(|a, b| b.rank().cmp(&a.rank()));
+    let mut seen = BTreeSet::new();
+    let mut rows: Vec<_> = eligible
+        .into_iter()
+        .filter(|row| seen.insert(row.identity.id.clone()))
         .map(|batch| batch.row(now))
         .collect();
     rows.sort_by_key(|row| {
@@ -163,10 +162,11 @@ pub(crate) fn project(runs: impl IntoIterator<Item = Run>, now: i64) -> Vec<Batc
 
 struct Candidate {
     identity: BatchIdentity,
-    revisions: Vec<(String, String)>,
+    started: i64,
     run_id: String,
     computer: String,
     steps: BTreeMap<Slot, Attempt>,
+    gaps: BTreeMap<Slot, &'static str>,
 }
 
 struct Attempt {
@@ -186,100 +186,108 @@ impl Attempt {
     }
 }
 
-/// Retain only records bound to this writer and publication time.
-fn candidates(run: Run, now: i64) -> impl Iterator<Item = Candidate> {
-    let mut groups: BTreeMap<_, Candidate> = BTreeMap::new();
-    for (step, record) in run.receipts {
-        let h = &record.common;
-        let at = h.time.timestamp();
-        if at > now
-            || h.writer_run_id != run.id
-            || record
+/// Bind a run to its roster and collect current evidence in each stage.
+fn candidate(run: Run, now: i64) -> Option<Candidate> {
+    let owned = |record: &Observation| {
+        record.common.writer_run_id == run.id
+            && record
                 .writer
                 .as_ref()
-                .is_some_and(|name| name != &run.computer)
-        {
-            continue;
-        }
-        let items: Vec<_> = h.items.iter().map(|item| item.key.clone()).collect();
-        if run.batch.as_ref().is_some_and(|identity| {
-            (
-                identity.id.as_str(),
-                identity.repo.as_str(),
-                &identity.items,
-            ) != (h.batch_id.as_str(), h.repository.as_str(), &items)
-        }) {
-            continue;
-        }
-        let revisions: Vec<_> = h
-            .items
-            .iter()
-            .map(|item| (item.key.clone(), item.revision.clone()))
-            .collect();
-        let group = groups
-            .entry((h.repository.clone(), h.batch_id.clone(), revisions.clone()))
-            .or_insert_with(|| Candidate {
-                identity: BatchIdentity {
-                    id: h.batch_id.clone(),
-                    repo: h.repository.clone(),
-                    items,
-                    at,
-                },
-                revisions,
-                run_id: run.id.clone(),
-                computer: run.computer.clone(),
-                steps: BTreeMap::new(),
-            });
-        group.identity.at = group.identity.at.max(at);
-        let receipt = Attempt {
-            number: h.attempt,
-            record: Some(record),
-        };
-        group
-            .steps
-            .entry(step)
-            .and_modify(|prior| prior.join(&receipt))
-            .or_insert(receipt);
-    }
-    let fallback = if groups.is_empty() {
-        run.batch
-            .filter(|batch| batch.at <= now)
-            .map(|identity| Candidate {
-                identity,
-                revisions: Vec::new(),
-                run_id: run.id,
-                computer: run.computer,
-                steps: BTreeMap::new(),
-            })
-    } else {
-        None
+                .is_none_or(|name| name == &run.computer)
     };
-    groups.into_values().chain(fallback)
+    let identity = run.batch.filter(|batch| batch.at <= now).or_else(|| {
+        let common = &run
+            .receipts
+            .iter()
+            .find(|(_, row)| owned(row) && row.common.time.timestamp() <= now)?
+            .1
+            .common;
+        Some(BatchIdentity {
+            id: common.batch_id.clone(),
+            repo: common.repository.clone(),
+            items: common.items.iter().map(|item| item.key.clone()).collect(),
+            at: common.time.timestamp(),
+        })
+    })?;
+    let mut candidate = Candidate {
+        started: identity.at,
+        identity,
+        run_id: run.id.clone(),
+        computer: run.computer.clone(),
+        steps: BTreeMap::new(),
+        gaps: run.gaps,
+    };
+    for (slot, row) in run.receipts {
+        let common = &row.common;
+        let at = common.time.timestamp();
+        if at > now {
+            continue;
+        }
+        if !owned(&row) {
+            candidate.gaps.insert(slot, FOREIGN);
+        } else if common.batch_id != candidate.identity.id
+            || common.repository != candidate.identity.repo
+            || !common
+                .items
+                .iter()
+                .map(|item| &item.key)
+                .eq(&candidate.identity.items)
+        {
+            candidate.gaps.insert(slot, UNREADABLE);
+        } else {
+            candidate.started = candidate.started.min(at);
+            candidate.identity.at = candidate.identity.at.max(at);
+            candidate.add(
+                slot,
+                Attempt {
+                    number: common.attempt,
+                    record: Some(row),
+                },
+            );
+        }
+    }
+    if let Some(start) = run.started.filter(|at| *at <= now) {
+        candidate.started = start;
+    }
+    Some(candidate)
 }
 
 impl Candidate {
-    /// Join duplicate views of the very same writer and ordered item revisions.
+    /// Join duplicate views of the same writer and batch.
     fn join(&mut self, other: Self) {
         self.identity.at = self.identity.at.max(other.identity.at);
-        for (step, receipt) in other.steps {
-            self.steps
-                .entry(step)
-                .and_modify(|prior| prior.join(&receipt))
-                .or_insert(receipt);
+        self.started = self.started.max(other.started);
+        self.gaps.extend(other.gaps);
+        for (slot, attempt) in other.steps {
+            self.add(slot, attempt);
         }
     }
 
-    /// Prefer the latest recorded admission for a batch that was placed again.
-    fn rank(&self) -> (bool, i64, i64, &str) {
-        let admission = self
-            .get(Slot::Stage(Stage::Admission))
-            .map(|row| row.common.time.timestamp());
-        (
-            admission.is_some(),
-            admission.unwrap_or(self.identity.at),
-            self.identity.at,
-            &self.run_id,
-        )
+    /// Keep the newest receipt for the slot, subject to agreement between copies.
+    fn add(&mut self, slot: Slot, attempt: Attempt) {
+        self.steps
+            .entry(slot)
+            .and_modify(|prior| prior.join(&attempt))
+            .or_insert(attempt);
+    }
+
+    /// Prefer the newest writer attempt, regardless of the stages it has reached.
+    fn rank(&self) -> (i64, i64, &str) {
+        (self.started, self.identity.at, &self.run_id)
+    }
+
+    /// Explain a stage absent from the selected writer attempt.
+    fn missing(&self, stage: Stage) -> Milestone {
+        let slots = [Slot::Stage(stage), Slot::Queue];
+        let slots = &slots[..1 + usize::from(stage == Stage::Land)];
+        let reason = slots.iter().find_map(|slot| {
+            self.gaps.get(slot).copied().or_else(|| {
+                self.steps
+                    .contains_key(slot)
+                    .then_some("The receipt does not match the current batch evidence.")
+            })
+        });
+        Milestone::missing(stage, reason.unwrap_or(NOT_WRITTEN))
     }
 
     /// Read only a receipt whose latest attempt has a single value.
@@ -287,51 +295,47 @@ impl Candidate {
         self.steps.get(&step)?.record.as_ref()
     }
 
-    /// An old vote or landing row cannot prove the latest writer head.
-    fn proves_head(&self, row: &Observation) -> bool {
-        let write = Slot::Stage(Stage::Write);
-        !self.steps.contains_key(&write)
-            || (row.head.is_some() && self.get(write).is_some_and(|write| write.head == row.head))
-    }
-
-    /// Prefer the queue's state for the same PR and head, leaving a stale queue row unused.
-    fn landing(&self) -> Option<&Observation> {
-        let handoff = self
-            .get(Slot::Stage(Stage::Land))
-            .filter(|row| self.proves_head(row));
-        self.get(Slot::Queue)
-            .filter(|queue| {
-                self.proves_head(queue)
-                    && handoff
-                        .is_none_or(|writer| writer.pull == queue.pull && writer.head == queue.head)
-            })
-            .or(handoff)
-    }
-
-    /// Select each stage independently, so a later receipt cannot fill an earlier gap.
+    /// Select receipts bound to the current write and show why evidence is missing.
     fn row(self, now: i64) -> Batch {
-        let show = |stage, row: Option<&Observation>| {
-            row.map_or_else(|| Milestone::missing(stage), |row| row.milestone.clone())
+        let write_slot = Slot::Stage(Stage::Write);
+        let write = self.get(write_slot);
+        let has_write = self.steps.contains_key(&write_slot) || self.gaps.contains_key(&write_slot);
+        let current_head = |row: &&Observation| {
+            !has_write || write.is_some_and(|w| row.head.is_some() && row.head == w.head)
         };
-        let stage = |stage| show(stage, self.get(Slot::Stage(stage)));
-        let vote = self
-            .get(Slot::Stage(Stage::Review))
-            .filter(|row| self.proves_head(row));
-        let steps = [
-            stage(Stage::Pick),
-            stage(Stage::Admission),
-            stage(Stage::Write),
-            show(Stage::Review, vote),
-            show(Stage::Land, self.landing()),
-            stage(Stage::Install),
-            stage(Stage::Close),
-            Milestone {
-                state: Status::Done,
-                at: Some(now),
-                link: Some(DATA_LINK.into()),
-                ..Milestone::missing(Stage::Shown)
-            },
-        ];
+        let find = |stage| self.get(Slot::Stage(stage));
+        let handoff = find(Stage::Land).filter(current_head);
+        let queue = self.get(Slot::Queue).filter(current_head);
+        let landing = queue
+            .filter(|row| handoff.is_none_or(|h| (h.pull, &h.head) == (row.pull, &row.head)))
+            .or(handoff);
+        let merge = landing
+            .filter(|row| row.milestone.state == Status::Done)
+            .and_then(|row| row.milestone.at);
+        let after_merge = |row: &&Observation| {
+            !has_write
+                || write.zip(merge).is_some_and(|(w, at)| {
+                    (w.common.time.timestamp()..=row.common.time.timestamp()).contains(&at)
+                })
+        };
+        let steps = Stage::ALL.map(|stage| {
+            let receipt = match stage {
+                Stage::Land => landing,
+                Stage::Review => find(stage).filter(current_head),
+                Stage::Install | Stage::Close => find(stage).filter(after_merge),
+                Stage::Shown => {
+                    return Milestone {
+                        state: Status::Done,
+                        at: Some(now),
+                        link: Some(DATA_LINK.into()),
+                        reason: None,
+                        ..Milestone::missing(stage, NOT_WRITTEN)
+                    }
+                }
+                _ => find(stage),
+            };
+            receipt.map_or_else(|| self.missing(stage), |row| row.milestone.clone())
+        });
         Batch {
             id: self.identity.id,
             repository: self.identity.repo,

@@ -7,21 +7,27 @@ fn the_owner_projection_failure_names_the_file_and_reason() {
     let folder = root.path().join("run-lifecycle");
     fs::create_dir(&folder).unwrap();
     let env = publisher_env(root.path());
-    fs::write(root.path().join("scrub"), "").unwrap();
+    let words = fixture_words(root.path(), "");
     let mut files = Files::new();
     for (bytes, reason) in [
         (None, "missing"),
         (Some("broken JSON"), "unreadable"),
         (Some("{}"), "unreadable"),
+        (
+            Some(r#"{"hosts":{},"error":"error reading poll"}"#),
+            "did not finish",
+        ),
+        (
+            Some(r#"{"hosts":{"fixture-node":{"runs":{}}}}"#),
+            "did not finish",
+        ),
     ] {
         if let Some(bytes) = bytes {
             fs::write(folder.join("owner-projection.json"), bytes).unwrap();
         }
-        publish(&mut files, &env, REPO, AT, |_, _, _| unreachable!());
+        publish(&mut files, &env, REPO, AT, &words);
         let output: Value = serde_json::from_slice(&files[FILE]).unwrap();
-        let diagnostic = output["reason"]
-            .as_str()
-            .expect("source failure was omitted");
+        let diagnostic = output["reason"].as_str().unwrap();
         assert!(diagnostic.contains("owner-projection.json"), "{diagnostic}");
         assert!(diagnostic.contains(reason), "{diagnostic}");
     }
@@ -51,8 +57,8 @@ fn local_names_resolve_and_unmatched_writers_are_reported() {
         .to_string(),
     )
     .unwrap();
-    fs::write(root.path().join("scrub"), "").unwrap();
-    pick_receipt(root.path(), "pick-fixture", "picked");
+    let words = fixture_words(root.path(), "");
+    pick_receipt(root.path());
     let folder = root.path().join("runs/run-fixture");
     let admission = serde_json::from_value::<Receipt<Admission>>(
         json!({
@@ -81,7 +87,7 @@ fn local_names_resolve_and_unmatched_writers_are_reported() {
             .to_string(),
         )
         .unwrap();
-        publish(&mut files, &env, REPO, AT, |_, _, _| unreachable!());
+        publish(&mut files, &env, REPO, AT, &words);
         let output: Value = serde_json::from_slice(&files[FILE]).unwrap();
         assert_eq!(output["batches"].as_array().unwrap().len(), 1, "{host}");
         assert_eq!(output["batches"][0]["computer"], computer);
@@ -89,10 +95,8 @@ fn local_names_resolve_and_unmatched_writers_are_reported() {
         assert_eq!(output["batches"][0]["steps"][1]["state"], stage);
         if host == "fixture-unmatched" {
             let reason = output["reason"].as_str().unwrap();
-            assert!(
-                reason.contains("1 run") && reason.contains(host),
-                "{reason}"
-            );
+            assert!(reason.contains("1 run"), "{reason}");
+            assert!(reason.contains(host), "{reason}");
         }
     }
 }
@@ -115,7 +119,7 @@ fn an_oversized_release_keeps_attention_order_and_counts_omissions() {
             row
         })
         .collect();
-    let bytes = data(rows, &plan(), &Value::Null, Some(&words), AT, None);
+    let bytes = data(rows, &plan(), &Value::Null, &words, AT, None);
     assert!(bytes.len() <= web_history::PUBLIC_LIMIT);
     let output: Value = serde_json::from_slice(&bytes).unwrap();
     let kept = output["batches"].as_array().unwrap();

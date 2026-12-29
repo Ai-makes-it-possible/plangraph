@@ -2,36 +2,8 @@ export const BATCH_STEPS = ["pick", "admission", "write", "review", "land", "ins
 const STATES = ["done", "running", "waiting", "broken", "missing"] as const
 
 export type BatchStage = typeof BATCH_STEPS[number]
-type BatchState = typeof STATES[number]
-
-interface Proof {
-  line: string
-  link: string | null
-}
-
-export interface BatchStep {
-  step: BatchStage
-  state: BatchState
-  at: number | null
-  reason: string | null
-  link: string | null
-  incident: string | null
-  proofs: Proof[]
-}
-
-interface Batch {
-  id: string
-  computer: string
-  items: string[]
-  updatedAt: number
-  steps: BatchStep[]
-}
-
-export interface BatchesFile {
-  batches: Batch[]
-  reason: string | null
-  omitted: number
-}
+export type BatchStep = ReturnType<typeof readStep>
+export type BatchesFile = ReturnType<typeof readBatches>
 
 const object = (input: unknown): Record<string, unknown> => {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Expected a batch record")
@@ -49,11 +21,11 @@ function seconds(input: unknown): number {
 function link(input: unknown): string | null {
   if (typeof input !== "string") return null
   if (input === "./batches.json" || /^#sel=[\w.-]+:[\w.:-]+$/.test(input)) return input
-  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+|actions\/runs\/\d+|commit\/[a-f0-9]{40,64})$/.test(input) ? input : null
+  return /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+|actions\/runs\/\d+|commit\/(?:[a-f0-9]{40}|[a-f0-9]{64}))$/.test(input) ? input : null
 }
 
 /** Read the exact stage order and keep missing evidence separate from a reported wait. */
-function readStep(input: unknown, name: BatchStage): BatchStep {
+function readStep(input: unknown, name: BatchStage) {
   const row = object(input)
   const state = STATES.find((value) => value === row.state)
   if (row.step !== name || !state) throw new Error("Invalid batch stage")
@@ -69,8 +41,8 @@ function readStep(input: unknown, name: BatchStage): BatchStep {
   }
 }
 
-/** Decode the projection shared with the nightly reader. It arrives in attention order. */
-export function readBatches(input: unknown): BatchesFile {
+/** Decode the published batch projection. It arrives in attention order. */
+export function readBatches(input: unknown) {
   const file = object(input)
   if (file.schema !== 1 || !Array.isArray(file.batches)) throw new Error("Invalid batch file")
   const generated = seconds(file.generated_at)

@@ -1,6 +1,11 @@
 //! Owner-bound chain copies carried by lifecycle pages.
 use super::*;
 
+/// The receipt came from a different host or lacked an authenticated source.
+#[derive(Debug, thiserror::Error)]
+#[error("chain copy does not come from the writer")]
+pub struct ForeignOwner;
+
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
     read_receipt(state, run, None)
@@ -22,15 +27,7 @@ fn read_receipt<T: Step>(
     owner: Option<&str>,
 ) -> io::Result<Option<Receipt<T>>> {
     use std::io::Read;
-    let chain = directory(state, run)?;
-    let run_path = chain.parent().expect("chain directory has a run parent");
-    match fs::symlink_metadata(run_path) {
-        Ok(meta) if meta.is_dir() => {}
-        Ok(_) => return Err(io::Error::other("run path is not a directory")),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    }
-    let path = chain.join(T::FILE);
+    let path = directory(state, run)?.join(T::FILE);
     let file = match record_file::open_record(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -44,16 +41,13 @@ fn read_receipt<T: Step>(
     let row = if let Some(owner) = owner {
         #[derive(Deserialize)]
         struct Fetched<T> {
-            fetched_from: String,
+            fetched_from: Option<String>,
             #[serde(flatten)]
             receipt: Receipt<T>,
         }
         let fetched: Fetched<T> = serde_json::from_slice(&bytes)?;
-        if fetched.fetched_from != owner {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "chain copy does not come from the writer",
-            ));
+        if fetched.fetched_from.as_deref() != Some(owner) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, ForeignOwner));
         }
         fetched.receipt
     } else {

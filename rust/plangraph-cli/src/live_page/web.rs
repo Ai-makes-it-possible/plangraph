@@ -1,6 +1,5 @@
 //! Compose the served folder from the rendered page, the built interface and the data files.
 
-use super::web_alerts::Alerts;
 use super::{
     publish, web_batches,
     web_build::{self, Npm},
@@ -52,6 +51,7 @@ impl Web {
             Some("old") => true,
             Some(_) => return Err("PLANGRAPH_WEB_MAIN must be new or old".into()),
         };
+        web_batches::warn_setting(env);
         let sha = get("PLANGRAPH_BUILD_SHA")
             .filter(|sha| sha.bytes().all(|byte| byte.is_ascii_alphanumeric()))
             .map_or_else(|| "unknown".into(), |sha| sha.chars().take(10).collect());
@@ -73,13 +73,46 @@ impl Web {
     }
 }
 
+/// Alerts already delivered, so that each fault is reported once and again after it ends.
+struct Alerts<'a> {
+    path: PathBuf,
+    sent: BTreeMap<String, String>,
+    send: &'a dyn Fn(&str) -> bool,
+}
+
+impl Alerts<'_> {
+    /// Log every time; deliver when `key` is new for this kind, and retry until delivered.
+    fn raise(&mut self, kind: &str, key: &str, message: &str) {
+        eprintln!("live-page: warning: {message}");
+        if self.sent.get(kind).is_none_or(|sent| sent != key) && (self.send)(message) {
+            self.sent.insert(kind.into(), key.into());
+            self.save();
+        }
+    }
+
+    fn clear(&mut self, kind: &str) {
+        if self.sent.remove(kind).is_some() {
+            self.save();
+        }
+    }
+
+    fn save(&self) {
+        let saved = serde_json::to_vec(&self.sent)
+            .map_err(io::Error::other)
+            .and_then(|bytes| crate::atomic::write(&self.path, &bytes));
+        if let Err(error) = saved {
+            eprintln!("live-page: cannot record the alert ({})", error.kind());
+        }
+    }
+}
+
 /// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
 pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
-    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+    if !out.join("site").exists() {
         return Ok(());
     }
     let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
-    crate::settings_page::withdraw_unmasked(out, env)
+    web_batches::private_words(out, env).map(|_| ())
 }
 
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
@@ -87,7 +120,15 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
     let path = cfg.state.with_file_name("web-alerts.json");
     // Beside the site, so that two state folders cannot write it at once.
     let lock = crate::atomic::lock_for(&cfg.out.join("web-release"), LOCK_WAIT);
-    let mut alerts = Alerts::load(path, alert);
+    let sent = fs::read(&path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default();
+    let mut alerts = Alerts {
+        path,
+        sent,
+        send: alert,
+    };
     match lock.and_then(|_held| release(cfg, web, page, &mut alerts)) {
         Ok(code) => code,
         Err(error) => {
@@ -102,7 +143,7 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
     // First: a release that stops below leaves the served one as it is.
-    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
+    web_batches::private_words(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -137,23 +178,7 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     let mut faults = data(cfg, web, &html, &mut files)?;
     if !web.old {
         publish_settings(cfg, web, &mut files, &mut faults);
-        web_batches::publish(
-            &mut files,
-            &web.env,
-            &cfg.repo,
-            chrono::Utc::now().timestamp(),
-            |id, owner, message| {
-                alerts.once(id, "delivered", || match super::deliver_incident_to_target(
-                    &web.env, owner, message, true,
-                ) {
-                    Ok(()) => true,
-                    Err(reason) => {
-                        eprintln!("live-page: {message} {reason}");
-                        false
-                    }
-                });
-            },
-        );
+        web_batches::add(&cfg.out, &web.env, &cfg.repo, &mut files)?;
     }
     if web
         .env

@@ -1,9 +1,9 @@
 //! Project typed producer receipts into page milestones.
 
-use super::{Milestone, Proof, Stage, Status, DATA_LINK};
+use super::{Milestone, Proof, Slot, Stage, Status, DATA_LINK};
 use pg_worker_core::run::chain_record::{
-    Activation, Admission, Common, GoalAnswer, Install, Landing, LandingQueue, Outcome, Pick,
-    Receipt, Step, Vote, Write,
+    commit_id, Activation, Admission, Common, GoalAnswer, Install, Landing, LandingQueue, Outcome,
+    Pick, Receipt, Step, Vote, Write,
 };
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -20,31 +20,22 @@ pub(super) struct Observation {
     detail: Value,
 }
 
+/// Attach inspectable evidence to a stage.
+fn proof(milestone: &mut Milestone, line: String, link: Option<String>) {
+    milestone.proofs.push(Proof { line, link });
+}
+
 /// Read the display fields of one of the producer's typed steps.
 pub(super) trait Show: Step {
     const STAGE: Stage;
+    const SLOT: Slot = Slot::Stage(Self::STAGE);
 
     /// Fill producer-specific evidence into the common milestone.
-    fn apply(&self, common: &Common, milestone: &mut Milestone);
+    fn apply(&self, row: &mut Observation);
 
     /// Whether the receipt has the evidence the page needs to mark this stage done.
     fn proves_done(&self) -> bool {
         true
-    }
-
-    /// The exact head pin recorded by write, review or landing.
-    fn head(&self) -> Option<&str> {
-        None
-    }
-
-    /// The pull request bound to landing evidence.
-    fn pull(&self) -> Option<u64> {
-        None
-    }
-
-    /// The writer computer recorded by admission.
-    fn writer(&self) -> Option<&str> {
-        None
     }
 }
 
@@ -53,13 +44,13 @@ impl Observation {
     pub(super) fn from_receipt<T: Show>(receipt: Receipt<T>) -> Self {
         let Receipt { common, detail } = receipt;
         let state = match common.state.as_str() {
-            "released" if T::STAGE == Stage::Admission => {
-                if common.reason.as_deref() == Some("landing merged") {
-                    Status::Done
-                } else {
-                    Status::Broken
-                }
+            "released"
+                if T::STAGE == Stage::Admission
+                    && common.reason.as_deref() == Some("landing merged") =>
+            {
+                Status::Done
             }
+            "merged" if T::STAGE == Stage::Land => Status::Done,
             "merged" | "installed" if T::STAGE == Stage::Close => Status::Running,
             "saved" | "running" | "handed over" => Status::Running,
             "waiting" | "queued" | "proof missing" => Status::Waiting,
@@ -67,22 +58,30 @@ impl Observation {
             state if T::GOOD.contains(&state) => Status::Done,
             _ => Status::Missing,
         };
-        let mut milestone = Milestone::missing(T::STAGE);
-        if state != Status::Missing && (state != Status::Done || detail.proves_done()) {
-            milestone.state = state;
-            milestone.at = Some(common.time.timestamp());
-            milestone.reason.clone_from(&common.reason);
-            milestone.link = Some(DATA_LINK.into());
-            detail.apply(&common, &mut milestone);
-        }
-        Self {
+        let mut row = Self {
+            milestone: Milestone {
+                step: T::STAGE,
+                state,
+                at: Some(common.time.timestamp()),
+                reason: common.reason.clone(),
+                link: Some(DATA_LINK.into()),
+                proofs: Vec::new(),
+                incident: None,
+            },
             common,
-            milestone,
-            head: detail.head().map(str::to_owned),
-            pull: detail.pull(),
-            writer: detail.writer().map(str::to_owned),
-            detail: serde_json::to_value(detail).expect("receipt is JSON serializable"),
+            head: None,
+            pull: None,
+            writer: None,
+            detail: serde_json::to_value(&detail).expect("receipt is JSON serializable"),
+        };
+        detail.apply(&mut row);
+        if state == Status::Missing || state == Status::Done && !detail.proves_done() {
+            row.milestone = Milestone::missing(
+                T::STAGE,
+                "The receipt does not contain complete proof for this stage.",
+            );
         }
+        row
     }
 }
 
@@ -90,15 +89,13 @@ impl Show for Pick {
     const STAGE: Stage = Stage::Pick;
 
     /// Display the wish link and the recorded selection reason.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
         if let Some(wish) = self.wish.as_str() {
             milestone.link = Some(wish.to_owned());
         }
         if let (Status::Done, Some(reason)) = (milestone.state, &common.reason) {
-            milestone.proofs.push(Proof {
-                line: reason.clone(),
-                link: None,
-            });
+            proof(milestone, reason.clone(), None);
         }
     }
 }
@@ -107,13 +104,10 @@ impl Show for Admission {
     const STAGE: Stage = Stage::Admission;
 
     /// Link admission to the producer's pinned base commit.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
         milestone.link = commit_link(&common.repository, &self.base_commit);
-    }
-
-    /// The admission must name the retained or authenticated writer.
-    fn writer(&self) -> Option<&str> {
-        Some(&self.computer)
+        row.writer = Some(self.computer.clone());
     }
 }
 
@@ -121,20 +115,24 @@ impl Show for Write {
     const STAGE: Stage = Stage::Write;
 
     /// Link to the stored commit when the write names a full head.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
+        row.head = commit_id(&self.head).then(|| self.head.clone());
         if let Some(link) = commit_link(&common.repository, &self.head) {
             milestone.link = Some(link);
+        }
+        if !self.check_stamp.is_empty() {
+            proof(
+                milestone,
+                format!("Check stamp: {}", self.check_stamp),
+                None,
+            );
         }
     }
 
     /// A completed check must identify the checked head and its stamp.
     fn proves_done(&self) -> bool {
-        self.head().is_some() && !self.check_stamp.is_empty()
-    }
-
-    /// A pending write without a commit cannot prove a review or landing.
-    fn head(&self) -> Option<&str> {
-        pg_worker_core::lane_delete::valid_sha(&self.head).then_some(&self.head)
+        commit_id(&self.head) && !self.check_stamp.is_empty()
     }
 }
 
@@ -142,20 +140,53 @@ impl Show for Vote {
     const STAGE: Stage = Stage::Review;
 
     /// Link the vote to the exact reviewed commit.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
+        row.head = Some(self.head.clone());
         milestone.link = commit_link(&common.repository, &self.head);
+        for seat in &self.seats {
+            milestone.proofs.push(Proof {
+                line: format!(
+                    "{} ({}, {}): {}. HIGH {}, MED {}, LOW {}. {}",
+                    seat.run_id,
+                    seat.served_family,
+                    seat.computer,
+                    seat.verdict,
+                    seat.high,
+                    seat.med,
+                    seat.low,
+                    seat.guarded_paths
+                )
+                .trim_end()
+                .into(),
+                link: commit_link(&common.repository, &seat.through),
+            });
+        }
+        for wait in &self.waiting {
+            milestone.proofs.push(Proof {
+                line: format!(
+                    "{}: {}. Next try {}.",
+                    wait.seat,
+                    wait.reason,
+                    wait.next_try.to_rfc3339()
+                ),
+                link: None,
+            });
+        }
     }
 
-    /// An accepted review must record its seats and have no remaining waits.
+    /// Acceptance requires supporting votes for a range ending at the reviewed head.
     fn proves_done(&self) -> bool {
-        pg_worker_core::lane_delete::valid_sha(&self.head)
-            && !self.seats.is_empty()
+        commit_id(&self.head)
             && self.waiting.is_empty()
-    }
-
-    /// Supply the vote's head for comparison with the writer.
-    fn head(&self) -> Option<&str> {
-        Some(&self.head)
+            && self.seats.iter().any(|seat| seat.through == self.head)
+            && self.seats.iter().all(|seat| {
+                seat.high == 0
+                    && commit_id(&seat.from)
+                    && commit_id(&seat.through)
+                    && (seat.verdict.eq_ignore_ascii_case("accept")
+                        || seat.verdict.eq_ignore_ascii_case("pass"))
+            })
     }
 }
 
@@ -163,43 +194,39 @@ impl Show for Landing {
     const STAGE: Stage = Stage::Land;
 
     /// Link to the pull request and use the actual merge time when present.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
         milestone.link = Some(format!(
             "https://github.com/{}/pull/{}",
             common.repository, self.number
         ));
-        if common.state == "merged" {
-            milestone.at = self.merge_time.map(|time| time.timestamp());
+        row.head = Some(self.reviewed_head.clone());
+        row.pull = Some(self.number);
+        match (common.state.as_str(), self.merge_time) {
+            ("merged", Some(time)) => milestone.at = Some(time.timestamp()),
+            ("merged", None) => {
+                milestone.state = Status::Waiting;
+                milestone
+                    .reason
+                    .get_or_insert_with(|| "The merge time has not been recorded.".into());
+            }
+            ("queued", _) => {
+                milestone
+                    .reason
+                    .get_or_insert_with(|| "The pull request is queued.".into());
+            }
+            _ => {}
         }
-    }
-
-    /// Supply the head reviewed for handoff.
-    fn head(&self) -> Option<&str> {
-        Some(&self.reviewed_head)
-    }
-
-    /// Supply the PR number that must match the queue receipt.
-    fn pull(&self) -> Option<u64> {
-        Some(self.number)
     }
 }
 
 impl Show for LandingQueue {
     const STAGE: Stage = Stage::Land;
+    const SLOT: Slot = Slot::Queue;
 
-    /// Display the canonical landing fields of the controller's queue receipt.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
-        self.landing.apply(common, milestone);
-    }
-
-    /// Supply the reviewed head bound to this queue receipt.
-    fn head(&self) -> Option<&str> {
-        self.landing.head()
-    }
-
-    /// Supply the PR number bound to this queue receipt.
-    fn pull(&self) -> Option<u64> {
-        self.landing.pull()
+    /// Display the controller's canonical landing fields.
+    fn apply(&self, row: &mut Observation) {
+        self.landing.apply(row);
     }
 }
 
@@ -207,33 +234,51 @@ impl Show for Install {
     const STAGE: Stage = Stage::Install;
 
     /// Keep the most recent activation per computer and show any failed or incomplete watch.
-    fn apply(&self, common: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let (common, milestone) = (&row.common, &mut row.milestone);
         milestone.incident.clone_from(&self.incident);
-        let latest = latest_activations(&self.entries);
-        if let Some(entry) = latest.values().max_by_key(|entry| entry.watch_start) {
-            if let Some(link) = commit_link(&common.repository, &entry.revision) {
-                milestone.link = Some(link);
+        let (mut failed, mut watching) = (false, false);
+        for entry in latest_activations(&self.entries).values() {
+            failed |= !entry.contains_merge_commit;
+            watching |= entry.watch_end > common.time;
+            let readback = if entry.contains_merge_commit {
+                "contains the merge commit"
+            } else {
+                "does not contain the merge commit"
+            };
+            milestone.proofs.push(Proof {
+                line: format!(
+                    "{} activation {} {readback}. Readback digest: {}. Watch {} to {}.",
+                    entry.computer,
+                    entry.activation,
+                    entry.acceptance_digest,
+                    entry.watch_start.to_rfc3339(),
+                    entry.watch_end.to_rfc3339()
+                ),
+                link: commit_link(&common.repository, &entry.revision),
+            });
+            for (goal, answer) in &entry.answers {
+                failed |= *answer == GoalAnswer::Failed;
+                watching |= *answer == GoalAnswer::Unclear;
+                let answer = match answer {
+                    GoalAnswer::Passed => "passed",
+                    GoalAnswer::Failed => "failed",
+                    GoalAnswer::Unclear => "unclear",
+                };
+                proof(
+                    milestone,
+                    format!("{}: {goal} {answer}.", entry.computer),
+                    None,
+                );
             }
         }
         if milestone.state == Status::Done {
-            if latest.values().any(|entry| {
-                !entry.contains_merge_commit
-                    || entry
-                        .answers
-                        .values()
-                        .any(|answer| *answer == GoalAnswer::Failed)
-            }) {
+            if failed {
                 milestone.state = Status::Broken;
                 milestone
                     .reason
                     .get_or_insert_with(|| "An installation or watch check failed.".into());
-            } else if latest.values().any(|entry| {
-                entry.watch_end > common.time
-                    || entry
-                        .answers
-                        .values()
-                        .any(|answer| *answer == GoalAnswer::Unclear)
-            }) {
+            } else if watching {
                 milestone.state = Status::Running;
             }
         }
@@ -265,13 +310,15 @@ impl Show for Outcome {
     const STAGE: Stage = Stage::Close;
 
     /// Use the outcome's recorded goal proof lines and references.
-    fn apply(&self, _: &Common, milestone: &mut Milestone) {
+    fn apply(&self, row: &mut Observation) {
+        let milestone = &mut row.milestone;
         milestone.incident.clone_from(&self.incident);
-        for proof in self.proofs.values() {
-            milestone.proofs.push(Proof {
-                line: proof.line.clone(),
-                link: Some(proof.reference.clone()),
-            });
+        for answer in self.proofs.values() {
+            proof(
+                milestone,
+                answer.line.clone(),
+                Some(answer.reference.clone()),
+            );
         }
         if let Some(proof) = milestone.proofs.iter().find_map(|proof| proof.link.clone()) {
             milestone.link = Some(proof);
@@ -286,6 +333,5 @@ impl Show for Outcome {
 
 /// Build a GitHub commit link only for a full verified object ID.
 fn commit_link(repo: &str, sha: &str) -> Option<String> {
-    pg_worker_core::lane_delete::valid_sha(sha)
-        .then(|| format!("https://github.com/{repo}/commit/{sha}"))
+    commit_id(sha).then(|| format!("https://github.com/{repo}/commit/{sha}"))
 }

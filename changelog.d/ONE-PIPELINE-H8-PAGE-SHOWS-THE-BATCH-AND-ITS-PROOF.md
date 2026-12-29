@@ -1,4 +1,2 @@
-- Now shows each recent batch on its writer computer with eight receipt stages, proof links and recorded wait reasons. Pipeline incidents use the same masked batch identifiers as the page.
-- The owner-only batch file reports unavailable sources, unresolved computers and rows omitted at the size limit. Now keeps priority rows and withholds old review and landing proof while a new write is headless.
-- Now keeps the claim stage done when its receipt records that the landing merged.
-- Batch evidence uses the writer receipt contract and appears alongside the project progress and agent panels. The batch file stays behind the owner grant.
+- With owner publication enabled, Now shows recent batch proof, reasons for missing and waiting stages, and each batch's first broken stage. The publisher withdraws batch files from all kept releases when publication is disabled or the private-word list is unavailable.
+- The newest attempt supplies each batch row, and a new head withholds earlier downstream proof.

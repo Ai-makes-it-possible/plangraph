@@ -1,7 +1,7 @@
 //! HTTP and release-file checks for the anonymous connection audit.
 
 use super::{DAY, FLEET_AGE};
-use crate::live_page::web_batches::FILE as BATCHES;
+use crate::live_page::web_batches::{self, FILE as BATCHES};
 use crate::live_page::{web_check, web_release::Files};
 use serde_json::Value;
 use std::{
@@ -178,7 +178,7 @@ pub(super) fn data_reply(reply: &Reply, path: &str, now: i64) -> Result<(Value, 
     if path == "pull-requests.json" && data.get("error") != Some(&Value::Null) {
         return Err("pull-request collector has an error or an unreadable status".into());
     }
-    if path == BATCHES && (data["schema"] != 1 || !data["batches"].is_array()) {
+    if path == BATCHES && !web_batches::valid(&data) {
         return Err("batch records unreadable".into());
     }
     let (stamp, limit) = match path {

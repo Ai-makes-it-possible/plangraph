@@ -47,7 +47,12 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     );
     fs::write(lifecycle.join("published"), b"1").unwrap();
     write(state.path(), &receipt).unwrap();
+    let path = directory(state.path(), "run-fixture")
+        .unwrap()
+        .join(Admission::FILE);
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
     write(state.path(), &receipt).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     assert_eq!(
         super::super::lifecycle::page(state.path(), 1).unwrap()["next_cursor"],
         2
@@ -62,9 +67,10 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     assert!(write(state.path(), &receipt).is_err());
     receipt.common.attempt = 2;
     write(state.path(), &receipt).unwrap();
-    let path = directory(state.path(), "run-fixture")
-        .unwrap()
-        .join(Admission::FILE);
+    assert_eq!(
+        read(state.path(), "run-fixture").unwrap(),
+        Some(receipt.clone())
+    );
     for (field, value) in [("schema", serde_json::json!(2)), ("items", Value::Null)] {
         let mut broken = serde_json::to_value(&receipt).unwrap();
         broken[field] = value;
@@ -93,59 +99,23 @@ fn chain_rejects_unreadable_receipts() {
     fs::create_dir_all(&dir).unwrap();
     let canonical = serde_json::to_value(admission()).unwrap();
     let path = dir.join(Admission::FILE);
-    for field in ["schema", "items", "time", "epochs", "attempt"] {
+    let mutations = ["schema", "items", "time", "epochs", "attempt"].map(|key| (key, None));
+    for (field, replacement) in mutations.into_iter().chain([
+        ("schema", Some(serde_json::json!(2))),
+        ("state", Some(serde_json::json!("waiting"))),
+    ]) {
         let mut value = canonical.clone();
-        value.as_object_mut().unwrap().remove(field);
+        if let Some(replacement) = replacement {
+            value[field] = replacement;
+        } else {
+            value.as_object_mut().unwrap().remove(field);
+        }
         fs::write(&path, value.to_string()).unwrap();
         assert!(
             read::<Admission>(state.path(), "run-fixture").is_err(),
             "{field}"
         );
     }
-    for (field, replacement) in [
-        ("schema", serde_json::json!(2)),
-        ("state", serde_json::json!("waiting")),
-    ] {
-        let mut value = canonical.clone();
-        value[field] = replacement;
-        fs::write(&path, value.to_string()).unwrap();
-        assert!(
-            read::<Admission>(state.path(), "run-fixture").is_err(),
-            "{field}"
-        );
-    }
-}
-
-/// A replay preserves the same receipt and changes must use the next attempt.
-#[test]
-fn chain_replay_is_a_noop_and_replacement_needs_the_next_attempt() {
-    let state = tempfile::tempdir().unwrap();
-    let folder = state.path();
-    let initial = admission();
-    write(folder, &initial).unwrap();
-    let path = directory(folder, "run-fixture")
-        .unwrap()
-        .join(Admission::FILE);
-    let time = fs::metadata(path).unwrap().modified().unwrap();
-    write(folder, &initial).unwrap();
-    assert_eq!(
-        fs::metadata(
-            directory(folder, "run-fixture")
-                .unwrap()
-                .join(Admission::FILE)
-        )
-        .unwrap()
-        .modified()
-        .unwrap(),
-        time
-    );
-    let mut next = initial.clone();
-    next.detail.computer = "fixture-other".into();
-    assert!(write(folder, &next).is_err());
-    assert_eq!(read(folder, "run-fixture").unwrap(), Some(initial));
-    next.common.attempt = 2;
-    write(folder, &next).unwrap();
-    assert_eq!(read(folder, "run-fixture").unwrap(), Some(next));
 }
 
 /// A chain read or publication cannot follow a linked receipt or chain directory.
@@ -203,7 +173,8 @@ fn a_mirror_needs_the_authenticated_writer_and_cannot_supply_controller_outcome(
         read_fetched(state.path(), run, "fixture-node").unwrap(),
         Some(record)
     );
-    assert!(read_fetched::<Admission>(state.path(), run, "fixture-other").is_err());
+    let error = read_fetched::<Admission>(state.path(), run, "fixture-other").unwrap_err();
+    assert!(error.get_ref().unwrap().is::<ForeignOwner>());
 
     let mut outcome = value;
     outcome["state"] = serde_json::json!("done");

@@ -38,7 +38,7 @@ The release test checks the copied groups file against its source modification t
 | settings | Read settings.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `settings.spec.ts` |
 | telemetry | Read telemetry.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `telemetry.spec.ts` |
 | history | Read resource-history.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `resource-history.spec.ts` |
-| batches | Check anonymous refusal, then read the owner's batches.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `now-batches.spec.ts` |
+| batches | Check anonymous refusal, then verify the enabled owner file's stage records and age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `now-batches.spec.ts` |
 | knowledge | Read kg-export.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` |
 | state | GET /next/api/state gives 401 | `connected::tests::anonymous_api_requires_401` |
 | answer-history | GET /next/api/history gives 401 | `connected::tests::anonymous_api_requires_401` |

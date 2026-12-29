@@ -1,12 +1,11 @@
-//! Publish the receipt projection through the live release and report its first failure.
+//! Publish the receipt projection through the live release.
 use super::{web_history, web_release::Files};
-use crate::throughput::batches::{self, Batch, Stage, UnmatchedRun};
+use crate::throughput::batches::{self, Batch, Stage, Status, UnmatchedRun};
 use pg_worker_core::{
     hosts::{names::registry_names, HostRegistry},
-    lane_delete::valid_sha,
     private_words::PrivateWords,
     redact::redact,
-    run::record::valid_item_key,
+    run::{chain_record::commit_id, record::valid_item_key},
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -17,14 +16,51 @@ use std::{
 };
 
 pub(super) const FILE: &str = "batches.json";
+pub(super) const SETTING: &str = "PLANGRAPH_WEB_BATCHES_OWNER_ONLY";
 
-/// Publish batches tied to the visible plan and apply the mask before reporting faults.
-pub(super) fn publish(
+/// Report an invalid switch while keeping publication off.
+pub(super) fn warn_setting(env: &BTreeMap<String, String>) {
+    if !matches!(
+        env.get(SETTING).map(String::as_str),
+        None | Some("on" | "off")
+    ) {
+        eprintln!("live-page: {SETTING} must be on or off; batch publication is off");
+    }
+}
+
+/// Apply the current private-file policy and add batch data when it permits publication.
+pub(super) fn add(
+    out: &Path,
+    env: &BTreeMap<String, String>,
+    repo: &str,
+    files: &mut Files,
+) -> std::io::Result<()> {
+    if let Some(words) = private_words(out, env)? {
+        publish(files, env, repo, chrono::Utc::now().timestamp(), &words);
+    }
+    Ok(())
+}
+
+/// Withdraw private files before a release can fail and return the policy for enabled batches.
+pub(super) fn private_words(
+    out: &Path,
+    env: &BTreeMap<String, String>,
+) -> std::io::Result<Option<PrivateWords>> {
+    use crate::settings_page::{withdraw_files, NAME};
+    match crate::settings_page::words(env) {
+        Some(words) if env.get(SETTING).is_some_and(|value| value == "on") => Ok(Some(words)),
+        Some(_) => withdraw_files(out, &[FILE]).map(|()| None),
+        None => withdraw_files(out, &[FILE, NAME]).map(|()| None),
+    }
+}
+
+/// Publish batches tied to the visible plan and apply the private-word policy.
+fn publish(
     files: &mut Files,
     env: &BTreeMap<String, String>,
     repo: &str,
     now: i64,
-    alarm: impl FnMut(&str, &str, &str),
+    words: &PrivateWords,
 ) {
     let json_file = |name: &str| {
         files
@@ -53,32 +89,19 @@ pub(super) fn publish(
                 .unwrap_or_else(pg_worker_core::cargo_pool::host_name)
         });
     let known = registry.as_ref().map(registry_names).unwrap_or_default();
-    let words = crate::settings_page::words(env);
     let state =
         pg_worker_core::spawn_state::resolve_state(None, |key| env.get(key).map(OsString::from));
-    let (rows, mut problems) = match state {
+    let (rows, problems) = match state {
         Ok(state) => {
             let sources = batches::read(&state, &local, &known);
             let mut problems: Vec<_> = sources.problems.into_iter().map(str::to_owned).collect();
-            if let Some(words) = words.as_ref() {
-                problems.extend(unmatched_writers(sources.unmatched, repo, now, words));
-            }
-            (batches::project(sources.runs, now), problems)
+            problems.extend(unmatched_writers(sources.unmatched, repo, now, words));
+            (batches::project(sources.runs, repo, now), problems)
         }
         Err(reason) => (vec![], vec![reason]),
     };
-    let rows: Vec<_> = rows
-        .into_iter()
-        .filter(|row| row.repository == repo)
-        .collect();
-    if let Some(words) = words.as_ref() {
-        report(&rows, &plan, words, alarm);
-    } else {
-        problems
-            .push("Batch records are held back until the private-word list is available.".into());
-    }
     let reason = (!problems.is_empty()).then(|| problems.join(" "));
-    let bytes = data(rows, &plan, &groups, words.as_ref(), now, reason);
+    let bytes = data(rows, &plan, &groups, words, now, reason);
     files.insert(FILE.into(), bytes);
 }
 
@@ -89,101 +112,48 @@ fn unmatched_writers(
     now: i64,
     words: &PrivateWords,
 ) -> Option<String> {
+    let age = now.saturating_sub(batches::WINDOW)..=now;
+    let matching = runs
+        .into_iter()
+        .filter(|run| run.repository.eq_ignore_ascii_case(repo) && age.contains(&run.started));
     let mut count = 0;
-    let mut computers = BTreeSet::new();
-    for run in runs {
-        if run.repository != repo
-            || !(now.saturating_sub(batches::WINDOW)..=now).contains(&run.started)
-        {
-            continue;
-        }
-        count += 1;
-        computers.insert(
-            if !run.computer.is_empty() && words.mask(&run.computer) == run.computer {
-                run.computer
-            } else {
+    let computers: BTreeSet<_> = matching
+        .map(|run| {
+            count += 1;
+            if run.computer.is_empty() || words.mask(&run.computer) != run.computer {
                 "unavailable name".into()
-            },
-        );
-    }
+            } else {
+                run.computer
+            }
+        })
+        .collect();
     if count == 0 {
         return None;
     }
-    let mut names_bytes = 0;
-    let shown: Vec<_> = computers
-        .iter()
-        .take_while(|name| {
-            names_bytes += name.len() + 2;
-            names_bytes <= web_history::PUBLIC_LIMIT / 4
-        })
-        .map(String::as_str)
-        .collect();
-    let more = computers.len() - shown.len();
-    let suffix = if more > 0 {
-        format!(" and {more} more")
-    } else {
-        String::new()
-    };
+    let mut shown = String::new();
+    let mut remaining = computers.len();
+    for name in computers {
+        if shown.len() + name.len() + 2 > web_history::PUBLIC_LIMIT / 4 {
+            break;
+        }
+        if !shown.is_empty() {
+            shown.push_str(", ");
+        }
+        shown.push_str(&name);
+        remaining -= 1;
+    }
+    if remaining > 0 {
+        shown.push_str(&format!(" and {remaining} more"));
+    }
     let noun = if count == 1 { "run" } else { "runs" };
     Some(format!(
-        "{count} {noun} with unmatched writer computers: {}{suffix}.",
-        shown.join(", ")
+        "{count} {noun} with unmatched writer computers: {shown}."
     ))
-}
-
-/// Deliver only the first fault to the lane owner, using the same identifier as the public batch.
-pub(super) fn report(
-    rows: &[Batch],
-    plan: &Value,
-    words: &PrivateWords,
-    mut alarm: impl FnMut(&str, &str, &str),
-) {
-    for batch in rows {
-        let Some(step) = batch.first_broken() else {
-            continue;
-        };
-        let (lane, stage) = match step.step {
-            Stage::Pick => ("H1", "pick"),
-            Stage::Admission => ("B1", "place and claim"),
-            Stage::Write => ("B4", "write and check"),
-            Stage::Review => ("B3", "review"),
-            Stage::Land => ("B4", "land"),
-            _ => continue,
-        };
-        let prefix = format!("plangraph:ONE-PIPELINE-{lane}-");
-        let mut owners = plan["items"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|row| row["key"].as_str())
-            .filter(|key| {
-                key.starts_with(&prefix)
-                    && valid_item_key(key)
-                    && !key
-                        .rsplit_once("-REGRESSION-")
-                        .is_some_and(|(_, number)| number.parse::<u64>().is_ok())
-            });
-        let Some(owner) = owners.next().filter(|_| owners.next().is_none()) else {
-            eprintln!("live-page: no unique incident item for pipeline stage {stage}");
-            continue;
-        };
-        let Some(batch_id) = public_batch_id(words, &batch.id) else {
-            continue;
-        };
-        let id = format!("pipeline-batch:{batch_id}");
-        let message = format!("pipeline-plan: batch {batch_id} broke at {stage}.");
-        if [id.as_str(), owner, message.as_str()]
-            .into_iter()
-            .all(|text| allows_public_text(words, text))
-        {
-            alarm(&id, owner, &message);
-        }
-    }
 }
 
 /// Use a stable alias when the receipt identifier would be masked.
 fn public_batch_id(words: &PrivateWords, id: &str) -> Option<String> {
-    if words.mask(id) == id {
+    if public_text(words, id).as_deref() == Some(id) {
         return Some(id.into());
     }
     let alias = format!("batch-{:x}", Sha256::digest(id.as_bytes()));
@@ -201,15 +171,10 @@ fn data(
     mut rows: Vec<Batch>,
     plan: &Value,
     groups: &Value,
-    words: Option<&PrivateWords>,
+    words: &PrivateWords,
     now: i64,
     reason: Option<String>,
 ) -> Vec<u8> {
-    let Some(words) = words else {
-        return json!({"schema":1,"generated_at":now,"batches":[],"reason":reason})
-            .to_string()
-            .into_bytes();
-    };
     let hidden: BTreeSet<_> = groups["projects"]
         .as_array()
         .into_iter()
@@ -252,7 +217,7 @@ fn data(
                 .link
                 .take()
                 .and_then(public_link)
-                .or_else(|| step.at.map(|_| format!("./{FILE}")));
+                .or_else(|| step.at.map(|_| batches::DATA_LINK.into()));
             step.incident = step.incident.take().and_then(public_link);
             step.proofs.retain_mut(|proof| {
                 let Some(line) = public_text(words, &proof.line) else {
@@ -314,7 +279,7 @@ fn proof_link(
     keys: &BTreeSet<&str>,
     text: &str,
 ) -> Option<String> {
-    if text == format!("./{FILE}") {
+    if text == batches::DATA_LINK {
         return Some(text.into());
     }
     if keys.contains(text) && valid_item_key(text) {
@@ -327,7 +292,7 @@ fn proof_link(
         .strip_prefix('/')?;
     let (kind, id) = tail.rsplit_once('/')?;
     let valid = match kind {
-        "commit" => valid_sha(id),
+        "commit" => commit_id(id),
         "pull" | "actions/runs" => {
             id.parse::<u64>().is_ok_and(|number| number > 0)
                 && id.bytes().all(|byte| byte.is_ascii_digit())
@@ -335,6 +300,34 @@ fn proof_link(
         _ => false,
     };
     (valid && allows_public_text(words, text)).then(|| text.to_owned())
+}
+
+/// Validate the owner file with the same stage order and timestamp bounds as Now.
+pub(super) fn valid(data: &Value) -> bool {
+    let seconds = |time| (0..=253_402_300_799).contains(&time);
+    let Some(generated) = data["generated_at"].as_i64().filter(|&at| seconds(at)) else {
+        return false;
+    };
+    let row_valid = |row: &Value| {
+        let Ok(batch) = serde_json::from_value::<Batch>(row.clone()) else {
+            return false;
+        };
+        !batch.id.trim().is_empty()
+            && seconds(batch.updated_at)
+            && batch.steps[7].state != Status::Missing
+            && batch.steps[7].at == Some(generated)
+            && batch.steps.iter().zip(Stage::ALL).all(|(step, expected)| {
+                step.step == expected
+                    && (step.state == Status::Missing || step.at.is_some_and(seconds))
+            })
+    };
+    data["schema"] == 1
+        && data
+            .get("omitted")
+            .is_none_or(|n| n.as_u64().is_some_and(|n| n <= 9_007_199_254_740_991))
+        && data["batches"]
+            .as_array()
+            .is_some_and(|rows| rows.iter().all(row_valid))
 }
 
 #[cfg(test)]

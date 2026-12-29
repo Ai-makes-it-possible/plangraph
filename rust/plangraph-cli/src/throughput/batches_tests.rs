@@ -4,8 +4,11 @@ use pg_worker_core::run::chain_record::{
 };
 use serde_json::{json, Value};
 
+#[path = "batches_attempt_tests.rs"]
+mod attempts;
+
 const NOW: i64 = 1_798_279_200;
-const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const REPO: &str = "example/sample";
 const AT: &str = "2026-12-26T10:00:00Z";
 
@@ -27,7 +30,7 @@ fn wire(state: &str, fields: Value) -> Value {
 fn observed<T: Show>(value: &Value) -> (Slot, Observation) {
     let row =
         Observation::from_receipt(serde_json::from_value::<Receipt<T>>(value.clone()).unwrap());
-    (Slot::Stage(T::STAGE), row)
+    (T::SLOT, row)
 }
 
 /// The typed writer's base receipt doubles as the transport test input.
@@ -80,16 +83,15 @@ fn outcome() -> Value {
 
 /// A complete set of observations from the currently supported producer states.
 fn full() -> Vec<(Slot, Observation)> {
-    let (_, queue) = observed::<LandingQueue>(&landing_queue());
     vec![
         observed::<Pick>(&wire(
             "picked",
-            json!({"wish":"sample:WISH","card_digest":"card","brief_digest":"brief","created":AT,"expires":AT,"start_given_by":"owner","reason":"picked for review"}),
+            json!({"items":[{"key":"sample:BUILD","revision":"before-claim"}],"wish":"sample:WISH","card_digest":"card","brief_digest":"brief","created":AT,"expires":AT,"start_given_by":"owner","reason":"picked for review"}),
         )),
         observed::<Admission>(&admission()),
         observed::<Write>(&written()),
         observed::<Vote>(&vote()),
-        (Slot::Queue, queue),
+        observed::<LandingQueue>(&landing_queue()),
         observed::<Install>(&install()),
         observed::<Outcome>(&outcome()),
     ]
@@ -101,13 +103,15 @@ fn run(records: Vec<(Slot, Observation)>) -> Run {
         id: "run-fixture".into(),
         computer: "fixture-node".into(),
         batch: None,
+        started: None,
+        gaps: BTreeMap::new(),
         receipts: records,
     }
 }
 
 #[test]
-fn a_full_batch_has_eight_steps_with_times() {
-    let rows = project([run(full())], NOW);
+fn a_full_batch_with_a_64_character_head_has_eight_steps_with_times() {
+    let rows = project([run(full())], REPO, NOW);
     let steps = &rows[0].steps;
     assert_eq!(steps.len(), 8);
     assert!(steps
@@ -117,6 +121,12 @@ fn a_full_batch_has_eight_steps_with_times() {
         steps[4].link.as_deref(),
         Some("https://github.com/example/sample/pull/42")
     );
+    assert!(steps[2].proofs[0].line.contains("stamp"));
+    assert!(steps[3].proofs[0].line.contains("accept"));
+    assert!(steps[5].proofs[0]
+        .line
+        .contains("contains the merge commit"));
+    assert!(steps[5].proofs[1].line.contains("goal passed"));
     assert_eq!(steps[6].proofs[0].line, "Goal passed");
     assert_eq!(steps[7].at, Some(NOW));
 }
@@ -136,7 +146,7 @@ fn released_admission(reason: Option<&str>) -> Vec<(Slot, Observation)> {
 #[test]
 fn admission_released_after_merge_is_done() {
     let reason = Some("landing merged");
-    let rows = project([run(released_admission(reason))], NOW);
+    let rows = project([run(released_admission(reason))], REPO, NOW);
     let step = &rows[0].steps[1];
     assert_eq!(step.state, Status::Done);
     assert_eq!(step.reason.as_deref(), reason);
@@ -151,7 +161,7 @@ fn admission_released_without_merge_is_broken() {
         "successful writer has no landing receipt after 48 hours",
         "writer ended before landing handoff",
     ] {
-        let rows = project([run(released_admission(Some(reason)))], NOW);
+        let rows = project([run(released_admission(Some(reason)))], REPO, NOW);
         let step = &rows[0].steps[1];
         assert_eq!(step.state, Status::Broken);
         assert_eq!(step.reason.as_deref(), Some(reason));
@@ -168,10 +178,11 @@ fn admission_released_without_merge_is_broken() {
 fn a_missing_record_is_shown_as_missing_and_cannot_close_a_batch() {
     let mut records = full();
     records.retain(|(slot, _)| !matches!(slot, Slot::Stage(Stage::Pick | Stage::Close)));
-    let rows = project([run(records)], NOW);
+    let rows = project([run(records)], REPO, NOW);
     for index in [0, 6] {
         assert_eq!(rows[0].steps[index].state, Status::Missing);
         assert_eq!(rows[0].steps[index].at, None);
+        assert_eq!(rows[0].steps[index].reason.as_deref(), Some(NOT_WRITTEN));
     }
     assert_eq!(rows[0].steps[4].state, Status::Done);
     assert_eq!(rows[0].steps[5].state, Status::Done);
@@ -194,7 +205,7 @@ fn a_successful_state_needs_its_corresponding_proof() {
     missing_goal["missing_goals"] = json!(["goal"]);
     records[6] = observed::<Outcome>(&missing_goal);
 
-    let rows = project([run(records)], NOW);
+    let rows = project([run(records)], REPO, NOW);
     for index in [2, 3, 5, 6] {
         let step = &rows[0].steps[index];
         assert_eq!(step.state, Status::Missing);
@@ -205,10 +216,10 @@ fn a_successful_state_needs_its_corresponding_proof() {
 
 #[test]
 fn a_batch_counts_once_on_its_writer_computer() {
-    let rows = project([run(full()), run(full())], NOW);
+    let rows = project([run(full()), run(full())], REPO, NOW);
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].computer, "fixture-node");
-    assert!(project([run(full())], NOW + 2 * 86_400 + 1).is_empty());
+    assert!(project([run(full())], REPO, NOW + 2 * 86_400 + 1).is_empty());
 }
 
 #[test]
@@ -217,13 +228,17 @@ fn a_waiting_step_names_its_reason() {
     let mut waiting = vote();
     waiting["state"] = json!("waiting");
     waiting["reason"] = json!("Waiting for a reviewing seat");
+    waiting["waiting"] = json!([{"seat":"fixture-seat","reason":"No capacity","next_try":AT}]);
     records[3] = observed::<Vote>(&waiting);
-    let rows = project([run(records)], NOW);
+    let rows = project([run(records)], REPO, NOW);
     assert_eq!(rows[0].steps[3].state, Status::Waiting);
     assert_eq!(
         rows[0].steps[3].reason.as_deref(),
         Some("Waiting for a reviewing seat")
     );
+    assert!(rows[0].steps[3].proofs[1]
+        .line
+        .contains("No capacity. Next try 2026-12-26T10:00:00"));
 }
 
 /// Only the owner-imported writer file is visible alongside the local controller receipts.
@@ -247,61 +262,56 @@ fn remote_files_require_the_authenticated_owner_and_the_controller_owns_outcome(
     )
     .unwrap();
     let read_runs = || read(state, "fixture-controller", &Default::default()).runs;
-    assert!(project(read_runs(), NOW).is_empty());
+    assert!(project(read_runs(), REPO, NOW).is_empty());
 
     let folder = state.join("run-lifecycle");
     fs::create_dir_all(&folder).unwrap();
     fs::write(
         folder.join("owner-projection.json"),
         json!({
-            "hosts":{"fixture-node":{"runs":{"run-fixture":base}}}
+            "hosts":{"fixture-node":{"current_at":NOW,"runs":{"run-fixture":base}}},
+            "retained_metadata":"x".repeat(9 * 1024 * 1024)
         })
         .to_string(),
     )
     .unwrap();
     let receipt = admission();
-    chain_record::import(
-        state,
-        "run-fixture",
-        "fixture-node",
-        Admission::FILE,
-        &receipt,
-        false,
-    )
-    .unwrap();
-    assert!(chain_record::import(
-        state,
-        "run-fixture",
-        "fixture-node",
-        Outcome::FILE,
-        &outcome(),
-        false
-    )
-    .is_err());
-    let rows = project(read_runs(), NOW);
+    let import = |owner| {
+        chain_record::import(
+            state,
+            "run-fixture",
+            owner,
+            Admission::FILE,
+            &receipt,
+            false,
+        )
+        .unwrap()
+    };
+    import("fixture-node");
+    let rows = project(read_runs(), REPO, NOW);
     assert_eq!(rows[0].steps[1].state, Status::Done);
     assert_eq!(rows[0].steps[2].state, Status::Missing);
     assert_eq!(rows[0].steps[4].state, Status::Done);
     assert_eq!(rows[0].steps[6].state, Status::Done);
 
     fs::remove_file(run.join("chain").join(Admission::FILE)).unwrap();
-    chain_record::import(
-        state,
-        "run-fixture",
-        "fixture-other",
-        Admission::FILE,
-        &receipt,
-        false,
-    )
-    .unwrap();
-    assert_eq!(project(read_runs(), NOW)[0].steps[1].state, Status::Missing);
+    import("fixture-other");
+    let stage = &project(read_runs(), REPO, NOW)[0].steps[1];
+    assert_eq!(stage.reason.as_deref(), Some(FOREIGN));
     let mut local = serde_json::from_value::<Receipt<Admission>>(receipt).unwrap();
     local.common.attempt = 2;
     chain_record::write(state, &local).unwrap();
     fs::remove_file(run.join("chain").join(Outcome::FILE)).unwrap();
-    let rows = project(read_runs(), NOW);
+    let rows = project(read_runs(), REPO, NOW);
     assert_eq!(rows[0].steps[1].state, Status::Missing);
     assert_eq!(rows[0].steps[6].state, Status::Missing);
+    fs::write(run.join("chain").join(Admission::FILE), "{").unwrap();
+    assert_eq!(
+        project(read_runs(), REPO, NOW)[0].steps[1]
+            .reason
+            .as_deref(),
+        Some(UNREADABLE)
+    );
 }
 
 #[test]
@@ -310,31 +320,22 @@ fn a_contradictory_attempt_or_old_head_does_not_prove_review() {
     let mut contradictory = vote();
     contradictory["reason"] = json!("different contents at the same attempt");
     differing[3] = observed::<Vote>(&contradictory);
-    let rows = project([run(full()), run(differing)], NOW);
+    let rows = project([run(full()), run(differing)], REPO, NOW);
     assert_eq!(rows[0].steps[3].state, Status::Missing);
 
-    let mut stale = full();
-    let mut write = written();
-    write["head"] = json!("b".repeat(40));
-    stale[2] = observed::<Write>(&write);
-    let rows = project([run(stale)], NOW);
-    assert_eq!(rows[0].steps[3].state, Status::Missing);
-    assert_eq!(rows[0].steps[4].state, Status::Missing);
-}
-
-/// A new headless write cannot reuse proof from the prior attempt.
-#[test]
-fn a_new_write_attempt_without_a_head_withholds_old_review_and_landing() {
-    let mut records = full();
-    let mut pending = written();
-    pending["attempt"] = json!(2);
-    pending["state"] = json!("saved");
-    pending["head"] = json!("");
-    records.push(observed::<Write>(&pending));
-    let rows = project([run(records)], NOW);
-    assert_eq!(rows[0].steps[2].state, Status::Running);
-    assert_eq!(rows[0].steps[3].state, Status::Missing);
-    assert_eq!(rows[0].steps[4].state, Status::Missing);
+    for head in ["", &"b".repeat(40)] {
+        let mut records = full();
+        let mut write = written();
+        write["head"] = json!(head);
+        write["attempt"] = json!(2);
+        write["state"] = json!("saved");
+        records.push(observed::<Write>(&write));
+        let rows = project([run(records)], REPO, NOW);
+        assert_eq!(rows[0].steps[2].state, Status::Running);
+        assert!(rows[0].steps[3..7]
+            .iter()
+            .all(|step| step.state == Status::Missing));
+    }
 }
 
 #[test]
@@ -349,8 +350,7 @@ fn batches_needing_attention_precede_newer_finished_batches() {
         Run {
             id: run_id,
             computer: "fixture-node".into(),
-            batch: None,
-            receipts: vec![observed::<Vote>(&record)],
+            ..run(vec![observed::<Vote>(&record)])
         }
     };
     let rows = project(
@@ -359,6 +359,7 @@ fn batches_needing_attention_precede_newer_finished_batches() {
             one_fault("waiting", "waiting"),
             one_fault("broken", "broken"),
         ],
+        REPO,
         NOW,
     );
     assert_eq!(
@@ -376,6 +377,6 @@ fn a_new_activation_supersedes_the_failed_watch_on_its_computer() {
     failed["answers"]["goal"] = json!("failed");
     current["entries"].as_array_mut().unwrap().insert(0, failed);
     records[5] = observed::<Install>(&current);
-    let rows = project([run(records)], NOW);
+    let rows = project([run(records)], REPO, NOW);
     assert_eq!(rows[0].steps[5].state, Status::Done);
 }

@@ -9,13 +9,13 @@ const at = 1_800_000_000
 const pull = "https://github.com/example/sample/pull/42"
 
 /** Render the same data the fixture browser receives. */
-function batch(state: "done" | "waiting" | "broken", reason: string | null, link = pull) {
+function batch(state: "done" | "waiting" | "broken", reason: string | null, link = pull, focus = "review") {
   const data = readBatches({ schema: 1, generated_at: at, batches: [{
     id: "pick-fixture", computer: "fixture-node", items: ["sample:BUILD"], updated_at: at,
     steps: BATCH_STEPS.map((step) => {
-      const status = step === "review" ? state : step === "land" && state !== "done" ? "missing" : "done"
+      const status = step === focus ? state : step === "land" && state !== "done" ? "missing" : "done"
       return { step, state: status, at: status === "missing" ? null : at,
-        reason: step === "review" ? reason : null, link: step === "land" ? link : null }
+        reason: step === focus ? reason : null, link: step === "land" ? link : null }
     }),
   }] })
   return renderToStaticMarkup(createElement(BatchList, { batches: { ok: true, data } }))
@@ -38,9 +38,12 @@ test("a waiting batch renders a stored reason and a distinct missing step", () =
 })
 
 test("a broken batch renders the program reason", () => {
-  const view = batch("broken", "Failed to reserve a seat")
-  expect(view).toContain(">Broken<")
-  expect(view).toContain(">Failed to reserve a seat<")
+  for (const stage of ["review", "install", "close"]) {
+    const view = batch("broken", "Recorded failure reason", pull, stage)
+    expect(view).toContain(">Broken<")
+    expect(view).toContain(">First broken stage<")
+    expect(view).toContain(">Recorded failure reason<")
+  }
 })
 
 test("an untrusted proof link is not rendered", () => {
@@ -49,7 +52,7 @@ test("an untrusted proof link is not rendered", () => {
 })
 
 test("a refused batch file has no section while a server error remains visible", async () => {
-  for (const status of [401, 403, 500]) {
+  for (const status of [401, 403, 404, 500]) {
     const batches = await loadFile("./batches.json", readBatches, async () => new Response(null, { status }))
     const view = renderToStaticMarkup(createElement(BatchList, { batches }))
     if (status === 500) expect(view).toContain("The batch records could not be read.")

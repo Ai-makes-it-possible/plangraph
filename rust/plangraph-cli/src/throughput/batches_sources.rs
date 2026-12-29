@@ -1,21 +1,27 @@
 //! Bind receipt reads to the writer and to controller-owned facts.
+use super::super::runs::seconds;
 use super::{
     steps::{Observation, Show},
-    BatchIdentity, Run, Slot,
+    BatchIdentity, Run, Slot, FOREIGN, UNREADABLE,
 };
 use pg_worker_core::{
     hosts::names::{host_id, same_host, KnownNames},
     run::{
         chain_record::{
-            self, Admission, Install, Landing, LandingQueue, Outcome, Pick, Vote, Write,
+            self, Admission, ForeignOwner, Install, Landing, LandingQueue, Outcome, Pick, Vote,
+            Write,
         },
         record::{valid_item_key, valid_run_id},
         record_file::{self, ReadError},
         review_signal::is_origin_copy,
     },
 };
+use serde::Deserialize;
 use serde_json::Value;
 use std::{collections::BTreeMap, fs, io, path::Path};
+
+// The daemon projection contains retained runs across the fleet, unlike one run record.
+const PROJECTION_LIMIT: u64 = 64 * 1024 * 1024;
 
 pub(crate) struct RunSources {
     pub runs: Vec<Run>,
@@ -29,161 +35,194 @@ pub(crate) struct UnmatchedRun {
     pub started: i64,
 }
 
-/// Read retained writers and the authenticated owner snapshot, recording incomplete sources.
+#[derive(Default, Deserialize)]
+struct Snapshot {
+    hosts: BTreeMap<String, Owner>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Owner {
+    runs: BTreeMap<String, Value>,
+    current_at: Option<i64>,
+}
+
+/// Read retained writers and report incomplete local or remote sources.
 pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> RunSources {
     let mut problems = Vec::new();
     let mut unmatched = Vec::new();
-    let snapshot = match record_file::read_json(&state.join("run-lifecycle/owner-projection.json"))
-    {
-        Ok(snapshot)
-            if snapshot["hosts"]
-                .as_object()
-                .is_some_and(|hosts| hosts.values().all(|owner| owner["runs"].is_object())) =>
-        {
-            snapshot
-        }
-        result => {
-            problems.push(if matches!(result, Err(ReadError::Missing)) {
-                "Remote batch records are unavailable: owner-projection.json is missing."
-            } else {
-                "Remote batch records are unavailable: owner-projection.json is unreadable or invalid."
-            });
-            Value::Null
-        }
-    };
-    let remote = remote(&snapshot);
+    let snapshot = snapshot(state, &mut problems);
+    let mut remote = remote(&snapshot);
     let local = host_id(local_computer, known);
     let matches_local = |name: &str| name == "local" || same_host(name, &local, known);
-    let mut runs = BTreeMap::new();
-    match fs::read_dir(state.join("runs")) {
-        Ok(entries) => {
-            for entry in entries.flatten() {
-                let Some(id) = entry
-                    .file_name()
-                    .to_str()
-                    .filter(|id| valid_run_id(id))
-                    .map(str::to_owned)
-                else {
-                    continue;
-                };
-                if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-                    continue;
-                }
-                let path = entry.path();
-                let Ok(base) = record_file::read_json(&path.join("record.json")) else {
-                    continue;
-                };
-                if base["run_id"] != id || is_origin_copy(&base) {
-                    continue;
-                }
-                let name = base["host"].as_str().unwrap_or_default();
-                let (computer, receipts) = if matches_local(name) {
-                    let receipts = receipts(state, &id, None, &local, matches_local);
-                    (local.clone(), receipts)
-                } else {
-                    if remote.contains_key(id.as_str()) {
-                        continue;
-                    }
-                    let computer = if label(name, 63) { name } else { "" }.to_owned();
-                    if let (Some(repo), Some(started)) = (
-                        base["repository"].as_str(),
-                        super::super::runs::seconds(&base["started"]),
-                    ) {
-                        unmatched.push(UnmatchedRun {
-                            computer: computer.clone(),
-                            repository: repo.into(),
-                            started,
-                        });
-                    }
-                    (computer, Vec::new())
-                };
-                runs.insert(
-                    id.clone(),
-                    Run {
-                        id,
-                        computer,
-                        batch: identity(&base),
-                        receipts,
-                    },
-                );
+    let entries = fs::read_dir(state.join("runs"));
+    if entries
+        .as_ref()
+        .is_err_and(|e| e.kind() != io::ErrorKind::NotFound)
+    {
+        problems.push("Local batch records could not be read.");
+    }
+    let mut runs = Vec::new();
+    for (id, base) in entries
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(local_record)
+    {
+        let name = base["host"].as_str().unwrap_or_default();
+        let started = seconds(&base["started"]);
+        let (computer, (receipts, gaps)) = if matches_local(name) {
+            remote.remove(id.as_str());
+            (
+                local.clone(),
+                receipts(state, &id, None, &local, matches_local),
+            )
+        } else {
+            if remote.contains_key(id.as_str()) {
+                continue;
             }
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(_) => problems.push("Local batch records could not be read."),
+            let computer = if label(name, 63) { name } else { "" }.to_owned();
+            if let (Some(repo), Some(started)) = (base["repository"].as_str(), started) {
+                unmatched.push(UnmatchedRun {
+                    computer: computer.clone(),
+                    repository: repo.into(),
+                    started,
+                });
+            }
+            let gaps = super::Stage::ALL[..7]
+                .iter()
+                .map(|stage| (Slot::Stage(*stage), FOREIGN))
+                .collect();
+            (computer, (Vec::new(), gaps))
+        };
+        runs.push(Run {
+            id,
+            computer,
+            batch: identity(&base),
+            started,
+            receipts,
+            gaps,
+        });
     }
     for (id, (host, base)) in remote {
-        // A retained writer record takes precedence over a fetched copy of it.
-        runs.entry(id.to_owned()).or_insert_with(|| {
-            let receipts = receipts(state, id, Some(host), host, |name| {
-                same_host(name, host, known)
-            });
-            Run {
-                id: id.into(),
-                computer: host.into(),
-                batch: identity(base),
-                receipts,
-            }
+        let (receipts, gaps) = receipts(state, id, Some(host), host, |name| {
+            same_host(name, host, known)
+        });
+        runs.push(Run {
+            id: id.into(),
+            computer: host.into(),
+            batch: identity(base),
+            started: seconds(&base["started"]),
+            receipts,
+            gaps,
         });
     }
     RunSources {
-        runs: runs.into_values().collect(),
+        runs,
         problems,
         unmatched,
     }
 }
 
-/// Use the producer's reader for each step and admit remote writer data only from its owner.
+/// Read a real run directory and skip origin copies in the retained local records.
+fn local_record(entry: fs::DirEntry) -> Option<(String, Value)> {
+    let name = entry.file_name();
+    let id = name.to_str().filter(|id| valid_run_id(id))?;
+    if !entry.file_type().ok()?.is_dir() {
+        return None;
+    }
+    let base = record_file::read_json(&entry.path().join("record.json")).ok()?;
+    (base["run_id"] == id && !is_origin_copy(&base)).then(|| (id.into(), base))
+}
+
+/// Read the fleet projection within its own limit and report any unfinished poll.
+fn snapshot(state: &Path, problems: &mut Vec<&'static str>) -> Snapshot {
+    let path = state.join("run-lifecycle/owner-projection.json");
+    match record_file::read_bytes_with_limit(&path, PROJECTION_LIMIT).and_then(|bytes| {
+        serde_json::from_slice::<Snapshot>(&bytes).map_err(|_| ReadError::Invalid)
+    }) {
+        Ok(snapshot) => {
+            if snapshot.error.is_some()
+                || snapshot
+                    .hosts
+                    .values()
+                    .any(|host| host.current_at.is_none())
+            {
+                problems.push("Remote batch evidence may be stale: owner-projection.json did not finish polling every host.");
+            }
+            snapshot
+        }
+        Err(error) => {
+            problems.push(match error {
+                ReadError::Missing => "Remote batch records are unavailable: owner-projection.json is missing.",
+                ReadError::Invalid => "Remote batch records are unavailable: owner-projection.json is unreadable or invalid.",
+            });
+            Snapshot::default()
+        }
+    }
+}
+
+type Receipts = (Vec<(Slot, Observation)>, BTreeMap<Slot, &'static str>);
+
+/// Collect the receipt or the read fault for each writer and controller slot.
 fn receipts(
     state: &Path,
     run: &str,
     owner: Option<&str>,
     computer: &str,
     matches: impl Fn(&str) -> bool,
-) -> Vec<(Slot, Observation)> {
-    let writer = Writer { state, run, owner };
-    let controller = Writer {
-        owner: None,
-        ..writer
-    };
-    let mut rows: Vec<_> = [
-        writer.read::<Pick>(),
-        writer.read::<Admission>(),
-        writer.read::<Write>(),
-        writer.read::<Vote>(),
-        writer.read::<Landing>(),
-        writer.read::<Install>(),
-        controller.read::<Outcome>(),
-    ]
-    .into_iter()
-    .flatten()
-    .map(|mut row| {
-        if let Some(name) = row.writer.as_mut().filter(|name| matches(name)) {
-            computer.clone_into(name);
+) -> Receipts {
+    let rows = [
+        read_step::<Pick>(state, run, owner),
+        read_step::<Admission>(state, run, owner),
+        read_step::<Write>(state, run, owner),
+        read_step::<Vote>(state, run, owner),
+        read_step::<Landing>(state, run, owner),
+        read_step::<Install>(state, run, owner),
+        read_step::<Outcome>(state, run, None),
+        read_step::<LandingQueue>(state, run, None),
+    ];
+    let (mut receipts, mut gaps) = Receipts::default();
+    for (slot, result) in rows {
+        match result {
+            Ok(Some(mut row)) => {
+                if let Some(name) = row.writer.as_mut().filter(|name| matches(name)) {
+                    computer.clone_into(name);
+                }
+                receipts.push((slot, row));
+            }
+            Ok(None) => {}
+            Err(reason) => {
+                gaps.insert(slot, reason);
+            }
         }
-        (Slot::Stage(row.milestone.step), row)
-    })
-    .collect();
-    if let Some(row) = controller.read::<LandingQueue>() {
-        rows.push((Slot::Queue, row));
     }
-    rows
+    (receipts, gaps)
 }
 
-struct Writer<'a> {
-    state: &'a Path,
-    run: &'a str,
-    owner: Option<&'a str>,
-}
-
-impl Writer<'_> {
-    /// Read a typed receipt from the local producer or through the owner transport.
-    fn read<T: Show>(&self) -> Option<Observation> {
-        let receipt = match self.owner {
-            Some(owner) => chain_record::read_fetched(self.state, self.run, owner),
-            None => chain_record::read(self.state, self.run),
-        };
-        receipt.ok().flatten().map(Observation::from_receipt::<T>)
-    }
+/// Read a typed step from the writer or from the controller that owns its receipt.
+fn read_step<T: Show>(
+    state: &Path,
+    run: &str,
+    owner: Option<&str>,
+) -> (Slot, Result<Option<Observation>, &'static str>) {
+    let receipt = match owner {
+        Some(owner) => chain_record::read_fetched::<T>(state, run, owner),
+        None => chain_record::read(state, run),
+    };
+    let result = receipt
+        .map(|row| row.map(Observation::from_receipt))
+        .map_err(|error| {
+            if error
+                .get_ref()
+                .is_some_and(|cause| cause.is::<ForeignOwner>())
+            {
+                FOREIGN
+            } else {
+                UNREADABLE
+            }
+        });
+    (T::SLOT, result)
 }
 
 /// Retain bounded labels suitable for a public batch or computer name.
@@ -196,13 +235,13 @@ fn label(text: &str, limit: usize) -> bool {
 }
 
 /// A remote receipt's provenance is the authenticated host map, never a host field in a local copy.
-fn remote(snapshot: &Value) -> BTreeMap<&str, (&str, &Value)> {
+fn remote(snapshot: &Snapshot) -> BTreeMap<&str, (&str, &Value)> {
     let mut by_id = BTreeMap::new();
-    for (host, owner) in snapshot["hosts"].as_object().into_iter().flatten() {
+    for (host, owner) in &snapshot.hosts {
         if !label(host, 63) {
             continue;
         }
-        for (id, row) in owner["runs"].as_object().into_iter().flatten() {
+        for (id, row) in &owner.runs {
             if valid_run_id(id) && row["run_id"] == *id && !is_origin_copy(row) {
                 by_id
                     .entry(id.as_str())
@@ -222,7 +261,7 @@ fn identity(row: &Value) -> Option<BatchIdentity> {
     let id = row["batch_id"]
         .as_str()
         .or_else(|| row["pick_id"].as_str())?;
-    let repo = row["repository"].as_str()?;
+    let repo = row["repository"].as_str()?.to_ascii_lowercase();
     let items = row["item_keys"]
         .as_array()?
         .iter()
@@ -234,8 +273,8 @@ fn identity(row: &Value) -> Option<BatchIdentity> {
         .collect::<Option<Vec<_>>>()?;
     (label(id, 128) && !items.is_empty()).then_some(BatchIdentity {
         id: id.into(),
-        repo: repo.into(),
+        repo,
         items,
-        at: super::super::runs::seconds(&row["started"])?,
+        at: seconds(&row["started"])?,
     })
 }

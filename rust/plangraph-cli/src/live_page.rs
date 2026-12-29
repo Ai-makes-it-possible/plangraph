@@ -14,9 +14,6 @@ mod state;
 #[path = "live_page/web.rs"]
 mod web;
 #[cfg(unix)]
-#[path = "live_page/web_alerts.rs"]
-mod web_alerts;
-#[cfg(unix)]
 #[path = "live_page/web_batches.rs"]
 mod web_batches;
 #[cfg(unix)]
@@ -175,41 +172,24 @@ fn deliver_incident(
     key: &str,
     message: &str,
 ) -> Result<(), String> {
-    deliver_incident_to_target(env, key, message, false)
-}
-
-/// Report to an open owner or request a regression against a completed pipeline item.
-fn deliver_incident_to_target(
-    env: &BTreeMap<String, String>,
-    key: &str,
-    message: &str,
-    allow_regression: bool,
-) -> Result<(), String> {
     use crate::ci_watch::keeper::{http, SliceKeeper};
     let mut keeper = http(env)?;
     let item = keeper.show(key)?.ok_or("keeper alarm item was not found")?;
-    deliver_to_item(&item, message, allow_regression, || {
-        keeper.incident(key, message)
-    })
-}
-
-/// Keep the existing live-page alarm on open items and permit pipeline regressions.
-fn deliver_to_item(
-    item: &Value,
-    message: &str,
-    allow_regression: bool,
-    send: impl FnOnce() -> Result<(), String>,
-) -> Result<(), String> {
     let delivered = item["incidents"]
         .as_array()
         .is_some_and(|rows| rows.iter().any(|row| row["text"].as_str() == Some(message)));
     if delivered {
         return Ok(());
     }
-    if item["state"] == "cancelled" || item["state"] == "done" && !allow_regression {
+    if item["state"]
+        .as_str()
+        .is_some_and(|status| matches!(status, "done" | "cancelled"))
+    {
         return Err("keeper alarm item is closed".into());
     }
-    send().map_err(|_| "keeper rejected or could not confirm the incident".into())
+    keeper
+        .incident(key, message)
+        .map_err(|_| "keeper rejected or could not confirm the incident".into())
 }
 
 /// Deadline inherited from the live-page deployment contract.
@@ -275,7 +255,7 @@ pub fn run(args: &[String]) -> i32 {
         let withdraw = || {
             if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
                 if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
-                    eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+                    eprintln!("live-page: warning: kept private files were not withdrawn: {error}");
                 }
             }
         };

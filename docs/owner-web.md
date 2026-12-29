@@ -66,7 +66,7 @@ and writes nothing. The service gives a reader no content of an item; that comes
 The published files are served outside the service. The publisher writes files of each reader
 (`deploy/README.md`), but a web server must choose them by the signed-in name and refuse everything else
 (`docs/specs/WEB-LOGIN-AND-USER-PROFILES.md`, "Hand-over"). Until it does, let no reader through to the page.
-The web container serves `batches.json` only to the owner because it carries fleet and project evidence.
+Enable `batches.json` only after the web container is configured to restrict it to the owner. Now leaves out the batch section when publication is off.
 
 ## Settings requests
 

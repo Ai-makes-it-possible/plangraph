@@ -248,7 +248,7 @@ fn nonblank(text: &str) -> bool {
 }
 
 /// A chain commit pin is a full lowercase Git object ID.
-fn commit_id(value: &str) -> bool {
+pub fn commit_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
@@ -296,12 +296,14 @@ fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
 
 /// Resolve a chain file using the run directory shared by every step producer.
 fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
-    let dir = record::run_dir(state, run)
-        .map_err(io::Error::other)?
-        .join("chain");
-    if let Ok(meta) = fs::symlink_metadata(&dir) {
-        if !meta.is_dir() {
-            return Err(io::Error::other("chain path is not a directory"));
+    let parent = record::run_dir(state, run).map_err(io::Error::other)?;
+    let dir = parent.join("chain");
+    for path in [&parent, &dir] {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => return Err(io::Error::other("run or chain path is not a directory")),
         }
     }
     Ok(dir)
@@ -380,7 +382,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
 
 #[path = "chain_record_transport.rs"]
 mod transport;
-pub use transport::{import, owned, read, read_fetched};
+pub use transport::{import, owned, read, read_fetched, ForeignOwner};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

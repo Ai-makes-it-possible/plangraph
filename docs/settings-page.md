@@ -56,7 +56,7 @@ Every text of the document passes the mask of `agents.json`: the computer's priv
 redactor. When the list is unreadable, the publisher removes `settings.json` from every release
 that still holds one. The data collection step also reports why it left the file out. The publisher checks before
 publication and again if it fails, so a word list lost during a failed render also triggers
-withdrawal. The removal touches only real release folders and follows no link. An empty list is a list.
+withdrawal. The catalogue includes the owner batch publication switch. Batch data is withdrawn with settings. The removal touches only real release folders and follows no link. An empty list is a list.
 
 A project or computer name is masked before it is put into a name or an id, so an anchored word finds it, and
 each name of a list is masked by itself. A computer name that is a host address is shown as `hidden`.
