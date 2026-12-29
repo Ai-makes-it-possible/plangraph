@@ -42,7 +42,7 @@ export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?:
     const range = span === "1" && bounds && bounds.to > data.today ? bounds : pageRange(data.charts, data.today, span, from, to)
     const charts = resourceCharts(data.charts, history, range, wantsHistory && !!historyFile)
     const view = telemetryView(charts, { project, computer, model }, grouping, range, data.today,
-      (series) => diskDetails(agents, history, series))
+      (series) => diskDetails(agents, history, series), data.charts, agents?.hosts.map(({ host }) => host))
     return { range, view }
   }, [data, project, computer, model, grouping, span, from, to, wantsHistory, history, historyFile, agents])
 

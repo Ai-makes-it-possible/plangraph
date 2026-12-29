@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs"
 import { describe, expect, test } from "vitest"
 import { readAgents } from "@/data/agents"
+import { formats } from "@/lib/locale"
+import { hostMetrics } from "@/pages/ResourceHistory"
 import { readPlan } from "@/data/plan"
 import { indexItems } from "./details"
 import { hostCards, meters, reasonWords, stateWords } from "./now"
@@ -138,4 +140,16 @@ describe("host cards", () => {
     expect(reasonWords(null)).toBe("No reason is given.")
     expect(stateWords("blocked")).toBe("Blocked")
   })
+})
+
+test("a disk summary distinguishes an exhausted allowance from an absent allowance", () => {
+  const disk = (allowed: number | null) => {
+    const agents = readAgents({ hosts: [{ host: "Alder", readable: true, agents: [],
+      resources: { disk_gb: { used: 20, total: 100, allowed } },
+    }] })
+    const card = hostCards(agents, [], index)[0]!
+    return hostMetrics(card, undefined, formats("en")).metrics[2]
+  }
+  expect(disk(0)).toMatchObject({ compact: "20 of 0 GiB", share: 1, capacityScale: false })
+  expect(disk(null)).toMatchObject({ compact: "20 of 100 GiB", share: 0.2, capacityScale: true })
 })

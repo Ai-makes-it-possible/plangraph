@@ -1,4 +1,4 @@
-import { Trend } from "@/components/Trend"
+import { Trend, TrendSwatch } from "@/components/Trend"
 import { observedRange, type HostHistory } from "@/data/resourceHistory"
 import { BYTES_PER_GIB, compactStorage, GIB } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
@@ -20,9 +20,9 @@ export function hostMetrics(card: HostCard, history: HostHistory | undefined, { 
   if (!card.disks?.length) {
     const free = card.load.diskFreeBytes
     const { used, total, allowed } = card.resources?.diskGb ?? {}
-    const capacityScale = total != null && total > 0 && (allowed == null || allowed <= 0 || total <= allowed)
+    const capacityScale = total != null && total > 0 && (allowed == null || total <= allowed)
     const limit = capacityScale ? total : allowed
-    const share = used != null && limit != null && limit > 0 ? Math.min(1, used / limit) : null
+    const share = used == null || limit == null ? null : limit === 0 ? Number(used > 0) : Math.min(1, used / limit)
     const compact = capacityScale && used != null ? compactStorage(used, total, storageNumber) : disk?.compact
     metrics.push({ label: "Disk", text: free === null ? "not measured" : `${compactStorage(free / BYTES_PER_GIB, null, storageNumber)} free`,
       ...disk, compact, share, capacityScale, colour: diskColour(0), values: [], unit: GIB })
@@ -53,7 +53,7 @@ export function ResourceHistory({ metrics }: { metrics: Metric[] }) {
           <div key={label} data-testid={disk ? "disk" : undefined} className="grid min-h-10 grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-2 border-b py-1 last:border-b-0">
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-1 text-xs font-medium" title={label}>
-                <span {...metricInk(colour)} className={`h-0 w-3 shrink-0 border-t-2 border-current ${colour.dash ? "border-dashed" : ""}`} aria-hidden />
+                <TrendSwatch colour={colour} />
                 <span className="truncate">{label}</span>
               </div>
               <p className={`pl-4 text-xs tabular-nums wrap-anywhere ${warn ? "font-semibold text-warn" : "text-muted-foreground"}`}>{value}</p>
