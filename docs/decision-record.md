@@ -180,12 +180,26 @@ With a backlog and a Git decision log near the 64 MiB limit, the shadow
 decision feed can spend its 20-second deadline rereading and reparsing the log
 on every scan without advancing its bookmark.
 
+Carry-forward keeps the full base and each saved row. If an import refuses
+changed bytes, keep the source on `log` and pause writes during repair. List each
+changed or missing line and each repeated occurrence in the repair pull request,
+with its commit, affected row or line and proposed disposition. Get the operator's
+disposition for existing row edits, restore the preserved bytes and record approved
+effects as new rows. Land the repair and verify a fresh import before enabling the
+log-edit refusal or selecting `keeper`.
+
 The Keeper and every Rust reader that parses the stored decision document refuse
 it if a code fence is left open. Imports validate the whole document before
 publication, and new ledger entries are single-line table rows. Repair is one
 operation planned by the operator with the router. First stop decision writers
-and take a copy of the current database. Keep every row written after the backup
-selected for repair, with its `id`, `seq`, `line`, `kind` and `recorded_by`. Refer
-any row whose author is in doubt to the operator. The next decision number must
-exceed the highest number ever issued. The Keeper and all clients switch the
-decision source together.
+and take a copy of the current database. Save every row written after the backup
+selected for repair, with its `id`, `seq`, `line`, `kind` and `recorded_by`.
+Every saved row stays in the repaired log unless the operator decides otherwise.
+A row that withdraws, supersedes, corrects or replaces another is never left out
+unless that retirement is recorded again before writers resume. The operator
+decides on every saved row without verified router authorship before it enters the
+protected log. A reinserted row counts as protected-log history, and the
+`recorded_by` of a `carried` row names its importer. Save the highest decision
+number ever issued and the highest `decision_imports.next_id`, and have the router
+run `decision import --next N` with `N` above both values. The Keeper and all
+clients switch the decision source together.
