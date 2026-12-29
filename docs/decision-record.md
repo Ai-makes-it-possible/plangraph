@@ -176,6 +176,10 @@ Run one collector scan before downgrading to a binary that expects Git bookmarks
 Remove `decision_source` and the `[keeper.decision_rollback]` table from each
 `site.toml` before starting an older program that predates those settings.
 
+With a backlog and a Git decision log near the 64 MiB limit, the shadow
+decision feed can spend its 20-second deadline rereading and reparsing the log
+on every scan without advancing its bookmark.
+
 Carry-forward keeps the full base and each saved row. If an import refuses
 changed bytes, keep the source on `log` and pause writes during repair. List each
 changed or missing line and each repeated occurrence in the repair pull request,
@@ -191,20 +195,32 @@ later rows before restoring the backup or changing sources.
    From the running Keeper on `keeper`, save the `seq` and `line` values returned
    by `GET /v1/decision_document?since=N` with full decision visibility. If Keeper
    no longer starts, read `seq` and `line` from `decision_rows` in the current
-   database for rows with `seq > N`. Save the decision ID reservations, including
-   the highest `next_id` in the current database's `decision_imports`.
+   database for rows with `seq > N`. In both cases, save `kind` and `recorded_by`
+   for those rows from `decision_rows`. Use the recorded principal's role to
+   identify native router rows. For a `carried` row, `recorded_by` identifies the
+   importer. Save the decision ID reservations, including the highest `next_id`
+   in the current database's `decision_imports`.
 2. Restore the verified backup under an operator-approved recovery plan that
    accounts for other Keeper state written since the backup. Repair the protected
-   log, preserving the backed-up decision document if it has an import. Insert
-   the saved lines verbatim, highest sequence first, before older Keeper rows.
+   log, preserving the backed-up decision document if it has an import. The
+   import stores newly recovered lines as `carried` rows or as full-base lines,
+   which drops their original ledger provenance. Have the operator decide
+   whether to include each saved row without verified router authorship before
+   it enters the protected log. Insert the saved lines selected for recovery
+   verbatim, highest sequence first, before older Keeper rows.
    The ledger inserts rows after the first `|---` line in its full base, or after
    the last base line if there is no separator. With writes paused, remove the
    log-edit refusal and land the repaired log on protected main before selecting
    `log` or running `decision import`. Startup on `log` requires a valid protected
    log with matching stored rows when the restored database has ledger rows.
-3. Start Keeper on `log`. If the backup predates migration 31, use the protected
+3. Set `"decision_source": "log"` in the Keeper configuration and
+   `decision_source = "log"` under `[keeper]` in every client's `site.toml`, then
+   start the Keeper. If the backup predates migration 31, use the protected
    migration GO to install the ledger schema. Preview and apply `decision import`
-   with `--commit` set to the repaired protected tip. Use the router's `--next`
+   with `--commit` set to the current protected main tip. Use the router's `--next`
    option for any saved reservation floor above the log and remote reservations.
-   Verify the imported bytes against the protected log and re-enable the
-   log-edit refusal before selecting `keeper`.
+4. Verify the imported bytes against the protected log and re-enable the
+   log-edit refusal. Switch the Keeper configuration and every client's
+   `site.toml` back to `keeper`. Have the authenticated router re-record any saved
+   GO that is still needed as a new `kind = "go"` row through
+   `POST /v1/decision_rows`.
