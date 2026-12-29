@@ -510,7 +510,8 @@ fn run() -> i32 {
             return 2;
         }
     };
-    let (code, rows) = setup::run_selected(&home, setup::MANIFEST, mode, component);
+    let (code, rows) =
+        setup::run_selected_with_env(&home, setup::MANIFEST, mode, component, &effective);
     for row in rows {
         println!("{row}");
     }

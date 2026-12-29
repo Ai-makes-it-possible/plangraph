@@ -61,7 +61,7 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
     match name.as_str() {
         "serve" => {
             let file = match flags {
-                [] => crate::paths::config_from_env(home, env).join("owner-web.toml"),
+                [] => Config::settings_path(home, env),
                 [flag, file] if flag == "--config" => PathBuf::from(file),
                 _ => return Err(usage()),
             };

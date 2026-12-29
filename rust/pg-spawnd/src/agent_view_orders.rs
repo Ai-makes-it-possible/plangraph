@@ -38,59 +38,56 @@ pub(super) fn from_file(path: &Path) -> Option<&'static str> {
 
 /// Read the same bounded prefix of an inline order.
 pub(super) fn from_prompt(prompt: &str) -> Option<&'static str> {
+    let mut lines = prompt.split_inclusive('\n').take(LINES);
+    let first = lines.next()?;
     let mut bytes = 0;
+    let mut header = first.trim().trim_start_matches('\u{feff}') == "---";
+    let mut skill = None;
     let mut found = None;
-    for line in prompt.split_inclusive('\n').take(LINES) {
+    for (index, line) in std::iter::once(first).chain(lines).enumerate() {
         bytes += line.len();
         if bytes > BYTES {
             return None;
         }
-        found = found.or_else(|| declared(line));
+        if header {
+            let line = line.trim();
+            if index > 0 && line == "---" {
+                header = false;
+                found = skill;
+            } else if let Some(name) = line.strip_prefix("name: ") {
+                skill = match name {
+                    "batch-writer" => public_role("writer"),
+                    "implement" | "review" | "research" => public_role(name),
+                    _ => None,
+                };
+            }
+        } else {
+            found = found.or_else(|| declared(line));
+        }
     }
     found
 }
 
-/// Only a role declaration or an exact role skill name identifies the order.
+/// Read the role assigned by a direct opening sentence.
 fn declared(line: &str) -> Option<&'static str> {
-    let line = line
-        .trim_end()
-        .trim_start_matches([' ', '\t', '\u{feff}', '>', '*', '#']);
-    let skill_role = |name| match name {
-        "batch-writer" => public_role("writer"),
-        "implement" | "review" | "research" => public_role(name),
-        _ => None,
+    let line = line.trim().trim_start_matches('\u{feff}');
+    let words = line.strip_prefix("You are ")?;
+    let mut words = words
+        .split(|c: char| !c.is_ascii_alphabetic())
+        .filter(|word| !word.is_empty());
+    let role = match words.next()? {
+        "a" | "an" | "the" => words.next()?,
+        role => role,
     };
-    if let Some(name) = line.strip_prefix("name: ").and_then(skill_role) {
-        return Some(name);
-    }
-    if let Some(words) = line.strip_prefix("You are ") {
-        let mut words = words
-            .split(|c: char| !c.is_ascii_alphabetic())
-            .filter(|word| !word.is_empty());
-        let role = match words.next()? {
-            "a" | "an" | "the" => words.next()?,
-            role => role,
-        };
-        let role = match (role, words.next()) {
-            ("batch", Some("writer")) => "writer",
-            ("test", Some("agent")) => "tester",
-            ("build", Some("agent")) => "builder",
-            (
-                role
-                @ ("writer" | "reviewer" | "tester" | "builder" | "coordinator" | "researcher"),
-                _,
-            ) => role,
-            _ => return None,
-        };
-        if let Some(role) = public_role(role) {
-            return Some(role);
-        }
-    }
-    line.split(|c: char| !(c.is_ascii_alphanumeric() || "/._-".contains(c)))
-        .filter_map(|word| {
-            word.strip_prefix("skills/")
-                .or_else(|| word.strip_prefix("./skills/"))
-        })
-        .map(|name| name.trim_end_matches('/').trim_end_matches("/SKILL.md"))
-        .find_map(skill_role)
+    let role = match (role, words.next()) {
+        ("batch", Some("writer")) => "writer",
+        ("test", Some("agent")) => "tester",
+        ("build", Some("agent")) => "builder",
+        (
+            role @ ("writer" | "reviewer" | "tester" | "builder" | "coordinator" | "researcher"),
+            _,
+        ) => role,
+        _ => return None,
+    };
+    public_role(role)
 }

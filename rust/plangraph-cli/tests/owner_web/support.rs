@@ -1,5 +1,6 @@
 //! The service on a socket in a temporary folder before the stub keeper, and a client that
 //! writes each header itself.
+use super::kept_parts::Service;
 pub use super::stub::Fault;
 use super::stub::{answer_keeper, two_choices, Keeper, TOKEN};
 use plangraph_cli::owner_web::{bind, question_digest, serve, Config};
@@ -10,7 +11,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const HOST: &str = "plan.example.invalid";
 pub const ORIGIN: &str = "https://plan.example.invalid";
@@ -100,6 +101,28 @@ impl Web {
 
     pub fn url(&self) -> &str {
         &self.url
+    }
+
+    /// Start the notice service and capture the diagnostics before its first delivery round.
+    pub fn notice_instance(&self, pass: &Path) -> (Service, String) {
+        let dir = self.dir.path();
+        let socket = dir.join("notices.sock");
+        let config = dir.join("notices.toml");
+        let settings = format!("pass_dir = \"{}\"\n", pass.display());
+        let text = settings + &config_text(dir, self.url(), &socket, "[\"demo\"]");
+        std::fs::write(&config, text).unwrap();
+        let stderr = dir.join("notices.stderr");
+        let capture = std::fs::File::create(&stderr).unwrap();
+        let service = Service::with_stderr(config, socket, capture.into());
+        let started = Instant::now();
+        while !pass.join("owner-web.sent.json").is_file() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "no startup round"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        (service, std::fs::read_to_string(stderr).unwrap())
     }
 
     pub fn keeper(&self) -> MutexGuard<'_, Keeper> {

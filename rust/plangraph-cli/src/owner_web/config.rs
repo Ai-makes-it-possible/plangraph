@@ -43,6 +43,11 @@ fn overseer() -> String {
 }
 
 impl Config {
+    /// Resolve the installed settings from the command's merged environment.
+    pub(super) fn settings_path(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+        crate::paths::config_from_env(home, env).join("owner-web.toml")
+    }
+
     /// Read and check the file and the token file it names. No refusal shows the token.
     pub fn load(path: &Path, home: &Path) -> Result<Self, String> {
         let mut config = Self::read_settings(path, home)?;

@@ -36,11 +36,16 @@ A row holds program, model, item key, start, the last name of the folder, and a 
 
 The first known role comes from a run record, the first 20 lines of a launch brief,
 an explicit access mode, or a Claude fleet session name ending in a numeric counter.
-A launch brief can be on standard input or named with `--prompt-file`.
-Only the role is published from this check. The role is null when no source identifies it.
+A launch brief can be on standard input or named with `--prompt-file`. Its skill header
+or a direct role declaration identifies the role. Codex accepts both the sandbox option
+and a `sandbox_mode` config override. The collector verifies the process start again after
+reading launch evidence. A verified Claude job can also supply its fleet name.
+Only the role is published from this check, subject to the private-word filter. Its value
+is null when no source identifies it.
 
 Run aliases such as `implement` and `fix` become `writer`, and `review` becomes
-`reviewer`. Only a run record or launch brief can identify a `tester` or `builder`.
+`reviewer`. Now counts the published `research` role with reviewers. Only a run record
+or launch brief can identify a `tester` or `builder`.
 Tests and builds run by a child are still shown as the agent’s wait.
 
 ## Tests

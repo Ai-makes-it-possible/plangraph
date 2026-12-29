@@ -5,15 +5,41 @@ use std::path::Path;
 #[path = "agent_view_arguments.rs"]
 mod arguments;
 pub(super) use arguments::item_key;
-use arguments::model;
+use arguments::{model, sandbox_config};
 
 #[path = "agent_view_orders.rs"]
 mod orders;
 
 struct Access {
     flags: &'static [&'static str],
+    config_flags: &'static [&'static str],
     read: &'static [&'static str],
     write: &'static [&'static str],
+}
+
+impl Access {
+    /// Interpret a mode from either a direct option or a configuration override.
+    fn role(&self, mode: &str) -> Option<&'static str> {
+        if self.read.contains(&mode) {
+            Some(REVIEWER)
+        } else if self.write.contains(&mode) {
+            Some(WRITER)
+        } else {
+            None
+        }
+    }
+
+    /// Split ordinary options and Codex's attached short config argument.
+    fn option<'a>(&self, word: &'a str) -> (&'a str, Option<&'a str>) {
+        if let Some(value) = word
+            .strip_prefix("-c")
+            .filter(|value| !value.is_empty() && self.config_flags.contains(&"-c"))
+        {
+            return ("-c", Some(value.strip_prefix('=').unwrap_or(value)));
+        }
+        word.split_once('=')
+            .map_or((word, None), |(flag, value)| (flag, Some(value)))
+    }
 }
 
 /// The words of one program that serve an agent or manage the program; none of them is one.
@@ -73,6 +99,7 @@ const PROGRAMS: [Program; 5] = [
         commands: &[],
         access: Access {
             flags: &["--permission-mode"],
+            config_flags: &[],
             read: &["plan"],
             write: &["acceptEdits", "default", "bypassPermissions", "auto"],
         },
@@ -99,8 +126,6 @@ const PROGRAMS: [Program; 5] = [
             "app",
         ],
         valued: &[
-            "-c",
-            "--config",
             "-m",
             "--model",
             "-p",
@@ -119,6 +144,7 @@ const PROGRAMS: [Program; 5] = [
         commands: &["exec", "e", "resume", "fork"],
         access: Access {
             flags: &["--sandbox", "-s"],
+            config_flags: &["-c", "--config"],
             read: &["read-only"],
             write: &["workspace-write", "danger-full-access"],
         },
@@ -158,6 +184,7 @@ const PROGRAMS: [Program; 5] = [
         commands: &["run"],
         access: Access {
             flags: &["--agent"],
+            config_flags: &[],
             read: &["plan", "lean-review"],
             write: &["build"],
         },
@@ -179,6 +206,7 @@ const PROGRAMS: [Program; 5] = [
         commands: &[],
         access: Access {
             flags: &["--approval-mode"],
+            config_flags: &[],
             read: &["plan"],
             write: &["default", "auto_edit", "yolo"],
         },
@@ -200,6 +228,7 @@ const PROGRAMS: [Program; 5] = [
         commands: &[],
         access: Access {
             flags: &["--mode"],
+            config_flags: &[],
             read: &["plan"],
             write: &["accept-edits"],
         },
@@ -263,16 +292,15 @@ pub(super) fn classify(argv: &[String], process: &Path) -> Option<Agent> {
         ) {
             return None;
         }
-        let (flag, joined) = word
-            .split_once('=')
-            .map_or((word, false), |(key, _)| (key, true));
+        let (flag, joined) = program.access.option(word);
         if program.valued.contains(&flag)
             || program.access.flags.contains(&flag)
+            || program.access.config_flags.contains(&flag)
             || program.prompt_flags.contains(&flag)
             || flag == "--prompt-file"
             || program.fleet_name == Some(flag)
         {
-            if !joined {
+            if joined.is_none() {
                 words.next();
             }
         } else if !word.starts_with('-') {
@@ -306,13 +334,12 @@ fn launch_roles(
     let mut words = args.iter().copied();
     let mut order = None;
     let mut mode = None;
+    let mut config_mode = None;
     let mut fleet = None;
     let mut commands = true;
     let mut positional = false;
     while let Some(word) = words.next() {
-        let (flag, equal) = word
-            .split_once('=')
-            .map_or((word, None), |(a, b)| (a, Some(b)));
+        let (flag, equal) = program.access.option(word);
         if flag == "--" {
             if !positional {
                 order = order.or_else(|| words.next().and_then(orders::from_prompt));
@@ -328,11 +355,13 @@ fn launch_roles(
             let prompt = equal.or_else(|| words.next());
             order = order.or_else(|| prompt.and_then(orders::from_prompt));
         } else if program.access.flags.contains(&flag) {
-            mode = match equal.or_else(|| words.next()) {
-                Some(value) if program.access.read.contains(&value) => Some(REVIEWER),
-                Some(value) if program.access.write.contains(&value) => Some(WRITER),
-                _ => None,
-            };
+            mode = equal
+                .or_else(|| words.next())
+                .and_then(|value| program.access.role(value));
+        } else if program.access.config_flags.contains(&flag) {
+            if let Some(value) = equal.or_else(|| words.next()).and_then(sandbox_config) {
+                config_mode = program.access.role(value);
+            }
         } else if program.write_flags.contains(&flag) && equal.is_none() {
             mode = Some(WRITER);
         } else if program.fleet_name == Some(flag) {
@@ -351,7 +380,7 @@ fn launch_roles(
     }
     (
         order.or_else(|| orders::from_file(&process.join("fd/0"))),
-        mode,
+        mode.or(config_mode),
         fleet,
     )
 }

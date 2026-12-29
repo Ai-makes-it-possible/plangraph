@@ -15,12 +15,12 @@ fn private_words_and_unavailable_lists() {
     let regex_word = ["mock", "pattern"].concat();
     std::fs::write(
         &path,
-        format!("# comment\n\n{word}\nre:{regex_word}[0-9]+\n"),
+        format!("# comment\n\n{word}\nre:{regex_word}[0-9]+\nwriter\n"),
     )
     .unwrap();
     let mut view = json!({"hosts":[{"host":word.to_uppercase(),"readable":true,"agents":[{
         "name":format!("_{word}-{}",word.to_uppercase()), "item":format!("{regex_word}42"),
-        "model":format!("long{word}tail"), "state":word,"host":word}]}]});
+        "model":format!("long{word}tail"), "state":word,"host":word,"role":"writer"}]}]});
     mask_words(&mut view, &path);
     assert_eq!(view["hosts"][0]["host"], "[redacted]");
     let row = &view["hosts"][0]["agents"][0];
@@ -29,6 +29,11 @@ fn private_words_and_unavailable_lists() {
     assert_eq!(row["model"], format!("long{word}tail"));
     assert_eq!(row["state"], "[redacted]");
     assert_eq!(row["host"], "[redacted]");
+    assert_eq!(row["role"], "[redacted]");
+    assert_eq!(
+        project_view(&view)["hosts"][0]["agents"][0]["role"],
+        "[redacted]"
+    );
     for contents in [None, Some("re:[")] {
         if let Some(contents) = contents {
             std::fs::write(&path, contents).unwrap();
@@ -182,5 +187,33 @@ fn a_computer_with_a_limiting_drive_has_only_fields_of_the_schema() {
     let schema = schema();
     for field in view["hosts"][0].as_object().unwrap().keys() {
         assert!(listed(&schema, "host_fields", field), "{field}");
+    }
+}
+
+/// Existing run roles keep the published spellings consumed by Now.
+#[test]
+fn projected_roles_keep_their_now_summary_categories() {
+    let cases = [
+        ("implement", "writer"),
+        ("writer", "writer"),
+        ("fix", "writer"),
+        ("review", "reviewer"),
+        ("reviewer", "reviewer"),
+        ("judge", "reviewer"),
+        ("research", "research"),
+        ("researcher", "research"),
+        ("test", "tester"),
+        ("tester", "tester"),
+        ("check", "tester"),
+        ("build", "builder"),
+        ("builder", "builder"),
+        ("coordinate", "coordinator"),
+        ("coordinator", "coordinator"),
+        ("orchestrate", "coordinator"),
+        ("drive", "coordinator"),
+    ];
+    for (record, published) in cases {
+        let row = project(&json!({"role":record}), "local", None, Some(20.0));
+        assert_eq!(row["role"], published, "{record}");
     }
 }

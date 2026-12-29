@@ -71,8 +71,9 @@ reports `out-of-scope`.
 ## Owner answer notices
 
 Run `plangraph setup check --component pg-owner-web` on the owner write service host.
-It reads `owner-web.toml` and checks that `pass_dir` has a role’s events file and
-that `overseer_role` is known there. The check leaves the settings and pass folder
+It uses the same merged environment as `owner serve` to locate `owner-web.toml`.
+It checks that `pass_dir` has evidence from a pass wait and that `overseer_role`
+has a usable destination there. The check leaves the settings and pass folder
 untouched. See [Owner web](owner-web.md).
 
 ## WSL executable interop

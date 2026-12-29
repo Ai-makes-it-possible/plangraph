@@ -30,3 +30,15 @@ pub(crate) fn item_key(text: &str) -> Option<&str> {
     });
     key.find(text).map(|found| found.as_str())
 }
+
+/// Read just the sandbox setting in one Codex config override.
+pub(super) fn sandbox_config(override_value: &str) -> Option<&str> {
+    let (key, value) = override_value.split_once('=')?;
+    let value = value.trim();
+    (key.trim() == "sandbox_mode").then(|| {
+        ['"', '\'']
+            .into_iter()
+            .find_map(|quote| value.strip_prefix(quote)?.strip_suffix(quote))
+            .unwrap_or(value)
+    })
+}

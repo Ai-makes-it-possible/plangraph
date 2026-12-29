@@ -1,5 +1,5 @@
 //! Public scalar-only projection for the independent agent inventory.
-use pg_worker_core::private_words::PrivateWords;
+use pg_worker_core::private_words::{PrivateWords, MASK};
 use serde_json::{json, Value};
 use std::path::Path;
 
@@ -7,20 +7,26 @@ pub(super) const WRITER: &str = "writer";
 pub(super) const REVIEWER: &str = "reviewer";
 pub(super) const COORDINATOR: &str = "coordinator";
 
+const ROLES: &[(&[&str], &str)] = &[
+    (&["implement", "fix", WRITER], WRITER),
+    (&["review", "judge", REVIEWER], REVIEWER),
+    (&["test", "check", "tester"], "tester"),
+    (&["build", "builder"], "builder"),
+    (
+        &["orchestrate", "coordinate", "drive", COORDINATOR],
+        COORDINATOR,
+    ),
+    (&["research", "researcher"], "research"),
+];
+
 /// The public spelling of a role, including the names accepted in existing records.
 pub(super) fn public_role(role: &str) -> Option<&'static str> {
-    match role {
-        "implement" | "fix" | WRITER => Some(WRITER),
-        "review" | REVIEWER => Some(REVIEWER),
-        "test" | "tester" => Some("tester"),
-        "build" | "builder" => Some("builder"),
-        "orchestrate" | COORDINATOR => Some(COORDINATOR),
-        "research" | "researcher" => Some("researcher"),
-        _ => None,
-    }
+    ROLES
+        .iter()
+        .find_map(|(aliases, published)| aliases.contains(&role).then_some(*published))
 }
 
-// Never expose private patterns or source strings in diagnostics.
+/// Mask every published text field without exposing the private patterns.
 pub(super) fn mask_words(data: &mut Value, path: &Path) {
     let Some(words) = PrivateWords::read(path) else {
         for host in data["hosts"].as_array_mut().into_iter().flatten() {
@@ -55,13 +61,16 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
-                    if key == "role" && public_role(text) == Some(text) {
-                        continue;
-                    }
                     *value = json!(if key == "item" {
                         mask_item(text)
                     } else {
-                        mask(text)
+                        let masked = mask(text);
+                        // Keep masked roles in the same fixed vocabulary on re-projection.
+                        if key == "role" && masked != text {
+                            MASK.to_owned()
+                        } else {
+                            masked
+                        }
                     });
                 }
             }
@@ -144,8 +153,9 @@ pub(super) fn project(
     row["runtime"] = json!(runtime.or_else(|| source["runtime"]
         .as_str()
         .filter(|s| listed(&schema, "runtimes", s))));
-    let role = source["role"].as_str().and_then(public_role);
-    row["role"] = json!(role);
+    let recorded_role = source["role"].as_str();
+    let role = recorded_role.and_then(public_role);
+    row["role"] = json!(role.or(recorded_role.filter(|value| *value == MASK)));
     row["writer"] = json!(if now.is_some() {
         source["role"].as_str().map(|_| role == Some(WRITER))
     } else {

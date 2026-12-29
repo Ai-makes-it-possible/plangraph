@@ -16,7 +16,7 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
             false,
             false,
             vec![
-                "pg-owner-web pass_dir has no role events file",
+                "pg-owner-web pass_dir has no waiting or previously seen role",
                 "pg-owner-web overseer_role is unknown in pass_dir",
             ],
         ),
@@ -28,7 +28,7 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
         (true, true, vec!["pg-owner-web notice delivery ready"]),
     ] {
         if pass_ready {
-            fs::write(pass.join("writer.events"), "").unwrap();
+            fs::write(pass.join("writer.seen"), "").unwrap();
         }
         if ready {
             fs::write(pass.join("fixture-overseer.seen"), "").unwrap();
@@ -53,5 +53,29 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     assert_eq!(
         rows.trim_end(),
         "pg-owner-web owner-web.toml cannot be parsed"
+    );
+}
+
+/// Setup reads the XDG root selected by the same merged environment as owner serve.
+#[test]
+fn owner_web_setup_uses_config_from_the_environment_file() {
+    let fixture = Fixture::new();
+    let config = fixture.root.path().join("other-config");
+    fs::create_dir_all(config.join("plangraph")).unwrap();
+    let env = fixture.root.path().join("fixture.env");
+    fs::write(&env, format!("XDG_CONFIG_HOME={}\n", config.display())).unwrap();
+    let example = include_str!("../../../../deploy/systemd/owner-web.toml.example");
+    fs::write(config.join("plangraph/owner-web.toml"), example).unwrap();
+    let output = fixture
+        .command(&["check", "--component", "pg-owner-web"], None)
+        .env_remove("XDG_CONFIG_HOME")
+        .env("PLANGRAPH_ENV_FILE", env)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let rows = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        rows.contains("overseer_role is unknown in pass_dir"),
+        "{rows}"
     );
 }

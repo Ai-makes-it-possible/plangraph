@@ -205,15 +205,16 @@ It looks every 30 seconds.
   one for a line that the role has taken or has read.
 - **Taken.** Once the role's seen mark has passed the line. A line not taken 35 minutes after it was sent goes
   to the overseer's role too, once.
-- **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
-  any other role, and for an item that names no asking session (`owner` empty, `owner`, `operator` or no role
-  name), the overseer gets the line at once, with the reason.
+- **Cannot be reached.** A pass wait with a held lock or a regular seen mark identifies
+  a listener, provided its events path can accept a notice. If the asker has no listener
+  or the item names no asking session, the overseer gets the line with the reason.
+  When the overseer has no usable listener either, delivery retries later.
 - **Settings.** Set `pass_dir` to the folder on which this computer’s sessions wait. Set
   `overseer_role` to the overseeing session’s role in that folder. Defaults are `pass` below
   the plangraph state folder and the role `overseer`. The service checks at startup and on
-  each delivery round and logs changes in whether the folder has a role’s events file and
-  whether it knows the overseer role. `plangraph setup check --component pg-owner-web`
-  reports either problem as not ready. It reads the settings without opening the token file.
+  each delivery round and logs changes in listener and overseer readiness.
+  `plangraph setup check --component pg-owner-web` reports the same problems. It resolves
+  the settings through the service’s merged command environment and leaves the token unopened.
 
 What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
 nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first

@@ -103,7 +103,9 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
             continue;
         };
         let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
-        let agent = classify(&argv, &folder);
+        let Some(agent) = current_evidence(&folder, start, || classify(&argv, &folder)) else {
+            continue;
+        };
         let item = agent
             .is_some()
             .then(|| {
@@ -122,6 +124,13 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
         found.insert(pid, process);
     }
     Ok(found)
+}
+
+/// Discard evidence if the process was replaced while it was collected.
+fn current_evidence<T>(folder: &Path, start: u64, collect: impl FnOnce() -> T) -> Option<T> {
+    let evidence = collect();
+    let (_, after) = stat(&text(&folder.join("stat"))?)?;
+    (start == after).then_some(evidence)
 }
 
 /// The clock of the start times in the process table.

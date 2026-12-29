@@ -1,1 +1,1 @@
-The owner write service logs misconfigured answer notice destinations, and setup check reports which notice settings need attention.
+The owner write service and setup check use the same settings and pass listener evidence to report notice readiness. Answers stay saved while delivery waits for a usable destination.

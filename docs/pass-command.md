@@ -31,6 +31,8 @@ user only.
 A line is added in one write under a lock, so two writers never lose a line or join two. A line that a cut-off
 write left open is ended before the next one, and only ended lines are read. A file of the folder that is a
 link or no regular file is refused.
+Owner notice readiness uses a held `ROLE.lock` or a readable `ROLE.seen` as evidence
+that a session waits on this folder. An existing events path must accept appends.
 
 ## run
 

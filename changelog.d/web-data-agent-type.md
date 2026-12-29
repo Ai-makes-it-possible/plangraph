@@ -1,1 +1,1 @@
-The Now page can distinguish writer, reviewer, tester, builder, coordinator and researcher roles from running agent records and launch facts.
+The Now page counts agent roles from records and verified launch evidence, including research with reviewers. Published roles pass through the private-word filter.

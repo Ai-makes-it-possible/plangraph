@@ -2,6 +2,7 @@
 use super::{read, why};
 use crate::agent_view_liveness::{ended, life, Claim, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
+use crate::agent_view_programs::fleet_role;
 use crate::agent_view_projection::project;
 use crate::agent_view_signs::{limit_of, mark, newer, record_age};
 use crate::agent_view_waits::{relate, Relation};
@@ -181,6 +182,16 @@ impl<'a> Inventory<'a> {
             (Life::Alive, _) => "running",
             _ => "unknown",
         });
+        if own
+            && shown == Life::Alive
+            && row["role"].is_null()
+            && worker.and_then(|index| self.running[index].role).is_none()
+        {
+            row["role"] = json!(["fleet_session_name", "name"]
+                .into_iter()
+                .filter_map(|field| record[field].as_str())
+                .find_map(fleet_role));
+        }
         row["started_by"] = json!(if own { "claude" } else { "spawner" });
         let id = record["run_id"].as_str().or_else(|| record[key].as_str());
         row["id"] = json!(id.or(job.filter(|_| own)).map(tag));
