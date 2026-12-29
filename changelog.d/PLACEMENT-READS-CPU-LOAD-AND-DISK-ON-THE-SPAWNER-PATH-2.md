@@ -1,0 +1,1 @@
+- Fleet placement snapshots include measured state filesystem headroom from healthy receivers and preserve the collector's reason for unavailable observations.

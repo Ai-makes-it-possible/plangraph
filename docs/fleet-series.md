@@ -24,3 +24,17 @@ DNS names and former names like the feeder. Legacy records without a host belong
 to the local inventory. The writer count uses the native admission cap's record
 rule. Unreadable records close writer placement and identify the affected record
 while the physical probe and counts from readable records remain available.
+
+## Live receiver observations
+
+The minute snapshot records `state_disk_free_bytes` when the filesystem probe for
+`fleet/local.json` succeeds. The same probe supplies the history row's disk-used
+percentage. The placement request carries these measured bytes when the host
+observation is current and readiness succeeds. Its work and Cargo headroom
+still comes from the host-ready report for those roles. Older snapshots and
+unavailable disk measurements carry no state filesystem size.
+
+A readiness refusal retains its original reason and leaves disk headroom absent.
+When the collector receives an unavailable or stale observation, it records an
+`observation_error` and publishes no resource measurements for that host.
+Observations retain their measurement times through same-minute reuse and peer collection.

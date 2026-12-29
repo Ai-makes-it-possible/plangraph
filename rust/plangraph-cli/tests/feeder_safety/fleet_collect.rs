@@ -164,6 +164,10 @@ fn dry_feed_uses_three_collected_hosts_and_refuses_unknown_readings() {
         candidates["juniper"]["refusal"],
         "unknown: host unreachable"
     );
+    assert_eq!(
+        candidates["juniper"]["observation_error"],
+        "fixture peer timed out"
+    );
     let series = fs::read_to_string(state.join("fleet/juniper.ndjson")).unwrap();
     let last: Value = serde_json::from_str(series.lines().last().unwrap()).unwrap();
     assert_eq!(last["reachable"], false);

@@ -43,6 +43,10 @@ failures in the refusal. Full hosts and hosts with unknown writer occupancy
 have no open writer places. The refusal reports missing occupancy evidence,
 including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
+The report includes `observation_error` when the collector could not use a
+sample and `state_disk_free_bytes` when it measured the state filesystem and
+readiness passed. These fields may be absent from older evidence. Work and
+build headroom still use the host-ready report for their respective mounts.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.

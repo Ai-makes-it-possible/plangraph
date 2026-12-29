@@ -1,8 +1,8 @@
 //! Take the local minute reading once and publish it for bounded SSH reads from peers.
-use super::{Observation, Rss};
+use super::{Observation, Rss, Snapshot};
 use crate::{
     admission::source::swap_in_rate,
-    disk_runtime::disk_space,
+    disk_runtime::{disk_space, DiskSpace},
     host_probe,
     hosts::{
         names::{registry_names, same_host},
@@ -26,7 +26,7 @@ pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
 }
 
 /// Measure the local host once and publish the reading without waiting for any peer.
-pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observation> {
+pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
     let host = registry.self_host();
     let path = snapshot_path(host);
     ensure_private_dir(path.parent().expect("snapshot parent"))?;
@@ -39,12 +39,15 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
             )
         })?;
     let proc = Path::new("/proc");
-    let prior: Option<Observation> = read_json(&path)
+    let prior: Option<Snapshot> = read_json(&path)
         .ok()
         .and_then(|v| serde_json::from_value(v).ok());
     let now = super::now();
-    let prior = match prior.filter(|prior| prior.probe.host_id == host.id) {
-        Some(row) if row.probe.ts_ms / 1000 <= now && row.probe.ts_ms / 60_000 == now / 60 => {
+    let prior = match prior.filter(|prior| prior.observation.probe.host_id == host.id) {
+        Some(row)
+            if row.observation.probe.ts_ms / 1000 <= now
+                && row.observation.probe.ts_ms / 60_000 == now / 60 =>
+        {
             return Ok(row);
         }
         prior => prior,
@@ -52,15 +55,15 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
     let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
     let swap_in_pages_per_s = prior
         .as_ref()
-        .and_then(|prior| swap_in_rate(&prior.probe, &probe));
+        .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let row = Observation {
+    let disk = disk_space(path.parent().expect("snapshot parent"))
+        .and_then(DiskSpace::validate)
+        .ok();
+    let observation = Observation {
         probe,
         swap_in_pages_per_s,
-        disk_pct: disk_space(path.parent().expect("snapshot parent"))
-            .ok()
-            .filter(|s| s.total > 0)
-            .map(|s| 100.0 * s.total.saturating_sub(s.free) as f64 / s.total as f64),
+        disk_pct: disk.map(|s| 100.0 * (s.total - s.free) as f64 / s.total as f64),
         runs: counts.runs,
         ready: counts.ready,
         sessions: counts.sessions,
@@ -73,6 +76,10 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Observ
                     .find_map(|line| line.strip_prefix("oom_kill ")?.trim().parse().ok())
             }),
         top_rss: top_rss(proc),
+    };
+    let row = Snapshot {
+        observation,
+        state_disk_free_bytes: disk.map(|s| s.free),
     };
     atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
     Ok(row)

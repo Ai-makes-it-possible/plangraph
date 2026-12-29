@@ -1,5 +1,5 @@
 //! Read published evidence over the same registry SSH/WSL routes used by the spawner.
-use super::{has_deploy_role, local::snapshot_path, Observation, Readiness};
+use super::{has_deploy_role, local::snapshot_path, Readiness, Snapshot};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
@@ -17,9 +17,10 @@ use std::{
 const READ_LIMIT: Duration = Duration::from_secs(6);
 
 /// Read one peer's private snapshot. The remote end does no measurement on this request.
-pub fn peer(host: &HostEntry) -> io::Result<Observation> {
+pub fn peer(host: &HostEntry) -> io::Result<Snapshot> {
     let path = snapshot_path(host);
-    serde_json::from_slice(&remote_file(host, &path)?).map_err(io::Error::other)
+    serde_json::from_slice(&remote_file(host, &path)?)
+        .map_err(|_| io::Error::other("invalid peer snapshot JSON"))
 }
 
 /// Use the readiness timer's existing results, locally or from the registry's keeper.

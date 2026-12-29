@@ -164,6 +164,8 @@ fn evaluate(
         (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
             "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
+            "state_disk_free_bytes":current.and_then(|host| host.state_disk_free_bytes),
+            "observation_error":host.observation_error,
             "rank":rank,"refusal":refusal
         }))
     }).collect();
