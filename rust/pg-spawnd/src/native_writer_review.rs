@@ -419,13 +419,7 @@ impl Host {
                 let diff_base = checked["diff_base"]
                     .as_str()
                     .ok_or("checked review delta missing")?;
-                // A late verdict for the same head may have reviewed a different basis.
-                let digest = Sha256::digest(checked.to_string().as_bytes());
-                (
-                    diff_base,
-                    self.reviews
-                        .join(format!("late-review-{head}-{digest:x}.json")),
-                )
+                (diff_base, self.basis_pending_path(checked, head))
             };
         if let Some(result) = late_review::recover(&self.state, &pending, head)? {
             return Ok(result);
@@ -678,6 +672,13 @@ impl Host {
         atomic_write_private(&path, text.as_bytes()).map_err(|e| e.to_string())?;
         verdict["path"] = json!(path);
         Ok(verdict)
+    }
+
+    /// Separate late review receipts for the same head when the checked basis changes.
+    pub(super) fn basis_pending_path(&self, basis: &Value, head: &str) -> PathBuf {
+        let digest = Sha256::digest(basis.to_string().as_bytes());
+        self.reviews
+            .join(format!("late-review-{head}-{digest:x}.json"))
     }
 }
 pub(crate) fn review_record_verdict(

@@ -1,6 +1,11 @@
 //! Adapt the native writer and review seat to the saved batch runner.
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_steps_vote.rs"]
+mod vote;
+#[cfg(test)]
+#[path = "native_batch_steps_vote_tests.rs"]
+mod vote_tests;
 
 use super::{
     batch_services::Services,
@@ -384,16 +389,28 @@ impl StepActions for Actions {
             return Err("native review returned another head".into());
         }
         let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
+            Some("ACCEPT") => Some(Verdict::Accept),
             Some("REQUEST_CHANGES")
                 if run["text"]
                     .as_str()
                     .is_some_and(|text| !text.trim().is_empty()) =>
             {
-                Verdict::RequestChanges
+                Some(Verdict::RequestChanges)
             }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
+            _ => None,
         };
+        if let Some(admission) = self.services.read_admission()? {
+            vote::publish(
+                &self.host,
+                admission.common,
+                &self.record["review_base"],
+                &run,
+                verdict,
+            )
+            .map_err(|error| format!("vote_write: {error}"))?;
+        }
+        let verdict =
+            verdict.ok_or("native reviewer did not provide an exact, actionable verdict")?;
         self.record["batch_review_receipts"][&id] = run.clone();
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
@@ -641,6 +658,7 @@ pub(in crate::native_writer_host) mod tests {
             "cargo_build": Placement::legacy(root.join("cargo")),
         });
         let mut host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
+        host.python_src = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
         host.fast_checks_stand_in = crate::native_writer_host::review_tests::stand_in_argv();
         host
     }

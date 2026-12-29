@@ -35,3 +35,9 @@ The launch receipt records each item's `updated_at` from the same live Keeper sn
 The write and fix steps use the managed staged gates and save outstanding edits with one `Plan-Item:` trailer for the admitted item. A clean older multi-item checkpoint can finish. A multi-item checkpoint with pending edits keeps those edits in the tree and reports a refusal. The managed hook and head gate use the main branch's trailer rules until the trailer-reader change lands separately. The fast-check step checks the exact saved head. A gate whose process times out gets one retry on the same head and records `gate timed out` if it expires again.
 
 Before a review, the runner requires the exact-head fast-check stamp and records the review basis. When the reviewer reports `base_stale` (the basis moved after the saved checks), the runner re-runs fast checks to publish a new stamp and basis, saves the stale report as `review_base_retry`, and retries. The first review plus its retries never exceed `REVIEW_TRIES` (three) reviews in total; a third stale report fails the step.
+
+## Batch review vote
+
+For a launcher-admitted Linux batch, the review step writes `chain/vote.json` before reporting its result. The vote is at most 4 KiB and carries the decision, checked head and basis, writer families, and seat and finding totals by reader family. A digest binds the ordered item roster. The review run ID and SHA-256 identify the private evaluated result in the writer's review directory.
+
+A later decision replaces a waiting vote. A publication failure reports `vote_write`. The next pass uses the native review path and checks the basis again before publishing. The vote is evidence for the controller to inspect.

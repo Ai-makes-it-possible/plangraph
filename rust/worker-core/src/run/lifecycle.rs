@@ -348,6 +348,15 @@ pub fn publish_recovered_checked(
 
 /// Wake lifecycle consumers when a chain file changed without changing the run's status.
 pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
+    chain_changed_then(state, run, || Ok(()))
+}
+
+/// Wake chain consumers, with any final publication under the page's journal lock.
+pub(super) fn chain_changed_then(
+    state: &Path,
+    run: &str,
+    commit: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let path = super::record::run_dir(state, run)
         .map_err(io::Error::other)?
         .join("record.json");
@@ -362,7 +371,8 @@ pub(super) fn chain_changed(state: &Path, run: &str) -> io::Result<()> {
         }
         Err(super::record_file::ReadError::Missing) => Ok(()),
         Err(super::record_file::ReadError::Invalid) => Err(invalid("chain run record unreadable")),
-    }
+    }?;
+    commit()
 }
 
 /// Use the journal for native records and serialize legacy cancellation projections in place.

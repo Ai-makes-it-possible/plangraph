@@ -1,0 +1,65 @@
+//! Compact owner votes alongside the original seat receipts.
+use super::{commit_id, record, Common, Item, Step, Vote};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+pub struct VoteSummary {
+    pub items_sha256: String,
+    pub writer_families: Vec<String>,
+    pub reader_families: BTreeMap<String, ReaderFamily>,
+    pub review_sha256: String,
+    pub review_run_id: String,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
+pub struct ReaderFamily {
+    pub seats: u64,
+    pub accepted: u64,
+    pub high: u64,
+    pub med: u64,
+    pub low: u64,
+}
+
+impl VoteSummary {
+    /// Bind the ordered roster without repeating every item and revision in the vote.
+    pub fn items_digest(items: &[Item]) -> String {
+        crate::review_split::digest(&serde_json::to_vec(items).expect("string-only roster"))
+    }
+}
+
+impl Step for Vote {
+    const FILE: &'static str = "vote.json";
+    const GOOD: &'static [&'static str] = &["accepted"];
+
+    /// The compact form stores one reference and counters in place of seat bodies.
+    fn valid(&self, common: &Common) -> bool {
+        self.summary.as_ref().is_none_or(|summary| {
+            let digest = |value: &str| {
+                value.len() == 64
+                    && value
+                        .bytes()
+                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+            };
+            self.seats.is_empty()
+                && self.waiting.is_empty()
+                && commit_id(&self.head)
+                && self.basis.is_object()
+                && matches!(common.state.as_str(), "accepted" | "refused" | "waiting")
+                && digest(&summary.items_sha256)
+                && digest(&summary.review_sha256)
+                && record::valid_run_id(&summary.review_run_id)
+                && summary
+                    .reader_families
+                    .values()
+                    .all(|family| family.accepted <= family.seats)
+        })
+    }
+
+    /// Compact votes carry a roster digest in place of the item array.
+    fn items_digest(&self) -> Option<&str> {
+        self.summary
+            .as_ref()
+            .map(|summary| summary.items_sha256.as_str())
+    }
+}

@@ -1,0 +1,1 @@
+- Launcher-admitted Linux batches publish a small review vote with family totals and a digest of the private result for the controller.

@@ -13,7 +13,11 @@ pub fn owned(state: &Path, run: &str, controller: bool) -> serde_json::Map<Strin
             .filter(|value| value.get("fetched_from").is_none())
         {
             if let Ok(row) = serde_json::from_value::<Receipt<T>>(value.clone()) {
-                if validate(&row, run).is_ok() {
+                if validate(&row, run).is_ok()
+                    && (row.detail.items_digest().is_none()
+                        || serde_json::to_vec(&value)
+                            .is_ok_and(|bytes| bytes.len() as u64 <= size_limit(&row.detail)))
+                {
                     rows.insert(T::FILE.into(), value);
                 }
             }
@@ -63,7 +67,7 @@ pub fn import(
                 let last: Receipt<T> = serde_json::from_value(prior)?;
                 validate(&last, run)?;
                 if last.common.batch_id != row.common.batch_id
-                    || last.common.items != row.common.items
+                    || !same_items(&last, &row)
                     || last.common.repository != row.common.repository
                 {
                     return Err(io::Error::other("fetched chain identity changed"));
@@ -80,7 +84,7 @@ pub fn import(
         let mut value = value.clone();
         value["fetched_from"] = serde_json::json!(owner);
         let bytes = serde_json::to_vec(&value)?;
-        if bytes.len() as u64 > MAX_BYTES {
+        if bytes.len() as u64 > size_limit(&row.detail) {
             return Err(io::Error::other("chain record exceeds size limit"));
         }
         record_io::atomic_write_private_in_existing_dir(&path, &bytes)?;
