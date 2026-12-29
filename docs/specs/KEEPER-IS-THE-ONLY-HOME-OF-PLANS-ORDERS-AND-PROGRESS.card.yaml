@@ -6,8 +6,7 @@
       "read_set": [
         "src/plangraph/keeper/store_messages.py",
         "src/plangraph/keeper/api_routes.py",
-        "src/plangraph/keeper/messages_poll.py",
-        "ui/src/pages/ProjectProgress.tsx"
+        "src/plangraph/keeper/messages_poll.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/main.rs",
@@ -24,7 +23,11 @@
         "docs-map.d/0091020c40e6e0bdddae0baa25abf81660c1b0c3afe705698e0dd1805c9fe281.map",
         "docs-map.d/046ecade172a4408424a64cf728bf02f0cd7f23ae1876dbf7b082ec72c905a2a.map",
         "changelog.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.md",
-        "capabilities.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.toml"
+        "capabilities.d/KEEPER-IS-THE-ONLY-HOME-OF-PLANS-ORDERS-AND-PROGRESS.toml",
+        "ui/src/pages/ProjectProgress.tsx",
+        "docs-map.d/bd6eefd9051fb2393b18585f2fa3cb520cbe73f0701fe88fafd0c9ab6a09cce5.map",
+        "docs-map.d/26019b3f3cf5337b147abe46ac9934578153bef7b67eab144ace47cb67387e3e.map",
+        "rust/plangraph-cli/src/owner_web/requests.rs"
       ],
       "exports": [],
       "forbid_paths": [],

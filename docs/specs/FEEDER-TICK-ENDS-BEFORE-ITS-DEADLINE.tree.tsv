@@ -4,12 +4,14 @@ rust/plangraph-cli/src/feeder/runtime/judge.rs	write	yes	E1	changed
 rust/plangraph-cli/src/feeder/places.rs	write	yes	E1	changed
 rust/plangraph-cli/src/feeder/records.rs	write	yes	E1	changed
 rust/plangraph-cli/src/land/waiting.rs	write	yes	E1	changed
-rust/plangraph-cli/src/oversight/checks/waiting.rs	write	yes	E1	changed
 rust/plangraph-cli/tests/feeder_safety/records.rs	write	yes	E1	changed
 docs/writer-feeder.md	write	yes	E1	changed
 docs/landing-train.md	write	yes	E1	changed
 docs/host-tools.md	write	yes	E1	changed
 changelog.d/FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE.md	write	yes	E1	new
+rust/plangraph-cli/src/feeder/backlog.rs	write	yes	E1	changed
+rust/plangraph-cli/src/land/cli.rs	write	yes	E1	changed
+rust/plangraph-cli/src/oversight/checks/ready.rs	write	yes	E1	changed
 rust/plangraph-cli/src/feeder/runtime/command.rs	read	yes	E1	base
 rust/plangraph-cli/src/feeder/deadline.rs	read	yes	E1	base
 rust/worker-core/src/run/ended_runs.rs	read	yes	E1	base

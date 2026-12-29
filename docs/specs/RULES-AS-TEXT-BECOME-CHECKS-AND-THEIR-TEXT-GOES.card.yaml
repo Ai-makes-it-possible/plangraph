@@ -10,7 +10,6 @@
       ],
       "write_set": [
         "rust/pg-policy/src/changelog_docs.rs",
-        "rust/pg-policy/src/rule_text.rs",
         "rust/pg-policy/src/main.rs",
         "rust/pg-policy/tests/changelog_docs.rs",
         "configuration/rule-text-baseline.tsv",
@@ -23,15 +22,21 @@
         "docs/ci-gate.md",
         "docs/host-tools.md",
         "docs/operations/oversight-inbox.md",
-        "docs-map.d/5756dc60116a98d77bb3b41bb0740156c8639b42f67fe86b2093534bcf380853.map",
-        "changelog.d/RULES-AS-TEXT-BECOME-CHECKS-AND-THEIR-TEXT-GOES.md"
+        "changelog.d/RULES-AS-TEXT-BECOME-CHECKS-AND-THEIR-TEXT-GOES.md",
+        "rust/worker-core/src/changelog_docs.rs",
+        "rust/worker-core/src/changelog_docs/rule_text.rs",
+        "rust/plangraph-cli/src/oversight/runner.rs",
+        "rust/plangraph-cli/src/oversight/inbox.rs",
+        "rust/plangraph-cli/src/oversight/checks/operational_sources.rs",
+        "rust/plangraph-cli/tests/oversight_operational.rs",
+        "docs-map.d/d3ed8a0bcbdc89de61ac9dab6b9adc26ddaf5437e74cb94018866121764cdc8f.map"
       ],
       "exports": [],
       "forbid_paths": [],
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test changelog_docs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-policy --test changelog_docs && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight:: && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test oversight_operational",
       "window_class": "128k",
       "risk_tags": [
         "live-step"

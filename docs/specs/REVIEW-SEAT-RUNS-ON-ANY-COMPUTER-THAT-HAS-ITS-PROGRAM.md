@@ -2,8 +2,8 @@
 
 - plan_source. SHA-256 b86e18e9f2747bb220f46326a7e4b9ff22bb8b7c43e4cb3c19862daf7480942d of the source summary in Decision sources, without its label or trailing newline.
 - base commit. d6079b45e15632335fd2a23dee57d70511bb38c3
-- card SHA-256. d36eab7b6841bb7d4ac1febb43dbb1e6bd329dd535bab796863a6ba8216c3d47
-- tree SHA-256. 42d87adc1a16495df678fa3c437b9630e244a8992f117a70bc1c12582a10125f
+- card SHA-256. bebd20e19845ec177e5db0791d176c049f706bff69ad8c9e520351769bfddfea
+- tree SHA-256. a9d94159da6552ce4e682acc5b71710443b9e5bcb82384d9cfd89277fe7202de
 - evidence_after_deploy. Run one writer on a host without a needed review client and retain the counted review from another host, exact head and both receipts, with no manual step.
 
 ## Dispatch prerequisites
@@ -28,7 +28,7 @@ Replaces. Terminal weak outcome caused only by missing local clients.
 
 Source summary. D-7821 and B3 on December 26. Local client_missing left a completed writer head without any review seat.
 
-Select from the existing trusted review route and live host-specific capability, availability and quota. Check every writer family of the admitted range, pin the exact head and diff basis, and use a disposable read-only repository checkout. Save the head with the existing writer checkpoint before releasing capacity. Use the controller's existing review slot ceiling with four as its cap and forbid builds there. Record both host roles and the served family from the authenticated result. Retain the owner-bound review basis check, making its verified witness transferable through the existing checked result only where it binds the same head and base.
+For whole-range seats, select from the existing trusted review route and live host-specific capability, availability and quota. Check every writer family of the admitted range, pin the exact head and diff basis, and use a disposable read-only repository checkout. Save the head with the existing writer checkpoint before releasing capacity. Use the controller's existing review slot ceiling with four as its cap and forbid builds there. Record both host roles and the served family from the authenticated result. Retain the owner-bound review basis check, making its verified witness transferable through the existing checked result only where it binds the same head and base.
 
 ## State and ownership
 
@@ -36,7 +36,7 @@ Keep pending review state in the existing late-review receipt keyed by writer, h
 
 ## Call paths
 
-- E1. Extend `rust/pg-spawnd/src/native_writer_review.rs::review_run`, `native_writer_review_route.rs::review_preflight`, `native_writer_review_group.rs::reload`, and `late_review.rs::recover`. Drive the parked disposition through `native_writer_flow.rs::writer_attempt` and batch review actions.
+- E1. Extend `rust/pg-spawnd/src/native_writer_review.rs::review_run`, `native_writer_review_route.rs::review_preflight`, `native_writer_review_group.rs::reload`, and `late_review.rs::recover`. At `native_writer_checks.rs::review_round`, the terminal `client_missing` exit must consume the deferred receipt when the fleet cannot currently supply a required seat. Drive that parked disposition through `native_writer_flow.rs::writer_attempt` and batch review actions. Preserve terminal treatment for invalid requests or results.
 
 ## Reuse
 
@@ -49,7 +49,7 @@ Reuse `review_route.rs::select` and the existing placement and checked readback 
 
 ## Non-goals
 
-Keep routing order, seat counts and review-family policy unchanged outside the requested placement and wait.
+Split part reviews still use the distinct local dispatcher in `native_writer_review.rs::review_run` and its per-part admissions. Propose `SPLIT-REVIEW-PARTS-USE-FLEET-SEATS` after this slice to forward each part with its own head, range and part receipt and park the writer on unavailable required parts. Keep routing order, seat counts and review-family policy for this whole-range slice.
 
 ## Acceptance
 

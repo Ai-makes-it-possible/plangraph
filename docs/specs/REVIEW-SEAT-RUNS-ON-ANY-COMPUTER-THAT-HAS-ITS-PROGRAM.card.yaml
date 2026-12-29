@@ -20,7 +20,8 @@
         "docs/SPAWNER.md",
         "docs/native-codex-writer.md",
         "docs/operations/batch-step-runner-actions.md",
-        "changelog.d/REVIEW-SEAT-RUNS-ON-ANY-COMPUTER-THAT-HAS-ITS-PROGRAM.md"
+        "changelog.d/REVIEW-SEAT-RUNS-ON-ANY-COMPUTER-THAT-HAS-ITS-PROGRAM.md",
+        "rust/pg-spawnd/src/native_writer_checks.rs"
       ],
       "exports": [],
       "forbid_paths": [],

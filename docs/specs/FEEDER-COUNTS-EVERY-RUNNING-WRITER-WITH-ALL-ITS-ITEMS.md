@@ -2,8 +2,8 @@
 
 - plan_source. SHA-256 0af4d41238587bd96b1d076c616d579c59ca5e11f7ac42f49e4e0bd3d3fb2fc7 of the source summary in Decision sources, without its label or trailing newline.
 - base commit. d6079b45e15632335fd2a23dee57d70511bb38c3
-- card SHA-256. 32b8d7ed38b750c146326e5b13048f23d3ff0fac496a19e9e7dd27ec786f9cca
-- tree SHA-256. 94b51489b4f7dc4ff5d32267112efff3190228a06bf490aeec469f332e1b7196
+- card SHA-256. e060cd9a78b3381d4d2e40c01a571fabac7e81986bbd1d4d956c7aba92a9c5ec
+- tree SHA-256. 283b256f654f8dfed71b25c1186bae8d2b1c2b9652d645642b03731ff713eacf
 - evidence_after_deploy. Compare one feeder trial's writer IDs and full member sets to the owner records of every computer.
 
 ## Dispatch prerequisites
@@ -40,20 +40,19 @@ Merge owner and local evidence by run ID and owner generation, keeping the autho
 
 ## Reuse
 
-Coordinate feeder edits with open PR #1809 at the functions named above. At base the pick modules are absent. If the PR lands pick digest handling, use its existing verifier at the target launch to compare the accepted digest to the exact immutable card bytes before claiming or starting. Report any replacement pick entry point by symbol and update the implementation scope for its exact paths. If no pick path lands, cite the post-PR code that disproves the tenth finding.
+Coordinate feeder edits with open PR #1809 at the functions named above. Review r1 X10: rejected, the reviewed base has no feeder pick modules or pick dispatch entry. The unmerged pick digest belongs to the pick implementation in PR #1809. Require it to compare the accepted digest with the exact immutable card bytes before target claim or start and test a changed card there. This packet has nine reproducible base regressions. Update the listing fixtures in `tests/feeder_safety_support/mod.rs`, `tests/feeder_safety/records.rs` and `tests/feeder_safety/live_findings.rs` to exercise the Rust listing entry.
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph-cli::feeder_safety::native_listing_keeps_admission_marks. Asserts B1's Rust writer classification and complete admitted key transport through the production listing.
+- X1. E1, changed. cargo target plangraph-cli::feeder_safety::native_listing_keeps_admission_marks. Asserts B1's Rust writer classification and complete admitted key transport through the production listing. Keep the existing unreadable-host and empty-inventory distinctions in the converted fixture.
 - X2. E1, changed. cargo target plangraph-cli::feeder_safety::a_hand_lane_label_cannot_replace_stored_keys. Asserts B1's authoritative stored key preservation under incomplete label evidence.
 - X3. E1, changed. cargo target plangraph-cli::feeder_safety::remote_writer_inventory_blocks_both_projects. Asserts B1's one remote review-role writer holding two projects with an incomplete label, counted once and blocks every overlapping file including when the first key belongs to another project.
-- X4. E1, changed. cargo target pg-spawnd::native_tools::remote_lifecycle_page_projects_full_writer_admission. Asserts B1's all stored item keys on the actual remote owner page.
-- X5. E1, changed. cargo target pg-spawnd::native_tools::review_role_session_with_writer_admission_is_a_writer. Asserts B1's writer classification during external registration despite its role.
-- X6. E1, changed. cargo target pg-spawnd::native_tools::owner_poll_backfills_a_preupgrade_run_without_an_event. Asserts B1's full admitted keys are immediately backfilled without a new event.
-- X7. E1, changed. cargo target pg-spawnd::native_tools::numbered_session_writes_all_item_keys. Asserts B1's normal numbered session registration persists full keys.
+- X4. E1, changed. cargo target pg-worker-core::run::lifecycle::paging::tests::remote_lifecycle_page_projects_full_writer_admission. Asserts B1's all stored item keys on the actual remote owner page.
+- X5. E1, changed. cargo target pg-spawnd::session::external_run::tests::review_role_session_with_writer_admission_is_a_writer. Asserts B1's writer classification during external registration despite its role.
+- X6. E1, changed. cargo target pg-spawnd::run_owner_poll::tests::owner_poll_backfills_a_preupgrade_run_without_an_event. Asserts B1's full admitted keys are immediately backfilled without a new event.
+- X7. E1, changed. cargo target pg-spawnd::session::storage::tests::numbered_session_writes_all_item_keys. Asserts B1's normal numbered session registration persists full keys.
 - X8. E1, changed. cargo target plangraph-cli::feeder_safety::legacy_working_lane_recovers_all_valid_card_keys. Asserts B1's compatibility when no explicit keys exist.
 - X9. E1, changed. cargo target plangraph-cli::feeder_safety::live_implementation_without_local_pid_renews_its_claim. Asserts B1's matching epochs, live proof and exact renewal without a PID.
-- X10. E1, changed. cargo target pg-spawnd::native_tools::target_rejects_a_pick_bound_to_different_card_bytes. Asserts B1's target-start digest mismatch if PR #1809 lands picks, or document the post-PR symbol proving this route absent and test the equivalent immutable admission binding.
 
 ## Non-goals
 
@@ -63,7 +62,7 @@ Leave resumable writer handling and the separate live-start review findings with
 
 | Row | Entry | Observable result | Evidence |
 | --- | --- | --- | --- |
-| B1 | E1 | Count each admitted live writer once with all the items and file scopes held by its admission. | X1 X2 X3 X4 X5 X6 X7 X8 X9 X10 |
+| B1 | E1 | Count each admitted live writer once with all the items and file scopes held by its admission. | X1 X2 X3 X4 X5 X6 X7 X8 X9 |
 
 Run the card check command and collect the evidence after deploy on the landed revision. Require green CI and review outside every writer family.
 

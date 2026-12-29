@@ -2,8 +2,8 @@
 
 - plan_source. SHA-256 4eaf87f9425c26a29d1c0db92a443f780e8a82d870195e70eb700820d8496265 of the source summary in Decision sources, without its label or trailing newline.
 - base commit. d6079b45e15632335fd2a23dee57d70511bb38c3
-- card SHA-256. 57919e2a1c9fb3f3b6e0a60dde677f7432b74a650e71fd168a5696c39005e95b
-- tree SHA-256. b2bd405774126271d1b1324d597a634e539b6430cf06fc9fdcdeaae3c4e757c5
+- card SHA-256. 0c2e4cd904cd1fae0fa4bd738fa45bd96eacad047b8a20fff0deb247e0b50dac
+- tree SHA-256. 700a450b45cde957e743ded6c2746deff75bccc2783ce97a538d88b43e59c65f
 - evidence_after_deploy. On one authorized host create a fixture lock in the release checkout for the next timer pass and retain its quarantine and successful install receipts.
 
 ## Dispatch prerequisites
@@ -32,22 +32,22 @@ Resolve the worktree-specific Git directory with Git plumbing before mutation. O
 
 ## State and ownership
 
-Record original path, age and preserved destination in the existing rollout log and receipt. Continue normal sync in the same pass. Determine release lag by ordered verified release receipts available for that host, with main and installed identifiers. Keep first seen across runs with recorded coverage. Emit one current finding per host only after strictly more than 60 minutes and more than one release of lag, with latest refusal. Unknown coverage does not create or clear lag.
+Record original path, age and preserved destination in the existing rollout log and receipt. Continue normal sync in the same pass. Determine lag from the latest verified local receipt and release inputs on the pinned main history. Keep first seen across runs with recorded coverage. Emit one current finding per host only after strictly more than 60 minutes and more than one release of lag, with latest refusal. Unknown coverage does not create or clear lag.
 
 ## Call paths
 
-- E1. Run the lock check before the first mutating Git operation in `rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs::run` and `refresh_main.rs::refresh`. Read host receipts through `fleet.rs::read` and report via existing `oversight/release.rs::release_observation` and inbox registry.
+- E1. Run the lock check before the first mutating Git operation in `rust/plangraph-cli/src/host_sync_release/rollout_preflight.rs::run` and `refresh_main.rs::refresh`. Use the existing `oversight/checks/install_current.rs::evaluate` and `compare` receipt check. Add one `release-lag` subject per reporting host, separate from the existing immediate artifact-integrity and drift signals. Include the latest failed rollout stage and refusal from the local host-sync rollout receipt or name that evidence unavailable.
 
 ## Reuse
 
-Extend the current host-sync cycle lock, process reader and receipt/finding lifecycle. Use `host_sync_release/readback.rs::current_readback` for installed-release identity. A dirty checkout or a different Git lock is still handled by its existing policy.
+Extend the current host-sync cycle lock, process reader and receipt/finding lifecycle. Use the receipt’s `activated_head()` for installed-release identity and `install_current.rs::main_stamp` for the pinned main head. A release step is a change in the pair `(ReleaseStamp.digest, ReleaseStamp.deploy_tree)` between adjacent commits on main’s first-parent chain. The second field covers unit-only revisions. Count those transitions from the activated head to main (stop at two for the threshold). Compare stamps and history with a bounded Git read outside the install lock. An unavailable object or off-chain installed head leaves lag unknown and preserves the existing drift check; do not estimate from raw commit count. Persist the first qualifying complete observation per host in the existing check data. Reset on observed catch-up; an unreadable observation cannot add covered time or clear an open finding. Require more than an hour of consecutive complete over-threshold observations at a five-minute lag cadence with one runner tick of allowed jitter, preserving the start across releases while the host stays behind. Update the check period in `oversight/checks.toml` and keep the full artifact digest scan on its existing hourly cadence. Between scans preserve prior artifact findings as unobserved, with explicit known absences only for subjects actually evaluated. A dirty checkout or a different Git lock is still handled by its existing policy.
 
 Add exact source mappings using `rust/worker-core/src/writer_docs_map_snapshot.rs::fragment_path`. `rust/plangraph-cli/src/host_sync_release/index_lock.rs` maps to `docs/host-tools.md`.
 
 ## Tests
 
 - X1. E1, changed. cargo target plangraph-cli::host_sync_rollout::stale_index_lock_is_quarantined_before_install. Asserts B1's real scratch worktree, eleven minute abandoned lock and same-pass install, plus live holder, nine minute lock, unreadable process list and other-lock refusals.
-- X2. E1, changed. cargo target plangraph-cli::host_sync_rollout::release_lag_is_reported_after_one_hour_and_two_releases. Asserts B1's 61 versus 59 minutes, one-release control, idempotent cause and latest refusal.
+- X2. E1, changed. cargo target plangraph-cli::oversight::checks::install_current::tests::release_lag_is_reported_after_one_hour_and_two_releases. Asserts B1's 61 versus 59 minutes, one-release and documentation-only commit controls, unknown history, recovery, idempotent cause and latest refusal.
 
 ## Non-goals
 

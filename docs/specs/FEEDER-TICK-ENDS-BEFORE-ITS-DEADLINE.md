@@ -2,8 +2,8 @@
 
 - plan_source. SHA-256 c47c1e7631d37391572c12b5e3cfac796cdf42589ee800441f658a0d200bc9ec of the source summary in Decision sources, without its label or trailing newline.
 - base commit. d6079b45e15632335fd2a23dee57d70511bb38c3
-- card SHA-256. 339630285ca39b9db2654ed3485a4d2af4d6d2eeac9d42a14fda6ff75ed2e9a2
-- tree SHA-256. a8e93eb43ce3984e6729d2fe32f1c37d1a013eb258c440541a0c91fbeb09130a
+- card SHA-256. 096e5cde19e2a91dd8277e5f8fc6b090bdaa0af5f2dfc345e2e7b370b554e2e9
+- tree SHA-256. 4b0dd578d4209e2db3e0ce531c1a311d8f4e478dafea7b7a7681b58e2cb3fefe
 - evidence_after_deploy. For each of three hosts retain a complete 24-hour shadow window with under 1 percent of ticks ending with either named refusal combined and median CPU under 10 seconds. Record peak memory and before/after profiles.
 
 ## Dispatch prerequisites
@@ -36,11 +36,11 @@ Use `feeder/records.rs` and `worker-core/src/run/ended_runs.rs` for closed-recor
 
 ## Call paths
 
-- E1. Drive `feeder/runtime/command.rs::run_mechanical_tick` through `feeder/runtime/judge.rs::judge`, `feeder/places.rs::writers` and `land/waiting.rs::report`. Share the bounded local snapshot with the backlog reader when the profile confirms the repeated scan. Feeder paths overlap open PR #1809. Coordinate at these functions.
+- E1. Drive `feeder/runtime/command.rs::run_mechanical_tick` through `feeder/runtime/judge.rs::judge`, `feeder/places.rs::writers` and `land/waiting.rs::report`. Wire a bounded local inventory snapshot through `feeder/backlog.rs::sample` and its `land-train waiting` child invocation and the waiting branch of `land/cli.rs` into `land/waiting.rs::report`. Have the parent pass a reference to its per-tick snapshot over a private input, retain standalone CLI inventory reads, and reject incomplete or stale inventory under the same deadline. Feeder paths overlap open PR #1809. Coordinate at these functions.
 
 ## Reuse
 
-Reuse `feeder/runtime/judge.rs`'s `unreadable_source` and `oversight/checks/waiting.rs::evaluate`'s landing inventory. Use the evidence-acquisition skill for the fleet comparison.
+Reuse `feeder/runtime/judge.rs`'s `unreadable_source` and `oversight/checks/ready.rs::observe`’s landing inventory. The separate `waiting.rs::evaluate` probes Keeper waiting state. Use the evidence-acquisition skill for the fleet comparison.
 
 ## Tests
 

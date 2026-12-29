@@ -13,6 +13,13 @@ docs/keeper-delivery-evidence.md	write	yes	E1	changed
 docs/KEEPER.md	write	yes	E1	changed
 docs-map.d/3ad8063189814a1b672d9bf7ebb30b07ff238341c018e8899b131c9a7abd76e9.map	write	yes	E1	new
 changelog.d/MERGES-ON-MAIN-NAME-THE-ITEMS-OF-THEIR-COMMITS.md	write	yes	E1	new
+rust/worker-core/src/writer_hooks.rs	write	yes	E1	changed
+rust/plangraph-cli/src/main.rs	write	yes	E1	changed
+rust/plangraph-cli/src/setup.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/merge_scope.rs	write	yes	E1	changed
+rust/worker-core/src/done_proofs.rs	write	yes	E1	changed
+rust/plangraph-cli/tests/writer_hooks.rs	write	yes	E1	changed
 docs/site-config.md	read	yes	E1	base
 src/plangraph/keeper/evidence_git.py	read	yes	E1	base
 rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs	read	yes	E1	base

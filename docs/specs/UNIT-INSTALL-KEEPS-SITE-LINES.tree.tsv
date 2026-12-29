@@ -12,5 +12,7 @@ docs/host-tools.md	write	yes	E1	changed
 deploy/systemd/README.md	write	yes	E1	changed
 docs/setup-components.md	write	yes	E1	changed
 changelog.d/UNIT-INSTALL-KEEPS-SITE-LINES.md	write	yes	E1	new
+rust/plangraph-cli/src/setup_oversight.rs	write	yes	E1	changed
 rust/plangraph-cli/src/host_sync_profile.rs	read	yes	E1	base
 deploy/manifest.toml	read	yes	E1	base
+rust/plangraph-cli/src/deploy_manifest/stamp.rs	read	yes	E1	base

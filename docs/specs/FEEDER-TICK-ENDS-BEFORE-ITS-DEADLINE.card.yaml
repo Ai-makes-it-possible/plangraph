@@ -16,12 +16,14 @@
         "rust/plangraph-cli/src/feeder/places.rs",
         "rust/plangraph-cli/src/feeder/records.rs",
         "rust/plangraph-cli/src/land/waiting.rs",
-        "rust/plangraph-cli/src/oversight/checks/waiting.rs",
         "rust/plangraph-cli/tests/feeder_safety/records.rs",
         "docs/writer-feeder.md",
         "docs/landing-train.md",
         "docs/host-tools.md",
-        "changelog.d/FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE.md"
+        "changelog.d/FEEDER-TICK-ENDS-BEFORE-ITS-DEADLINE.md",
+        "rust/plangraph-cli/src/feeder/backlog.rs",
+        "rust/plangraph-cli/src/land/cli.rs",
+        "rust/plangraph-cli/src/oversight/checks/ready.rs"
       ],
       "exports": [],
       "forbid_paths": [],

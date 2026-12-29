@@ -25,20 +25,22 @@
         "rust/pg-spawnd/src/run_owner_poll.rs",
         "rust/pg-spawnd/src/run_owner_poll_tests.rs",
         "rust/pg-spawnd/src/placement_admission.rs",
-        "rust/pg-spawnd/tests/native_tools.rs",
         "docs/writer-feeder.md",
         "docs/keeper-snapshot-staleness.md",
         "docs/keeper-operations.md",
         "docs/feeder-decision-evidence.md",
         "docs/spawner-ps.md",
-        "changelog.d/FEEDER-COUNTS-EVERY-RUNNING-WRITER-WITH-ALL-ITS-ITEMS.md"
+        "changelog.d/FEEDER-COUNTS-EVERY-RUNNING-WRITER-WITH-ALL-ITS-ITEMS.md",
+        "rust/plangraph-cli/tests/feeder_safety_support/mod.rs",
+        "rust/plangraph-cli/tests/feeder_safety/records.rs",
+        "rust/plangraph-cli/tests/feeder_safety/live_findings.rs"
       ],
       "exports": [],
       "forbid_paths": [],
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test native_tools",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_safety && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib run::lifecycle::paging && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd session:: && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd run_owner_poll",
       "window_class": "128k",
       "risk_tags": [
         "live-step"

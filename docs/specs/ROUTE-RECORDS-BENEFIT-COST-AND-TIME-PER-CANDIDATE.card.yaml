@@ -5,7 +5,9 @@
       "outcome": "Record benefit, cost and time for every eligible route candidate beside the shadow choice and observed outcome.",
       "read_set": [
         "src/plangraph/spawner/service.py",
-        "rust/pg-spawnd/src/review_route.rs"
+        "rust/pg-spawnd/src/review_route.rs",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/planner/routing.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/placement.rs",
@@ -20,7 +22,18 @@
         "docs/SPAWNER.md",
         "docs/placement-rules.md",
         "docs-map.d/fc35c9cb4377cf156a16e40d6755b82f9eb28bb8f4a38c409219d3fd22e50ccd.map",
-        "changelog.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.md"
+        "changelog.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.md",
+        "rust/plangraph-cli/src/route_shadow/candidate_export.rs",
+        "rust/pg-spawnd/src/route_candidate_cache.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "docs-map.d/61a46d7cca53a8f82b594490525c1d336671b7a7ea7abfd6d5d08e84a4b90bbd.map",
+        "docs-map.d/94d3680b4c89a7788ac5c9b3930b8533cebcf69d1dfb840afd7b42615a767e03.map",
+        "deploy/systemd/pg-route-shadow.service",
+        "deploy/systemd/pg-route-shadow.timer",
+        "deploy/systemd/README.md",
+        "docs/routing.md",
+        "rust/pg-spawnd/src/run_owner_poll.rs",
+        "rust/pg-spawnd/src/cli.rs"
       ],
       "exports": [],
       "forbid_paths": [],

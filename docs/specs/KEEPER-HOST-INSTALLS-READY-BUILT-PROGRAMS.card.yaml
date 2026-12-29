@@ -4,8 +4,8 @@
     "KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS": {
       "outcome": "Install compatible prebuilt releases on the Keeper host without invoking Cargo or rustc.",
       "read_set": [
-        "rust/plangraph-cli/src/host_sync_release/rollout.rs",
-        "docs/schemas/examples/hosts.example.json"
+        "docs/schemas/examples/hosts.example.json",
+        "rust/plangraph-cli/src/host_sync_release/rollout_config.rs"
       ],
       "write_set": [
         "rust/worker-core/src/host_profile.rs",
@@ -20,7 +20,14 @@
         "docs/host-tools.md",
         "deploy/systemd/README.md",
         "docs/KEEPER.md",
-        "changelog.d/KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS.md"
+        "changelog.d/KEEPER-HOST-INSTALLS-READY-BUILT-PROGRAMS.md",
+        "rust/plangraph-cli/src/host_sync.rs",
+        "rust/plangraph-cli/src/host_sync_release/claude_hooks.rs",
+        "rust/plangraph-cli/src/host_sync_release/release_bundle.rs",
+        "rust/plangraph-cli/tests/host_sync_rollout/prebuilt_bundle.rs",
+        "docs-map.d/e301e662a5b459084c303960234b91b905df6ae9805ca3282de8526e0d66bfc7.map",
+        "docs-map.d/58bd967c3f7c8365ee7865eec054552286c93e4f55af17b75b01c120c01a4f7d.map",
+        "rust/plangraph-cli/src/host_sync_release/rollout.rs"
       ],
       "exports": [],
       "forbid_paths": [],

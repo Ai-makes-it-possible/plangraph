@@ -47,7 +47,7 @@ Add exact source mappings using `rust/worker-core/src/writer_docs_map_snapshot.r
 ## Tests
 
 - X1. E1, changed. cargo target plangraph-cli::keeper_pg_send_timeout::every_keeper_postgres_connector_preserves_dsn_override. Asserts B1's default and explicit keyword and URI overrides on all actual connection roles, with DSNs absent from diagnostics.
-- X2. E1, changed. cargo target plangraph-cli::keeper_pg_send_timeout::a_dead_write_connection_releases_within_ninety_seconds. Asserts B1's a local fixture silently drops replies after a query starts, observes termination inside 90 seconds, and records the Keeper lost connection and successful restart.
+- X2. E1, changed. cargo target plangraph-cli::keeper_pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout. Asserts B1's kernel `getsockopt(IPPROTO_TCP, TCP_USER_TIMEOUT)` value on the actual libpq socket for each connector in the isolated daemon, including default, explicit nondefault and zero. Read the descriptor exposed by psycopg while the connection is alive in the Rust test binding. Separately kill the fixture backend during a write and exercise existing lost-connection reporting and restart. The socket assertion verifies the timer configuration; closing a test backend verifies only recovery.
 
 ## Non-goals
 

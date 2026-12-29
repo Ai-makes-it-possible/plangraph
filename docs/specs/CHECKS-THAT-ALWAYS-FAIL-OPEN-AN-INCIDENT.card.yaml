@@ -6,7 +6,9 @@
       "read_set": [
         "rust/plangraph-cli/src/oversight/checks/always_failing.rs",
         "rust/plangraph-cli/src/oversight/checks/always_failing/delivery.rs",
-        "rust/plangraph-cli/src/oversight/checks/always_failing_tests.rs"
+        "rust/plangraph-cli/src/oversight/checks/always_failing_tests.rs",
+        "rust/plangraph-cli/src/oversight/finding.rs",
+        "rust/plangraph-cli/src/oversight/collect.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/oversight/config.rs",
@@ -18,7 +20,8 @@
         "rust/plangraph-cli/src/oversight/inbox_tests.rs",
         "docs/operations/oversight-inbox.md",
         "docs/host-tools.md",
-        "changelog.d/CHECKS-THAT-ALWAYS-FAIL-OPEN-AN-INCIDENT.md"
+        "changelog.d/CHECKS-THAT-ALWAYS-FAIL-OPEN-AN-INCIDENT.md",
+        "rust/plangraph-cli/src/oversight/runner.rs"
       ],
       "exports": [],
       "forbid_paths": [],

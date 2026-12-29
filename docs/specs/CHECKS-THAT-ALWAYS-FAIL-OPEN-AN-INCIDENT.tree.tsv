@@ -9,6 +9,9 @@ rust/plangraph-cli/src/oversight/inbox_tests.rs	write	yes	E1	changed
 docs/operations/oversight-inbox.md	write	yes	E1	changed
 docs/host-tools.md	write	yes	E1	changed
 changelog.d/CHECKS-THAT-ALWAYS-FAIL-OPEN-AN-INCIDENT.md	write	yes	E1	new
+rust/plangraph-cli/src/oversight/runner.rs	write	yes	E1	changed
 rust/plangraph-cli/src/oversight/checks/always_failing.rs	read	yes	E1	base
 rust/plangraph-cli/src/oversight/checks/always_failing/delivery.rs	read	yes	E1	base
 rust/plangraph-cli/src/oversight/checks/always_failing_tests.rs	read	yes	E1	base
+rust/plangraph-cli/src/oversight/finding.rs	read	yes	E1	base
+rust/plangraph-cli/src/oversight/collect.rs	read	yes	E1	base

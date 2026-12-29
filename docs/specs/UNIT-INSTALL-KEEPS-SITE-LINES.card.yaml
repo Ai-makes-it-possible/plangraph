@@ -5,7 +5,8 @@
       "outcome": "Preserve site-specific unit settings during installation or refuse with the affected directive names.",
       "read_set": [
         "rust/plangraph-cli/src/host_sync_profile.rs",
-        "deploy/manifest.toml"
+        "deploy/manifest.toml",
+        "rust/plangraph-cli/src/deploy_manifest/stamp.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/host_sync_release.rs",
@@ -20,7 +21,8 @@
         "docs/host-tools.md",
         "deploy/systemd/README.md",
         "docs/setup-components.md",
-        "changelog.d/UNIT-INSTALL-KEEPS-SITE-LINES.md"
+        "changelog.d/UNIT-INSTALL-KEEPS-SITE-LINES.md",
+        "rust/plangraph-cli/src/setup_oversight.rs"
       ],
       "exports": [],
       "forbid_paths": [],

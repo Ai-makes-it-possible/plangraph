@@ -5,10 +5,11 @@
       "outcome": "Publish the remote terminal record on the controller and deliver the checked answer to the initiating session once.",
       "read_set": [
         "rust/pg-spawnd/src/run_owner_client.rs",
-        "rust/pg-spawnd/src/checked_run_result.rs",
         "rust/worker-core/src/run/lifecycle.rs",
         "docs/specs/NATIVE-LAUNCH-PARENT-HANDOFF.md",
-        "rust/pg-spawnd/tests/fleet_launch/parent.rs"
+        "rust/pg-spawnd/tests/fleet_launch/parent.rs",
+        "src/plangraph/spawner/notify.py",
+        "tools/hooks/fleet_report.py"
       ],
       "write_set": [
         "rust/pg-spawnd/src/run_owner_poll.rs",
@@ -19,10 +20,17 @@
         "rust/pg-spawnd/src/result_owner.rs",
         "rust/pg-spawnd/src/run_owner_poll_tests.rs",
         "rust/pg-spawnd/tests/run_lifecycle.rs",
-        "rust/pg-spawnd/src/session/round_cli.rs",
         "docs/operations/spawner-run-queries.md",
         "docs/spawner-ps.md",
-        "changelog.d/REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER.md"
+        "changelog.d/REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/parent_report.rs",
+        "docs-map.d/bbd4bade807618f8383c0095a8e9957a4ff80d93bbcb6dbb52e7ff03bdf40fd8.map",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/checked_run_result.rs"
       ],
       "exports": [],
       "forbid_paths": [],

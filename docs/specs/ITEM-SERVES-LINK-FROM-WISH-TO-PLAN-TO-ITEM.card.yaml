@@ -7,7 +7,11 @@
         "src/plangraph/keeper/store_ops.py",
         "src/plangraph/keeper/store_close.py",
         "docs/specs/ITEMS-STAND-IN-LOGICAL-GROUPS.md",
-        "ui/src/model/wishes.ts"
+        "ui/src/model/wishes.ts",
+        "src/plangraph/keeper/brief.py",
+        "src/plangraph/keeper/store_context.py",
+        "src/plangraph/keeper/store_read.py",
+        "src/plangraph/keeper/item_fields.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
@@ -15,14 +19,18 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/serves.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/graph.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/part_reconcile.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules.rs",
         "rust/plangraph-cli/src/feeder/mod.rs",
         "rust/plangraph-cli/tests/keeper_serves.rs",
         "docs/keeper-operations.md",
         "docs-map.d/dcd94f9387f0b6923c5a6c1351313082017450c229d2334ac71dcf655d184bde.map",
         "changelog.d/ITEM-SERVES-LINK-FROM-WISH-TO-PLAN-TO-ITEM.md",
-        "capabilities.d/ITEM-SERVES-LINK-FROM-WISH-TO-PLAN-TO-ITEM.toml"
+        "capabilities.d/ITEM-SERVES-LINK-FROM-WISH-TO-PLAN-TO-ITEM.toml",
+        "rust/plangraph-cli/src/keeper_deployment_schema.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/admin.rs",
+        "rust/plangraph-cli/src/feeder/selection.rs",
+        "src/plangraph/keeper/snapshot_filter.py",
+        "docs-map.d/d76edeea9f39af7306fa4d2d77bb9039dfde9fc92dd02e24cbee1cafa1bdda1b.map"
       ],
       "exports": [],
       "forbid_paths": [],
