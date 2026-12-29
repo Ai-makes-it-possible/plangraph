@@ -35,7 +35,7 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
-Fleet replies can carry a private harness page for the throughput collector. The controller accumulates these pages in a separate private inbox. The written agent inventory and `agents-view --publish` use the public schema and omit the page. See [Collecting harness sessions](../throughput-telemetry.md#collecting-harness-sessions).
+The private SSH reply (`--settings-receipts`) can carry a harness page for the throughput collector. The controller accumulates these pages in a separate private inbox. The written agent inventory and `agents-view --publish` use the public schema and omit the page. See [Collecting harness sessions](../throughput-telemetry.md#collecting-harness-sessions).
 
 The SSH collector asks for private registry readings with
 `agents-view --local --json --settings-receipts`. The default local JSON reply gives the

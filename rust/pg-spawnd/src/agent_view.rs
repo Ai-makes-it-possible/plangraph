@@ -222,7 +222,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
     let mut projected = project_view(&data);
-    if !local_page.is_null() && local && seen.contains("--json") && !writing {
+    if !local_page.is_null() && private {
         projected["hosts"][0][harness::SOURCE] = local_page;
     }
     super::agent_view_projection::mask_words(&mut projected, &words);

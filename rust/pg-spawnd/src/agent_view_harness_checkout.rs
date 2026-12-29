@@ -1,7 +1,7 @@
 //! Resolve checkout facts locally and prefer recorded roles over branch inference.
 use crate::agent_view_processes::read_text;
 use pg_worker_core::{
-    host_command, lane_repo,
+    lane_repo,
     resource_history::harness::{repository_tag, session_tag, writer_role, Session},
     run::record::valid_item_key,
 };
@@ -9,7 +9,6 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -59,14 +58,8 @@ pub(crate) fn writer_branch(branch: &str) -> bool {
 
 /// Resolve the effective fetch origin through Git, within the checkout scan's budget.
 fn repository(root: &Path, until: Instant) -> Option<String> {
-    let mut command = Command::new("git");
-    host_command::isolate_git(&mut command);
-    command
-        .current_dir(root)
-        .args(["remote", "get-url", "origin"]);
-    let output =
-        host_command::output_before(&mut command, Duration::from_millis(80), Some(until)).ok()?;
-    let identity = lane_repo::parse(std::str::from_utf8(&output).ok()?)?;
+    let until = until.min(Instant::now() + Duration::from_millis(80));
+    let identity = lane_repo::fetch_repository_before(root, "origin", until)?;
     if identity.host.is_empty() {
         return None;
     }

@@ -323,7 +323,7 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         records.is_some_and(|records| records.len() == 2)
     };
     let wire = (0..20)
-        .map(|_| run(&["--local", "--json"]))
+        .map(|_| run(&["--local", "--json", "--settings-receipts"]))
         .find(read)
         .expect("a collection within its time");
     assert_eq!(
@@ -334,6 +334,10 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         2,
         "{wire}"
     );
+    let public = run(&["--local", "--json"]);
+    assert!(public["hosts"][0].get(harness::SOURCE).is_none());
+    let repository = harness::repository_tag("github.com", "fixture/repo");
+    assert!(repository.is_some());
     let inbox = (0..20)
         .find_map(|_| {
             // Each run writes its own inbox, so none passes by what an earlier one stored.
@@ -341,9 +345,11 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
             let written = run(&["--write", "--json"]);
             assert!(written["hosts"][0].get(harness::SOURCE).is_none());
             let inbox = harness::Inbox::load(&root.join(harness::INBOX)).ok()?;
-            (inbox.rows.len() == 2).then_some(inbox)
+            let mut rows = inbox.rows.values();
+            let resolved = rows.all(|row| row.session.repository == repository);
+            (inbox.rows.len() == 2 && resolved).then_some(inbox)
         })
-        .expect("both sessions in the inbox");
+        .expect("both sessions and their repository in the inbox");
     let session = |id| &inbox.rows[&harness::session_tag(id)].session;
     assert_eq!(session(codex).role.as_deref(), Some("implement"));
     assert_eq!(session(codex).item.as_deref(), Some("fixture:HARNESS-ITEM"));
