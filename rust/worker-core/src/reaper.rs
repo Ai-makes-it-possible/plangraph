@@ -315,14 +315,18 @@ fn legacy_attempt_lock(path: &Path) -> io::Result<Option<crate::lockfile::LockGu
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("attempt root unavailable"))?;
-    reap_journal::directory(parent)?;
-    let lock = parent.join(".lock");
+    legacy_creation_lock(parent).map(Some)
+}
+
+/// Share the lock used by the legacy attempt creator while registering a checkout.
+pub(crate) fn legacy_creation_lock(root: &Path) -> io::Result<crate::lockfile::LockGuard> {
+    reap_journal::directory(root)?;
+    let lock = root.join(".lock");
     if lock.symlink_metadata().is_ok_and(|m| !m.is_file()) {
         return Err(io::Error::other("unsafe attempt creation lock"));
     }
     crate::lockfile::try_lock(&lock)
         .map_err(io::Error::other)?
-        .map(Some)
         .ok_or_else(|| io::Error::other("attempt creation in progress"))
 }
 

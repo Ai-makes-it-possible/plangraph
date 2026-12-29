@@ -166,12 +166,20 @@ fn run() -> io::Result<()> {
         if dry && (approval.is_some() || plan.is_some()) {
             return Err(io::Error::other("dry run cannot consume approval"));
         }
-        if daily && (dry || approval.is_some() || plan.is_some()) {
+        if daily && !cfg!(target_os = "linux") {
+            return Err(io::Error::other("--reap --daily requires Linux"));
+        }
+        if daily && (approval.is_some() || plan.is_some()) {
             return Err(io::Error::other(
                 "daily branch sweep requires an unapproved reap pass",
             ));
         }
-        if apply || remote || include_merged || !targets.is_empty() || !remote_targets.is_empty() {
+        if (apply && !daily)
+            || remote
+            || include_merged
+            || !targets.is_empty()
+            || !remote_targets.is_empty()
+        {
             return Err(io::Error::other(
                 "legacy sweep options cannot be used with --reap",
             ));

@@ -82,8 +82,9 @@ branch), then `git worktree add PATH SHORT_BRANCH`. For detached rows (branch
 recorded SHA, and a remote SHA lease. The timer never passes it. A missing PR does
 not relax ancestry or push safety. `--apply --dry-run` is a refusal.
 
-The `pg-worktree-sweep.timer` runs the approval report and the local branch sweep daily. Disk
-checks stay on their 30-minute timer. Install both sweep units and both binaries. See
+The `pg-worktree-sweep.timer` runs the approval report and previews the local branch sweep daily.
+Disk checks stay on their 30-minute timer. Install both sweep units and both binaries. The sweep
+service loads the optional `host-link.env` for the alert's fleet identity. See
 `deploy/systemd/disk-hygiene.env.example` for all four roots, pins, and the
 claims-reader settings (`PG_SWEEP_CLAIMS_READER`, `PG_URL`, `PG_TOKEN_FILE`).
 Per host, the operator mints an unscoped read-only `sweep` principal
@@ -99,16 +100,22 @@ never falls back to a local copy. The reader setting is a trusted shell invocati
 
 ### Restore a local branch name
 
-The daily `--reap --daily` pass checks local branches against `origin/main`.
-A name must be unchecked in every registered worktree and older than three days,
-measured from its last reflog update or, when there is no entry, its commit date.
-The pass keeps `main`, `alpha`, `beta`, protected projects and names pinned in
-`<state>/local-branch-pins.txt` (one branch name or full `refs/heads/` ref per line).
+On Linux, `--reap --daily` and `--reap --daily --dry-run` preview the same
+rules used by `--reap --daily --apply`. Apply requires a merged pull request
+at the exact local tip, a tip contained in refreshed `origin/main`, and a
+fresh Keeper claims read. All reflog commits must be on main. A name must be
+older than three days, measured from its last reflog update or its commit date
+if the log is empty. The pass reports why it keeps checked-out, rebasing,
+bisecting, claimed, and protected names. Add short names or full refs to
+`<state>/local-branch-pins.txt` to keep them.
 
-The date-stamped `<state>/local-branches-*.tsv` lists full refs and commits,
-separated by a tab. The sweep syncs the entire list before deleting any name.
-To restore a branch, copy its two fields into `ref` and `commit`, then run this
-in the swept repository. Git refuses to overwrite an existing branch.
+Apply syncs the complete `<state>/sweep/<timestamp>.tsv` restore table before
+deleting any name. Local branch rows use `-` in the path column and record
+the repository, full branch ref, SHA, and pull request number. Apply checks
+each planned ref again before its Git transaction and reports incomplete
+deletions through the exit status. To restore a name, use the branch and SHA
+fields as `ref` and `commit` and run this in the recorded repository. Git
+refuses to overwrite an existing branch.
 
 ```sh
 git branch -- "${ref#refs/heads/}" "$commit"

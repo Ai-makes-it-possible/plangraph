@@ -5,6 +5,7 @@ Description=Reap finished hand-writer clones and report worktree cleanup candida
 Type=oneshot
 TimeoutStartSec=15min
 EnvironmentFile=-%h/.config/plangraph/plangraph.env
+EnvironmentFile=-%h/.config/plangraph/host-link.env
 EnvironmentFile=-%h/.config/plangraph/worktree-sweep.env
 EnvironmentFile=-%h/.config/plangraph/disk-hygiene.env
 EnvironmentFile=-%h/.config/plangraph/hand-writer-reaper.env

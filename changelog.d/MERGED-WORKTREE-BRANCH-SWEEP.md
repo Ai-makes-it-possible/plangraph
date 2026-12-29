@@ -1,1 +1,1 @@
-- The daily worktree sweeper retires old merged local branch names after saving a synced restore list and alerts when at least 4,500 names remain.
+- The daily worktree sweeper previews old local branch cleanup and alerts when at least 4,500 names remain. Explicit apply verifies the PR, claims, checkout, and reflog and saves the shared restore table before deleting any ref.

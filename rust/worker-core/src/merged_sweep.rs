@@ -64,6 +64,21 @@ pub fn restore_row(repo: &Path, tree: &Worktree, pr: Option<u64>) -> String {
         pr.map(|p| p.to_string()).unwrap_or_else(|| "-".into())
     )
 }
+/// Publish and sync the shared restore table before any deletion.
+fn save_restore(state: &Path, rows: &str) -> io::Result<PathBuf> {
+    let dir = state.join("sweep");
+    record_io::ensure_private_dir(&dir)?;
+    let ts = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos();
+    let path = dir.join(format!("{ts}.tsv"));
+    let list = format!("repo\tpath\tbranch\tsha\tPR\n{rows}");
+    record_io::atomic_write_private(&path, list.as_bytes())?;
+    fs::File::open(&dir)?.sync_all()?;
+    fs::File::open(state)?.sync_all()?;
+    Ok(path)
+}
 pub fn run(options: &Options<'_>) -> io::Result<String> {
     run_using(options, authority)
 }
@@ -131,15 +146,7 @@ fn run_using(
     let mut restore_path = PathBuf::new();
     let mut blocked = std::collections::BTreeSet::new();
     if options.apply {
-        let dir = options.state.join("sweep");
-        record_io::ensure_private_dir(&dir)?;
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(io::Error::other)?
-            .as_nanos();
-        let path: PathBuf = dir.join(format!("{ts}.tsv"));
-        record_io::atomic_write_private(&path, b"repo\tpath\tbranch\tsha\tPR\n")?;
-        fs::File::open(&dir)?.sync_all()?;
+        let path = save_restore(options.state, "")?;
         restore = Some(fs::OpenOptions::new().append(true).open(&path)?);
         restore_path = path;
     }
@@ -214,9 +221,7 @@ fn run_using(
                 ));
                 return Ok(());
             }
-            let merged_pr = prs
-                .iter()
-                .find(|p| p.state == "MERGED" && p.sha == tree.head);
+            let merged_pr = sweep_facts::merged_pull(&tree.head, &prs);
             let restore_pr = merged_pr.or_else(|| prs.iter().find(|p| p.sha == tree.head));
             if let Some(file) = &mut restore {
                 file.write_all(
@@ -289,11 +294,7 @@ fn run_using(
                 return Err(io::Error::other("protected branch name"));
             }
             let (protection, prs) = authority(options, &reference)?;
-            if protection
-                .claims
-                .branches
-                .iter()
-                .any(|b| b == branch || b == &reference)
+            if protection.claims.names_branch(&reference)
                 || prs.iter().any(|p| p.state == "OPEN")
                 || git(
                     options.repo,

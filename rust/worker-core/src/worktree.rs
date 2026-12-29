@@ -148,9 +148,14 @@ pub fn mutation_lock(repo: &Path) -> Result<crate::lockfile::LockGuard, GitError
         repo,
         &["rev-parse", "--path-format=absolute", "--git-common-dir"],
     )?;
-    let path = Path::new(&common).join("plangraph-worktree.lock");
+    let path = mutation_lock_path(Path::new(&common));
     crate::lockfile::lock_with_retry(&path, std::time::Duration::from_secs(5), &mut rand::rng())
         .map_err(|e| std::io::Error::other(e).into())
+}
+
+/// Locate the common lock so short maintenance passes can try it without waiting.
+pub(crate) fn mutation_lock_path(common: &Path) -> PathBuf {
+    common.join("plangraph-worktree.lock")
 }
 
 /// Locate the shared receipt for an exact-head fast check across linked worktrees.

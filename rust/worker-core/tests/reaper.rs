@@ -430,3 +430,24 @@ fn approved_reaper_keeps_a_worktree_of_a_protected_repository() {
 #[cfg(target_os = "linux")]
 #[path = "reaper/scheduled.rs"]
 mod scheduled;
+
+/// The daily branch pass has no implementation on other Unix platforms.
+#[cfg(not(target_os = "linux"))]
+#[test]
+fn reap_daily_rejects_unsupported_platforms() {
+    let result = std::process::Command::new(env!("CARGO_BIN_EXE_pg-worktree-sweep"))
+        .args([
+            "--repo",
+            ".",
+            "--root",
+            ".",
+            "--pins",
+            "pins.json",
+            "--reap",
+            "--daily",
+        ])
+        .output()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("--reap --daily requires Linux"));
+}

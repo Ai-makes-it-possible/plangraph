@@ -22,6 +22,30 @@ pub struct Claims {
     #[serde(default)]
     pub unbound_runs: u64,
 }
+impl Claims {
+    /// Read the live keeper snapshot through the sweep's configured reader.
+    pub(crate) fn read(state: &Path, reader: Option<&Path>) -> io::Result<Self> {
+        let reader =
+            reader.ok_or_else(|| io::Error::other("claims reader unavailable: protected"))?;
+        let claims: Self = serde_json::from_str(&output(
+            Command::new("sh")
+                .env("PG_SWEEP_STATE", state)
+                .args(["-c", &reader.to_string_lossy()]),
+        )?)
+        .map_err(io::Error::other)?;
+        if claims.paths.iter().any(|p| !p.is_absolute()) {
+            return Err(io::Error::other("claims paths must be absolute"));
+        }
+        Ok(claims)
+    }
+
+    /// Match both spellings accepted by the keeper claims reader.
+    pub(crate) fn names_branch(&self, reference: &str) -> bool {
+        self.branches.iter().any(|branch| {
+            branch == reference || reference.strip_prefix("refs/heads/") == Some(branch.as_str())
+        })
+    }
+}
 #[derive(Deserialize)]
 pub struct Pull {
     pub number: u64,
@@ -137,23 +161,13 @@ impl Protection {
         reader: Option<&Path>,
         processes: impl FnOnce() -> io::Result<(Vec<PathBuf>, bool)>,
     ) -> io::Result<Self> {
-        let reader =
-            reader.ok_or_else(|| io::Error::other("claims reader unavailable: protected"))?;
+        let claims = Claims::read(state, reader)?;
         let guards = Guards::load(pins, state)?;
         let cwds = processes()?.0;
         // Live process cwds are matched below only when inside the candidate.
         let units = unit_paths()?;
         let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME unset"))?;
         let unit_refs = unit_file_refs(&systemd_user_dir()?, Path::new(&home))?;
-        let claims: Claims = serde_json::from_str(&output(
-            Command::new("sh")
-                .env("PG_SWEEP_STATE", state)
-                .args(["-c", &reader.to_string_lossy()]),
-        )?)
-        .map_err(io::Error::other)?;
-        if claims.paths.iter().any(|p| !p.is_absolute()) {
-            return Err(io::Error::other("claims paths must be absolute"));
-        }
         Ok(Self {
             guards,
             claims,
@@ -267,6 +281,13 @@ pub(crate) fn has_open_pull(branch: Option<&str>, head: &str, pulls: &[Pull]) ->
         .any(|p| p.state == "OPEN" && (branch.is_some() || p.sha == head))
 }
 
+/// Return merge evidence for the exact local tip.
+pub(crate) fn merged_pull<'a>(head: &str, pulls: &'a [Pull]) -> Option<&'a Pull> {
+    pulls
+        .iter()
+        .find(|pull| pull.state == "MERGED" && pull.sha == head)
+}
+
 pub fn facts(
     repo: &Path,
     tree: &Worktree,
@@ -310,11 +331,7 @@ pub fn facts(
         pushed: !pushed.trim().is_empty(),
         failed: false,
         has_claim: protection.claims.paths.iter().any(|p| overlaps(p))
-            || protection
-                .claims
-                .branches
-                .iter()
-                .any(|b| b == branch || branch.strip_prefix("refs/heads/") == Some(b.as_str())),
+            || protection.claims.names_branch(branch),
         live_run: protection.guards.live_run_owns(&canonical)
             || protection.guards.live_run_owns(path),
         pinned: protection.guards.pin_protects(&canonical)

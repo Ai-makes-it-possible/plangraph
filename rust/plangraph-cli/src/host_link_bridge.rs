@@ -351,6 +351,31 @@ mod tests {
     use pg_worker_core::host_link::WORKER_ALERT_REFUSED_EXIT;
     use serde_json::json;
 
+    /// Deliver the daily count to routing and require the matching Keeper receipt.
+    #[test]
+    fn branch_pressure_reaches_keeper_with_count_and_matching_receipt() {
+        let event = json!({"kind":"alert","rule":"local-branch-pressure","host":"worker",
+            "recipient":"routing","item_key":"plangraph:MERGED-WORKTREE-BRANCH-SWEEP",
+            "event_id":"event-1","down_since":20,"stay":4502});
+        let source = event.to_string();
+        for receipt in ["event-1", "other"] {
+            let result =
+                route(
+                    source.as_bytes(),
+                    &|key| (key == "PG_HOST_LINK_SENDER").then(|| "watchdog".to_owned()),
+                    |message| {
+                        assert_eq!(message["to"], "routing");
+                        assert_eq!(message["key"], event["item_key"]);
+                        assert_eq!(message["msg_id"], "event-1");
+                        assert_eq!(message["body"]["text"],
+                        "Local branch pressure on worker: 4502 names remain after the daily sweep");
+                        Ok(json!({"row":{"msg_id":receipt}}))
+                    },
+                );
+            assert_eq!(result.is_ok(), receipt == "event-1");
+        }
+    }
+
     /// Route a failed probe with historical free space and no current device reading.
     #[test]
     fn outer_probe_timeout_reaches_keeper_with_reading_age() {

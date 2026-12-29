@@ -8,7 +8,7 @@ use std::{
 /// Invoke the timer pre-start with fixture state and the selected apply setting.
 fn scheduled_pass(
     state: &Path,
-    roots: &Path,
+    roots: Option<&Path>,
     pins: &Path,
     apply: Option<&str>,
 ) -> (ExitStatus, serde_json::Value) {
@@ -18,9 +18,12 @@ fn scheduled_pass(
         .env("XDG_CONFIG_HOME", state)
         .env("PG_PINS", pins)
         .env("PLANGRAPH_SPAWN_STATE", state)
-        .env("PLANGRAPH_HAND_WRITER_ROOTS", roots)
+        .env_remove("PLANGRAPH_HAND_WRITER_ROOTS")
         .env_remove("PLANGRAPH_HAND_WRITER_APPLY")
         .arg("--reap-hand-writers");
+    if let Some(roots) = roots {
+        command.env("PLANGRAPH_HAND_WRITER_ROOTS", roots);
+    }
     if let Some(value) = apply {
         command.env("PLANGRAPH_HAND_WRITER_APPLY", value);
     }
@@ -41,13 +44,13 @@ fn scheduled_hand_writer_reaper_distinguishes_contention_from_missing_authority(
     let held = pg_worker_core::lockfile::try_lock(&state.join("automatic-reap.lock"))
         .unwrap()
         .unwrap();
-    let (status, row) = scheduled_pass(state, state, &pins, None);
+    let (status, row) = scheduled_pass(state, Some(state), &pins, None);
     assert!(status.success(), "{status}: {row}");
     assert!(row["error"].is_null(), "{row}");
     assert_eq!(row["kept"][0], "another automatic cleanup is running");
     drop(held);
 
-    let (status, row) = scheduled_pass(state, state, &pins, None);
+    let (status, row) = scheduled_pass(state, Some(state), &pins, None);
     assert!(!status.success(), "{status}: {row}");
     assert_eq!(row["error"], "pins must be absolute paths");
 }
@@ -88,7 +91,7 @@ fn scheduled_hand_writer_reaper_reports_unavailable_branch_authority() {
     assert!(output.status.success(), "{output:?}");
     fs::write(clone.join(".git/HEAD"), "invalid HEAD\n").unwrap();
 
-    let (status, row) = scheduled_pass(state, &roots, &pins, None);
+    let (status, row) = scheduled_pass(state, Some(&roots), &pins, None);
     assert!(!status.success(), "{row}");
     let error = row["error"].as_str().unwrap();
     assert!(
@@ -110,10 +113,12 @@ fn scheduled_hand_writer_reaper_defaults_to_report_only() {
     let roots = state.join("writers");
     fs::write(&pins, "[]").unwrap();
     fs::create_dir(&roots).unwrap();
-    for apply in [None, Some("yes"), Some("1")] {
-        let (status, row) = scheduled_pass(state, &roots, &pins, apply);
-        assert!(status.success(), "{status}: {row}");
-        assert_eq!(row["report_only"], apply != Some("1"), "{row}");
-        assert_eq!(row["would_remove"], serde_json::json!([]), "{row}");
+    for configured in [None, Some(roots.as_path())] {
+        for apply in [None, Some("yes"), Some("1")] {
+            let (status, row) = scheduled_pass(state, configured, &pins, apply);
+            assert!(status.success(), "{status}: {row}");
+            assert_eq!(row["report_only"], apply != Some("1"), "{row}");
+            assert_eq!(row["would_remove"], serde_json::json!([]), "{row}");
+        }
     }
 }
