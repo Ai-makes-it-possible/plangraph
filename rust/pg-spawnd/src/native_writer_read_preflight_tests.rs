@@ -1,5 +1,38 @@
 use super::*;
 
+/// A supervisor that stops after publishing bytes can bind the same verified bytes on retry.
+#[cfg(unix)]
+#[test]
+fn interrupted_policy_publication_recovers_only_matching_inventory() {
+    let dir = tempfile::tempdir().unwrap();
+    if std::env::var_os("PG_DENIAL_INTERRUPTION_FIXTURE").is_none() {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .env_clear()
+            .env("HOME", dir.path())
+            .env("PATH", "/usr/bin:/bin")
+            .env("PG_DENIAL_INTERRUPTION_FIXTURE", "1")
+            .env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1")
+            .args(["--exact", std::thread::current().name().unwrap()])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{output:?}"
+        );
+        return;
+    }
+    let (host, _, _) = super::super::super::sandbox_tests::fixture_host(&dir);
+    let mut interrupted = serde_json::json!({});
+    bind(&host, &mut interrupted).unwrap();
+    let mut recovered = serde_json::json!({});
+    bind(&host, &mut recovered).unwrap();
+    assert_eq!(interrupted[BINDING], recovered[BINDING]);
+    assert!(binding(&host, &recovered).unwrap().is_some());
+    std::fs::write(binding_path(&host), "[]").unwrap();
+    assert!(bind(&host, &mut serde_json::json!({}))
+        .unwrap_err()
+        .contains(INCONSISTENT));
+}
 /// Preserve the old version check's boundaries and first-line limit.
 #[test]
 fn preflight_version_rejects_embedded_and_suffix_versions() {
@@ -67,7 +100,12 @@ fn bounded_retry_covers_read_probe_timeouts() {
 fn windows_shell_plan_keeps_comspec() {
     assert_eq!(
         shell_probe(true, Some("fixture-cmd.exe".into())),
-        ["fixture-cmd.exe", "/d", "/c", "echo plangraph-ready"]
+        [
+            "fixture-cmd.exe",
+            "/d",
+            "/c",
+            "echo plangraph-ready && git cat-file -t HEAD"
+        ]
     );
 }
 

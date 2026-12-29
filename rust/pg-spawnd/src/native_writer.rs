@@ -218,9 +218,11 @@ pub(crate) fn check_ran(failure: &str) -> bool {
 }
 /// The exit of a turn or gate whose Cargo lease wait used up its bound. Nothing retries it.
 pub(super) const LEASE_SPENT: i32 = 12;
-/// `code`, or `LEASE_SPENT` for a failure that carries a spent lease wait.
+/// Preserve a preparation refusal or a spent lease wait before considering retries.
 pub(super) fn exit_of(code: i32, failure: &str) -> i32 {
-    if pg_worker_core::cargo_lease_wait::is_spent(failure) {
+    if code == 6 && failure.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
+        2
+    } else if pg_worker_core::cargo_lease_wait::is_spent(failure) {
         LEASE_SPENT
     } else {
         code

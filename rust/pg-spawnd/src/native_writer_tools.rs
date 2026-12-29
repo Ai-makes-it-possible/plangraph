@@ -44,6 +44,7 @@ pub(crate) fn snapshot(check_sandbox: bool) -> Result<Value, String> {
         let result = (|| {
             let scratch = tempfile::tempdir()?;
             let mut runner = Native {
+                project: cwd,
                 codex,
                 executable: std::env::current_exe()?,
                 tool_path: Some(path.clone()),

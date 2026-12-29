@@ -22,7 +22,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 const RUN: &str = "run-fixround";
@@ -50,14 +50,15 @@ impl Fixture {
 
     /// Start the normal native route with its optional credential profile.
     fn with_read_denial(enabled: bool) -> Self {
-        Self::start(enabled, false)
+        Self::start(enabled, false, false)
     }
 
     /// Start with a sandbox stand-in that can leave its private marker readable.
-    fn start(enabled: bool, ineffective: bool) -> Self {
+    fn start(enabled: bool, ineffective: bool, invalid_binding: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         if enabled {
             fs::write(root.path().join("expect-read-denial"), []).unwrap();
+            read_denial::prepare_site(root.path());
         }
         if ineffective {
             fs::write(root.path().join("ineffective-read-denial"), []).unwrap();
@@ -128,6 +129,9 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             },
         });
         let request = fixture.directory.join("native-request.json");
+        if invalid_binding {
+            read_denial::write_invalid_binding(fixture.root.path());
+        }
         fs::write(&request, saved.to_string()).unwrap();
         let output = fixture
             .command()
@@ -141,6 +145,10 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             String::from_utf8_lossy(&output.stderr)
         );
         let admitted = fixture.record();
+        if invalid_binding {
+            read_denial::assert_fresh_binding_refusal(&fixture, &admitted);
+            return fixture;
+        }
         if ineffective {
             read_denial::assert_denial_refusal(&admitted);
             assert!(!fixture.root.path().join("model-starts").exists());
@@ -178,7 +186,8 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             );
         git_test_support::configure(&mut cmd, self.root.path());
         if self.root.path().join("expect-read-denial").is_file() {
-            cmd.env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1");
+            cmd.env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1")
+                .env("CODEX_HOME", "fixture-codex-home");
         }
         cmd
     }
@@ -191,7 +200,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         let record = self.record();
         json!({
             "host": record["host"], "session_id": record["session_id"], "cwd": record["cwd"],
-            "final_head": record["final_head"], "resume_number": 0,
+            "final_head": record["final_head"], "resume_number": record["resume_number"].as_u64().unwrap_or(0),
             "prompt": "brief marker external fix",
         })
     }
@@ -263,15 +272,7 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
 
 /// Wait for the acknowledged resume to publish its final record.
 fn resumed_record(fixture: &Fixture) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let row = fixture.record();
-        if row["ended"].is_number() && row["resume_number"] == 1 {
-            return row;
-        }
-        assert!(Instant::now() < deadline, "{row:#}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
+    read_denial::resumed_record_with_timeout(fixture, 1, Duration::from_secs(30))
 }
 
 #[test]

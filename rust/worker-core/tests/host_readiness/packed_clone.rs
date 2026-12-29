@@ -44,6 +44,7 @@ fi
 "#,
     );
     let mut runner = Native {
+        project: temp.path().to_owned(),
         codex,
         executable: env!("CARGO_BIN_EXE_pg-host-readiness").into(),
         tool_path: None,

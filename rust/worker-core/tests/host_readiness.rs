@@ -294,6 +294,7 @@ printf '%s\n' "${PWD##*/}" >> "${0%/*}/probe-checkouts"
 "#,
     );
     let mut runner = Native {
+        project: tmp.path().to_owned(),
         codex,
         executable: PathBuf::from(env!("CARGO_BIN_EXE_pg-host-readiness")),
         tool_path: None,
@@ -317,6 +318,7 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
     let codex = tmp.path().join("codex");
     pg_worker_core::executable_test_support::write_private_executable(&codex, "#!/bin/sh\ncase \"$1\" in sandbox) >&2 echo 'bwrap: setting up uid map: Permission denied'; exit 1;; esac\n");
     let mut runner = Native {
+        project: tmp.path().to_owned(),
         codex,
         executable: env!("CARGO_BIN_EXE_pg-host-readiness").into(),
         tool_path: None,

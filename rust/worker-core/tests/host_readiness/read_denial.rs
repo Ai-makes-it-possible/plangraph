@@ -2,6 +2,112 @@
 use pg_worker_core::executable_test_support::write_private_executable;
 use std::{fs, os::unix::fs::symlink, process::Command};
 
+/// Selecting a missing or unusable public configuration must fail before Codex.
+#[test]
+fn credential_probe_requires_selected_site_configuration() {
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let dangling = root.join("dangling-site.toml");
+    symlink(root.join("missing.toml"), &dangling).unwrap();
+    for site in [root.join("missing.toml"), dangling, root.to_owned()] {
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+            .env_clear()
+            .env("HOME", root)
+            .env("PLANGRAPH_SITE_CONFIG", site)
+            .env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1")
+            .args(["--credential-probe", "--codex", "not-started"])
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("credential denial site settings unavailable"),
+            "{output:?}"
+        );
+    }
+}
+
+/// Regular readiness tests the project's Codex home even when Git runs in scratch.
+#[test]
+fn regular_readiness_uses_project_relative_codex_home() {
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path();
+    let project = root.join("project");
+    let scratch = root.join("scratch");
+    let boundary = root.join("plangraph-denial-probe");
+    fs::create_dir_all(project.join("fixture-codex-home")).unwrap();
+    let config = format!(
+        "check_for_update_on_startup = false\n[projects.{:?}]\ntrust_level = 'trusted'\n",
+        project.to_str().unwrap()
+    );
+    fs::write(project.join("fixture-codex-home/config.toml"), config).unwrap();
+    for dir in [&scratch, &boundary] {
+        fs::create_dir(dir).unwrap();
+    }
+    fs::write(
+        boundary.join("marker"),
+        b"plangraph disposable read-denial marker\n",
+    )
+    .unwrap();
+    let site = root.join("site.toml");
+    fs::write(
+        &site,
+        "[sandbox]\nadditional_read_bans = ['~/plangraph-denial-probe']\n",
+    )
+    .unwrap();
+    let codex = root.join("codex");
+    write_private_executable(
+        &codex,
+        r#"#!/bin/sh
+set -eu
+case "$CODEX_HOME" in fixture-codex-home) CODEX_HOME="$PWD/$CODEX_HOME" ;; esac
+[ "$CODEX_HOME" = "${HOME}/project/fixture-codex-home" ]
+case "$1" in
+    --version|login) exit 0 ;;
+    sandbox) ;;
+    *) exit 1 ;;
+esac
+printf '%s\n' "$7" | grep -F -- "$CODEX_HOME/auth.json\"=\"none\"" >/dev/null
+while [ "$1" != -- ]; do shift; done
+shift
+printf '%s\n' "$2" >> "$HOME/readiness-probes"
+case "$2" in
+    --child-read-denial)
+        [ "$PWD" = "${HOME}/project" ]
+        mv "$4" "$4.hidden"
+        trap 'mv "$4.hidden" "$4"' EXIT
+        "$@" ;;
+    --child-commit) exec "$@" ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-host-readiness"))
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("HOME", root)
+        .env("PLANGRAPH_SITE_CONFIG", site)
+        .env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1")
+        .env("CODEX_HOME", "fixture-codex-home")
+        .env("PG_TEST_BUILD_MOUNT", root)
+        .args(["--json", "--project"])
+        .arg(project)
+        .arg("--scratch-root")
+        .arg(scratch)
+        .arg("--codex")
+        .arg(codex)
+        .current_dir(root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["sandbox_ok"], true, "{report:#}");
+    assert_eq!(
+        fs::read_to_string(root.join("readiness-probes")).unwrap(),
+        "--child-read-denial\n--child-commit\n--child-commit\n"
+    );
+}
+
 /// The plain-text credential probe must not silently accept --json.
 #[test]
 fn credential_probe_explicitly_refuses_json() {

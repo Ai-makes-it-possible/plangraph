@@ -258,7 +258,7 @@ pub(super) fn affinity() -> Option<u64> {
 }
 
 #[cfg(not(target_os = "linux"))]
-fn affinity() -> Option<u64> {
+pub(super) fn affinity() -> Option<u64> {
     std::thread::available_parallelism()
         .ok()
         .map(|count| count.get() as u64)

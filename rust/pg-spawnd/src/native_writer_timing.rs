@@ -153,6 +153,8 @@ fn execute_one_turn(
     result.map_err(|e| {
         let code = if e.starts_with(pg_worker_core::host_readiness::SANDBOX_UNAVAILABLE) {
             2
+        } else if e.starts_with("preflight_probe_unavailable:") {
+            9
         } else if e.starts_with(super::quota::PREFIX) {
             super::quota::EXIT
         } else if e.starts_with("cargo_lease_timeout") {

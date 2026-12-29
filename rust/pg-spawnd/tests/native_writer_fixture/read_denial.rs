@@ -21,15 +21,31 @@ fn log(path: &Path) {
 
 /// Count each real denial attempt and optionally hide its same marker until the child exits.
 pub(super) fn before_probe(args: &[&str], child: usize) -> Option<PathBuf> {
-    let [_, "--child-read-denial", _, denied] = &args[child..] else {
+    let [_, "--child-read-denial", _, denied, ..] = &args[child..] else {
         return None;
     };
     let home = home();
     assert!(home.join("expect-read-denial").is_file());
     assert_read_rule(args, &home.join(".config/plangraph/reader.json"));
+    assert_read_rule(args, &home.join("reader-v1"));
+    assert_read_rule(
+        args,
+        &env::current_dir()
+            .unwrap()
+            .join("fixture-codex-home/auth.json"),
+    );
     let denied = Path::new(denied);
     assert_read_rule(args, denied);
     log(&home.join("read-denial-proofs"));
+    if home.join("read-probe-outage").exists() {
+        std::process::exit(1);
+    }
+    if home.join("rotate-during-probe").exists() {
+        let selection = home.join("reader-selection");
+        fs::remove_file(&selection).unwrap();
+        std::os::unix::fs::symlink(home.join("reader-v2"), selection).unwrap();
+        fs::remove_file(home.join(".config/plangraph/site.toml")).unwrap();
+    }
     if home.join("ineffective-read-denial").exists() {
         return None;
     }

@@ -90,6 +90,7 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
     if !host_readiness::valid_sandbox(&sandbox) {
         return Err(io::Error::other("invalid sandbox mode"));
     }
+    let project = std::path::absolute(project)?;
     if credential_probe {
         if json {
             return Err(io::Error::other(
@@ -102,18 +103,20 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
             ));
         }
         let native = Native {
+            project,
             codex,
             executable: env::current_exe()?,
             tool_path: None,
         };
-        if !native.credential_probe(&project, &std::path::absolute(scratch_root)?)? {
+        if !native.credential_probe(&std::path::absolute(scratch_root)?)? {
             return Err(io::Error::other("native writer read denial is not enabled"));
         }
         out.write_all(b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n")?;
         return Ok(true);
     }
     let home = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
+        .filter(|home| !home.is_empty())
+        .map(|home| project.join(home))
         .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".codex")))
         .ok_or_else(|| io::Error::other("CODEX_HOME or HOME required"))?;
     let destination = match (registry, state) {
@@ -154,6 +157,7 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
         Some(Ok(settings)) => {
             let scratch = tempfile::tempdir_in(scratch_root)?;
             let mut runner = Native {
+                project: project.clone(),
                 codex,
                 executable: env::current_exe()?,
                 tool_path: None,

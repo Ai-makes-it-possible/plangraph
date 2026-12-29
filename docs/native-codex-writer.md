@@ -331,23 +331,27 @@ Set `PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1` for new supervisor runs and
 readiness. With the setting absent or `0`, new runs and readiness use the
 existing workspace-write path. At the first turn, the supervisor binds the
 enabled inventory to the run. Saved runs reuse it even from a CLI without the
-flag. A missing or inconsistent saved binding refuses an enabled run. Legacy
-saved runs keep their existing workspace-write behavior.
+flag. A matching policy file from an interrupted first publication can be
+bound before the first turn. A missing or inconsistent saved binding refuses
+an enabled run. Legacy saved runs keep their existing workspace-write behavior.
 The enabled profile keeps the worktree, Git directories and admitted scratch
 roots writable. Before each fresh write or resumed fix, preflight checks the
 resolved profile and requires a synthetic private file to be unreadable inside
 the sandbox, a separate control to stay readable, and the original private
 marker to remain readable outside. Missing rules, a readable private marker
 inside, or a changed marker refuse the turn. Transient failures keep the
-existing retry budget. Labs probe through their resolved launch wrapper.
+existing retry budget and may be retried with an explicit resume of a saved
+session. Labs probe through their resolved launch wrapper.
 
 The built-in inventory covers Codex `auth.json` under the default and effective
 Codex homes, including a symlinked or dedicated lab home. It covers Keeper
 `keeper.json` and `reader.json` under the default, XDG and local-share Plangraph
 directories, configured Keeper profile paths, and the files selected by
 `PG_CONFIG` and `PG_TOKEN_FILE`. Public site settings can add paths under
-`[sandbox]`. Path resolution covers both link names and their targets. An
-unresolved link refuses the profile.
+`[sandbox]`. An explicitly selected `PLANGRAPH_SITE_CONFIG` must be readable.
+Path resolution covers both link names and their targets. The supervisor
+revalidates the bound paths and active inventory just before model launch.
+Unresolved links or new aliases outside the bound inventory refuse the turn.
 
 SSH keys, agent sockets, host-key records, HTTPS credential stores, other
 provider credentials and memory credentials are outside the built-in inventory.
@@ -382,7 +386,8 @@ is outside that directory. The command refuses without the precreated marker
 and refuses `--json` with this selector. `CONFIG-MARKER-DENIED CONTROL-READABLE
 MARKER-UNCHANGED` reports the observations for that configured boundary.
 Regular opted-in workspace-write readiness uses the same configured marker and
-also tests Git commits in disposable checkouts. Synthetic fixtures cover
+also tests Git commits in disposable checkouts. Relative `CODEX_HOME` follows
+the intended project in readiness and the worktree in a writer launch. Synthetic fixtures cover
 arguments and refusals. Real sandbox proof, the same-session SSH canary and
 three-host evidence require approved-host runs.
 

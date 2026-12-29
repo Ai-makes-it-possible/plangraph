@@ -30,6 +30,7 @@ pub fn clone_writer_checkout(source: &Path, destination: &Path) -> io::Result<()
 }
 
 pub struct Native {
+    pub project: PathBuf,
     pub codex: PathBuf,
     pub executable: PathBuf,
     pub tool_path: Option<String>,
@@ -68,13 +69,16 @@ pub fn commit_child(worktree: &Path) -> io::Result<()> {
 /// Match the writer profile and set writable Git directories for the chosen checkout.
 fn configure_sandbox(
     command: &mut Command,
-    cwd: &Path,
+    project: &Path,
     sandbox: &str,
     roots: &[PathBuf],
 ) -> io::Result<()> {
-    command.current_dir(cwd).arg("sandbox");
+    command.arg("sandbox");
+    if let Some(home) = std::env::var_os("CODEX_HOME").filter(|home| !home.is_empty()) {
+        command.env("CODEX_HOME", project.join(home));
+    }
     if sandbox == WRITER_SANDBOX {
-        let args = match ReadBans::current(cwd, None)? {
+        let args = match ReadBans::current(project, None, false)? {
             Some(bans) => bans.args(roots)?,
             None => writer_sandbox_args(roots)?,
         };
@@ -89,6 +93,7 @@ impl Runner for Native {
     /// Probe the installed CLI, or exercise Git writes inside the writer sandbox.
     fn probe(&mut self, probe: Probe, scratch: &Path, sandbox: &str) -> io::Result<()> {
         let mut cmd = Command::new(&self.codex);
+        cmd.current_dir(&self.project);
         if let Some(path) = &self.tool_path {
             cmd.env("PATH", path);
         }
@@ -100,10 +105,10 @@ impl Runner for Native {
                 cmd.args(["login", "status"]);
             }
             Probe::Sandbox => {
-                if sandbox == WRITER_SANDBOX && self.credential_probe(scratch, scratch)? {
+                if sandbox == WRITER_SANDBOX && self.credential_probe(scratch)? {
                     return Ok(());
                 }
-                configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
+                configure_sandbox(cmd.current_dir(scratch), &self.project, sandbox, &[])?;
                 let out = host_command::capture(
                     cmd.arg("--").arg(&self.executable).arg("--child-start"),
                     Duration::from_secs(30),
@@ -132,8 +137,8 @@ impl Runner for Native {
 
 impl Native {
     /// Exercise the configured marker, returning false for a legacy workspace-write profile.
-    pub fn credential_probe(&self, cwd: &Path, scratch: &Path) -> io::Result<bool> {
-        let Some(bans) = ReadBans::current(cwd, None)? else {
+    pub fn credential_probe(&self, scratch: &Path) -> io::Result<bool> {
+        let Some(bans) = ReadBans::current(&self.project, None, false)? else {
             return Ok(false);
         };
         let mut command = Command::new(&self.codex);
@@ -141,10 +146,13 @@ impl Native {
             command.env("PATH", path);
         }
         let probe = ReadDenialProbe::new(scratch, Some(bans.configured_marker()?))?;
-        command
-            .current_dir(cwd)
-            .args(probe.args(&bans, &bans.args(&[])?, &self.executable)?);
-        probe.check(&mut command).map(|()| true)
+        let args = probe.args(&bans, &bans.args(&[])?, &self.executable)?;
+        probe
+            .check(
+                command.current_dir(&self.project).args(args),
+                Duration::from_secs(30),
+            )
+            .map(|()| true)
     }
 
     /// Exercise both linked and independent, packed checkouts before admitting writers.
@@ -190,7 +198,7 @@ impl Native {
                 Vec::new()
             };
             roots.dedup();
-            configure_sandbox(&mut cmd, &checkout, sandbox, &roots)?;
+            configure_sandbox(cmd.current_dir(&checkout), &self.project, sandbox, &roots)?;
             cmd.arg("--").arg(&self.executable).arg("--child-commit");
             host_command::output(&mut cmd, Duration::from_secs(30))?;
         }
@@ -203,6 +211,7 @@ impl Native {
 fn round_two_probe_can_retry_after_the_sandbox_fails() {
     let scratch = tempfile::tempdir().unwrap();
     let runner = Native {
+        project: scratch.path().to_owned(),
         codex: scratch.path().join("missing-executable"),
         executable: scratch.path().join("missing-child"),
         tool_path: None,
@@ -224,6 +233,7 @@ fn alpha_regression_readiness_recovers_from_partial_checkouts() {
         std::fs::create_dir(scratch.path().join(name)).unwrap();
     }
     let runner = Native {
+        project: scratch.path().to_owned(),
         codex: scratch.path().join("missing-executable"),
         executable: scratch.path().join("missing-child"),
         tool_path: None,

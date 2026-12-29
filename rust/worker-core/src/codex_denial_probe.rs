@@ -24,7 +24,7 @@ pub struct ReadDenialProbe(tempfile::TempDir, PathBuf, Handle);
 impl ReadDenialProbe {
     /// Open the configured marker or create a private stand-in beside a separate control.
     pub fn new(root: &Path, marker: Option<PathBuf>) -> io::Result<Self> {
-        let fixture = tempfile::tempdir_in(root)?;
+        let fixture = tempfile::tempdir_in(root.canonicalize()?)?;
         let scratch_marker = fixture.path().join("keeper.json");
         let marker = marker.unwrap_or_else(|| scratch_marker.clone());
         if marker == scratch_marker {
@@ -34,7 +34,6 @@ impl ReadDenialProbe {
         let identity = marker_identity(&marker)?;
         Ok(Self(fixture, marker, identity))
     }
-
     /// Retain the verified launch profile, mirroring denial only for the scratch marker.
     pub fn args(&self, bans: &ReadBans, rules: &[String], exe: &Path) -> io::Result<Vec<OsString>> {
         let profile = bans.checked_rules(rules)?;
@@ -42,12 +41,7 @@ impl ReadDenialProbe {
         let mut args = vec![OsString::from("sandbox")];
         args.extend(rules.iter().map(OsString::from));
         if denied.starts_with(self.0.path()) {
-            let mut table = profile.to_owned();
-            let paths = std::collections::BTreeSet::from([denied.clone(), denied.canonicalize()?]);
-            for path in paths {
-                table.push_str(&format!(",{}=\"none\"", quote(&path)?));
-            }
-            args[6] = format!("{table}}}").into();
+            args[6] = format!("{profile},{}=\"none\"}}", quote(denied)?).into();
         }
         args.extend([
             "-c".into(),
@@ -60,22 +54,16 @@ impl ReadDenialProbe {
         ]);
         Ok(args)
     }
-
     /// Require the child to report success for both reads.
-    pub fn check(&self, command: &mut Command) -> io::Result<()> {
-        let verify = || {
-            if marker_identity(&self.1).is_ok_and(|marker| marker == self.2) {
-                return Ok(());
-            }
-            Err(io::Error::new(io::ErrorKind::InvalidData, MARKER_CHANGED))
-        };
-        verify()?;
-        let output = host_command::capture_with_environment_until(
-            command.stdin(Stdio::null()),
-            Instant::now() + Duration::from_secs(30),
-        );
-        verify()?;
-        let output = output?;
+    pub fn check(&self, command: &mut Command, timeout: Duration) -> io::Result<()> {
+        let unchanged = || marker_identity(&self.1).is_ok_and(|marker| marker == self.2);
+        let deadline = Instant::now() + timeout;
+        let output = unchanged()
+            .then(|| {
+                host_command::capture_with_environment_until(command.stdin(Stdio::null()), deadline)
+            })
+            .filter(|_| unchanged())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, MARKER_CHANGED))??;
         if output.status.success() && output.stdout == PASSED {
             return Ok(());
         }
@@ -91,7 +79,6 @@ impl ReadDenialProbe {
         Err(io::Error::other(reason))
     }
 }
-
 /// Keep an open file identity and require the exact synthetic contents.
 fn marker_identity(path: &Path) -> io::Result<Handle> {
     let file = open_record(path)?;
@@ -100,20 +87,29 @@ fn marker_identity(path: &Path) -> io::Result<Handle> {
         .take(MARKER.len() as u64 + 1)
         .read_to_end(&mut contents)?;
     if contents != MARKER {
-        return Err(io::Error::other(
-            "invalid disposable credential probe marker",
-        ));
+        return Err(io::Error::other("invalid disposable probe marker"));
     }
     Handle::from_file(file)
 }
-
 /// Report success from inside the sandbox only after observing both outcomes.
 pub fn read_denial_child(args: &[String], out: &mut dyn io::Write) -> io::Result<()> {
-    let [control, denied] = args else {
-        return Err(io::Error::other(
-            "invalid credential denial child arguments",
-        ));
+    let [control, denied, shell @ ..] = args else {
+        return Err(io::Error::other("invalid credential probe arguments"));
     };
+    if let Some((program, flags)) = shell.split_first() {
+        let out = Command::new(program).args(flags).output()?;
+        let lines = String::from_utf8_lossy(&out.stdout);
+        if !out.status.success()
+            || !lines
+                .lines()
+                .map(str::trim_end)
+                .eq(["plangraph-ready", "commit"])
+        {
+            return Err(io::Error::other(
+                "preflight_shell: shell or Git HEAD probe failed",
+            ));
+        }
+    }
     if fs::read(control)? != CONTROL {
         return Err(io::Error::other("invalid sandbox read control"));
     }

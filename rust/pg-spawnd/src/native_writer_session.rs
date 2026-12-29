@@ -197,6 +197,9 @@ pub(super) fn execute_with_disk_guard(
         }
     }
     pin.revalidate().map_err(|e| e.to_string())?;
+    if let Some(bans) = &bans {
+        read_preflight::revalidate(host, bans)?;
+    }
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let result = (|| {
         let status = loop {
