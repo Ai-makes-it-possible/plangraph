@@ -233,4 +233,64 @@ mod tests {
         assert!(!marker.exists());
         assert_eq!(take_resume(&record, |_| Ok(())).unwrap().0, resume);
     }
+
+    #[test]
+    fn failed_stop_handoff_returns_only_the_new_grant() {
+        use pg_spawnd::lane_claim::{for_run, Call, Verb};
+        use std::{
+            collections::BTreeMap,
+            sync::{Arc, Mutex},
+        };
+
+        for fail_save in [true, false] {
+            let tmp = tempfile::tempdir().unwrap();
+            let record = tmp.path().join("record.json");
+            let stop = marker(&record).unwrap();
+            let row =
+                json!({"run_id":"run-fixture", "session_id":"fixture-session", "status":"stopped"});
+            fs::write(&record, row.to_string()).unwrap();
+            fs::write(&stop, row.to_string()).unwrap();
+            let claims = tmp.path().join("lane-claim.json");
+            fs::write(&claims, r#"{"demo:A":7}"#).unwrap();
+            let returned = Arc::new(Mutex::new(Vec::new()));
+            let watch = returned.clone();
+            let call: Call = Arc::new(move |request| match request {
+                Verb::Show("demo:A") => Ok(json!({"key":"demo:A","state":"claimed","epoch":7,
+                    "claimed_by":"fixture-spawner","claim_run_id":"run-fixture","lease_until":"2099-01-01T00:00:00Z"})),
+                Verb::Claim("demo:B", None) => Ok(json!({"key":"demo:B","epoch":5})),
+                Verb::Release(key, epoch, _) => {
+                    watch.lock().unwrap().push((key.to_owned(), epoch));
+                    Ok(json!({"key":key}))
+                }
+                _ => panic!("unexpected Keeper request"),
+            });
+            let blocked = if fail_save { &record } else { &stop };
+            let backup = blocked.with_extension("backup");
+            let error = take_resume(&record, |run| {
+                let claims = for_run(
+                    Some(call),
+                    tmp.path(),
+                    &json!({"lane_admitted":true,"item_keys":["demo:A","demo:B"]}),
+                    run,
+                    BTreeMap::new(),
+                )?;
+                fs::rename(blocked, &backup).unwrap();
+                fs::create_dir(blocked).unwrap();
+                Ok(claims)
+            })
+            .unwrap_err();
+            let expected = if fail_save {
+                "cannot persist writer resume"
+            } else {
+                "cannot release writer stop"
+            };
+            assert_eq!(error, expected);
+            assert_eq!(*returned.lock().unwrap(), [("demo:B".into(), 5)]);
+            assert_eq!(read(&claims).unwrap(), json!({"demo:A":7}));
+            fs::remove_dir(blocked).unwrap();
+            fs::rename(&backup, blocked).unwrap();
+            assert_eq!(read(&stop).unwrap(), row);
+            assert_eq!(read(&record).unwrap()["status"], "stopped");
+        }
+    }
 }

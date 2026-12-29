@@ -36,21 +36,29 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
         "record":{"repo":dir, "run_id":"run-claimfixture", "tool_path":"/missing"},
         "card":{"lane_admitted":true, "item_keys":["demo:A"]}});
     fs::write(&request, input.to_string()).unwrap();
-    let (verb, argument) = match stopped_in {
-        None => ("native-writer", request),
-        Some(cwd) => {
-            let stopped = json!({"run_id":"run-claimfixture", "status":"stopped",
-                "session_id":"fixture-session", "repo":dir, "tool_path":"/missing", "cwd":cwd});
-            fs::write(run.join("record.json"), stopped.to_string()).unwrap();
-            fs::write(run.join("landing-stop.json"), stopped.to_string()).unwrap();
-            ("writer-resume", run.join("record.json"))
-        }
+    let record_path = run.join("record.json");
+    let stop_path = run.join("landing-stop.json");
+    let stopped = stopped_in.map(|relative| {
+        let cwd = dir.join(relative);
+        fs::create_dir_all(&cwd).unwrap();
+        fs::write(cwd.join("original.txt"), "work to preserve\n").unwrap();
+        let row = json!({"run_id":"run-claimfixture", "status":"stopped",
+            "session_id":"fixture-session", "repo":dir, "tool_path":"/missing", "cwd":cwd})
+        .to_string();
+        fs::write(&record_path, &row).unwrap();
+        fs::write(&stop_path, &row).unwrap();
+        (cwd, row)
+    });
+    let (verb, argument) = if stopped.is_some() {
+        ("writer-resume", &record_path)
+    } else {
+        ("native-writer", &request)
     };
     let inherited = std::env::var_os("PATH").unwrap_or_default();
     let paths = std::iter::once(dir.to_owned()).chain(std::env::split_paths(&inherited));
     let output = super::writer_proc::idle(&mut Command::new(binary::spawnd()))
         .arg(verb)
-        .arg(&argument)
+        .arg(argument)
         .env("PATH", std::env::join_paths(paths).unwrap())
         .env("HOME", dir)
         .env("XDG_CONFIG_HOME", dir.join("config"))
@@ -66,8 +74,24 @@ fn supervise(claim_reply: &str, stopped_in: Option<&str>) -> (Value, Vec<String>
         .env("FIXTURE_CLAIM", claim_reply)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    let record = serde_json::from_slice(&fs::read(run.join("record.json")).unwrap()).unwrap();
+    if let Some((cwd, row)) = stopped {
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("lane_collision: demo:A is held by claim of fixture-other (epoch 9"));
+        assert_eq!(fs::read_to_string(&record_path).unwrap(), row);
+        assert_eq!(fs::read_to_string(&stop_path).unwrap(), row);
+        assert_eq!(
+            fs::read_to_string(cwd.join("original.txt")).unwrap(),
+            "work to preserve\n"
+        );
+        assert_eq!(fs::read_dir(&cwd).unwrap().count(), 1);
+        assert!(!run.join("worktree").exists());
+        assert!(!run.join("native.log").exists());
+        assert!(!dir.join("state/last-codex-writer-start").exists());
+    } else {
+        assert!(output.status.success(), "{output:?}");
+    }
+    let record = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
     let calls = fs::read_to_string(calls).unwrap_or_default();
     let kept = run.join("lane-claim.json").exists();
     (record, calls.lines().map(str::to_owned).collect(), kept)
@@ -102,7 +126,20 @@ fn a_launch_that_fails_after_its_claim_releases_it() {
 
 #[test]
 fn a_refused_writer_resume_keeps_the_worktree_it_was_admitted_to() {
-    let (record, _, _) = supervise(CONFLICT, Some("/fixture-drive/worktree"));
-    assert_eq!(record["status"], "refused", "{record}");
-    assert_eq!(record["cwd"], "/fixture-drive/worktree", "{record}");
+    let (record, calls, kept) = supervise(CONFLICT, Some("fixture-drive/worktree"));
+    assert_eq!(record["status"], "stopped", "{record}");
+    assert_eq!(record["session_id"], "fixture-session", "{record}");
+    assert!(
+        record["cwd"]
+            .as_str()
+            .unwrap()
+            .ends_with("fixture-drive/worktree"),
+        "{record}"
+    );
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    assert!(
+        calls[0].contains("/v1/claim") && calls[1].ends_with("/v1/show"),
+        "{calls:?}"
+    );
+    assert!(!kept);
 }

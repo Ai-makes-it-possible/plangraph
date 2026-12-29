@@ -9,6 +9,8 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+#[path = "claim/recovery.rs"]
+mod recovery;
 
 /// The fixture Keeper reports requested claims and enforces the run and epoch on bound writes.
 const KEEPER: &str = r#"#!/bin/sh
@@ -18,11 +20,18 @@ printf '%s\n' "$*" >> "$FIXTURE_CALLS"
 for last do :; done
 case "$last" in
   */v1/claim*)
+    test -z "$FIXTURE_LATER_REPLACEMENT" || : > "$FIXTURE_CALLS.replaced"
     case "$FIXTURE_CLAIMED:$FIXTURE_SHOW" in
       demo:FIXTURE:*'"claim_run_id"'*)
         case "$*" in
           *"\"run_id\":\"$FIXTURE_RUN\""*)
-            if test -f "$FIXTURE_CALLS.released"; then
+            if test -n "$FIXTURE_LOSE_BOUND_REPLY" && test ! -f "$FIXTURE_CALLS.lost"; then
+              : > "$FIXTURE_CALLS.lost"
+              test "$FIXTURE_LOSE_BOUND_REPLY" != after || : > "$FIXTURE_CALLS.acquired"
+              exit 1
+            fi
+            if test -f "$FIXTURE_CALLS.released" && test ! -f "$FIXTURE_CALLS.acquired"; then
+              : > "$FIXTURE_CALLS.acquired"
               printf '{"key":"demo:FIXTURE","epoch":10,"run_id":"%s"}' "$FIXTURE_RUN"
             else
               printf '{"error":"conflict","msg":"demo:FIXTURE already claimed"}'
@@ -36,6 +45,16 @@ case "$last" in
       *) printf '{"epoch":4}' ;;
     esac ;;
   */v1/show)
+    if test -n "$FIXTURE_LOSE_BOUND_REPLY" && test -f "$FIXTURE_CALLS.released"; then
+      if test -f "$FIXTURE_CALLS.acquired"; then
+        printf '{"key":"demo:FIXTURE","state":"claimed","epoch":10,"claimed_by":"fixture-spawner","claim_run_id":"%s","lease_until":"2099-01-01T00:00:00Z"}' "$FIXTURE_RUN"
+      else
+        printf '{"key":"demo:FIXTURE","state":"open","epoch":9}'
+      fi
+      exit 0
+    fi
+    case "$*" in *demo:LATER*)
+      if test -f "$FIXTURE_CALLS.replaced"; then printf '%s' "$FIXTURE_LATER_REPLACEMENT"; exit 0; fi ;; esac
     case "$*" in
       *demo:LATER*) if test -n "$FIXTURE_SHOW_LATER"; then printf '%s' "$FIXTURE_SHOW_LATER"; exit 0; fi ;;
     esac
@@ -209,41 +228,6 @@ fn a_resume_reuses_its_bound_claim_or_a_legacy_unbound_claim() {
         assert!(requests[1].contains(r#""epoch":9"#), "{requests:?}");
         assert_eq!(requests[1].contains(&format!(r#""run_id":"{RUN}""#)), bound);
     }
-}
-
-#[test]
-fn a_resume_returns_and_reacquires_its_lapsed_bound_claim() {
-    let fixture = Fixture::new();
-    let prior = fixture.record();
-    let mut show = saved_claim(&fixture);
-    show["claim_run_id"] = json!(RUN);
-    show["lease_until"] = json!("2000-01-01T00:00:00Z");
-    let ack = resume_with_show(
-        &fixture,
-        &fixture.request(),
-        "demo:FIXTURE",
-        "",
-        Some(&show),
-    );
-    assert_eq!(ack["ok"], true, "{ack:#}");
-    assert_resumed(&fixture, &prior);
-    wait_for_receipt_removal(&fixture);
-    let requests = calls(&fixture);
-    let requests: Vec<_> = requests.lines().collect();
-    assert_eq!(requests.len(), 4, "{requests:?}");
-    assert!(requests[0].ends_with("/v1/show"), "{requests:?}");
-    for (request, route) in requests[1..].iter().zip(["release", "claim", "release"]) {
-        assert!(
-            request.ends_with(&format!("/v1/{route}?fmt=json")),
-            "{request}"
-        );
-        assert!(
-            request.contains(&format!(r#""run_id":"{RUN}""#)),
-            "{request}"
-        );
-    }
-    assert!(requests[1].contains(r#""epoch":9"#), "{requests:?}");
-    assert!(requests[3].contains(r#""epoch":10"#), "{requests:?}");
 }
 
 /// Wait for the supervisor to acknowledge release and retire its saved epoch.
