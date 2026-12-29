@@ -2,6 +2,8 @@
 
 use crate::atomic;
 use pg_worker_core::run::record_io::ensure_private_dir;
+use pg_worker_core::turn_budget::safe_name;
+use std::fs;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::OpenOptionsExt;
@@ -20,11 +22,42 @@ impl Folder {
         self.0.join(format!("{role}.{kind}"))
     }
 
-    /// Whether a session of the role has waited or run something on this computer.
+    /// Whether a wait is holding its lock or has left a seen mark, and events can be opened.
     pub fn knows(&self, role: &str) -> bool {
-        ["events", "seen", "lock"]
-            .iter()
-            .any(|kind| self.file(role, kind).is_file())
+        if !safe_name(role) {
+            return false;
+        }
+        let reading = |kind| open(OpenOptions::new().read(true), &self.file(role, kind));
+        let listener = reading("seen").is_ok()
+            || reading("lock").is_ok_and(|lock| {
+                matches!(lock.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+            });
+        listener
+            && match open(
+                OpenOptions::new().read(true).append(true),
+                &self.file(role, "events"),
+            ) {
+                Ok(_) => true,
+                Err(error) => error.kind() == io::ErrorKind::NotFound,
+            }
+    }
+
+    /// Whether any role in this folder has evidence from a wait and a usable destination.
+    pub fn has_listener(&self) -> bool {
+        fs::read_dir(&self.0)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| {
+                        name.strip_suffix(".seen")
+                            .or_else(|| name.strip_suffix(".lock"))
+                    })
+                    .is_some_and(|role| self.knows(role))
+            })
     }
 
     /// Make the folder, open to its user only; one that exists stays as it is.

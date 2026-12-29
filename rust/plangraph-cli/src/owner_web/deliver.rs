@@ -1,6 +1,7 @@
 //! A saved answer reaches the session that asked: one line in its pass folder. The Keeper
 //! holds the answers and `owner-web.sent.json` what was sent. No words of an answer leave
 //! the Keeper.
+use super::notice::Findings;
 use super::store::{self, Action, AnswerBody, Row};
 use super::Config;
 use crate::atomic;
@@ -62,6 +63,15 @@ impl Delivery {
             keeper: Keeper::direct(&config.keeper_url, &config.token),
             failed: Mutex::default(),
         })
+    }
+
+    /// Log changes in notice readiness without affecting delivery or saves.
+    pub(super) fn report_notices(&self, previous: &mut Findings) {
+        let current = Findings::read(&self.folder, &self.overseer);
+        for change in current.changes_since(*previous) {
+            eprintln!("owner-web: {change}");
+        }
+        *previous = current;
     }
 
     /// One round at `now`. What fails is logged once and tried again in the next round.
@@ -213,6 +223,9 @@ impl Delivery {
 
     /// Add the line to the role's events once; its number there.
     fn append(&self, role: &str, rest: &str, now: DateTime<Utc>) -> Result<usize, String> {
+        if !self.folder.knows(role) {
+            return Err("the destination role has no usable pass listener".into());
+        }
         folder::append_once(&self.folder.file(role, "events"), &folder::clock(now), rest)
             .map_err(|error| format!("cannot write the events of {role}: {error}"))
     }
@@ -303,4 +316,32 @@ fn blocked(item: &Value) -> bool {
 fn line(key: &str, seq: i64, why: Option<&str>) -> String {
     let why = why.map(|why| format!("{why}; ")).unwrap_or_default();
     format!("owner answer {key} #{seq}: {why}read it with: plangraph owner answers --key {key}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Only the listener can establish that the fallback destination is usable.
+    #[test]
+    fn an_unknown_overseer_cannot_be_registered_by_delivery() {
+        let dir = tempfile::tempdir().unwrap();
+        let example = include_str!("../../../../deploy/systemd/owner-web.toml.example");
+        let config_file = dir.path().join("owner-web.toml");
+        fs::write(&config_file, example).unwrap();
+        let mut config = Config::read_settings(&config_file, dir.path()).unwrap();
+        config.pass_dir = Some(dir.path().to_owned());
+        let delivery = Delivery::new(&config).unwrap();
+        let role = config.overseer_role.as_str();
+        let append = || delivery.append(role, "fixture answer", Utc::now());
+        assert!(append().is_err());
+        assert!(!delivery.folder.file(role, "events").exists());
+        let lock = fs::File::create(delivery.folder.file(role, "lock")).unwrap();
+        lock.try_lock().unwrap();
+        assert_eq!(append().unwrap(), 1);
+        assert_eq!(append().unwrap(), 1);
+        drop(lock);
+        assert!(append().is_err());
+    }
 }

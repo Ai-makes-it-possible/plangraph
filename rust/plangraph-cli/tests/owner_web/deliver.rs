@@ -29,6 +29,11 @@ impl Sent {
         sent
     }
 
+    /// Mark a destination that completed a pass wait.
+    fn listen(&self, role: &str) {
+        fs::write(self.folder.join(format!("{role}.seen")), "0\n").unwrap();
+    }
+
     fn settings(&self) -> String {
         format!("pass_dir = \"{}\"\n", self.folder.display())
     }
@@ -176,6 +181,7 @@ fn a_stop_after_the_urgent_file_was_written_does_not_write_it_again() {
 #[test]
 fn a_seen_mark_past_the_end_is_of_an_older_events_file() {
     let sent = Sent::new();
+    sent.listen("overseer");
     sent.block();
     fs::write(sent.folder.join("writer.seen"), "9\n").unwrap();
     let seq = sent.save(1, KEY, &["a"], 0);
@@ -197,6 +203,7 @@ fn a_relative_folder_and_an_unsafe_role_are_refused_and_a_named_overseer_is_told
     }
     sent.web.keeper().items.get_mut(KEY).unwrap()["owner"] = json!("elsewhere-2");
     let seq = sent.save(1, KEY, &["a"], 0);
+    sent.listen("lead");
     let named = sent.settings() + "overseer_role = \"lead\"\n";
     sent.delivery(&named)
         .tick(Utc::now() + TimeDelta::minutes(6));
@@ -207,6 +214,7 @@ fn a_relative_folder_and_an_unsafe_role_are_refused_and_a_named_overseer_is_told
 #[test]
 fn the_overseer_gets_the_line_at_once_for_an_asker_that_cannot_be_reached() {
     let sent = Sent::new();
+    sent.listen("overseer");
     {
         let mut keeper = sent.web.keeper();
         keeper.items.get_mut(KEY).unwrap()["owner"] = json!("elsewhere-2");
@@ -243,6 +251,7 @@ fn the_overseer_gets_the_line_at_once_for_an_asker_that_cannot_be_reached() {
 #[test]
 fn a_line_not_taken_after_35_minutes_goes_to_the_overseer_once() {
     let sent = Sent::new();
+    sent.listen("overseer");
     let seq = sent.save(1, KEY, &["a"], 0);
     sent.tick(6);
     sent.tick(40);
@@ -259,6 +268,7 @@ fn a_line_not_taken_after_35_minutes_goes_to_the_overseer_once() {
 #[test]
 fn the_state_says_saved_delivered_taken_and_told_to_the_owner_only() {
     let sent = Sent::new();
+    sent.listen("overseer");
     let socket = serve_with(&sent);
     let state = || call(&socket, &Request::get("/next/api/state")).1;
     let item = sent.web.keeper().items[KEY].clone();
@@ -344,4 +354,41 @@ fn serve_with(sent: &Sent) -> PathBuf {
     let extra = sent.settings() + "readers = { guest = [\"demo\"] }\n";
     sent.web
         .instance_with("pass", "[\"demo\"]", &extra, own_uid)
+}
+
+/// Notice readiness has no effect on the durable save or its answer state.
+#[test]
+fn owner_web_saves_with_each_notice_destination() {
+    for (roles, expected) in [
+        (
+            &[][..],
+            &[
+                "pass_dir has no waiting or previously seen role",
+                "overseer_role is unknown in pass_dir",
+            ][..],
+        ),
+        (
+            &["writer"][..],
+            &["overseer_role is unknown in pass_dir"][..],
+        ),
+        (&["writer", "overseer"][..], &[][..]),
+    ] {
+        let web = Web::new();
+        let pass = web.dir.path().join("pass");
+        fs::create_dir(&pass).unwrap();
+        for role in roles {
+            fs::write(pass.join(format!("{role}.seen")), "0\n").unwrap();
+        }
+        let (service, log) = web.notice_instance(&pass);
+        let diagnostics: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("owner-web: "))
+            .collect();
+        assert_eq!(diagnostics, expected);
+        let req = super::support::answer(1, KEY, &["a"], WORDS, 0);
+        let (status, reply) = call(&service.socket, &req);
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply["sent"], json!({"seq": 1, "state": "saved"}));
+        assert_eq!(web.keeper().rows[0]["body"]["text"], WORDS);
+    }
 }

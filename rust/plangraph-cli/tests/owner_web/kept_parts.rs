@@ -202,16 +202,26 @@ pub struct Service {
 
 impl Service {
     pub fn new(config: PathBuf, socket: PathBuf) -> Self {
+        Self::with_stderr(config, socket, Stdio::inherit())
+    }
+
+    /// Start the fixture service with captured diagnostics.
+    pub fn with_stderr(config: PathBuf, socket: PathBuf, stderr: Stdio) -> Self {
         let mut service = Self {
             config,
             socket,
             child: None,
         };
-        service.restart();
+        service.start(stderr);
         service
     }
 
     pub fn restart(&mut self) {
+        self.start(Stdio::inherit());
+    }
+
+    /// Replace the child and wait for the new service socket.
+    fn start(&mut self, stderr: Stdio) {
         stop(&mut self.child);
         let _ = std::fs::remove_file(&self.socket);
         let child = Command::new(std::env::current_exe().unwrap())
@@ -219,6 +229,7 @@ impl Service {
             .arg("--nocapture")
             .env(CONFIG_ENV, &self.config)
             .stdout(Stdio::null())
+            .stderr(stderr)
             .spawn()
             .unwrap();
         self.child = Some(child);
