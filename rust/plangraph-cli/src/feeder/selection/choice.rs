@@ -2,8 +2,9 @@
 
 use super::{class, decode_task, signal, Task};
 use pg_worker_core::cleanup_policy::DEFAULT_PROJECTS;
+use pg_worker_core::feeder::lane;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A started item has work on record in the Keeper's current facts: it is in review, holds
 /// verified evidence of its current claim, has landed commits, an open pull request or a branch
@@ -37,11 +38,8 @@ fn proven(item: &Task) -> bool {
         .any(|row| current.is_some() && row["epoch"].as_u64() == current && row["verified"] == true)
 }
 
-/// Whether an open branch is `lane/<id>` or `lane/feeder-<id>` of exactly this item, locally or
-/// on `origin`. The Keeper lists every branch that only contains its key.
+/// Whether Keeper lists a branch named for this item, including a reserved pick lane.
 fn named_lane(item: &Task) -> bool {
-    let bare = item.key.rsplit(':').next().unwrap_or_default();
-    let bare = bare.to_ascii_lowercase();
     item.fields
         .get("context")
         .and_then(|context| context["work_exists"]["lanes"].as_array())
@@ -49,11 +47,49 @@ fn named_lane(item: &Task) -> bool {
         .flatten()
         .filter_map(Value::as_str)
         .any(|branch| {
-            let name = branch.to_ascii_lowercase();
-            let lane = name.strip_prefix("origin/").unwrap_or(&name);
-            lane.strip_prefix("lane/")
-                .is_some_and(|id| id == bare || id.strip_prefix("feeder-") == Some(bare.as_str()))
+            lane::lane_name(branch)
+                .is_some_and(|id| id.eq_ignore_ascii_case(lane::item_id(&item.key)))
+                || lane::feeder_slug(branch)
+                    .is_some_and(|slug| lane::match_item(slug, &item.key).is_some())
         })
+}
+
+/// Index exact Keeper keys before readiness filters can remove the owner of a legacy lane.
+pub(in crate::feeder) fn lane_keys(inventory: &Value) -> BTreeSet<String> {
+    inventory["items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| item["key"].as_str().map(str::to_ascii_lowercase))
+        .collect()
+}
+
+/// Scope feeder branches returned by Keeper to this item, leaving other work evidence intact.
+pub(in crate::feeder) fn scope_item_lanes(row: &mut Value, known: &BTreeSet<String>) {
+    let Some(key) = row["key"].as_str().map(str::to_owned) else {
+        return;
+    };
+    if let Some(lanes) = row
+        .get_mut("context")
+        .and_then(|context| context.get_mut("work_exists"))
+        .and_then(|work| work.get_mut("lanes"))
+        .and_then(Value::as_array_mut)
+    {
+        lanes.retain(|branch| {
+            branch
+                .as_str()
+                .and_then(lane::feeder_slug)
+                .is_none_or(|slug| lane::matches_item(slug, &key, known))
+        });
+    }
+}
+
+/// Apply exact key precedence even when the full key is absent from the ready subset.
+pub(in crate::feeder) fn scope_ready_lanes(ready: &mut Value, inventory: &Value) {
+    let known = lane_keys(inventory);
+    for row in ready["items"].as_array_mut().into_iter().flatten() {
+        scope_item_lanes(row, &known);
+    }
 }
 
 /// Speed work goes before other work of the same priority.
@@ -225,6 +261,10 @@ fn only_a_branch_named_for_the_item_starts_it() {
     for branch in [
         "lane/aaa-10",
         "lane/feeder-aaa-10",
+        "lane/feeder-aaa-1-deadbee",
+        "lane/feeder-aaa-1-Deadbeef",
+        "lane/feeder-aaa-1-deadbeef0",
+        "lane/feeder-aaa-1-deadbeeg",
         "codex/batch-aaa-1-more",
         "feature/AAA-1",
         "feature/lane/aaa-1",
@@ -232,9 +272,27 @@ fn only_a_branch_named_for_the_item_starts_it() {
     ] {
         assert!(!started(&item(branch)), "{branch}");
     }
-    for branch in ["lane/AAA-1", "origin/lane/feeder-aaa-1"] {
+    for branch in [
+        "lane/AAA-1",
+        "origin/lane/feeder-aaa-1",
+        "refs/remotes/origin/lane/feeder-aaa-1-deadbeef",
+    ] {
         assert!(started(&item(branch)), "{branch}");
     }
+}
+
+/// A real item ID ending in eight hexadecimal characters owns its exact legacy lane.
+#[cfg(test)]
+#[test]
+fn exact_item_key_wins_over_a_pick_suffix() {
+    let work = json!({"work_exists":{"lanes":["lane/feeder-aaa-1-deadbeef"]}});
+    let ready = json!({"items":[
+        {"key":"one:AAA-1","priority":10,"context":work},
+        {"key":"one:AAA-1-DEADBEEF","priority":1,"context":work}
+    ]});
+    let (ready, _) = super::prepare_ready(&ready).unwrap();
+    let selected = super::eligible(&ready, &[]).unwrap();
+    assert_eq!(selected[0].key, "one:AAA-1-DEADBEEF");
 }
 
 /// Speed work outranks other work of equal priority, never work of a higher priority.

@@ -134,12 +134,15 @@ fn only_started(
     let rows = snapshot["items"]
         .as_array()
         .ok_or("Keeper snapshot missing items")?;
+    let known = selection::lane_keys(&snapshot);
     for key in keys {
         let row = rows
             .iter()
             .find(|row| row["key"].as_str() == Some(key.as_str()))
             .ok_or_else(|| format!("Keeper snapshot missing {key}"))?;
-        if !selection::started(&selection::decode_task(&item_facts(keeper, key, row)?)?) {
+        let mut facts = item_facts(keeper, key, row)?;
+        selection::scope_item_lanes(&mut facts, &known);
+        if !selection::started(&selection::decode_task(&facts)?) {
             return Ok(false);
         }
     }

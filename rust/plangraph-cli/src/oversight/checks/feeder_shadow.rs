@@ -316,8 +316,18 @@ fn feeder_origin(row: &Value) -> Option<bool> {
         .as_str()
         .or_else(|| row["card"]["push_ref"].as_str())
         .or_else(|| row["pushed"].as_str())?;
-    if !lane.starts_with("refs/heads/lane/feeder-") {
+    let Some(slug) = pg_worker_core::feeder::lane::feeder_slug(lane) else {
         return Some(false);
+    };
+    let mut keys = item_keys(row);
+    if keys.is_empty() {
+        keys = item_keys(&row["card"]);
+    }
+    if !keys
+        .iter()
+        .any(|key| pg_worker_core::feeder::lane::match_item(slug, key).is_some())
+    {
+        return None;
     }
     let status = status_path(row)?;
     let dir = Path::new(status).parent()?.file_name()?.to_str()?;

@@ -1,5 +1,6 @@
 //! What one launch hands to its writer: the status file, the card and the brief.
 use super::*;
+use pg_worker_core::feeder::lane::run_name;
 use std::{path::Path, sync::LazyLock};
 use writer_order::Writer;
 
@@ -70,16 +71,6 @@ pub(super) fn status_path(items: &[Task], epoch: u64, reviews: &str) -> String {
         reviews.trim_end_matches('/')
     )
 }
-/// The run name, and with it the lane, of a feeder batch: `feeder-<first item slug>`.
-fn run_name(first_key: &str) -> String {
-    let slug = first_key
-        .rsplit(':')
-        .next()
-        .unwrap_or("batch")
-        .to_ascii_lowercase();
-    format!("feeder-{slug}")
-}
-
 /// The card and brief of one writer run for `items`: the plain item card for one item, the
 /// first item's card with every key and the union of the files for a batch.
 pub(super) fn batch_card(

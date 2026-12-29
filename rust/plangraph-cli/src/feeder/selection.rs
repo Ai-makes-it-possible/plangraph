@@ -2,7 +2,9 @@ use super::*;
 use std::collections::BTreeSet;
 
 mod choice;
-pub(super) use choice::{bound_open_pulls, drop_never_taken, started};
+pub(super) use choice::{
+    bound_open_pulls, drop_never_taken, lane_keys, scope_item_lanes, scope_ready_lanes, started,
+};
 mod prerequisites;
 pub use pg_worker_core::feeder::task::decode_task;
 pub(super) use prerequisites::Prerequisites;
@@ -25,6 +27,7 @@ pub fn validate_ready(ready: &Value) -> Result<(), String> {
 pub fn prepare_ready(ready: &Value) -> Result<(Value, Vec<Value>), String> {
     validate_ready(ready)?;
     let mut prepared = ready.clone();
+    scope_ready_lanes(&mut prepared, ready);
     let mut skipped = Vec::new();
     prepared["items"]
         .as_array_mut()
@@ -46,6 +49,7 @@ pub(super) fn prepare_prerequisites(
     project: &str,
 ) -> Result<Vec<Value>, String> {
     validate_ready(ready)?;
+    scope_ready_lanes(ready, snapshot);
     Ok(Prerequisites::read(snapshot)?.filter(ready, project))
 }
 /// Resolve the same item family for batching and fleet attempt history.

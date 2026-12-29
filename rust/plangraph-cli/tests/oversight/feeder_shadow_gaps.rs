@@ -74,7 +74,8 @@ fn a_claimed_queue_entry_waits_and_a_kept_permission_counts() {
         let dir = state.join("runs").join(id);
         fs::create_dir_all(&dir).unwrap();
         let row = json!({"run_id":id,"role":"implement","host":"code","started":now-60,
-            "status":status,"item_key":item,"push_ref":"refs/heads/lane/feeder-fixture",
+            "status":status,"item_key":item,
+            "push_ref":format!("refs/heads/lane/{}", pg_worker_core::feeder::lane::run_name(item)),
             "writer_status_path":format!("/fixture/status-{id}/status.txt")});
         fs::write(dir.join("record.json"), row.to_string()).unwrap();
     };

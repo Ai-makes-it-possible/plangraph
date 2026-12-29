@@ -196,6 +196,7 @@ name left out). The refs are those of the last fetch, unmerged into `origin/main
 The branch checked out in the launch repository and the card's `push_ref` branch are
 the launch's own. Merge or delete the branch to free the key. Refs that cannot be
 listed give no branch lanes.
+Feeder lane evidence uses the full item key or that key followed by exactly eight lowercase hexadecimal digits, with an existing full-key match taking precedence.
 
 ### Claim before start
 

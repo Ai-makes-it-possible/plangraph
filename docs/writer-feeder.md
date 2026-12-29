@@ -377,6 +377,7 @@ the complete Keeper item content and wish to the exact card and brief. The feede
 state keeps the inputs. The timer logs the decision summary. It replaces the
 waiting pick after one hour, when Keeper shows that the item changed or was
 claimed, or when the current proposal for the item no longer matches the pick.
+Each named pick pins its own branch and writer run name with the first eight hexadecimal digits of its ID, so a later pick for the same item can reserve a fresh branch.
 
 `plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
 reason and age. Give the start for that ID with

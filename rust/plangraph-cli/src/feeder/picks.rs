@@ -190,8 +190,8 @@ impl Input {
         })
     }
 
-    /// Pin the picked commit separately from the source branch.
-    fn pin(&mut self, id: &str, base: &str) -> Option<()> {
+    /// Pin the batch inputs and give a new pick the same unique name in its card and brief.
+    fn pin(&mut self, id: &str, base: &str, pick_lane: bool) -> Option<()> {
         use pg_worker_core::writer_batch_input::PREFIX;
         let old = Path::new(self.card["writer_status_path"].as_str()?);
         let directory = old.parent()?.parent()?.join(id);
@@ -199,6 +199,15 @@ impl Input {
         let mut brief: Value = serde_json::from_str(self.brief.strip_prefix(PREFIX)?).ok()?;
         brief["run"]["status_file"] = json!(status);
         brief["run"]["base"] = json!(base);
+        if pick_lane {
+            let suffix = pg_worker_core::feeder::lane::pick_suffix(id)?;
+            let branch = self.card["push_ref"]
+                .as_str()?
+                .strip_prefix("refs/heads/lane/")?;
+            let name = format!("{branch}-{suffix}");
+            self.card["push_ref"] = json!(format!("refs/heads/lane/{name}"));
+            brief["run"]["name"] = json!(name);
+        }
         self.brief = format!("{PREFIX}{brief}");
         self.card["writer_status_path"] = json!(status);
         self.card["review_dir"] = json!(directory);
@@ -245,11 +254,13 @@ impl Saved {
 
     /// Compare fresh eligibility using the original pick's commit and paths.
     pub(super) fn matches_decision(&self, row: &Value) -> bool {
+        // A pick saved before per-pick lanes must still replay the inputs it authorized.
+        let pick_lane = self.input.card["push_ref"] != row["card"]["push_ref"];
         self.input.card["batch_steps"]["base"]
             .as_str()
             .is_some_and(|base| {
                 Input::from_decision(row).is_some_and(|mut input| {
-                    input.pin(self.id(), base).is_some() && self.matches_input(&input)
+                    input.pin(self.id(), base, pick_lane).is_some() && self.matches_input(&input)
                 })
             })
     }
@@ -847,7 +858,9 @@ pub(super) fn record(
     .path;
     let created = now(at)?;
     let id = new_run_id();
-    input.pin(&id, &base).ok_or("pick input unavailable")?;
+    input
+        .pin(&id, &base, true)
+        .ok_or("pick input unavailable")?;
     let (card_digest, brief_digest) = input.digests();
     let current = snapshot.member(&item.key).ok_or("item_changed")?;
     let item_epoch = current["epoch"].as_u64().ok_or("item_changed")?;

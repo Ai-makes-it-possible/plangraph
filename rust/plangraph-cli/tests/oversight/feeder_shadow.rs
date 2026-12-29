@@ -136,7 +136,7 @@ fn feeder_shadow_alarm_clears_and_notifies_again() {
         .starts_with("FEEDER-SHADOW {"));
 
     let active = json!({"run_id":"run-fixture","role":"implement","host":"code",
-        "started":now-3600,"status":"running","push_ref":"refs/heads/lane/feeder-fixture",
+        "started":now-3600,"status":"running","push_ref":"refs/heads/lane/feeder-a",
         "item_key":"demo:A","writer_status_path":"/fixture/status-a/status.txt"});
     let path = run_dir.join("record.json");
     let first = || inbox(&["--open"]).pop().unwrap();
@@ -269,7 +269,7 @@ fn feeder_shadow_reports_a_silent_unit_and_knows_permitted_starts() {
 
     let status = "/fixture/status-a/status.txt";
     let active = json!({"run_id":"run-fixture","role":"implement","host":"code",
-        "started":now-60,"status":"running","push_ref":"refs/heads/lane/feeder-fixture",
+        "started":now-60,"status":"running","push_ref":"refs/heads/lane/feeder-a-deadbeef",
         "item_key":"demo:A","writer_status_path":status});
     fs::write(run_dir.join("record.json"), active.to_string()).unwrap();
     let start = json!({"at":now-60,"event":"start","status_path":status});

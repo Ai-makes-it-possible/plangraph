@@ -1,6 +1,9 @@
 use super::*;
 use pg_worker_core::run::chain_record::SUPERVISOR_START_FAILED;
 
+#[path = "admission/retry_lane.rs"]
+mod retry_lane;
+
 const SPAWNER_STATE: &str = ".local/state/plangraph";
 
 fn admission_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value {
@@ -11,7 +14,7 @@ fn admission_row(feeder: &Feeder, id: &str, run: &str, computer: &str) -> Value 
         "time":chrono::Utc::now(), "attempt":1, "state":"admitted",
         "claimant":"fixture","epochs":{"plangraph:AAA-1":11},
         "launch_claimed":["plangraph:AAA-1"],
-        "computer":computer,"branch":"refs/heads/lane/feeder-aaa-1",
+        "computer":computer,"branch":input["card"]["push_ref"],
         "base_commit":input["card"]["batch_steps"]["base"]})
 }
 

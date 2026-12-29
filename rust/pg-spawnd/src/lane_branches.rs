@@ -4,6 +4,8 @@
 //! repository whose refs cannot be listed has no branch lanes: run records stay the authority.
 
 use crate::lane_guard::{Lane, LaneSource};
+use crate::lane_keeper::LaneKeys;
+use pg_worker_core::feeder::lane;
 use pg_worker_core::host_command;
 use std::{
     path::Path,
@@ -75,6 +77,7 @@ fn branch_lanes(
             .and_then(|name| name.strip_prefix("refs/heads/"))
             .map(str::to_owned),
     ];
+    let items = LaneKeys::new(keys, deadline);
     String::from_utf8_lossy(&output.stdout)
         .lines()
         .filter_map(|reference| {
@@ -83,10 +86,14 @@ fn branch_lanes(
             if branch == "HEAD" || own.iter().flatten().any(|own| own == branch) {
                 return None;
             }
-            let words = tokens(branch);
+            let feeder = lane::feeder_slug(branch);
+            let words = feeder.is_none().then(|| tokens(branch));
             let held: Vec<String> = keys
                 .iter()
-                .filter(|key| holds(&words, key))
+                .filter(|key| match feeder {
+                    Some(slug) => items.matches(slug, key),
+                    None => words.as_ref().is_some_and(|words| holds(words, key)),
+                })
                 .cloned()
                 .collect();
             (!held.is_empty()).then(|| Lane {

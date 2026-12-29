@@ -20,6 +20,7 @@ these observations with the writers that run. It matches a named pick's owner
 receipt to its start row in `feeder/starts.jsonl`. A feeder writer without a
 matching permission raises an urgent finding. A running timer without an
 observation in the last ten minutes raises its own.
+For older run records, the check matches the feeder lane to the recorded item, accepting the legacy name and the per-pick hexadecimal suffix.
 Such a finding whose line in an [urgent message](operations/oversight-inbox.md) the fleet bus has not confirmed stays open, marked
 `recovered:`, for up to a day after the condition ends.
 
