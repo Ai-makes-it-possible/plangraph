@@ -249,6 +249,7 @@ fn hand_writer_unreadable_status_keeps_only_the_affected_checkout() {
     let report = fixture.reap(Mode::ClonesAndTargets, None);
     kept(&report, &broken, "status_unreadable");
     assert!(broken.exists() && !good.exists(), "{report:?}");
+    assert_eq!(report.automatic.blocking_error(), None, "{report:?}");
     assert!(
         report.error.as_deref().is_some_and(|error| {
             error.starts_with(&format!("{}: status_unreadable", broken.display()))

@@ -378,3 +378,18 @@ fn clone_discovery_names_unreadable_entries_only() {
     assert_eq!(report.kept[0].path, unreadable);
     assert_eq!(report.kept[0].reason, "probe_unavailable");
 }
+
+/// A parked directory without its receipt is a discovery fault until the directory is gone.
+#[test]
+fn clone_discovery_names_a_missing_parked_receipt() {
+    let temp = tempfile::tempdir().unwrap();
+    let clone = temp.path().join("writer");
+    fs::create_dir_all(crate::hand_writer_output::state_path(&clone).join("output")).unwrap();
+    let mut report = HygieneReport::new(Duration::ZERO, true);
+    let pending = crate::hand_writer_output::pending(&clone);
+    assert!(candidate_read(pending, &clone, &mut report).is_none());
+    assert_eq!(report.kept.len(), 1);
+    assert_eq!(report.kept[0].path, clone);
+    assert_eq!(report.kept[0].reason, "probe_unavailable");
+    assert!(report.summary.skipped[0].contains("receipt"));
+}

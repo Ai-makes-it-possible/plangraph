@@ -41,7 +41,7 @@ pub(super) fn protected_rows(
     let mut usable = true;
     let mut seen = BTreeSet::new();
     candidates.retain(|item| seen.insert(item.path.clone()));
-    scan.order(&mut candidates);
+    scan.order(&mut candidates, initial.is_ok());
     let targets = candidates.iter().take_while(|item| is_target(item)).count();
     let mut rows = Vec::with_capacity(candidates.len());
     let mut target_entries = budget.rank_entries;
@@ -145,12 +145,19 @@ fn freed(report: &HygieneReport) -> u64 {
     devices.fold(report.summary.freed_bytes, u64::saturating_add)
 }
 
-/// Keep this pass's measurements for the next one.
-pub(super) fn keep(scan: &mut Scan, rows: &[(Candidate, Ranked)], report: &mut HygieneReport) {
+/// Keep measurements and advance only when the initial process inventory allowed ranking.
+pub(super) fn keep(
+    scan: &mut Scan,
+    rows: &[(Candidate, Ranked)],
+    report: &mut HygieneReport,
+    inventory_available: bool,
+) {
     if report.summary.dry_run {
         return;
     }
-    scan.advance_targets(rows);
+    if inventory_available {
+        scan.advance_targets(rows);
+    }
     scan.record(rows);
     if let Err(error) = scan.save() {
         let row = format!("scan state not saved: {error}");

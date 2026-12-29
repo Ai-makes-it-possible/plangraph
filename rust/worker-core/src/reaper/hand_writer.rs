@@ -2,6 +2,7 @@
 use super::{
     checkout_target_paths, hand_writer_report::AutomaticDetails, has_checkout_target, keep,
     reject_protected, root_io, unavailable, with_cleanup, Cleanup, CleanupBusy, Mode, PullReader,
+    Unavailable,
 };
 use crate::{disk_hygiene::Report, main_target::checked_branch, reap_journal, sweep_facts};
 #[path = "hand_writer_git.rs"]
@@ -24,6 +25,24 @@ use std::{
 };
 
 const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
+/// Retain an unreadable candidate and mark the report failed while the timer proceeds.
+fn candidate_unavailable(context: &'static str, source: io::Error) -> io::Error {
+    io::Error::new(
+        source.kind(),
+        Unavailable {
+            context,
+            source,
+            blocks_pass: false,
+        },
+    )
+}
+
+/// Use the same reportable failure for discovery and the final clone proof.
+fn pending_output(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
+    crate::hand_writer_output::pending(clone)
+        .map_err(|error| candidate_unavailable("parked output unavailable", error))
+}
 
 /// Resolve the environment file read by the installed units, even under a custom XDG config.
 pub(crate) fn hand_writer_environment(
@@ -216,7 +235,7 @@ impl Pass<'_> {
                     keep(
                         report,
                         root,
-                        unavailable("cleanup directory entry unreadable", error),
+                        candidate_unavailable("cleanup directory entry unreadable", error),
                     );
                     continue;
                 }
@@ -241,7 +260,7 @@ impl Pass<'_> {
             .directory_metadata(root, clone)
             .map_err(|error| {
                 if error.raw_os_error().is_some() && error.kind() != io::ErrorKind::NotFound {
-                    unavailable("checkout metadata unreadable", error)
+                    candidate_unavailable("checkout metadata unreadable", error)
                 } else {
                     error
                 }
@@ -250,7 +269,12 @@ impl Pass<'_> {
         let git = match clone.join(".git").symlink_metadata() {
             Ok(meta) => meta.is_dir(),
             Err(error) if error.kind() == io::ErrorKind::NotFound => false,
-            Err(error) => return Err(unavailable("checkout Git metadata unreadable", error)),
+            Err(error) => {
+                return Err(candidate_unavailable(
+                    "checkout Git metadata unreadable",
+                    error,
+                ))
+            }
         };
         if !git {
             if mode == Mode::TargetsOnly && !has_target {
@@ -258,8 +282,7 @@ impl Pass<'_> {
             }
             return Err(io::Error::other("not a standalone clone"));
         }
-        let pending = crate::hand_writer_output::pending(clone)
-            .map_err(|error| unavailable("parked output unavailable", io::Error::other(error)))?;
+        let pending = pending_output(clone)?;
         if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
             return Ok(());
         }

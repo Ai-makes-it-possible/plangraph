@@ -45,7 +45,16 @@ pub(crate) fn pending(clone: &Path) -> io::Result<Option<(PathBuf, PathBuf)>> {
     }
     let git = directory_at(&open_owned_directory(clone)?, Path::new(".git"))?;
     let state = directory_at(&git, Path::new(STATE))?;
-    let record = load(&state)?;
+    let record = match load(&state) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            parked.symlink_metadata()?;
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "parked output receipt missing",
+            ));
+        }
+        result => result?,
+    };
     checked_directory(&state, Path::new(PARKED), record.identity)?;
     Ok(Some((clone.join(record.original), parked)))
 }
@@ -230,21 +239,24 @@ pub(crate) fn reclaim(
         }
         return Err(reason);
     }
-    // All content access is relative to the held directory. The final unlink removes only the
-    // empty directory at the still-verified parked name.
     require_location(&output, &parked_path)?;
-    crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
-    // An occupied original name can be a build that started after the post-rename scan.
-    match descriptor_path(&parent).join(leaf).symlink_metadata() {
-        Ok(_) => check()?,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
-    }
     in_time(end)?;
     if record.deleting != Some(true) {
         record.deleting = Some(true);
         save(&state, &record, end)?;
     }
+    // A build can recreate the original name while the deletion receipt is syncing.
+    require_location(&parent, original.parent().unwrap())?;
+    in_time(end)?;
+    match descriptor_path(&parent).join(leaf).symlink_metadata() {
+        Ok(_) => check()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        Err(error) => return Err(error),
+    }
+    // The process scan can outlast a move or mount at the parked name.
+    crate::cargo_pool_trim::mount_guard(clone, &parked_path)?;
+    checked_directory(&state, parked, id)?;
+    require_location(&output, &parked_path)?;
     remove_contents(&output, end)?;
     checked_directory(&state, parked, id)?;
     unlink(&state, parked, libc::AT_REMOVEDIR)?;

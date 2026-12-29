@@ -126,12 +126,47 @@ pub(super) fn rank_slices(
             (
                 row.late,
                 !row.target,
-                row.wrapped,
+                row.target && row.wrapped,
                 !item.hand_writer,
                 std::cmp::Reverse(row.size()),
+                row.wrapped,
             )
         };
         order(a, ra).cmp(&order(b, rb)).then(a.path.cmp(&b.path))
     });
     reached
+}
+
+/// The cursor rotates non-target measurements without changing reclamation order.
+#[test]
+fn non_targets_reclaim_largest_first_across_the_measurement_cursor() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let [large, small] = ["large", "small"].map(|name| {
+        let path = root.join(name);
+        fs::create_dir(&path).unwrap();
+        Candidate::new(path, root.to_path_buf(), std::time::SystemTime::now()).unwrap()
+    });
+    let large_path = large.path.clone();
+    let mut rows = [
+        (
+            large,
+            Ranked {
+                cached: Some(8192),
+                wrapped: true,
+                ..Ranked::default()
+            },
+        ),
+        (
+            small,
+            Ranked {
+                cached: Some(4096),
+                ..Ranked::default()
+            },
+        ),
+    ];
+    let start = Instant::now();
+    let budget = Budget::new(start, &Instant::now);
+    rank_slices(&mut rows, &budget, start + budget.rank_for, false, None);
+    assert_eq!(rows[0].0.path, large_path);
 }

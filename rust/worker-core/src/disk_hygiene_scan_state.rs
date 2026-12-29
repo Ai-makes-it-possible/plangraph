@@ -53,12 +53,13 @@ impl Scan {
         Self { file, saved }
     }
 
-    /// Resume the unfinished target round, then wrap when every current target was reached.
-    pub fn order(&mut self, candidates: &mut [Candidate]) {
-        if candidates
-            .iter()
-            .filter(|item| is_target(item))
-            .all(|item| self.target_reached(&item.path))
+    /// Resume the unfinished target round and wrap a completed round once the inventory is usable.
+    pub fn order(&mut self, candidates: &mut [Candidate], inventory_available: bool) {
+        if inventory_available
+            && candidates
+                .iter()
+                .filter(|item| is_target(item))
+                .all(|item| self.target_reached(&item.path))
         {
             self.saved.targets_reached.clear();
         }
@@ -205,7 +206,58 @@ fn read(file: &Path) -> io::Result<Saved> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::SystemTime;
+    use std::time::{Instant, SystemTime};
+
+    /// An inventory failure leaves unfinished targets at the front on a healthy restart.
+    #[test]
+    fn inventory_failure_does_not_advance_the_target_round() {
+        use super::super::{reclaim_with_final_protection, Budget, ReclaimChecks};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let candidates = ["first", "next"].map(|name| {
+            let path = root.join(name).join("target");
+            fs::create_dir_all(&path).unwrap();
+            Candidate::new(path, root.to_path_buf(), SystemTime::now()).unwrap()
+        });
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        let mut scan = Scan::load(Some(root), &mut report);
+        let first = candidates[0].path.to_str().unwrap().to_owned();
+        scan.saved.targets_reached.insert(first.clone());
+        scan.save().unwrap();
+
+        let budget = Budget::new(Instant::now(), &Instant::now);
+        let probed = std::cell::RefCell::new(Vec::new());
+        let protection = |item: &Candidate, _| {
+            probed.borrow_mut().push(item.path.clone());
+            Ok(Some("young"))
+        };
+        let pass = |report: &mut HygieneReport, inventory: &dyn Fn(Instant) -> _| {
+            reclaim_with_final_protection(
+                report,
+                candidates.to_vec(),
+                &budget,
+                &ReclaimChecks {
+                    protection: &protection,
+                    inventory,
+                    space: &|_| Ok(0),
+                },
+                &protection,
+                Some(root),
+            )
+        };
+        assert!(!pass(&mut report, &|_| Err(io::Error::other(
+            "reader failed"
+        ))));
+        assert!(probed.borrow().is_empty());
+        assert_eq!(
+            read(&root.join(FILE)).unwrap().targets_reached,
+            BTreeSet::from([first])
+        );
+
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        assert!(pass(&mut report, &|_| Ok(Default::default())));
+        assert_eq!(probed.borrow()[0], candidates[1].path);
+    }
 
     /// A restarted scan reaches the next target even after the earlier target changes size.
     #[test]
@@ -235,7 +287,7 @@ mod tests {
         }).to_string()).unwrap();
         let mut report = HygieneReport::new(Duration::ZERO, false);
         let mut scan = Scan::load(Some(root), &mut report);
-        scan.order(&mut ordered);
+        scan.order(&mut ordered, true);
         assert_eq!(
             ordered.each_ref().map(|item| &item.path),
             [&large, &small, &unknown, &old]
@@ -259,13 +311,13 @@ mod tests {
             .bytes = 3;
         scan.save().unwrap();
         let mut restarted = Scan::load(Some(root), &mut report);
-        restarted.order(&mut ordered);
+        restarted.order(&mut ordered, true);
         assert_eq!(
             ordered.each_ref().map(|item| &item.path),
             [&small, &unknown, &old, &large]
         );
         restarted.advance_targets(&ordered.clone().map(reached));
-        restarted.order(&mut ordered);
+        restarted.order(&mut ordered, true);
         assert_eq!(
             ordered.each_ref().map(|item| &item.path),
             [&small, &large, &unknown, &old]

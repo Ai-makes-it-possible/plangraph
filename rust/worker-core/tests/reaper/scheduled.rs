@@ -116,7 +116,7 @@ fn scheduled_hand_writer_reaper_defaults_to_report_only() {
     }
 }
 
-/// A broken receipt keeps its clone, fails the report and leaves the next clone inspectable.
+/// A broken receipt fails the report while allowing the approval command to run.
 #[test]
 fn scheduled_hand_writer_reaper_keeps_bad_receipt_and_continues() {
     let temp = tempfile::tempdir().unwrap();
@@ -141,7 +141,7 @@ fn scheduled_hand_writer_reaper_keeps_bad_receipt_and_continues() {
             "{row}"
         );
     }
-    assert!(!status.success(), "{row}");
+    assert!(status.success(), "{row}");
     assert!(row["error"].as_str().unwrap().contains("parked output"));
     assert!(parked.is_dir());
 }

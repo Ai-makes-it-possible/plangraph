@@ -57,6 +57,7 @@ pub fn reclaim_in_order(
     let ranking_end = budget.start + budget.rank_for;
     let begin = now();
     let initial = (checks.inventory)(ranking_end);
+    let inventory_available = initial.is_ok();
     report
         .stage_durations
         .insert("inventory", now().duration_since(begin).as_secs_f64());
@@ -120,7 +121,7 @@ pub fn reclaim_in_order(
             let reached = rank_slices(&mut rows, budget, ranking_end, false, None);
             scan.stopped_at(reached);
             // Kept now: the pass may be stopped before its end.
-            keep(&mut scan, &rows, report);
+            keep(&mut scan, &rows, report, inventory_available);
         } else {
             refresh_with_lease(
                 &mut rows,
@@ -385,7 +386,7 @@ pub fn reclaim_in_order(
     if !others_run && usable {
         run_between(report, &mut free, checks, after_targets);
     }
-    keep(&mut scan, &rows, report);
+    keep(&mut scan, &rows, report, inventory_available);
     for (item, row) in rows {
         if removed.contains(&item.path) {
             continue;

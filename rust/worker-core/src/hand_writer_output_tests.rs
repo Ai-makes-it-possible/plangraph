@@ -293,13 +293,15 @@ fn rebuilt_output_requires_fresh_process_evidence() {
         false,
         None,
         || Ok(()),
-        |_| {
+        |parked| {
             scans.set(scans.get() + 1);
             if scans.get() == 1 {
                 fs::create_dir(&target)?;
                 fs::write(target.join("replacement"), "new")?;
                 Ok(())
             } else {
+                let state = File::open(parked.parent().unwrap())?;
+                assert_eq!(load(&state)?.deleting, Some(true));
                 Err(io::Error::other("checkout became busy"))
             }
         },
@@ -312,4 +314,30 @@ fn rebuilt_output_requires_fresh_process_evidence() {
     assert!(target.join("replacement").is_file());
     let (_, parked) = pending(&clone).unwrap().unwrap();
     assert!(parked.join("nested/artifact").is_file());
+}
+
+/// The replacement scan can move the parked directory, so check its name before unlinking.
+#[test]
+fn rebuilt_output_rescan_keeps_a_moved_parked_directory_intact() {
+    let (_temp, clone, target, id) = fixture();
+    let moved = clone.join("moved-output");
+    let mut scanned = false;
+    let result = reclaim(
+        &clone,
+        &target,
+        id,
+        false,
+        None,
+        || Ok(()),
+        |parked| {
+            if scanned {
+                fs::rename(parked, &moved)
+            } else {
+                scanned = true;
+                fs::create_dir(&target)
+            }
+        },
+    );
+    assert!(result.is_err());
+    assert_eq!(fs::read(moved.join("nested/artifact")).unwrap(), b"keep");
 }

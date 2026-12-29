@@ -22,6 +22,7 @@ malformed hand-writer settings stop the pass before discovery, reclamation or
 publication of a deletion preview receipt. Both initial removal and recovery check
 the whole checkout after parking, using the same process evidence as the scheduled reaper.
 A recovery preview checks the same checkout for live references.
+Discovery reports parked output with a missing receipt as a fault on the clone.
 A configured process helper must
 certify that evidence, subject to the documented session-helper exceptions.
 An interrupted deletion stays parked until a later pass can finish it.
@@ -105,11 +106,13 @@ report.
   every current target has had one. Writer and review clone targets take
   precedence over old worktree targets. Within each group the last measured
   size orders the targets from largest to smallest. A target without a size
-  still gets a measurement when its turn comes.
+  still gets a measurement when its turn comes. A failed initial process
+  inventory preserves the unfinished round for the next healthy pass.
 - A complete size can be reused for 24 hours while the directory's device,
   inode and modification time match.
-- Other candidates resume from after their saved path in path order and wrap.
-  Measurements of paths that have gone are dropped.
+- Other candidates resume measurement after their saved path in path order and
+  wrap. Reclamation takes the largest measured candidates first. Measurements
+  of paths that have gone are dropped.
 
 Stored sizes only order the work. A removal needs the full proof, the lease and the process
 check, as without the file.

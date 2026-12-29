@@ -2,7 +2,7 @@
 use super::super::{checkout_target_paths, reject_protected, CARGO_TARGETS};
 use super::git::{checkout_leases, head, ignored_lease, origin, published};
 use super::idle::{ignored_modules, newest_change, require_age};
-use super::{keep, unavailable, Pass};
+use super::{keep, pending_output, unavailable, Pass};
 use crate::{
     cleanup_policy::Policy,
     disk_hygiene::Report,
@@ -264,7 +264,7 @@ impl<'a> CloneProof<'a> {
     /// Refuse to delete a clone over a cache kept by a separate guard.
     fn caches_cleared(&self, target: Option<&str>, projected: &[&str]) -> io::Result<()> {
         if target.is_none() {
-            if crate::hand_writer_output::pending(self.clone)?.is_some() {
+            if pending_output(self.clone)?.is_some() {
                 return Err(io::Error::other("parked hand-writer output retained"));
             }
             if checkout_target_paths(self.clone).any(|(relative, _)| !projected.contains(&relative))

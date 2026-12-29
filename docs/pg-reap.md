@@ -244,8 +244,10 @@ and the disk hygiene apply or preview pass. Host-sync can still reclaim
 independently verified run caches.
 See [the environment example](../deploy/systemd/hand-writer-reaper.env.example).
 The timer runs `pg-worktree-sweep --reap-hand-writers` before the worktree
-approval report. Unavailable hand-writer safety evidence fails this pre-start
-command and stops the approval report for that timer run. The pass uses GitHub
+approval report. An unreadable clone index or parking receipt keeps that clone
+and records an error in the hand-writer report. The approval command still runs.
+Failures such as unreadable pins or a failed report write stop the pre-start
+command. The pass uses GitHub
 authentication for each clone's origin and the shared observable Linux process
 inventory for local evidence. A usable inventory includes at least one working
 directory and complete evidence for the cleanup account's live processes.
@@ -257,8 +259,10 @@ The output moves atomically into private checkout-local recovery state before th
 pass rechecks the whole checkout, including the parked output. A live reference
 or incomplete process read restores intact output when the old name is free.
 If that name is occupied, the pass keeps the parked directory and reports its
-location. The receipt records the start of deletion before contents are
-unlinked. Recovery applies the current protection globs to each parked
+location. After syncing the deletion receipt, the pass checks the original name.
+A replacement triggers a fresh whole-checkout process scan. The pass checks
+the parked directory's identity and mount boundaries before unlinking contents.
+Recovery applies the current protection globs to each parked
 descendant at its original path. A match leaves the output intact or parked.
 The same identity-checked rename and descriptor-relative deletion primitives
 also serve the per-drive cleanup of configured Cargo targets.

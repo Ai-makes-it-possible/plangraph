@@ -27,20 +27,21 @@ fn run() -> io::Result<()> {
         .eq([std::ffi::OsStr::new("--reap-hand-writers")])
     {
         use pg_worker_core::automatic_reap::{hand_writer_apply, reap_hand_writers, Mode};
-        let report = reap_hand_writers(Mode::ClonesAndTargets).unwrap_or_else(|error| {
-            pg_worker_core::disk_hygiene::Report {
-                error: Some(error.to_string()),
-                dry_run: !hand_writer_apply(),
-                ..Default::default()
-            }
+        let result = reap_hand_writers(Mode::ClonesAndTargets);
+        let blocking_error = match &result {
+            Ok(report) => report.automatic.blocking_error().map(str::to_owned),
+            Err(error) => Some(error.to_string()),
+        };
+        let report = result.unwrap_or_else(|error| pg_worker_core::disk_hygiene::Report {
+            error: Some(error.to_string()),
+            dry_run: !hand_writer_apply(),
+            ..Default::default()
         });
         println!(
             "hand-writer-reap {}",
             pg_worker_core::automatic_reap::hand_writer_summary(&report)
         );
-        return report
-            .error
-            .map_or(Ok(()), |error| Err(io::Error::other(error)));
+        return blocking_error.map_or(Ok(()), |error| Err(io::Error::other(error)));
     }
     if env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--report-claude-jobs")) {
         let mut args = env::args_os().skip(2);

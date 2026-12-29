@@ -328,8 +328,8 @@ stopping at 2 GiB free. The spawner owns admission and runtime stopping;
 this timer reports pressure and reclaims idle rebuildable state.
 Live deployment is separate from repository validation.
 
-The daily `pg-worktree-sweep.timer` runs hand-writer cleanup before the
-`pg-worktree-sweep --reap` approval report.
+The daily `pg-worktree-sweep.timer` runs
+[hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup) before the approval report.
 Install its service and timer, the binary, mint a mode-0600 unscoped `sweep`
 token at `~/.config/plangraph/sweep.token`, run `deploy/bootstrap.sh` to create
 `~/.config/plangraph/disk-hygiene.env` (with `PG_SWEEP_CLAIMS_READER`, `PG_URL`,
