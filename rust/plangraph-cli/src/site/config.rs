@@ -23,6 +23,9 @@ pub struct SiteConfig {
     pub land_app: LandApp,
     pub ci_waiting: CiWaiting,
     pub lab: pg_worker_core::lab_profile::Lab,
+    /// Validate the site setting that the writer profile consumes.
+    #[serde(rename = "sandbox")]
+    _sandbox: pg_worker_core::host_readiness::codex_sandbox::SandboxSettings,
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
     pub projects: BTreeMap<String, Project>,
     pub sessions_waiting: SessionsWaiting,

@@ -45,6 +45,13 @@ fn codex_child() {
             return;
         }
         "sandbox" => {
+            if args.contains(&"cat") && args.contains(&"default_permissions=\"writer\"") {
+                output
+                    .write_all(&fs::read(args[args.len() - 2]).unwrap())
+                    .unwrap();
+                eprintln!("cat: Permission denied");
+                process::exit(1);
+            }
             let status = Command::new(arg_after(&args, "--"))
                 .args(&args[args.iter().position(|arg| *arg == "--").unwrap() + 2..])
                 .stdout(Stdio::from(output))
@@ -257,19 +264,19 @@ fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: 
     assert_eq!(arg_after(launch, "--add-dir"), git_dir);
     let common_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     assert_ne!(common_dir, git_dir);
-    let roots: Vec<String> = serde_json::from_str(
-        args.iter()
-            .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(roots.contains(&git_dir) && roots.contains(&common_dir));
+    let roots = args
+        .iter()
+        .find(|arg| arg.starts_with("permissions.writer.filesystem="))
+        .unwrap();
+    for root in [&git_dir, &common_dir] {
+        assert!(roots.contains(&format!("{root:?}=\"write\"")));
+    }
     if prompt.contains("external fix") {
         assert_eq!(
             env::var("PATH").unwrap(),
             record["tool_path"].as_str().unwrap()
         );
-        assert!(args.contains(&"sandbox_mode=\"workspace-write\""));
+        assert!(args.contains(&"default_permissions=\"writer\""));
     } else {
         assert!(
             prompt.contains("requests changes") && prompt.contains("HIGH writer.txt:1"),

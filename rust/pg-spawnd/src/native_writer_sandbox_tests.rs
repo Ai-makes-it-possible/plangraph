@@ -14,18 +14,15 @@ fn roots() -> Vec<PathBuf> {
 
 #[test]
 fn command_line_is_workspace_write_with_network_and_named_roots() {
-    let args = sandbox_args(&roots()).unwrap();
-    assert_eq!(
-        args,
-        [
-            "-c",
-            "sandbox_mode=\"workspace-write\"",
-            "-c",
-            "sandbox_workspace_write.network_access=true",
-            "-c",
-            "sandbox_workspace_write.writable_roots=[\"/cache/target\",\"/run/reviews\",\"/run/dir\",\"/repo/.git\",\"/repo/.git/worktrees/w\"]",
-        ]
-    );
+    let args = sandbox_args(&roots(), None).unwrap();
+    assert_eq!(args.len(), 6);
+    assert!(args.iter().step_by(2).all(|arg| arg == "-c"));
+    assert_eq!(args[1], "default_permissions=\"writer\"");
+    assert_eq!(args[3], "permissions.writer.network.enabled=true");
+    for path in roots() {
+        assert!(args[5].contains(&format!("{path:?}=\"write\"")));
+    }
+    assert_eq!(args[5].matches("=\"write\"").count(), roots().len() + 3);
     assert!(!args.join(" ").contains("danger-full-access"));
 }
 
@@ -109,11 +106,13 @@ fn a_write_outside_the_named_roots_is_refused_in_a_fixture_run() {
     let script = "touch \"$1/in\" && echo named-ok; touch in && echo workspace-ok; touch \"$2/out\" || echo outside-refused";
     let out = Command::new("codex")
         .arg("sandbox")
-        .args(sandbox_args(std::slice::from_ref(&named)).unwrap())
+        .args(sandbox_args(std::slice::from_ref(&named), None).unwrap())
         .args(["--", "sh", "-c", script, "fixture"])
         .arg(&named)
         .arg(&outside)
         .current_dir(&workspace)
+        .env("HOME", &workspace)
+        .env("CODEX_HOME", &workspace)
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);
@@ -183,9 +182,11 @@ fn a_writer_worktree_can_commit_with_the_named_git_directories() {
     let script = "echo x > f && git add f && git -c user.name=t -c user.email=t@example.invalid commit -qm c && echo commit-ok";
     let out = Command::new("codex")
         .arg("sandbox")
-        .args(sandbox_args(&roots).unwrap())
+        .args(sandbox_args(&roots, None).unwrap())
         .args(["--", "sh", "-c", script])
         .current_dir(&wt)
+        .env("HOME", &root)
+        .env("CODEX_HOME", &root)
         .output()
         .unwrap();
     let text = String::from_utf8_lossy(&out.stdout);

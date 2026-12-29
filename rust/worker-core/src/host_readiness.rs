@@ -6,13 +6,15 @@ use std::{
     time::Duration,
 };
 
+#[path = "codex_sandbox.rs"]
+pub mod codex_sandbox;
 #[path = "host_readiness_hooks.rs"]
 mod hooks;
 use hooks::hook_source_trusted;
 
 #[path = "host_readiness_native.rs"]
 mod native;
-pub use native::{clone_writer_checkout, commit_child, Native};
+pub use native::{clone_writer_checkout, commit_child, probe_read_ban, Native};
 
 pub const WRITER_SANDBOX: &str = "workspace-write";
 pub(crate) const MAX_AGE_SECS: u64 = 120;
@@ -101,26 +103,16 @@ pub fn writer_git_dirs(cwd: &Path, path: Option<&str>) -> io::Result<Vec<PathBuf
     Ok(dirs)
 }
 
-/// The workspace-write overrides used by the native writer and its readiness probe.
-pub fn writer_sandbox_args(roots: &[PathBuf]) -> io::Result<Vec<String>> {
-    let list = roots
-        .iter()
-        .map(|root| {
-            let text = root
-                .to_str()
-                .ok_or_else(|| io::Error::other("writable root is not UTF-8"))?;
-            serde_json::to_string(text).map_err(io::Error::other)
-        })
-        .collect::<io::Result<Vec<_>>>()?
-        .join(",");
-    Ok([
-        format!("sandbox_mode=\"{WRITER_SANDBOX}\""),
-        "sandbox_workspace_write.network_access=true".to_owned(),
-        format!("sandbox_workspace_write.writable_roots=[{list}]"),
-    ]
-    .into_iter()
-    .flat_map(|value| ["-c".to_owned(), value])
-    .collect())
+/// Build the native writer profile for its named writable roots.
+pub fn writer_sandbox_args(
+    roots: &[PathBuf],
+    extra_auth_home: Option<&Path>,
+) -> io::Result<Vec<String>> {
+    let mut bans = codex_sandbox::ReadBans::current()?;
+    if let Some(home) = extra_auth_home {
+        bans.add(&home.join("auth.json"));
+    }
+    bans.args(Some(roots))
 }
 
 fn record_path(state: &Path, host: &str, sandbox: &str) -> io::Result<PathBuf> {

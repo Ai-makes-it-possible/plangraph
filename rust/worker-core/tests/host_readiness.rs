@@ -271,14 +271,11 @@ fn workspace_write_probe_names_both_git_directories() {
         r#"#!/bin/sh
 set -eu
 [ "$1" = sandbox ]
-[ "$2" = -c ]
-[ "$3" = 'sandbox_mode="workspace-write"' ]
-[ "$4" = -c ]
-[ "$5" = sandbox_workspace_write.network_access=true ]
-[ "$6" = -c ]
+[ "$2:$3" = '-c:default_permissions="writer"' ]
+[ "$4:$5:$6" = -c:permissions.writer.network.enabled=true:-c ]
 case "$7" in
-    sandbox_workspace_write.writable_roots=*'/repository/.git"'*'/repository/.git/worktrees/worktree"'*) ;;
-    sandbox_workspace_write.writable_roots=*'/clone/.git"'*) [ "${PWD##*/}" = clone ] ;;
+    permissions.writer.filesystem=*'/repository/.git"="write"'*'/repository/.git/worktrees/worktree"="write"'*) ;;
+    permissions.writer.filesystem=*'/clone/.git"="write"'*) [ "${PWD##*/}" = clone ] ;;
     *) exit 2 ;;
 esac
 shift 7
@@ -340,6 +337,10 @@ fn failed_bwrap_probe_is_persisted_and_refuses_placement() {
     let reason = refusal(&candidate, &Policy::default(), 100).unwrap();
     assert!(reason.starts_with("sandbox_unavailable: bwrap: setting up uid map: Permission denied"));
     assert!(reason.contains("AppArmor"));
+    runner.codex = "/bin/true".into();
+    let ignored_profile = check(&config(), tmp.path(), &mut runner);
+    let refusal = ignored_profile.sandbox_status.refusal().unwrap();
+    assert!(refusal.contains("credential read ban"), "{refusal}");
 }
 
 #[test]

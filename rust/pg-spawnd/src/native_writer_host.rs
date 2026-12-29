@@ -178,8 +178,6 @@ impl Host {
     fn git(&self, args: &[&str]) -> Result<String, String> {
         output(self.command("git").arg("-C").arg(&self.cwd).args(args))
     }
-    /// The Codex command line and environment of one writer turn: `workspace-write` with network
-    /// access and the named writable roots, and only the allowlisted environment.
     /// Build a confined Codex launch with the current checkout and its writable caches.
     fn writer_command(
         &self,
@@ -232,6 +230,11 @@ impl Host {
         let running = pg_worker_core::cargo_pool::busy_slots(&pin.primary).unwrap_or(1);
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
         command.current_dir(&self.cwd);
+        let lab_home = directory.join("lab-home");
+        let auth_home = self
+            .lab
+            .enabled
+            .then(|| self.lab.writer_home.as_deref().unwrap_or(&lab_home));
         settings.apply(&mut command, jobs);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
@@ -240,7 +243,10 @@ impl Host {
             .args(["--json"])
             .args(model_args(&self.effort))
             .args(["-c", "approval_policy=never"])
-            .args(crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?)
+            .args(
+                crate::native_writer_sandbox::sandbox_args(&roots, auth_home)
+                    .map_err(|e| e.to_string())?,
+            )
             .arg("-o")
             .arg(directory.join(if self.lab.enabled {
                 "lab-tmp/native.last"

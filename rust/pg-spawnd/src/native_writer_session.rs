@@ -290,6 +290,18 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
             "preflight_approval: the unattended writer requires approval_policy=never".into(),
         );
     }
+    use pg_worker_core::host_readiness::probe_read_ban;
+    let mut sandbox = Command::new(codex);
+    sandbox.env("PATH", &host.tool_path);
+    if let Some(home) = setting("CODEX_HOME") {
+        sandbox.env("CODEX_HOME", home);
+    }
+    probe_read_ban(&mut sandbox, &host.cwd).map_err(|error| {
+        sandbox_unavailable(&format!(
+            "{}: {error}",
+            pg_spawnd::session::local_hostname()
+        ))
+    })?;
     let mut command = pg_worker_core::writer_families::python_command(host.python_src.as_deref());
     command
         .current_dir(&host.cwd)
@@ -297,10 +309,10 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
         .args(["-c", "import sys; from plangraph.spawner.launch_spec import native_codex_preflight; sys.exit(native_codex_preflight(sys.argv[1:]))"])
         .arg(codex)
         .arg(&host.state);
-    for option in writer
-        .get_args()
-        .filter(|arg| arg.to_string_lossy().starts_with("sandbox_"))
-    {
+    for option in writer.get_args().filter(|arg| {
+        let arg = arg.to_string_lossy();
+        arg.starts_with("default_permissions=") || arg.starts_with("permissions.writer.")
+    }) {
         command.arg("-c").arg(option);
     }
     let output = pg_worker_core::host_command::capture(&mut command, Duration::from_secs(1500))

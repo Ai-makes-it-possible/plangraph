@@ -1,8 +1,7 @@
 //! Sandbox and environment of the native Codex writer child (AGENT-JAIL step 1).
 //!
-//! The writer runs `sandbox_mode = "workspace-write"` with network access on (it fetches, builds
-//! and starts its own reviewers) and a named list of extra writable roots; its environment is an
-//! allowlist, so a host secret that is not named here never reaches Codex or its tools.
+//! The writer profile grants network access and names extra writable roots.
+//! The allowlist below controls the environment passed to Codex.
 pub(crate) use pg_worker_core::host_readiness::{
     writer_git_dirs as git_dirs, writer_sandbox_args as sandbox_args,
 };
@@ -13,8 +12,8 @@ use std::{
 };
 
 /// Exact variable names the writer child receives (no prefix match). `PATH` is set separately from the admitted tool path.
-/// Harness auth stays (`CODEX_HOME`, `OPENAI_*`); git, ssh, proxy and TLS settings stay because the
-/// writer fetches; build variables stay because it builds.
+/// Harness auth stays (`CODEX_HOME`, `OPENAI_*`). Git, proxy and TLS settings support
+/// commits and builds.
 pub(crate) const ENV_ALLOW: &[&str] = &[
     "HOME",
     "USER",

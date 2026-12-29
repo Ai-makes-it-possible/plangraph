@@ -1,6 +1,7 @@
 //! Native Codex readiness probes and writer clone preparation.
 use super::{
-    bwrap_start_failure, writer_git_dirs, writer_sandbox_args, Probe, Runner, WRITER_SANDBOX,
+    bwrap_start_failure, codex_sandbox::ReadBans, writer_git_dirs, writer_sandbox_args, Probe,
+    Runner, WRITER_SANDBOX,
 };
 use crate::{host_command, workspace_resolver::git_command};
 use std::{
@@ -70,7 +71,7 @@ fn configure_sandbox(
 ) -> io::Result<()> {
     command.current_dir(cwd).arg("sandbox");
     if sandbox == WRITER_SANDBOX {
-        command.args(writer_sandbox_args(roots)?);
+        command.args(writer_sandbox_args(roots, None)?);
     } else {
         command.args(["-c", &format!("sandbox_mode=\"{sandbox}\"")]);
     }
@@ -92,6 +93,9 @@ impl Runner for Native {
                 cmd.args(["login", "status"]);
             }
             Probe::Sandbox => {
+                if sandbox == WRITER_SANDBOX {
+                    return probe_read_ban(&mut cmd, scratch);
+                }
                 configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
                 let out = host_command::capture(
                     cmd.arg("--").arg(&self.executable).arg("--child-start"),
@@ -208,4 +212,43 @@ fn alpha_regression_readiness_recovers_from_partial_checkouts() {
             .kind(),
         io::ErrorKind::NotFound
     );
+}
+
+/// Require the installed Codex to read a control and refuse a private stand-in file.
+pub fn probe_read_ban(command: &mut Command, cwd: &Path) -> io::Result<()> {
+    let fixture = tempfile::tempdir()?;
+    let banned = fixture.path().join("private");
+    fs::create_dir(&banned)?;
+    let denied = tempfile::NamedTempFile::new_in(&banned)?;
+    let control = fixture.path().join("control");
+    let marker = b"plangraph sandbox read control\n";
+    fs::write(&control, marker)?;
+    let mut bans = ReadBans::current()?;
+    bans.add(&banned);
+    let output = host_command::capture(
+        command
+            .current_dir(cwd)
+            .env("LC_ALL", "C")
+            .arg("sandbox")
+            .args(bans.args(Some(&[]))?)
+            .args(["--", "cat", "--"])
+            .arg(control)
+            .arg(denied.path()),
+        Duration::from_secs(30),
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if output.status.code() == Some(1)
+        && output.stdout == marker
+        && (stderr.contains("Permission denied") || stderr.contains("No such file or directory"))
+    {
+        return Ok(());
+    }
+    let reason = if output.stdout.starts_with(marker) {
+        "Codex did not refuse the credential read ban probe"
+    } else if stderr.contains("app-server socket directory") {
+        "Codex app-server socket directory must be user-owned and mode 0700"
+    } else {
+        bwrap_start_failure(&stderr).unwrap_or("Codex could not run the credential read ban probe")
+    };
+    Err(io::Error::other(reason))
 }

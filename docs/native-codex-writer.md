@@ -305,9 +305,11 @@ When a native batch brief provides no status-file path, put one
 paragraph. The review prompt includes these lines for items in the brief and
 the exact committed range. A later non-merge commit's `Plan-Item` clears the skip.
 
-The writer child runs Codex with `sandbox_mode="workspace-write"`, never `danger-full-access`
-(`native_writer_sandbox.rs`; AGENT-JAIL step 1, rule 6.7). Network access stays on because the
-writer fetches and builds. Beyond the worktree the writable roots are named: the leased Cargo
+### Codex credential read bans
+
+The writer uses a named Codex profile with a credential read ban and network
+access for builds. The supervisor handles authenticated fetches, pushes and review
+launches. Beyond the worktree, writable roots include the leased Cargo
 target, the review directory, the run directory and the repository's and worktree's git
 directories. The supervisor creates the admitted primary Cargo directory and prepares
 the run's private target before the sandbox starts. If primary directory preparation
@@ -318,15 +320,20 @@ and HEAD can be updated during a commit. The child's environment is an allowlist
 git identity, ssh agent, proxy and TLS settings, cargo and rustup homes); every other variable of
 the supervisor, including host secrets, is dropped. A canary run on a worker host comes first
 after a change to either list.
+Set `[sandbox]` and `additional_read_bans = ["~/extra-login"]` in the host site
+settings to add absolute or home-relative credential paths. The defaults and
+`PG_TOKEN_FILE` still apply. `site.toml` remains readable.
+
 Package placement requires a fresh `workspace-write` record from `pg-host-readiness`.
-The probe starts Codex's sandbox and commits in a scratch linked worktree using the
+The probe verifies a stand-in read is refused and commits in a scratch worktree using the
 same sandbox overrides as the writer. On Linux, the writer account's AppArmor policy
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
 
-Run the live write-boundary and Git fixtures on a candidate host:
+Run the live read, write and Git fixtures on a candidate host:
 
 ```sh
+cargo test -p pg-worker-core --manifest-path rust/Cargo.toml --lib codex_read_bans_live -- --ignored --nocapture
 cargo test -p pg-spawnd --manifest-path rust/Cargo.toml --bin pg-spawnd native_writer_sandbox::tests -- --ignored
 ```
 

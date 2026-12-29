@@ -294,12 +294,11 @@ fn writer_and_fast_checks_use_admitted_build_target() {
         assert!(args.iter().any(|arg| arg == "model_reasoning_effort=high"));
         let roots = args
             .iter()
-            .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
+            .find(|arg| arg.starts_with("permissions.writer.filesystem="))
             .unwrap();
-        let roots: Vec<PathBuf> = serde_json::from_str(roots).unwrap();
-        assert!(roots.contains(&own), "the sandbox writes its run's target");
-        assert!(!roots.contains(&pin.primary), "and not the shared primary");
-        assert!(!roots.contains(&own.parent().unwrap().to_path_buf()));
+        assert!(roots.contains(&format!("{own:?}=\"write\"")));
+        assert!(!roots.contains(&format!("{:?}=\"write\"", pin.primary)));
+        assert!(!roots.contains(&format!("{:?}=\"write\"", own.parent().unwrap())));
     }
     let checks = host.fast_checks_command().unwrap();
     assert_eq!(checks.get_program(), "plangraph");
@@ -334,19 +333,26 @@ fn writer_command_is_workspace_write_and_never_danger_full_access() {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         let line = args.join(" ");
-        assert!(line.contains("sandbox_mode=\"workspace-write\""), "{line}");
+        assert!(line.contains("default_permissions=\"writer\""), "{line}");
         assert!(
-            line.contains("sandbox_workspace_write.network_access=true"),
+            line.contains("permissions.writer.network.enabled=true"),
             "{line}"
         );
-        assert!(!line.contains("danger-full-access"), "{line}");
-        let roots: Vec<String> = serde_json::from_str(
-            args.iter()
-                .find_map(|a| a.strip_prefix("sandbox_workspace_write.writable_roots="))
-                .unwrap(),
-        )
-        .unwrap();
-        let roots: Vec<String> = roots.iter().map(|r| same_path(Path::new(r))).collect();
+        assert!(
+            !line.contains("sandbox_mode")
+                && !line.contains("--sandbox")
+                && !line.contains("danger-full-access"),
+            "{line}"
+        );
+        let roots = args
+            .iter()
+            .find(|arg| arg.starts_with("permissions.writer.filesystem="))
+            .unwrap();
+        let readonly = pg_worker_core::host_readiness::codex_sandbox::ReadBans::current()
+            .unwrap()
+            .args(None)
+            .unwrap();
+        assert!(roots.ends_with(readonly[5].split_once(',').unwrap().1));
         for named in [
             dir.path().join("reviews"),
             dir.path().join("run"),
@@ -354,7 +360,7 @@ fn writer_command_is_workspace_write_and_never_danger_full_access() {
             PathBuf::from(&git_dir),
         ] {
             assert!(
-                roots.contains(&same_path(&named)),
+                roots.contains(&format!("{named:?}=\"write\"")),
                 "{roots:?} lacks {named:?}"
             );
         }

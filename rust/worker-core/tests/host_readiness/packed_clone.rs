@@ -18,7 +18,7 @@ case "$PWD" in
     */worktree) ;;
     */clone)
         case "$7" in
-            sandbox_workspace_write.writable_roots=*'/clone/.git"'*) ;;
+            permissions.writer.filesystem=*'/clone/.git"="write"'*) ;;
             *) exit 3 ;;
         esac
         if [ -f "$fixture/deny-clone" ]; then

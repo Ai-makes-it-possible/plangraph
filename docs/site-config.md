@@ -7,6 +7,7 @@ needs behaviour gets a `plangraph` subcommand, not a script.
 
 - Path: `$PLANGRAPH_SITE_CONFIG`, else `~/.config/plangraph/site.toml`.
 - Copy [the example](../examples/site.toml.example) to that path before setting up a host.
+- Codex credential paths are configured in the [sandbox section](native-codex-writer.md#codex-credential-read-bans).
 - Loader: `rust/plangraph-cli/src/site/config.rs` (`SiteConfig::load`). Unknown keys are
   refused with the key name only; values never appear in messages or logs.
 - A missing file means the defaults shown below; a command that needs an unset key
