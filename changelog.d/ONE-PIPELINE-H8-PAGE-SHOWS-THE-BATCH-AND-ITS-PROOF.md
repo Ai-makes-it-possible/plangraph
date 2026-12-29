@@ -1,0 +1,2 @@
+- Prepare the internal H8 batch projection with verified ownership, ambiguous retry reporting, pending merge evidence and exact commit binding for install and close proof.
+- Require stable write and landing reads, exact roster revisions, and verified ancestry and acceptance before recording batch install proof.
