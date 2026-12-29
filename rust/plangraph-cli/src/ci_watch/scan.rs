@@ -107,7 +107,6 @@ fn scan_with_owner(
         Some(atomic::lock(&dir.join("scan")).map_err(|e| e.to_string())?)
     };
     let task_path = dir.join("tasks.jsonl");
-    let answers = (!dry).then(|| crate::github_answers::Store::from_ci_watch(dir, repo));
     let mut tasks = load_tasks(&task_path)?;
     let mut reruns: Reruns = read(&dir.join("reruns.json"))?;
     let prs = gh.pages("pulls?state=open&per_page=100", None)?;
@@ -225,11 +224,7 @@ fn scan_with_owner(
                 }
                 let name = logs::scrub(text(&job, "name")?);
                 let job_id = number(&job, "id")?;
-                let log = match &answers {
-                    Some(store) => store.log(gh, &job, job_id),
-                    None => gh.log(job_id),
-                };
-                let log = log.unwrap_or_else(|_| {
+                let log = gh.log(job_id).unwrap_or_else(|_| {
                     "Job log unavailable; inspect the failed job on GitHub".into()
                 });
                 if owner_only && !dry {

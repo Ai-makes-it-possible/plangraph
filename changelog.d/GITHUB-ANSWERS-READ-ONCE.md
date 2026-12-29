@@ -1,1 +1,1 @@
-Reuse complete GitHub attempt jobs and scrubbed CI Watch logs, share concurrent cache misses, and refresh diagnostic check-runs when an open head's workflow run changes.
+Share complete GitHub job lists for finished train attempts, with a live read when the shared fill lock times out.

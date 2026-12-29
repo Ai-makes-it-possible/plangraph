@@ -724,9 +724,7 @@ check. Friction sources have independent deadlines and an unreadable source
 adds a blind report alongside the available evidence. A missing tracking
 source labels observed failures with unknown link status.
 Malformed history rows count as gaps while valid run and push incidents remain
-available to the friction check. It reuses complete check-run results for up to
-ten minutes while the live pull request update and the head's complete workflow
-run inventory agree. It reads check-runs live if the inventory is unavailable.
+available to the friction check.
 
 The feeder's `codex-pool-underuse` oversight finding reports a Codex window
 below 70% of its observed usage pace when implementation or review work is

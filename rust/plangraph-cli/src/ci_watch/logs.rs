@@ -7,12 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const LOG_CAP: usize = 1024 * 1024;
 
 /// Diagnose a completed attempt, preserving job identities when their logs lack test names.
-pub(super) fn diagnose_attempt(
-    gh: &mut impl Github,
-    run: u64,
-    attempt: u32,
-    answers: &crate::github_answers::Store,
-) -> Diagnosis {
+pub(super) fn diagnose_attempt(gh: &mut impl Github, run: u64, attempt: u32) -> Diagnosis {
     let jobs = gh
         .pages(
             &format!("actions/runs/{run}/attempts/{attempt}/jobs?per_page=100"),
@@ -21,10 +16,7 @@ pub(super) fn diagnose_attempt(
         .unwrap_or_default();
     let mut found = Diagnosis::default();
     for job in jobs.iter().filter(|job| job["conclusion"] == "failure") {
-        if let Some(log) = job["id"]
-            .as_u64()
-            .and_then(|id| answers.log(gh, job, id).ok())
-        {
+        if let Some(log) = job["id"].as_u64().and_then(|id| gh.log(id).ok()) {
             found.incomplete |= log.contains("[log truncated");
             let previous = found.tests.len();
             found.tests.extend(

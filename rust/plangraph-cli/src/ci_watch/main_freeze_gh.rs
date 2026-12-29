@@ -44,8 +44,7 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
         info["conclusion"].as_str().map(str::to_owned)
     }
     fn diagnose(&mut self, run: u64, attempt: u32) -> Diagnosis {
-        let answers = crate::github_answers::Store::from_ci_watch(self.dir, &self.repo);
-        logs::diagnose_attempt(self.gh, run, attempt, &answers)
+        logs::diagnose_attempt(self.gh, run, attempt)
     }
     fn request(&mut self, run: u64, kind: Kind) -> Result<()> {
         let verb = match kind {
