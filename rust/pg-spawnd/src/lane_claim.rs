@@ -229,9 +229,7 @@ pub fn take(
         let presented = held.presented.get(key);
         if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if presented.is_some() {
-                check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
-            }
+            check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
             if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
                 if leased(&show) {
                     if own.is_some() {

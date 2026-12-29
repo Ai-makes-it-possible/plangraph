@@ -209,6 +209,10 @@ counts as unanswered as well.
   the parent holds it; that claim is never released here.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
+  For an owned epoch saved on disk, the resume checks the current Keeper Show reply
+  before reuse or return. A reported run binding must name the resuming run, even
+  for a lapsed lease. A foreign or unresolved binding refuses before the writer
+  starts. Legacy claims with no run binding still use the existing epoch check.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command

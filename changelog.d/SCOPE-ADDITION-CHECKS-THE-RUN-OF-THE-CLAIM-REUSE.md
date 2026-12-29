@@ -1,0 +1,1 @@
+- Native resume checks the Keeper run binding before reusing or returning a saved owned claim epoch. It refuses foreign or unresolved bindings, including on lapsed leases, and preserves legacy unbound claim reuse.
