@@ -17,6 +17,7 @@ pub mod check;
 pub mod check_role;
 pub mod ci_base_policy;
 pub mod ci_docs_only;
+pub mod codex_denial;
 pub mod codex_start_window;
 pub mod config;
 pub mod confine;

@@ -61,3 +61,13 @@ fn tilde_paths_expand_from_home() {
     assert_eq!(expand(home, "/abs"), Path::new("/abs"));
     assert_eq!(expand(home, "~other/x"), Path::new("~other/x"));
 }
+
+/// Reject ambiguous additional deny paths in the public site configuration.
+#[test]
+fn site_config_validates_additional_credential_denials() {
+    let relative = SiteConfig::parse("[sandbox]\nadditional_read_bans = ['relative']");
+    assert!(relative
+        .unwrap_err()
+        .contains("requires absolute or ~/ paths"));
+    assert!(SiteConfig::parse("[sandbox]\nadditional_read_bans = ['~/stand-in']").is_ok());
+}

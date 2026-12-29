@@ -125,7 +125,7 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
             }
             .require(2)
         },
-        |_, _, _| Ok(()),
+        |_, _, _, _| Ok(()),
     )
     .unwrap_err();
     let device = std::os::unix::fs::MetadataExt::dev(&fs::metadata(&host.cwd).unwrap());

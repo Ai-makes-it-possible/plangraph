@@ -306,7 +306,7 @@ When a native batch brief provides no status-file path, put one
 paragraph. The review prompt includes these lines for items in the brief and
 the exact committed range. A later non-merge commit's `Plan-Item` clears the skip.
 
-The writer child runs Codex with `sandbox_mode="workspace-write"`, never `danger-full-access`
+By default the writer child runs Codex with `sandbox_mode="workspace-write"`
 (`native_writer_sandbox.rs`; AGENT-JAIL step 1, rule 6.7). Network access stays on because the
 writer fetches and builds. Beyond the worktree the writable roots are named: the leased Cargo
 target, the review directory, the run directory and the repository's and worktree's git
@@ -324,6 +324,48 @@ The probe starts Codex's sandbox and commits in a scratch linked worktree using 
 same sandbox overrides as the writer. On Linux, the writer account's AppArmor policy
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
+
+### Opt-in credential read denial
+
+Set `PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1` in the supervisor and readiness
+environments to enable the native profile. With the setting absent or set to
+`0`, launches and readiness use the existing workspace-write path.
+The enabled profile keeps the worktree, Git directories and admitted scratch
+roots writable. Before each fresh write or resumed fix, preflight checks the
+resolved profile and requires a synthetic private file to be unreadable and a
+separate control file to stay readable. Missing rules refuse the turn immediately.
+An ineffective probe must pass within the existing retry budget before a model
+can start. Lab writers probe through their resolved launch wrapper.
+
+The built-in inventory covers Codex `auth.json` under the default and effective
+Codex homes, including a symlinked or dedicated lab home. It covers Keeper
+`keeper.json` and `reader.json` under the default, XDG and local-share Plangraph
+directories, configured Keeper profile paths, and the files selected by
+`PG_CONFIG` and `PG_TOKEN_FILE`. Public site settings can add paths under
+`[sandbox]`. Path resolution covers both link names and their targets.
+
+SSH keys, agent sockets, host-key records, HTTPS credential stores, other
+provider credentials and memory credentials are outside the built-in inventory.
+Denying the entire SSH directory would hide user host-key and revocation
+records. Denying an HTTPS store used by a credential helper would break its
+authenticated fetches. Those transport cases need separate coverage before
+their credential paths can be denied. An installation using a covered Keeper
+path for Git or memory authentication must retain the default profile until
+those paths are separated.
+
+On an approved host, run the installed probe against the intended checkout:
+
+```sh
+PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1 pg-host-readiness --credential-probe --project PATH --codex CODEX
+```
+
+The command checks the declared inventory in the generated profile and tests
+a disposable Keeper stand-in and readable control in the real Codex sandbox.
+It reports `CONFIG-DENIED CONTROL-READABLE` only when both observations pass.
+Regular opted-in workspace-write readiness also checks the read proof and
+commits in disposable checkouts. The synthetic fixture results cover argument
+and refusal handling. Real sandbox proof, the same-session SSH canary and
+three-host evidence require runs on the approved hosts.
 
 Run the live write-boundary and Git fixtures on a candidate host:
 

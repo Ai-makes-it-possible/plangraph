@@ -1,5 +1,8 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
+#[path = "native_writer_read_preflight.rs"]
+mod read_preflight;
 use super::Host;
+use pg_worker_core::codex_denial::ReadBans;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use pg_worker_core::writer_publish::COMMIT_REFUSAL;
 use serde_json::Value;
@@ -121,7 +124,7 @@ pub(super) fn execute_with_disk_guard(
     session: Option<&str>,
     prompt: &str,
     disk_guard: impl Fn() -> Result<(), String>,
-    probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
+    probe: impl FnOnce(&Host, &Path, &Command, Option<&ReadBans>) -> Result<(), String>,
 ) -> Result<String, String> {
     let directory = host
         .record_path
@@ -156,9 +159,17 @@ pub(super) fn execute_with_disk_guard(
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
-    let mut command = host.writer_command(&codex, session, directory)?;
+    let lab_home = directory.join("lab-home");
+    let lab_auth_home = host
+        .lab
+        .enabled
+        .then(|| host.lab.writer_home.as_deref().unwrap_or(&lab_home));
+    let bans = ReadBans::current(&host.cwd, lab_auth_home)
+        .map_err(|error| pg_worker_core::host_readiness::sandbox_unavailable(&error.to_string()))?;
+    let mut command =
+        host.writer_command_with_denials(&codex, session, directory, bans.as_ref())?;
     let pin = host.cargo_build()?;
-    probe(host, &codex, &command)?;
+    probe(host, &codex, &command, bans.as_ref())?;
     command
         .stdout(log.try_clone().map_err(|e| e.to_string())?)
         .stderr(log);
@@ -266,7 +277,15 @@ pub(super) fn execute_with_disk_guard(
 }
 
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
-fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> {
+fn preflight(
+    host: &Host,
+    codex: &Path,
+    writer: &Command,
+    bans: Option<&ReadBans>,
+) -> Result<(), String> {
+    if let Some(bans) = bans {
+        return read_preflight::run(&host.state, codex, writer, bans);
+    }
     let setting = |name: &str| {
         writer
             .get_envs()
@@ -348,7 +367,7 @@ mod tests {
                 session,
                 "fixture",
                 || Ok(()),
-                |_, _, _| Err("preflight_approval: fixture".into()),
+                |_, _, _, _| Err("preflight_approval: fixture".into()),
             )
             .unwrap_err();
             assert_eq!(error, "preflight_approval: fixture");
@@ -371,7 +390,7 @@ mod tests {
         .unwrap();
         let mut writer = Command::new("fixture-no-model");
         writer.env("CODEX_HOME", dir.path());
-        let refusal = preflight(&host, Path::new("fixture-no-model"), &writer).unwrap_err();
+        let refusal = preflight(&host, Path::new("fixture-no-model"), &writer, None).unwrap_err();
         assert!(refusal.starts_with("preflight_approval:"), "{refusal}");
     }
 
@@ -417,7 +436,7 @@ mod tests {
                 None,
                 "fixture",
                 || host.free()?.require(2),
-                |_, _, _| Ok(()),
+                |_, _, _, _| Ok(()),
             );
             if blocked {
                 let error = result.unwrap_err();

@@ -43,7 +43,15 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_read_denial(false)
+    }
+
+    /// Start the normal native route with its optional credential profile.
+    fn with_read_denial(enabled: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
+        if enabled {
+            fs::write(root.path().join("expect-read-denial"), []).unwrap();
+        }
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
         fs::create_dir(&repo).unwrap();
@@ -150,6 +158,9 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
                 json!(["python3", self.root.path().join("review.py")]).to_string(),
             );
         git_test_support::configure(&mut cmd, self.root.path());
+        if self.root.path().join("expect-read-denial").is_file() {
+            cmd.env("PLANGRAPH_NATIVE_WRITER_READ_DENIAL", "1");
+        }
         cmd
     }
 
@@ -198,6 +209,20 @@ fn resumes_same_session_and_produces_new_commit() {
     let retry = fixture.resume(&pins);
     assert_eq!(retry, ack, "{retry:#}");
     assert_resumed(&fixture, &prior);
+}
+
+/// The installed native entry point probes the same denial before opening or resuming Codex.
+#[test]
+fn read_denial_precedes_fresh_and_saved_model_turns() {
+    let fixture = Fixture::with_read_denial(true);
+    let prior = fixture.record();
+    let ack = fixture.resume(&fixture.request());
+    assert_eq!(ack["ok"], true, "{ack:#}");
+    assert_resumed(&fixture, &prior);
+    assert_eq!(
+        fs::read(fixture.root.path().join("read-denial-proofs")).unwrap(),
+        b"xx"
+    );
 }
 
 /// Check that the saved session continued from the worktree's previous head.

@@ -53,6 +53,9 @@ launch transports ([candidate projection](routing.md#rust-candidate-projection))
 
 ### Native writer places
 
+The [opt-in native credential probe](native-codex-writer.md#opt-in-credential-read-denial)
+can refuse a writer turn after placement and before model startup.
+
 A hand-writer shell can use `plangraph rust-build env` to request the same
 admitted shared Cargo target as a native writer when it runs under a configured
 hand-writer root.

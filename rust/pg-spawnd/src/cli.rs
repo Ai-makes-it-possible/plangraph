@@ -139,6 +139,10 @@ pub(crate) fn execute(
     if first.as_deref() == Some("--child-start") && args.len() == 0 {
         return Ok(());
     }
+    if first.as_deref() == Some(pg_worker_core::codex_denial::READ_DENIAL_CHILD) {
+        return pg_worker_core::codex_denial::read_denial_child(args.as_slice(), out)
+            .map_err(|error| error.to_string());
+    }
     if first.as_deref() == Some("native-tools") {
         let check_sandbox = match args.as_slice() {
             [] => false,

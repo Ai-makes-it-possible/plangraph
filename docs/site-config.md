@@ -55,6 +55,9 @@ token_file = "~/.config/plangraph/plan-order.token"
 token_file = "~/.config/plangraph/attended-impl.token"
 timeout_s = 120                                       # optional; url is optional too
 
+[sandbox]                                            # used when native read denial is enabled
+additional_read_bans = []                            # absolute or ~/ paths
+
 [resume]                                              # plangraph resume-digest --role
 stale_minutes = 30
 

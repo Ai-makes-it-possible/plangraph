@@ -178,14 +178,24 @@ impl Host {
     fn git(&self, args: &[&str]) -> Result<String, String> {
         output(self.command("git").arg("-C").arg(&self.cwd).args(args))
     }
-    /// The Codex command line and environment of one writer turn: `workspace-write` with network
-    /// access and the named writable roots, and only the allowlisted environment.
-    /// Build a confined Codex launch with the current checkout and its writable caches.
+    /// Exercise the unconfigured writer launch in existing fixtures.
+    #[cfg(test)]
     fn writer_command(
         &self,
         codex: impl AsRef<std::ffi::OsStr>,
         session: Option<&str>,
         directory: &Path,
+    ) -> Result<Command, String> {
+        self.writer_command_with_denials(codex, session, directory, None)
+    }
+
+    /// Build a confined Codex launch with the current checkout and its writable caches.
+    fn writer_command_with_denials(
+        &self,
+        codex: impl AsRef<std::ffi::OsStr>,
+        session: Option<&str>,
+        directory: &Path,
+        bans: Option<&pg_worker_core::codex_denial::ReadBans>,
     ) -> Result<Command, String> {
         use pg_worker_core::writer_publish;
         if writer_publish::is_managed_repository(&self.repo) {
@@ -233,6 +243,11 @@ impl Host {
         let jobs = settings.jobs(pg_worker_core::cargo_pool::host_cores(), running);
         command.current_dir(&self.cwd);
         settings.apply(&mut command, jobs);
+        let sandbox = match bans {
+            Some(bans) => bans.args(&roots),
+            None => crate::native_writer_sandbox::sandbox_args(&roots),
+        }
+        .map_err(|error| error.to_string())?;
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
             .env("CARGO_TARGET_DIR", cargo_target)
@@ -240,7 +255,7 @@ impl Host {
             .args(["--json"])
             .args(model_args(&self.effort))
             .args(["-c", "approval_policy=never"])
-            .args(crate::native_writer_sandbox::sandbox_args(&roots).map_err(|e| e.to_string())?)
+            .args(sandbox)
             .arg("-o")
             .arg(directory.join(if self.lab.enabled {
                 "lab-tmp/native.last"

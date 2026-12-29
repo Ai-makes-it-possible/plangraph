@@ -1,0 +1,1 @@
+An opt-in native writer profile verifies denial of Plangraph and Codex credential paths before fresh and resumed model turns. The installed host-readiness command can exercise the same deny rules with disposable files.

@@ -23,6 +23,8 @@ pub struct SiteConfig {
     pub land_app: LandApp,
     pub ci_waiting: CiWaiting,
     pub lab: pg_worker_core::lab_profile::Lab,
+    /// Additional deny paths for the opt-in native Codex profile.
+    pub sandbox: pg_worker_core::codex_denial::SandboxSettings,
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
     pub projects: BTreeMap<String, Project>,
     pub sessions_waiting: SessionsWaiting,

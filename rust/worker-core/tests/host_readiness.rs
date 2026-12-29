@@ -1,6 +1,10 @@
 use pg_worker_core::host_readiness::{check, Config, Probe, Runner};
 use std::{io, path::Path};
 
+#[cfg(unix)]
+#[path = "host_readiness/read_denial.rs"]
+mod read_denial;
+
 struct Fake {
     fail: Option<Probe>,
     calls: Vec<Probe>,

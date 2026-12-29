@@ -2,7 +2,11 @@
 use super::{
     bwrap_start_failure, writer_git_dirs, writer_sandbox_args, Probe, Runner, WRITER_SANDBOX,
 };
-use crate::{host_command, workspace_resolver::git_command};
+use crate::{
+    codex_denial::{ReadBans, ReadDenialProbe},
+    host_command,
+    workspace_resolver::git_command,
+};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -70,7 +74,11 @@ fn configure_sandbox(
 ) -> io::Result<()> {
     command.current_dir(cwd).arg("sandbox");
     if sandbox == WRITER_SANDBOX {
-        command.args(writer_sandbox_args(roots)?);
+        let args = match ReadBans::current(cwd, None)? {
+            Some(bans) => bans.args(roots)?,
+            None => writer_sandbox_args(roots)?,
+        };
+        command.args(args);
     } else {
         command.args(["-c", &format!("sandbox_mode=\"{sandbox}\"")]);
     }
@@ -92,6 +100,11 @@ impl Runner for Native {
                 cmd.args(["login", "status"]);
             }
             Probe::Sandbox => {
+                if sandbox == WRITER_SANDBOX {
+                    if let Some(bans) = ReadBans::current(scratch, None)? {
+                        return self.check_read_denial(&mut cmd, scratch, scratch, &bans);
+                    }
+                }
                 configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
                 let out = host_command::capture(
                     cmd.arg("--").arg(&self.executable).arg("--child-start"),
@@ -120,6 +133,29 @@ impl Runner for Native {
 }
 
 impl Native {
+    /// Exercise the configured native profile without checking login or starting a model.
+    pub fn credential_probe(&self, cwd: &Path, scratch: &Path) -> io::Result<()> {
+        let bans = ReadBans::current(cwd, None)?
+            .ok_or_else(|| io::Error::other("native writer read denial is not enabled"))?;
+        let mut command = Command::new(&self.codex);
+        if let Some(path) = &self.tool_path {
+            command.env("PATH", path);
+        }
+        self.check_read_denial(&mut command, cwd, scratch, &bans)
+    }
+
+    fn check_read_denial(
+        &self,
+        command: &mut Command,
+        cwd: &Path,
+        scratch: &Path,
+        bans: &ReadBans,
+    ) -> io::Result<()> {
+        let probe = ReadDenialProbe::new(scratch)?;
+        let args = probe.args(bans, &bans.args(&[])?, &self.executable)?;
+        ReadDenialProbe::check(command.current_dir(cwd).args(args))
+    }
+
     /// Exercise both linked and independent, packed checkouts before admitting writers.
     fn probe_checkouts(&self, scratch: &Path, sandbox: &str) -> io::Result<()> {
         let attempt = tempfile::tempdir_in(scratch)?;

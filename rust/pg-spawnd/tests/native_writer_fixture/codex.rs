@@ -45,8 +45,24 @@ fn codex_child() {
             return;
         }
         "sandbox" => {
-            let status = Command::new(arg_after(&args, "--"))
-                .args(&args[args.iter().position(|arg| *arg == "--").unwrap() + 2..])
+            let child = args.iter().position(|arg| *arg == "--").unwrap() + 1;
+            if let [_, "--child-read-denial", _, denied] = &args[child..] {
+                let root = PathBuf::from(env::var_os("HOME").unwrap());
+                assert!(root.join("expect-read-denial").is_file());
+                assert_read_rule(&args, &root.join(".config/plangraph/reader.json"));
+                let denied = Path::new(denied);
+                assert_read_rule(&args, denied);
+                fs::rename(denied, denied.with_extension("hidden")).unwrap();
+                fs::OpenOptions::new()
+                    .create(true)
+                    .append(true)
+                    .open(root.join("read-denial-proofs"))
+                    .unwrap()
+                    .write_all(b"x")
+                    .unwrap();
+            }
+            let status = Command::new(args[child])
+                .args(&args[child + 1..])
                 .stdout(Stdio::from(output))
                 .status()
                 .unwrap();
@@ -70,6 +86,16 @@ fn codex_child() {
     }
     let cwd = env::current_dir().unwrap();
     let run = cwd.parent().unwrap();
+    let home = PathBuf::from(env::var_os("HOME").unwrap());
+    if home.join("expect-read-denial").is_file() {
+        assert_read_rule(&args, &home.join(".config/plangraph/reader.json"));
+        let expected = if args.contains(&"resume") {
+            b"xx".as_slice()
+        } else {
+            b"x".as_slice()
+        };
+        assert_eq!(fs::read(home.join("read-denial-proofs")).unwrap(), expected);
+    }
     let briefing;
     let (original, prompt) = if args.contains(&"resume") {
         let brief: PathBuf = serde_json::from_str(
@@ -245,6 +271,16 @@ fn commit(message: &str, paths: &[&str]) {
     git(&args);
 }
 
+/// Verify the selected profile and the exact private rule in the fixture argv.
+fn assert_read_rule(args: &[&str], path: &Path) {
+    let deny = format!("{}=\"none\"", serde_json::to_string(path).unwrap());
+    assert!(args.contains(&"default_permissions=\"writer\""));
+    assert!(!args.iter().any(|arg| arg.starts_with("sandbox_mode=")));
+    assert!(args
+        .iter()
+        .any(|arg| arg.starts_with("permissions.writer.filesystem=") && arg.contains(&deny)));
+}
+
 /// Check the saved session boundary, sandbox arguments and admission capacity on resume.
 fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: &Value) {
     assert_eq!(arg_after(args, "resume"), "fixture-session");
@@ -257,19 +293,34 @@ fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: 
     assert_eq!(arg_after(launch, "--add-dir"), git_dir);
     let common_dir = git(&["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     assert_ne!(common_dir, git_dir);
-    let roots: Vec<String> = serde_json::from_str(
-        args.iter()
-            .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
-            .unwrap(),
-    )
-    .unwrap();
-    assert!(roots.contains(&git_dir) && roots.contains(&common_dir));
+    if let Some(rules) = args
+        .iter()
+        .find_map(|arg| arg.strip_prefix("permissions.writer.filesystem="))
+    {
+        for root in [&git_dir, &common_dir] {
+            assert!(rules.contains(&format!(
+                "{}=\"write\"",
+                serde_json::to_string(root).unwrap()
+            )));
+        }
+    } else {
+        let roots: Vec<String> = serde_json::from_str(
+            args.iter()
+                .find_map(|arg| arg.strip_prefix("sandbox_workspace_write.writable_roots="))
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(roots.contains(&git_dir) && roots.contains(&common_dir));
+    }
     if prompt.contains("external fix") {
         assert_eq!(
             env::var("PATH").unwrap(),
             record["tool_path"].as_str().unwrap()
         );
-        assert!(args.contains(&"sandbox_mode=\"workspace-write\""));
+        let home = PathBuf::from(env::var_os("HOME").unwrap());
+        if !home.join("expect-read-denial").is_file() {
+            assert!(args.contains(&"sandbox_mode=\"workspace-write\""));
+        }
     } else {
         assert!(
             prompt.contains("requests changes") && prompt.contains("HIGH writer.txt:1"),

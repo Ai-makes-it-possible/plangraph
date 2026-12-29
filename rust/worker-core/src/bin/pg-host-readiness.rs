@@ -1,5 +1,6 @@
 use pg_worker_core::{
     cargo_build_target,
+    codex_denial::{read_denial_child, READ_DENIAL_CHILD},
     disk_runtime::{disk_space, DiskSpace},
     host_profile::HostProfile,
     host_readiness::{self, Native, Record, Report, WRITER_SANDBOX},
@@ -32,6 +33,10 @@ use std::{
 /// Prepare a standalone clone or report readiness for the selected host.
 fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::Result<bool> {
     let first = args.next();
+    if first.as_deref() == Some(READ_DENIAL_CHILD) {
+        read_denial_child(&args.collect::<Vec<_>>(), out)?;
+        return Ok(true);
+    }
     if first.as_deref() == Some("--child-start") {
         return Ok(true);
     }
@@ -49,12 +54,9 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
         host_readiness::clone_writer_checkout(Path::new(source), Path::new(destination))?;
         return Ok(true);
     }
-    let home = env::var_os("CODEX_HOME")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".codex")))
-        .ok_or_else(|| io::Error::other("CODEX_HOME or HOME required"))?;
     let mut project = env::current_dir()?;
     let mut json = false;
+    let mut credential_probe = false;
     let mut sandbox = WRITER_SANDBOX.to_string();
     let mut registry = None;
     let mut profile = None;
@@ -65,6 +67,10 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
     while let Some(flag) = args.next() {
         if flag == "--json" {
             json = true;
+            continue;
+        }
+        if flag == "--credential-probe" {
+            credential_probe = true;
             continue;
         }
         let value = args
@@ -84,6 +90,25 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
     if !host_readiness::valid_sandbox(&sandbox) {
         return Err(io::Error::other("invalid sandbox mode"));
     }
+    if credential_probe {
+        if sandbox != WRITER_SANDBOX || registry.is_some() || state.is_some() || profile.is_some() {
+            return Err(io::Error::other(
+                "credential probe expects the native writer profile",
+            ));
+        }
+        Native {
+            codex,
+            executable: env::current_exe()?,
+            tool_path: None,
+        }
+        .credential_probe(&project, &std::path::absolute(scratch_root)?)?;
+        writeln!(out, "CONFIG-DENIED CONTROL-READABLE")?;
+        return Ok(true);
+    }
+    let home = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".codex")))
+        .ok_or_else(|| io::Error::other("CODEX_HOME or HOME required"))?;
     let destination = match (registry, state) {
         (Some(registry), Some(state)) => {
             let registry = HostRegistry::load(&registry).map_err(io::Error::other)?;
