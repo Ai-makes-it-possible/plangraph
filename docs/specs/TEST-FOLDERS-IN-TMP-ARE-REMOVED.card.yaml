@@ -39,7 +39,17 @@
         "rust/plangraph-cli/src/live_page/web_stub_tests.rs",
         "rust/worker-core/src/config_allowlist_tests.rs",
         "rust/worker-core/src/run/group_failure_tests.rs",
-        "docs-map.d/15db2b0e45c1f56c65e3d75d4270e3be45bfd2152b501d4a2724cc4b0e0f86c9.map"
+        "docs-map.d/15db2b0e45c1f56c65e3d75d4270e3be45bfd2152b501d4a2724cc4b0e0f86c9.map",
+        "rust/worker-core/src/cargo_pool_trim.rs",
+        "rust/worker-core/src/hand_writer_output.rs",
+        "rust/worker-core/src/finalize_promote_tests.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/tests.rs",
+        "rust/worker-core/src/fleet_foundation_tick_state_tests.rs",
+        "rust/pg-keeper-backup/tests/copies.rs",
+        "rust/pg-spawnd/src/session/restart/revive/limit_tests.rs",
+        "rust/pg-keeper-backup/tests/adopt.rs",
+        "rust/pg-reap/tests/report.rs",
+        "rust/worker-core/tests/reaper/abandoned.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -48,7 +58,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core a_panicking_test_does_not_leave_its_restricted_temp_tree && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core cleaner_removes_only_old_owned_idle_temp_folders",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test executable_fixtures && cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --test reaper && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd && cargo test --locked --manifest-path rust/Cargo.toml -p og-memory --lib && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test secret_watchdog && cargo test --locked --manifest-path rust/Cargo.toml -p pg-keeper-backup --test copies && cargo test --locked --manifest-path rust/Cargo.toml -p pg-keeper-backup --test adopt && cargo test --locked --manifest-path rust/Cargo.toml -p pg-reap --test report",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

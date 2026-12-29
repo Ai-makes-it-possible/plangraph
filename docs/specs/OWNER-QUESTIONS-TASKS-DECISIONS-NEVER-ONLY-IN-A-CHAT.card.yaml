@@ -10,9 +10,10 @@
     "OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT": {
       "outcome": "File a question or guided task through one owner command that returns its durable Keeper key.",
       "read_set": [
-        "rust/plangraph-cli/src/keeper_define.rs",
         "rust/plangraph-cli/src/keeper_policy/question_rules.rs",
-        "docs/specs/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md"
+        "docs/specs/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md",
+        "src/plangraph/keeper/store_create.py",
+        "rust/plangraph-cli/src/owner_web/deliver.rs"
       ],
       "write_set": [
         "rust/plangraph-cli/src/owner_web/mod.rs",
@@ -23,7 +24,8 @@
         "docs/owner-web.md",
         "changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md",
         "capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml",
-        "docs-map.d/c05515e965917bb9547f7121d63f6ec2373628d413802b7554d5f9520fda041e.map"
+        "docs-map.d/c05515e965917bb9547f7121d63f6ec2373628d413802b7554d5f9520fda041e.map",
+        "rust/plangraph-cli/src/ci_watch/keeper.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -32,7 +34,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli owner_ask_reuses_the_open_reference_and_persists_the_asking_role",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test owner_web owner_ask_reuses_the_open_reference_and_persists_the_asking_role",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

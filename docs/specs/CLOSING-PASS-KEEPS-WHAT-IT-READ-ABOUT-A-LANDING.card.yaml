@@ -17,12 +17,12 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/cache.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/warming.rs",
         "docs/keeper/merged-close.md",
         "changelog.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.md",
         "capabilities.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.toml",
-        "docs-map.d/a4cf274fc162c099b9b0a5eac3e467e37f5a5d65372d33b5b138ed7434163c64.map"
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/cache.rs",
+        "docs/keeper-operations.md"
       ],
       "exports": [],
       "forbid_paths": [

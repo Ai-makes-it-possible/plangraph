@@ -4,5 +4,9 @@ rust/plangraph-cli/src/oversight/checks/item_review_tests.rs	write	yes	E1	implem
 docs/keeper-operations.md	write	yes	E1	implementation (changed)
 changelog.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.md	write	yes	E1	change record (new)
 capabilities.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.toml	write	yes	E1	capability and documentation (new)
-rust/plangraph-cli/src/review_git.rs	read	yes	E1	base contract
-rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	base contract
+rust/plangraph-cli/src/review.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/review_git.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	write	yes	E1	implementation (changed)
+rust/pg-spawnd/src/records.rs	write	yes	E1	implementation (changed)
+src/plangraph/keeper/store_changelog.py	read	yes	E1	base contract
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base contract

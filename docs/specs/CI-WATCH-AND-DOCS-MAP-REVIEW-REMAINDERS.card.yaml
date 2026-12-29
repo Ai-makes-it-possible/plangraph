@@ -23,7 +23,10 @@
         "docs/ci-watch.md",
         "changelog.d/CI-WATCH-AND-DOCS-MAP-REVIEW-REMAINDERS.md",
         "capabilities.d/CI-WATCH-AND-DOCS-MAP-REVIEW-REMAINDERS.toml",
-        "rust/plangraph-cli/src/ci_watch/main_freeze_gh.rs"
+        "rust/plangraph-cli/src/ci_watch/main_freeze_gh.rs",
+        "rust/plangraph-cli/src/ci_watch/main_freeze_tests.rs",
+        "rust/plangraph-cli/src/land/main_skipped_tests.rs",
+        "rust/plangraph-cli/src/oversight/checks/repo_tests.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -32,7 +35,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli a_full_main_attempt_is_cancelled_only_after_progress_stops && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli stall_age_resets_only_on_valid_attempt_progress",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib a_full_main_attempt_is_cancelled_only_after_progress_stops && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib stall_age_resets_only_on_valid_attempt_progress",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [],

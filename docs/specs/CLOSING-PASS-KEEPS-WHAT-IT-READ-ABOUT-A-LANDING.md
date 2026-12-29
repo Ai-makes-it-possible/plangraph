@@ -2,8 +2,8 @@
 
 - plan_source. Operator-supplied item plangraph:CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING in the spec-af-2 brief (priority 9, high review). SHA-256 9a67f6b290f4d4e48e5420a406d4dab56d0904a0b07dbd369a20f7a053cba008 (exact supplied title text).
 - base commit. 61caf028cf076d466becc73344529453840f04ec
-- card SHA-256. 525f35b6cd6b114afb959eaa3ebcdbbdc9f4b82ebe5aa35262cfdef1299d37f0
-- tree SHA-256. b3d255a83b6122e40296db9d9c895a209fe0eb9bc62dbbe697a9c95580fd1366
+- card SHA-256. 621e89339704f8724b2eb4ed8541bd07f85459749c688d8f114924d2ca41e8a2
+- tree SHA-256. 99f21e4a48e654bd90d5462b579d7786dc76d9d266322ee18f73e2f8deb8fa92
 - evidence_after_deploy. For 24 hours, time comparable passes with the same project and candidate mix. No timeout should surface as landing_diff_unavailable. Measure landing_warm_ms at no more than one quarter of the previous baseline.
 
 ## Dispatch prerequisites
@@ -28,9 +28,9 @@ Own a process-local cache in the Rust Keeper refresh path, partitioned by projec
 
 ## Reuse
 
-Use the existing pinned topology, object reader, generation timing and per-project hold. Build a temporary Git history through the existing delivery harness.
+Extend `python/claim/cache.rs::classify` and its repository cache on the Git adapter. Share its immutable `claim_landings::Observation` entries by full object ID, and add a separately typed net-diff payload only where closing needs it. Apply the entry and byte budgets to both payloads together. Keep pass-local deferral and tip-dependent projections outside the immutable entries. Reuse the existing pinned topology, object reader, generation timing and per-project hold. Build a temporary Git history through the existing delivery harness.
 
-Add the source-to-document mapping named in each new docs-map tree row.
+Document the new refusal in docs/keeper-operations.md and the warm-pass behavior in docs/keeper/merged-close.md.
 
 ## Tests
 

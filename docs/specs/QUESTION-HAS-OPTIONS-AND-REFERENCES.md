@@ -1,6 +1,6 @@
 # QUESTION-HAS-OPTIONS-AND-REFERENCES
 
-# Reference resolution after rehome
+## Reference resolution after rehome
 
 - plan_source. Operator-supplied item plangraph:QUESTION-HAS-OPTIONS-AND-REFERENCES in the spec-af-2 brief (priority 9, high review). SHA-256 16bac863af602c6cba64288d7f1ae99fd0d685e69ed18d2370e37790e75b5e5f (exact supplied title text).
 - base commit. 61caf028cf076d466becc73344529453840f04ec
@@ -30,7 +30,7 @@ Keep the unlocked lookup phase. For later question edits, collect same-batch old
 
 ## Reuse
 
-Preserve `choices.refs`, the shared question rules, old-question reporting and the page's unverified state. Extend the installed Rust Keeper hooks without changing Python.
+Preserve `choices.refs`, the shared question rules, old-question reporting and the page's unverified state. Extend the installed Rust Keeper hooks. Append the repair to the existing change and capability fragments for this item.
 
 ## Tests
 

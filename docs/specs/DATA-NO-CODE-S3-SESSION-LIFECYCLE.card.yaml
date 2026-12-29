@@ -9,10 +9,7 @@
   "cards": {
     "DATA-NO-CODE-S3-SESSION-LIFECYCLE": {
       "outcome": "Complete the ctx-watchdog port as the first session-lifecycle cutover using the existing Rust watchdog.",
-      "read_set": [
-        "rust/pg-spawnd/src/session/restart/context_watch.rs",
-        "rust/pg-spawnd/tests/fleet_launch/watchdog.rs"
-      ],
+      "read_set": [],
       "write_set": [
         "rust/pg-spawnd/src/session/restart/cli.rs",
         "rust/pg-spawnd/src/session/restart/context_watch/compare_tests.rs",
@@ -25,7 +22,24 @@
         "rust/pg-spawnd/Cargo.toml",
         "rust/pg-spawnd/src/lib.rs",
         "rust/pg-spawnd/src/bin/ctx-watchdog.rs",
-        "docs-map.d/176693737fe452fb1a005bbc2d36a6f91dcbd2286ca2caf0644ef85e98b65b02.map"
+        "docs-map.d/176693737fe452fb1a005bbc2d36a6f91dcbd2286ca2caf0644ef85e98b65b02.map",
+        "deploy/bootstrap.sh",
+        "rust/plangraph-cli/src/setup.rs",
+        "rust/plangraph-cli/src/setup/ctx_watchdog.rs",
+        "rust/plangraph-cli/tests/setup_contract.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/machine.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/daemon.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/decide.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/notes.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/recycle.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/tests.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/daemon_tests.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/outage_tests.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/recycle_tests.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/safety_tests.rs",
+        "deploy/ctx-watchdog/config.example.json",
+        "deploy/ctx-watchdog/ctx-watchdog.timer.in"
       ],
       "exports": [],
       "forbid_paths": [
@@ -34,7 +48,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd installed_ctx_watchdog_uses_the_native_pass_and_preserves_dry_run",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --lib session::restart::context_watch && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test session_lifecycle installed_ctx_watchdog_uses_the_native_pass_and_preserves_dry_run && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test setup_contract ctx_watchdog_cutover_switches_only_after_native_health_readback",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [

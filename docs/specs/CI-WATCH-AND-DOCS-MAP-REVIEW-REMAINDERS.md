@@ -2,8 +2,8 @@
 
 - plan_source. Operator-supplied item plangraph:CI-WATCH-AND-DOCS-MAP-REVIEW-REMAINDERS in the spec-af-2 brief (priority 9, high review). SHA-256 30fe453a7cdbfb914c55b5712523b16c634e52f36a6b6c2af4a5840adb50ca4c (exact supplied title text).
 - base commit. 61caf028cf076d466becc73344529453840f04ec
-- card SHA-256. 04673ea8212f765ccb0ae876432e5be5c8448594214bb0253f2eeea76830daa2
-- tree SHA-256. 10a5cf2c786487cf9e504b4950f5d166b51e5db7a3ad2f7a25ff3de1c87c5e7a
+- card SHA-256. 8bf04f7634b19b809e456333b4478889f739defa7e78a87e424eb085e3920b59
+- tree SHA-256. 890bdabd46fdb31e9d9b999a83328c8e4b6f84a0119069cf12985dc9b41a2d94
 - evidence_after_deploy. For three days after deployment, compare watcher cancellation receipts against job and step timelines for main and record zero cancellations of attempts that were still progressing.
 
 ## Dispatch prerequisites
@@ -20,7 +20,7 @@ Use observed CI progress to decide whether an unfinished main attempt has stalle
 
 ## State and ownership
 
-Use the latest valid finish time among completed jobs and completed steps in this attempt, with the attempt start as the floor. Use the existing stall bound as an inactivity interval. Ignore invalid, future and pre-attempt times. An observed empty attempt ages from its start. An unreadable jobs response stays unknown through the existing observation error path. Refresh the attempt and recheck before cancellation so a completion between decision and action invalidates the stale decision.
+Use the latest valid finish time among completed jobs and completed steps in this attempt, with the attempt start as the floor. Use the existing stall bound as an inactivity interval. Ignore invalid, future and pre-attempt times. An observed empty attempt ages from its start. Update the complete Attempt fixtures in main_freeze_tests, main_skipped_tests and oversight repo_tests with explicit progress evidence. An unreadable jobs response stays unknown through the existing observation error path. Refresh the attempt and recheck before cancellation so a completion between decision and action invalidates the stale decision.
 
 ## Call paths
 

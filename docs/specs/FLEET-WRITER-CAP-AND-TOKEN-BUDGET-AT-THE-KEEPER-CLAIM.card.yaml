@@ -15,7 +15,10 @@
       "outcome": "Reserve fleet writer slots and hourly token allowance atomically in the Keeper claim transaction.",
       "read_set": [
         "src/plangraph/keeper/store_verbs.py",
-        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs"
+        "rust/plangraph-cli/src/feeder/attempts.rs",
+        "src/plangraph/keeper/api.py",
+        "src/plangraph/keeper/store_card_updates.py",
+        "src/plangraph/keeper/store.py"
       ],
       "write_set": [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
@@ -36,7 +39,18 @@
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs",
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs",
-        "docs-map.d/ffd4c8c7ba53c838079105e118162d1142c19ac2ae1e922480b7ab1920377a42.map"
+        "docs-map.d/ffd4c8c7ba53c838079105e118162d1142c19ac2ae1e922480b7ab1920377a42.map",
+        "rust/pg-spawnd/src/lane_keeper.rs",
+        "rust/pg-spawnd/src/native_batch_services_tests.rs",
+        "rust/plangraph-cli/src/feeder/adapters/http.rs",
+        "rust/plangraph-cli/src/feeder/adapters/launching.rs",
+        "rust/plangraph-cli/src/feeder/launch.rs",
+        "rust/pg-spawnd/src/lane_claim.rs",
+        "rust/pg-spawnd/src/lane_launch.rs",
+        "rust/pg-spawnd/src/native_writer_registration.rs",
+        "rust/pg-spawnd/src/native_batch_admission.rs",
+        "rust/pg-spawnd/src/attempt_outcome.rs",
+        "rust/pg-spawnd/src/batch_launch_claim.rs"
       ],
       "exports": [],
       "forbid_paths": [
@@ -45,7 +59,7 @@
       "smoke_checks": [
         "git diff --check"
       ],
-      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli two_writers_cannot_reserve_the_last_fleet_slot && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli keeper_reserves_and_reconciles_hourly_writer_tokens && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli writer_claim_reports_keeper_fleet_limit_without_starting",
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh two_writers_cannot_reserve_the_last_fleet_slot && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test keeper_merge_refresh keeper_reserves_and_reconciles_hourly_writer_tokens && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test feeder_batches writer_claim_reports_keeper_fleet_limit_without_starting && cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --bin pg-spawnd native_writer_clients_send_claim_intent",
       "heldout_check": null,
       "window_class": "128k",
       "risk_tags": [
@@ -53,7 +67,7 @@
         "money",
         "live-step"
       ],
-      "estimate_tokens": 12000
+      "estimate_tokens": 36000
     }
   }
 }
