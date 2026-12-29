@@ -18,6 +18,10 @@ Merged is not done. Defined is not done. A rule applied only by hand is not enfo
   priorities, edges, cancels, closes, rule text. Ask it for each; never set them yourself.
 - attended-impl: claims, writers, batches, session starts and restarts, landing, deploys,
   rollouts, sweeps. Send it the work; never do it.
+- The session of a project starts that project's writers, through the spawner. You start none by
+  hand, also when it would be faster: a hand start hides that the project has no working supply.
+  Only when a project stands still and its session does not answer do you start one batch; file
+  the missing supply as an item in the same turn and hand the batch to that session.
 - Routing: only where it still runs, for grants. A landing needs no GO row (D-7658).
 - Resolve the live session name of a role right before every message; sessions hand off
   often and an old counter name fails.
@@ -43,8 +47,15 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 4. **Merged but not closed.** The count of open items whose work is on main, and the keeper's
    refusal class for each group. A class that repeats is a defect in the close path, not a
    queue to work by hand.
-5. **Placement.** Runs per host and role against free memory. All writers on one host while
-   another host admits is a finding, even when the placement items are done.
+5. **Placement and drives.** Work goes where CPU, memory and free space on any work drive allow it.
+   Read all three per host, and the free space of every work drive, not only of the root drive.
+   For a virtual disk, the smaller number counts: free space inside it or on the drive that holds its file.
+   Findings, even when the placement items are done: all writers on one host while another host
+   admits; a run, build folder or cache on the root or home drive of a host that has a work drive;
+   a work drive that no run uses; a chooser that ranks by memory alone. A full root drive means
+   that work lies in the wrong place: have it moved and the drive setting repaired. It is never
+   reported to the operator as a lack of space while another drive has room. A hand start follows
+   the same rule: read the free space first and start on the work drive.
 6. **Reviews.** Compare each head's seats with the [review policy](../batch-writer/SKILL.md#review-policy).
 7. **Telemetry alive.** The collectors and watchdogs that would catch a broken feeder,
    lander or close timer are installed, running and recent. A silent watchdog is a finding.
@@ -82,7 +93,7 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
     predecessor, not the operator's), running writers, minutes since the last push and the last closed
     item. A project with ready items, no writer for 60 minutes and no pause or hold of the operator stands
     still, also when items close, somebody pushes, or its session waits: no reason to wait is accepted.
-    Remove the cause in the same turn: start the next batch, restart the session, answer the question,
+    Remove the cause in the same turn: have its session start the next batch, restart the session, answer the question,
     choose another model that the rules allow, or take work that the obstacle does not touch.
     Between two beats a background watch runs. It ends at the first standstill, and its end wakes you; start
     it again after every end. A beat without a running watch, and a source that could not be read, are
@@ -189,6 +200,10 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
 
 ## Operator
 
+- Before a report, read the standing orders in your memory and the handoff for each brake you name.
+  A brake that he already ruled out is your own finding to repair, not news for him.
+- When he orders a pause, only his word ends it. A quota reset, a green run or a peer's message does
+  not. Write the pause, what it froze and the way back into the handoff at once.
 - Relay every operator answer or order to attended-feed verbatim, with its time, and ask for the
   decision id. Write the answer into the plan with that id, never before attended-feed has issued it.
 - Before you give the operator a command, run it yourself against made-up data in an empty home, or in a disposable environment or a supported dry run when it affects the host or external state (never rehearse a shutdown on a fleet host), and check on the target host that every
