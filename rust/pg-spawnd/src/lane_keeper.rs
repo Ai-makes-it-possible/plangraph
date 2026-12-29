@@ -7,14 +7,15 @@ use crate::{
     lane_guard::{refuse_held, Lane, Refusal},
 };
 use pg_worker_core::host_command;
+#[path = "lane_keeper_http.rs"]
+mod http;
+use http::{request, show_with, Response, ShowMode};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
-    fs,
-    io::{Seek, Write},
     path::Path,
-    process::{Command, Stdio},
+    process::Command,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -265,7 +266,7 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         deadline
             .saturating_duration_since(Instant::now())
             .min(Duration::from_secs(15)),
-        true,
+        Response::Bounded,
     )
 }
 
@@ -308,44 +309,28 @@ pub fn live_claim(
     show_with(curl, url, token_file, key, timeout, ShowMode::LiveClaim)
 }
 
-enum ShowMode {
-    Legacy,
-    Bounded,
-    LiveClaim,
-}
-
-/// Read a show response with the chosen admission transport.
-fn show_with(
-    curl: Command,
-    url: &str,
-    token_file: &OsStr,
-    key: &str,
-    timeout: Duration,
-    mode: ShowMode,
-) -> Result<Value, String> {
-    let key_field = format!("key={key}");
-    let target = format!("{}/v1/show", url.trim_end_matches('/'));
-    let args = [
-        if matches!(mode, ShowMode::LiveClaim) {
-            "--fail-with-body"
-        } else {
-            "--fail"
-        },
-        "--get",
-        "--data-urlencode",
-        &key_field,
-        "--data-urlencode",
-        "fmt=json",
-        "--",
-        &target,
-    ];
-    request(
-        curl,
+/// Read the evidence on the built-in verifier's existing Keeper connection.
+pub(crate) fn scope_claim(key: &str, deadline: Instant) -> Result<Value, String> {
+    let login = Login::from_env()
+        .filter(|login| {
+            !login.url.is_empty()
+                && login
+                    .token_file
+                    .as_ref()
+                    .is_some_and(|path| !path.is_empty())
+        })
+        .ok_or("Keeper credentials are required to check the writer scope")?;
+    let (url, token_file) = login.parts()?;
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(10));
+    show_with(
+        Command::new("curl"),
+        url,
         token_file,
-        &args,
         key,
         timeout,
-        !matches!(mode, ShowMode::Legacy),
+        ShowMode::Scope,
     )
 }
 
@@ -369,91 +354,14 @@ fn post(
         &target,
     ];
     let key = body["key"].as_str().unwrap_or_default();
-    request(Command::new("curl"), token_file, &args, key, timeout, false)
-}
-
-/// Run one curl request with the authorization header carried on stdin.
-fn request(
-    mut command: Command,
-    token_file: &OsStr,
-    args: &[&str],
-    key: &str,
-    timeout: Duration,
-    bounded: bool,
-) -> Result<Value, String> {
-    let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
-    let token = token.trim();
-    if token.is_empty()
-        || !token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.=+/".contains(&b))
-    {
-        return Err("invalid keeper token".into());
-    }
-    if bounded && timeout < Duration::from_millis(1) {
-        return Err(format!("keeper request timed out for {key}"));
-    }
-    command
-        .args([
-            "-q",
-            "--silent",
-            "--max-time",
-            &format!("{:.3}", timeout.as_secs_f64()),
-            "--proto",
-            "=http,https",
-            "--globoff",
-            "--config",
-            "-",
-        ])
-        .args(args);
-    let header = format!("header = \"Authorization: Bearer {token}\"\n");
-    if !bounded {
-        let mut child = command
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|_| "cannot execute curl")?;
-        child
-            .stdin
-            .take()
-            .ok_or("curl stdin unavailable")?
-            .write_all(header.as_bytes())
-            .map_err(|_| "keeper request failed")?;
-        let out = child
-            .wait_with_output()
-            .map_err(|_| "keeper request failed")?;
-        return if out.status.success() {
-            serde_json::from_slice(&out.stdout).map_err(|_| "keeper returned invalid JSON".into())
-        } else {
-            Err(format!("keeper unreachable for {key}"))
-        };
-    }
-    let deadline = Instant::now() + timeout;
-    let mut stdin = tempfile::tempfile().map_err(|_| "keeper request failed")?;
-    stdin
-        .write_all(header.as_bytes())
-        .and_then(|()| stdin.rewind())
-        .map_err(|_| "keeper request failed")?;
-    command.stdin(stdin);
-    let out = host_command::capture_until(
-        &mut command,
-        Some((deadline, deadline)),
-        &mut false,
-        false,
-        Ok,
+    request(
+        Command::new("curl"),
+        token_file,
+        &args,
+        key,
+        timeout,
+        Response::Legacy,
     )
-    .map_err(|error| format!("keeper request for {key}: {error}"))?;
-    if out.status.code() == Some(28) {
-        return Err(format!("keeper request timed out for {key}"));
-    }
-    let answer = serde_json::from_slice::<Value>(&out.stdout);
-    let missing = out.status.code() == Some(22)
-        && answer.as_ref().is_ok_and(|row| row["error"] == "not_found");
-    if !(out.status.success() || missing) {
-        return Err(format!("keeper unreachable for {key}"));
-    }
-    answer.map_err(|_| "keeper returned invalid JSON".into())
 }
 
 #[cfg(test)]

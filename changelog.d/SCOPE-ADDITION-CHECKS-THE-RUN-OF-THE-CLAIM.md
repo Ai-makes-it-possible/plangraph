@@ -1,0 +1,1 @@
+- Move the built-in writer scope verifier to Rust and offer versioned Keeper claim evidence while keeping legacy adapter approvals valid.

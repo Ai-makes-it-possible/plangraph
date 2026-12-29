@@ -227,3 +227,26 @@ The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
 after the last survivor exits. The Keeper cases cover configured responses
 separately, including when Keeper returns the current checkout's own lane.
+
+## Scope verifier
+
+`pg-spawnd verify-writer-scope` reads JSON with `parent` and `items` on stdin.
+The built-in native steer and resume paths use the same Rust verifier and the
+host's existing Keeper login. The unversioned operation checks that each item
+is claimed by the given parent and returns `{"ok":true}`. A refusal exits 2
+with an explanation on stderr. When `PG_SPAWND_ADAPTER` is configured, its
+legacy approval or refusal remains authoritative for native admission and can
+use the adapter's own connection settings.
+
+Send `"evidence_version":1` with the same request to opt into evidence. The
+reply has `ok`, `evidence_version` and `grants` in request order. Each grant
+contains the exact `key`, `claimed_by`, a positive `epoch`, and a `binding`
+with `kind` `bound` and a `run_id`, or `kind` `unbound`. The verifier requires
+a live lease and an acquisition proof for the same Keeper item and epoch.
+An older Keeper without the acquisition proof can still serve the unversioned
+operation. An adapter's boolean reply carries no grant evidence.
+
+During rollout, install the Rust command before updating the Python adapter
+source. The old Python verb forwards stdin and the command result to the Rust
+binary on `PATH`. The later run-bound scope cut will request version 1 for
+authorization and claim reuse, alongside the separate final publication fence.

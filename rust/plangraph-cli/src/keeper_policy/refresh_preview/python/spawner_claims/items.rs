@@ -1,5 +1,5 @@
 //! Keep run-bound ownership intact across changes to an item's lease epoch.
-use super::super::claim_activity::last_claim_binding;
+use super::super::claim_activity::{last_acquisition, last_claim_binding};
 use super::{
     invoke, is_dict, is_spawner, is_string, lease, method, refused, MethodDef, Object, Python, Raw,
     Result, Verb, LEASE, LEASE_ONLY, RUN_REQUIRED,
@@ -28,7 +28,7 @@ enum LeaseWrite {
     BoundRenewal(String),
 }
 
-/// Show the current run, or mark a stored binding that cannot authorize this epoch.
+/// Show the acquiring run and whether the acquisition verifies this epoch.
 unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
@@ -36,17 +36,25 @@ unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
         };
         let claim: Claim = reply.decode_json()?;
         if matches!(claim.state.as_str(), "claimed" | "in_review") {
-            let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
+            let Some(binding) = last_acquisition(py, &args.tuple_at(0)?, &claim)? else {
                 return Ok(None);
             };
             if let Some(binding) = binding {
-                reply.method(
-                    "__setitem__",
-                    &[
-                        &py.text("claim_run_id")?,
-                        &py.json(&binding.run_at(claim.epoch))?,
-                    ],
-                )?;
+                if binding.has_run_field() {
+                    reply.method(
+                        "__setitem__",
+                        &[
+                            &py.text("claim_run_id")?,
+                            &py.json(&binding.run_at(claim.epoch))?,
+                        ],
+                    )?;
+                }
+                if binding.verifies_epoch(claim.epoch) {
+                    reply.method(
+                        "__setitem__",
+                        &[&py.text("claim_binding_epoch")?, &py.json(&claim.epoch)?],
+                    )?;
+                }
             }
         }
         Ok(Some(reply))

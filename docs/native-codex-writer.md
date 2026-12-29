@@ -392,6 +392,8 @@ Keeper must show each additional key as claimed by the principal recorded at
 launch. The worker adds verified keys to the run and its `Plan-Item` trailer
 allowlist. Use `--add-item KEY --decision D-ID` on the CLI. The worker checks the
 digest of `native-request.json` at reopen and at the trailer gate.
+See [the scope verifier contract](native-writer-progress-admission.md#scope-verifier)
+for the built-in and configured adapter paths.
 If an admission resolves the trailer refusal for an existing commit, the
 worker can resume the same session once to record the new key's disposition
 with HEAD still at that commit.

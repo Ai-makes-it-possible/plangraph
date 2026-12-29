@@ -1,4 +1,5 @@
 //! Authorize and retain typed additions to a native writer's admitted items.
+use pg_spawnd::scope_verifier;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -71,7 +72,7 @@ fn admit_with(
     }))
 }
 
-/// Verify additions through the host's read-only Keeper adapter before queueing them.
+/// Verify additions through the built-in Keeper reader or the host's configured adapter.
 pub(crate) fn admit(
     state: &Path,
     record: &Value,
@@ -79,10 +80,14 @@ pub(crate) fn admit(
     decision: Option<&str>,
 ) -> Result<Option<Admission>, String> {
     admit_with(record, items, decision, |parent, keys| {
+        if std::env::var_os("PG_SPAWND_ADAPTER").is_none() {
+            return scope_verifier::verify_legacy(parent, keys)
+                .map_err(|error| format!("scope addition refused: {error}"));
+        }
         let request = json!({"parent":parent, "items":keys}).to_string();
         let (code, out, stderr) = crate::adapter::Adapter(state)
             .run_input(
-                &["verify-writer-scope".into()],
+                &[scope_verifier::VERB.into()],
                 Duration::from_secs(30),
                 Some(&request),
             )

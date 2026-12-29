@@ -2,7 +2,7 @@
 mod bindings;
 mod watchdog;
 
-pub(super) use bindings::last_claim_binding;
+pub(super) use bindings::{last_acquisition, last_claim_binding};
 
 #[cfg(test)]
 pub(super) use watchdog::evaluate;

@@ -397,8 +397,10 @@ fn spawner_login_show_identifies_the_current_claim_run() {
         .unwrap()
     };
     assert!(show()[0].get("claim_run_id").is_none());
+    assert!(show()[0].get("claim_binding_epoch").is_none());
     let epoch = claim(&fixture, &login);
     assert_eq!(show()[0]["claim_run_id"], FIRST);
+    assert_eq!(show()[0]["claim_binding_epoch"], epoch);
     fixture.sql("UPDATE items SET state='in_review', lease_until=NULL WHERE key='demo:LAMPS'");
     let reply = show();
     assert_eq!(reply[0]["state"], "in_review");
@@ -406,6 +408,13 @@ fn spawner_login_show_identifies_the_current_claim_run() {
     assert_eq!(reply[0]["claim_run_id"], FIRST);
     fixture.sql("UPDATE items SET epoch=epoch+1 WHERE key='demo:LAMPS'");
     assert_eq!(show()[0].get("claim_run_id"), Some(&Value::Null));
+    assert!(show()[0].get("claim_binding_epoch").is_none());
+    restore_claim(&fixture, &login, Some("invalid run"));
+    assert_eq!(show()[0].get("claim_run_id"), Some(&Value::Null));
+    assert!(show()[0].get("claim_binding_epoch").is_none());
+    restore_claim(&fixture, &login, None);
+    assert!(show()[0].get("claim_run_id").is_none());
+    assert_eq!(show()[0]["claim_binding_epoch"], 1);
 }
 
 /// Legacy spawner leases renew without returning a run that Keeper never bound.

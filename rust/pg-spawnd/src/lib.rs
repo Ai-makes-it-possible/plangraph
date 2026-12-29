@@ -20,6 +20,7 @@ pub mod lane_launch;
 pub mod pyjson;
 pub mod record_file;
 pub mod role_header;
+pub mod scope_verifier;
 #[cfg(target_os = "linux")]
 pub mod session;
 pub mod state;

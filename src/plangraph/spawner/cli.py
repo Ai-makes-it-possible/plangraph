@@ -389,19 +389,7 @@ def main(argv=None):
         from . import launch_spec
         return launch_spec.main(sys.stdin.buffer, sys.stdout, sys.stderr)
     if args.verb == 'verify-writer-scope':
-        from .notify import KeeperSink
-        try:
-            scope = json.loads(sys.stdin.read(131073))
-            parent, items = scope['parent'], scope['items']
-            if (not isinstance(parent, str) or not parent or not isinstance(items, list)
-                    or not 1 <= len(items) <= 50 or any(not isinstance(key, str) or not key for key in items)):
-                raise ValueError('scope verification needs the writer parent and item keys')
-            KeeperSink().verify_writer_scope(parent, items)
-        except (ValueError, OSError, TypeError, KeyError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 2
-        print(json.dumps({'ok': True}))
-        return 0
+        return subprocess.call(['pg-spawnd', 'verify-writer-scope'])
     service = SpawnService(state=args.state)
     try:
         if args.verb == 'probe':

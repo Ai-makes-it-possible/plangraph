@@ -80,6 +80,10 @@ description,done_criteria,note?`). The native full item response includes
 `claim_run_id` when Keeper recorded a readable run binding for the displayed
 claim epoch, including during review. A stored binding that cannot establish
 the run at that epoch is reported as `null`. Legacy claims omit the field.
+The full item also includes `claim_binding_epoch` when the acquisition event
+confirms the displayed holder and epoch and has a readable binding or records
+an unbound acquisition. An omitted `claim_run_id` proves unbound ownership only
+when this evidence matches the positive item `epoch`.
 A supplied epoch can hand off a legacy claim. A run-bound claim starts through
 its saved admission, which identifies the acquiring run and epoch. A different
 run or an unreadable binding stops the start. Errors: `404`.
