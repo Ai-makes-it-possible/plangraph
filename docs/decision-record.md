@@ -180,47 +180,12 @@ With a backlog and a Git decision log near the 64 MiB limit, the shadow
 decision feed can spend its 20-second deadline rereading and reparsing the log
 on every scan without advancing its bookmark.
 
-Carry-forward keeps the full base and each saved row. If an import refuses
-changed bytes, keep the source on `log` and pause writes during repair. List each
-changed or missing line and each repeated occurrence in the repair pull request,
-with its commit, affected row or line and proposed disposition. Get the operator's
-disposition for existing row edits, restore the preserved bytes and record approved
-effects as new rows. Land the repair and verify a fresh import before enabling the
-log-edit refusal or selecting `keeper`.
-If the stored document has an unclosed fence, pause decision writes and save
-later rows before restoring the backup or changing sources.
-
-1. Inspect a verified backup from before the bad import. Use the highest `seq`
-   in its `decision_rows` as `N`, or zero if it has no rows or predates the ledger.
-   From the running Keeper on `keeper`, save the `seq` and `line` values returned
-   by `GET /v1/decision_document?since=N` with full decision visibility. If Keeper
-   no longer starts, read `seq` and `line` from `decision_rows` in the current
-   database for rows with `seq > N`. In both cases, save `kind` and `recorded_by`
-   for those rows from `decision_rows`. Use the recorded principal's role to
-   identify native router rows. For a `carried` row, `recorded_by` identifies the
-   importer. Save the decision ID reservations, including the highest `next_id`
-   in the current database's `decision_imports`.
-2. Restore the verified backup under an operator-approved recovery plan that
-   accounts for other Keeper state written since the backup. Repair the protected
-   log, preserving the backed-up decision document if it has an import. The
-   import stores newly recovered lines as `carried` rows or as full-base lines,
-   which drops their original ledger provenance. Have the operator decide
-   whether to include each saved row without verified router authorship before
-   it enters the protected log. Insert the saved lines selected for recovery
-   verbatim, highest sequence first, before older Keeper rows.
-   The ledger inserts rows after the first `|---` line in its full base, or after
-   the last base line if there is no separator. With writes paused, remove the
-   log-edit refusal and land the repaired log on protected main before selecting
-   `log` or running `decision import`. Startup on `log` requires a valid protected
-   log with matching stored rows when the restored database has ledger rows.
-3. Set `"decision_source": "log"` in the Keeper configuration and
-   `decision_source = "log"` under `[keeper]` in every client's `site.toml`, then
-   start the Keeper. If the backup predates migration 31, use the protected
-   migration GO to install the ledger schema. Preview and apply `decision import`
-   with `--commit` set to the current protected main tip. Use the router's `--next`
-   option for any saved reservation floor above the log and remote reservations.
-4. Verify the imported bytes against the protected log and re-enable the
-   log-edit refusal. Switch the Keeper configuration and every client's
-   `site.toml` back to `keeper`. Have the authenticated router re-record any saved
-   GO that is still needed as a new `kind = "go"` row through
-   `POST /v1/decision_rows`.
+The Keeper and every Rust reader that parses the stored decision document refuse
+it if a code fence is left open. Imports validate the whole document before
+publication, and new ledger entries are single-line table rows. Repair is one
+operation planned by the operator with the router. First stop decision writers
+and take a copy of the current database. Keep every row written after the backup
+selected for repair, with its `id`, `seq`, `line`, `kind` and `recorded_by`. Refer
+any row whose author is in doubt to the operator. The next decision number must
+exceed the highest number ever issued. The Keeper and all clients switch the
+decision source together.
