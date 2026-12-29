@@ -250,6 +250,31 @@ fn remote_reservation_floor_includes_large_ref_listings() {
     assert_eq!(report["next_id"], 28000);
 }
 
+/// The import preview counts a quoted ID for allocation and leaves it out of the row count.
+#[test]
+fn import_preview_allocates_above_the_highest_quoted_id() {
+    let log = format!("{HEADER}~~~\n| D-9100 | demo | Quoted example. | fixture | |\n~~~\n");
+    let (root, head) = log_repo(log.as_bytes());
+    let output = preview(root.path(), &head);
+    assert!(output.status.success(), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["next_id"], 9101);
+    assert_eq!(report["rows"], 0);
+}
+
+/// Keeper recomputes the floor from the protected log even when a client sends a lower one.
+#[test]
+fn keeper_import_allocates_above_the_highest_quoted_id() {
+    let log = format!("{HEADER}~~~\n| D-9100 | demo | Quoted example. | fixture | |\n~~~\n");
+    let (root, head) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "log", None) else {
+        return;
+    };
+    let request = stage(&keeper, &head, &log);
+    let receipt = keeper.json("decision_import", Some(request));
+    assert_eq!(receipt["next_id"], 9101);
+}
+
 /// An all-project L1 may archive the protected floor but cannot raise it.
 #[test]
 fn only_the_router_may_raise_the_protected_import_floor() {

@@ -268,8 +268,8 @@ pub fn plan_groups_from_measured(
     Ok(groups)
 }
 
-/// Read a fence marker and its suffix after up to three leading spaces.
-fn fence_marker(line: &str) -> Option<(char, usize, &str)> {
+/// Read a fence marker after up to three leading spaces.
+fn fence_marker(line: &str) -> Option<(char, usize)> {
     let trimmed = line
         .strip_prefix("   ")
         .or_else(|| line.strip_prefix("  "))
@@ -280,7 +280,7 @@ fn fence_marker(line: &str) -> Option<(char, usize, &str)> {
         return None;
     }
     let count = trimmed.chars().take_while(|&c| c == first).count();
-    (count >= 3).then_some((first, count, &trimmed[count..]))
+    (count >= 3).then_some((first, count))
 }
 
 /// Read a labeled field from an unquoted review line with optional Markdown decoration.
@@ -300,12 +300,12 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// Yield review lines outside Markdown fences and block quotes.
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
-    fence_lines(text, false).map_while(Result::ok).flatten()
+    fence_lines(text).map_while(Result::ok).flatten()
 }
 
 /// Validate the entire decision log and blank out quoted lines while preserving line positions.
 pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
-    fence_lines(text, true)
+    fence_lines(text)
         .map(|line| {
             line.map(Option::unwrap_or_default)
                 .map_err(|opening| format!("unclosed code fence in decision log at line {opening}"))
@@ -313,8 +313,8 @@ pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
         .collect()
 }
 
-/// Share closing rules while applying the backtick suffix rule only to decision logs.
-fn fence_lines(text: &str, decisions: bool) -> impl Iterator<Item = Result<Option<&str>, usize>> {
+/// Use the same strict fence boundaries for decisions and review answers.
+fn fence_lines(text: &str) -> impl Iterator<Item = Result<Option<&str>, usize>> {
     let mut lines = text.lines().enumerate();
     let mut fence = None;
     std::iter::from_fn(move || {
@@ -323,14 +323,12 @@ fn fence_lines(text: &str, decisions: bool) -> impl Iterator<Item = Result<Optio
         };
         if let Some((_, ch, min_len)) = fence {
             let trimmed = raw.trim_end_matches([' ', '\t']);
-            if fence_marker(trimmed).is_some_and(|(marker, len, _)| {
+            if fence_marker(trimmed).is_some_and(|(marker, len)| {
                 marker == ch && len >= min_len && trimmed.trim_start().chars().all(|c| c == ch)
             }) {
                 fence = None;
             }
-        } else if let Some((ch, len, _)) = fence_marker(raw)
-            .filter(|(ch, _, suffix)| !decisions || *ch != '`' || !suffix.contains('`'))
-        {
+        } else if let Some((ch, len)) = fence_marker(raw) {
             fence = Some((index + 1, ch, len));
         } else if !raw.trim_start().starts_with('>') {
             return Some(Ok(Some(raw)));

@@ -36,10 +36,12 @@ synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. The decisions feed uses the
 [Rust decision reader rules](decision-record.md#read-decision-text). For Git history,
-the collector validates the target log (up to 64 MiB) and emits added rows still
-visible there. Decision rows are included when they address the role or
-reference one of its explicitly scoped item keys. A scoped Keeper profile receives
-only its visible rows and advances across hidden sequences. When switching to the
+the collector validates the target log (up to 64 MiB) and checks each added row
+at its position in the commit that added it. For a commit with a broken log,
+the collector uses the rows visible at the target commit. Decision rows are
+included when they address the role or reference one of its explicitly scoped
+item keys. A scoped Keeper profile receives only its visible rows and advances
+across hidden sequences. When switching to the
 Keeper, the collector reads Git through the import commit before processing ledger
 appends. For rollback, drain collectors through the exported sequence and fetch
 the protected export commit. Set `seq` and `commit` in `[keeper.decision_rollback]`

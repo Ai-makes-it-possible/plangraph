@@ -24,9 +24,8 @@ check whether a row still authorizes an action.
 
 Rust decision readers use rows outside code fences and reject the whole log
 with the opening line number if a fence lacks a closing marker of the same
-character and at least the same length. A line of backticks followed by text
-containing a backtick does not open a fence. New decision numbers still count
-IDs anywhere in the document, including quoted rows.
+character and at least the same length. New decision numbers still count IDs
+anywhere in the document, including quoted rows.
 
 ## Check a spawn-base waiver
 
@@ -184,9 +183,14 @@ with its commit, affected row or line and proposed disposition. Get the operator
 disposition for existing row edits, restore the preserved bytes and record approved
 effects as new rows. Land the repair and verify a fresh import before enabling the
 log-edit refusal or selecting `keeper`.
-If the stored document has an unclosed fence, pause decision writes, restore a
-verified backup from before the bad import under an operator-approved recovery
-plan that preserves later rows and ID reservations, and import the repaired
-protected log before selecting `keeper` again.
+If the stored document has an unclosed fence, pause decision writes and select
+`log` for the Keeper and its clients. Save ID reservations and use
+`GET /v1/decision_document?since=N` with full decision visibility to save later
+rows before restoring. Use the backup's last saved sequence as `N`. This read
+returns stored rows without parsing the full document. Restore a verified backup
+from before the bad import under an operator-approved recovery plan. Restoring
+it rolls back all other Keeper state written since the backup. Preserve that
+state in the recovery plan, then import the repaired protected log with the
+saved rows and ID reservations before selecting `keeper` again.
 When restoring a backup predating migration 31, select `log` and use the protected
 migration GO to install the ledger schema before selecting `keeper` again.

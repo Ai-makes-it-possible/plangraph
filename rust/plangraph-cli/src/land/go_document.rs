@@ -109,11 +109,16 @@ mod tests {
         assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
     }
 
-    /// A backtick in an opening line's suffix leaves the following GO visible.
+    /// An unmatched fence opener refuses the document before any row is usable.
     #[test]
-    fn go_document_keeps_rows_after_inline_backticks() {
-        let result = rows("   ```example```\n| D-43 | project | GO #13 | OPERATOR |\n").unwrap();
-        assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
+    fn go_document_refuses_an_unclosed_backtick_fence_with_a_supersession() {
+        let log = "| D-1 | demo | GO #13 | OPERATOR |\n\
+                   ```x```\n\
+                   | D-2 | demo | Supersedes: D-1 |\n";
+        assert_eq!(
+            rows(log).err().as_deref(),
+            Some("unclosed code fence in decision log at line 2")
+        );
     }
 
     #[test]

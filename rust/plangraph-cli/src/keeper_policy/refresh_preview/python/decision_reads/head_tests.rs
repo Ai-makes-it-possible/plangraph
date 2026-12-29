@@ -1,12 +1,65 @@
 use super::*;
 use crate::{
-    keeper_policy::refresh_preview::daemon::test_support::interpreter_with,
+    keeper_policy::refresh_preview::daemon::test_support::{interpreter_for, interpreter_with},
     land::{finish_row::DECISIONS_LOG, git},
 };
 use std::fs;
 
 const LOG: &str = "| D-42 | demo | Cached decision. | fixture | |\n";
 const NO_PROOF: &str = "DecisionsFetchFailed and no matching last fetched tip";
+
+/// A broken log raises the Python adapter's origin-read error.
+#[test]
+fn broken_decision_prose_raises_origin_unreadable() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "broken_decision_prose_raises_origin_unreadable",
+    ) else {
+        return;
+    };
+    let error = py
+        .module("plangraph.keeper.evidence_decisions")
+        .unwrap()
+        .attr("DecisionsOriginUnreadable")
+        .unwrap();
+    let log = py
+        .text("~~~\n| D-42 | demo | Quoted decision. |\n")
+        .unwrap();
+    assert!(decision_prose(&py, &log).unwrap().is_none());
+    assert!(py.clear_if(&error));
+}
+
+/// An unclosed fence in the protected blob is reported as a proof refusal.
+#[test]
+fn protected_import_refuses_an_unclosed_decision_fence() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "protected_import_refuses_an_unclosed_decision_fence",
+    ) else {
+        return;
+    };
+    let root = tempfile::tempdir().unwrap();
+    let repo = root.path().join("data");
+    let path = repo.join(DECISIONS_LOG);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, format!("{LOG}~~~\n")).unwrap();
+    git::out(root.path(), &["init", "--bare", "-q", "origin.git"]).unwrap();
+    git::out(&repo, &["init", "-qb", "main"]).unwrap();
+    git::out(&repo, &["remote", "add", "origin", "../origin.git"]).unwrap();
+    git::out(&repo, &["add", DECISIONS_LOG]).unwrap();
+    git::out(&repo, &["commit", "-qm", "broken protected log"]).unwrap();
+    git::out(&repo, &["push", "-q", "origin", "main"]).unwrap();
+    let config = py
+        .json(&serde_json::json!({"decisions_file":path}))
+        .unwrap();
+    assert_eq!(
+        configured_origin(&py, &config, ProofMode::Import)
+            .unwrap()
+            .err()
+            .as_deref(),
+        Some("unclosed code fence in decision log at line 2")
+    );
+}
 
 /// Save a fetched proof, change the tracking ref independently, then take origin offline.
 fn startup_after_tracking_move(

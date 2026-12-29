@@ -401,7 +401,7 @@ its Traceback.
 The [Rust decision reader rules](decision-record.md#read-decision-text) apply to
 writes that use the native decision reader. With the `log` source, verbs outside
 the shared reader, including `claim` and `reconfirm`, still read raw text through
-Python and can miss rows below an unclosed fence.
+Python. That parser can miss live rows or read quoted rows as live.
 
 The native daemon reads the decisions document (`origin/main` of its repository) once per write
 request. It reads before it takes the request lock when the request names a D-id or holds a

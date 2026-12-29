@@ -14,6 +14,33 @@ fn fixture_git(dir: &Path, args: &[&str]) -> String {
     super::command(command, Instant::now() + std::time::Duration::from_secs(5)).unwrap()
 }
 
+/// A later quotation of an already delivered row adds no event.
+#[test]
+fn decision_feed_does_not_deliver_a_quoted_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let go = "| D-2 | demo | GO routing demo:A |";
+    fs::write(&log, format!("{go}\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "delivered GO"]);
+    let delivered = git(&["rev-parse", "HEAD"]);
+    // A separator ensures the diff identifies the second copy as the addition.
+    fs::write(&log, format!("{go}\n\n~~~\n{go}\n~~~\n")).unwrap();
+    git(&["commit", "-qam", "quote delivered GO"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(delivered), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty());
+}
+
 /// A repaired tip lets both sources drain the Git changes the tip still shows.
 #[test]
 fn decision_feed_drains_history_after_a_fence_repair() {

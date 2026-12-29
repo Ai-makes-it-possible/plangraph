@@ -52,6 +52,15 @@ impl Host for RowHost {
     }
 }
 
+/// The row prepared for publication cannot reuse an ID seen in a quoted example.
+#[test]
+fn computed_go_allocates_above_the_highest_quoted_id() {
+    let log = "| D-41 | demo | Existing. |\n~~~\n| D-9100 | demo | Quoted example. |\n~~~\n";
+    let (decision, row) = new_log_row(log, "demo", "GO #7");
+    assert_eq!(decision, 9101);
+    assert_eq!(row, "| D-9101 | demo | GO #7 |");
+}
+
 /// A rewritten protected main cannot supply the snapshot used to publish a GO.
 #[test]
 fn publication_refuses_rewritten_decisions_main() {

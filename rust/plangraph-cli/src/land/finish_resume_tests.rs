@@ -82,6 +82,19 @@ fn land_on_main(fx: &Fixture, path: &str, change: impl Fn(&str) -> String) {
     sh_git(&fx.data, &["push", "-q", "origin", "main"]);
 }
 
+/// The train takes a fresh ID above the highest quoted row on protected main.
+#[test]
+fn train_finish_allocates_above_the_highest_quoted_id() {
+    let fx = fixture();
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}\n~~~\n| D-9100 | plangraph | Quoted example. |\n~~~\n")
+    });
+    let text = finish(&args(&fx, false), &mut Fake::new())
+        .unwrap()
+        .join("\n");
+    assert!(text.starts_with("DRY-RUN D-9101 GO #1347"), "{text}");
+}
+
 fn go_rows(fx: &Fixture) -> usize {
     sh_git(
         &fx.origin,

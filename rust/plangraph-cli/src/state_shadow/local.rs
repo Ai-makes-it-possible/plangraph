@@ -224,7 +224,16 @@ fn decisions(
     decisions_through(config, since, tip.trim(), deadline)
 }
 
-/// Project one page of Git additions using the rows visible at the requested tip.
+/// Read a pinned Git decision log with the decision document limit.
+fn git_decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<String> {
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let mut blob = Command::new("git");
+    blob.current_dir(&config.data_repo)
+        .args(["cat-file", "blob", &format!("{commit}:{path}")]);
+    command_bounded(blob, deadline, DOCUMENT_LIMIT)
+}
+
+/// Project Git additions at their original positions, using the tip after a fence repair.
 fn decisions_through(
     config: &Config,
     since: &str,
@@ -241,10 +250,7 @@ fn decisions_through(
     )?;
     let range = format!("{since}..{tip}");
     let path = crate::land::finish_row::DECISIONS_LOG;
-    let mut blob = Command::new("git");
-    blob.current_dir(&config.data_repo)
-        .args(["cat-file", "blob", &format!("{tip}:{path}")]);
-    let text = command_bounded(blob, deadline, DOCUMENT_LIMIT)?;
+    let text = git_decision_log(config, tip, deadline)?;
     let visible: HashSet<_> = DecisionLog::parse(&text)?
         .lines()
         .filter(|line| row_cells(line).is_some())
@@ -263,6 +269,8 @@ fn decisions_through(
     )?;
     let mut events = Vec::new();
     for commit in commits.lines().take(100) {
+        let text = git_decision_log(config, commit, deadline)?;
+        let log = DecisionLog::parse(&text);
         let patch = git(
             config,
             &[
@@ -277,13 +285,29 @@ fn decisions_through(
             ],
             deadline,
         )?;
-        events.extend(
-            patch
-                .lines()
-                .filter_map(|line| line.strip_prefix('+'))
-                .filter(|line| visible.contains(line))
-                .filter_map(|line| decision_event(config, commit, line)),
-        );
+        let mut line_no = None;
+        for line in patch.lines() {
+            if line.starts_with("@@ ") {
+                line_no = line
+                    .split_once(" +")
+                    .and_then(|(_, range)| range.split([',', ' ']).next())
+                    .and_then(|start| start.parse::<usize>().ok());
+            } else if let (Some(number), Some(added)) = (line_no.as_mut(), line.strip_prefix('+')) {
+                let is_row = match &log {
+                    Ok(log) => {
+                        log.lines().nth(number.saturating_sub(1)) == Some(added)
+                            && row_cells(added).is_some()
+                    }
+                    Err(_) => visible.contains(added),
+                };
+                if is_row {
+                    if let Some(event) = decision_event(config, commit, added) {
+                        events.push(event);
+                    }
+                }
+                *number += 1;
+            }
+        }
     }
     let next = commits
         .lines()
