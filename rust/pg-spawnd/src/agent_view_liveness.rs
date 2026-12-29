@@ -338,36 +338,3 @@ pub(super) fn life(source: Source, record: &Value, job: Option<&str>, roster: &R
         },
     }
 }
-
-/// What a record says of the processes that are it.
-pub(super) struct Claim {
-    /// Its row; a record that is over has none.
-    pub(super) row: Option<usize>,
-    pub(super) pids: Vec<(u32, u64)>,
-    pub(super) session: Option<String>,
-}
-impl Claim {
-    /// Name the identities the available process evidence can still bind to this record.
-    pub(super) fn of(record: &Value, row: Option<usize>) -> Self {
-        let pids = [
-            (&record["proc"], "pid", "start_time"),
-            (record, "pid", "pid_start"),
-            (record, "supervisor_pid", "supervisor_pid_start"),
-            (&record["external_child"], "pid", "start"),
-        ]
-        .into_iter()
-        .filter_map(|(at, pid, start)| {
-            Some((u32::try_from(at[pid].as_u64()?).ok()?, at[start].as_u64()?))
-        })
-        .collect();
-        // A session that is over may be taken up again by hand.
-        let session = row
-            .and(
-                record["session_id"]
-                    .as_str()
-                    .or_else(|| record["sessionId"].as_str()),
-            )
-            .map(str::to_owned);
-        Self { row, pids, session }
-    }
-}
