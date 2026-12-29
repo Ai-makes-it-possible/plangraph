@@ -1,0 +1,1 @@
+- Live spawner placement compares fresh CPU, I/O, memory and work and build volume readings. Placement receipts explain host refusals and native starts recheck the guest and backing free-space floor on their selected mounts.

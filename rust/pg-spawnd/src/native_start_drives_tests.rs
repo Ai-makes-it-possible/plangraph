@@ -68,10 +68,11 @@ fn feeder_and_native_start_agree_on_the_large_work_drive_floor() {
         let question = next_drives(&env, "fixture", &[], &Policy::default(), sample, &probe);
         let start = start_drives_with(
             &state,
-            &own,
+            &mut own.clone(),
             None,
             root.join("default"),
-            |unbuilt, pin, host| {
+            |unbuilt, pin, record| {
+                let host = record["host"].as_str().unwrap_or("local");
                 next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
             },
         );
@@ -129,10 +130,11 @@ fn a_native_start_takes_the_second_drive_when_the_first_has_too_little_room() {
     let start = || {
         start_drives_with(
             &state,
-            &own,
+            &mut own.clone(),
             None,
             root.join("default"),
-            |unbuilt, pin, host| {
+            |unbuilt, pin, record| {
+                let host = record["host"].as_str().unwrap_or("local");
                 let probe = Mounts(drives.to_vec());
                 let sample = |path: &Path| Ok(room(path));
                 next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
@@ -180,10 +182,11 @@ fn a_native_start_is_refused_beside_an_unbuilt_writer_that_builds_elsewhere() {
     let start = || {
         start_drives_with(
             &state,
-            &own,
+            &mut own.clone(),
             None,
             root.join("default"),
-            |unbuilt, pin, host| {
+            |unbuilt, pin, record| {
+                let host = record["host"].as_str().unwrap_or("local");
                 let probe = Mounts(vec![build.clone()]);
                 let sample = |path: &Path| Ok(room(path));
                 next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
@@ -278,7 +281,8 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
         &mut late,
         None,
         state.join("late"),
-        |others, pin, host| {
+        |others, pin, record| {
+            let host = record["host"].as_str().unwrap_or("local");
             assert!(others.is_empty());
             assert!(cpu_checked.get());
             assert!(pg_worker_core::lockfile::try_lock(&lock_path)
@@ -308,7 +312,7 @@ fn start_scans_and_publishes_drives_under_the_same_admission_lock() {
             &mut early,
             None,
             state.join("early"),
-            choose,
+            |others, pin, record| choose(others, pin, record["host"].as_str().unwrap_or("local")),
             || Ok(()),
         )
         .unwrap_err(),
@@ -361,7 +365,7 @@ fn cpu_refusal_leaves_drive_selection_unchanged() {
         &mut record,
         None,
         root.join("default"),
-        choose,
+        |others, pin, record| choose(others, pin, record["host"].as_str().unwrap_or("local")),
         || Err("cpu_short: fixture".into()),
     )
     .unwrap_err();

@@ -31,8 +31,14 @@ pub(super) fn reserve_drives(
         path,
         record,
         pin,
-        default,
-        writer_start::take_drives,
+        default.clone(),
+        |others, pin, record| {
+            let host = record["host"].as_str().unwrap_or("local");
+            let drives = writer_start::take_drives(others, pin, host)?;
+            crate::place::seat::recheck(record, others, &drives, &default)
+                .map_err(io::Error::other)?;
+            Ok(drives)
+        },
         || {
             if sample_cpu {
                 crate::native_writer_cpu::check().map_err(|error| error.to_string())?;
@@ -50,7 +56,7 @@ fn reserve_drives_with(
     record: &mut Value,
     pin: Option<&Value>,
     default: PathBuf,
-    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &str) -> io::Result<Drives>,
+    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &mut Value) -> io::Result<Drives>,
     check_cpu: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     let _admission = writer_admission_lock(state)
@@ -81,19 +87,21 @@ fn reserve_drives_with(
 /// Resolve the drives for an inventory without publishing a reservation.
 fn start_drives_with(
     state: &Path,
-    record: &Value,
+    record: &mut Value,
     pin: Option<&Value>,
     default: PathBuf,
-    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &str) -> io::Result<Drives>,
+    take: impl FnOnce(&[Unbuilt], Option<&Placement>, &mut Value) -> io::Result<Drives>,
 ) -> Result<(PathBuf, Placement), String> {
-    let id = record["run_id"].as_str().ok_or("invalid run id")?;
+    let id = record["run_id"]
+        .as_str()
+        .ok_or("invalid run id")?
+        .to_owned();
     let pin = pin
         .map(|value| serde_json::from_value::<Placement>(value.clone()))
         .transpose()
         .map_err(|_| "disk_low: invalid admitted cargo target")?;
-    let host = record["host"].as_str().unwrap_or("local");
     let others = unbuilt_writers(state, Some(record))?;
-    let drives = take(&others, pin.as_ref(), host).map_err(|e| e.to_string())?;
+    let drives = take(&others, pin.as_ref(), record).map_err(|e| e.to_string())?;
     let build = drives.build.ok_or("disk_low: no build drive was chosen")?;
     let work = match drives.work {
         Some((root, _)) => {

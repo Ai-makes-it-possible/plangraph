@@ -70,9 +70,14 @@ pub struct Request {
 }
 
 impl Request {
+    /// Use the registered ramp as the live seed for learned demand.
     pub(crate) fn demand_on(&self, host: &HostReading) -> Demand {
+        let mut seed = self.demand;
+        if let Some(live) = &host.live {
+            seed.mem_mb = live.ramp_mb;
+        }
         let learned = super::learn::demand(
-            self.demand,
+            seed,
             &self.completed_runs,
             self.class,
             host.host_class,
@@ -110,6 +115,7 @@ pub struct Choice {
 
 struct Fit {
     score: f64,
+    live_rank: Option<(u64, f64, u64)>,
     free_mb: u64,
     detail: String,
 }
@@ -134,16 +140,21 @@ fn resources(
         return Err("heavy command refused on controller".into());
     }
     if !host.reachable {
-        return Err("unknown: host unreachable".into());
+        return Err(host
+            .readiness_refusal
+            .clone()
+            .unwrap_or_else(|| "unknown: host unreachable".into()));
     }
     reading_age(request.now, host.ts)?;
     if let Some(reason) = &host.readiness_refusal {
         return Err(reason.clone());
     }
-    host.capabilities
-        .as_ref()
-        .ok_or("unknown: readiness")?
-        .require(class, request.now)?;
+    if host.live.is_none() {
+        host.capabilities
+            .as_ref()
+            .ok_or("unknown: readiness")?
+            .require(class, request.now)?;
+    }
 
     let total = host
         .mem_total_mb
@@ -195,11 +206,14 @@ fn resources(
     };
     let promised = live.iter().map(|r| r.demand.cores).sum::<f64>();
     let projected = (load + promised + demand.cores + reserve) / cpu;
-    let ceiling = if class.heavy() {
+    let mut ceiling = if class.heavy() {
         policy.strict_load
     } else {
         policy.loose_load
     };
+    if let Some(live) = &host.live {
+        ceiling = live.ceiling(ceiling)?;
+    }
     if policy
         .cpu_watermarks
         .closed(request.cpu_closed_hosts.contains(&host.host), load / cpu)
@@ -211,7 +225,7 @@ fn resources(
     if projected >= ceiling {
         return Err(format!("load/core {projected:.2} >= {ceiling:.2}"));
     }
-    if class.heavy() {
+    if class.heavy() && host.live.is_none() || host.live.is_some() && host.psi_cpu_avg10.is_some() {
         let psi_cpu = nonnegative(host.psi_cpu_avg10, "CPU pressure")?;
         if psi_cpu >= policy.max_psi_cpu {
             return Err(format!(
@@ -221,22 +235,29 @@ fn resources(
         }
     }
     let swap_in = nonnegative(host.swap_in_pages_per_s, "swap-in rate")?;
-    let psi_mem = nonnegative(host.psi_mem_avg10, "memory pressure")?;
+    let psi_mem = match (host.psi_mem_avg10, host.live.is_some()) {
+        (None, true) => 0.0,
+        (value, _) => nonnegative(value, "memory pressure")?,
+    };
     if swap_in > policy.max_swap_in || psi_mem > policy.max_psi_mem {
         return Err(format!(
             "swap-in {swap_in:.2} pages/s, memory pressure {psi_mem:.2}"
         ));
     }
-    let work = disk_fraction(host.work_free_bytes, policy.work_floor_bytes, "work")?;
-    let disk = if class.builds() {
+    let work_mount = host.live.as_ref().and_then(|r| r.work.as_ref());
+    let work_floor = work_mount.map_or(policy.work_floor_bytes, |volume| volume.floor);
+    let work = disk_fraction(host.work_free_bytes, work_floor, "work")?;
+    let work_free = host.work_free_bytes.unwrap();
+    let disk = if class.builds() || class == RunClass::Writer && host.live.is_some() {
         if host.cargo_slots_free == Some(0)
             || (policy.require_cargo_slot && host.cargo_slots_free.is_none())
         {
             return Err("cargo slot unavailable".into());
         }
+        let build = host.live.as_ref().and_then(|r| r.build.as_ref());
         work.min(disk_fraction(
             host.cargo_free_bytes,
-            policy.cargo_floor_bytes,
+            build.map_or(policy.cargo_floor_bytes, |volume| volume.floor),
             "cargo",
         )?)
     } else {
@@ -246,10 +267,11 @@ fn resources(
         score: (headroom as f64 / total as f64)
             .min(ceiling - projected)
             .min(disk),
+        live_rank: host.live.as_ref().map(|_| (headroom, load / cpu, work_free - work_floor)),
         free_mb: available,
         detail: format!(
-            "admitted: {headroom} MiB after demand; load/core {projected:.2}; work free {} bytes",
-            host.work_free_bytes.unwrap()
+            "admitted: {headroom} MiB after demand; load/core {projected:.2}; work free {work_free} bytes{}",
+            host.live.as_ref().map_or_else(String::new, |r| r.drives())
         ),
     })
 }
@@ -319,7 +341,13 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
     fits.sort_by(|(a, left), (b, right)| {
         tier(a)
             .cmp(&tier(b))
-            .then_with(|| right.score.total_cmp(&left.score))
+            .then_with(|| match (left.live_rank, right.live_rank) {
+                (Some((am, ac, ad)), Some((bm, bc, bd))) => bm
+                    .cmp(&am)
+                    .then_with(|| ac.total_cmp(&bc))
+                    .then_with(|| bd.cmp(&ad)),
+                _ => right.score.total_cmp(&left.score),
+            })
             .then_with(|| order(a).cmp(&order(b)))
             .then_with(|| a.host.cmp(&b.host))
     });
@@ -328,6 +356,7 @@ pub fn decide(request: &Request) -> Result<Choice, &'static str> {
         fits.iter()
             .find(|(other, alt)| {
                 tier(host) == tier(other)
+                    && fit.live_rank.is_none()
                     && alt.score >= fit.score * 0.9
                     && request.last_host.as_deref() == Some(other.host.as_str())
             })

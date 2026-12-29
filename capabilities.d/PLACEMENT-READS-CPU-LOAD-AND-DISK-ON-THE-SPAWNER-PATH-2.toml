@@ -1,0 +1,5 @@
+["pg-spawnd place --live"]
+documentation = "docs/feeder-decision-evidence.md#live-seat-placement"
+
+["pg-spawnd place --sample"]
+documentation = "docs/feeder-decision-evidence.md#live-seat-placement"

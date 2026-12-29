@@ -13,9 +13,15 @@ use std::{
 const USAGE: &str = "usage: pg-spawnd place --json --readings FILE [--log FILE]";
 const ROUTE_LOG_BYTES: u64 = 4 * 1024 * 1024;
 
-/// Replay placement from a supplied snapshot. This form never reads host state or reserves a slot.
-/// With `--log FILE` the decision and its inputs are appended as one JSON line.
+pub(crate) mod seat;
+
+/// Choose from live seat samples or replay a supplied snapshot. Neither form reserves a slot.
 pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String> {
+    match args {
+        [mode, rest @ ..] if mode == "--live" => return seat::execute(rest, out),
+        [mode, rest @ ..] if mode == "--sample" => return seat::sample(rest, out),
+        _ => {}
+    }
     let (json, readings, path, log) = match args {
         [json, readings, path] => (json, readings, path, None),
         [json, readings, path, flag, log] if flag == "--log" => (json, readings, path, Some(log)),
@@ -28,6 +34,16 @@ pub(crate) fn execute(args: &[String], out: &mut dyn Write) -> Result<(), String
         read_json(Path::new(path)).map_err(|_| "missing or invalid placement readings file")?;
     let request = serde_json::from_value(value).map_err(|error| error.to_string())?;
     let choice = decide(&request)?;
+    print_choice(out, log, request, choice)
+}
+
+/// Print the decision and append the same JSON to the optional placement receipt.
+fn print_choice(
+    out: &mut dyn Write,
+    log: Option<&String>,
+    request: Request,
+    choice: Choice,
+) -> Result<(), String> {
     serde_json::to_writer(&mut *out, &choice).map_err(|error| error.to_string())?;
     writeln!(out).map_err(|error| error.to_string())?;
     if let Some(log) = log {

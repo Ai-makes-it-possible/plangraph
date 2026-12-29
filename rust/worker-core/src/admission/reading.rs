@@ -17,6 +17,8 @@ pub(crate) fn age(now: u64, ts: u64, name: &str, limit: u64) -> Result<(), Strin
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct HostReading {
+    #[serde(skip)]
+    pub(crate) live: Option<super::live::LiveResources>,
     pub host: String,
     #[serde(default)]
     pub host_class: crate::hosts::HostClass,
@@ -83,10 +85,18 @@ impl HostReading {
             || "null".into(),
             |rss| serde_json::to_string(rss).unwrap_or_else(|_| "null".into()),
         );
+        let live = self.live.as_ref().map_or_else(String::new, |live| {
+            format!(
+                " psi_cpu_avg10={} psi_io_avg10={} cpu_limit={}",
+                metric(self.psi_cpu_avg10),
+                metric(live.io),
+                live.cpu_limit
+            )
+        });
         format!(
             "mem_available_mb={} load_per_core={load} work_free_gb={} cargo_free_gb={} \
              mem_total_mb={} swap_total_mb={} swap_used_mb={} swap_in_pages_per_s={} \
-             psi_mem_avg10={} top_rss={rss}",
+             psi_mem_avg10={}{live} top_rss={rss}",
             mb(self.mem_available_mb),
             gib(self.work_free_bytes),
             gib(self.cargo_free_bytes),

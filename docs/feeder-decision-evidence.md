@@ -64,6 +64,29 @@ the launch's status path before settling the reservation.
 A tick reads work disks before quota: an ordered drive policy stops at the first eligible
 disk, a pinned one reads only the first, else all are read. With none eligible, it ends there.
 
+## Live seat placement
+
+`pg-spawnd place --live --class reviewer_build --log FILE` makes a placement
+decision from current samples. The command also accepts `writer`, `reviewer`
+and `research`. The receiving `pg-spawnd place --sample HOST` checks the host ID
+against its own registry. The origin probes eligible hosts concurrently with
+a five-second deadline per reply. The receipt records stale, missing and
+timed-out readings alongside CPU, I/O and available memory evidence.
+
+The shared chooser ranks hosts within the same policy tier by memory
+headroom, CPU load per core, work-disk headroom and stable host ID. Each
+target reads its work and build volumes in profile order. Build placement
+requires an SSD with the build role. Work can use any eligible worktree
+volume. For a configured virtual disk the floor uses the lesser of guest
+and backing free space. Another eligible volume can satisfy the role when
+the selected drive policy permits it.
+
+The live command prints a decision and optionally appends its receipt.
+Native writer admission checks the exact work and build mounts picked at the
+destination before publishing the reservation. The run's
+`placement.target_resources` field carries the check. A failed exact-mount
+check refuses that start, including when a different mount still has room.
+
 ## Parked work
 
 A tick lists blocked prerequisites under `parked` with the Keeper item key,
