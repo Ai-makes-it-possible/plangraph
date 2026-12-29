@@ -587,9 +587,13 @@ On the keeper host `landing.queue` reports a [land-queue tick](land-queue.md) th
 read a source or does not run, and `ci.waiting` reports a [CI job that no runner takes](ci-waiting.md)
 once two hourly runs see it.
 
-`plangraph oversight run --check feeder.shadow` also reads the start record `feeder/starts.jsonl` and the status files kept from aged-out rows in `feeder/permitted-starts.txt`. For a named pick, it attributes the run to its owned `chain/pick.json` receipt and verifies the run's roster against it.
-The check matches the pick ID, authorization time and item keys to a live booking, or the pick ID to a retained booking. The shadow batch comparison covers ordinary placements. A live feeder writer without a matching booking is an urgent finding.
-A `pg-feeder.timer` active for ten minutes without a shadow record in the last ten is a warning. A shadow history that cannot be read does not show that the unit writes none. An unreadable start record or timer state makes the pass incomplete.
+`plangraph oversight run --check feeder.shadow` also reads the start record
+`feeder/starts.jsonl` and the status files kept from aged-out rows in
+`feeder/permitted-starts.txt`. A live feeder writer whose status file is in neither
+is an urgent finding. A `pg-feeder.timer` active for ten minutes without a shadow
+record in the last ten is a warning. A shadow history that cannot be read does
+not show that the unit writes none. An unreadable start record or timer state
+makes the pass incomplete.
 
 On the keeper host, `plangraph oversight run --due` evaluates local spawner run
 records, native writer push refusals, failed jobs on open main-bound PR heads,

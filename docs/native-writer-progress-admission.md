@@ -22,12 +22,12 @@ queue's child run ID and can return the reserved start to the item.
 
 A named [feeder pick](writer-feeder.md#starting-a-trial-pick) carries the pick
 receipt and its digest to the local launcher. The launcher matches the receipt to
-the sealed dispatch in the feeder store and checks the digest, brief, roster and
-batch steps before taking an admission lock. The Linux native launcher enforces
-the carried feeder cap under that lock. The owner compares item content across
-the claim and checks the granted epoch against the pick. The launcher checks
-for rivals, then reads a fresh snapshot for prerequisites. A refusal returns the launcher's
-own epoch. Native
+the sealed dispatch in the feeder store and checks the brief, roster, batch steps
+and saved branch before acquiring a Keeper claim. The Linux native launcher
+enforces the carried feeder cap under the writer admission lock. The owner
+compares item content across the claim and checks the granted epoch against the
+pick. The launcher checks for rivals, then reads a fresh snapshot for
+prerequisites. A refusal returns the launcher's own epoch. Native
 registration writes the run's `chain/pick.json` before exposing the run to
 lifecycle readers. If the destination CPU is busy, the registration keeps the
 owner receipt, writer place and exact Keeper epoch while it waits. A passing
@@ -196,7 +196,6 @@ name left out). The refs are those of the last fetch, unmerged into `origin/main
 The branch checked out in the launch repository and the card's `push_ref` branch are
 the launch's own. Merge or delete the branch to free the key. Refs that cannot be
 listed give no branch lanes.
-Feeder lane evidence uses the full item key or that key followed by exactly eight lowercase hexadecimal digits, with an existing full-key match taking precedence.
 
 ### Claim before start
 

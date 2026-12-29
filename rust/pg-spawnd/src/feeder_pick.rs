@@ -21,7 +21,7 @@ pub(crate) fn request(card: &Value, prompt: &str) -> Result<Option<Receipt<Pick>
         return Ok(None);
     };
     let home = std::env::var_os("HOME").ok_or(chain_record::PICK_NOT_STORED)?;
-    pick.check_local_dispatch(Path::new(&home))?;
+    pick.check_local_dispatch(Path::new(&home), card)?;
     let batch = &pick.common.batch_id;
     if pick.detail.brief_digest != format!("{:x}", Sha256::digest(prompt)) {
         return Err("pick brief digest differs from the launch brief".into());

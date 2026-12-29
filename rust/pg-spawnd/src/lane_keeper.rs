@@ -6,12 +6,10 @@ use crate::{
     lane_claim::{holder, leased, Call, Verb},
     lane_guard::{refuse_held, Lane, Refusal},
 };
-use pg_worker_core::feeder::lane::{self, ItemMatch};
 use pg_worker_core::host_command;
 use serde_json::{json, Value};
 use std::{
-    cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     ffi::{OsStr, OsString},
     fs,
     io::{Seek, Write},
@@ -24,78 +22,24 @@ use std::{
 /// Reads `show` for an item key from the Keeper.
 type Fetch = Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>;
 
-/// Read exact Keeper keys only when a feeder branch can name two different items.
-pub(crate) struct LaneKeys<'a> {
-    requested: &'a [String],
-    observed: OnceCell<Option<BTreeSet<String>>>,
-    deadline: Option<Instant>,
-}
-
-impl<'a> LaneKeys<'a> {
-    /// Keep the name lookup inside the admission's existing time limit.
-    pub(crate) fn new(requested: &'a [String], deadline: Option<Instant>) -> Self {
-        Self {
-            requested,
-            observed: OnceCell::new(),
-            deadline,
-        }
-    }
-
-    /// An unavailable inventory leaves a possible collision held for safety.
-    pub(crate) fn matches(&self, slug: &str, key: &str) -> bool {
-        match lane::match_item(slug, key) {
-            Some(ItemMatch::Exact) => true,
-            Some(ItemMatch::Pick(full)) => {
-                let exact = lane::qualified_key(key, full);
-                !self
-                    .requested
-                    .iter()
-                    .any(|key| key.eq_ignore_ascii_case(&exact))
-                    && !self
-                        .observed
-                        .get_or_init(|| known_keys(self.deadline))
-                        .as_ref()
-                        .is_some_and(|keys| keys.contains(&exact.to_ascii_lowercase()))
-            }
-            None => false,
-        }
-    }
-}
-
-/// Use the Keeper's key-only projection to disambiguate a legacy feeder lane.
-fn known_keys(deadline: Option<Instant>) -> Option<BTreeSet<String>> {
-    let deadline = deadline.unwrap_or_else(|| Instant::now() + Duration::from_secs(15));
-    let snapshot = snapshot(deadline, false, Some("fields=key")).ok()?;
-    snapshot["items"]
-        .as_array()?
-        .iter()
-        .map(|row| row["key"].as_str().map(str::to_ascii_lowercase))
-        .collect()
-}
-
 /// The open lanes of `show`'s `work_exists.lanes`; any malformed value leaves the key unknown.
-fn lanes_of(key: &str, show: &Value, items: &LaneKeys<'_>) -> Result<Vec<Lane>, String> {
+fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
     let lanes = &show["work_exists"]["lanes"];
     let Some(names) = lanes.as_array() else {
         return Err(format!("keeper lanes of {key} unknown"));
     };
     names
         .iter()
-        .filter_map(|value| {
-            let Some(name) = value
+        .map(|value| {
+            let name = value
                 .as_str()
                 .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control))
-            else {
-                return Some(Err(format!("keeper returned an invalid lane for {key}")));
-            };
-            if lane::feeder_slug(name).is_some_and(|slug| !items.matches(slug, key)) {
-                return None;
-            }
-            Some(Ok(Lane {
+                .ok_or_else(|| format!("keeper returned an invalid lane for {key}"))?;
+            Ok(Lane {
                 name: name.to_owned(),
                 keys: vec![key.to_owned()],
                 source: "keeper",
-            }))
+            })
         })
         .collect()
 }
@@ -140,13 +84,7 @@ pub fn admit_before(
     };
     let own = repo.and_then(|repo| current_branch(repo, deadline));
     let override_requested = override_reason.is_some_and(|reason| !reason.trim().is_empty());
-    match lanes(
-        &fetch,
-        &LaneKeys::new(keys, deadline),
-        own.as_deref(),
-        override_requested,
-        presented,
-    ) {
+    match lanes(&fetch, keys, own.as_deref(), override_requested, presented) {
         Err(refusal) if override_requested && refusal.code == "lane_collision" => {
             eprintln!("lane guard: overridden {}", refusal.message);
             Ok(true)
@@ -175,17 +113,16 @@ pub(crate) fn current_branch(repo: &Path, deadline: Option<Instant>) -> Option<S
 /// the request. A known collision answers for itself; an override needs every key to answer.
 fn lanes(
     fetch: &Fetch,
-    items: &LaneKeys<'_>,
+    keys: &[String],
     own: Option<&str>,
     verify_all: bool,
     presented: &BTreeMap<String, u64>,
 ) -> Result<(), Refusal> {
-    let keys = items.requested;
     let mut held = Vec::new();
     for key in keys {
         let answer = fetch(key).and_then(|show| {
             let claim = claim_lane(key, &show, presented);
-            lanes_of(key, &show, items).map(|remote| (remote, claim))
+            lanes_of(key, &show).map(|remote| (remote, claim))
         });
         let (remote, claim) = match answer {
             Ok(answer) => answer,
@@ -281,20 +218,11 @@ pub fn login() -> Option<Call> {
 /// Read claim identities, with full item rows when verifying a feeder pick.
 #[cfg(target_os = "linux")]
 pub fn claim_snapshot(deadline: Instant, pick_inputs: bool) -> Result<Value, String> {
-    snapshot(
-        deadline,
-        !pick_inputs,
-        (!pick_inputs).then_some("fields=key,state,epoch,claimed_by,lease_until,updated_at"),
-    )
-}
-
-/// Read the authenticated inventory with the fields needed by the caller.
-fn snapshot(deadline: Instant, open_only: bool, fields: Option<&str>) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
     let mut args = vec!["--fail", "--get"];
-    if open_only {
+    if !pick_inputs {
         args.extend(["--data-urlencode", "open=1"]);
     }
     args.extend([
@@ -303,8 +231,11 @@ fn snapshot(deadline: Instant, open_only: bool, fields: Option<&str>) -> Result<
         "--data-urlencode",
         "fmt=json",
     ]);
-    if let Some(fields) = fields {
-        args.extend(["--data-urlencode", fields]);
+    if !pick_inputs {
+        args.extend([
+            "--data-urlencode",
+            "fields=key,state,epoch,claimed_by,lease_until,updated_at",
+        ]);
     }
     args.extend(["--", &target]);
     request(
@@ -556,30 +487,6 @@ fn request(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// A Keeper branch can name the selected item or a different item with the full slug.
-    #[test]
-    fn keeper_feeder_lanes_prefer_the_full_item_key() {
-        let key = "fixture:AAA-1";
-        let full = "fixture:AAA-1-DEADBEEF";
-        let rows = json!({"work_exists":{"lanes":[
-            "lane/feeder-aaa-1",
-            "origin/lane/feeder-aaa-1-deadbeef",
-            "lane/feeder-aaa-10",
-            "lane/feeder-aaa-1-ABCDEF01",
-        ]}});
-        let keys = LaneKeys {
-            requested: &[],
-            observed: OnceCell::from(Some(BTreeSet::from([full.to_ascii_lowercase()]))),
-            deadline: None,
-        };
-        let own = lanes_of(key, &rows, &keys).unwrap();
-        assert_eq!(own.len(), 1);
-        assert_eq!(own[0].name, "lane/feeder-aaa-1");
-        let other = lanes_of(full, &rows, &keys).unwrap();
-        assert_eq!(other.len(), 1);
-        assert_eq!(other[0].name, "origin/lane/feeder-aaa-1-deadbeef");
-    }
     use serde_json::json;
 
     #[test]
@@ -592,14 +499,7 @@ mod tests {
             }
         });
         let keys = ["fixture:FIRST".into(), "fixture:SECOND".into()];
-        let error = lanes(
-            &fetch,
-            &LaneKeys::new(&keys, None),
-            None,
-            true,
-            &BTreeMap::new(),
-        )
-        .unwrap_err();
+        let error = lanes(&fetch, &keys, None, true, &BTreeMap::new()).unwrap_err();
         assert_eq!(error.code, "keeper_lanes_unknown");
         assert!(error.message.contains("fixture:SECOND"));
     }
@@ -610,14 +510,7 @@ mod tests {
             Box::new(|key| Ok(json!({"work_exists":{"lanes":[format!("lane/{key}")]}})));
         let keys = ["fixture:FIRST".into(), "fixture:SECOND".into()];
         for verify_all in [false, true] {
-            let error = lanes(
-                &fetch,
-                &LaneKeys::new(&keys, None),
-                None,
-                verify_all,
-                &BTreeMap::new(),
-            )
-            .unwrap_err();
+            let error = lanes(&fetch, &keys, None, verify_all, &BTreeMap::new()).unwrap_err();
             assert_eq!(error.code, "lane_collision");
             assert_eq!(error.message.matches("lane_collision").count(), 1);
             assert!(error.message.contains("live lane lane/fixture:FIRST"));

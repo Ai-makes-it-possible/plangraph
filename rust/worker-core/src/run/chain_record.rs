@@ -11,7 +11,8 @@ use std::{
 };
 
 pub use pick::{
-    batch_admission_lock_path, feeder_pick_state, PICK_BASE_REF, PICK_NOT_STORED, PICK_REASON,
+    batch_admission_lock_path, feeder_pick_state, PICK_BASE_REF, PICK_INPUT_FILE, PICK_NOT_STORED,
+    PICK_REASON,
 };
 
 pub const SCHEMA: u32 = 1;

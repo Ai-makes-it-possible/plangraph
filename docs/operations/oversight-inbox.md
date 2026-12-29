@@ -152,11 +152,10 @@ failed evaluations, missing hosts, idle places, and feeder writers without a
 permitted start.
 The all-host view reads latest comparison evidence for local and remote
 scheduled hosts even when the inbox has no findings. Missing or stale
-comparisons are shown for each scheduled host. The check matches scheduled
-writers by status path and named starts by their owner pick receipt. A feeder
-writer without a matching booking in `feeder/starts.jsonl` or a retained
-permission in `feeder/permitted-starts.txt` raises an urgent finding, including
-for writers still active after the comparison window. A
+comparisons are shown for each scheduled host. A live feeder-origin writer whose
+status file is neither on a start row of `feeder/starts.jsonl` nor kept in
+`feeder/permitted-starts.txt` raises an urgent
+finding even if it started before the comparison window. A
 `pg-feeder.timer` that has been active for ten minutes without a shadow record in
 the last ten is its own finding, for example after a local override drops
 `--record-shadow`. While the timer's state cannot be read, or it has only just
@@ -165,7 +164,6 @@ history cannot be read. A start record that cannot be
 read is a coverage gap: it raises no live feeder alarm and lists no live feeder
 run, and placements are still compared. A launch that the spawner still holds in
 its queue (`queued`, `queue_claimed` or `planned`) is not compared.
-A named pick awaiting supervisor release is also held out of the comparison.
 The coverage gap, placement disagreement, live feeder alarm and missing record
 have independent keys so each can clear on its own evidence. A healthy comparison
 does not open a finding. For machine collection on one host, use

@@ -1,5 +1,5 @@
 //! Resolve the show context before computing the displayed commit's merge proof.
-use super::{cache, get, lanes, put};
+use super::{cache, get, put};
 use crate::keeper_policy::refresh_preview::claim_landings::sha;
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -47,7 +47,7 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
         let reference = repo_ref.tuple_at(1)?;
         let timing = py.module("plangraph.keeper.timing")?;
         let manager = timing.method("outside_request_lock", &[])?;
-        let result = py.with(&manager, |_| {
+        py.with(&manager, |_| {
             let none = builtins.attr("None")?;
             let head = pin_default(&git, &repo, &reference, &fetch, py)?;
             let commits = head
@@ -101,9 +101,8 @@ pub(super) unsafe extern "C" fn work(payload: Raw, args: Raw) -> Raw {
                 put(py, &result, "closed_pr_lanes", &closed)?;
             }
             Ok(result)
-        })?;
-        lanes::scope_work(py, &store, &py.decode(&key)?, &result)?;
-        Ok(Some(result))
+        })
+        .map(Some)
     })
 }
 

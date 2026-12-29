@@ -2,7 +2,6 @@
 pub(super) mod cache;
 mod direct;
 mod index;
-mod lanes;
 pub(super) mod spec_gate;
 #[cfg(test)]
 pub(super) mod tests;

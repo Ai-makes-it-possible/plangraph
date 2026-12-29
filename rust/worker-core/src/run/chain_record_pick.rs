@@ -12,6 +12,8 @@ pub const PICK_NOT_STORED: &str = "This pick is not stored on this computer.";
 pub const PICK_REASON: &str = "eligible batch selected by the feeder";
 /// Named picks select from the landed main tree.
 pub const PICK_BASE_REF: &str = "refs/heads/main";
+/// The card and brief sealed by a pick receipt, stored beside the run's chain directory.
+pub const PICK_INPUT_FILE: &str = "pick-input.json";
 
 /// Locate the feeder's private store, shared by selection and launch admission.
 pub fn feeder_pick_state(home: &Path) -> PathBuf {
@@ -28,6 +30,11 @@ pub fn batch_admission_lock_path(state: &Path, batch: &str, implicit: Option<&st
 }
 
 impl Pick {
+    /// Fingerprint the stored card before adding the dispatch fields.
+    pub fn card_digest(card: &Value) -> String {
+        format!("{:x}", Sha256::digest(card.to_string()))
+    }
+
     /// Fingerprint the item definition across Keeper reads and claim lifecycle changes.
     pub fn item_start_digest(row: &Value) -> String {
         let mut inputs = row.clone();
@@ -186,8 +193,8 @@ impl Receipt<Pick> {
         Ok(())
     }
 
-    /// Require this computer's sealed authorization for a checked pick card.
-    pub fn check_local_dispatch(&self, home: &Path) -> Result<(), String> {
+    /// Require this computer's sealed authorization and branch for a checked pick card.
+    pub fn check_local_dispatch(&self, home: &Path, card: &Value) -> Result<(), String> {
         let key = &self.common.batch_id;
         let state = feeder_pick_state(home);
         let saved = super::read::<Pick>(&state, key)
@@ -198,6 +205,16 @@ impl Receipt<Pick> {
         }
         if crate::host_launch::feeder_off(home) {
             return Err("kill_switch".into());
+        }
+        let directory = super::record::run_dir(&state, key).map_err(|_| PICK_NOT_STORED)?;
+        let input = super::record_file::read_json(&directory.join(PICK_INPUT_FILE))
+            .map_err(|_| "pick input unreadable")?;
+        let stored_card = &input["card"];
+        if Pick::card_digest(stored_card) != saved.detail.card_digest {
+            return Err("pick_digest_changed".into());
+        }
+        if !stored_card["push_ref"].is_string() || card["push_ref"] != stored_card["push_ref"] {
+            return Err("pick branch differs from the stored card".into());
         }
         Ok(())
     }

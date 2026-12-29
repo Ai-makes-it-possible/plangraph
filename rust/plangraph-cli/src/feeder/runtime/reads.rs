@@ -65,7 +65,6 @@ pub(super) fn decision_for_pick(
         snapshot
     };
     let inventory = selection::Prerequisites::read(&snapshot)?;
-    selection::scope_ready_lanes(&mut ready, &snapshot);
     if let Some(pick) = named {
         let fixture = pick.validate(&o.repo, &inventory)?;
         let items = ready["items"].as_array_mut().expect("validated items");

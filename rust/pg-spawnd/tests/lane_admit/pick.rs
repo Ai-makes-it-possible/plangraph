@@ -210,26 +210,38 @@ impl LocalPick {
             "key":"demo:INPUT","state":"done","owner":"fixture-owner"
         }));
         fs::write(after, claimed.to_string()).unwrap();
+        let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH,"writer_cap":1});
+        let mut card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
+            "item_keys":[ITEM],"base_ref":"refs/heads/main",
+            "writer_status_path":home.join("fixture-status.txt"),
+            "run_kind":"native-codex","writer_cap":1,"batch_steps":steps,"files":["src/fixture.rs"]});
+        let input = json!({"card":card,"brief":PROMPT});
         let mut pick: chain_record::Receipt<chain_record::Pick> = serde_json::from_value(json!({
             "schema":1,"batch_id":BATCH,"writer_run_id":BATCH,"repository":"fixture/repo",
             "items":[{"key":ITEM,"revision":EDITED}],"time":"2026-12-26T11:20:45Z",
             "attempt":1,"state":"picked","wish":"WISH-FIXTURE","start_given_by":"fixture-coordinator",
             "reason":chain_record::PICK_REASON,
-            "card_digest":"1".repeat(64), "brief_digest":format!("{:x}",Sha256::digest(PROMPT)),
+            "card_digest":chain_record::Pick::card_digest(&card),
+            "brief_digest":format!("{:x}",Sha256::digest(PROMPT)),
             "created":"2026-12-26T11:20:30Z","expires":"2026-12-26T12:20:30Z",
             "item_start_digest":chain_record::Pick::item_start_digest(&snapshot["items"][0]),
             "item_epoch":snapshot["items"][0]["epoch"]
         })).unwrap();
-        let steps = json!({"repo":"fixture/repo","base":base,"origin":origin,"batch_key":BATCH,"writer_cap":1});
         pick.pin_batch_steps(&steps).unwrap();
-        let digest = pick.pick_digest();
-        let card = json!({"repo":repo.path(),"push_ref":"refs/heads/lane/fixture","batch_id":BATCH,
-            "item_keys":[ITEM],"base_ref":"refs/heads/main","chain_pick":pick,"pick_digest":digest,
-            "writer_status_path":home.join("fixture-status.txt"),
-            "run_kind":"native-codex","writer_cap":1,"batch_steps":steps,"files":["src/fixture.rs"]});
+        card["pick_digest"] = json!(pick.pick_digest());
+        card["chain_pick"] = json!(pick);
         let launch = Self { state, repo, card };
         launch.store(&launch.card);
+        fs::write(launch.input_path(), input.to_string()).unwrap();
         launch
+    }
+
+    /// Locate the sealed launch input next to the fixture's pick receipt.
+    fn input_path(&self) -> std::path::PathBuf {
+        chain_record::feeder_pick_state(self.state.path())
+            .join("runs")
+            .join(BATCH)
+            .join(chain_record::PICK_INPUT_FILE)
     }
 
     fn store(&self, card: &Value) {
@@ -389,6 +401,27 @@ fn registration_refuses_a_changed_roster_or_steps_before_claiming() {
         assert!(refusal.contains(reason), "{refusal}");
         assert!(!launch.state.path().join("claims").exists());
     }
+}
+
+/// Changing the branch on a sealed pick must fail before Keeper receives a claim.
+#[test]
+fn registration_refuses_a_changed_pick_branch_before_claiming() {
+    let launch = LocalPick::new();
+    let mut card = launch.card.clone();
+    card["push_ref"] = json!("refs/heads/lane/another");
+    let refusal = launch.register(RUN, &card).unwrap_err();
+    assert_eq!(refusal, "pick branch differs from the stored card");
+    assert!(!launch.state.path().join("claims").exists());
+
+    let path = launch.input_path();
+    let mut input = pg_worker_core::run::record_file::read_json(&path).unwrap();
+    input["card"]["push_ref"] = card["push_ref"].clone();
+    fs::write(path, input.to_string()).unwrap();
+    assert_eq!(
+        launch.register(RUN, &card).unwrap_err(),
+        "pick_digest_changed"
+    );
+    assert!(!launch.state.path().join("claims").exists());
 }
 
 /// The owner cannot accept a picked card with its route or cap changed after sealing.

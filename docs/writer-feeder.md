@@ -377,7 +377,9 @@ the complete Keeper item content and wish to the exact card and brief. The feede
 state keeps the inputs. The timer logs the decision summary. It replaces the
 waiting pick after one hour, when Keeper shows that the item changed or was
 claimed, or when the current proposal for the item no longer matches the pick.
-Each named pick pins its own branch and writer run name with the first eight hexadecimal digits of its ID, so a later pick for the same item can reserve a fresh branch.
+A failed run that leaves its reserved branch blocks the next pick of the same
+item. Clear the branch and its paired fast-check receipt ref before picking that
+item again.
 
 `plangraph feed --once --readback` shows the waiting pick's ID, items, wish,
 reason and age. Give the start for that ID with
@@ -454,7 +456,8 @@ takes a fresh snapshot for prerequisites. An overlapping scope or a parked prere
 launcher's exact grant. The placed launcher reserves and dispatches that epoch
 through the same Keeper start budget as a timer start. It journals the attempt
 with the owner run so the claimant can settle refused and ended starts.
-The launcher also checks that
+The launcher verifies the requested branch against the sealed pick card before claiming.
+It also checks that
 the first grant is the epoch immediately after the one saved at selection and
 compares the content digest, excluding ownership, timestamps and activity.
 The digest also excludes Keeper's computed state, priority and deployment views
@@ -462,8 +465,7 @@ while retaining the declared priority and dependencies.
 A mismatch returns its own claim. The launcher publishes
 `chain/pick.json` with the pick ID, original revision, start giver and time
 before publishing the run. The feeder links the run after seeing the owner's
-receipt and durable evidence that the launcher released the supervisor. Oversight
-matches the owned pick receipt to the feeder's start booking and actual roster.
+receipt and durable evidence that the launcher released the supervisor.
 A terminal owner run that
 never started a supervisor releases its token estimate, returns a refusal and
 permits one fresh authorization for the same pick when the Keeper status,

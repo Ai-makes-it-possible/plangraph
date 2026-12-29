@@ -11,6 +11,6 @@ pub(super) fn admit(env: &Env, card: &Value) -> Result<bool, String> {
         return Ok(false);
     };
     let home = env.get("HOME").ok_or(PICK_NOT_STORED)?;
-    pick.check_local_dispatch(Path::new(home))?;
+    pick.check_local_dispatch(Path::new(home), card)?;
     Ok(true)
 }
