@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1": {
+      "outcome": "Return overdue review entries that have no matching reviewer run.",
+      "read_set": [
+        "src/plangraph/keeper/store_changelog.py",
+        "src/plangraph/keeper/store_verbs.py",
+        "src/plangraph/spawner/item_key.py",
+        "rust/plangraph-cli/src/review_dispatch.rs",
+        "rust/plangraph-cli/src/review_args.rs",
+        "rust/plangraph-cli/src/land/review_retry.rs",
+        "rust/pg-spawnd/src/records.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/oversight/checks/item_review.rs",
+        "rust/plangraph-cli/src/oversight/checks/item_review_tests.rs",
+        "docs/keeper-operations.md",
+        "changelog.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.md",
+        "capabilities.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.toml",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_entries.rs",
+        "docs-map.d/69005729b6755d265e332ccaa728877137409254576a2e921f6939c27fc73df9.map",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib oversight::checks::item_review::tests && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib review_entries",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

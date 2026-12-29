@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/oversight/checks/item_review.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/oversight/checks/item_review_tests.rs	write	yes	E1	implementation (changed)
+docs/keeper-operations.md	write	yes	E1	implementation (changed)
+changelog.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.md	write	yes	E1	change record (new)
+capabilities.d/IN-REVIEW-ITEM-STARTS-ITS-REVIEW-REGRESSION-1.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	read	yes	E1	base
+src/plangraph/keeper/store_changelog.py	read	yes	E1	base contract
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_entries.rs	write	yes	E1	new
+docs-map.d/69005729b6755d265e332ccaa728877137409254576a2e921f6939c27fc73df9.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_entries.rs -> docs/keeper-operations.md (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python.rs	write	yes	E1	changed
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	changed
+src/plangraph/spawner/item_key.py	read	yes	E1	base
+rust/plangraph-cli/src/review_dispatch.rs	read	yes	E1	base
+rust/plangraph-cli/src/review_args.rs	read	yes	E1	base
+rust/plangraph-cli/src/land/review_retry.rs	read	yes	E1	base
+rust/pg-spawnd/src/records.rs	read	yes	E1	base

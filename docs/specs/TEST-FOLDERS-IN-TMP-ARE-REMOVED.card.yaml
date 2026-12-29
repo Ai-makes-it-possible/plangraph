@@ -1,0 +1,45 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "TEST-FOLDERS-IN-TMP-ARE-REMOVED": {
+      "outcome": "Restore sealed test fixture permissions on panic so TempDir can remove the tree.",
+      "read_set": [
+        "rust/worker-core/src/disk_hygiene_rank.rs",
+        "rust/worker-core/src/disk_hygiene_reclaim.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/release_tests.rs"
+      ],
+      "write_set": [
+        "rust/test_support/temp_permissions.rs",
+        "rust/plangraph-cli/src/live_page/web_jail_tests.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/scratch_tests.rs",
+        "docs/disk-hygiene-scan.md",
+        "changelog.d/TEST-FOLDERS-IN-TMP-ARE-REMOVED.md",
+        "capabilities.d/TEST-FOLDERS-IN-TMP-ARE-REMOVED.toml",
+        "docs-map.d/15db2b0e45c1f56c65e3d75d4270e3be45bfd2152b501d4a2724cc4b0e0f86c9.map",
+        "rust/pg-hook/tests/secret_watchdog.rs",
+        "rust/worker-core/src/bin/pg_disk_hygiene/temp_permissions_tests.rs",
+        "docs-map.d/b7f4868a8d886e8c0d6079e4359c9c74af5c89d08775cc5b45155e82d52dba1e.map",
+        "rust/worker-core/src/bin/pg_disk_hygiene/scratch_mount_tests.rs",
+        "docs-map.d/369d7b935fd2b9d9a0aff3a73a7c4819a425172f4b726966875622580f03ef72.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-worker-core --bin pg-disk-hygiene pressure_tests::scratch_tests:: && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --lib web_jail_tests && cargo test --locked --manifest-path rust/Cargo.toml -p pg-hook --test secret_watchdog",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

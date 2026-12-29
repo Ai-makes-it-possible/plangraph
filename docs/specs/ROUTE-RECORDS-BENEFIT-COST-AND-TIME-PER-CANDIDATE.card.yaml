@@ -1,0 +1,38 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE": {
+      "outcome": "Report measured benefit, cost and elapsed time for observed candidate cells in route-shadow.",
+      "read_set": [
+        "src/plangraph/keeper/store_card_updates.py",
+        "rust/worker-core/src/hosts.rs",
+        "rust/worker-core/src/fleet_collect.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/route_shadow/input.rs",
+        "rust/plangraph-cli/src/route_shadow/mod.rs",
+        "rust/plangraph-cli/tests/route_shadow.rs",
+        "changelog.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.md",
+        "docs/routing.md",
+        "capabilities.d/ROUTE-RECORDS-BENEFIT-COST-AND-TIME-PER-CANDIDATE.toml",
+        "rust/plangraph-cli/src/route_shadow/candidate_metrics.rs",
+        "docs-map.d/11a941a479e6584d3358a3be2154d30648c4b69e61519e4f1a3d9a1d735aae92.map"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli --test route_shadow",
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 33000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}
