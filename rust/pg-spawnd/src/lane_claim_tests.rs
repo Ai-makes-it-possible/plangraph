@@ -23,7 +23,7 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
             }
         };
         Ok(match verb {
-            Verb::Claim(key) => {
+            Verb::Claim(key, None) => {
                 let row = rows.0.entry(key.to_owned()).or_default();
                 if row.0 {
                     json!({"error":"conflict","msg":format!("{key} already claimed")})
@@ -39,12 +39,13 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
                     "claimed_by":holder,"lease_until":lease(rows.1.contains(key))}),
                 _ => json!({"state":"open"}),
             },
-            Verb::Release(key, epoch) => {
+            Verb::Release(key, epoch, None) => {
                 let row = rows.0.get_mut(key).unwrap();
                 assert_eq!(row.1, epoch, "a release names its own claim");
                 row.0 = false;
                 json!({})
             }
+            _ => panic!("legacy fixture got a run-bound lease write"),
         })
     })
 }
@@ -178,6 +179,31 @@ fn second_host_cannot_start_with_the_epoch_of_another_run() {
             assert!(start.unwrap_err().contains("claim run binding"));
         }
     }
+}
+
+/// A launcher-presented epoch still needs a binding check before parent borrowing.
+#[test]
+fn a_stale_presented_epoch_still_refuses_the_parents_foreign_binding() {
+    let key = "demo:K";
+    let held = Held {
+        run_id: Some("run-writer".into()),
+        own: BTreeMap::from([(key.into(), 1)]),
+        presented: BTreeMap::from([(key.into(), 1)]),
+        parent: BTreeMap::from([(key.into(), "fixture-parent".into())]),
+    };
+    let call: Call = Arc::new(move |verb| {
+        assert!(matches!(verb, Verb::Show("demo:K")));
+        Ok(json!({"key":key,"state":"claimed","epoch":2,
+            "claimed_by":"fixture-parent","claim_run_id":"run-parent",
+            "lease_until":"2099-01-01T00:00:00Z"}))
+    });
+    let error = take(call, &[key.into()], &held, true).unwrap_err();
+    assert_eq!(error.code, "keeper_claim_unknown");
+    assert!(
+        error.message.contains("claim run binding"),
+        "{}",
+        error.message
+    );
 }
 
 #[test]

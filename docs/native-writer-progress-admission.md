@@ -210,15 +210,19 @@ counts as unanswered as well.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
   For an owned epoch saved on disk, the resume checks the current Keeper Show reply
-  before reuse or return. A reported run binding must name the resuming run, even
-  for a lapsed lease. A foreign or unresolved binding refuses before the writer
-  starts. Legacy claims with no run binding still use the existing epoch check.
+  before reuse or return. When the epoch still matches, a reported run binding
+  must name the resuming run, even for a lapsed lease. The resume checks every
+  saved binding before changing claims. A newer epoch can still qualify under
+  the existing launch-parent check. Legacy unbound claims use the epoch check.
+  Returning a matching bound claim uses its run ID and epoch. Reacquiring it
+  after expiry also sends that run ID and requires Keeper to grant a fresh epoch.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
   succeeded, unless its background job's stop was acknowledged. That holds even when the
   launcher cannot print that command's output.
-- A refused `writer-resume` leaves the run's `cwd` as it was.
+- If Keeper refuses admission, `writer-resume` returns an error and keeps the
+  stopped session's receipt and worktree.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
 - Batch claims that the launcher takes itself require an l1 or worker login, or the

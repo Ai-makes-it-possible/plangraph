@@ -26,9 +26,9 @@ const FILE: &str = "lane-claim.json";
 
 /// The Keeper requests of the guard.
 pub enum Verb<'a> {
-    Claim(&'a str),
+    Claim(&'a str, Option<&'a str>),
     Show(&'a str),
-    Release(&'a str, u64),
+    Release(&'a str, u64, Option<&'a str>),
 }
 
 /// One login at the Keeper.
@@ -76,6 +76,7 @@ pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<
 pub struct Claims {
     call: Option<Call>,
     held: BTreeMap<String, u64>,
+    bound: BTreeMap<String, String>,
     file: Option<PathBuf>,
     /// A writer may be running: a drop leaves the claims to their lease.
     started: bool,
@@ -127,19 +128,28 @@ impl Drop for Claims {
             return;
         }
         self.held.retain(|key, epoch| {
-            let failure = match call(Verb::Release(key, *epoch)) {
-                Ok(answer) => answer.get("error").map(Value::to_string),
-                Err(error) => Some(error),
-            };
-            if let Some(error) = &failure {
+            let result = release(&call, key, *epoch, self.bound.get(key).map(String::as_str));
+            if let Err(error) = &result {
                 eprintln!("lane guard: claim on {key} stays until its lease ends: {error}");
             }
-            failure.is_some()
+            result.is_err()
         });
         if let Some(file) = self.file.as_ref().filter(|_| self.held.is_empty()) {
             let _ = fs::remove_file(file);
         }
     }
+}
+
+/// Return a lease. A bound return is confirmed only by Keeper's acknowledgement of the key.
+fn release(call: &Call, key: &str, epoch: u64, bound: Option<&str>) -> Result<(), String> {
+    let reply = call(Verb::Release(key, epoch, bound))?;
+    if let Some(error) = reply.get("error") {
+        return Err(error.to_string());
+    }
+    if bound.is_some() && reply["key"] != key {
+        return Err("Keeper did not confirm the bound claim release".into());
+    }
+    Ok(())
 }
 
 /// Read a card's caller-supplied claims. Only a nonempty, valid map supplies epochs.
@@ -207,6 +217,39 @@ pub fn is_claim_collision(row: &Value) -> bool {
             .is_some_and(|message| message.ends_with("already claimed"))
 }
 
+/// Report which saved claim could not be established.
+fn unknown(key: &str, error: String) -> Refusal {
+    Refusal {
+        code: "keeper_claim_unknown",
+        message: format!("keeper_claim_unknown: {key}: {error}"),
+    }
+}
+
+/// Check every saved binding before any claim can be enrolled in rollback or returned.
+fn checked_epochs(
+    call: &Call,
+    keys: &[String],
+    held: &Held,
+) -> Result<BTreeMap<String, (u64, Value)>, Refusal> {
+    let mut checked = BTreeMap::new();
+    for key in keys {
+        let own = held.own.get(key);
+        let presented = held.presented.get(key);
+        if let Some(&epoch) = own.or(presented) {
+            let show = call(Verb::Show(key)).map_err(|error| unknown(key, error))?;
+            let matches = show["state"] == "claimed" && show["epoch"].as_u64() == Some(epoch);
+            if presented.is_some() || matches {
+                check_claim_binding(&show, held.run_id.as_deref())
+                    .map_err(|error| unknown(key, error))?;
+            }
+            if matches {
+                checked.insert(key.clone(), (epoch, show));
+            }
+        }
+    }
+    Ok(checked)
+}
+
 /// Claim every key, all or none. A key another writer claimed refuses unless an override was
 /// asked for, which then starts beside the holder; the returned bit says it was needed. A key
 /// the Keeper cannot claim (not open, unfinished dependencies, not an item) starts unclaimed.
@@ -217,30 +260,34 @@ pub fn take(
     held: &Held,
     override_requested: bool,
 ) -> Result<(Claims, bool), Refusal> {
+    let checked = checked_epochs(&call, keys, held)?;
     let mut claims = Claims::default();
     claims.call = Some(call.clone());
+    let mut adopted = BTreeMap::new();
     let mut overridden = false;
     for key in keys {
-        let unknown = |error: String| Refusal {
-            code: "keeper_claim_unknown",
-            message: format!("keeper_claim_unknown: {key}: {error}"),
-        };
-        let own = held.own.get(key);
-        let presented = held.presented.get(key);
-        if let Some(epoch) = own.or(presented) {
-            let show = call(Verb::Show(key)).map_err(unknown)?;
-            check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
-            if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
-                if leased(&show) {
-                    if own.is_some() {
-                        claims.held.insert(key.clone(), *epoch);
-                    }
-                    continue;
+        let unknown = |error: String| unknown(key, error);
+        let mut bound = None;
+        if let Some((epoch, show)) = checked.get(key) {
+            let own = held.own.contains_key(key);
+            if own {
+                bound = show["claim_run_id"].as_str();
+                if let Some(run) = bound {
+                    claims.bound.insert(key.clone(), run.to_owned());
                 }
-                // This run's own lapsed claim is given back, so that the claim below starts a
-                // fresh lease. If that fails, the claim below is refused.
-                if own.is_some() {
-                    let _ = call(Verb::Release(key, *epoch));
+            }
+            if leased(show) {
+                if own {
+                    adopted.insert(key.clone(), *epoch);
+                }
+                continue;
+            }
+            // Legacy return failures keep the existing flow. A bound claim needs a confirmed
+            // return before we can reacquire it for the same run.
+            if own {
+                let returned = release(&call, key, *epoch, bound);
+                if bound.is_some() {
+                    returned.map_err(unknown)?;
                 }
             }
         }
@@ -250,16 +297,23 @@ pub fn take(
                 continue;
             }
         }
-        let answer = call(Verb::Claim(key)).map_err(unknown)?;
+        let answer = call(Verb::Claim(key, bound)).map_err(unknown)?;
         let Some(error) = answer.get("error") else {
             let epoch = answer["epoch"].as_u64().filter(|epoch| *epoch > 0);
             let epoch = epoch.ok_or_else(|| unknown("claim answer has no epoch".into()))?;
+            if bound.is_some_and(|run| {
+                answer["key"] != key.as_str() || answer["run_id"] != run || epoch <= held.own[key]
+            }) {
+                return Err(unknown(
+                    "Keeper did not confirm a new claim for this run".into(),
+                ));
+            }
             claims.held.insert(key.clone(), epoch);
             continue;
         };
         let message = answer["msg"].as_str().unwrap_or_default();
         match error.as_str() {
-            Some(_) if is_claim_collision(&answer) => {
+            Some(_) if bound.is_none() && is_claim_collision(&answer) => {
                 let show = call(Verb::Show(key)).unwrap_or(Value::Null);
                 let refusal = format!("lane_collision: {key} is held by {}", holder(&show));
                 if !override_requested {
@@ -271,7 +325,7 @@ pub fn take(
                 eprintln!("lane guard: overridden {refusal}");
                 overridden = true;
             }
-            Some("bad_state" | "not_found") => {
+            Some("bad_state" | "not_found") if bound.is_none() => {
                 eprintln!("lane guard: no claim on {key}: {message}");
             }
             Some(error) => {
@@ -283,6 +337,8 @@ pub fn take(
             None => return Err(unknown("claim answer is malformed".into())),
         }
     }
+    // An unsuccessful activation returns new acquisitions only.
+    claims.held.extend(adopted);
     Ok((claims, overridden))
 }
 

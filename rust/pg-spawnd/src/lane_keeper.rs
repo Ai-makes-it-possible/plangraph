@@ -209,17 +209,15 @@ pub fn login() -> Option<Call> {
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
         let timeout = Duration::from_secs(15);
-        match verb {
-            Verb::Show(key) => show(url, token_file, key, timeout, false),
-            Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
-            Verb::Release(key, epoch) => post(
-                url,
-                token_file,
-                "release",
-                &json!({"key":key,"epoch":epoch}),
-                timeout,
-            ),
+        let (route, mut body, bound) = match verb {
+            Verb::Show(key) => return show(url, token_file, key, timeout, false),
+            Verb::Claim(key, run) => ("claim", json!({"key":key}), run),
+            Verb::Release(key, epoch, run) => ("release", json!({"key":key,"epoch":epoch}), run),
+        };
+        if let Some(run) = bound {
+            body["run_id"] = json!(run);
         }
+        post(url, token_file, route, &body, timeout)
     }))
 }
 

@@ -177,13 +177,17 @@ pub(crate) fn stop_cli(args: Vec<String>) -> Result<(), String> {
     Ok(())
 }
 
-/// Retire the cooperative stop only after its supervisor has reached a terminal boundary.
-pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
+/// Retire the cooperative stop after the terminal boundary and successful resume admission.
+pub(crate) fn take_resume<T>(
+    record: &Path,
+    admit: impl FnOnce(&mut Value) -> Result<T, String>,
+) -> Result<(Value, T), String> {
     let _guard = lock(record)?.ok_or("writer still has an active worktree operation")?;
-    let run = read(record)?;
+    let mut run = read(record)?;
     let path = marker(record)?;
     if run["landing_resume"] == true && !path.exists() {
-        return Ok(run);
+        let admitted = admit(&mut run)?;
+        return Ok((run, admitted));
     }
     if !matches!(
         run["status"].as_str(),
@@ -198,14 +202,14 @@ pub(crate) fn take_resume(record: &Path) -> Result<Value, String> {
     {
         return Err("stored session differs from the stopped writer".into());
     }
-    let mut resumed = run;
-    resumed["landing_resume"] = json!(true);
+    let admitted = admit(&mut run)?;
+    run["landing_resume"] = json!(true);
     // Persist the resume request before releasing the old stop marker so a
     // caller can replay it if the owner dies at this boundary.
-    atomic_write_private(record, resumed.to_string().as_bytes())
+    atomic_write_private(record, run.to_string().as_bytes())
         .map_err(|_| "cannot persist writer resume")?;
     fs::remove_file(path).map_err(|_| "cannot release writer stop")?;
-    Ok(resumed)
+    Ok((run, admitted))
 }
 
 #[cfg(test)]
@@ -224,9 +228,9 @@ mod tests {
         let _supervisor = supervisor_guard(&record).unwrap();
         assert!(supervisor_guard(&record).is_err());
         assert!(mutation_guard(&record).is_err());
-        let resume = take_resume(&record).unwrap();
+        let (resume, ()) = take_resume(&record, |_| Ok(())).unwrap();
         assert_eq!(resume["session_id"], "fixture-session");
         assert!(!marker.exists());
-        assert_eq!(take_resume(&record).unwrap(), resume);
+        assert_eq!(take_resume(&record, |_| Ok(())).unwrap().0, resume);
     }
 }

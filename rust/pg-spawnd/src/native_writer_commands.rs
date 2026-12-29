@@ -1,4 +1,5 @@
 use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
+use pg_spawnd::lane_claim::Claims;
 use pg_worker_core::cargo_build_target::{self, Placement};
 use pg_worker_core::run::record::valid_run_id;
 use serde_json::{json, Value};
@@ -219,7 +220,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         }
         return refuse_start(record, &record_path, 8, reason);
     }
-    execute_request(&request, record)
+    execute_request(&request, record, None)
 }
 
 fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<(), String> {
@@ -274,12 +275,8 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let requested = request["record_path"]
         .as_str()
         .ok_or("writer request record path missing")?;
-    if Path::new(requested)
-        .canonicalize()
-        .ok()
-        .zip(record.canonicalize().ok())
-        .is_none_or(|(a, b)| a != b)
-    {
+    let canonical = record.canonicalize().ok();
+    if canonical.is_none() || canonical != Path::new(requested).canonicalize().ok() {
         return Err("saved writer request names another record".into());
     }
     crate::card_sandbox::refuse(&request["card"])?;
@@ -291,17 +288,21 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::check_legacy(&prior)?;
     let placement = cargo_admission(prior.get("cargo_build"), true, &prior)?;
-    let mut resumed = crate::writer_control::take_resume(record)?;
-    resumed.as_object().ok_or("invalid saved writer record")?;
+    let (mut resumed, claims) =
+        crate::writer_control::take_resume(record, |run| claim_run(record, &request["card"], run))?;
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
     crate::records::bind_writer_paths(&mut resumed, &request["card"]);
-    execute_request(&request, resumed)
+    execute_request(&request, resumed, Some(claims))
 }
 
-/// Claim the writer's items and run the prepared activation.
-fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
+/// Run the prepared activation, claiming items if resume admission has not already done so.
+fn execute_request(
+    request: &Value,
+    mut record: Value,
+    claims: Option<Claims>,
+) -> Result<(), String> {
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()
@@ -310,8 +311,10 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     mark_process(&mut record);
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
-    // Claim before anything starts the writer; every early return below releases it.
-    let claims = match claim_run(&record_path, &request["card"], &mut record) {
+    let claims = match claims.map_or_else(
+        || claim_run(&record_path, &request["card"], &mut record),
+        Ok,
+    ) {
         Ok(claims) => claims,
         Err(reason) => return refuse_start(record, &record_path, 5, reason),
     };
@@ -367,11 +370,7 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
 }
 
 /// Take the Keeper claims of the run at `record_path`, as `lane_claim::for_run` says.
-fn claim_run(
-    record_path: &Path,
-    card: &Value,
-    record: &mut Value,
-) -> Result<pg_spawnd::lane_claim::Claims, String> {
+fn claim_run(record_path: &Path, card: &Value, record: &mut Value) -> Result<Claims, String> {
     let directory = record_path.parent().ok_or("record directory missing")?;
     let login = pg_spawnd::lane_keeper::login();
     // A scope addition was admitted because the launch parent holds the claim on its key.

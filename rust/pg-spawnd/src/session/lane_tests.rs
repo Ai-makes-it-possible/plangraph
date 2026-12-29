@@ -105,16 +105,17 @@ fn fleet_launch_claims_before_it_starts_and_releases_when_it_does_not() {
         let log = log.clone();
         Some(std::sync::Arc::new(move |verb| {
             Ok(match verb {
-                Verb::Claim(_) if held => json!({"error":"conflict","msg":"already claimed"}),
-                Verb::Claim(key) => {
+                Verb::Claim(_, None) if held => json!({"error":"conflict","msg":"already claimed"}),
+                Verb::Claim(key, None) => {
                     log.lock().unwrap().push(format!("claim {key}"));
                     json!({"epoch":4})
                 }
                 Verb::Show(_) => json!({"state":"claimed","epoch":2,"claimed_by":"fixture-b"}),
-                Verb::Release(key, epoch) => {
+                Verb::Release(key, epoch, None) => {
                     log.lock().unwrap().push(format!("release {key} {epoch}"));
                     json!({})
                 }
+                _ => panic!("legacy fleet fixture got a run-bound lease write"),
             })
         }))
     };
