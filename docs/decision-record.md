@@ -185,8 +185,9 @@ changed bytes, keep the source on `log` and pause writes during repair. List eac
 changed or missing line and each repeated occurrence in the repair pull request,
 with its commit, affected row or line and proposed disposition. Get the operator's
 disposition for existing row edits, restore the preserved bytes and record approved
-effects as new rows. Land the repair and verify a fresh import before enabling the
-log-edit refusal or selecting `keeper`.
+effects as new rows. Lift the log-edit refusal only to land the repair, with
+writers still paused. Enable it again and verify a fresh import before selecting
+`keeper`.
 
 The Keeper and every Rust reader that parses the stored decision document refuse
 it if a code fence is left open. Imports validate the whole document before
@@ -200,6 +201,9 @@ unless that retirement is recorded again before writers resume. The operator
 decides on every saved row without verified router authorship before it enters the
 protected log. A reinserted row counts as protected-log history, and the
 `recorded_by` of a `carried` row names its importer. Save the highest decision
-number ever issued and the highest `decision_imports.next_id`, and have the router
-run `decision import --next N` with `N` above both values. The Keeper and all
-clients switch the decision source together.
+number ever issued and the highest `decision_imports.next_id`. After the restore
+and before writers resume, have the router run
+`plangraph decision import --data-repo DIR --commit SHA --next N --apply`, with
+`N` above both values. `SHA` is the protected main commit whose log holds every
+restored ledger row and every kept saved row. Check that the receipt's `next_id`
+is at least `N`. The Keeper and all clients switch the decision source together.
