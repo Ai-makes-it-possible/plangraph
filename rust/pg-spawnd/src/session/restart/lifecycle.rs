@@ -15,6 +15,17 @@ use std::{
 /// What the lifecycle steps need from the machine; tests supply a scripted one.
 pub trait Host {
     fn roster(&self) -> io::Result<Vec<Value>>;
+    /// The configured remote hosts and their session listings.
+    fn other_hosts(
+        &self,
+        _local: &str,
+    ) -> Result<Vec<(String, super::context_watch::HostView)>, String> {
+        Err("fleet roster not available".into())
+    }
+    /// The attendance window recorded at launch for this session.
+    fn peer_window(&self, _session_id: &str) -> Option<u64> {
+        None
+    }
     /// Whether a roster row is a running session (see `row_is_live`).
     fn live(&self, row: &Value) -> bool;
     /// Run a command; (exit code, stdout).
@@ -33,8 +44,9 @@ pub trait Host {
     fn idle_s(&self, _session_id: &str) -> Option<f64> {
         None
     }
-    /// Admit a handoff against the current oversight inbox. Ready supplies session and role.
-    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String>;
+    /// Admit a handoff against the current oversight inbox.
+    fn handoff_check(&self) -> Result<(), String>;
+    /// Report an older idle peer that the successor leaves running.
     fn notice(&self, line: &str) {
         eprintln!("session-lifecycle: {line}");
     }

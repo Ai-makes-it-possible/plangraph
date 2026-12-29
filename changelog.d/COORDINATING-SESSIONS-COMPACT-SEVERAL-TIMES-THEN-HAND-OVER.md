@@ -1,1 +1,1 @@
-Allow ready handovers beside provably older, unattended idle local peers and warn about friction attributed entirely to other sessions or roles.
+Allow verified ready handovers beside older idle local sessions with a readable session-specific attendance window and no active attendance.

@@ -84,9 +84,45 @@ fn list(destination: &str) -> Result<HostView, String> {
     })
 }
 
+/// The sessions of every enabled host of the launch policy, each read on its own.
+pub(in crate::session::restart) fn other_hosts(
+    ops: &Path,
+    local: &str,
+) -> Result<Vec<(String, HostView)>, String> {
+    let policy_path = ops.is_dir().then(|| ops.join(FILENAME));
+    let policy = crate::host_policy::load(policy_path.as_deref())?;
+    // A host without an SSH route stays in the list as unknown: left out, nobody would hear
+    // that it is not checked.
+    let others = crate::host_policy::hosts(policy.as_ref())
+        .filter(|row| row["enabled"].as_bool().unwrap_or(true))
+        .filter_map(|row| {
+            let name = row["name"].as_str()?;
+            let ssh = row["ssh"].as_str().filter(|s| !s.is_empty());
+            (!name_is_local(local, name)).then(|| (name.to_owned(), ssh.map(str::to_owned)))
+        });
+    let mut asked = Vec::new();
+    for (name, ssh) in others {
+        let reader = ssh
+            .map(|ssh| thread::Builder::new().spawn(move || list(&ssh)))
+            .transpose()
+            .map_err(|error| format!("no thread to ask {name}: {error}"))?;
+        asked.push((name, reader));
+    }
+    asked
+        .into_iter()
+        .map(|(name, reader)| {
+            let view = match reader {
+                Some(reader) => reader.join().map_err(|_| "a host reader failed")??,
+                None => HostView::Unverifiable("no SSH route in the launch policy".into()),
+            };
+            Ok((name, view))
+        })
+        .collect()
+}
+
 /// This computer as the pass reads it.
 struct Observed<'a> {
-    machine: &'a Machine,
+    machine: &'a Machine<'a>,
     /// The router's ops directory: the fleet policy and its hosts.
     ops: &'a Path,
     /// This computer's fleet host name.
@@ -148,37 +184,9 @@ impl WatchHost for Observed<'_> {
         self.machine.now()
     }
 
-    /// The sessions of every enabled host of the launch policy, each read on its own.
+    /// The sessions of every enabled host of the launch policy.
     fn other_hosts(&self) -> Result<Vec<(String, HostView)>, String> {
-        let policy = crate::host_policy::load(Some(&self.ops.join(FILENAME)))?;
-        let local = self.local;
-        // A host without an SSH route stays in the list as unknown: left out, nobody would hear
-        // that it is not checked.
-        let others = crate::host_policy::hosts(policy.as_ref())
-            .filter(|row| row["enabled"].as_bool().unwrap_or(true))
-            .filter_map(|row| {
-                let name = row["name"].as_str()?;
-                let ssh = row["ssh"].as_str().filter(|s| !s.is_empty());
-                (!name_is_local(local, name)).then(|| (name.to_owned(), ssh.map(str::to_owned)))
-            });
-        let mut asked = Vec::new();
-        for (name, ssh) in others {
-            let reader = ssh
-                .map(|ssh| thread::Builder::new().spawn(move || list(&ssh)))
-                .transpose()
-                .map_err(|error| format!("no thread to ask {name}: {error}"))?;
-            asked.push((name, reader));
-        }
-        asked
-            .into_iter()
-            .map(|(name, reader)| {
-                let view = match reader {
-                    Some(reader) => reader.join().map_err(|_| "a host reader failed")??,
-                    None => HostView::Unverifiable("no SSH route in the launch policy".into()),
-                };
-                Ok((name, view))
-            })
-            .collect()
+        other_hosts(self.ops, self.local)
     }
 
     /// The context fill its transcript shows.

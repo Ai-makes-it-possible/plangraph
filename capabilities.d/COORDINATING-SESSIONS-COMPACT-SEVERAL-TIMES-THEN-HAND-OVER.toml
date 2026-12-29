@@ -1,2 +1,2 @@
-["plangraph oversight handoff-check --session --role"]
-documentation = "docs/operations/oversight-inbox.md#handoff-check"
+["pg-spawnd session-lifecycle successor"]
+documentation = "docs/SESSION-LIFECYCLE.md#context-watchdog-pass"

@@ -2,12 +2,14 @@
 //! handoff and card; this starts the role from them directly, proves the start and
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
-use super::lifecycle::{
-    claim_stamp, in_role, launch_spec, lock_role, own_role, read_json, role_stopped, session_id,
-    sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError, IDLE_MIN,
+use super::{
+    context_watch::{remote_live, unknown_placement, HostView},
+    lifecycle::{
+        claim_stamp, launch_spec, lock_role, own_role, read_json, role_stopped, session_id,
+        sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError, IDLE_MIN,
+    },
+    newer::{RemotePeer, RolePeers},
 };
-use super::newer::older;
-use crate::session::policy::attended_window;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -54,6 +56,7 @@ pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
     Err(problems.join("; "))
 }
 
+/// Verify a card against the hash recorded by the ready marker.
 fn verified_card(marker: &Value) -> bool {
     let base = resolved(Path::new("/"), &marker["cwd"]).unwrap_or_else(|| PathBuf::from("/"));
     marker["card_sha256"].as_str().is_some_and(|expected| {
@@ -66,34 +69,27 @@ fn verified_card(marker: &Value) -> bool {
     })
 }
 
+/// Find local peers the ready handoff may leave running, or explain which peer blocks it.
 fn idle_peers(
     host: &dyn Host,
     ctx: &Ctx,
     rows: &[Value],
     role: &str,
-    sid: &str,
+    peers: &RolePeers<'_>,
 ) -> Result<Vec<String>, String> {
-    let spec = launch_spec(&ctx.state, role).unwrap_or_default();
-    let committed =
-        read_json(&ctx.state.join("launch").join(format!("{role}.json"))).unwrap_or_default();
-    let record = spec["session_id"].as_str();
-    let recorded = committed["session_id"].as_str();
-    let window = attended_window(spec.get("attended_window_s"));
-    let outgoing = rows.iter().find(|row| session_id(row) == sid);
     let mut idle = Vec::new();
-    for row in rows {
+    for row in rows
+        .iter()
+        .filter(|row| peers.matches(row) && host.live(row))
+    {
         let peer = session_id(row);
-        if peer == sid || !(in_role(row, role, record) || recorded == Some(peer)) || !host.live(row)
-        {
-            continue;
-        }
-        if peer.is_empty()
-            || recorded == Some(peer)
-            || !outgoing.is_some_and(|own| older(row, own, role, record))
+        if !peers.is_older(row)
             || !spec_host_is_local(row, &ctx.host)
             || row["status"] != "idle"
             || matches!(row["state"].as_str(), Some("working" | "blocked"))
-            || host.attended(peer, window)
+            || host
+                .peer_window(peer)
+                .is_none_or(|window| host.attended(peer, window))
             || !host
                 .idle_s(peer)
                 .is_some_and(|s| s > (IDLE_MIN * 60) as f64)
@@ -105,6 +101,7 @@ fn idle_peers(
     Ok(idle)
 }
 
+/// Start the ready successor under the role lock after rechecking its local and remote peers.
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     let Some(marker) = read_json(marker_path) else {
         return Outcome::Skipped("ready marker unreadable".to_owned());
@@ -120,7 +117,13 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return Outcome::Skipped(format!("session {sid} is not in the agents roster"));
     };
     let role = own_role(&ctx.state, own);
-    if let Err(why) = idle_peers(host, ctx, &rows, &role, sid) {
+    if let Err(why) = idle_peers(
+        host,
+        ctx,
+        &rows,
+        &role,
+        &RolePeers::read(&ctx.state, &role, own),
+    ) {
         return Outcome::Skipped(why);
     }
     let handoff = match verified_handoff(&marker) {
@@ -154,22 +157,56 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if role_stopped(&ctx.state, &role) {
         return Outcome::Skipped("role deliberately stopped".to_owned());
     }
-    if let Err(reason) = host.handoff_check(Some((sid, &role))) {
-        return fail(host, &role, reason);
-    }
-    // Re-read under the lock after the inbox check, immediately before claiming the launch.
-    let peers = match host.roster() {
-        Ok(rows) => match idle_peers(host, ctx, &rows, &role, sid) {
-            Ok(peers) => peers,
-            Err(why) => return Outcome::Skipped(why),
-        },
+    // A launcher that held the lock before us may already have started the successor.
+    let locked_rows = match host.roster() {
+        Ok(rows) => rows,
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
     };
-    if !peers.is_empty() && !(marker["handoff_sha256"].is_string() && verified_card(&marker)) {
+    let outgoing = locked_rows.iter().find(|row| session_id(row) == sid);
+    let role_peers = RolePeers::read(&ctx.state, &role, outgoing.unwrap_or(own));
+    let peers = match idle_peers(host, ctx, &locked_rows, &role, &role_peers) {
+        Ok(peers) => peers,
+        Err(why) => return Outcome::Skipped(why),
+    };
+    let views = match host.other_hosts(&ctx.host) {
+        Ok(views) => views,
+        Err(reason) => return fail(host, &role, format!("fleet roster unavailable: {reason}")),
+    };
+    let unknown = views
+        .iter()
+        .filter(|(_, view)| !matches!(view, HostView::Rows(_)))
+        .map(|(name, _)| name.as_str());
+    if let Some(silent) = unknown_placement(spec["host"].as_str(), unknown) {
+        return Outcome::Skipped(format!("recorded on {silent}, which is unknown"));
+    }
+    let remote_rows = views
+        .iter()
+        .filter_map(|(_, view)| match view {
+            HostView::Rows(rows) => Some(rows),
+            _ => None,
+        })
+        .flatten()
+        .filter(|row| remote_live(row));
+    if let Some(peer) = role_peers.remote(remote_rows) {
+        let reason = |row: &Value| {
+            let name = row["name"].as_str().unwrap_or_else(|| session_id(row));
+            format!("remote session {name} of {role} may be live")
+        };
+        return match peer {
+            RemotePeer::Owner(row) => Outcome::Skipped(reason(row)),
+            RemotePeer::Older(row) => fail(host, &role, reason(row)),
+        };
+    }
+    if !peers.is_empty()
+        && !(outgoing.is_some() && marker["handoff_sha256"].is_string() && verified_card(&marker))
+    {
         return Outcome::Skipped(format!(
-            "live session {} of {role}; no verified ready card",
+            "live session {} of {role}; no verified ready session and card",
             peers[0]
         ));
+    }
+    if let Err(reason) = host.handoff_check() {
+        return fail(host, &role, reason);
     }
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);

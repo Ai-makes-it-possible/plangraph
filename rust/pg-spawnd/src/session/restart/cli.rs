@@ -30,12 +30,13 @@ pub(super) fn process_start(pid: i64) -> Option<String> {
     after_name.split_whitespace().nth(19).map(str::to_owned)
 }
 
-pub(super) struct Machine {
+pub(super) struct Machine<'a> {
     pub(super) config: PathBuf,
     state: PathBuf,
+    ops: &'a Path,
 }
 
-impl Machine {
+impl Machine<'_> {
     /// The file of the daemon's current session-to-worker mapping.
     pub(super) fn daemon_roster(&self) -> PathBuf {
         var("CLAUDE_DAEMON_ROSTER")
@@ -48,7 +49,7 @@ impl Machine {
     }
 }
 
-impl Host for Machine {
+impl Host for Machine<'_> {
     fn roster(&self) -> io::Result<Vec<Value>> {
         agent_roster()
     }
@@ -90,27 +91,31 @@ impl Host for Machine {
         Some(modified.elapsed().map_or(0.0, |d| d.as_secs_f64()))
     }
 
-    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String> {
+    /// Read the fleet's other hosts with the same probe the watchdog uses.
+    fn other_hosts(&self, local: &str) -> Result<Vec<(String, context_watch::HostView)>, String> {
+        context_watch::machine::other_hosts(self.ops, local)
+    }
+
+    /// Load the attendance window written for the peer by the launcher.
+    fn peer_window(&self, session_id: &str) -> Option<u64> {
+        crate::session::policy::session_attendance_window(session_id)
+    }
+
+    /// Check the whole oversight inbox before a relaunch.
+    fn handoff_check(&self) -> Result<(), String> {
         let sibling = std::env::current_exe()
             .ok()
             .map(|path| path.with_file_name("plangraph"));
         let program = sibling
             .filter(|path| path.is_file())
             .unwrap_or_else(|| "plangraph".into());
-        let mut argv = vec![
-            program.to_string_lossy().into_owned(),
-            "oversight".into(),
-            "handoff-check".into(),
-        ];
-        if let Some((sid, role)) = ready {
-            argv.extend(["--session".into(), sid.into(), "--role".into(), role.into()]);
-        }
-        let (rc, output, diagnostic) = self
-            .run_captured(&argv)
+        let (rc, output) = self
+            .run(&[
+                program.to_string_lossy().into_owned(),
+                "oversight".into(),
+                "handoff-check".into(),
+            ])
             .map_err(|e| format!("oversight handoff-check unavailable: {e}"))?;
-        if ready.is_some() && !diagnostic.is_empty() {
-            eprint!("{diagnostic}");
-        }
         if rc == 0 {
             return Ok(());
         }
@@ -149,7 +154,7 @@ impl Host for Machine {
     }
 }
 
-impl Machine {
+impl Machine<'_> {
     /// Append the alert to the inbox and push it; false when the inbox did not take it.
     pub(super) fn stored_alert(&self, line: &str) -> bool {
         eprintln!("session-lifecycle: {line}");
@@ -250,7 +255,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine { config, state };
+    let host = Machine { config, state, ops };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {

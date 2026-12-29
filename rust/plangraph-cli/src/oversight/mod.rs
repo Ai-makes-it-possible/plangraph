@@ -47,7 +47,7 @@ pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check [--session ID --role ROLE] | writers";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -241,15 +241,7 @@ fn command(
                 }
             }
         }
-        "handoff-check" => {
-            let scope = options(args, &["--session", "--role"], &[])?;
-            let ready = match (scope.get("--session"), scope.get("--role")) {
-                (None, None) => None,
-                (Some(&sid), Some(&role)) if !sid.trim().is_empty() && !role.trim().is_empty() => {
-                    Some((sid, role))
-                }
-                _ => return Err(USAGE.into()),
-            };
+        "handoff-check" if args.is_empty() => {
             let inbox = store.read()?;
             let mut blocked = false;
             for row in inbox.list("overseer", clock.now()) {
@@ -258,14 +250,7 @@ fn command(
                 let blind = row.is_open()
                     && (row.probe.as_deref() == Some(checks::friction::ID)
                         || row.check == "oversight.flood");
-                if !blind
-                    && unacknowledged
-                    && ready.is_some_and(|(sid, role)| {
-                        checks::friction::belongs_elsewhere(&row.evidence, sid, role)
-                    })
-                {
-                    eprintln!("handoff-check: warning: {} {}", row.id, row.summary);
-                } else if unacknowledged || blind {
+                if unacknowledged || blind {
                     println!("{} {}", row.id, row.summary);
                     blocked = true;
                 }

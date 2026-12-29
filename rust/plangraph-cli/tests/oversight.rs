@@ -213,14 +213,12 @@ fn first_run_advances_heartbeat_and_a_seeded_finding_clears() {
 /// A friction finding blocks handoff until the operator records its item.
 #[test]
 fn friction_handoff_refuses_an_unacknowledged_signature() {
-    use serde_json::{json, Value};
-
     let home = tempfile::tempdir().unwrap();
     let root = home.path().join(".local/state/plangraph/oversight");
     let inbox = root.join("inbox/overseer/open");
     fs::create_dir_all(&inbox).unwrap();
     let id = "F-20261211T060400Z-friction.untracked-123456789abc";
-    let mut row = json!({
+    let row = serde_json::json!({
         "schema": 1, "id": id, "check": "friction.untracked", "key": "friction test",
         "host": "fixture", "to": ["overseer"], "severity": "WARN", "state": "open",
         "first_seen": "2026-12-11T06:04:00Z", "last_seen": "2026-12-11T06:04:00Z",
@@ -237,28 +235,6 @@ fn friction_handoff_refuses_an_unacknowledged_signature() {
     let refused = command();
     assert_eq!(refused.status.code(), Some(2), "{refused:?}");
     assert!(String::from_utf8_lossy(&refused.stdout).contains(id));
-    for (sources, warns) in [
-        (json!([{"session_id": "other"}]), true),
-        (json!([{"role": "review"}]), true),
-        (json!([{"session_id": "outgoing", "role": "review"}]), false),
-        (json!([{"session_id": "other", "role": "routing"}]), false),
-        (json!([{"session_id": "other"}, {}]), false),
-        (json!([{"role": ""}]), false),
-        (json!([]), false),
-        (Value::Null, false),
-    ] {
-        row["evidence"] = json!({"sources": sources});
-        fs::write(inbox.join(format!("{id}.json")), row.to_string()).unwrap();
-        let scoped = oversight_command(home.path())
-            .arg("handoff-check")
-            .args(["--session", "outgoing", "--role", "routing"])
-            .output()
-            .unwrap();
-        assert_eq!(scoped.status.success(), warns, "{sources}: {scoped:?}");
-        let output = if warns { scoped.stderr } else { scoped.stdout };
-        assert!(String::from_utf8_lossy(&output).contains(id), "{sources}");
-        assert_eq!(command().status.code(), Some(2), "{sources}");
-    }
     oversight(home.path(), &["ack", id, "--item", "plangraph:FIX-A"]);
     let accepted = command();
     assert!(accepted.status.success(), "{accepted:?}");
@@ -294,21 +270,19 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
         ("run-2", "failed", "b".repeat(40)),
         ("run-3", "refused", "c".repeat(40)),
         ("run-4", "refused", "d".repeat(40)),
-        ("run-5", "failed", "e".repeat(40)),
     ] {
         let dir = state.join("runs").join(id);
         fs::create_dir_all(&dir).unwrap();
         let reason = match id {
             "run-3" => "docs map rejected".into(),
             "run-4" => "known timeout".into(),
-            "run-5" => "fixture writer timed out".into(),
             _ => format!("whitespace rejected at {sha}"),
         };
-        let mut row = serde_json::json!({"status": status, "ended": now, "reason": reason});
-        if matches!(id, "run-1" | "run-5") {
-            row["role"] = "implement".into();
-        }
-        fs::write(dir.join("record.json"), row.to_string()).unwrap();
+        fs::write(
+            dir.join("record.json"),
+            serde_json::json!({"status": status, "ended": now, "reason": reason}).to_string(),
+        )
+        .unwrap();
     }
     let stamp = chrono::DateTime::from_timestamp(now, 0)
         .unwrap()
@@ -326,7 +300,7 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
             "git",
             "#!/bin/sh\ncase $1 in remote) echo https://example.test/team/repo.git;; rev-parse) echo \"$FIXTURE_CHECKOUT\";; *) exit 1;; esac",
         ),
-        ("gh", "#!/bin/sh\ncase $3 in */pulls*) echo \"$FIXTURE_PULLS\";; *) echo \"$FIXTURE_CHECKS\";; esac"),
+        ("gh", "#!/bin/sh\necho '[]'"),
         (
             "systemctl",
             "#!/bin/sh\necho 'fixture.service loaded failed failed Fixture'",
@@ -344,18 +318,6 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
         oversight_command(home.path())
             .env("PATH", &bin)
             .env("FIXTURE_CHECKOUT", &checkout)
-            .env(
-                "FIXTURE_PULLS",
-                r#"[{"number":1,"base":{"ref":"main"},"head":{"sha":"fixture"}}]"#,
-            )
-            .env(
-                "FIXTURE_CHECKS",
-                serde_json::json!({"check_runs":[{
-                    "id":1, "head_sha":"fixture", "conclusion":"failure", "completed_at":stamp,
-                    "name":"fixture tests"
-                }]})
-                .to_string(),
-            )
             .env("PG_URL", "http://example.test")
             .env("PG_TOKEN_FILE", &token_file)
             .args(["run", "--check", "friction.untracked"])
@@ -368,7 +330,7 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
     let output = oversight(home.path(), &["inbox", "--json"]);
     let rows: Vec<serde_json::Value> =
         serde_json::from_str(output.lines().last().unwrap()).unwrap();
-    assert_eq!(rows.len(), 5, "{rows:?}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
     assert!(rows.iter().all(|row| row["check"] == "friction.untracked"));
     assert!(rows
         .iter()
@@ -378,30 +340,6 @@ fn friction_groups_run_records_and_honors_open_keeper_links() {
         .find(|row| row["evidence"]["signature"] == "whitespace rejected at")
         .unwrap();
     assert_eq!(grouped["count"], 2);
-    let ready = oversight_command(home.path())
-        .args([
-            "handoff-check",
-            "--session",
-            "outgoing",
-            "--role",
-            "routing",
-        ])
-        .output()
-        .unwrap();
-    assert_eq!(ready.status.code(), Some(2));
-    let blocked = String::from_utf8(ready.stdout).unwrap();
-    for reason in [
-        "whitespace rejected",
-        "protected ref rejected",
-        "ci job fixture tests failed",
-    ] {
-        assert!(blocked.contains(reason), "{blocked}");
-    }
-    let warnings = String::from_utf8_lossy(&ready.stderr);
-    assert!(
-        warnings.contains("warning:") && warnings.contains("fixture writer timed out"),
-        "{warnings}"
-    );
     assert!(rows
         .iter()
         .any(|row| row["evidence"]["signature"] == "failed systemd unit fixture.service"));

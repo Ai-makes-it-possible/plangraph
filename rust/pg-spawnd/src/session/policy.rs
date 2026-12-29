@@ -91,11 +91,30 @@ pub(super) fn select_caps(
     active
 }
 
+/// Use the configured attendance window or the launch default.
 pub(super) fn attended_window(value: Option<&Value>) -> u64 {
+    valid_attended_window(value).unwrap_or(1800)
+}
+
+/// Look up the window using the same per-session guard directory that the launcher writes.
+pub(super) fn session_attendance_window(id: &str) -> Option<u64> {
+    if !super::paths::basename(id) {
+        return None;
+    }
+    let dir = super::paths::guard_session_dir(&std::env::home_dir()?);
+    recorded_attendance_window(&dir.join(format!("{id}.json")))
+}
+
+/// Read the exact attendance window recorded for a session, without a default.
+pub(super) fn recorded_attendance_window(path: &Path) -> Option<u64> {
+    valid_attended_window(load(path)?.get("attended_window_s"))
+}
+
+/// Accept only the range that the launcher writes.
+fn valid_attended_window(value: Option<&Value>) -> Option<u64> {
     value
         .and_then(Value::as_u64)
         .filter(|w| (1..=3600).contains(w))
-        .unwrap_or(1800)
 }
 
 pub(crate) fn is_attended(marker: &Path, window: u64, now: f64) -> bool {

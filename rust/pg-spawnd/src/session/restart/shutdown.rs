@@ -250,7 +250,7 @@ pub fn boot_resume(host: &dyn Host, ctx: &Ctx, role: &str, boot_id: &str) -> Res
             return Resume::Failed(alert(host, role, format!("agents roster unreadable: {e}")));
         }
     }
-    if let Err(reason) = host.handoff_check(None) {
+    if let Err(reason) = host.handoff_check() {
         return Resume::Failed(alert(host, role, reason));
     }
     if let Err(reason) = claim_stamp(&ctx.state, role, &handoff, host.now()) {

@@ -62,6 +62,18 @@ pub(super) fn var(key: &str) -> Option<String> {
     env::var(key).ok().filter(|s| !s.is_empty())
 }
 
+/// Directory where the launcher records each session's guard settings.
+pub(super) fn guard_session_dir(home: &Path) -> PathBuf {
+    var("CTX_GUARD_SESSION_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            var("XDG_STATE_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| home.join(".local/state"))
+                .join("claude-hooks/ctx-guard-session")
+        })
+}
+
 pub(super) fn resolve(path: &Path) -> PathBuf {
     let absolute = if path.is_absolute() {
         path.to_owned()

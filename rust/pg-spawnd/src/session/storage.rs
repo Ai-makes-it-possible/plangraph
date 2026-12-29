@@ -1,5 +1,5 @@
 use super::{
-    paths::{basename, io_text, resolve, var, Paths},
+    paths::{basename, guard_session_dir, io_text, resolve, var, Paths},
     policy::{attended_window, Admission},
     Caps, Request,
 };
@@ -315,6 +315,7 @@ pub(super) fn publish(
     Ok(spec)
 }
 
+/// Write the guard settings for this session and register its OOM protection when enabled.
 pub(super) fn setup(
     paths: &Paths,
     spec: &Value,
@@ -323,10 +324,10 @@ pub(super) fn setup(
     sid: &str,
     name: &str,
 ) -> io::Result<()> {
-    let state_home = var("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| paths.home.join(".local/state"));
     if spec["oom_protect"].as_bool() == Some(true) {
+        let state_home = var("XDG_STATE_HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| paths.home.join(".local/state"));
         let directory = var("OOM_STATE_DIR")
             .map(PathBuf::from)
             .unwrap_or_else(|| state_home.join("routing"));
@@ -347,16 +348,13 @@ pub(super) fn setup(
             )?;
         }
     }
-    let dir = var("CTX_GUARD_SESSION_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state_home.join("claude-hooks/ctx-guard-session"));
     let mut guard = json!({"handoff": cap.handoff, "hard": cap.hard,
         "attended_window_s": attended_window(spec.get("attended_window_s"))});
     if worker {
         // A worker compacts and goes on, so the guard gives it no handover order.
         guard["off"] = json!(true);
     }
-    let path = dir.join(format!("{sid}.json"));
+    let path = guard_session_dir(&paths.home).join(format!("{sid}.json"));
     let written = atomic_write_private(&path, guard.to_string().as_bytes());
     if let Err(error) = &written {
         if worker {

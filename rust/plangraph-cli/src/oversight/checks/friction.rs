@@ -7,7 +7,6 @@ use crate::oversight::{
 };
 use chrono::DateTime;
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -89,19 +88,15 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         .any(|(source, _)| matches!(*source, "keeper" | "lessons"));
     let signals = {
         let mut grouped = BTreeMap::new();
-        for (reason, links, origin) in incidents {
+        for (reason, links) in incidents {
             let signature = signature(&reason);
             if !covered.contains(&signature) && links.iter().all(|key| !keys.contains(key)) {
-                let (count, sources) = grouped
-                    .entry(signature)
-                    .or_insert_with(|| (0_u64, BTreeSet::new()));
-                *count += 1;
-                sources.insert(origin);
+                *grouped.entry(signature).or_insert(0_u64) += 1;
             }
         }
         grouped
             .into_iter()
-            .map(|(signature, (count, sources))| {
+            .map(|(signature, count)| {
                 let mut signal = Signal::new(
                     &signature,
                     Severity::Warn,
@@ -115,9 +110,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
                     ),
                 );
                 signal.window_count = Some(count);
-                signal.evidence = json!({
-                    "signature": signature, "links_verified": verified_links, "sources": sources,
-                });
+                signal.evidence = json!({"signature": signature, "links_verified": verified_links});
                 signal
             })
             .collect()
@@ -136,43 +129,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     })
 }
 
-type Incident = (String, Vec<String>, Origin);
-
-#[derive(Default, Serialize, Deserialize, Eq, PartialEq, Ord, PartialOrd)]
-struct Origin {
-    session_id: Option<String>,
-    role: Option<String>,
-}
-
-impl Origin {
-    fn from_run(row: &Value) -> Self {
-        Self {
-            session_id: row["session_id"].as_str().map(str::to_owned),
-            role: row["role"].as_str().map(str::to_owned),
-        }
-    }
-}
-
-/// A grouped finding is foreign only when every contributor names a different owner.
-pub(in crate::oversight) fn belongs_elsewhere(evidence: &Value, session: &str, role: &str) -> bool {
-    let Ok(sources) = Vec::<Origin>::deserialize(&evidence["sources"]) else {
-        return false;
-    };
-    !sources.is_empty()
-        && sources.iter().all(|origin| {
-            let sid = origin
-                .session_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let name = origin
-                .role
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            (sid.is_some() || name.is_some()) && sid != Some(session) && name != Some(role)
-        })
-}
+type Incident = (String, Vec<String>);
 
 enum Source {
     Incidents(Vec<Incident>),
@@ -204,19 +161,14 @@ fn runs(root: &Path, now: i64) -> Result<(Vec<Incident>, usize), String> {
             }
         };
         match terminal_reason(&row, now) {
-            Ok(Some(reason)) => {
-                incidents.push((reason.to_owned(), Vec::new(), Origin::from_run(&row)))
-            }
-            Ok(None) => (),
+            Ok(reason) => incidents.extend(reason.map(|reason| (reason.to_owned(), Vec::new()))),
             Err(()) => gaps += 1,
         }
         for refusal in row["push_failures"].as_array().into_iter().flatten() {
             match event_time(&refusal["at"]) {
                 Ok(at) if !recent(now, at) => (),
                 Ok(_) => match refusal["output"].as_str() {
-                    Some(reason) => {
-                        incidents.push((reason.to_owned(), Vec::new(), Origin::default()))
-                    }
+                    Some(reason) => incidents.push((reason.to_owned(), Vec::new())),
                     None => gaps += 1,
                 },
                 Err(_) => gaps += 1,
@@ -272,7 +224,7 @@ fn push_refusals(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
             let reason = row["reason"]
                 .as_str()
                 .ok_or("push refusal missing reason")?;
-            incidents.push((reason.into(), Vec::new(), Origin::default()));
+            incidents.push((reason.into(), Vec::new()));
         }
     }
     Ok(incidents)
@@ -284,26 +236,16 @@ fn units(env: BTreeMap<String, String>) -> Result<Vec<Incident>, String> {
     let names = super::units::failed_in_scope(&probe, crate::deploy_manifest::Scope::User)?;
     Ok(names
         .into_iter()
-        .map(|name| {
-            (
-                format!("failed systemd unit {name}"),
-                Vec::new(),
-                Origin::default(),
-            )
-        })
+        .map(|name| (format!("failed systemd unit {name}"), Vec::new()))
         .collect())
 }
 
 /// Use CI Watch's open-head query and existing fix-task links for failing jobs.
 fn ci(state: &Path, now: i64) -> Result<Vec<Incident>, String> {
     let mut gh = open_heads::github()?;
-    let jobs = open_heads::failed_jobs(&mut gh, &state.join("ci-watch"), |at| {
+    open_heads::failed_jobs(&mut gh, &state.join("ci-watch"), |at| {
         event_time(at).map(|time| recent(now, time))
-    })?;
-    Ok(jobs
-        .into_iter()
-        .map(|(reason, links)| (reason, links, Origin::default()))
-        .collect())
+    })
 }
 
 /// Read the keeper's open items and their explicitly linked signatures.
@@ -436,7 +378,7 @@ mod run_record_tests {
         }
         let (incidents, gaps) = runs(root.path(), 1000).unwrap();
         assert_eq!(gaps, 4);
-        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _, _)| reason).collect();
+        let reasons: BTreeSet<_> = incidents.into_iter().map(|(reason, _)| reason).collect();
         assert_eq!(
             reasons,
             ["forge refused push".into(), "test failure".into()].into()

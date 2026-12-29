@@ -18,11 +18,14 @@ struct Fake {
     mute: bool,
     refusals: RefCell<Vec<&'static str>>,
     attended: Vec<&'static str>,
+    attended_age: Option<(&'static str, u64)>,
+    peer_guard: Option<std::path::PathBuf>,
+    remote: Vec<Value>,
+    next_roster_peer: RefCell<Option<Value>>,
     idle: std::collections::BTreeMap<&'static str, f64>,
     unstoppable: Vec<&'static str>,
     ghost: RefCell<Option<&'static str>>,
     handoff_refusal: Option<&'static str>,
-    handoff_scopes: RefCell<Vec<Option<(String, String)>>>,
     stop_during_resume: Option<std::path::PathBuf>,
     turns: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
@@ -44,11 +47,14 @@ impl Fake {
             mute: false,
             refusals: RefCell::default(),
             attended: Vec::new(),
+            attended_age: None,
+            peer_guard: None,
+            remote: Vec::new(),
+            next_roster_peer: RefCell::default(),
             idle: Default::default(),
             unstoppable: Vec::new(),
             ghost: RefCell::default(),
             handoff_refusal: None,
-            handoff_scopes: RefCell::default(),
             stop_during_resume: None,
             turns: RefCell::new(turns),
             calls: RefCell::default(),
@@ -68,7 +74,26 @@ impl Fake {
 
 impl Host for Fake {
     fn roster(&self) -> io::Result<Vec<Value>> {
-        Ok(self.rows.borrow().clone())
+        let rows = self.rows.borrow().clone();
+        if let Some(peer) = self.next_roster_peer.borrow_mut().take() {
+            self.rows.borrow_mut().push(peer);
+        }
+        Ok(rows)
+    }
+    /// Supply the remote rows separately from the local roster.
+    fn other_hosts(
+        &self,
+        _local: &str,
+    ) -> Result<Vec<(String, super::context_watch::HostView)>, String> {
+        Ok(vec![(
+            "elsewhere".into(),
+            super::context_watch::HostView::Rows(self.remote.clone()),
+        )])
+    }
+    /// Return the older peer's recorded window.
+    fn peer_window(&self, id: &str) -> Option<u64> {
+        let path = self.peer_guard.as_ref()?.join(format!("{id}.json"));
+        crate::session::policy::recorded_attendance_window(&path)
     }
     fn live(&self, row: &Value) -> bool {
         // Every listed background row has a running worker unless it says `worker: false`.
@@ -117,8 +142,12 @@ impl Host for Fake {
         }
         Ok((0, String::new()))
     }
-    fn attended(&self, id: &str, _window_s: u64) -> bool {
+    /// Interpret the fake lease with the window used by the caller.
+    fn attended(&self, id: &str, window_s: u64) -> bool {
         self.attended.contains(&id)
+            || self
+                .attended_age
+                .is_some_and(|(peer, age)| peer == id && age < window_s)
     }
     fn idle_s(&self, id: &str) -> Option<f64> {
         self.idle.get(id).copied()
@@ -137,10 +166,8 @@ impl Host for Fake {
         }
         self.run(argv).map(|(code, out)| (code, out, String::new()))
     }
-    fn handoff_check(&self, ready: Option<(&str, &str)>) -> Result<(), String> {
-        self.handoff_scopes
-            .borrow_mut()
-            .push(ready.map(|(sid, role)| (sid.into(), role.into())));
+    /// Return the whole-inbox verdict.
+    fn handoff_check(&self) -> Result<(), String> {
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
     }
     fn notice(&self, line: &str) {
@@ -539,23 +566,6 @@ fn terminal_states_of_the_listing_are_not_live() {
         assert_eq!(out, Resume::Started(NEW1.to_owned()), "{state}");
         fs::remove_file(dir.path().join("state/role-locks/routing.last.json")).unwrap();
     }
-}
-
-#[test]
-fn an_older_live_session_without_proven_idle_time_blocks_the_successor() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = setup(dir.path());
-    let rows = vec![
-        row(OLD, "routing-0002", Some("working"), 2000),
-        row(NEW1, "routing-0001", None, 1000),
-    ];
-    let host = Fake::new(rows, vec![NEW2], vec![]);
-    let out = successor::run(&host, &ctx(dir.path()), &marker);
-    assert!(
-        matches!(&out, Outcome::Skipped(why) if why.contains(NEW1)),
-        "{out:?}"
-    );
-    assert_eq!(host.launches(), 0);
 }
 
 #[path = "lifecycle_tests/ready_peers.rs"]
