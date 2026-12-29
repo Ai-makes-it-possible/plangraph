@@ -2,15 +2,16 @@ use super::*;
 
 /// Carry Python's native Claude serving proof into the stored run and recovered verdict.
 #[test]
-fn late_python_claude_review_recovers_structured_serving_proof() {
+fn repair_late_python_claude_review_recovers_structured_serving_proof() {
     let head = "a".repeat(40);
     let answer =
         format!("HEAD: {head}\nFILES READ: src/lib.rs\nTESTS: fixture passed\nVERDICT: ACCEPT");
-    for (init, stop, witnessed) in [
-        (Some("claude-sonnet-5-6"), "end_turn", true),
-        (None, "end_turn", false),
-        (Some("claude-sonnet-5-6"), "max_tokens", false),
-        (Some("claude-other"), "end_turn", false),
+    for (init, stop, witnessed, journal_unavailable) in [
+        (Some("claude-sonnet-5-6"), "end_turn", true, false),
+        (Some("claude-sonnet-5-6"), "end_turn", true, true),
+        (None, "end_turn", false, false),
+        (Some("claude-sonnet-5-6"), "max_tokens", false, false),
+        (Some("claude-other"), "end_turn", false, false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path();
@@ -46,12 +47,23 @@ fn late_python_claude_review_recovers_structured_serving_proof() {
             "stop_reason":stop,"result":answer});
         fs::write(run.join("claude-stream.jsonl"), format!("{init}{result}\n")).unwrap();
         fs::write(log, format!("fixture stderr\n{init}{result}\n")).unwrap();
-        save_pending(
-            &pending,
-            &json!({"head":head,"run_id":"run-claudereview",
-            "changed_paths":["src/lib.rs"],"expected_leg":"fixture-claude"}),
-        )
-        .unwrap();
+        let request = json!({"head":head,"run_id":"run-claudereview",
+            "changed_paths":["src/lib.rs"],"expected_leg":"fixture-claude"});
+        save_pending(&pending, &request).unwrap();
+
+        if journal_unavailable {
+            let journal = state.join("run-lifecycle");
+            fs::write(&journal, "").unwrap();
+            let vote = recover(state, &pending, &head).unwrap().unwrap();
+            assert_eq!(vote["verdict"], "ACCEPT");
+            assert_eq!(vote["witness_kind"], "native_harness");
+            assert_eq!(
+                crate::records::read_record_file(&path).ok().unwrap(),
+                record
+            );
+            fs::remove_file(journal).unwrap();
+            save_pending(&pending, &request).unwrap();
+        }
 
         let vote = recover(state, &pending, &head).unwrap().unwrap();
         assert_eq!(vote["verdict"], "ACCEPT", "{vote}");

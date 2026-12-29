@@ -231,15 +231,21 @@ impl Actions {
         Ok(receipt.clone())
     }
 
-    fn save_review(&mut self, run: Value, verdict: Verdict) {
+    /// Restore the inputs to the next step even when the writer already recorded this vote.
+    fn use_review(&mut self, run: &Value, verdict: Verdict) {
         if matches!(verdict, Verdict::RequestChanges) {
-            self.counts
-                .push(native_writer::high_med(run["text"].as_str().unwrap_or("")));
+            if self
+                .previous_review
+                .as_ref()
+                .is_none_or(|previous| previous["run_id"] != run["run_id"])
+            {
+                self.counts
+                    .push(native_writer::high_med(run["text"].as_str().unwrap_or("")));
+            }
             self.previous_review = Some(run.clone());
         } else {
             self.previous_review = None;
         }
-        native_writer::record_review(&mut self.record, run);
     }
 
     /// One review run. `base_stale` means `origin/main` (or the review basis) moved after the
@@ -251,13 +257,33 @@ impl Actions {
         let mut batch = BatchReview::open(&self.host, head)?;
         let mut stale = 0;
         loop {
-            if let Some(run) = batch.outcome()? {
-                return Ok(run);
-            }
             self.renew()?;
-            let run = self
-                .host
-                .review_batch(head, self.previous_review.as_ref(), &mut batch)?;
+            let checked = &self.record["fast_checks"]["review_base"];
+            let current = checked["head"] == head
+                && checked["base"] == self.services.base
+                && checked == &self.record["review_base"]
+                && checked["observed_main"]
+                    == self
+                        .host
+                        .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])?;
+            let run = if current {
+                if !batch.bind_basis(&self.host, checked)? {
+                    batch.pause(false)?;
+                    continue;
+                }
+                if let Some(run) = batch.outcome()? {
+                    return Ok(run);
+                }
+                self.host
+                    .review_batch(head, self.previous_review.as_ref(), &mut batch)?
+            } else {
+                if !batch.clear_settled(&self.host)? {
+                    batch.pause(false)?;
+                    continue;
+                }
+                json!({"status":"base_stale","head":head,
+                    "reason":"base_stale: native review basis changed after fast checks"})
+            };
             match run["status"].as_str() {
                 Some("base_stale") => {
                     stale += 1;
@@ -406,7 +432,26 @@ impl StepActions for Actions {
             }
             _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
-        self.record["batch_review_receipts"][&id] = run.clone();
+        let recorded = self.record["reviews"].as_array().and_then(|reviews| {
+            reviews
+                .iter()
+                .find(|review| review["run_id"] == id && review["head"] == head)
+        });
+        if let Some(recorded) = recorded {
+            if recorded["review_base"] != self.record["review_base"] {
+                return Err("recorded review receipt has another checked basis".into());
+            }
+            let saved = self.load_review(head, &id, verdict)?;
+            self.use_review(&saved, verdict);
+            if self.record["review"] != saved {
+                self.record["review"] = saved;
+                self.host.save(&self.record)?;
+            }
+            return Ok(Review {
+                verdict,
+                review: id,
+            });
+        }
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
             native_writer::rounds::observe(
@@ -418,7 +463,9 @@ impl StepActions for Actions {
                 text,
             )?;
         }
-        self.save_review(run, verdict);
+        self.use_review(&run, verdict);
+        self.record["batch_review_receipts"][&id] = run.clone();
+        native_writer::record_review(&mut self.record, run);
         stage::reached(&mut self.record, stage::Reached::Reviewed, head);
         self.host.save(&self.record)?;
         Ok(Review {

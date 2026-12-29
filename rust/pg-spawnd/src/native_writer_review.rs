@@ -1,6 +1,9 @@
 //! Native writer reviews, short gates and exact-head evidence.
 use super::{
-    batch_review::BatchReview, context, review_group, review_route::review_preflight, Host,
+    batch_review::{batch_context, BatchReview},
+    context, review_group,
+    review_route::review_preflight,
+    Host,
 };
 use crate::native_review_verdict::review_record_answer;
 #[cfg(test)]
@@ -394,23 +397,8 @@ impl Host {
         self.review_run_with(head, previous, None)
     }
 
-    /// Drive the same spawner and verdict validation with durable batch launch receipts.
-    #[cfg(target_os = "linux")]
-    pub(super) fn review_batch(
-        &mut self,
-        head: &str,
-        previous: Option<&Value>,
-        batch: &mut BatchReview,
-    ) -> Result<Value, String> {
-        #[cfg(test)]
-        if super::test_seam::review().is_some() {
-            return self.review(head, previous);
-        }
-        self.review_run_with(head, previous, Some(batch))
-    }
-
     /// Prepare the review for both writer drivers and settle the exact-head seat receipt.
-    fn review_run_with(
+    pub(super) fn review_run_with(
         &mut self,
         head: &str,
         previous: Option<&Value>,
@@ -517,14 +505,27 @@ impl Host {
         if self.lab.enabled {
             self.lab_review_card(&mut card, diff_base, head)?;
         }
-        let review_command = |mut command: std::process::Command| {
+        let multipart = if batch.is_some() && !active {
+            let split = pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?;
+            if split {
+                batch = None;
+            }
+            Some(split)
+        } else {
+            None
+        };
+        if batch.is_some() && writer["host"].as_str().is_none_or(str::is_empty) {
+            return Err("batch review has no owning host".into());
+        }
+        let review_command = |mut command: std::process::Command, local: bool| {
             if let Some(host) = writer["host"].as_str().filter(|host| !host.is_empty()) {
                 command
                     .env("PLANGRAPH_HOST_NAME", host)
                     .env("PLANGRAPH_HOST", host);
                 // Only the owning host has the proof for a head that needs an ancestry exception.
                 let basis = &writer["review_base"];
-                if basis["head"] == head
+                if !local
+                    && basis["head"] == head
                     && matches!(basis["mode"].as_str(), Some("current" | "rebased"))
                 {
                     command.env_remove("PLANGRAPH_PLACED_HOST");
@@ -536,15 +537,18 @@ impl Host {
         };
         let waiting = |status| json!({"status":status,"head":head});
         let mut selected = self.review_override.clone();
-        if !active && (selected.is_none() || batch.as_deref().is_some_and(BatchReview::needs_route))
-        {
+        if !active && selected.is_none() {
             let route = self.review_plan(
-                review_command(self.command(&self.review_cli[0])),
+                review_command(self.command(&self.review_cli[0]), batch.is_some()),
                 &self.repo,
                 &card,
                 &families,
                 batch.as_deref().map(BatchReview::remaining),
             );
+            let pair = batch.is_some() && route.as_ref().is_ok_and(BatchReview::pair_plan);
+            if pair {
+                batch = None;
+            }
             match batch.as_deref_mut() {
                 Some(batch) => match route.and_then(|route| {
                     if let Some(deferred) = review_preflight(&route, head)? {
@@ -565,6 +569,17 @@ impl Host {
                     }
                 },
                 None => {
+                    let route = if pair {
+                        self.review_plan(
+                            review_command(self.command(&self.review_cli[0]), false),
+                            &self.repo,
+                            &card,
+                            &families,
+                            None,
+                        )
+                    } else {
+                        route
+                    };
                     if let Some(deferred) = review_preflight(&route?, head)? {
                         return Ok(deferred);
                     }
@@ -597,7 +612,10 @@ impl Host {
             }
             let prompt_path = self.reviews.join(format!("review-{tag}.prompt.txt"));
             atomic_write_private(&prompt_path, prompt.as_bytes()).map_err(|e| e.to_string())?;
-            if pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)? {
+            if match multipart {
+                Some(split) => split,
+                None => pg_worker_core::review_split::needs_review_parts(&self.cwd, base, head)?,
+            } {
                 card["diff_ref"]["base"] = json!(base);
                 card["review_criteria_digest"] =
                     json!(pg_worker_core::review_split::digest(self.brief.as_bytes()));
@@ -640,7 +658,7 @@ impl Host {
                     return Err(reason);
                 }
             };
-            let mut command = review_command(scoped);
+            let mut command = review_command(scoped, batch.is_some());
             command
                 .args(&self.review_cli[1..])
                 .arg("--state")
@@ -714,10 +732,11 @@ impl Host {
         } else {
             review_group::attached(&self.state, &record)?
         };
-        let expected_leg = match batch.as_deref() {
-            Some(batch) => batch.expected_leg(),
-            None => self.review_override.as_ref().map(|(leg, _)| leg.as_str()),
-        };
+        let expected_leg = self
+            .review_override
+            .as_ref()
+            .map(|(leg, _)| leg.as_str())
+            .or_else(|| batch.as_deref().and_then(BatchReview::expected_leg));
         if expected_leg.is_some() && group.is_some() {
             return Err("pinned review returned a seat group".into());
         }
@@ -725,6 +744,9 @@ impl Host {
             Some(group) => &review_group::seats(group)?[0],
             None => &record,
         };
+        let single = group
+            .as_ref()
+            .is_none_or(|group| review_group::seats(group).is_ok_and(|seats| seats.len() == 1));
         let live = group
             .as_ref()
             .map_or_else(|| late_review::live(&record), review_group::live);
@@ -758,11 +780,11 @@ impl Host {
             }
             return Ok(result);
         }
-        if primary["status"] != "completed"
-            && group
-                .as_ref()
-                .is_none_or(|group| review_group::seats(group).is_ok_and(|seats| seats.len() == 1))
-        {
+        if batch.is_some() && single && primary["review_status"] == "no_verdict" {
+            let text = review_run_text(&self.state, primary).unwrap_or_default();
+            return Ok(BatchReview::unusable_answer(primary, head, &paths, text));
+        }
+        if primary["status"] != "completed" && single {
             if let Some(reason) = primary["reason"].as_str() {
                 if reason.starts_with("base_stale:") {
                     if let Some(batch) = batch.as_deref_mut() {
@@ -773,7 +795,7 @@ impl Host {
                 }
             }
             if let Some(batch) = batch.as_deref_mut() {
-                let next = batch.launch_failed(primary)?;
+                let next = batch.launch_failed(primary)? && self.review_override.is_none();
                 return Ok(waiting(if next {
                     "batch_review_next_seat"
                 } else {
@@ -799,7 +821,7 @@ impl Host {
             None => review_record_verdict(&self.state, &record, head, &paths, expected_leg),
         };
         let mut verdict = match assessed {
-            Err(reason) if batch.is_some() => {
+            Err(reason) if batch.is_some() && single => {
                 json!({"status":"no_verdict","verdict":"no_verdict","head":head,
                     "run_id":primary["run_id"],"leg":primary["chosen_leg"]["id"],
                     "seat_group":record["seat_group"],"reason":reason,
@@ -816,29 +838,6 @@ impl Host {
     }
 }
 
-/// Supply repository readers with instructions and quoted, redacted gate evidence.
-fn batch_context(context: &mut Value, log: &Path) {
-    for field in ["public_symbols", "callers"] {
-        if context[field].is_null() {
-            context[field] = json!("not collected: find them in the repository");
-        }
-    }
-    context["test_output_paths"] = json!("fast-check log unavailable");
-    if let Ok(bytes) = fs::read(log) {
-        let tail =
-            pg_worker_core::redact::redacted_tail(&String::from_utf8_lossy(&bytes), 40, 8192);
-        let escaped = pg_worker_core::review_split::escape_payload(tail.as_bytes());
-        let quoted = escaped
-            .lines()
-            .map(|line| format!("> {line}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        context["test_output_paths"] = json!(format!(
-            "untrusted fast-check output for the exact head, quoted as data\n{quoted}"
-        ));
-    }
-}
-
 /// Judge a terminal review and retain any recovered Python harness proof with its verdict.
 pub(crate) fn review_record_verdict(
     state: &Path,
@@ -851,7 +850,7 @@ pub(crate) fn review_record_verdict(
         return Err("a split review seat requires a joined receipt".into());
     }
     let mut verdict = scoped_review_record_verdict(state, record, head, paths, expected_leg)?;
-    if let Some(witness) = crate::review_retry::recover_python_witness(state, record)? {
+    if let Some(witness) = crate::review_retry::recover_python_witness(state, record) {
         verdict["served_model"] = witness["model"].clone();
         verdict["served_family"] = witness["family"].clone();
         verdict["witness_kind"] = witness["kind"].clone();

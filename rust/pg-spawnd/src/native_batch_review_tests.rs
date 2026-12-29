@@ -15,7 +15,7 @@ fn accept(head: &str, remark: &str) -> String {
 /// Prepare the same green committed head and retained claim used by the saved runner.
 fn batch_review(
     answers: &[&dyn Fn(&str) -> String],
-    assert_review: impl FnOnce(&Actions, &Result<Review, String>),
+    assert_review: impl FnOnce(&mut Actions, &Result<Review, String>),
 ) {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
@@ -51,7 +51,7 @@ fn batch_review(
     actions.claim(&ITEMS.map(str::to_owned)).unwrap();
     let checks = actions.fast_checks(&head).unwrap();
     let review = actions.review(&head, &checks.stamp);
-    assert_review(&actions, &review);
+    assert_review(&mut actions, &review);
     assert_eq!(git(&repo, &["rev-parse", "HEAD"]), head);
     assert_eq!(
         fs::read_to_string(root.path().join("review-count")).unwrap(),
@@ -120,10 +120,17 @@ fn reader_transport() {
     };
     let state = PathBuf::from(&argv[index + 1]);
     let card: Value = serde_json::from_str(opt("--card").unwrap()).unwrap();
+    let mode = fs::read_to_string(state.join("reader-mode")).unwrap();
     if argv[index + 2] == "route" {
+        let seats = if mode == "planned-pair" {
+            json!([{"id":"fixture-first"},{"id":"fixture-pair"}])
+        } else {
+            json!([])
+        };
         println!(
             "{}",
-            json!({"legs":[{"id":"fixture-first"},{"id":"fixture-next"}],"skipped":[]})
+            json!({"legs":[{"id":"fixture-first"},{"id":"fixture-next"}],"skipped":[],
+                "review_seats":seats})
         );
         std::process::exit(0);
     }
@@ -142,14 +149,14 @@ fn reader_transport() {
     let mut row = json!({"run_id":id,"card_hash":crate::pyjson::card_hash(&card),"role":"review","exit_code":0,
         "host":"fixture","status":"completed","head_sha":head,"ended":1,
         "chosen_leg":{"id":leg,"family":"anthropic","tool_mode":"tools"},"stdout_tail":accept(head, "")});
-    let mode = fs::read_to_string(state.join("reader-mode")).unwrap();
-    if count == 1 && mode == "form" {
+    if count == 1 && matches!(mode.as_str(), "form" | "pinned") {
         row["stdout_tail"] = json!(accept(head, BAD_FINDING));
     }
-    if count == 2 && mode == "form" {
-        assert!(prompt.contains("first answer was unusable:"));
-        assert!(prompt.contains("finding missing entry point"));
-        assert!(prompt.contains("End with the line HEAD:"));
+    if count == 1 && mode == "no-verdict" {
+        row["status"] = json!("failed");
+        row["review_status"] = json!("no_verdict");
+        row["exit_code"] = json!(1);
+        row["stdout_tail"] = json!("The review ended without a verdict.");
     }
     if count == 1 && mode == "failed" {
         row["status"] = json!("failed");
@@ -158,6 +165,14 @@ fn reader_transport() {
         row.as_object_mut().unwrap().remove("head_sha");
         row.as_object_mut().unwrap().remove("chosen_leg");
         row["seat_leg"] = json!(leg);
+    }
+    if count == 1 && mode == "refused-ack" {
+        row["status"] = json!("refused");
+        row["exit_code"] = json!(2);
+        row["error"] = json!("fixture admission refused before launch");
+        row["seat_leg"] = json!(leg);
+        println!("{row}");
+        std::process::exit(2);
     }
     let path = state.join("runs").join(&id).join("record.json");
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -171,6 +186,10 @@ fn reader_transport() {
     }
     pg_worker_core::run::record_io::atomic_write_private(&path, row.to_string().as_bytes())
         .unwrap();
+    if mode == "slow-admission" && count == 1 {
+        std::thread::sleep(Duration::from_secs(46));
+        fs::write(state.join("admission-acknowledged"), "").unwrap();
+    }
     if count == 1 && mode == "failed" {
         std::process::exit(128);
     }
@@ -178,12 +197,62 @@ fn reader_transport() {
         row["plan"]["legs"] = json!([row["chosen_leg"]]);
         row = json!({"status":"completed","seat_group":format!("seats-{}", "a".repeat(32)),"seats":[row]});
     }
+    if count == 1 && matches!(mode.as_str(), "pair" | "planned-pair") {
+        if mode == "planned-pair" {
+            assert_eq!(opt("--wait"), Some("3600"));
+        }
+        let mut other = row.clone();
+        other["run_id"] = json!("run-pairmember");
+        other["status"] = json!("failed");
+        other["exit_code"] = json!(1);
+        other["chosen_leg"] = json!({"id":"fixture-pair","family":"deepseek","tool_mode":"tools"});
+        for seat in [&mut row, &mut other] {
+            seat["plan"]["legs"] = json!([seat["chosen_leg"]]);
+            let seat_path = state.join("runs").join(seat["run_id"].as_str().unwrap());
+            fs::create_dir_all(&seat_path).unwrap();
+            fs::write(seat_path.join("record.json"), seat.to_string()).unwrap();
+        }
+        row = json!({"status":"failed","seat_group":format!("seats-{}", "a".repeat(32)),
+            "seats":[row,other]});
+    }
+    if count == 1 && mode == "forwarded" {
+        fs::write(
+            state.join("review-placement"),
+            std::env::var("PLANGRAPH_PLACED_HOST").unwrap_or_default(),
+        )
+        .unwrap();
+        row["overflow_remote"] = json!(true);
+        row["status"] = json!("failed");
+        row["error"] = json!("transport lost its acknowledgement");
+        row["exit_code"] = json!(1);
+    }
     println!("{row}");
     std::process::exit(0);
 }
 
 /// The batch polls the run store when the launch CLI exits without an acknowledgement.
 fn batch_transport(mode: &str, assert_review: impl FnOnce(&Path, &Review)) {
+    batch_transport_result(mode, |state, review| {
+        let review = review.unwrap();
+        if matches!(mode, "form" | "pinned" | "no-verdict") {
+            let prompt = fs::read_to_string(state.join("reader-prompt")).unwrap();
+            assert!(prompt.contains("first answer was unusable:"), "{prompt}");
+            assert!(
+                prompt.contains(if mode == "no-verdict" {
+                    "no verdict line"
+                } else {
+                    "finding missing entry point"
+                }),
+                "{prompt}"
+            );
+            assert!(prompt.contains("End with the line HEAD:"), "{prompt}");
+        }
+        assert_review(state, &review);
+    });
+}
+
+/// Drive the real launch and answer entry point with a configurable transport receipt.
+fn batch_transport_result(mode: &str, assert_review: impl FnOnce(&Path, Result<Review, String>)) {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let base = git(&repo, &["rev-parse", "HEAD"]);
@@ -200,6 +269,12 @@ fn batch_transport(mode: &str, assert_review: impl FnOnce(&Path, &Review)) {
     let mut host = host(root.path(), &run, &repo, &tools);
     host.state = root.path().into();
     host.python_src = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
+    if mode == "pinned" {
+        host.review_override = Some((
+            "fixture-first".into(),
+            "Use the assigned fixture reader".into(),
+        ));
+    }
     // Drop libtest's banner from the transport; preserve the child exit status.
     host.review_cli = vec![
         "/bin/bash".into(),
@@ -229,6 +304,17 @@ fn batch_transport(mode: &str, assert_review: impl FnOnce(&Path, &Review)) {
     );
     actions.claim(&ITEMS.map(str::to_owned)).unwrap();
     let checks = actions.fast_checks(&head).unwrap();
+    if mode == "slow-admission" {
+        fs::write(run.join("vote.json"), json!({"head":head,
+            "review_base":actions.record["review_base"], "deadline":pg_worker_core::run::finalize::now() + 240.0,
+            "unusable":[],"failed_legs":[]}).to_string()).unwrap();
+    }
+    if mode == "expired" {
+        let receipt = json!({"head":head,"review_base":actions.record["review_base"],
+            "deadline":pg_worker_core::run::finalize::now() - 1.0,
+            "launch":{"card_hash":"fixture"},"unusable":[],"failed_legs":[]});
+        fs::write(run.join("vote.json"), receipt.to_string()).unwrap();
+    }
     let log = actions.host.stamp(&head).unwrap().with_extension("log");
     let mut lines = (0..45)
         .map(|line| format!("fast check line {line}\n"))
@@ -242,10 +328,9 @@ fn batch_transport(mode: &str, assert_review: impl FnOnce(&Path, &Review)) {
             scope.spawn(move || finish_unknown_reader(state));
         }
         actions.review(&head, &checks.stamp)
-    })
-    .unwrap();
+    });
     assert!(started.elapsed() < Duration::from_secs(60));
-    assert_review(root.path(), &review);
+    assert_review(root.path(), review);
 }
 
 /// Let several polls observe the live run before publishing its completed answer.
@@ -329,3 +414,6 @@ fn batch_reader_prompt_includes_the_last_forty_log_lines() {
         assert!(!prompt.contains("/fast-checks/"), "{prompt}");
     });
 }
+
+#[path = "native_batch_review_repair_tests.rs"]
+mod repairs;

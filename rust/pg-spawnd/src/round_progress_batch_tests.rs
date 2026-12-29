@@ -251,3 +251,55 @@ fn a_failed_batch_reading_requires_no_verdict() {
         assert!(admit(state, &next).is_err());
     }
 }
+
+/// Admission holds all batch members while an earlier reader can still own processes.
+#[test]
+fn repair_admission_holds_a_batch_with_an_unresolved_reader() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    let initial = admit(state, &card("p:A", json!({}))).ok().unwrap();
+    let mut fields = initial.fields.clone();
+    fields["run_kind"] = json!("native-codex");
+    fields["batch_steps_file"] = json!(state.join("steps.json"));
+    fields["reason"] = json!("batch review wait expired: settled process not confirmed");
+    save_run(state, "run-initial", "p:A", &fields, Status::Failed);
+    drop(initial);
+    let vote = state.join("runs/run-initial/vote.json");
+    let mut receipt = json!({"launch":{"card_hash":"fixture","receipt":{"run_id":"run-reader"}}});
+    let next = card("p:B", json!({"round_cause":"red_ci","failing_checks":1}));
+    save_run(state, "run-reader", "p:A", &json!({}), Status::Failed);
+    let reader_path = state.join("runs/run-reader/record.json");
+    let mut reader = read_json(&reader_path).ok().unwrap();
+    reader["role"] = json!("review");
+    reader["card_hash"] = json!("fixture");
+    reader["ended"] = json!(1.0);
+    reader["survivors"] = json!([123]);
+    std::fs::write(&reader_path, reader.to_string()).unwrap();
+    for launch_receipt in [
+        Value::Null,
+        json!({"run_id":"run-reader","overflow_remote":true}),
+        json!({"run_id":"run-reader"}),
+    ] {
+        receipt["launch"]["receipt"] = launch_receipt;
+        std::fs::write(&vote, receipt.to_string()).unwrap();
+        assert!(admit(state, &next)
+            .err()
+            .unwrap()
+            .into_error_data()
+            .message
+            .starts_with("batch_reader_launch_unresolved"));
+    }
+    let writer_path = state.join("runs/run-initial/record.json");
+    let mut writer = read_json(&writer_path).ok().unwrap();
+    writer["round_void"] = json!(true);
+    std::fs::write(writer_path, writer.to_string()).unwrap();
+    assert!(admit(state, &next)
+        .err()
+        .unwrap()
+        .into_error_data()
+        .message
+        .starts_with("batch_reader_launch_unresolved"));
+    reader["survivors"] = json!([]);
+    std::fs::write(reader_path, reader.to_string()).unwrap();
+    assert_eq!(admit(state, &next).ok().unwrap().fields["writer_round"], 1);
+}

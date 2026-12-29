@@ -174,6 +174,12 @@ pub(crate) fn admit(state: &Path, args: &Args) -> Result<Admission, ToolError> {
         .map_err(|_| refused("round_history_unavailable"))?
         .ok_or_else(|| refused("round_admission_busy"))?;
     let runs = batch_runs(state, batch)?;
+    if runs
+        .iter()
+        .any(|record| crate::native_writer_host::unresolved_batch_reader(state, record))
+    {
+        return Err(refused("batch_reader_launch_unresolved"));
+    }
     let mut initials = runs.iter().filter(|r| r["round_cause"] == INITIAL);
     let has_initial = initials.clone().next().is_some();
     let batched = batched || has_initial;

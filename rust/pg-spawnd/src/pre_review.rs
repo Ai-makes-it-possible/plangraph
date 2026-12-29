@@ -50,15 +50,7 @@ pub(crate) fn finding_lacks_entry_point(line: &str) -> bool {
         {
             return true;
         }
-        if !remark.split_whitespace().any(|word| {
-            let location =
-                word.trim_matches(['`', '*', '(', ')', '[', ']', ',', '.', ';', '"', ':']);
-            location.rsplit_once(':').is_some_and(|(path, line)| {
-                !path.is_empty()
-                    && !line.is_empty()
-                    && line.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        }) {
+        if !crate::review_citation::names_file(remark, &[]) {
             return false;
         }
     } else if !finding_severity(severity) {

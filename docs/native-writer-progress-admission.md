@@ -76,10 +76,14 @@ immutable `runs/<writer-run-id>/round-verdict.json` snapshots. Missing required
 verdicts and invalid, oversized, or mismatched verdicts refuse admission.
 Check-driven fixes may omit the verdict path and contribute zero review
 blockers in that case.
-If a native batch ends after two unusable reader answers or an expired reader
-wait, admission can proceed when the verdict file is absent. The writer round
-still counts toward the cap and is skipped for review progress and HIGH-file
-churn. A saved verdict still goes through the usual validation.
+If a native batch ends after two unusable reader answers or a settled launch
+failure, admission can proceed when the verdict file is absent. The writer
+round still counts toward the cap and is skipped for review progress and
+HIGH-file churn. A saved verdict still goes through the usual validation.
+Admission refuses with `batch_reader_launch_unresolved` while a previous
+writer's single-reader launch has no settled local receipt or a reader may
+still own processes. It checks the previous writer's `vote.json`, including
+for the initial writer before there are numbered fix rounds.
 
 ## Admission and replanning
 

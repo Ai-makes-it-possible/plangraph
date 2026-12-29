@@ -157,16 +157,9 @@ fn python_attempt(record: &Value) -> Option<usize> {
 }
 
 /// Reuse the native Claude witness at the boundary where Rust consumes a Python review.
-pub(crate) fn recover_python_witness(
-    state: &Path,
-    reported: &Value,
-) -> Result<Option<Value>, String> {
-    let (Some(index), Some(id)) = (python_attempt(reported), reported["run_id"].as_str()) else {
-        return Ok(None);
-    };
-    let Ok(directory) = run_dir(state, id) else {
-        return Ok(None);
-    };
+pub(crate) fn recover_python_witness(state: &Path, reported: &Value) -> Option<Value> {
+    let index = python_attempt(reported)?;
+    let directory = run_dir(state, reported["run_id"].as_str()?).ok()?;
     let path = directory.join("record.json");
     let matching = |record: &Value| {
         python_attempt(record) == Some(index)
@@ -181,21 +174,19 @@ pub(crate) fn recover_python_witness(
             .iter()
             .all(|field| reported[*field] == record[*field])
     };
-    let Ok(mut saved) = crate::records::read_record_file(&path) else {
-        return Ok(None);
-    };
+    let mut saved = crate::records::read_record_file(&path).ok()?;
     if !matching(&saved) {
-        return Ok(None);
+        return None;
     }
     let attempt = &saved["attempts"][index];
     if let Some(witness) = crate::checked_run_result::serving_witness(attempt) {
-        return Ok(Some(witness));
+        return Some(witness);
     }
     if [&saved, attempt]
         .iter()
         .any(|row| !row["witness_kind"].is_null() && row["witness_kind"] != "native-claude")
     {
-        return Ok(None);
+        return None;
     }
     // Python retains the final attempt's raw stdout separately from the mixed live log.
     let raw = directory.join("claude-stream.jsonl");
@@ -205,27 +196,34 @@ pub(crate) fn recover_python_witness(
         }
         _ => closed_stream(&raw),
     };
-    let Some(fields) = stream
+    let fields = stream
         .as_deref()
-        .and_then(|stream| native_fields(stream, true))
-    else {
-        return Ok(None);
-    };
+        .and_then(|stream| native_fields(stream, true))?;
     if fields["served_model"] != saved["served_model"] {
-        return Ok(None);
+        return None;
     }
     let before = saved.clone();
     for (field, value) in fields.as_object().unwrap() {
         saved[field] = value.clone();
         saved["attempts"][index][field] = value.clone();
     }
-    lifecycle::publish_recovered(state, &path, &before, &saved)
-        .map_err(|error| error.to_string())?;
-    let saved = crate::records::read_record_file(&path)
-        .map_err(|error| error.into_error_data().message.into_owned())?;
-    Ok(matching(&saved)
-        .then(|| crate::checked_run_result::serving_witness(&saved["attempts"][index]))
-        .flatten())
+    // A busy journal must not turn a validated answer into a failed review.
+    for _ in 0..2 {
+        let publication = lifecycle::publish_recovered(state, &path, &before, &saved);
+        let current = crate::records::read_record_file(&path).ok()?;
+        if !matching(&current) {
+            return None;
+        }
+        if let Some(witness) =
+            crate::checked_run_result::serving_witness(&current["attempts"][index])
+        {
+            return Some(witness);
+        }
+        if publication.is_ok() || current != before {
+            return None;
+        }
+    }
+    crate::checked_run_result::serving_witness(&saved["attempts"][index])
 }
 
 #[cfg(test)]

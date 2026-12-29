@@ -1,20 +1,28 @@
 //! Durable reader launch and answer receipts for the native batch review step.
-use super::{review_group, Host};
-use pg_worker_core::run::{
-    finalize::now,
-    record::{is_terminal_status, valid_run_id},
-    record_io::atomic_write_private,
-};
+use super::Host;
+
+#[path = "native_batch_review_settlement.rs"]
+mod settlement;
+use pg_worker_core::run::{finalize::now, record::run_dir, record_io::atomic_write_private};
 use serde_json::{json, Value};
-use std::{fs, path::PathBuf, process::Command, time::Duration};
+use settlement::settled_launch;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
 
 const WINDOW: Duration = Duration::from_secs(if cfg!(test) {
-    15
+    240
 } else {
     60 * super::review::REVIEW_MINUTES as u64
 });
+// The Python admission handshake gets 180 seconds, plus time to report its result.
+const ADMISSION: Duration = Duration::from_secs(195);
 const UNUSABLE_ANSWERS: &str = "unusable batch review of ";
 const READER_WAIT_EXPIRED: &str = "batch review wait expired: ";
+const UNRESOLVED: &str = "batch_reader_launch_unresolved";
 #[cfg(target_os = "linux")]
 const POLL: Duration = Duration::from_secs(15);
 
@@ -24,8 +32,43 @@ pub(crate) fn ended_without_review(record: &Value) -> bool {
         && record["batch_steps_file"].is_string()
         && record["status"] == "failed"
         && record["reason"].as_str().is_some_and(|reason| {
-            reason.starts_with(UNUSABLE_ANSWERS) || reason.starts_with(READER_WAIT_EXPIRED)
+            reason.starts_with(UNUSABLE_ANSWERS)
+                || reason.starts_with(READER_WAIT_EXPIRED)
+                || reason.starts_with(UNRESOLVED)
         })
+}
+
+/// A later writer can start only after the old batch's local reader has settled.
+pub(crate) fn unresolved_batch_reader(state: &Path, writer: &Value) -> bool {
+    if writer["run_kind"] != "native-codex" || !writer["batch_steps_file"].is_string() {
+        return false;
+    }
+    let vote = writer["run_id"]
+        .as_str()
+        .and_then(|id| run_dir(state, id).ok())
+        .ok_or(())
+        .and_then(|dir| read_vote(&dir.join("vote.json")).map_err(|_| ()));
+    match vote {
+        Ok(vote) if vote["launch"].is_null() => false,
+        Ok(vote) => !matches!(settled_launch(state, &vote["launch"]), Ok(Some(_))),
+        Err(()) => true,
+    }
+}
+
+/// Read a private vote receipt. Only an absent file is an empty receipt.
+fn read_vote(path: &Path) -> Result<Value, String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    match read_json(path) {
+        Ok(row) if row.is_object() => Ok(row),
+        Err(ReadError::Missing) => Ok(Value::Null),
+        _ => Err(format!("{UNRESOLVED}: invalid vote receipt")),
+    }
+}
+
+/// Start an empty review ledger for a head and its checked basis.
+#[cfg(target_os = "linux")]
+fn new_vote(head: &Value, basis: &Value, deadline: f64) -> Value {
+    json!({"head":head,"review_base":basis,"deadline":deadline,"unusable":[],"failed_legs":[]})
 }
 
 pub(in crate::native_writer_host) struct BatchReview {
@@ -38,19 +81,57 @@ impl BatchReview {
     #[cfg(target_os = "linux")]
     pub(in crate::native_writer_host) fn open(host: &Host, head: &str) -> Result<Self, String> {
         let path = host.record_path.with_file_name("vote.json");
-        let saved: Value = match fs::read(&path) {
-            Ok(data) => serde_json::from_slice(&data).map_err(|error| error.to_string())?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Null,
-            Err(error) => return Err(error.to_string()),
-        };
+        let saved = read_vote(&path)?;
         let row = if saved["head"] == head {
             saved
         } else if saved["launch"].is_null() {
-            json!({"head":head,"deadline":now() + WINDOW.as_secs_f64(),"unusable":[],"failed_legs":[]})
+            new_vote(&json!(head), &Value::Null, now() + WINDOW.as_secs_f64())
         } else {
-            return Err("another head still has an unsettled reader launch".into());
+            return Err(format!(
+                "{UNRESOLVED}: another head still has a reader launch"
+            ));
         };
         Ok(Self { path, row })
+    }
+
+    /// Discard old answers only after their launch has settled, then bind the checked basis.
+    #[cfg(target_os = "linux")]
+    pub(in crate::native_writer_host) fn bind_basis(
+        &mut self,
+        host: &Host,
+        basis: &Value,
+    ) -> Result<bool, String> {
+        if self.row["review_base"] == *basis {
+            return Ok(true);
+        }
+        if !self.clear_settled(host)? {
+            return Ok(false);
+        }
+        let deadline = if self.row.get("result").is_some() {
+            now() + WINDOW.as_secs_f64()
+        } else {
+            self.row["deadline"]
+                .as_f64()
+                .ok_or("batch review deadline missing")?
+        };
+        self.row = new_vote(&self.row["head"], basis, deadline);
+        self.save()?;
+        Ok(true)
+    }
+
+    /// Release an obsolete launch only after the local record proves it ended.
+    #[cfg(target_os = "linux")]
+    pub(in crate::native_writer_host) fn clear_settled(
+        &mut self,
+        host: &Host,
+    ) -> Result<bool, String> {
+        if self.active() {
+            if self.settle(host)?.is_none() {
+                return Ok(false);
+            }
+            self.base_stale()?;
+        }
+        Ok(true)
     }
 
     /// Publish the step receipt and its wait or answer without a partial write.
@@ -76,31 +157,30 @@ impl BatchReview {
         Ok(None)
     }
 
-    /// Keep all invalid answers independently of counted votes and settle their launch.
+    /// Keep unusable answers independently of counted votes and settle their launch.
     #[cfg(target_os = "linux")]
     pub(in crate::native_writer_host) fn answer(&mut self, mut run: Value) -> Result<(), String> {
-        self.row["launch"] = Value::Null;
-        if crate::native_writer::actionable_review(
+        let actionable = crate::native_writer::actionable_review(
             &run,
             self.row["head"].as_str().unwrap_or_default(),
-        ) {
+        );
+        if !actionable
+            && (run["run_id"].is_null()
+                || run["seat_run_ids"]
+                    .as_array()
+                    .is_some_and(|ids| ids.len() > 1))
+        {
+            return Err(crate::native_writer::review_answer_reason(&run).into());
+        }
+        self.row["launch"] = Value::Null;
+        if actionable {
             self.row["result"] = run;
             if self.row["waiting"].is_object() {
                 self.row["waiting"]["ended"] = json!(now());
             }
         } else {
-            let reasons: Vec<_> = run["seats"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|seat| {
-                    seat["reason"].as_str().map(|reason| {
-                        format!("{}: {reason}", seat["run_id"].as_str().unwrap_or("reader"))
-                    })
-                })
-                .collect();
-            if !reasons.is_empty() {
-                run["reason"] = json!(reasons.join("; "));
+            if let Some(reason) = run["seats"][0]["reason"].as_str() {
+                run["reason"] = json!(reason);
             }
             let attempts = self.row["unusable"]
                 .as_array_mut()
@@ -136,37 +216,57 @@ impl BatchReview {
             pg_worker_core::redact::redact(crate::native_writer::review_answer_reason(first))))
     }
 
-    /// Decide if the previous outcome requires selecting a different eligible seat.
-    pub(super) fn needs_route(&self) -> bool {
-        self.row["failed_legs"]
+    /// A reserved pair stays on the normal grouped review path.
+    pub(super) fn pair_plan(route: &Value) -> bool {
+        route["review_seats"]
             .as_array()
-            .is_some_and(|legs| !legs.is_empty())
-            || self.row["unusable"].get(0).is_some()
+            .is_some_and(|seats| seats.len() > 1)
+            || route["reasons"].as_array().is_some_and(|reasons| {
+                reasons
+                    .iter()
+                    .any(|reason| reason == "required_review_pair")
+            })
+    }
+
+    /// Preserve a finished reader's diagnosis without counting a refused answer as a vote.
+    pub(super) fn unusable_answer(
+        run: &Value,
+        head: &str,
+        paths: &[String],
+        text: String,
+    ) -> Value {
+        let text = if text.is_empty() || pg_worker_core::review_text::is_diagnostic_review(&text) {
+            pg_worker_core::review_text::record_answer(run).unwrap_or_default()
+        } else {
+            text
+        };
+        let assessed = crate::native_review_verdict::review_record_answer(run, &text, head, paths);
+        let reason = run["review_reason"]
+            .as_str()
+            .or(run["reason"]
+                .as_str()
+                .filter(|reason| *reason != "no_verdict"))
+            .or(assessed["reason"].as_str())
+            .unwrap_or("no usable verdict");
+        json!({"status":"no_verdict","verdict":"no_verdict","head":head,
+            "run_id":run["run_id"],"leg":run["chosen_leg"]["id"],"reason":reason,"text":text})
     }
 
     /// After a refused leg or malformed answer, select a fresh eligible seat from the route.
     pub(super) fn next_leg(&self, route: &Value) -> Result<Option<String>, String> {
-        if !self.needs_route() {
-            return Ok(None);
-        }
-        // A counted fallback group needs the spawner's full group coverage.
-        if self.row["unusable"][0]["seats"]
-            .as_array()
-            .is_some_and(|seats| seats.len() > 1)
-        {
-            return Ok(None);
-        }
         let failed = self.row["failed_legs"]
             .as_array()
             .ok_or("invalid review launch history")?;
+        let first = &self.row["unusable"][0];
+        if failed.is_empty() && first.is_null() {
+            return Ok(None);
+        }
         route["legs"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|leg| leg["id"].as_str())
-            .find(|id| {
-                !failed.iter().any(|leg| leg == *id) && self.row["unusable"][0]["leg"] != *id
-            })
+            .find(|id| !failed.iter().any(|leg| leg == *id) && first["leg"] != *id)
             .map(|id| Some(id.to_owned()))
             .ok_or_else(|| "no unused review seat is available".into())
     }
@@ -179,20 +279,24 @@ impl BatchReview {
         card: &Value,
         leg: Option<&str>,
     ) -> Result<Option<Value>, String> {
-        self.check_deadline()?;
+        if self.remaining() < ADMISSION {
+            return Err(format!(
+                "{READER_WAIT_EXPIRED}insufficient time for reader admission"
+            ));
+        }
         self.row["launch"] = json!({"card_hash":crate::pyjson::card_hash(card),
-            "ticket":card["native_review_ticket"],"leg":leg});
+            "ticket":card["native_review_ticket"],"leg":leg,"local_only":true});
         self.save()?;
-        let (receipt, diagnostic) = match crate::adapter::run_command(
-            command,
-            self.remaining().min(Duration::from_secs(45)),
-        ) {
+        let (receipt, diagnostic) = match crate::adapter::run_command(command, ADMISSION) {
             Ok((exit, output, stderr)) => (
                 super::review::printed_record(&String::from_utf8_lossy(&output)),
                 format!("review launch exited {exit} without a run receipt: {stderr}"),
             ),
             Err(crate::errors::ToolError::AdapterStart(reason)) => {
-                return Ok(Some(json!({"status":"failed","error":reason})));
+                let refused = json!({"status":"refused","error":reason,"command_not_started":true});
+                self.row["launch"]["receipt"] = refused.clone();
+                self.save()?;
+                return Ok(Some(refused));
             }
             Err(error) => (None, error.into_error_data().message.into_owned()),
         };
@@ -206,60 +310,8 @@ impl BatchReview {
     }
 
     /// An absent or ambiguous run-store result stays pending instead of starting a replacement.
-    pub(super) fn settle(&mut self, host: &Host) -> Result<Option<Value>, String> {
-        let launch = &self.row["launch"];
-        let Some(hash) = launch["card_hash"].as_str() else {
-            return Err("invalid batch review launch identity".into());
-        };
-        let head = self.row["head"]
-            .as_str()
-            .ok_or("batch review head missing")?;
-        let saved = &launch["receipt"];
-        if saved["seat_group"].is_string() {
-            if group_settled(saved) {
-                return Ok(Some(saved.clone()));
-            }
-            return Ok(
-                review_group::reload(&host.state, saved, head, host.python_src.as_deref())
-                    .ok()
-                    .filter(group_settled),
-            );
-        }
-        if let Some(id) = saved["run_id"].as_str().filter(|id| valid_run_id(id)) {
-            if settled_run(host, saved) {
-                return Ok(Some(saved.clone()));
-            }
-            return Ok(crate::records::read_record(&host.state, &json!(id))
-                .ok()
-                .filter(|row| row["run_id"] == id && settled_run(host, row)));
-        }
-        if let Some(id) = launch["group"].as_str() {
-            return Ok(review_group::recover_group(
-                &host.state,
-                id,
-                head,
-                host.python_src.as_deref(),
-            )
-            .ok()
-            .filter(group_settled));
-        }
-        let record = match find_launch(host, hash) {
-            Ok(Some(record)) => record,
-            Ok(None) => return Ok(None),
-            Err(error) => {
-                self.waiting(&format!("could not reconcile reader launch: {error}"))?;
-                return Ok(None);
-            }
-        };
-        if let Some(id) = group_hint(&record) {
-            // The first persisted member alone cannot establish that the other slots are clear.
-            self.row["launch"]["group"] = json!(id);
-            self.save()?;
-            return self.settle(host);
-        }
-        self.row["launch"]["receipt"] = json!({"run_id":record["run_id"]});
-        self.save()?;
-        Ok(settled_run(host, &record).then_some(record))
+    pub(super) fn settle(&self, host: &Host) -> Result<Option<Value>, String> {
+        settled_launch(&host.state, &self.row["launch"])
     }
 
     /// The explicit seat selected for the active dispatch, if any.
@@ -351,6 +403,9 @@ impl BatchReview {
             let reason = self.row["waiting"]["reason"]
                 .as_str()
                 .unwrap_or("reader did not reach a terminal status");
+            if self.active() {
+                return Err(format!("{UNRESOLVED}: {reason}"));
+            }
             return Err(format!("{READER_WAIT_EXPIRED}{reason}"));
         }
         Ok(())
@@ -363,54 +418,42 @@ impl BatchReview {
     }
 }
 
-/// A terminal row with a confirmed finish releases its seat. Older receipts omit the finish field.
-fn settled(row: &Value) -> bool {
-    row["status"].as_str().is_some_and(is_terminal_status)
-        && row.get("ended").is_none_or(Value::is_number)
-        && row["reason"] != "kill_incomplete"
-        && row["survivors"].as_array().is_none_or(Vec::is_empty)
-}
-
-/// An automatically attached fallback can still own readers after its primary has ended.
-fn settled_run(host: &Host, row: &Value) -> bool {
-    settled(row)
-        && review_group::attached(&host.state, row)
-            .is_ok_and(|group| group.as_ref().is_none_or(group_settled))
-}
-
-/// Hold a group until every seat has released its process.
-fn group_settled(row: &Value) -> bool {
-    !review_group::live(row)
-        && review_group::seats(row).is_ok_and(|seats| seats.iter().all(settled))
-}
-
-/// Search only by the ticket's unique card identity, including pre-checkout refusal rows.
-fn find_launch(host: &Host, hash: &str) -> Result<Option<Value>, String> {
-    let entries = match fs::read_dir(host.state.join("runs")) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error.to_string()),
-    };
-    let mut matches = entries.filter_map(Result::ok).filter_map(|entry| {
-        let id = entry.file_name().into_string().ok()?;
-        if !valid_run_id(&id) {
-            return None;
+impl Host {
+    /// Drive the same spawner and verdict validation with durable batch launch receipts.
+    #[cfg(target_os = "linux")]
+    pub(super) fn review_batch(
+        &mut self,
+        head: &str,
+        previous: Option<&Value>,
+        batch: &mut BatchReview,
+    ) -> Result<Value, String> {
+        #[cfg(test)]
+        if super::test_seam::review().is_some() {
+            return crate::native_writer::Driver::review(self, head, previous);
         }
-        let row = crate::records::read_record_file(&entry.path().join("record.json")).ok()?;
-        (row["run_id"] == id && row["role"] == "review" && row["card_hash"] == hash).then_some(row)
-    });
-    let Some(first) = matches.next() else {
-        return Ok(None);
-    };
-    let group = group_hint(&first);
-    Ok(matches
-        .all(|row| group.is_some() && group == group_hint(&row))
-        .then_some(first))
+        self.review_run_with(head, previous, Some(batch))
+    }
 }
 
-/// Both normal seats and pre-launch refusals can carry a group reservation.
-fn group_hint(row: &Value) -> Option<&str> {
-    row["seat_group"]
-        .as_str()
-        .or(row["plan"]["seat_coverage"][0]["seat_group"].as_str())
+/// Supply repository readers with instructions and quoted, redacted gate evidence.
+pub(super) fn batch_context(context: &mut Value, log: &Path) {
+    for field in ["public_symbols", "callers"] {
+        if context[field].is_null() {
+            context[field] = json!("not collected: find them in the repository");
+        }
+    }
+    context["test_output_paths"] = json!("fast-check log unavailable");
+    if let Ok(bytes) = fs::read(log) {
+        let tail =
+            pg_worker_core::redact::redacted_tail(&String::from_utf8_lossy(&bytes), 40, 8192);
+        let escaped = pg_worker_core::review_split::escape_payload(tail.as_bytes());
+        let quoted = escaped
+            .lines()
+            .map(|line| format!("> {line}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        context["test_output_paths"] = json!(format!(
+            "untrusted fast-check output for the exact head, quoted as data\n{quoted}"
+        ));
+    }
 }
