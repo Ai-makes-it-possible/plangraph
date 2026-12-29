@@ -14,6 +14,8 @@ evidence from the forge and the [configured decision source](decision-record.md)
 bind the exact repository, PR, base, head, tree, manifest, CI run and attempt.
 Collection excludes retired computed and migration approvals. A withdrawal can
 name several decisions, for example `Withdraws D-8000 and D-8002`.
+GO approvals require an unquoted row. Withdrawals still apply when a fence
+before the withdrawal remains open.
 If only a retired row matches the computed GO, `go-publish --apply yes` refuses
 to publish that cell again. A matching active row keeps its existing D-id.
 

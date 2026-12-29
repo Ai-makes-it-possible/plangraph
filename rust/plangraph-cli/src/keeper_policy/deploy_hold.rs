@@ -6,7 +6,7 @@
 //! this reader fetches and writes nothing and has no effect on merge-to-done.
 use crate::deploy_manifest::retired_unit;
 use chrono::NaiveDate;
-use pg_worker_core::{hosts::HostRegistry, review_split::unquoted_lines};
+use pg_worker_core::{hosts::HostRegistry, review_split::unquoted_lines_including_unclosed_fence};
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -58,10 +58,10 @@ struct Row<'a> {
     tabled: bool,
 }
 
-/// Decision rows outside fenced and indented code. A table ends at the first line that is not a
-/// row of it, and its header ends with it.
+/// Decision rows for holds and retirements, including rows in an unclosed fence.
+/// A table ends at the first line that is not a row of it, and its header ends with it.
 fn rows(text: &str) -> Vec<Row<'_>> {
-    let mut prose = unquoted_lines(text).peekable();
+    let mut prose = unquoted_lines_including_unclosed_fence(text).peekable();
     let mut columns = None;
     let mut rows = Vec::new();
     for line in text.lines() {
@@ -115,7 +115,7 @@ pub(crate) fn retirement_targets(cell: &str) -> impl Iterator<Item = &str> {
         .flat_map(move |ids| number.find_iter(ids.as_str()).map(|id| id.as_str()))
 }
 
-/// Resolve retirement against the decision cells outside code blocks in this document.
+/// Resolve retirement against decision cells, including those in an unclosed fence.
 pub(crate) fn retired_ids(text: &str) -> BTreeSet<u64> {
     retirements(text).map(|(target, _)| target).collect()
 }

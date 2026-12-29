@@ -299,22 +299,42 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// Yield review lines outside Markdown fences and block quotes.
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
-    let mut fence: Option<(char, usize)> = None;
-    text.lines().filter(move |raw| {
-        if let Some((ch, min_len)) = fence {
-            let trimmed = raw.trim_end_matches([' ', '\t']);
-            if let Some((c, len)) = fence_marker(trimmed) {
-                if c == ch && len >= min_len && trimmed.trim_start().chars().all(|x| x == ch) {
-                    fence = None;
+    lines_outside_fences(text, false)
+}
+
+/// Include the body of an unclosed fence when looking for withdrawals and holds.
+pub fn unquoted_lines_including_unclosed_fence(text: &str) -> impl Iterator<Item = &str> {
+    lines_outside_fences(text, true)
+}
+
+/// A fence quotes its body for restrictions only if a matching delimiter closes it.
+fn lines_outside_fences(text: &str, include_unclosed: bool) -> impl Iterator<Item = &str> {
+    let mut lines = text.lines();
+    let mut unclosed = false;
+    std::iter::from_fn(move || {
+        while let Some(line) = lines.next() {
+            if let Some((ch, min_len)) = fence_marker(line) {
+                if !unclosed {
+                    let mut tail = lines.clone();
+                    let closed = tail.any(|candidate| {
+                        let trimmed = candidate.trim_end_matches([' ', '\t']);
+                        fence_marker(trimmed).is_some_and(|(marker, len)| {
+                            marker == ch
+                                && len >= min_len
+                                && trimmed.trim_start().chars().all(|c| c == ch)
+                        })
+                    });
+                    if closed || !include_unclosed {
+                        lines = tail;
+                    } else {
+                        unclosed = true;
+                    }
                 }
+            } else if !line.trim_start().starts_with('>') {
+                return Some(line);
             }
-            return false;
         }
-        if let Some(marker) = fence_marker(raw) {
-            fence = Some(marker);
-            return false;
-        }
-        !raw.trim_start().starts_with('>')
+        None
     })
 }
 

@@ -1,2 +1,3 @@
 - Check spawn-base waivers against the configured decision source and refuse withdrawn rows with a diagnostic.
 - Report retiring decisions alongside selected decision text on stderr, share ID and fence handling with spawn-base checks, and retain fast-forward-only GO publication.
+- Keep withdrawals and deploy holds visible in an unclosed fence and require permissions to appear outside fences.

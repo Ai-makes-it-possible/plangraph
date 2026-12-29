@@ -6,6 +6,7 @@ mod repo;
 use crate::land::finish::data::{self, DataRow, Publication};
 use crate::land::finish::{Host, RealHost};
 use crate::land::finish_row::{self as rows, DECISIONS_LOG};
+use pg_worker_core::review_split::unquoted_lines;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -85,19 +86,11 @@ pub(crate) fn one_line(label: &str, value: &str, go: bool) -> Result<(), String>
     Ok(())
 }
 
-/// The lines of the log that record D-`id`, outside code fences.
+/// The unquoted lines of the log that record D-`id`.
 fn recorded(log: &str, id: u64) -> Vec<&str> {
     let start = format!("| D-{id} |");
-    let mut fenced = false;
-    log.lines()
-        .filter(|line| {
-            let text = line.trim_start_matches(' ');
-            if line.len() - text.len() <= 3 && (text.starts_with("```") || text.starts_with("~~~"))
-            {
-                fenced = !fenced;
-            }
-            !fenced && line.starts_with(&start)
-        })
+    unquoted_lines(log)
+        .filter(|line| line.starts_with(&start))
         .collect()
 }
 

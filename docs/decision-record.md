@@ -14,12 +14,17 @@ from the Keeper and accepts `--data-repo` for compatibility.
 
 Pass IDs, such as `D-209`, to print only those rows, once each in document order.
 ID matching ignores leading zeros and compares letter suffixes exactly. The
-output preserves the original row bytes and line endings. For a requested row
-that has been withdrawn or superseded, stderr names the row and the retiring
-decision while stdout still includes the requested row. A missing or ambiguous
-ID, a partial document or an unavailable source fails with a diagnostic and
-empty stdout. Use the relevant GO or waiver
-gate to check whether a row still authorizes an action.
+output preserves the original row bytes and line endings. Stderr warns about
+retirement for numeric IDs when a later decision uses `Supersedes`, `Corrects`,
+`Withdraws` or `Replaces` followed by the ID, or when the selected row opens with
+the corresponding `… by D-ID` form. A missing or ambiguous ID, a partial document
+or an unavailable source fails with a diagnostic and empty stdout. A row can
+be inactive even when stderr is silent. Use the relevant GO or waiver gate to
+check whether a row still authorizes an action.
+
+Permissions require a row outside fences. Retirement still applies inside an
+unclosed fence, including one whose apparent closing marker has the wrong
+character, is too short or has trailing text.
 
 ## Check a spawn-base waiver
 
@@ -53,8 +58,8 @@ With the default `log` source, one row `| D-N | project | text | by | why |` bec
 
 The values are refused, never escaped (exit 2): each is one line without `|`, `GO-KEYS` or
 `NO GO`; `--project` matches `[A-Za-z0-9._-]{1,64}`; `--why` may be empty. GO rows are
-written by the landing commands only. A row the readers of the log would not count, for
-example one inside a code fence, is refused before an id is taken.
+written by the landing commands only. Before reserving an ID, the writer verifies
+that exactly one row with the requested cells will appear outside fences.
 
 ## Ids and repeated calls with the log source
 

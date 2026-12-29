@@ -198,6 +198,16 @@ fn log_computed_go_refuses_withdrawal_list_receipt() {
     );
     let correction = format!("{log}\n{}", rows::table_row(45, "name", &cell));
     assert_eq!(readback(&correction, "name", &cell, &e).unwrap(), Some(45));
+
+    let malformed = format!("{row}\n~~~\n```\n| D-44 | name | Withdraws D-42 |\n");
+    assert_eq!(
+        readback(&malformed, "name", &cell, &e).unwrap_err(),
+        "D-42 is withdrawn or superseded"
+    );
+    assert_eq!(
+        readback(&format!("~~~\n```\n{row}"), "name", &cell, &e).unwrap(),
+        None
+    );
 }
 
 /// A moved decisions tip gets a fresh branch even if it allocated no new decision ID.

@@ -249,6 +249,25 @@ fn decision_hold_binds_exact_pair_and_never_proves_live() {
     )));
 }
 
+/// A hold in a well-formed table still counts when the preceding fence never closes.
+#[test]
+fn decision_hold_fails_closed_on_unclosed_fences() {
+    let active = book(&row(10, &format!("Deploy-Hold: host={KEEPER} unit={UNIT}")));
+    for fence in ["~~~\n", "~~~\n```\n", "````\n```\n", "```\n``` text\n"] {
+        assert!(
+            matches!(
+                read_text(&format!("{fence}{active}"), KEEPER, UNIT),
+                Disposition::Held(hold) if hold.decision == "D-10"
+            ),
+            "{fence:?}"
+        );
+    }
+    assert_eq!(
+        read_text(&format!("~~~\n```\n{active}~~~\n"), KEEPER, UNIT),
+        Disposition::NotHeld
+    );
+}
+
 #[test]
 fn decision_hold_and_local_owner_hold_have_distinct_readback() {
     let today = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();

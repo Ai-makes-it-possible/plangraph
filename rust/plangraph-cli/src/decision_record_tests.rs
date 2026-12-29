@@ -281,17 +281,22 @@ fn two_calls_at_once_get_two_ids_and_both_rows_land() {
     assert_eq!(fixture.rows("old row").len(), 1);
 }
 
+/// A new decision must be outside quoted or ambiguously fenced text before reserving its ID.
 #[test]
 fn a_refused_row_is_not_published() {
-    // The only table of this log sits in a code fence, where no reader counts a row.
-    let fixture = Fixture::new("# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n");
-    let mut host = fixture.host();
-    let (code, line) = record(&fixture.request("first"), &mut host);
-    assert_eq!(code, 1, "{line}");
-    assert!(line.contains("readers"), "{line}");
-    assert_eq!(fixture.refs("refs/decision-ids"), "");
-    assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
-    assert!(host.pulls.lock().unwrap().all.is_empty());
+    for log in [
+        "# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n",
+        "# Decisions log\n\n~~~\n```\n| id | a |\n|---|---|\n",
+    ] {
+        let fixture = Fixture::new(log);
+        let mut host = fixture.host();
+        let (code, line) = record(&fixture.request("first"), &mut host);
+        assert_eq!(code, 1, "{line}");
+        assert!(line.contains("readers"), "{line}");
+        assert_eq!(fixture.refs("refs/decision-ids"), "");
+        assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
+        assert!(host.pulls.lock().unwrap().all.is_empty());
+    }
 }
 
 #[test]

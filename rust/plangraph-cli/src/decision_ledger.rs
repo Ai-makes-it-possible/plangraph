@@ -1,6 +1,7 @@
 //! Select an authority for decisions and transfer the protected log through the Keeper.
 pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets, retirements};
 use crate::{keeper_events::Client, land::finish_row};
+use pg_worker_core::review_split::unquoted_lines;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -196,12 +197,12 @@ fn document_text(response: &Value, profile: &str) -> Result<String, String> {
         .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))
 }
 
-/// Preserve document order while removing withdrawn and superseded decision rows.
+/// Preserve document order while skipping quoted and retired decision rows.
 pub(crate) fn active_lines<'a>(
     text: &'a str,
     retired: &'a BTreeSet<u64>,
 ) -> impl Iterator<Item = &'a str> {
-    text.lines().filter(|line| {
+    unquoted_lines(text).filter(|line| {
         row_cells(line)
             .and_then(|(id, _)| id.parse().ok())
             .is_none_or(|id| !retired.contains(&id))

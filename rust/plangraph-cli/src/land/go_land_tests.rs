@@ -47,6 +47,31 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
     );
 }
 
+/// A malformed fence can record a withdrawal but cannot authorize a migration GO.
+#[test]
+fn keeper_migration_go_fails_closed_on_unclosed_fences() {
+    let evidence = green();
+    let head = "b".repeat(40);
+    let approval = format!(
+        "| D-40 | name | GO #45 GO-HEAD {head}; MIGRATION {}; GO-KEYS [name:ITEM] | router | |\n",
+        evidence.keeper_schema.head
+    );
+    let withdrawal = "| D-41 | name | Withdraws D-40 | router | |\n";
+    let router_gos = ["D-40".to_owned()].into();
+    let select =
+        |text: &str| super::go_land::ledger_migration_row(text, &router_gos, &evidence, 45, &head);
+
+    for fence in ["~~~\n", "~~~\n```\n", "````\n```\n", "```\n``` text\n"] {
+        let error = select(&format!("{approval}{fence}{withdrawal}")).unwrap_err();
+        assert!(error.contains("bound to the batch PR and head"), "{error}");
+        assert!(select(&format!("{fence}{approval}")).is_err());
+    }
+    assert_eq!(
+        select(&format!("{approval}~~~\n```\n{withdrawal}~~~\n")).unwrap(),
+        approval.trim_end()
+    );
+}
+
 /// A legacy GO and a computed GO for another test attempt cannot authorize a landing.
 #[test]
 fn scheduled_landing_requires_the_computed_go_for_the_exact_tested_candidate() {

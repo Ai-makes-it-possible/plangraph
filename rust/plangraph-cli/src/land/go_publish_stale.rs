@@ -1,6 +1,7 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
 use crate::decision_ledger::retired_ids;
+use pg_worker_core::review_split::unquoted_lines;
 use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
@@ -209,7 +210,7 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     assert!(!owns_row("", &row, 42, &foreign));
 }
 
-/// Reuse an active matching row and refuse to publish an identical retired GO.
+/// Reuse an unquoted active row and refuse to publish an identical retired GO.
 pub(super) fn readback(
     text: &str,
     project: &str,
@@ -219,7 +220,11 @@ pub(super) fn readback(
     let mut found = None;
     let mut withdrawn = None;
     let retired = retired_ids(text);
+    let mut prose = unquoted_lines(text).peekable();
     for line in text.lines() {
+        let unquoted = prose
+            .next_if(|next| next.as_ptr() == line.as_ptr())
+            .is_some();
         let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
@@ -234,6 +239,9 @@ pub(super) fn readback(
             .ok_or("go-publish: invalid decision ID")?;
         if retired.contains(&number) {
             withdrawn.get_or_insert(number);
+            continue;
+        }
+        if !unquoted {
             continue;
         }
         if found.replace(number).is_some()
