@@ -45,8 +45,10 @@ including the invalid record when the collector can identify it. Stale or
 unreachable load readings supply no load or rank.
 The report includes `observation_error` when the collector could not use a
 sample and `state_disk_free_bytes` when it measured the state filesystem and
-readiness passed. These fields may be absent from older evidence. Work and
-build headroom still use the host-ready report for their respective mounts.
+readiness passed. State and build headroom expire with the original readiness
+timestamp, even while CPU and memory readings are still current. Work and build
+headroom use the host-ready report for their respective mounts. These observation
+fields may be absent from older evidence.
 When several names identify the same host, fractional seconds determine which
 readiness measurement is newest. Only single-component names are used to open
 readiness and fleet files.

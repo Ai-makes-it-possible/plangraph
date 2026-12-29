@@ -150,6 +150,11 @@ fn evaluate(
     let candidates: BTreeMap<_, _> = request.hosts.iter().map(|host| {
         let current = (host.reachable && admission::reading_age(request.now, host.ts).is_ok())
             .then_some(host);
+        let disk_current = current.filter(|host| {
+            host.readiness_refusal.is_none() && host.capabilities.as_ref().is_some_and(|ready| {
+                admission::host_ready_age(request.now, ready.checked_at).is_ok()
+            })
+        });
         let load = current.and_then(|host| CpuHeadroom::new(host.load1, host.cpus.unwrap_or_default() as u64, None))
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
@@ -163,8 +168,8 @@ fn evaluate(
             });
         (host_id(&host.host, known), json!({
             "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
-            "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
-            "state_disk_free_bytes":current.and_then(|host| host.state_disk_free_bytes),
+            "build_free_bytes":disk_current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
+            "state_disk_free_bytes":disk_current.and_then(|host| host.state_disk_free_bytes),
             "observation_error":host.observation_error,
             "rank":rank,"refusal":refusal
         }))

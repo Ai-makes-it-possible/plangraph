@@ -384,7 +384,7 @@ esac
     assert!(legacy["state_disk_free_bytes"].is_null());
     assert_eq!(legacy["work_free_bytes"], healthy["work_free_bytes"]);
     assert_eq!(legacy["mem_available_mb"], healthy["mem_available_mb"]);
-
+    fixtures::assert_peer_diagnostics(&peer_path, &legacy_peer, peer_reading);
     // A local publication failure still writes the outage and is visible to systemd.
     registry["hosts"].as_array_mut().unwrap().truncate(1);
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();

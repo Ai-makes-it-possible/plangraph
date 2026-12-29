@@ -37,4 +37,6 @@ unavailable disk measurements carry no state filesystem size.
 A readiness refusal retains its original reason and leaves disk headroom absent.
 When the collector receives an unavailable or stale observation, it records an
 `observation_error` and publishes no resource measurements for that host.
+Peer snapshot errors distinguish invalid JSON from fields that fail the expected
+schema and report a structural location without including payload values.
 Observations retain their measurement times through same-minute reuse and peer collection.

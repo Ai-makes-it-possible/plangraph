@@ -27,9 +27,19 @@ pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
 
 /// Measure the local host once and publish the reading without waiting for any peer.
 pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
+    collect_local_with(registry, state, disk_space)
+}
+
+/// Store the probe and both disk readings from a single measurement of the snapshot directory.
+fn collect_local_with(
+    registry: &HostRegistry,
+    state: &Path,
+    measure_disk: impl FnOnce(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Snapshot> {
     let host = registry.self_host();
     let path = snapshot_path(host);
-    ensure_private_dir(path.parent().expect("snapshot parent"))?;
+    let dir = path.parent().expect("snapshot parent");
+    ensure_private_dir(dir)?;
     let _guard = crate::lockfile::try_lock(&path.with_extension("lock"))
         .map_err(io::Error::other)?
         .ok_or_else(|| {
@@ -57,9 +67,7 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapsh
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let disk = disk_space(path.parent().expect("snapshot parent"))
-        .and_then(DiskSpace::validate)
-        .ok();
+    let disk = measure_disk(dir).and_then(DiskSpace::validate).ok();
     let observation = Observation {
         probe,
         swap_in_pages_per_s,
@@ -83,6 +91,56 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapsh
     };
     atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
     Ok(row)
+}
+
+/// Read the configured filesystem once and retain its exact values in both fleet projections.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn publishes_disk_measurement_from_snapshot_directory() {
+    use super::{publish, Readiness};
+    use serde_json::json;
+    let scratch = tempfile::tempdir().unwrap();
+    let state = scratch.path().join("state");
+    let snapshot = scratch.path().join("snapshot");
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern","hosts":[{
+            "id":"fern","aliases":[],"transport":"local","os":"linux","roles":["implement"],
+            "state_dir":snapshot,"caps":{"max_runs":4,"max_writers":4,"max_seats":0,
+            "max_sessions":1,"mem_floor_mb":1024},"warmup":{"warmup_s":1,"ramp_mb":{}},
+            "session_mb":1,"repos":{}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    publish(
+        &state,
+        &registry,
+        super::now,
+        |_| {
+            collect_local_with(&registry, &state, |dir| {
+                assert_eq!(dir, snapshot.join("fleet"));
+                Ok(DiskSpace {
+                    free: 37,
+                    total: 80,
+                })
+            })
+        },
+        |_| {
+            Ok(Readiness {
+                capabilities: serde_json::from_value(json!({"checked_at": super::now()})).unwrap(),
+                work_free_bytes: None,
+                cargo_free_bytes: None,
+            })
+        },
+    )
+    .unwrap();
+    let local = read_json(&snapshot.join("fleet/local.json")).unwrap();
+    let request = read_json(&state.join("placement-shadow/implement.json")).unwrap();
+    let history = crate::fleet_series::read(&state.join("fleet/fern.ndjson")).unwrap();
+    assert_eq!(local["state_disk_free_bytes"], 37);
+    assert_eq!(request["hosts"][0]["state_disk_free_bytes"], 37);
+    assert_eq!(local["disk_pct"], 53.75);
+    assert_eq!(history[0].disk_pct, Some(53.75));
 }
 
 #[derive(Default)]
