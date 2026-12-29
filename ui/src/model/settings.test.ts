@@ -83,6 +83,17 @@ describe("the page Settings", () => {
     expect(state({ in_force: "no", running: "2" })).toBe("Differs on alpha: the service runs with 2")
   })
 
+  test("describes registry limits as readings from the computer", () => {
+    const setting = (over: Record<string, unknown> = {}) =>
+      read([row({ registry: true, seen_on: "alpha", ...over })]).settings[0]!
+    expect(stateOf(setting(), NOW)).toBe("Read by this computer (alpha)")
+    expect(stateOf(setting({ in_force: "no", running: "2" }), NOW)).toBe("Differs on alpha: this computer read 2")
+    expect(stateOf(setting({ in_force: "unknown", running: null }), NOW)).toContain("Not known")
+    const wish = { seq: 17, value: 3, at: "2030-01-02T11:58:00Z", unreadable: false }
+    expect(wishState(setting(), wish, undefined)).toBe("Read by this computer")
+    expect(wishState(setting({ in_force: "unknown" }), wish, undefined)).toBe("Saved")
+  })
+
   test("the source edit and even a matching stale report leave a proposal waiting", () => {
     const wish = { seq: 17, value: 4, at: "2030-01-02T12:00:00Z", unreadable: false }
     const pull = { seq: 17, state: "waiting" as const, target: 4, link: null, reason: null }

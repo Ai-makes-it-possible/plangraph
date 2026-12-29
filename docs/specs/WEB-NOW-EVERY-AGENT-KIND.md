@@ -20,9 +20,11 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ## Call paths
 
-`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`. The scan reads the start time again after reading the command line and discards the process if either start-time read fails or the start times differ.
+`pg-spawnd agents-view` calls `agent_view.rs::execute`, which scans processes and passes them to `agent_view_inventory.rs::local`. The scan checks each agent's start time after the command line and again after reading its folder, input and environment. A recycled PID supplies no details to the earlier agent.
 
-The inventory can attach a Claude worker to its job by matching both the PID and start time from the job's daemon roster entry or from the job record, trying the roster pair first. The worker supplies process details to the job row and counts there once. Two jobs with different matching workers get distinct rows even if they share a session ID. Session joins still use the original record liveness result. A missing or unreadable worker supplies no scan evidence about the job's state.
+The collector reads all records before assigning rows. It pairs Claude workers with jobs by exact PID and start time. Direct roster keys take priority, followed by unique roster session matches and then job-record identities. Each worker and job can be paired once. If the roster probe confirms that a scanned worker has exited or the PID has been reused, the older scan is discarded.
+
+A run or session record that identifies a paired worker uses that worker's job, even without a shared session ID. Otherwise records can share a row by session. Two jobs with distinct workers get separate rows even when they share a session. The row keeps the run's name and item, and the owning job and worker supply its state, wait, parent, folder and model. The scan supplies running time when the merged row has no record timestamp. A standalone job uses its job ID for the row digest on every scan.
 
 A hand-started agent on a batch writer branch is counted as a writer. If its arguments and stdin supply no item, the collector reads the checkout's structured `BRIEF.md` assignment before falling back to the branch name.
 
@@ -38,7 +40,7 @@ A row holds program, model, item key, start, the last name of the folder, and a 
 
 `agent_view_processes_tests.rs` on a made process tree through `agent_view_inventory.rs::local`: one row per agent for claude, codex, opencode, gemini with and without a record; helpers and servers give no row; a secret in an argument is not published. `ui/tests/now.spec.ts`: the hand-started row and the count of places taken by hand. All fail on the base.
 
-`agent_view_job_tests.rs` covers matching from the roster and the job record, a reused PID, two workers of a shared session, a finished job with a live worker, and collection with an absent roster or a failed or partial scan. The process tests also simulate a PID being reused during the command-line read.
+`agent_view_job_tests.rs` covers matching from the roster and the job record, a reused PID, two workers of a shared session, a finished job with a live worker, and collection with an absent roster or a failed or partial scan. The process tests simulate PID reuse during the command-line and environment reads. The job ordering tests reverse the input order and check row ownership and relationships.
 
 ## Non-goals
 

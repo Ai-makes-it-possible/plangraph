@@ -2,8 +2,10 @@
 //! of running it.
 use super::agent_view_journal::keep;
 use super::agent_view_projection::unavailable;
-use super::agent_view_remote::{dated, quote, response};
+use super::agent_view_remote::{dated, quote, response_with_registry};
 use pg_worker_core::host_command::{self, wsl_exec};
+use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::settings_receipt::SSH_OPTION;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read, Write},
@@ -23,14 +25,19 @@ pub(super) type Note = Option<(String, String)>;
 /// a Windows SSH server (`wsl_distro`) has no POSIX shell there: as for the status probes,
 /// `wsl.exe --exec` starts the step runner of the guest, which takes the directory, the
 /// environment file and the arguments as a JSON plan. Any other host gets one shell line.
-fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command, Option<String>)> {
+fn request(
+    ssh: &str,
+    config: &Value,
+    timeout: Duration,
+    receipts: bool,
+) -> io::Result<(Command, Option<String>)> {
     let Some(src) = config["spawner_src"].as_str() else {
         return Err(io::Error::other("no spawner_src"));
     };
     let env_file = config["env_file"].as_str();
     let state = config["state_dir"].as_str().filter(|s| !s.is_empty());
     // The other host keeps its measurement within the time that this collector waits.
-    let waits = timeout.as_secs().to_string();
+    let waits = timeout.as_secs().max(1).to_string();
     let mut command = host_command::ssh(ssh)?;
     if config["wsl_distro"].is_null() {
         let mut line = format!("cd {} && ", quote(src));
@@ -39,6 +46,10 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
         }
         line += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={waits} ");
         line += "pg-spawnd agents-view --json --local";
+        if receipts {
+            line += " ";
+            line += SSH_OPTION;
+        }
         if let Some(state) = state {
             line += &format!(" --state {}", quote(state));
         }
@@ -58,6 +69,9 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
         .args(["pg-spawnd", "steps"]);
     // The step is the program of the step runner itself, whatever PATH the environment file sets.
     let mut argv = vec!["/proc/self/exe", "agents-view", "--json", "--local"];
+    if receipts {
+        argv.push(SSH_OPTION);
+    }
     argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
     let mut env = json!({"PLANGRAPH_AGENTS_TIMEOUT_S":waits});
     // Set again after the environment file: the tools of the measurement are the entry's.
@@ -68,20 +82,46 @@ fn request(ssh: &str, config: &Value, timeout: Duration) -> io::Result<(Command,
         "steps":[{"argv":argv,"env":env}]});
     Ok((command, Some(plan.to_string())))
 }
-/// Run the command for one host once, within `timeout`. The third value says how long it took
-/// until ssh had ended, without the wait for its messages after that.
+/// Ask for private readings, retrying without the option only if an older peer rejects it.
 pub(super) fn ask(
     host: &str,
     ssh: &str,
     config: &Value,
     timeout: Duration,
+    registry: Option<&HostRegistry>,
+) -> (Value, Note, Duration) {
+    let start = Instant::now();
+    let first = ask_once(host, ssh, config, timeout, registry, true);
+    let left = timeout.saturating_sub(start.elapsed());
+    if !left.is_zero()
+        && first.0["reason"] == "invalid_response"
+        && first.1.as_ref().is_some_and(|(_, text)| {
+            text.lines()
+                .any(|line| line.trim() == "unknown or duplicate flag")
+        })
+    {
+        let elapsed = start.elapsed();
+        let (answer, note, ran) = ask_once(host, ssh, config, left, None, false);
+        return (answer, note, elapsed + ran);
+    }
+    first
+}
+
+/// Run one exchange and return how long SSH took, excluding any wait for its messages.
+fn ask_once(
+    host: &str,
+    ssh: &str,
+    config: &Value,
+    timeout: Duration,
+    registry: Option<&HostRegistry>,
+    receipts: bool,
 ) -> (Value, Note, Duration) {
     let start = Instant::now();
     let failed = |reason, event: &str, text: String| {
         let note = Some((event.to_owned(), text));
         (unavailable(host, reason), note, start.elapsed())
     };
-    let (mut command, input) = match request(ssh, config, timeout) {
+    let (mut command, input) = match request(ssh, config, timeout, receipts) {
         Ok(request) => request,
         Err(error) => {
             return failed("invalid_response", "no command for it", error.to_string());
@@ -129,7 +169,7 @@ pub(super) fn ask(
                     return (unavailable(host, reason), note, ran);
                 }
                 let answer = match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => dated(response(host, &bytes)),
+                    Ok((Ok(_), bytes)) => dated(response_with_registry(host, &bytes, registry)),
                     _ => unavailable(host, "timeout"),
                 };
                 return (answer, None, ran);

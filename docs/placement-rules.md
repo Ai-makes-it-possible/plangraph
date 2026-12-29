@@ -9,6 +9,8 @@ Default CLI/MCP admission and SSH target selection use the registry role RAM
 reservation above `caps.mem_floor_mb`. Native writer admission also checks the
 host's writer places. See [collected writer readings](feeder-decision-evidence.md#placement-report).
 
+The resource collector reports the numeric limits read from each computer's registry to [Settings](settings-page.md#registry-load-reports).
+
 Feeder batch preflight checks the configured spawner state for an existing
 native writer holding any requested item key or the same push ref. A queued
 writer can hold its scope before it receives a writer place.
