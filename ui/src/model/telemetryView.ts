@@ -1,5 +1,7 @@
 import { chartRows, DAY, DIMENSIONS, HOUR, type Chart, type Filters, type Series, type TelemetryRange, type TrendRow } from "@/data/telemetry"
-import { seriesColour, type MetricColour } from "./metricColours"
+import { diskColour, seriesColour, SERIES_STYLE_COUNT, type MetricColour } from "./metricColours"
+
+import { diskOrdinal } from "./telemetryResources"
 
 export type TelemetryGroup = "kind" | "computer" | "project"
 export const FILTER_NAMES = { project: "Project", computer: "Computer", model: "Model" }
@@ -83,28 +85,82 @@ export function plotKey(chart: Chart, computer: string | null, capacity?: number
   return chart.id === "disk" ? JSON.stringify([computer, !!capacity]) : ""
 }
 
+const identityOrder = new Intl.Collator("en", { numeric: true })
+
+/** Sort identifiers the same way in every reader locale, including exact ties in collation. */
+function orderedIds(ids: Iterable<string>) {
+  return [...new Set(ids)].sort((a, b) => identityOrder.compare(a, b) || (a < b ? -1 : Number(a > b)))
+}
+
+/** Share palette positions across cards, using the full publication before range substitution. */
+function paletteSlots(charts: Chart[], published: Chart[], computers: readonly string[]) {
+  const known = orderedIds(published.filter(({ id }) => id !== "disk").flatMap(({ series }) => series.map(seriesId))
+    .concat(computers.map((computer) => JSON.stringify([computer, null, null, null]))))
+  const slots = new Map(known.map((id, index) => [id, index]))
+  for (const id of orderedIds(charts.filter(({ id }) => id !== "disk").flatMap(({ series }) => series.map(seriesId)))) {
+    if (!slots.has(id)) slots.set(id, slots.size)
+  }
+  return slots
+}
+
+/** Keep preferred styles when possible and use free styles when distant positions coincide. */
+function chartColours(series: Series[], slots: ReadonlyMap<string, number>) {
+  const ids = [...new Set(series.map(seriesId))].sort((a, b) => slots.get(a)! - slots.get(b)!)
+  const preferred = ids.map((id) => slots.get(id)! % SERIES_STYLE_COUNT)
+  const reserved = new Set(preferred.slice(0, SERIES_STYLE_COUNT))
+  const free = Array.from({ length: SERIES_STYLE_COUNT }, (_, index) => index).filter((index) => !reserved.has(index))
+  const used = new Set<number>()
+  return new Map(ids.map((id, index) => {
+    const position = preferred[index]!
+    const style = used.has(position) && index < SERIES_STYLE_COUNT ? free.shift() ?? position : position
+    used.add(style)
+    return [id, seriesColour(style)]
+  }))
+}
+
+type DiskDetails = { name?: string; capacity?: number }
+
+/** Retain published disk slots and assign legacy labels to unused slots within their plot. */
+function diskColours(chart: Chart, details: ReadonlyMap<Series, DiskDetails>) {
+  const occupied = new Map<string, Set<number>>()
+  const tracks = chart.series.map((series) => ({
+    id: seriesId(series), slot: diskOrdinal(series), plot: plotKey(chart, series.computer, details.get(series)?.capacity),
+  }))
+  for (const { plot, slot } of tracks) {
+    const slots = occupied.get(plot) ?? new Set<number>()
+    if (slot !== undefined) slots.add(slot)
+    occupied.set(plot, slots)
+  }
+  const colours = new Map(tracks.flatMap(({ id, slot }) => slot === undefined ? [] : [[id, diskColour(slot)] as const]))
+  const byId = new Map(tracks.map((track) => [track.id, track]))
+  for (const id of orderedIds(byId.keys())) {
+    if (colours.has(id)) continue
+    const slots = occupied.get(byId.get(id)!.plot)!
+    let slot = 0
+    while (slots.has(slot)) slot++
+    slots.add(slot)
+    colours.set(id, diskColour(slot))
+  }
+  return colours
+}
+
 /** Place every matching original series in one card under the selected grouping. */
 export function telemetryView(charts: Chart[], filters: Filters, grouping: TelemetryGroup, range: TelemetryRange, today: number,
-  disks: (series: Series) => { name?: string; capacity?: number } = () => ({}),
+  disks: (series: Series) => DiskDetails = () => ({}), published = charts, computers: readonly string[] = [],
 ) {
   const sections = new Map<string, Measurement[]>()
   const empty: { chart: Chart; reason: string }[] = []
+  const slots = paletteSlots(charts, published, computers)
   for (const chart of charts) {
-    const slots = new Map<string, number>()
-    const diskChart = chart.id === "disk"
-    const styled = chart.series.map((series) => {
-      const disk = diskChart ? disks(series) : {}
-      const plot = plotKey(chart, series.computer, disk.capacity)
-      const index = slots.get(plot) ?? 0
-      slots.set(plot, index + 1)
-      return { series, disk, colour: seriesColour(index, diskChart) }
-    })
+    const details = new Map(chart.id === "disk" ? chart.series.map((series) => [series, disks(series)]) : [])
+    const colours = chart.id === "disk" ? diskColours(chart, details) : chartColours(chart.series, slots)
     const unsupported = DIMENSIONS.filter((key) => filters[key] && !chart.series.some((series) => series[key] !== null))
     const bounds = publishedRange(chart, today)
     const within = { from: Math.max(bounds.from, range.from), to: Math.min(bounds.to, range.to) }
     const cards = new Map<string, Track[]>()
-    styled.forEach(({ series, disk, colour }) => {
+    chart.series.forEach((series) => {
       if (unsupported.length || !(within.from < within.to) || !DIMENSIONS.every((key) => !filters[key] || series[key] === filters[key])) return
+      const disk = details.get(series) ?? {}
       const label = seriesName(disk.name ? { ...series, label: disk.name } : series, chart, grouping)
       const rows = trackRows(chart, series, label, within, today)
       if (!rows.some(({ value }) => value !== null)) return
@@ -114,7 +170,7 @@ export function telemetryView(charts: Chart[], filters: Filters, grouping: Telem
       if (!cards.has(section)) cards.set(section, tracks)
       const exportLabel = chart.id === "disk" && series.computer ? `${series.computer} · ${label}`
         : grouping === "computer" ? seriesName(series, chart, "kind") : label
-      tracks.push({ id, series, label, exportLabel, computer: series.computer, colour, rows, capacity: disk.capacity })
+      tracks.push({ id, series, label, exportLabel, computer: series.computer, colour: colours.get(id)!, rows, capacity: disk.capacity })
     })
     if (!cards.size) {
       const explanation = unsupported.length

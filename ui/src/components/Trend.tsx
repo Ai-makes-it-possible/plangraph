@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type PointerEvent } from "react"
-import { metricInk, type MetricColour } from "@/model/metricColours"
+import { metricInk, trendMarker, trendStroke, type MetricColour } from "@/model/metricColours"
 
 type Value = number | null
 type Range = readonly [number, number]
@@ -30,6 +30,21 @@ export function trendPaths(values: readonly Value[], range?: Range, positions?: 
   })
   if (path) paths.push(path)
   return paths
+}
+
+/** Match the plotted stroke and, when shown, the isolated-point marker. */
+export function TrendSwatch({ colour, point = false }: { colour: MetricColour; point?: boolean }) {
+  return <svg {...metricInk(colour)} className={`h-2 shrink-0 ${point ? "w-6" : "w-3"}`}
+    viewBox={`0 0 ${point ? 24 : 17} 8`} preserveAspectRatio="none" aria-hidden>
+    <line x1="1" x2="16" y1="4" y2="4" {...trendStroke(colour)} />
+    {point && <TrendPoint colour={colour} x={21} y={4} aspect={2} />}
+  </svg>
+}
+
+/** Draw the same marker for an isolated reading and its legend swatch. */
+function TrendPoint({ colour, x, y, aspect = 1 }: { colour: MetricColour; x: number; y: number; aspect?: number }) {
+  return <path data-trend-point="" d={trendMarker(colour)} transform={`translate(${x} ${y}) scale(1 ${aspect})`}
+    fill="none" stroke="currentColor" strokeWidth={colour.dash ? 1.5 : 4} strokeLinecap="round" vectorEffect="non-scaling-stroke" />
 }
 
 /** Share colour, fixed scales and gaps between sparklines and interactive history. */
@@ -80,11 +95,11 @@ export function Trend({ lines, label, range, positions, height = "h-8", read }: 
           <g key={name} {...metricInk(colour)}>
             {trendPaths(values, range, positions).map((path, i) => {
               const points = path.replace(/[ML]/g, "").replace(/ h0$/, "").split(" ")
+              if (points.length === 2) return <TrendPoint key={i} colour={colour} x={Number(points[0])} y={Number(points[1])} />
               return (
                 <g key={i}>
-                  {fill && points.length > 2 && <polygon points={`${points.join(" ")} ${points.at(-2)} 44 ${points[0]} 44`} fill="currentColor" opacity="0.14" />}
-                  <path d={path} fill="none" stroke="currentColor" strokeWidth={points.length === 2 ? 4 : 2} strokeLinecap="round"
-                    strokeDasharray={points.length > 2 ? colour.dash : undefined} vectorEffect="non-scaling-stroke" />
+                  {fill && <polygon points={`${points.join(" ")} ${points.at(-2)} 44 ${points[0]} 44`} fill="currentColor" opacity="0.14" />}
+                  <path d={path} fill="none" {...trendStroke(colour)} vectorEffect="non-scaling-stroke" />
                 </g>
               )
             })}

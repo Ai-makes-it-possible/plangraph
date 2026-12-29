@@ -1,10 +1,9 @@
 import { useId, useRef } from "react"
 import { Info } from "lucide-react"
-import { Trend } from "@/components/Trend"
+import { Trend, TrendSwatch } from "@/components/Trend"
 import { DAY, type Chart, type TelemetryRange } from "@/data/telemetry"
 import { compactStorage, GIB, secondsSince } from "@/lib/format"
 import { useFormats } from "@/lib/locale"
-import { metricInk } from "@/model/metricColours"
 import { plotKey, telemetryAxis, type Measurement, type TelemetryGroup, type Track } from "@/model/telemetryView"
 import { TelemetryExport } from "./TelemetryExport"
 
@@ -141,9 +140,7 @@ export function TelemetryCard({ entry, range, today, publishedAt, now, grouping,
             {!single && <div className="flex min-w-0 flex-wrap gap-x-2" aria-label="Series" role="group">
               {lines.map((track) => <button key={track.id} type="button" aria-pressed={shown(track.id)} onClick={() => toggle(track.id)}
                 className="inline-flex min-h-10 min-w-0 max-w-full items-center gap-1 rounded px-1 text-left text-xs focus-visible:outline-2 focus-visible:outline-ring aria-pressed:font-medium aria-[pressed=false]:line-through">
-                <svg {...metricInk(track.colour)} className="h-2 w-4 shrink-0" viewBox="0 0 16 8" aria-hidden>
-                  <line x1="0" x2="16" y1="4" y2="4" stroke="currentColor" strokeWidth="2" strokeDasharray={track.colour.dash} />
-                </svg>
+                <TrendSwatch colour={track.colour} point />
                 <span className="min-w-0 wrap-anywhere">{track.label} <span className="tabular-nums text-muted-foreground">{latestText(track, chart, today, formats)}</span></span>
               </button>)}
               {new Set(lines.map(({ colour }) => JSON.stringify(colour))).size < lines.length &&

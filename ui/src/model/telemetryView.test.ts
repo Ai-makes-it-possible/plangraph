@@ -2,7 +2,8 @@ import { expect, test } from "vitest"
 import { DAY, HOUR, readTelemetry, type Chart } from "@/data/telemetry"
 import { ALL_FILTERS, pageRange, publishedRange, telemetryAxis, telemetryView, type TelemetryGroup } from "./telemetryView"
 import { readResourceHistory } from "@/data/resourceHistory"
-import { resourceCharts } from "./telemetryResources"
+import { diskColour } from "./metricColours"
+import { diskDetails, resourceCharts } from "./telemetryResources"
 
 test("the plot stops at publication or the selected end, whichever came first", () => {
   const publication = 16 * 3600 + 10 * 60
@@ -57,12 +58,13 @@ test("model-only tracks keep their palette position through filtering", () => {
   })) }
   const tracks = (model: string) => telemetryView([chart], { ...ALL_FILTERS, model }, "kind",
     pageRange([chart], today, "7"), today).sections[0]![1][0]!.tracks
-  const colours = tracks("").map(({ colour }) => colour)
+  const all = tracks("")
+  const colours = [0, 1, 7, 2, 3, 4, 5, 6].map((index) => all[index]!.colour)
   expect(new Set(colours.slice(0, 6).map(({ computer }) => computer)).size).toBe(6)
   expect(colours.slice(0, 6).every(({ dash }) => dash === undefined)).toBe(true)
   expect(colours[6]).toEqual({ ...colours[0], dash: "5 3" })
   expect(colours[7]).toEqual({ ...colours[1], dash: "5 3" })
-  expect(tracks("b").map(({ colour }) => colour)).toEqual([colours[1], colours[7]])
+  expect(tracks("b").map(({ colour }) => colour)).toEqual([colours[1], colours[2]])
 })
 
 test("mixed tracks share one palette and retain their styles through filtering", () => {
@@ -143,12 +145,20 @@ test("series keys follow the same disks across daily and reordered five-minute d
   })) }
   const fine = resourceCharts([daily], history, dayRange, true)[0]!
   const tracks = (chart: Chart) =>
-    telemetryView([chart], ALL_FILTERS, "kind", dayRange, today).sections[0]![1][0]!.tracks
+    telemetryView([chart], ALL_FILTERS, "kind", dayRange, today, (series) => diskDetails(undefined, undefined, series)).sections[0]![1][0]!.tracks
   const coarse = tracks(daily)
   const detailed = tracks(fine)
   expect(detailed.map(({ label }) => label)).toEqual(coarse.map(({ label }) => label).reverse())
   expect(detailed.find(({ label }) => label === "Disk 1")?.id).toBe(coarse.find(({ label }) => label === "Disk 1")?.id)
   expect(detailed[0]?.id).not.toBe(detailed[1]?.id)
+  expect(detailed.map(({ colour }) => colour)).toEqual(coarse.map(({ colour }) => colour).reverse())
+  const missing = tracks({ ...fine, series: fine.series.filter(({ label }) => label?.endsWith("Disk 2")) })
+  expect(missing.map(({ colour }) => colour)).toEqual([diskColour(1)])
+  for (const index of [0, 6, 12, 18, 23]) {
+    const series = { ...fine.series[0]!, label: `Alder · Disk ${index + 1}` }
+    expect(tracks({ ...fine, series: [series] })[0]?.colour).toEqual(diskColour(index))
+  }
+  expect(new Set(Array.from({ length: 24 }, (_, index) => JSON.stringify(diskColour(index)))).size).toBe(24)
 })
 
 test.each(["duration", "rounds"])("%s distinguishes two computers and two models in the same project", (id) => {
@@ -162,5 +172,28 @@ test.each(["duration", "rounds"])("%s distinguishes two computers and two models
   expect(all.every(({ colour }) => !colour.dash && colour.kind === undefined)).toBe(true)
   for (const grouping of ["kind", "computer", "project"] as const) {
     expect(tracks(grouping, "Maple", "press")[0]?.colour).toEqual(all[1]?.colour)
+  }
+})
+
+test("reordering published computer, project and model identities keeps their styles", () => {
+  const series: Chart["series"] = [
+    { computer: "Maple" }, { computer: "Alder" }, { model: "draft" }, { model: "press" },
+    { project: "paper" }, { project: "ink" }, { project: "ink", computer: "Maple", model: "draft" },
+  ].map((identity) => ({ computer: null, model: null, project: null, label: null, values: points, ...identity }))
+  const make = (id: string, tracks: Chart["series"]): Chart => ({ ...charts[0]!, id, series: tracks })
+  const styles = (input: Chart[], span: "1" | "7" | "30") =>
+    telemetryView(input, ALL_FILTERS, "kind", pageRange(input, today, span), today).sections[0]![1]
+      .map(({ tracks }) => Object.fromEntries(tracks.map(({ id, colour }) => [id, colour])))
+  const daily = [make("cpu", series), make("memory", [series[0]!]), make("writers", series.slice(0, 2).reverse())]
+  const [cpu, memory, writers] = styles(daily, "7")
+  const maple = JSON.stringify(["Maple", null, null, null])
+  const alder = JSON.stringify(["Alder", null, null, null])
+  expect(memory).toEqual({ [maple]: cpu?.[maple] })
+  expect(writers).toEqual({ [maple]: cpu?.[maple], [alder]: cpu?.[alder] })
+  const fine = resourceCharts(daily, history, dayRange, true)
+  const [fineCpu] = telemetryView(fine, ALL_FILTERS, "kind", dayRange, today, undefined, daily).sections[0]![1]
+  expect(fineCpu?.tracks.map(({ id, colour }) => [id, colour])).toEqual([[alder, cpu?.[alder]]])
+  for (const span of ["1", "30"] as const) {
+    expect(styles(daily.map((chart) => ({ ...chart, series: chart.series.toReversed() })), span)).toEqual([cpu, memory, writers])
   }
 })

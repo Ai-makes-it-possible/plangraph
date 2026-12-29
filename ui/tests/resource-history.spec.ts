@@ -49,16 +49,20 @@ test("Now warns and scales the disk bar using the first known limit", async ({ a
     { host: "Willow", used: 90, allowed: 100, total: 200, warns: true },
     { host: "Rowan", used: 89, allowed: 100, total: null, warns: false },
     { host: "Alder", used: 90, allowed: 100, total: null, warns: true },
+    { host: "Aspen", used: 89, allowed: null, total: 100, warns: false },
+    { host: "Beech", used: 90, allowed: null, total: 100, warns: true },
+    { host: "Holly", used: 20, allowed: 0, total: 100, warns: true, percent: 100 },
+    { host: "Laurel", used: 0, allowed: 0, total: 100, warns: false },
   ]
   app.files["agents.json"] = { hosts: cases.map(({ host, used, allowed, total }) => ({
     host, readable: true, agents: [], resources: { disk_gb: { used, allowed, total } },
   })) }
   await app.open("#/now")
-  for (const { host, used, allowed, total, warns } of cases) {
+  for (const { host, used, allowed, total, warns, percent = used } of cases) {
     const load = page.getByTestId("host-card").filter({ has: page.getByRole("heading", { name: host, exact: true }) }).getByTestId("load")
-    const capacity = total !== null && total <= allowed
+    const capacity = total !== null && (allowed === null || total <= allowed)
     await expect(load.getByRole("progressbar", { name: capacity ? "Disk used of drive capacity" : "Disk used of what is allowed" }))
-      .toHaveAttribute("aria-valuenow", String(used))
+      .toHaveAttribute("aria-valuenow", String(percent))
     await expect(load.getByText(`${used} of ${capacity ? total : allowed} GiB`, { exact: true })).toHaveClass(warns ? /text-warn/ : /text-muted-foreground/)
   }
 })

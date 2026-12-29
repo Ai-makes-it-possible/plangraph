@@ -38,7 +38,7 @@ live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily open
 The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
 The release test checks that this timestamp falls within the publication run.
 
-All series that can share a plot draw from the same palette in publication order, including series without a project. The plot and legend use the same styles, assigned before grouping or filtering. Disk plots use a separate palette for each computer and value scale. Six colours and four line patterns give 24 distinct styles. The legend says “Line styles repeat.” when its entries reuse a style. Memory and disk headings omit the unit because each reading carries its own. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
+Telemetry orders computer, project, model and label identities from the full publication before grouping, filtering or swapping in five-minute history. The processor, memory and writer charts share the computer positions. Project-only series use the Telemetry palette in every grouping. A disk uses its published ordinal, shared with Now, and disk plots separate computers and separate percentage and absolute scales. Six colours and four line patterns give 24 distinct styles. Isolated readings use a distinct marker for each pattern, and the legend shows the same strokes and markers as the plot. The legend says “Line styles repeat.” when its entries reuse a style. Memory and disk headings omit the unit because each reading carries its own. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
 
 The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 
@@ -46,7 +46,7 @@ The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environ
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 
 ## Tests
-`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, disk scales by computer, legend strokes and markers, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.
