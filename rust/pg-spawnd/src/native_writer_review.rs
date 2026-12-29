@@ -627,8 +627,8 @@ impl Host {
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
-            if let Some(group) = group {
-                let ids = review_group::run_ids(&group)?;
+            if let Some(group) = &group {
+                let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],
@@ -639,7 +639,8 @@ impl Host {
                 request["python_src"] = json!(self.python_src);
             }
             late_review::save_pending(&pending, &request)?;
-            let mut result = late_review::pending_result(&request);
+            let mut result =
+                late_review::pending_result(&request, group.as_ref().unwrap_or(&record));
             if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
                     "{}; finisher launch failed: {error}",
@@ -692,11 +693,9 @@ pub(crate) fn review_record_verdict(
         return Err("a split review seat requires a joined receipt".into());
     }
     let mut verdict = scoped_review_record_verdict(state, record, head, paths, expected_leg)?;
-    if let Some(witness) = crate::review_retry::recover_python_witness(state, record) {
-        verdict["served_model"] = witness["model"].clone();
-        verdict["served_family"] = witness["family"].clone();
-        verdict["witness_kind"] = witness["kind"].clone();
-        verdict["finish_reason"] = witness["finish_reason"].clone();
+    if let Some(Value::Object(witness)) = crate::review_retry::recover_python_witness(state, record)
+    {
+        verdict.as_object_mut().unwrap().extend(witness);
     }
     Ok(verdict)
 }

@@ -1,1 +1,1 @@
-Recover serving proof for completed Python Claude reviews from their saved stream and carry it into individual and grouped verdicts. Accept `PROCESS:` remarks without file citations alongside a native review verdict.
+Carry serving proof from session-matched streams of finished Python Claude reviews into individual and grouped verdicts after the review supervisor exits.

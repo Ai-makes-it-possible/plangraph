@@ -11,10 +11,12 @@ use pg_worker_core::{
 use serde_json::{json, Value};
 use std::{fs, path::Path, time::Duration};
 
+/// An active review or a completed Python seat still owned by its supervisor.
 pub(crate) fn live(record: &Value) -> bool {
     record["status"]
         .as_str()
         .is_some_and(review_completion::live)
+        || crate::review_retry::python_owner_pending(record)
 }
 
 pub(crate) fn save_pending(path: &Path, request: &Value) -> Result<(), String> {
@@ -78,7 +80,7 @@ pub(crate) fn recover(state: &Path, pending: &Path, head: &str) -> Result<Option
         }
     };
     if response_live(&record) {
-        return Ok(Some(pending_result(&request)));
+        return Ok(Some(pending_result(&request, &record)));
     }
     Ok(finish_pending(state, pending, &request, &record, None)?
         .filter(|result| !missing_driver_tests(result)))
@@ -109,11 +111,20 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
     Ok(record)
 }
 
-pub(crate) fn pending_result(request: &Value) -> Value {
+/// Report a seat waiting for settlement within the existing review window.
+pub(crate) fn pending_result(request: &Value, record: &Value) -> Value {
+    let owner_pending = crate::review_retry::python_owner_pending;
+    let reason = if owner_pending(record)
+        || review_group::seats(record).is_ok_and(|seats| seats.iter().any(owner_pending))
+    {
+        ". Waiting to verify Python review supervisor exit"
+    } else {
+        ""
+    };
     json!({
         "status":"review_running","head":request["head"],"run_id":request["run_id"],
         "expected_end":request["expected_end"],
-        "reason":format!("review_running: {} expected end {} (Unix time)",
+        "reason":format!("review_running: {} expected end {} (Unix time){reason}",
             request["run_id"], request["expected_end"])
     })
 }

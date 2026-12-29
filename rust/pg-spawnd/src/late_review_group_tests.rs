@@ -1,17 +1,57 @@
 use super::*;
 
-/// Carry Python's native Claude serving proof into the stored run and recovered verdict.
+/// Carry an exited Python review's matching Claude witness into each verdict.
+#[cfg(target_os = "linux")]
 #[test]
 fn reader_fault_regression_late_python_claude_recovers_serving_proof() {
+    let pid = std::process::id();
+    let start = pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid).unwrap();
     let head = "a".repeat(40);
     let answer =
         format!("HEAD: {head}\nFILES READ: src/lib.rs\nTESTS: fixture passed\nVERDICT: ACCEPT");
-    for (init, stop, witnessed, journal_unavailable) in [
-        (Some("claude-sonnet-5-6"), "end_turn", true, false),
-        (Some("claude-sonnet-5-6"), "end_turn", true, true),
-        (None, "end_turn", false, false),
-        (Some("claude-sonnet-5-6"), "max_tokens", false, false),
-        (Some("claude-other"), "end_turn", false, false),
+    for (init, session, stop, assistant_stop, witnessed) in [
+        (
+            Some("claude-sonnet-5-6"),
+            Some("current-session"),
+            None,
+            "end_turn",
+            true,
+        ),
+        (
+            Some("claude-sonnet-5-6"),
+            Some("old-session"),
+            Some("end_turn"),
+            "end_turn",
+            false,
+        ),
+        (
+            Some("claude-sonnet-5-6"),
+            None,
+            Some("end_turn"),
+            "end_turn",
+            false,
+        ),
+        (
+            None,
+            Some("current-session"),
+            Some("end_turn"),
+            "end_turn",
+            false,
+        ),
+        (
+            Some("claude-sonnet-5-6"),
+            Some("current-session"),
+            None,
+            "max_tokens",
+            false,
+        ),
+        (
+            Some("claude-other"),
+            Some("current-session"),
+            Some("end_turn"),
+            "end_turn",
+            false,
+        ),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let state = dir.path();
@@ -19,11 +59,13 @@ fn reader_fault_regression_late_python_claude_recovers_serving_proof() {
         let run = state.join("runs/run-claudereview");
         fs::create_dir_all(&run).unwrap();
         let log = run.join("live.log");
-        let attempt = json!({"status":"completed","served_model":"claude-sonnet-5-6",
+        let attempt = json!({"status":"completed","session_id":session.map(|_| "current-session"),
+            "served_model":"claude-sonnet-5-6",
             "served_family":"claude","served_witness_reason":"claude structured native model metadata",
             "leg":{"id":"fixture-claude","harness":"claude","family":"claude","model":"requested-claude"}});
         let mut record = attempt.clone();
         record.as_object_mut().unwrap().remove("leg");
+        record.as_object_mut().unwrap().remove("session_id");
         record["run_id"] = json!("run-claudereview");
         record["role"] = json!("review");
         record["exit_code"] = json!(0);
@@ -35,54 +77,75 @@ fn reader_fault_regression_late_python_claude_recovers_serving_proof() {
         record["plan"] = json!({"legs":[attempt["leg"]]});
         record["attempts"] = json!([attempt]);
         record["stdout_tail"] = json!(answer);
+        record["supervisor_pid"] = json!(pid);
+        record["supervisor_pid_start"] = json!(start + 1);
+        record["completion"] = json!({"head_sha":head,"answer":answer,"exit_code":0});
         let path = run.join("record.json");
         fs::write(&path, record.to_string()).unwrap();
+        let session = session.unwrap_or("current-session");
         let init = init.map_or_else(String::new, |model| {
             format!(
                 "{}\n",
-                json!({"type":"system","subtype":"init","model":model})
+                json!({"type":"system","subtype":"init","model":model,"session_id":session})
             )
         });
+        let earlier = json!({"type":"assistant","session_id":session,
+            "message":{"stop_reason":"tool_use"}});
+        let assistant = json!({"type":"assistant","session_id":session,
+            "message":{"stop_reason":assistant_stop}});
+        let unspecified = json!({"type":"assistant","session_id":session,"message":{}});
         let result = json!({"type":"result","subtype":"success","is_error":false,
-            "stop_reason":stop,"result":answer});
-        fs::write(run.join("claude-stream.jsonl"), format!("{init}{result}\n")).unwrap();
-        fs::write(log, format!("fixture stderr\n{init}{result}\n")).unwrap();
+            "session_id":session,"stop_reason":stop,"result":answer});
+        let stream = format!("{init}{earlier}\n{assistant}\n{unspecified}\n{result}\n");
+        fs::write(run.join("claude-stream.jsonl"), &stream).unwrap();
+        fs::write(log, format!("fixture stderr\n{stream}")).unwrap();
         let request = json!({"head":head,"run_id":"run-claudereview",
-            "changed_paths":["src/lib.rs"],"expected_leg":"fixture-claude"});
+            "expected_end":now()+10.0,"changed_paths":["src/lib.rs"],"expected_leg":"fixture-claude"});
         save_pending(&pending, &request).unwrap();
 
-        if journal_unavailable {
-            let journal = state.join("run-lifecycle");
-            fs::write(&journal, "").unwrap();
-            let vote = recover(state, &pending, &head).unwrap().unwrap();
-            assert_eq!(vote["verdict"], "ACCEPT");
-            assert_eq!(vote["witness_kind"], "native_harness");
-            assert_eq!(
-                crate::records::read_record_file(&path).ok().unwrap(),
-                record
-            );
-            fs::remove_file(journal).unwrap();
-            save_pending(&pending, &request).unwrap();
+        if witnessed {
+            for owner_start in [json!(start), Value::Null] {
+                let mut current = record.clone();
+                current["supervisor_pid_start"] = owner_start;
+                fs::write(&path, current.to_string()).unwrap();
+                let waiting = recover(state, &pending, &head).unwrap().unwrap();
+                assert_eq!(waiting["status"], "review_running", "{waiting}");
+                assert!(waiting["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("Python review supervisor"));
+                assert_eq!(
+                    crate::records::read_record_file(&path).ok().unwrap(),
+                    current
+                );
+                assert!(pending.exists());
+                assert!(!pending.with_extension("txt").exists());
+                assert!(!pending.with_extension("ready.json").exists());
+            }
+            fs::write(&path, record.to_string()).unwrap();
         }
 
-        let vote = recover(state, &pending, &head).unwrap().unwrap();
+        execute(vec![
+            state.display().to_string(),
+            pending.display().to_string(),
+        ])
+        .unwrap();
+        let vote = read_pending(&pending.with_extension("ready.json"))
+            .unwrap()
+            .unwrap();
         assert_eq!(vote["verdict"], "ACCEPT", "{vote}");
-        let saved = crate::records::read_record_file(&path).ok().unwrap();
+        assert_eq!(
+            crate::records::read_record_file(&path).ok().unwrap(),
+            record
+        );
         if witnessed {
-            let expected = json!({"kind":"native_harness","family":"anthropic",
-                "model":"claude-sonnet-5-6","finish_reason":"end_turn"});
-            assert_eq!(
-                crate::checked_run_result::serving_witness(&saved["attempts"][0]),
-                Some(expected)
-            );
-            for key in [
-                "served_family",
-                "served_model",
-                "witness_kind",
-                "finish_reason",
+            for (key, value) in [
+                ("served_family", "anthropic"),
+                ("served_model", "claude-sonnet-5-6"),
+                ("witness_kind", "native_harness"),
+                ("finish_reason", "end_turn"),
             ] {
-                assert_eq!(vote[key], saved[key]);
-                assert_eq!(saved[key], saved["attempts"][0][key]);
+                assert_eq!(vote[key], value);
             }
             let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
             let leg = json!({"id":"fixture-other","family":"zhipu","harness":"opencode"});
@@ -107,12 +170,11 @@ fn reader_fault_regression_late_python_claude_recovers_serving_proof() {
                     "witness_kind",
                     "finish_reason",
                 ] {
-                    assert_eq!(grouped[key], saved[key]);
-                    assert_eq!(grouped["seats"][0][key], saved[key]);
+                    assert_eq!(grouped[key], vote[key]);
+                    assert_eq!(grouped["seats"][0][key], vote[key]);
                 }
             }
         } else {
-            assert_eq!(saved, record);
             assert!(vote["witness_kind"].is_null());
         }
     }

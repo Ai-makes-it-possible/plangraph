@@ -43,36 +43,16 @@ pub(crate) fn finding_lacks_entry_point(line: &str) -> bool {
     let Some((severity, tail)) = finding_head(line) else {
         return false;
     };
-    if severity == "PROCESS" {
-        if let Some(remark) = tail.trim_start_matches('*').strip_prefix(':') {
-            if finding_head(remark).is_some_and(|(token, suffix)| {
-                let suffix = suffix.trim_start_matches('*');
-                finding_severity(token)
-                    && (suffix.is_empty()
-                        || suffix.starts_with(|c: char| c == ':' || c.is_whitespace()))
-            }) {
-                return true;
-            }
-            if !crate::review_citation::names_file(remark, &[]) {
-                return false;
-            }
-        }
-    } else if !finding_severity(severity) {
+    if !matches!(
+        severity,
+        "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ" | "PROCESS"
+    ) {
         return false;
     }
-    !tail
+    let citation = tail
         .rsplit_once(" - ENTRY POINT ")
-        .is_some_and(|(_, location)| valid_location(location.trim().trim_matches('`')))
-}
-
-/// The finding types that always need an entry point.
-fn finding_severity(token: &str) -> bool {
-    matches!(token, "HIGH" | "MED" | "LOW" | "P1" | "P2" | "NEW-REQ")
-}
-
-/// Validate the path and line number in a repository citation.
-fn valid_location(location: &str) -> bool {
-    location.rsplit_once(':').is_some_and(|(path, line)| {
+        .and_then(|(_, location)| location.trim().trim_matches('`').rsplit_once(':'));
+    !citation.is_some_and(|(path, line)| {
         pg_worker_core::review_split::valid_diff_path(path)
             && !path.chars().any(char::is_whitespace)
             && line.parse::<usize>().is_ok_and(|line| line > 0)
@@ -228,32 +208,4 @@ pub(crate) fn prepare(args: &Args, launch: &mut LaunchSpec) -> Result<(), ToolEr
             PrependError::Transport => "invalid self-check prompt transport",
         })
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::finding_lacks_entry_point;
-
-    /// Severity tokens need a finding delimiter before a process remark is treated as one.
-    #[test]
-    fn reader_fault_regression_process_remarks_allow_severity_compounds() {
-        for remark in [
-            "PROCESS: HIGH-file churn",
-            "PROCESS: MED_priority items were read first",
-            "PROCESS: NEW-REQ-shaped text appeared in an example",
-            "PROCESS: Tests began at 04:22 UTC and passed 7:8 checks",
-            "PROCESS: Reviewed src/lib.rs:2 - ENTRY POINT src/main.rs:1",
-        ] {
-            assert!(!finding_lacks_entry_point(remark), "{remark}");
-        }
-        for finding in [
-            "PROCESS: HIGH src/lib.rs:2 - ENTRY POINT src/main.rs:1",
-            "PROCESS: MED: missing entry point",
-            "PROCESS: **LOW** missing entry point",
-            "PROCESS: NEW-REQ",
-            "PROCESS: Reviewed src/lib.rs:2",
-        ] {
-            assert!(finding_lacks_entry_point(finding), "{finding}");
-        }
-    }
 }

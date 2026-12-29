@@ -2,10 +2,7 @@
 use pg_worker_core::{
     review_run::read_live_log,
     review_text::{known_identity, successful_claude_result},
-    run::{
-        lifecycle,
-        record::{run_dir, RunRecord},
-    },
+    run::record::{run_dir, RunRecord},
 };
 use serde_json::{json, Value};
 use std::path::Path;
@@ -53,7 +50,7 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
             .unwrap_or("")
             .to_owned()
     };
-    let Some(fields) = native_fields(&stream, admitted) else {
+    let Some(fields) = native_fields(&stream, admitted, None) else {
         return;
     };
     let mut attempts = record.get("attempts").cloned().unwrap_or(json!([]));
@@ -83,8 +80,9 @@ pub(crate) fn witness(record: &mut RunRecord, leg: &Value, attempt: u32) {
 }
 
 /// Map Claude's structured init and successful result to the shared native witness fields.
-fn native_fields(stream: &str, closed: bool) -> Option<Value> {
+fn native_fields(stream: &str, closed: bool, session: Option<&str>) -> Option<Value> {
     let mut last_result = None;
+    let mut assistant_stop = Value::Null;
     let mut models = std::collections::BTreeSet::new();
     for line in stream.lines().filter(|line| !line.trim().is_empty()) {
         let frame: Value = match serde_json::from_str(line) {
@@ -92,10 +90,21 @@ fn native_fields(stream: &str, closed: bool) -> Option<Value> {
             Err(_) if closed => return None,
             Err(_) => continue,
         };
-        if closed && frame["type"] == "result" {
-            last_result = Some(frame);
-        } else if frame["type"] == "system" && frame["subtype"] == "init" {
+        let kind = frame["type"].as_str();
+        let init = kind == Some("system") && frame["subtype"] == "init";
+        if session.is_some_and(|id| {
+            (init || matches!(kind, Some("assistant" | "result"))) && frame["session_id"] != id
+        }) {
+            return None;
+        }
+        if closed && kind == Some("result") {
+            last_result = Some((frame, assistant_stop.clone()));
+        } else if closed && kind == Some("assistant") && frame["message"]["stop_reason"].is_string()
+        {
+            assistant_stop = frame["message"]["stop_reason"].clone();
+        } else if init {
             last_result = None;
+            assistant_stop = Value::Null;
             if let Some(model) = frame["model"]
                 .as_str()
                 .filter(|model| !model.trim().is_empty())
@@ -114,9 +123,13 @@ fn native_fields(stream: &str, closed: bool) -> Option<Value> {
     let mut fields = json!({"served_model":model,"served_family":"anthropic",
         "witness_kind":"native_harness"});
     if closed {
-        let result = last_result.as_ref()?;
-        successful_claude_result(result)?;
-        let finish = match &result["stop_reason"] {
+        let (result, assistant_stop) = last_result?;
+        successful_claude_result(&result)?;
+        let stop = result
+            .get("stop_reason")
+            .filter(|value| !value.is_null())
+            .unwrap_or(&assistant_stop);
+        let finish = match stop {
             Value::Null => "stop",
             Value::String(reason) if matches!(reason.as_str(), "stop" | "end_turn") => reason,
             _ => return None,
@@ -156,16 +169,39 @@ fn python_attempt(record: &Value) -> Option<usize> {
         .then_some(index)
 }
 
-/// Reuse the native Claude witness at the boundary where Rust consumes a Python review.
-pub(crate) fn recover_python_witness(state: &Path, reported: &Value) -> Option<Value> {
-    recover_with_publisher(state, reported, lifecycle::publish_recovered)
+/// Keep a completed Python seat pending until its supervisor can no longer write.
+pub(crate) fn python_owner_pending(record: &Value) -> bool {
+    python_attempt(record).is_some() && !python_owner_gone(record)
+}
+
+/// Only the supervisor's recorded process identity can prove its exit.
+fn python_owner_gone(record: &Value) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        record["supervisor_pid"]
+            .as_u64()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .zip(
+                record["supervisor_pid_start"]
+                    .as_u64()
+                    .filter(|start| *start > 0),
+            )
+            .is_some_and(|(pid, start)| pg_spawnd::unix_process::pid_gone(pid, Some(start)))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = record;
+        false
+    }
 }
 
 /// Read the current terminal record only if it still describes the reported attempt.
 fn matching_snapshot(path: &Path, reported: &Value, index: usize) -> Option<Value> {
     let record = crate::records::read_record_file(path).ok()?;
     (python_attempt(&record) == Some(index)
-        && reported["attempts"][index]["job_id"] == record["attempts"][index]["job_id"]
+        && ["job_id", "session_id"]
+            .iter()
+            .all(|field| reported["attempts"][index][*field] == record["attempts"][index][*field])
         && [
             "run_id",
             "job_id",
@@ -179,8 +215,11 @@ fn matching_snapshot(path: &Path, reported: &Value, index: usize) -> Option<Valu
     .then_some(record)
 }
 
-/// Recover the model and finish reason from the saved stream for this run.
-fn python_stream_fields(path: &Path, record: &Value) -> Option<Value> {
+/// Match the finished attempt's session before consuming its saved stream.
+fn python_stream_fields(path: &Path, record: &Value, index: usize) -> Option<Value> {
+    let session = record["attempts"][index]["session_id"]
+        .as_str()
+        .filter(|id| !id.trim().is_empty())?;
     // Python retains the final attempt's raw stdout separately from the mixed live log.
     let raw = path.with_file_name("claude-stream.jsonl");
     let stream = match raw.symlink_metadata() {
@@ -189,109 +228,35 @@ fn python_stream_fields(path: &Path, record: &Value) -> Option<Value> {
         }
         _ => closed_stream(&raw),
     };
-    let fields = stream
-        .as_deref()
-        .and_then(|stream| native_fields(stream, true))?;
+    let fields = native_fields(&stream?, true, Some(session))?;
     (fields["served_model"] == record["served_model"]).then_some(fields)
 }
 
-type PublishSnapshot = fn(&Path, &Path, &Value, &Value) -> std::io::Result<()>;
-
-/// Validate the saved stream and conditionally publish its witness.
-fn recover_with_publisher(
-    state: &Path,
-    reported: &Value,
-    publish: PublishSnapshot,
-) -> Option<Value> {
-    use crate::checked_run_result::serving_witness;
-
+/// Recover verdict evidence after the supervisor exits. Python's completion retry
+/// service can still save the record after that exit.
+pub(crate) fn recover_python_witness(state: &Path, reported: &Value) -> Option<Value> {
     let index = python_attempt(reported)?;
-    let directory = run_dir(state, reported["run_id"].as_str()?).ok()?;
-    let path = directory.join("record.json");
-    let mut before = matching_snapshot(&path, reported, index)?;
-    let mut fields = None;
-    let mut writes = 0;
-    loop {
-        let attempt = &before["attempts"][index];
-        if let Some(proof) = serving_witness(attempt) {
-            return Some(proof);
-        }
-        if [&before, attempt]
-            .iter()
-            .any(|row| !row["witness_kind"].is_null() && row["witness_kind"] != "native-claude")
-        {
-            return None;
-        }
-        if fields.is_none() {
-            fields = Some(python_stream_fields(&path, &before)?);
-        }
-        let mut after = before.clone();
-        for (field, value) in fields.as_ref()?.as_object()? {
-            after[field] = value.clone();
-            after["attempts"][index][field] = value.clone();
-        }
-        if writes == 2 {
-            // A busy journal cannot invalidate serving proof from a matching terminal run.
-            return serving_witness(&after["attempts"][index]);
-        }
-        writes += 1;
-        let _ = publish(state, &path, &before, &after);
-        // Python may have added completion data while Rust was publishing the witness.
-        before = matching_snapshot(&path, reported, index)?;
+    let path = run_dir(state, reported["run_id"].as_str()?)
+        .ok()?
+        .join("record.json");
+    let record = matching_snapshot(&path, reported, index)?;
+    if !python_owner_gone(&record)
+        || [&record, &record["attempts"][index]].iter().any(|row| {
+            !row["witness_kind"].is_null()
+                && !matches!(
+                    row["witness_kind"].as_str(),
+                    Some("native-claude" | "native_harness")
+                )
+        })
+    {
+        return None;
     }
+    python_stream_fields(&path, &record, index)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Python can write its completion after Rust reads the terminal record.
-    #[test]
-    fn reader_fault_regression_retries_after_python_completion() {
-        let state = tempfile::tempdir().unwrap();
-        let directory = state.path().join("runs/run-python");
-        std::fs::create_dir_all(&directory).unwrap();
-        let path = directory.join("record.json");
-        let attempt = json!({"status":"completed","job_id":"fixture-job",
-            "leg":{"harness":"claude","id":"fixture"},"served_model":"claude-fixture",
-            "served_family":"claude","served_witness_reason":PYTHON_NATIVE_REASON});
-        let reported = json!({"run_id":"run-python","role":"review","status":"completed",
-            "ended":1.0,"exit_code":0,"chosen_leg":attempt["leg"],"attempts":[attempt],
-            "served_model":"claude-fixture","served_family":"claude",
-            "served_witness_reason":PYTHON_NATIVE_REASON});
-        std::fs::write(&path, reported.to_string()).unwrap();
-        let init = json!({"type":"system","subtype":"init","model":"claude-fixture"});
-        let result = json!({"type":"result","subtype":"success","is_error":false,
-            "stop_reason":"end_turn","result":"VERDICT: ACCEPT"});
-        std::fs::write(
-            directory.join("claude-stream.jsonl"),
-            format!("{init}\n{result}\n"),
-        )
-        .unwrap();
-
-        let proof =
-            recover_with_publisher(state.path(), &reported, |state, path, before, after| {
-                if before["completion"].is_null() {
-                    let mut current = before.clone();
-                    current["completion"] = json!({"answer":"VERDICT: ACCEPT"});
-                    pg_worker_core::run::record_io::atomic_write_private(
-                        path,
-                        current.to_string().as_bytes(),
-                    )?;
-                }
-                lifecycle::publish_recovered(state, path, before, after)
-            });
-
-        let proof = proof.expect("completion update must preserve the validated witness");
-        assert_eq!(proof["kind"], "native_harness");
-        let updated = crate::records::read_record_file(&path).ok().unwrap();
-        assert_eq!(updated["completion"]["answer"], "VERDICT: ACCEPT");
-        assert_eq!(updated["witness_kind"], proof["kind"]);
-        assert_eq!(
-            crate::checked_run_result::serving_witness(&updated["attempts"][0]),
-            Some(proof)
-        );
-    }
 
     /// A native Claude witness needs a closed successful result, not the diagnostic tail.
     #[test]
@@ -323,6 +288,10 @@ mod tests {
             format!("{result}\n"),
             format!("{init}\n{result}\n{{corrupt\n"),
             format!("{init}\n{{corrupt\n{result}\n"),
+            format!(
+                "{init}\n{}\n{result}\n",
+                json!({"type":"assistant","message":{"stop_reason":"max_tokens"}})
+            ),
             format!(
                 "{init}\n{}\n{result}\n",
                 json!({"type":"system","subtype":"init","model":"unknown"})
