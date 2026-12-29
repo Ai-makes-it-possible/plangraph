@@ -1,0 +1,28 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  KEEPER-LOAD-REFUSES-A-REVIEW-ON-EVERY-LAUNCH-PATH-IN-RUST:
+    outcome: "Native worker phase admission becomes the shared decision behind the remaining legacy launch door."
+    read_set:
+      - "src/plangraph/spawner/seat_spawn.py"
+      - "rust/worker-core/src/worker_host.rs"
+      - "docs/specs/LE-REVIEW-SEATS-LOAD-KEEPER-HOST.md"
+      - "src/plangraph/spawner/run_refusal.py"
+    write_set:
+      - "rust/pg-spawnd/src/host_tools.rs"
+      - "src/plangraph/spawner/overflow.py"
+      - "rust/pg-spawnd/tests/host_tools.rs"
+      - "docs/SPAWNER.md"
+      - "capabilities.d/KEEPER-LOAD-REFUSES-A-REVIEW-ON-EVERY-LAUNCH-PATH-IN-RUST.toml"
+      - "changelog.d/KEEPER-LOAD-REFUSES-A-REVIEW-ON-EVERY-LAUNCH-PATH-IN-RUST.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'binary(=host_tools) & test(=native_admission_consults_target_profile_without_service_environment)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

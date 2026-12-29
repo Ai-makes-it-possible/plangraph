@@ -1,0 +1,28 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-CI-GO-VERIFY-REUSED-RUN-BINDING:
+    outcome: "CI can prove and report a full-run binding for a tree-identical reword before GO accepts it."
+    read_set:
+      - "rust/plangraph-cli/src/land/go_verify.rs"
+      - "rust/plangraph-cli/src/land/go_collect.rs"
+      - "rust/plangraph-cli/src/land/ci_full.rs"
+    write_set:
+      - "rust/plangraph-cli/src/ci_select/dispatch.rs"
+      - "rust/plangraph-cli/src/ci_select/dispatch_tests.rs"
+      - "rust/plangraph-cli/src/ci_select/command.rs"
+      - "docs/ci-gate.md"
+      - "capabilities.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.toml"
+      - "changelog.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=plangraph_cli) & test(=ci_select::dispatch::tests::ci_select_dispatch_proof_binds_to_the_exact_green_attempt)'"
+    heldout_check: null
+    window_class: null
+    risk_tags:
+      - "public-contract"
+    estimate_tokens: 22000

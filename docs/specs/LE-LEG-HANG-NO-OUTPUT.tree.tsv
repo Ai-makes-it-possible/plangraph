@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_writer_session.rs	write	yes	E1	Check the first tool deadline in the native child wait loop (changed)
+rust/pg-spawnd/src/native_writer_session/tests.rs	write	yes	E1	Move the existing tests unchanged in identity and extend the real child fixture (new)
+docs-map.d/078e4dc2948127f0dfd2e150e67b1bcd37dcd1b652cfd1c9e5668c0dfad50759.map	write	yes	E1	Map the moved test source to the native writer documentation (new)
+docs/native-writer-progress-admission.md	write	yes	E1	Document the initial-turn deadline and failure reason (changed)
+capabilities.d/LE-LEG-HANG-NO-OUTPUT.toml	write	yes	E1	Declare the initial-turn deadline and link its documentation (new)
+changelog.d/LE-LEG-HANG-NO-OUTPUT.md	write	yes	E1	Record the new failure reason (new)
+rust/pg-spawnd/src/native_writer_host.rs	read	yes	E1	Host::execute calls the native session under the Git configuration guard
+rust/pg-spawnd/src/native_writer_flow.rs	read	yes	E1	Initial writer turn passes no session to execute_turn
+rust/pg-spawnd/src/native_writer_timing.rs	read	yes	E1	execute_one_turn passes the native failure through
+rust/pg-spawnd/src/native_batch_steps_actions.rs	read	yes	E1	Batch actions call native_writer::batch_turn
+rust/worker-core/src/events/mod.rs	read	yes	E1	Bounded event-line framer and JSON object parser
+src/plangraph/spawner/stall_probe.py	read	yes	E1	Tool signal classification provides a compatibility reference

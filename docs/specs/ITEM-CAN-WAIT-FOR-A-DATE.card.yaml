@@ -1,0 +1,37 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  ITEM-CAN-WAIT-FOR-A-DATE:
+    outcome: "Keeper excludes items with future UTC start dates from ready and refuses attempts to claim them."
+    read_set:
+      - "src/plangraph/keeper/store_context.py"
+      - "src/plangraph/keeper/store_worker_helpers.py"
+      - "src/plangraph/keeper/store_create.py"
+      - "rust/plangraph-cli/src/feeder/form.rs"
+      - "rust/plangraph-cli/src/feeder/selection.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/startup.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_deployment_schema.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/write.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/client.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/not_before.rs"
+      - "docs-map.d/5aafc85299b0cf87c7c46ee9e52c16880f631c04c78dda81fd30a4b96fa50d09.map"
+      - "rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs"
+      - "docs/KEEPER.md"
+      - "capabilities.d/ITEM-CAN-WAIT-FOR-A-DATE.toml"
+      - "changelog.d/ITEM-CAN-WAIT-FOR-A-DATE.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=keeper_merge_refresh) & test(=deployment::native::deployed_edge_gates_ready_and_claim_through_native_verbs)'"
+    heldout_check: null
+    window_class: null
+    risk_tags:
+      - "migration"
+      - "public-contract"
+    estimate_tokens: 32500

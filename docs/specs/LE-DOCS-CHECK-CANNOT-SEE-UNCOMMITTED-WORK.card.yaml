@@ -1,0 +1,29 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-DOCS-CHECK-CANNOT-SEE-UNCOMMITTED-WORK:
+    outcome: "The changelog, docs map and capability checks can validate the working tree before commit."
+    read_set:
+      - "rust/pg-policy/src/capability_registry.rs"
+      - "rust/worker-core/src/changelog_docs.rs"
+      - "rust/worker-core/src/writer_docs_map_snapshot.rs"
+    write_set:
+      - "rust/pg-policy/src/changelog_docs.rs"
+      - "rust/pg-policy/tests/changelog_docs.rs"
+      - "skills/batch-writer/SKILL.md"
+      - "docs/ci-gate.md"
+      - "capabilities.d/LE-DOCS-CHECK-CANNOT-SEE-UNCOMMITTED-WORK.toml"
+      - "changelog.d/LE-DOCS-CHECK-CANNOT-SEE-UNCOMMITTED-WORK.md"
+      - "rust/pg-policy/src/changelog_docs/worktree.rs"
+      - "docs-map.d/0a5a8c2769c36cb304727a9669197b904f257b2e47b72b189601598af93ee285.map"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=changelog_docs) & test(=validates_targets_and_hashes_at_the_committed_revision)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

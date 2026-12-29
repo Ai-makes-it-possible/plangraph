@@ -1,0 +1,18 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_deployment_schema.rs	write	yes	E1	Add nullable native date storage and runtime grants (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs	write	yes	E1	Compose date eligibility with existing graph hooks (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/write.rs	write	yes	E1	Extend create and edit field projection (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/client.rs	write	yes	E1	Expose the date to authorized show callers (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/not_before.rs	write	yes	E1	New date validation and eligibility helpers (new, at most 400 lines)
+docs-map.d/5aafc85299b0cf87c7c46ee9e52c16880f631c04c78dda81fd30a4b96fa50d09.map	write	yes	E1	New source mapping (new, one fragment)
+rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs	write	yes	E1	Exercise the real Keeper HTTP verbs (changed, replace in place)
+docs/KEEPER.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/ITEM-CAN-WAIT-FOR-A-DATE.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/ITEM-CAN-WAIT-FOR-A-DATE.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+src/plangraph/keeper/store_context.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_worker_helpers.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_create.py	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/feeder/form.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/feeder/selection.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/startup.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs	write	yes	E1	Display the date in the authorized show text (changed)

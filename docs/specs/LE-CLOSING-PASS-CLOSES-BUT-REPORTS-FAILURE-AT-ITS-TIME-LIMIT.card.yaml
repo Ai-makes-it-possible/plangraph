@@ -1,0 +1,29 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-CLOSING-PASS-CLOSES-BUT-REPORTS-FAILURE-AT-ITS-TIME-LIMIT:
+    outcome: "The scheduled closing pass reports elapsed time per stage and identifies where its budget went."
+    read_set:
+      - "rust/plangraph-cli/src/merge_close.rs"
+      - "deploy/systemd/pg-merge-close.service"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon.rs"
+      - "rust/plangraph-cli/src/merge_close/daemon.rs"
+      - "rust/plangraph-cli/tests/merge_close_busy.rs"
+      - "docs/keeper-operations.md"
+      - "capabilities.d/LE-CLOSING-PASS-CLOSES-BUT-REPORTS-FAILURE-AT-ITS-TIME-LIMIT.toml"
+      - "changelog.d/LE-CLOSING-PASS-CLOSES-BUT-REPORTS-FAILURE-AT-ITS-TIME-LIMIT.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/timing.rs"
+      - "docs-map.d/d33f50d684c9a8a74ce08519dc1f1d5ec67b4011809cfc4a44088ffd72660017.map"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/daemon/scheduled_tests.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=merge_close_busy) & test(=keeper_scope_never_skips_or_repeats_a_pass_that_may_have_applied)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=plangraph_cli) & test(=keeper_policy::refresh_preview::daemon::scheduled_tests::scheduled_pass_closes_merged_items_and_records_the_deployment_as_a_duty)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

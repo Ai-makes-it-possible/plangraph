@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs	write	yes	E1	Guard the legacy move before advancing its epoch (changed, replace in place)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/replay.rs	write	yes	E1	New parser and replay predicate (new, at most 400 lines)
+docs-map.d/e6fbeb3338a1ebb2dfb5a2e68d588332accdf54cb618bbd7e1c1c3f250ce8302.map	write	yes	E1	New source mapping (new, one fragment)
+docs/keeper/keeper-decision-close.md	write	yes	E1	Document the caller contract (changed)
+capabilities.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+src/plangraph/keeper/store_legacy.py	read	yes	E1	Base entry point or shared contract
+src/plangraph/keeper/store_ops.py	read	yes	E1	Base entry point or shared contract
+tools/md_sync_dclose.py	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/tests.rs	write	yes	E1	Extract the existing Store fixtures and extend them in place (new, at most 400 lines)
+docs-map.d/686d271cd86361c750dc169dab329f6badf729e1a2c3c964261366817e745815.map	write	yes	E1	New source mapping (new, one fragment)

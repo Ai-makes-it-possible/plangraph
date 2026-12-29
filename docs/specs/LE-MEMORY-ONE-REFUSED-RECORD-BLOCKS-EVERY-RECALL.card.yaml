@@ -1,0 +1,27 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL:
+    outcome: "A stored record that fails secret screening holds only its own key during recall and sync."
+    read_set:
+      - "rust/og-memory/src/http_failure_tests.rs"
+      - "rust/og-memory/src/io.rs"
+      - "rust/og-memory/src/readback.rs"
+      - "docs/og-memory-gq-mapping.md"
+    write_set:
+      - "rust/og-memory/src/http_recall.rs"
+      - "rust/og-memory/src/http_unfinished_tests.rs"
+      - "docs/og-memory-contract.md"
+      - "capabilities.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.toml"
+      - "changelog.d/LE-MEMORY-ONE-REFUSED-RECORD-BLOCKS-EVERY-RECALL.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p og-memory --no-tests=fail -E 'binary(=og_memory) & test(=http::unfinished_tests::an_unreadable_state_or_row_is_named_and_left_as_it_is)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

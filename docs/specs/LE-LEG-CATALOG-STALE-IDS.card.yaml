@@ -1,0 +1,27 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-LEG-CATALOG-STALE-IDS:
+    outcome: "A deterministic catalog check reports enabled gateway legs whose exact reference is absent from a served model list."
+    read_set:
+      - "rust/pg-spawnd/src/leg_ref.rs"
+      - "lessons/catalogue.jsonl"
+    write_set:
+      - "rust/pg-spawnd/src/host_tools.rs"
+      - "rust/pg-spawnd/src/host_tools/model_catalog.rs"
+      - "docs-map.d/838dfbb475a6ea8a099be381065974a15696fb58b79fd7b147d6fec9c7bec67e.map"
+      - "rust/pg-spawnd/tests/opencode_catalog.rs"
+      - "docs/SPAWNER.md"
+      - "capabilities.d/LE-LEG-CATALOG-STALE-IDS.toml"
+      - "changelog.d/LE-LEG-CATALOG-STALE-IDS.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'binary(=opencode_catalog) & test(=unknown_model_check_names_the_leg)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

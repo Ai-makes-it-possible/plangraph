@@ -1,0 +1,30 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-LEG-HANG-NO-OUTPUT:
+    outcome: "A newly launched native Codex writer that produces no tool event by its startup deadline is stopped and reported as failed."
+    read_set:
+      - "rust/pg-spawnd/src/native_writer_host.rs"
+      - "rust/pg-spawnd/src/native_writer_flow.rs"
+      - "rust/pg-spawnd/src/native_writer_timing.rs"
+      - "rust/pg-spawnd/src/native_batch_steps_actions.rs"
+      - "rust/worker-core/src/events/mod.rs"
+      - "src/plangraph/spawner/stall_probe.py"
+    write_set:
+      - "rust/pg-spawnd/src/native_writer_session.rs"
+      - "rust/pg-spawnd/src/native_writer_session/tests.rs"
+      - "docs-map.d/078e4dc2948127f0dfd2e150e67b1bcd37dcd1b652cfd1c9e5668c0dfad50759.map"
+      - "docs/native-writer-progress-admission.md"
+      - "capabilities.d/LE-LEG-HANG-NO-OUTPUT.toml"
+      - "changelog.d/LE-LEG-HANG-NO-OUTPUT.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E '(binary(=pg-spawnd) & test(=native_writer_host::session::tests::native_turn_creates_cargo_target_before_starting_codex))'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 16000

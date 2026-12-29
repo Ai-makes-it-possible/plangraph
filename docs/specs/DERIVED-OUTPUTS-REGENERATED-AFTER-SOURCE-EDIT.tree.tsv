@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/main.rs	write	yes	E1	Expose the local guard command (changed)
+rust/pg-policy/src/derived_outputs.rs	write	yes	E1	New guard for a checked-in source-hash contract (new, at most 400 lines)
+docs-map.d/354dd924b2046958ad1beb4a355996b9c81038f6d4a68be6bf82278726803c59.map	write	yes	E1	New source mapping (new, one fragment)
+rust/pg-policy/tests/changelog_docs.rs	write	yes	E1	Cover stale inputs and regenerated fixture output (changed)
+skills/batch-writer/SKILL.md	write	yes	E1	Add the regeneration check to the writer checklist (changed)
+docs/ci-gate.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/DERIVED-OUTPUTS-REGENERATED-AFTER-SOURCE-EDIT.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/DERIVED-OUTPUTS-REGENERATED-AFTER-SOURCE-EDIT.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+skills/experiment-pages/SKILL.md	read	yes	E1	Base entry point or shared contract
+tools/merge_batch_build.py	read	yes	E1	Base entry point or shared contract

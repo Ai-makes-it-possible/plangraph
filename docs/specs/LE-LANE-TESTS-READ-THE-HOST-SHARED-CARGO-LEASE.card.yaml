@@ -1,0 +1,29 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE:
+    outcome: "The test-source policy refuses explicit paths into the user's default Cargo lease while allowing fixture-owned targets."
+    read_set:
+      - "tests/conftest.py"
+      - "tests/test_cargo_data_drive_target.py"
+      - "tests/test_leg_probe_budget.py"
+      - "tests/test_leg_probe_w1.py"
+      - "rust/worker-core/src/cargo_cache.rs"
+      - "src/plangraph/spawner/host_ready.py"
+    write_set:
+      - "rust/pg-policy/src/test_sources.rs"
+      - "rust/pg-policy/tests/test_sources.rs"
+      - "docs/TESTING.md"
+      - "capabilities.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.toml"
+      - "changelog.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E '(binary(=test_sources) & test(=rejects_home_only_environment_patches)) | (binary(=test_sources) & test(=rejects_raw_lf_split_and_host_home_with_locations)) | (binary(=test_sources) & test(=repository_test_sources_are_portable))'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 16000

@@ -1,0 +1,30 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN:
+    outcome: "Replaying a returned import for the same decision and commit leaves the item open."
+    read_set:
+      - "src/plangraph/keeper/store_legacy.py"
+      - "src/plangraph/keeper/store_ops.py"
+      - "tools/md_sync_dclose.py"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/tests.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/replay.rs"
+      - "docs-map.d/e6fbeb3338a1ebb2dfb5a2e68d588332accdf54cb618bbd7e1c1c3f250ce8302.map"
+      - "docs/keeper/keeper-decision-close.md"
+      - "capabilities.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.toml"
+      - "changelog.d/DECISION-IMPORT-LEAVES-A-RETURNED-ITEM-OPEN.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/review_return/tests.rs"
+      - "docs-map.d/686d271cd86361c750dc169dab329f6badf729e1a2c3c964261366817e745815.map"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=plangraph_cli) & test(=keeper_policy::refresh_preview::python::claim::tests::keeper_allows_spec_only_claims_and_surfaces_the_landing_sha)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000

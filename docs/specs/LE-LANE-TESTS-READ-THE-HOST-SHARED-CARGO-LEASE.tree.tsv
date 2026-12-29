@@ -1,0 +1,12 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/test_sources.rs	write	yes	E1	Extend the existing test-source walk with direct home-based lease path checks (changed)
+rust/pg-policy/tests/test_sources.rs	write	yes	E1	Plant prohibited expressions and temporary-root controls (changed)
+docs/TESTING.md	write	yes	E1	Clarify lease fixture isolation in the existing shared-resource guidance (changed in place)
+capabilities.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.toml	write	yes	E1	Declare the test-source guard and link its documentation (new)
+changelog.d/LE-LANE-TESTS-READ-THE-HOST-SHARED-CARGO-LEASE.md	write	yes	E1	Record the guard (new)
+tests/conftest.py	read	yes	E1	isolated_build_cache sets a private target for every pytest case
+tests/test_cargo_data_drive_target.py	read	yes	E1	isolated_cargo_lease_target pins both target variables
+tests/test_leg_probe_budget.py	read	yes	E1	The abandoned probe regression uses the private target
+tests/test_leg_probe_w1.py	read	yes	E1	The delayed spawn cancellation regression uses the private target
+rust/worker-core/src/cargo_cache.rs	read	yes	E1	lease_lock_path names the adjacent lock from the target
+src/plangraph/spawner/host_ready.py	read	yes	E1	cargo_lease uses the adjacent lock

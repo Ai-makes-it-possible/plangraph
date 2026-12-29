@@ -1,0 +1,10 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/ci_select/dispatch.rs	write	yes	E1	Extend trusted dispatch verification for an explicit source and destination head (changed)
+rust/plangraph-cli/src/ci_select/dispatch_tests.rs	write	yes	E1	Replay protected source proof and destination bindings (changed)
+rust/plangraph-cli/src/ci_select/command.rs	write	yes	E1	Expose a read-only proof mode without changing suite selection (changed, replace in place)
+docs/ci-gate.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+rust/plangraph-cli/src/land/go_verify.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/land/go_collect.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/land/ci_full.rs	read	yes	E1	Base entry point or shared contract

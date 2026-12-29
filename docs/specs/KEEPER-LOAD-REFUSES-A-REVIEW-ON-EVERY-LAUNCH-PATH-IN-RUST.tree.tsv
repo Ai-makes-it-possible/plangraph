@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/host_tools.rs	write	yes	E1	Expose a structured native worker phase refusal (changed)
+src/plangraph/spawner/overflow.py	write	yes	E1	Replace the phase implementation with one Rust call (changed, replace in place)
+rust/pg-spawnd/tests/host_tools.rs	write	yes	E1	Run the compatibility command through the host placement fixture (changed, replace in place)
+docs/SPAWNER.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/KEEPER-LOAD-REFUSES-A-REVIEW-ON-EVERY-LAUNCH-PATH-IN-RUST.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/KEEPER-LOAD-REFUSES-A-REVIEW-ON-EVERY-LAUNCH-PATH-IN-RUST.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+src/plangraph/spawner/seat_spawn.py	read	yes	E1	Base entry point or shared contract
+rust/worker-core/src/worker_host.rs	read	yes	E1	Base entry point or shared contract
+docs/specs/LE-REVIEW-SEATS-LOAD-KEEPER-HOST.md	read	yes	E1	Base entry point or shared contract
+src/plangraph/spawner/run_refusal.py	read	yes	E1	Existing subprocess bridge precedent

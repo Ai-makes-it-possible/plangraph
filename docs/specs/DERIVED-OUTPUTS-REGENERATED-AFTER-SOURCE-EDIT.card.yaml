@@ -1,0 +1,28 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  DERIVED-OUTPUTS-REGENERATED-AFTER-SOURCE-EDIT:
+    outcome: "A generated-output guard names the registered regeneration command when a source hash changed."
+    read_set:
+      - "skills/experiment-pages/SKILL.md"
+      - "tools/merge_batch_build.py"
+    write_set:
+      - "rust/pg-policy/src/main.rs"
+      - "rust/pg-policy/src/derived_outputs.rs"
+      - "docs-map.d/354dd924b2046958ad1beb4a355996b9c81038f6d4a68be6bf82278726803c59.map"
+      - "rust/pg-policy/tests/changelog_docs.rs"
+      - "skills/batch-writer/SKILL.md"
+      - "docs/ci-gate.md"
+      - "capabilities.d/DERIVED-OUTPUTS-REGENERATED-AFTER-SOURCE-EDIT.toml"
+      - "changelog.d/DERIVED-OUTPUTS-REGENERATED-AFTER-SOURCE-EDIT.md"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-policy --no-tests=fail -E 'binary(=changelog_docs) & test(=validates_targets_and_hashes_at_the_committed_revision)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 22000
