@@ -1,0 +1,65 @@
+{
+  "project": "plangraph",
+  "cards": {
+    "REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER": {
+      "outcome": "Publish the remote terminal record on the controller and deliver the checked answer to the initiating session once.",
+      "read_set": [
+        "rust/pg-spawnd/src/run_owner_client.rs",
+        "rust/worker-core/src/run/lifecycle.rs",
+        "docs/specs/NATIVE-LAUNCH-PARENT-HANDOFF.md",
+        "rust/pg-spawnd/tests/fleet_launch/parent.rs",
+        "src/plangraph/spawner/notify.py",
+        "tools/hooks/fleet_report.py",
+        "rust/pg-spawnd/src/session/paths.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/run_owner_poll.rs",
+        "rust/pg-spawnd/src/run_owner_wait.rs",
+        "rust/pg-spawnd/src/records_ps.rs",
+        "rust/pg-spawnd/src/records_inventory.rs",
+        "rust/pg-spawnd/src/runs.rs",
+        "rust/pg-spawnd/src/result_owner.rs",
+        "rust/pg-spawnd/src/run_owner_poll_tests.rs",
+        "rust/pg-spawnd/tests/run_lifecycle.rs",
+        "docs/operations/spawner-run-queries.md",
+        "docs/spawner-ps.md",
+        "changelog.d/REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER.md",
+        "rust/pg-spawnd/src/cli.rs",
+        "rust/pg-spawnd/src/tools.rs",
+        "rust/pg-spawnd/src/tools_list.json",
+        "rust/pg-spawnd/src/session/mod.rs",
+        "rust/pg-spawnd/src/session/parent_report.rs",
+        "docs-map.d/bbd4bade807618f8383c0095a8e9957a4ff80d93bbcb6dbb52e7ff03bdf40fd8.map",
+        "rust/pg-spawnd/src/spawn.rs",
+        "rust/pg-spawnd/src/checked_run_result.rs",
+        "rust/pg-spawnd/src/main.rs",
+        "rust/pg-spawnd/src/session/storage.rs",
+        "rust/pg-spawnd/src/session/launch_local.rs",
+        "rust/pg-spawnd/src/session/parent_report_inbox.rs",
+        "rust/pg-spawnd/src/shim.rs",
+        "rust/pg-spawnd/src/serve.rs",
+        "tools/hooks/fleet_inject.py",
+        "capabilities.d/REMOTE-RUN-END-REACHES-THE-CONTROLLER-AND-ITS-ANSWER-THE-CALLER.toml",
+        "docs-map.d/4eaa63a287077567018f826674062f8a0c1bf2d84cf7dc43a8bddea24ec3aabd.map",
+        "docs-map.d/48efc24b5a5f502eeb45076b8c604168f5f170c4bbeaf0dc6db0c293791ed7ba.map"
+      ],
+      "exports": [],
+      "forbid_paths": [],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd --test run_lifecycle",
+      "window_class": "128k",
+      "risk_tags": [
+        "live-step"
+      ],
+      "estimate_tokens": 36000
+    }
+  },
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ]
+}

@@ -345,3 +345,27 @@ fn serve_with(sent: &Sent) -> PathBuf {
     sent.web
         .instance_with("pass", "[\"demo\"]", &extra, own_uid)
 }
+
+/// Notice readiness has no effect on the durable save or its answer state.
+#[test]
+fn owner_web_saves_with_each_notice_destination() {
+    for roles in [&[][..], &["writer"], &["writer", "overseer"]] {
+        let web = Web::new();
+        let pass = web.dir.path().join("pass");
+        fs::create_dir(&pass).unwrap();
+        for role in roles {
+            fs::write(pass.join(format!("{role}.events")), "").unwrap();
+        }
+        let socket = web.instance_with(
+            "notices",
+            "[\"demo\"]",
+            &format!("pass_dir = \"{}\"\n", pass.display()),
+            own_uid,
+        );
+        let req = super::support::answer(1, KEY, &["a"], WORDS, 0);
+        let (status, reply) = call(&socket, &req);
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply["sent"], json!({"seq": 1, "state": "saved"}));
+        assert_eq!(web.keeper().rows[0]["body"]["text"], WORDS);
+    }
+}

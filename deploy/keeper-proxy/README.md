@@ -92,7 +92,8 @@ Live checks after the step. The routes are `GET /next/api/state`, `GET /next/api
 5. by the clear-text port of the static page;
 6. with a foreign `Origin`;
 7. by a signed-in guest who sends a `Remote-User` header with the owner's name themselves. The guest is answered
-   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403;
+   as the guest: `GET /next/api/state` names the guest with `can_write: false`, and the write gets 403.
+   The sidecar passes `Host`, `Origin`, `Sec-Fetch-Site`, `Content-Type`, `Remote-User` and `Plangraph-Login`;
 8. check both stages of header forwarding:
    - Before the running sidecar forwards the header, state says `login_header: false` even when the
      browser sends it. Owner answer, order, undo, later and more requests that pass the existing

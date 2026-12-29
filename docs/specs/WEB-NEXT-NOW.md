@@ -32,7 +32,7 @@ On an unread computer the card shows any retained runs with their old status. On
 
 ## Silent runs
 
-Added in batch ui-15: the collector publishes the role, the age of the last sign of life and whether it is older than the limit that the watchdog holds that run to (`src/plangraph/spawner/run_watchdog_limits.py`: the minutes of its card when set, else 25 minutes for implement and fix and 20 for the rest, widened by its route leg and by the measured table of its card class). The sign is the last activity of the record; a running writer that has printed nothing is silent since its launch; for a Claude session it is the later of its status and its newest transcript in any project folder. A host that was not read keeps its last runs, marked as old, on its card and in the tree.
+The collector publishes the [agent role](WEB-NOW-EVERY-AGENT-KIND.md#role-on-now), the age of the last sign of life and whether it is older than the limit that the watchdog holds that run to (`src/plangraph/spawner/run_watchdog_limits.py`: the minutes of its card when set, else 25 minutes for implement and fix and 20 for the rest, widened by its route leg and by the measured table of its card class). The sign is the last activity of the record; a running writer that has printed nothing is silent since its launch; for a Claude session it is the later of its status and its newest transcript in any project folder. A host that was not read keeps its last runs, marked as old, on its card and in the tree.
 
 ## Tests
 

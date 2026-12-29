@@ -66,6 +66,10 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
+    #[cfg(unix)]
+    if mode == Mode::Check && component == Some(crate::owner_web::COMPONENT) {
+        return crate::owner_web::check_notices(home);
+    }
     if component == Some(wsl_interop::COMPONENT) {
         return wsl_interop::run(mode, true);
     }

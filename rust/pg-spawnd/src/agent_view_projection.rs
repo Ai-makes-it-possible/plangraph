@@ -3,6 +3,23 @@ use pg_worker_core::private_words::PrivateWords;
 use serde_json::{json, Value};
 use std::path::Path;
 
+pub(super) const WRITER: &str = "writer";
+pub(super) const REVIEWER: &str = "reviewer";
+pub(super) const COORDINATOR: &str = "coordinator";
+
+/// The public spelling of a role, including the names accepted in existing records.
+pub(super) fn public_role(role: &str) -> Option<&'static str> {
+    match role {
+        "implement" | "fix" | WRITER => Some(WRITER),
+        "review" | REVIEWER => Some(REVIEWER),
+        "test" | "tester" => Some("tester"),
+        "build" | "builder" => Some("builder"),
+        "orchestrate" | COORDINATOR => Some(COORDINATOR),
+        "research" | "researcher" => Some("researcher"),
+        _ => None,
+    }
+}
+
 // Never expose private patterns or source strings in diagnostics.
 pub(super) fn mask_words(data: &mut Value, path: &Path) {
     let Some(words) = PrivateWords::read(path) else {
@@ -38,6 +55,9 @@ pub(super) fn mask_words(data: &mut Value, path: &Path) {
                 .flat_map(|row| row.iter_mut())
             {
                 if let Some(text) = value.as_str() {
+                    if key == "role" && public_role(text) == Some(text) {
+                        continue;
+                    }
                     *value = json!(if key == "item" {
                         mask_item(text)
                     } else {
@@ -124,10 +144,10 @@ pub(super) fn project(
     row["runtime"] = json!(runtime.or_else(|| source["runtime"]
         .as_str()
         .filter(|s| listed(&schema, "runtimes", s))));
+    let role = source["role"].as_str().and_then(public_role);
+    row["role"] = json!(role);
     row["writer"] = json!(if now.is_some() {
-        source["role"]
-            .as_str()
-            .map(|role| matches!(role, "implement" | "writer" | "fix"))
+        source["role"].as_str().map(|_| role == Some(WRITER))
     } else {
         source["writer"].as_bool()
     });

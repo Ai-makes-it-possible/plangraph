@@ -16,11 +16,13 @@ The item text of batch ui-15. Readings of 2026-12-24: hand-started `claude -p` w
 
 ## State and ownership
 
-No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view.rs::local`). The process table of the computer is a second source, `processes`, read at collection time. One table in `agent_view_programs.rs` says which command is an agent and which is a helper.
+No new state. The records of the spawner stay the owner of its runs (`rust/pg-spawnd/src/agent_view.rs::local`). The process table of the computer is a second source, `processes`, read at collection time. One table in `agent_view_programs.rs` classifies agent commands, helpers and explicit access modes.
 
 ## Call paths
 
-`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one.
+`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`. The scan reads the start time again after reading the command line and discards the process if either start-time read fails or the start times differ.
+
+The inventory can attach a Claude worker to its job by matching both the PID and start time from the job's daemon roster entry or from the job record, trying the roster pair first. The worker supplies process details to the job row and counts there once. Two jobs with different matching workers get distinct rows even if they share a session ID. Session joins still use the original record liveness result. A missing or unreadable worker supplies no scan evidence about the job's state.
 
 ## Reuse
 
@@ -30,9 +32,22 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 A row holds program, model, item key, start, the last name of the folder, and a name. A command line is read and never copied: model and item key pass a fixed shape. The shared account-name rule applies at every folder depth. A process folder immediately under an account directory can be someone's home, so the process row omits its name. A session name is taken only when a person or a peer gave it, or when it is derived from a folder that may be named. The item comes from a key in the arguments or in a brief that is the standard input, else from the branch.
 
+## Role on Now
+
+The first known role comes from a run record, the first 20 lines of a launch brief,
+an explicit access mode, or a Claude fleet session name ending in a numeric counter.
+A launch brief can be on standard input or named with `--prompt-file`.
+Only the role is published from this check. The role is null when no source identifies it.
+
+Run aliases such as `implement` and `fix` become `writer`, and `review` becomes
+`reviewer`. Only a run record or launch brief can identify a `tester` or `builder`.
+Tests and builds run by a child are still shown as the agent’s wait.
+
 ## Tests
 
 `agent_view_processes_tests.rs` on a made process tree through `agent_view_inventory.rs::local`: one row per agent for claude, codex, opencode, gemini with and without a record; helpers and servers give no row; a secret in an argument is not published. `ui/tests/now.spec.ts`: the hand-started row and the count of places taken by hand. All fail on the base.
+
+`agent_view_job_tests.rs` covers matching from the roster and the job record, a reused PID, two workers of a shared session, a finished job with a live worker, and collection with an absent roster or a failed or partial scan. The process tests also simulate a PID being reused during the command-line read.
 
 ## Non-goals
 

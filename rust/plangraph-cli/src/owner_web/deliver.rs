@@ -1,6 +1,7 @@
 //! A saved answer reaches the session that asked: one line in its pass folder. The Keeper
 //! holds the answers and `owner-web.sent.json` what was sent. No words of an answer leave
 //! the Keeper.
+use super::notice::Findings;
 use super::store::{self, Action, AnswerBody, Row};
 use super::Config;
 use crate::atomic;
@@ -62,6 +63,15 @@ impl Delivery {
             keeper: Keeper::direct(&config.keeper_url, &config.token),
             failed: Mutex::default(),
         })
+    }
+
+    /// Log changes in notice readiness without affecting delivery or saves.
+    pub(super) fn report_notices(&self, previous: &mut Findings) {
+        let current = Findings::read(&self.folder, &self.overseer);
+        for change in current.changes_since(*previous) {
+            eprintln!("owner-web: {change}");
+        }
+        *previous = current;
     }
 
     /// One round at `now`. What fails is logged once and tried again in the next round.

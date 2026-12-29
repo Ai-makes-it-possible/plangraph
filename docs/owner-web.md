@@ -208,8 +208,12 @@ It looks every 30 seconds.
 - **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
   any other role, and for an item that names no asking session (`owner` empty, `owner`, `operator` or no role
   name), the overseer gets the line at once, with the reason.
-- **Settings.** `pass_dir`, by default `pass` below the state folder of plangraph, and `overseer_role`, by
-  default `overseer`.
+- **Settings.** Set `pass_dir` to the folder on which this computer’s sessions wait. Set
+  `overseer_role` to the overseeing session’s role in that folder. Defaults are `pass` below
+  the plangraph state folder and the role `overseer`. The service checks at startup and on
+  each delivery round and logs changes in whether the folder has a role’s events file and
+  whether it knows the overseer role. `plangraph setup check --component pg-owner-web`
+  reports either problem as not ready. It reads the settings without opening the token file.
 
 What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
 nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first

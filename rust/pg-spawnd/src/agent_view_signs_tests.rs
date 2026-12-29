@@ -49,21 +49,22 @@ fn the_legs_that_get_longer_are_those_of_the_watchdog() {
     assert_eq!(legs, LEG_STALL_MIN);
 }
 
+/// The quiet threshold still uses the run's role when its published spelling changes.
 #[test]
 fn a_run_without_a_sign_of_life_past_the_limit_of_its_role_is_marked() {
     let computer = Computer::new();
     let runs = [
-        ("late-writer", "implement", 1600.0, true),
-        ("late-reviewer", "review", 1300.0, true),
-        ("writer", "implement", 1300.0, false),
+        ("late-writer", "implement", "writer", 1600.0, true),
+        ("late-reviewer", "review", "reviewer", 1300.0, true),
+        ("writer", "implement", "writer", 1300.0, false),
     ];
     let sleepers: Vec<_> = runs.iter().map(|_| Sleeper::new()).collect();
-    for ((id, role, silent, _), sleeper) in runs.iter().zip(&sleepers) {
+    for ((id, role, _, silent, _), sleeper) in runs.iter().zip(&sleepers) {
         let more = json!({"role":role,"last_activity_ts":NOW - silent});
         record(&computer, id, sleeper, more);
     }
     let rows = computer.rows();
-    for (id, role, silent, quiet) in runs {
+    for (id, _, role, silent, quiet) in runs {
         let found = row(&rows, id);
         assert_eq!(found["role"], role, "{found}");
         assert_eq!(found["sign_s"], silent, "{found}");

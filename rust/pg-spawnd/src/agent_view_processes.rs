@@ -1,7 +1,7 @@
 //! The agent processes of one computer, read from its process table.
 //!
 //! A command line is read and dropped: only the fields of `Running` leave this module.
-use crate::agent_view_programs::{classify, item_key, Agent};
+use crate::agent_view_programs::{classify, fleet_role, item_key, Agent};
 use crate::agent_view_signs::session_sign;
 use crate::agent_view_waits::{rank, started_in, wait_of, Wait};
 use serde_json::Value;
@@ -24,12 +24,14 @@ pub(super) struct Running {
     pub(super) name: String,
     pub(super) model: Option<String>,
     pub(super) item: Option<String>,
+    pub(super) role: Option<&'static str>,
     /// The last name of its folder; a home folder has none.
     pub(super) folder: Option<String>,
     /// Seconds since the epoch.
     pub(super) started: Option<f64>,
     /// Its own process and those above it up to the next agent, each with its start time.
     pub(super) identities: Vec<(u32, u64)>,
+    worker_identity_count: usize,
     /// The id of its Claude session.
     pub(super) session: Option<String>,
     /// Its last sign of life, in seconds since the epoch.
@@ -39,6 +41,13 @@ pub(super) struct Running {
     /// The session in which it was started, as its environment says.
     pub(super) started_in: Option<String>,
     pub(super) wait: Option<Wait>,
+}
+
+impl Running {
+    /// The agent process and its wrapper, with any other ancestors excluded.
+    pub(super) fn worker_identities(&self) -> &[(u32, u64)] {
+        &self.identities[..self.worker_identity_count]
+    }
 }
 
 struct Process {
@@ -65,6 +74,18 @@ fn stat(line: &str) -> Option<(u32, u64)> {
         .then_some((fields.get(1)?.parse().ok()?, fields.get(19)?.parse().ok()?))
 }
 
+/// The process identity and command line read from one process directory.
+fn command(
+    folder: &Path,
+    mut read: impl FnMut(&Path) -> Option<String>,
+) -> Option<(u32, u64, String)> {
+    let path = folder.join("stat");
+    let (parent, start) = stat(&read(&path)?)?;
+    let line = read(&folder.join("cmdline")).unwrap_or_default();
+    let (_, after) = stat(&read(&path)?)?;
+    (start == after).then_some((parent, start, line))
+}
+
 /// The processes of the table. One that ends or hides while it is read is left out.
 fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
     let mut found = HashMap::new();
@@ -78,12 +99,11 @@ fn table(proc: &Path) -> io::Result<HashMap<u32, Process>> {
             continue;
         };
         let folder = entry.path();
-        let Some((parent, start)) = text(&folder.join("stat")).and_then(|line| stat(&line)) else {
+        let Some((parent, start, line)) = command(&folder, text) else {
             continue;
         };
-        let line = text(&folder.join("cmdline")).unwrap_or_default();
         let argv: Vec<_> = line.split_terminator('\0').map(str::to_owned).collect();
-        let agent = classify(&argv);
+        let agent = classify(&argv, &folder);
         let item = agent
             .is_some()
             .then(|| {
@@ -276,6 +296,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
         if let Some((pid, outer)) = outer {
             identities.push((pid, outer.start));
         }
+        let worker_identity_count = identities.len();
         let (parent, between) = above(&table, top);
         identities.extend(between);
         let folder = proc.join(pid.to_string());
@@ -296,10 +317,28 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             wait = Some(Wait::Code("owner"));
         }
         let own = session["sessionId"].as_str();
+        let name = session_name(&session, folder_name.as_deref());
+        let first_agent = first.agent.as_ref();
+        let role = first_agent
+            .and_then(|agent| agent.order_role)
+            .or(agent.order_role)
+            .or(agent.mode_role)
+            .or_else(|| first_agent.and_then(|agent| agent.mode_role))
+            .or_else(|| {
+                if agent.program == "claude"
+                    && matches!(session["nameSource"].as_str(), Some("user" | "peer"))
+                {
+                    name.as_deref().and_then(fleet_role)
+                } else {
+                    None
+                }
+            })
+            .or(agent.fleet_role)
+            .or_else(|| first_agent.and_then(|agent| agent.fleet_role));
         found.push(Running {
             program: agent.program,
-            name: session_name(&session, folder_name.as_deref())
-                .unwrap_or_else(|| format!("{}-{pid}", agent.program)),
+            name: name.unwrap_or_else(|| format!("{}-{pid}", agent.program)),
+            role,
             model: agent
                 .model
                 .clone()
@@ -308,6 +347,7 @@ pub(super) fn scan(proc: &Path, home: &Path) -> io::Result<Vec<Running>> {
             folder: folder_name,
             started: boot.map(|boot| boot + first.start as f64 / ticks),
             identities,
+            worker_identity_count,
             session: own.map(str::to_owned),
             above: parent,
             started_in: text(&folder.join("environ"))
@@ -335,6 +375,9 @@ pub(super) fn running(home: &Path) -> io::Result<Vec<Running>> {
         .unwrap_or_else(|_| Err(io::ErrorKind::TimedOut.into()))
 }
 
+#[cfg(all(test, target_os = "linux"))]
+#[path = "agent_view_roles_tests.rs"]
+mod role_tests;
 #[cfg(all(test, target_os = "linux"))]
 #[path = "agent_view_signs_tests.rs"]
 mod signs_tests;

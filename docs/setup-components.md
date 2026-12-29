@@ -68,6 +68,13 @@ credentials and dump paths stay local. Report rows use component IDs, logical
 requirement names and static statuses. A component outside the host's scope
 reports `out-of-scope`.
 
+## Owner answer notices
+
+Run `plangraph setup check --component pg-owner-web` on the owner write service host.
+It reads `owner-web.toml` and checks that `pass_dir` has a role’s events file and
+that `overseer_role` is known there. The check leaves the settings and pass folder
+untouched. See [Owner web](owner-web.md).
+
 ## WSL executable interop
 
 `plangraph setup check --component wsl-interop` reports `missing`, `wrong`,

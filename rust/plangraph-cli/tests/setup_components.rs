@@ -388,3 +388,6 @@ fn telemetry_setup_withholds_unusable_collector_file() {
 
 #[path = "setup_components/telemetry_origin.rs"]
 mod telemetry_origin;
+
+#[path = "setup_components/owner_web.rs"]
+mod owner_web;
