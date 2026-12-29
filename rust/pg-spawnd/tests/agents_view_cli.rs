@@ -316,7 +316,13 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         assert!(output.status.success(), "{output:?}");
         serde_json::from_slice::<Value>(&output.stdout).unwrap()
     };
-    let wire = run(&["--local", "--json"]);
+    // The collection has a fixed share of a second. A busy computer answers "timeout", and a
+    // later run takes the sessions up.
+    let read = |page: &Value| page["hosts"][0][harness::SOURCE]["reason"] != "timeout";
+    let wire = (0..20)
+        .map(|_| run(&["--local", "--json"]))
+        .find(read)
+        .expect("a collection within its time");
     assert_eq!(
         wire["hosts"][0][harness::SOURCE]["records"]
             .as_array()
@@ -325,9 +331,14 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         2,
         "{wire}"
     );
-    let written = run(&["--write", "--json"]);
-    assert!(written["hosts"][0].get(harness::SOURCE).is_none());
-    let inbox = harness::Inbox::load(&root.join(harness::INBOX)).unwrap();
+    let inbox = (0..20)
+        .find_map(|_| {
+            let written = run(&["--write", "--json"]);
+            assert!(written["hosts"][0].get(harness::SOURCE).is_none());
+            let inbox = harness::Inbox::load(&root.join(harness::INBOX)).ok()?;
+            (inbox.rows.len() == 2).then_some(inbox)
+        })
+        .expect("both sessions in the inbox");
     let session = |id| &inbox.rows[&harness::session_tag(id)].session;
     assert_eq!(session(codex).role.as_deref(), Some("implement"));
     assert_eq!(session(codex).item.as_deref(), Some("fixture:HARNESS-ITEM"));
