@@ -277,13 +277,15 @@ For a session of this computer the pass:
 - recycles a session whose ready marker names a handoff, when it has a launch record and its
   role was not stopped on purpose, through the successor step that `ready` runs.
 
-A recycle waits when the role is recorded on an unknown computer. The ready command and the
-watchdog also wait on a remote peer whose age is unknown, whose counter or start is newer, or
-whose session is named in the launch record. An older live remote peer counts as a failed
-attempt. After three failed attempts in an hour, one alert asks for a relaunch by hand.
-A verified ready card allows launch beside an older idle local peer with a transcript quiet
-for more than 30 minutes. Attendance is checked using that peer's recorded window. A missing
-or unreadable window blocks the launch. The successor names the idle peer and leaves it running.
+A watchdog recycle waits when the role is recorded on an unknown computer, when a newer or
+unorderable peer may live elsewhere, or when any other local session of the role is live.
+The session named by the launch record counts as a current peer. A handoff is tried three times
+an hour, then one alert asks for a relaunch by hand.
+
+Direct ready checks the local roster. A verified ready handoff and card allow launch beside
+an older idle local peer with a transcript quiet for more than 30 minutes and no attendance
+under that peer's recorded window. A missing or unreadable window blocks the launch. The
+successor names the idle peer and leaves it running.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a

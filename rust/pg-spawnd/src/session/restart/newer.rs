@@ -1,65 +1,7 @@
-//! Order sessions of the same role by generation and start time.
+//! Which session of a role is older: one on another computer does not make a recycle wait.
 
-use super::lifecycle::{counter_of, in_role, launch_spec, read_json, session_id, started_at};
+use super::lifecycle::{counter_of, session_id, started_at};
 use serde_json::Value;
-use std::path::Path;
-
-/// The role and launch records against which both launch paths judge another session.
-pub(super) struct RolePeers<'a> {
-    role: &'a str,
-    outgoing: &'a Value,
-    current: Option<String>,
-    committed: Option<String>,
-}
-
-impl<'a> RolePeers<'a> {
-    /// Read both records so a pending launch cannot hide the committed owner.
-    pub(super) fn read(state: &Path, role: &'a str, outgoing: &'a Value) -> Self {
-        let id = |spec: Value| spec["session_id"].as_str().map(str::to_owned);
-        Self {
-            role,
-            outgoing,
-            current: launch_spec(state, role).and_then(id),
-            committed: read_json(&state.join("launch").join(format!("{role}.json"))).and_then(id),
-        }
-    }
-
-    /// Whether this row is another session of the role.
-    pub(super) fn matches(&self, row: &Value) -> bool {
-        let peer = session_id(row);
-        peer != session_id(self.outgoing)
-            && (in_role(row, self.role, self.current.as_deref())
-                || self.committed.as_deref() == Some(peer))
-    }
-
-    /// Whether the peer is provably older and neither launch record names it.
-    pub(super) fn is_older(&self, row: &Value) -> bool {
-        !session_id(row).is_empty()
-            && self.committed.as_deref() != Some(session_id(row))
-            && older(row, self.outgoing, self.role, self.current.as_deref())
-    }
-
-    /// Find a remote owner before considering an older peer. Only the owner erases a retry.
-    pub(super) fn remote<'b>(
-        &self,
-        rows: impl Iterator<Item = &'b Value>,
-    ) -> Option<RemotePeer<'b>> {
-        let mut older_peer = None;
-        for row in rows.filter(|row| self.matches(row)) {
-            if !self.is_older(row) {
-                return Some(RemotePeer::Owner(row));
-            }
-            older_peer = Some(RemotePeer::Older(row));
-        }
-        older_peer
-    }
-}
-
-/// A remote owner makes the role wait. An older remote peer can fail a launch attempt.
-pub(super) enum RemotePeer<'a> {
-    Owner(&'a Value),
-    Older(&'a Value),
-}
 
 /// Whether `row` is an older session of `role` than `than`. The session the role's launch
 /// record names is never older. Else the lower `-NNNN` counter is older, and without two

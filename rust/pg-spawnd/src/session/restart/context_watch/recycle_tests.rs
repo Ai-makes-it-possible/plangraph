@@ -81,7 +81,7 @@ fn a_role_recorded_on_the_unknown_computer_is_not_recycled() {
     assert_eq!(fleet.recycled.borrow().len(), 1);
 }
 
-/// Only a remote owner holds the watchdog before it can count an attempt.
+/// A successor that runs elsewhere already owns the role; an older session does not.
 #[test]
 fn a_newer_session_on_another_computer_blocks_the_recycle_and_an_older_one_does_not() {
     for (name, recycled) in [("build-0002", 0), ("build-0000", 1), ("other-0009", 1)] {
@@ -161,21 +161,9 @@ fn records_beside_a_daemon_without_a_roster_block_only_their_role() {
 /// A successor that keeps failing is tried three times an hour, then told once.
 #[test]
 fn a_recycle_that_keeps_failing_stops_after_three_in_an_hour() {
-    assert_recycle_retry_limit(Vec::new());
-}
-
-/// A failed launch beside an older remote peer still consumes tries and alerts.
-#[test]
-fn an_older_remote_peer_does_not_suppress_relaunch_alerts() {
-    let older = json!({"sessionId": NEW, "name": "build-0000", "status": "idle"});
-    assert_recycle_retry_limit(vec![("box-b", Ok(vec![older]))]);
-}
-
-/// Check the retry budget and alert with the supplied remote views.
-fn assert_recycle_retry_limit(others: Vec<(&'static str, super::tests::Answer)>) {
     let site = Site::new();
     site.spec("build", json!({}));
-    let mut fleet = ready_fleet(&site, others);
+    let mut fleet = ready_fleet(&site, Vec::new());
     fleet.recycle_fails = true;
     for _ in 0..6 {
         assert_eq!(pass(&fleet, &site.watch(), true).code, 0);
@@ -183,7 +171,6 @@ fn assert_recycle_retry_limit(others: Vec<(&'static str, super::tests::Answer)>)
     }
     assert_eq!(fleet.recycled.borrow().len(), 3);
     assert_eq!(fleet.alerts.borrow().len(), 1);
-    assert!(fleet.alerts.borrow()[0].contains("relaunch by hand"));
     fleet.clock += 3600.0;
     pass(&fleet, &site.watch(), true);
     assert_eq!(fleet.recycled.borrow().len(), 4);

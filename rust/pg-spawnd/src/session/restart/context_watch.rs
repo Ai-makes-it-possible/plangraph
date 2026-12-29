@@ -214,19 +214,9 @@ fn record_line(place: &str, row: &Value, why: &str) -> String {
 
 /// A row of another computer counts as live unless it says that it ended: its processes
 /// cannot be checked from here.
-pub(super) fn remote_live(row: &Value) -> bool {
-    row["ended_record"] != true
-        && (row["status"].as_str().is_some_and(|s| !s.is_empty()) && row["state"] != "done"
-            || matches!(row["state"].as_str(), Some("working" | "blocked")))
-}
-
-/// Find the recorded computer among the ones that gave no verifiable roster.
-pub(super) fn unknown_placement<'a>(
-    place: Option<&str>,
-    mut unknown: impl Iterator<Item = &'a str>,
-) -> Option<&'a str> {
-    let place = place?;
-    unknown.find(|host| crate::session::placement::name_is_local(place, host))
+fn remote_live(row: &Value) -> bool {
+    row["status"].as_str().is_some_and(|s| !s.is_empty()) && row["state"] != "done"
+        || matches!(row["state"].as_str(), Some("working" | "blocked"))
 }
 
 /// Decide one live session of this computer; print the decision and tell its alert once.

@@ -4,12 +4,15 @@
 use super::{
     decide::{name_of, spec_for},
     notes::Seen,
-    unknown_placement, Watch, WatchHost,
+    Watch, WatchHost,
 };
-use crate::session::restart::{
-    lifecycle::{own_role, read_json, session_id},
-    newer::{RemotePeer, RolePeers},
-    successor::Outcome,
+use crate::session::{
+    placement::name_is_local,
+    restart::{
+        lifecycle::{in_role, launch_spec, own_role, read_json, session_id},
+        newer::older,
+        successor::Outcome,
+    },
 };
 use pg_worker_core::run::record_io::atomic_write_private_in_existing_dir;
 use serde_json::{json, Map, Value};
@@ -100,17 +103,25 @@ fn keep(path: &Path, record: &Map<String, Value>) -> io::Result<()> {
     atomic_write_private_in_existing_dir(path, &serde_json::to_vec(record)?)
 }
 
-/// Why this role must wait without counting a try.
+/// Why this role must wait: it is recorded on a computer that cannot be read, or a session of
+/// it that is not older may live elsewhere.
 fn held(watch: &Watch, row: &Value, around: &Around<'_>) -> Option<String> {
     let (_, spec) = spec_for(&watch.state, row);
     let place = spec.as_ref().and_then(|s| s["host"].as_str());
-    if let Some(silent) = unknown_placement(place, around.unknown.iter().copied()) {
+    if let Some(silent) = place.and_then(|p| around.unknown.iter().find(|h| name_is_local(p, h))) {
         return Some(format!("recorded on {silent}, which is unknown"));
     }
     let role = own_role(&watch.state, row);
-    let peers = RolePeers::read(&watch.state, &role, row);
-    match peers.remote(around.elsewhere.iter().copied()) {
-        Some(RemotePeer::Owner(other)) => Some(format!("{} of {role} may be live", name_of(other))),
-        _ => None,
-    }
+    let record =
+        launch_spec(&watch.state, &role).and_then(|s| s["session_id"].as_str().map(str::to_owned));
+    let record = record.as_deref();
+    around
+        .elsewhere
+        .iter()
+        .find(|other| {
+            session_id(other) != session_id(row)
+                && in_role(other, &role, record)
+                && !older(other, row, &role, record)
+        })
+        .map(|other| format!("{} of {role} may be live", name_of(other)))
 }

@@ -30,13 +30,12 @@ pub(super) fn process_start(pid: i64) -> Option<String> {
     after_name.split_whitespace().nth(19).map(str::to_owned)
 }
 
-pub(super) struct Machine<'a> {
+pub(super) struct Machine {
     pub(super) config: PathBuf,
     state: PathBuf,
-    ops: &'a Path,
 }
 
-impl Machine<'_> {
+impl Machine {
     /// The file of the daemon's current session-to-worker mapping.
     pub(super) fn daemon_roster(&self) -> PathBuf {
         var("CLAUDE_DAEMON_ROSTER")
@@ -49,7 +48,7 @@ impl Machine<'_> {
     }
 }
 
-impl Host for Machine<'_> {
+impl Host for Machine {
     fn roster(&self) -> io::Result<Vec<Value>> {
         agent_roster()
     }
@@ -86,14 +85,10 @@ impl Host for Machine<'_> {
         crate::session::is_attended_for_stop(&marker, window_s, self.now())
     }
 
+    /// Read the age of the newest transcript across project directories.
     fn idle_s(&self, session_id: &str) -> Option<f64> {
         let (modified, _) = crate::context_usage::newest_transcript(&self.config, session_id)?;
         Some(modified.elapsed().map_or(0.0, |d| d.as_secs_f64()))
-    }
-
-    /// Read the fleet's other hosts with the same probe the watchdog uses.
-    fn other_hosts(&self, local: &str) -> Result<Vec<(String, context_watch::HostView)>, String> {
-        context_watch::machine::other_hosts(self.ops, local)
     }
 
     /// Load the attendance window written for the peer by the launcher.
@@ -101,7 +96,6 @@ impl Host for Machine<'_> {
         crate::session::policy::session_attendance_window(session_id)
     }
 
-    /// Check the whole oversight inbox before a relaunch.
     fn handoff_check(&self) -> Result<(), String> {
         let sibling = std::env::current_exe()
             .ok()
@@ -154,7 +148,7 @@ impl Host for Machine<'_> {
     }
 }
 
-impl Machine<'_> {
+impl Machine {
     /// Append the alert to the inbox and push it; false when the inbox did not take it.
     pub(super) fn stored_alert(&self, line: &str) -> bool {
         eprintln!("session-lifecycle: {line}");
@@ -255,7 +249,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine { config, state, ops };
+    let host = Machine { config, state };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {
@@ -289,7 +283,7 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
         #[cfg(target_os = "linux")]
         Some("revive") => revive::machine::main(&host, &ctx, &args[1..], ops),
         Some("successor") if args.len() == 2 => {
-            match successor::run(&host, &ctx, Path::new(&args[1])) {
+            match successor::run_ready(&host, &ctx, Path::new(&args[1])) {
                 Outcome::Started(id) => {
                     println!("session-lifecycle: successor {id}");
                     0

@@ -15,13 +15,6 @@ use std::{
 /// What the lifecycle steps need from the machine; tests supply a scripted one.
 pub trait Host {
     fn roster(&self) -> io::Result<Vec<Value>>;
-    /// The configured remote hosts and their session listings.
-    fn other_hosts(
-        &self,
-        _local: &str,
-    ) -> Result<Vec<(String, super::context_watch::HostView)>, String> {
-        Err("fleet roster not available".into())
-    }
     /// The attendance window recorded at launch for this session.
     fn peer_window(&self, _session_id: &str) -> Option<u64> {
         None
@@ -77,8 +70,6 @@ pub fn spec_host_is_local(spec: &Value, local: &str) -> bool {
 
 /// A launch confirmation that fails after this many seconds triggers the one retry.
 pub const CONFIRM_S: f64 = 180.0;
-/// Transcript idle threshold in minutes for the watchdog and ready successor.
-pub(super) const IDLE_MIN: u64 = 30;
 /// One launch per role and handoff inside this window, as the watchdog keeps it.
 const QUIET_S: f64 = 180.0;
 
@@ -167,8 +158,23 @@ pub fn other_live<'a>(
     except: &str,
 ) -> Option<&'a Value> {
     let record = launch_spec(state, role).and_then(|s| s["session_id"].as_str().map(str::to_owned));
+    let mut peers = live_peers(host, rows, role, except, record.as_deref());
+    peers.next()
+}
+
+/// List the other live sessions that belong to the role under the current launch record.
+pub(super) fn live_peers<'rows, 'query>(
+    host: &'query dyn Host,
+    rows: &'rows [Value],
+    role: &'query str,
+    except: &'query str,
+    record: Option<&'query str>,
+) -> impl Iterator<Item = &'rows Value> + 'query
+where
+    'rows: 'query,
+{
     rows.iter()
-        .find(|r| session_id(r) != except && in_role(r, role, record.as_deref()) && host.live(r))
+        .filter(move |r| session_id(r) != except && in_role(r, role, record) && host.live(r))
 }
 
 pub fn session_id(row: &Value) -> &str {
