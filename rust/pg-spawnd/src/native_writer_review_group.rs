@@ -56,22 +56,6 @@ pub(crate) fn reload(
     group: &Value,
     head: &str,
     python_src: Option<&Path>,
-) -> Result<Value, String> {
-    reload_with(state, group, head, python_src, false)
-}
-
-/// Resolve the active seats using the local group and run records.
-#[cfg(target_os = "linux")]
-pub(super) fn reload_local(state: &Path, group: &Value, head: &str) -> Result<Value, String> {
-    reload_with(state, group, head, None, true)
-}
-
-/// Validate the same seat replacement with or without a remote refresh.
-fn reload_with(
-    state: &Path,
-    group: &Value,
-    head: &str,
-    python_src: Option<&Path>,
     local_only: bool,
 ) -> Result<Value, String> {
     let id = group_id(group)?;
@@ -99,6 +83,9 @@ fn reload_with(
         return Err("review seat group id changed".into());
     }
     let old_ids = run_ids(group)?;
+    if local_only && old_ids.len() > 2 {
+        return Err("vote has more than two review seats".into());
+    }
     let new_ids: Vec<String> = serde_json::from_value(receipt["runs"].clone())
         .map_err(|_| "review seat group run ids unreadable")?;
     let replacement = group["pending_replacement"] == true

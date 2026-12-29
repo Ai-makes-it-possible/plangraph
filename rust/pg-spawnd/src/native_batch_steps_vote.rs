@@ -9,7 +9,7 @@ use pg_worker_core::{
         chain_record::{self, Admission, ReaderFamily, Receipt, Vote, VoteSummary},
         lifecycle,
         record::{is_terminal_status, run_dir, valid_run_id},
-        record_file::{read_json, ReadError},
+        record_file::{read_bytes, read_json, ReadError},
     },
     writer_families::{keeper_family_table, python_command, writer_families},
 };
@@ -23,49 +23,69 @@ use std::{
 
 /// Keep cancellation and detached supervisor reconciliation on the same projection path.
 pub(crate) fn reconcile_terminal_vote(path: &Path) {
-    let Ok(record) = commands::read_record(path) else {
+    let Ok(path) = path.canonicalize() else {
         return;
     };
-    if record["batch_steps_file"].is_null()
-        || !terminal(&record)
+    let Ok(record) = commands::read_record(&path) else {
+        return;
+    };
+    if !terminal(&record)
         || record["origin_receipt"] == true
         || record["overflow_remote"] == true
+        || terminal_vote_current(&path, &record)
     {
         return;
     }
-    let request = path.with_file_name("native-request.json");
-    if let Ok(request) = crate::native_writer_scope::read_verified_request(&record, &request) {
-        if request["card"]["batch_steps"]["publish_review_vote"] == true {
-            if let Ok(host) = Host::from_request(&request, &record, path.to_owned()) {
-                reconcile_file(&host);
-            }
+    let Some(steps) = record["batch_steps_file"].as_str() else {
+        return;
+    };
+    let Ok(steps) = Path::new(steps).canonicalize() else {
+        return;
+    };
+    if steps.parent() != path.parent() {
+        return;
+    }
+    let Ok((steps, request)) = pg_spawnd::batch_steps_cli::read_bound_checkpoint(&steps, &record)
+    else {
+        return;
+    };
+    if request["card"]["batch_steps"]["publish_review_vote"] != true {
+        return;
+    }
+    if let Ok(host) = Host::from_request(&request, &record, path) {
+        if let Err(error) = project(&host, &record, &steps) {
+            warn(&host, &error);
         }
     }
 }
 
-/// Use the checkpoint already on disk when the batch publishes its terminal record.
-pub(super) fn reconcile_file(host: &Host) {
-    let attempt = || {
-        let record = commands::read_record(&host.record_path)?;
-        let Some(steps) = record["batch_steps_file"].as_str().map(Path::new) else {
-            return Ok(());
-        };
-        if steps.parent() != host.record_path.parent() || !terminal(&record) {
-            return Ok(());
-        }
-        let steps = pg_spawnd::batch_steps_cli::read_bound_checkpoint(steps, &host.run_id)?;
-        project(host, &record, &steps)
-    };
-    if let Err(error) = attempt() {
-        warn(host, &error);
-    }
+fn terminal_reason(record: &Value) -> &str {
+    record["reason"]
+        .as_str()
+        .or(record["status"].as_str())
+        .unwrap_or("batch ended")
+}
+
+/// Settled runs need repair only when the terminal copy or its notification is outstanding.
+fn terminal_vote_current(path: &Path, record: &Value) -> bool {
+    let chain = path.with_file_name("chain");
+    chain
+        .join("vote.json.notify-pending")
+        .try_exists()
+        .is_ok_and(|pending| !pending)
+        && read_json(&chain.join("vote.json")).is_ok_and(|vote| {
+            vote["state"] == "refused"
+                && vote["basis"] == record["review_base"]
+                && vote["reason"] == short_reason(terminal_reason(record))
+        })
 }
 
 /// Attempt one publication on each supervisor pass, including a replay of a saved checkpoint.
 pub(super) fn reconcile(host: &Host, steps: &BatchSteps) -> Option<Value> {
-    let result =
-        commands::read_record(&host.record_path).and_then(|row| project(host, &row, steps));
-    result.err().map(|error| warn(host, &error))
+    let row = commands::read_record(&host.record_path);
+    row.and_then(|row| project(host, &row, steps))
+        .err()
+        .map(|e| warn(host, &e))
 }
 
 /// Record a bounded journal warning once per distinct write error.
@@ -98,6 +118,25 @@ fn short_reason(reason: &str) -> String {
         .collect()
 }
 
+/// Preserve a bounded reference to an exact-head result, including a bound split seat.
+pub(super) fn refusal(host: &Host, basis: &Value, run: &Value, reason: &str) -> Value {
+    let head = run["head"].as_str().unwrap_or_default();
+    let id = review_id(run).or_else(|| {
+        run["seats"]
+            .as_array()?
+            .iter()
+            .filter(|seat| seat["head"] == head)
+            .find_map(review_id)
+    });
+    let totals = id.and_then(|_| readers(host, head, run).ok());
+    json!({"head":head,"basis":basis,"reason":short_reason(reason),"run_id":id,
+        "sha":id.map(|_| digest(run.to_string().as_bytes())),"readers":totals})
+}
+
+fn review_id(run: &Value) -> Option<&str> {
+    run["run_id"].as_str().filter(|id| valid_run_id(id))
+}
+
 /// Project only the latest saved review step and its exact basis.
 pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result<(), String> {
     let Some((head, result, ended)) = steps.rows.iter().rev().find_map(|row| {
@@ -109,10 +148,10 @@ pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result
     }) else {
         return Ok(());
     };
-    let Some(mut common) = chain_record::read::<Admission>(&host.state, &host.run_id)
-        .map_err(|error| error.to_string())?
-        .filter(|receipt| launch_owned(&receipt.detail))
-        .map(|receipt| receipt.common)
+    let Some(Receipt { mut common, .. }) =
+        chain_record::read::<Admission>(&host.state, &host.run_id)
+            .map_err(|error| error.to_string())?
+            .filter(|receipt| launch_owned(&receipt.detail))
     else {
         return Ok(());
     };
@@ -130,11 +169,10 @@ pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result
                 .find(|row| row["head"] == *head && row["run_id"] == output.review)
                 .map(|row| &row["review_base"])
                 .ok_or("stored review basis missing")?;
-            let (state, reason, verdict) = match output.verdict {
-                Verdict::Accept => ("accepted", "review accepted", "ACCEPT"),
-                Verdict::RequestChanges => {
-                    ("refused", "review requested changes", "REQUEST_CHANGES")
-                }
+            let (state, reason, verdict) = if matches!(output.verdict, Verdict::Accept) {
+                ("accepted", "review accepted", "ACCEPT")
+            } else {
+                ("refused", "review requested changes", "REQUEST_CHANGES")
             };
             if run["run_id"] != output.review || run["head"] != *head || run["verdict"] != verdict {
                 return Err("stored review differs from the checkpoint".into());
@@ -147,46 +185,41 @@ pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result
                 return Ok(());
             }
             let refusal = &record["batch_review_refusal"];
-            let run = &refusal["run"];
-            if refusal["basis"] == *basis && run["head"] == *head && run["reason"] == *reason {
-                (basis, run.clone(), "refused", reason.as_str())
+            if refusal["basis"] == *basis
+                && refusal["head"] == *head
+                && refusal["reason"] == short_reason(reason)
+            {
+                (basis, refusal.clone(), "refused", reason.as_str())
             } else if let Some(run) = if ended_run {
                 None
             } else {
                 pending_seats(host, basis, head)?
             } {
-                (basis, run, "waiting", "review running")
+                let reason = if run["run_id"].is_null() {
+                    "review replacement pending"
+                } else {
+                    "review running"
+                };
+                (basis, run, "waiting", reason)
             } else {
                 (basis, Value::Null, "refused", reason.as_str())
             }
         }
     };
     let (state, reason) = if ended_run {
-        (
-            "refused",
-            record["reason"]
-                .as_str()
-                .or(record["status"].as_str())
-                .unwrap_or("batch ended"),
-        )
+        ("refused", terminal_reason(record))
     } else {
         (state, reason)
     };
     let base = basis["base"]
         .as_str()
         .ok_or("stored review basis missing")?;
-    let python = || {
-        let mut command = python_command(host.python_src.as_deref());
-        command.env("PATH", &host.tool_path);
-        command
-    };
-    let review_id = run["run_id"]
-        .as_str()
-        .filter(|id| valid_run_id(id))
-        .map(str::to_owned);
-    let review_sha256 = review_id
-        .as_ref()
-        .map(|_| digest(run.to_string().as_bytes()));
+    let review_id = review_id(&run).map(str::to_owned);
+    let review_sha256 = review_id.as_ref().map(|_| {
+        run["sha"]
+            .as_str()
+            .map_or_else(|| digest(run.to_string().as_bytes()), str::to_owned)
+    });
     let items_sha256 = VoteSummary::items_digest(&common.items);
     let cached = previous
         .as_ref()
@@ -212,11 +245,13 @@ pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result
                     base,
                     head,
                     &[super::super::WRITER_MODEL],
-                    &python,
+                    &|| vote_python(host),
                 )?
             },
-            reader_families: if !ended_run && review_id.is_some() {
-                readers(host, head, &run, &python)?
+            reader_families: if run.get("readers").is_some() {
+                serde_json::from_value(run["readers"].clone()).unwrap_or_default()
+            } else if !ended_run && review_id.is_some() {
+                readers(host, head, &run)?
             } else {
                 BTreeMap::new()
             },
@@ -246,26 +281,51 @@ pub(super) fn project(host: &Host, record: &Value, steps: &BatchSteps) -> Result
                 .ok_or("vote attempt overflow")?;
         }
     }
+    let git_dir = (state == "accepted")
+        .then(|| pg_worker_core::host_readiness::writer_git_dirs(&host.cwd, Some(&host.tool_path)))
+        .transpose()
+        .map_err(|e| e.to_string())?;
     chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, |current| {
         if current != record {
             return Err(io::Error::other(
                 "writer record changed before vote publication",
             ));
         }
-        if state == "accepted"
-            && (current["review_base"] != *basis
-                || basis["observed_main"]
-                    != host
-                        .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
-                        .map_err(io::Error::other)?)
+        if let Some(dirs) = &git_dir {
+            let unchanged = basis["observed_main"]
+                .as_str()
+                .is_some_and(|oid| current_main(&dirs[0], oid));
+            if current["review_base"] != *basis || !unchanged {
+                return Err(io::Error::other(
+                    "base_stale: saved review basis changed before vote publication",
+                ));
+            }
+        }
+        if state == "waiting"
+            && pending_seats(host, basis, head).ok().flatten().as_ref() != Some(&run)
         {
             return Err(io::Error::other(
-                "base_stale: saved review basis changed before vote publication",
+                "review seat changed before vote publication",
             ));
         }
         Ok(())
     })
     .map_err(|error| error.to_string())
+}
+
+const MAIN_REF: &str = "refs/remotes/origin/main";
+
+/// Recheck the loose or packed tracking ref using bounded local reads only.
+fn current_main(dir: &Path, oid: &str) -> bool {
+    match read_bytes(&dir.join(MAIN_REF)) {
+        Ok(raw) => raw.strip_suffix(b"\n").unwrap_or(&raw) == oid.as_bytes(),
+        Err(ReadError::Missing) => read_bytes(&dir.join("packed-refs")).is_ok_and(|raw| {
+            let row = format!("{oid} {MAIN_REF}");
+            raw.split(|b| *b == b'\n')
+                .any(|line| line == row.as_bytes())
+        }),
+        Err(ReadError::Invalid) => false,
+    }
 }
 
 /// Read the current seats without consuming review evidence or refreshing remote state.
@@ -282,7 +342,7 @@ fn pending_seats(host: &Host, basis: &Value, head: &str) -> Result<Option<Value>
         });
         json!({"seats":single.into_iter().collect::<Vec<_>>()})
     } else {
-        review_group::reload_local(&host.state, &request["group"], head)?
+        review_group::reload(&host.state, &request["group"], head, None, true)?
     };
     let seats: Vec<_> = group["seats"]
         .as_array()
@@ -291,20 +351,24 @@ fn pending_seats(host: &Host, basis: &Value, head: &str) -> Result<Option<Value>
         .filter(|seat| {
             seat["head_sha"] == head && seat["ended"].is_null() && crate::late_review::live(seat)
         })
-        .map(|seat| json!({"run_id":seat["run_id"],"served_family":identity(host, head, seat)}))
+        .map(|seat| json!({"run_id":seat["run_id"],"served_family": local_identity(seat)}))
         .collect();
-    Ok(seats
-        .first()
-        .map(|seat| json!({"run_id":seat["run_id"],"seats":seats})))
+    Ok((!seats.is_empty() || group["pending_replacement"] == true).then(|| json!({
+        "run_id":seats.first().map(|seat| &seat["run_id"]),
+        "group":request["group"]["seat_group"], "ticket":request["run_id"],
+        "members":group["seats"].as_array().into_iter().flatten().map(|row| &row["run_id"]).collect::<Vec<_>>(),
+        "seats":seats
+    })))
+}
+
+fn vote_python(host: &Host) -> Command {
+    let mut command = python_command(host.python_src.as_deref());
+    command.env("PATH", &host.tool_path);
+    command
 }
 
 /// Count effective seat verdicts and existing finding tokens by canonical reader family.
-fn readers(
-    host: &Host,
-    head: &str,
-    run: &Value,
-    python: &dyn Fn() -> Command,
-) -> Result<BTreeMap<String, ReaderFamily>, String> {
+fn readers(host: &Host, head: &str, run: &Value) -> Result<BTreeMap<String, ReaderFamily>, String> {
     let rows = run["seats"].as_array();
     let mut seen = BTreeSet::new();
     let seats = rows
@@ -317,7 +381,7 @@ fn readers(
         .iter()
         .map(|(_, name)| name.clone())
         .collect::<Vec<_>>();
-    let table = keeper_family_table(&names, python)?;
+    let table = keeper_family_table(&names, &|| vote_python(host))?;
     let mut readers = BTreeMap::<String, ReaderFamily>::new();
     for (seat, name) in seats {
         let family = table
@@ -344,8 +408,7 @@ fn readers(
 
 /// Prefer the evaluated serving identity; a stored assignment can account for an unwitnessed seat.
 fn identity(host: &Host, head: &str, seat: &Value) -> String {
-    stated_identity(&seat["served_family"])
-        .or_else(|| stated_identity(&seat["served_model"]))
+    local_identity(seat)
         .map(str::to_owned)
         .or_else(|| {
             let dir = run_dir(&host.state, seat["run_id"].as_str()?).ok()?;
@@ -353,10 +416,13 @@ fn identity(host: &Host, head: &str, seat: &Value) -> String {
             if raw["run_id"] != seat["run_id"] || raw["head_sha"] != head {
                 return None;
             }
-            stated_identity(&raw["served_family"])
-                .or_else(|| stated_identity(&raw["served_model"]))
-                .or_else(|| stated_identity(&raw["chosen_leg"]["family"]))
-                .map(str::to_owned)
+            local_identity(&raw).map(str::to_owned)
         })
         .unwrap_or_default()
+}
+
+fn local_identity(seat: &Value) -> Option<&str> {
+    stated_identity(&seat["served_family"])
+        .or_else(|| stated_identity(&seat["served_model"]))
+        .or_else(|| stated_identity(&seat["chosen_leg"]["family"]))
 }

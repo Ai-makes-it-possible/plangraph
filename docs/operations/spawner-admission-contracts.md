@@ -81,7 +81,8 @@ when the cancellation arrives through the legacy projection command. A settled
 startup cancellation keeps its terminal receipt and stops further startup writes.
 
 Chain record changes advance the run list cursor after publication. Compact
-votes make one journal attempt per pass and retain interrupted notifications.
+votes briefly check and replace the vote under the journal lock, then attempt a
+separate cursor notification. An identical pass can replay an interrupted notification.
 
 A queued native batch checks ownership and records its roster before waiting for capacity. At the work cutoff, the launcher closes the pipe, fences the failed start and returns its claim within the registration budget. A running launch reply uses `base_admitted: true` to say the Rust supervisor owns the base check, while the saved run tracks actual base admission and execution. Claim maintenance checks the current owner under the supervisor lock before releasing epochs for an ended run.
 

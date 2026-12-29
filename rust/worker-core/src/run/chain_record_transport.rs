@@ -1,36 +1,6 @@
 //! Owner-bound chain copies carried by lifecycle pages.
 use super::*;
 
-/// Read one bounded receipt. An invalid file never counts as a missing or complete step.
-pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
-    use std::io::Read;
-    let path = directory(state, run)?.join(T::FILE);
-    let file = match record_file::open_record(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
-        .then(|| serde_json::from_slice(&bytes))
-        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
-    if bytes.len() as u64 > size_limit(&row.detail) {
-        let mut wire: BTreeMap<String, Value> = serde_json::from_slice(&bytes)?;
-        let provenance = wire.remove("fetched_from");
-        if !provenance
-            .as_ref()
-            .and_then(Value::as_str)
-            .is_some_and(nonblank)
-            || serde_json::to_vec(&wire)?.len() as u64 > size_limit(&row.detail)
-        {
-            return Err(io::Error::other("chain record exceeds size limit"));
-        }
-    }
-    validate(&row, run)?;
-    Ok(Some(row))
-}
-
 /// Read only the chain steps owned by the host serving this row.
 pub fn owned(state: &Path, run: &str, controller: bool) -> serde_json::Map<String, Value> {
     fn add<T: Step>(rows: &mut serde_json::Map<String, Value>, state: &Path, run: &str) {

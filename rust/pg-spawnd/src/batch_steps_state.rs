@@ -286,13 +286,25 @@ impl Files {
     }
 }
 
-/// Read only the durable checkpoint belonging to this run, without clearing its intent.
-pub fn read_bound_checkpoint(path: &Path, run: &str) -> Result<BatchSteps, String> {
+/// Read the last published steps and bound request for a terminal vote. Leave intent to the runner.
+pub fn read_bound_checkpoint(
+    path: &Path,
+    run: &serde_json::Value,
+) -> Result<(BatchSteps, serde_json::Value), String> {
     let binding: Checkpoint<Binding> =
         read_json(&path.with_file_name(INPUTS), "saved batch inputs")?
             .ok_or("saved batch inputs missing")?;
-    if binding.inputs.run_id != run || binding.inputs.files.steps != path {
+    let request = path.with_file_name("native-request.json");
+    let files = &binding.inputs.files;
+    if run["run_id"] != binding.inputs.run_id || files.steps != path || files.request != request {
         return Err("batch checkpoint belongs to another run or path".into());
+    }
+    let request_bytes = read(&request).map_err(|e| e.to_string())?;
+    if digest(&request_bytes) != files.request_sha256
+        || (!run["native_request_sha256"].is_null()
+            && run["native_request_sha256"] != files.request_sha256)
+    {
+        return Err("native request differs from the bound batch inputs".into());
     }
     let steps = bound_steps(path, &read(path).map_err(|e| e.to_string())?, &binding)?;
     if steps.repo != binding.inputs.repo_slug || steps.batch_key != binding.inputs.batch_key {
@@ -300,11 +312,7 @@ pub fn read_bound_checkpoint(path: &Path, run: &str) -> Result<BatchSteps, Strin
     }
     steps.validate()?;
     verify_worktree(&steps, &binding.inputs.worktree)?;
-    let intent_path = path.with_file_name(INTENT);
-    if let Some(intent) = read_json(&intent_path, "step intent")? {
-        check_intent(&intent_path, &intent, &steps)?;
-    }
-    Ok(steps)
+    Ok((steps, decode(&request_bytes, &request, "native request")?))
 }
 
 /// Decode only the steps bytes authenticated by their saved input binding.
@@ -353,12 +361,6 @@ fn remove_intent(path: &Path) -> Result<(), String> {
 }
 
 fn settle_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
-    check_intent(path, intent, steps)?;
-    remove_intent(path)
-}
-
-/// Require the retained intent to match the checkpoint's last durable row.
-fn check_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), String> {
     // The intent is for the last published row, since a later attempt cannot begin before cleanup.
     if steps.rows.last().is_some_and(|row| {
         needs_intent(&intent.step)
@@ -366,7 +368,7 @@ fn check_intent(path: &Path, intent: &Intent, steps: &BatchSteps) -> Result<(), 
             && row.stage.step_index == intent.step_index
             && row.stage.attempt == intent.attempt
     }) {
-        return Ok(());
+        return remove_intent(path);
     }
     Err(format!(
         "uncertain {} at step {} attempt {}; retained intent {}",

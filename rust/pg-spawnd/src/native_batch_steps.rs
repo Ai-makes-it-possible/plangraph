@@ -394,8 +394,8 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
     check_start_fence(&path)?;
-    let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
+    let request = crate::native_writer_scope::read_verified_request(&record, &args.request)?;
     let reconciled =
         record["status"] == "failed" && record["reason"] == crate::lane_admit::ABANDONED;
     let awaiting_starter = (record["status"] == "running" || reconciled)

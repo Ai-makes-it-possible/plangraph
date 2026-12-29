@@ -1,15 +1,18 @@
 //! Compact owner votes alongside the original seat receipts.
-use super::{
-    commit_id, record, record_io, write_receipt, Common, Item, Receipt, Step, Vote, MAX_BYTES,
-};
+use super::{commit_id, record, write_receipt, Common, Item, Receipt, Step, Vote, MAX_BYTES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    io::{self, Write},
+    path::Path,
+    time::{Duration, Instant},
+};
 
 const COMPACT_VOTE_BYTES: u64 = 4 * 1024;
 pub(super) type CheckedReplace<'a> = dyn Fn(&Path, Option<&[u8]>) -> io::Result<()> + 'a;
 
-/// Hold the journal lock across a compact vote's disposition check and rename.
+/// Sync the candidate before the short journal-serialized check and rename.
 pub fn write_vote_checked(
     state: &Path,
     receipt: &Receipt<Vote>,
@@ -21,13 +24,24 @@ pub fn write_vote_checked(
         ));
     }
     let replace = |path: &Path, bytes: Option<&[u8]>| {
-        let record = path.parent().unwrap().with_file_name("record.json");
+        let dir = path.parent().unwrap();
+        let staged = bytes
+            .map(|bytes| {
+                let mut file = tempfile::NamedTempFile::new_in(dir)?;
+                file.write_all(bytes)?;
+                file.as_file().sync_all()?;
+                Ok::<_, io::Error>(file.into_temp_path())
+            })
+            .transpose()?;
+        let record = dir.with_file_name("record.json");
+        let deadline = Instant::now() + Duration::from_millis(100);
         super::super::lifecycle::try_update(state, &record, |row| {
-            match bytes {
-                Some(bytes) => {
-                    record_io::atomic_write_private_checked(path, bytes, &|| check(row))?
-                }
-                None => check(row)?,
+            check(row)?;
+            if Instant::now() >= deadline {
+                return Err(io::ErrorKind::TimedOut.into());
+            }
+            if let Some(staged) = staged {
+                staged.persist(path).map_err(|e| e.error)?;
             }
             Ok(None)
         })
@@ -67,15 +81,9 @@ impl Step for Vote {
     const FILE: &'static str = "vote.json";
     const GOOD: &'static [&'static str] = &["accepted"];
 
-    /// The compact form stores one reference and counters in place of seat bodies.
     fn valid(&self, common: &Common) -> bool {
         self.summary.as_ref().is_none_or(|summary| {
-            let digest = |value: &str| {
-                value.len() == 64
-                    && value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
-            };
+            let digest = |value: &str| value.len() == 64 && commit_id(value);
             self.seats.is_empty()
                 && self.waiting.is_empty()
                 && commit_id(&self.head)
@@ -89,7 +97,13 @@ impl Step for Vote {
                 && digest(&summary.items_sha256)
                 && match (&summary.review_run_id, &summary.review_sha256) {
                     (Some(id), Some(sha)) => record::valid_run_id(id) && digest(sha),
-                    (None, None) => common.state == "refused" && summary.reader_families.is_empty(),
+                    (None, None) => {
+                        summary.reader_families.is_empty()
+                            && (common.state == "refused"
+                                || common.state == "waiting"
+                                    && common.reason.as_deref()
+                                        == Some("review replacement pending"))
+                    }
                     _ => false,
                 }
                 && summary

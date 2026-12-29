@@ -99,6 +99,7 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
             &request["group"],
             request["head"].as_str().ok_or("late review head missing")?,
             request["python_src"].as_str().map(Path::new),
+            false,
         );
     }
     let record = crate::records::read_record(state, &request["run_id"])

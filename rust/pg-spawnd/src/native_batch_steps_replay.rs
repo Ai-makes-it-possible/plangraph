@@ -163,11 +163,67 @@ mod tests {
 
 #[cfg(test)]
 mod vote_recovery_tests {
-    use super::super::{commands, vote, vote_tests::*};
+    use super::super::{commands, tests::git, vote, vote_tests::*};
     use pg_spawnd::step_runner::StepActions;
     use pg_worker_core::{review_split::digest, run::lifecycle};
     use serde_json::{json, Value};
-    use std::fs;
+    use std::{fs, thread};
+
+    /// Unrelated run publications and owner reads proceed during a delayed vote probe.
+    #[test]
+    fn delayed_vote_git_probe_leaves_the_lifecycle_journal_free() {
+        exercise(true, |state, actions, head, stamp| {
+            use pg_worker_core::executable_test_support::write_private_executable;
+            use std::time::{Duration, Instant};
+            let steps = accepted_review(actions, head, stamp);
+            let path = actions.host.record_path.with_file_name("delayed");
+            let tools = state.join("vote-tools");
+            fs::create_dir(&tools).unwrap();
+            write_private_executable(tools.join("git"), format!(
+                "#!/bin/sh\ncase \"$*\" in *--git-common-dir*) touch '{}'; sleep 2;; esac\nexec /usr/bin/git \"$@\"\n",
+                path.display()
+            ));
+            actions.host.tool_path = format!("{}:{}", tools.display(), actions.host.tool_path);
+            let other = state.join("runs/run-other/record.json");
+            lifecycle::publish(
+                state,
+                &other,
+                &json!({"run_id":"run-other","status":"running"}),
+            )
+            .unwrap();
+            let cwd = actions.host.cwd.clone();
+            let before = commands::read_record(&actions.host.record_path).unwrap();
+            let host = &mut actions.host;
+            thread::scope(|scope| {
+                let worker = scope.spawn(move || vote::project(host, &before, &steps));
+                let deadline = Instant::now() + Duration::from_secs(10);
+                while !path.exists() && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                assert!(path.is_file(), "vote never reached the delayed probe");
+                lifecycle::try_update(state, &other, |row| {
+                    let mut done = row.clone();
+                    done["status"] = json!("completed");
+                    Ok(Some(done))
+                })
+                .unwrap();
+                assert!(lifecycle::page(state, 0).unwrap()["rows"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|row| row["run_id"] == "run-other" && row["status"] == "completed"));
+                assert!(
+                    !worker.is_finished(),
+                    "unrelated progress must precede vote publication"
+                );
+                git(&cwd, &["update-ref", "refs/remotes/origin/main", head]);
+                let error = worker.join().unwrap().unwrap_err();
+                assert!(error.contains("base_stale"), "{error}");
+            });
+            assert!(owned(state).is_null());
+            assert_eq!(actions.host.reviews_started, 0);
+        });
+    }
 
     /// A vote write failure leaves a warning and the successful batch outcome.
     #[test]
@@ -203,13 +259,63 @@ mod vote_recovery_tests {
             let intent = actions.steps.with_file_name("batch-steps-intent.json");
             save(&intent, &json!({"step":"push","step_index":5,"attempt":1}));
             crate::records::reconcile_supervisors(state);
-            assert!(owned(state).is_null());
-            fs::remove_file(intent).unwrap();
-            crate::records::reconcile_supervisors(state);
             assert_eq!(owned(state)["state"], "refused");
+            assert_eq!(commands::read_record(&intent).unwrap()["step"], "push");
             let cursor = lifecycle::page(state, 0).unwrap()["next_cursor"].clone();
             crate::records::reconcile_supervisors(state);
             assert_eq!(lifecycle::page(state, 0).unwrap()["next_cursor"], cursor);
+        });
+    }
+
+    /// The recovery scan uses only the admitted request bytes, even through a state alias.
+    #[test]
+    fn terminal_vote_checks_request_digest_and_canonical_state() {
+        exercise(true, |state, actions, head, stamp| {
+            accepted_review(actions, head, stamp);
+            let path = &actions.host.record_path;
+            let mut cancelled = commands::read_record(path).unwrap();
+            cancelled["status"] = json!("cancelled");
+            cancelled["reason"] = json!("operator cancelled");
+            cancelled["ended"] = json!(2);
+            let request = path.with_file_name("native-request.json");
+            let saved = fs::read(&request).unwrap();
+            cancelled["native_request_sha256"] = json!(digest(&saved));
+            lifecycle::publish_cancellation_projection(path, &cancelled).unwrap();
+            let mut modified: Value = serde_json::from_slice(&saved).unwrap();
+            modified["prompt"] = json!("changed after admission");
+            save(&request, &modified);
+            crate::records::reconcile_supervisors(state);
+            assert!(owned(state).is_null());
+
+            fs::write(request, saved).unwrap();
+            let alias = state.join("alias");
+            std::os::unix::fs::symlink(state, &alias).unwrap();
+            crate::records::reconcile_supervisors(&alias);
+            assert_eq!(owned(state)["state"], "refused");
+        });
+    }
+
+    /// An all-gap split refusal keeps a bound seat reference and counts, with no review bodies.
+    #[test]
+    fn all_gap_noreview_retains_bound_seat_evidence() {
+        exercise(true, |state, actions, head, stamp| {
+            let run = json!({"head":head,"verdict":"no_verdict","reason":"NOREVIEW",
+            "review_parts_receipt":{},"unfilled_scopes":1,"seats":[
+                {"run_id":"run-unbound","verdict":"no_verdict"},
+                {"head":head,"run_id":REVIEW,"served_family":"anthropic","verdict":"no_verdict",
+                    "reason":"review_tests_unavailable","text":"FINDING: MED synthetic"}
+            ]});
+            ready(&pending(actions, head), &run);
+            failed_review(actions, head, stamp);
+            let refused = owned(state);
+            assert_eq!(refused["reason"], "NOREVIEW");
+            assert_eq!(refused["summary"]["review_run_id"], REVIEW);
+            assert_eq!(
+                refused["summary"]["review_sha256"],
+                digest(run.to_string().as_bytes())
+            );
+            assert_eq!(refused["summary"]["reader_families"]["anthropic"]["med"], 1);
+            assert!(actions.record["batch_review_refusal"]["seats"].is_null());
         });
     }
 

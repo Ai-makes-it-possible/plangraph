@@ -105,6 +105,16 @@ fn publisher_off_keeps_review_and_transport_unchanged() {
         actions.after_checkpoint(&steps);
         assert!(owned(state).is_null());
         assert_eq!(fs::read_dir(&actions.host.reviews).unwrap().count(), 1);
+        ready(
+            &pending(actions, head),
+            &json!({"head":head,"run_id":REVIEW,"verdict":"no_verdict","reason":"NOREVIEW"}),
+        );
+        assert_eq!(
+            actions.review(head, stamp).unwrap_err(),
+            "native reviewer did not provide an exact, actionable verdict"
+        );
+        assert!(actions.record["batch_review_refusal"].is_null());
+        assert!(owned(state).is_null());
     });
 }
 
@@ -245,7 +255,7 @@ fn checkpoint(actions: &Actions, head: &str, stamp: &str, review: Value) -> Batc
         &actions.steps.with_file_name("batch-steps-inputs.json"),
         &json!({
             "files":{"repo":actions.host.cwd,"request":actions.steps.with_file_name("native-request.json"),
-                "request_sha256":"fixture","steps":actions.steps,"brief":"fixture",
+                "request_sha256":digest(&fs::read(actions.steps.with_file_name("native-request.json")).unwrap()),"steps":actions.steps,"brief":"fixture",
                 "brief_sha256":"fixture","ci_class_command":"fixture","train_join_command":"fixture"},
             "batch_key":steps.batch_key,"repo_slug":steps.repo,"origin":"fixture", "run_id":WRITER,
             "host":"fixture","lane":"fixture","items":actions.items,"base":base,"worktree":actions.host.cwd,
@@ -318,6 +328,18 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
         let request = json!({"head":head,"run_id":REVIEW,"group":{"seat_group":group,
             "pending_replacement":true,"seats":[{"run_id":REVIEW}]}});
         save(&receipt, &request);
+        save(
+            &state.join(format!("seat-groups/{group}.json")),
+            &json!({"seat_group":group,"runs":[REVIEW],"pending_replacement":true}),
+        );
+        save(
+            &state.join(format!("runs/{REVIEW}/record.json")),
+            &json!({"run_id":REVIEW,"status":"completed","head_sha":head,"ended":2}),
+        );
+        actions.after_checkpoint(&waiting_step);
+        assert_eq!(owned(state)["state"], "waiting");
+        assert_eq!(owned(state)["reason"], "review replacement pending");
+        assert!(owned(state)["summary"]["review_run_id"].is_null());
         save(
             &state.join(format!("seat-groups/{group}.json")),
             &json!({"seat_group":group,"runs":pair,"replaced_run":REVIEW}),

@@ -284,16 +284,16 @@ fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
         .split_once('/')
         .is_some_and(|(owner, name)| slug(owner) && slug(name));
     let mut unique = BTreeSet::new();
-    let items = if receipt.detail.items_digest().is_some() {
-        row.items.is_empty()
-    } else {
-        !row.items.is_empty()
-            && row.items.iter().all(|item| {
-                record::valid_item_key(&item.key)
-                    && nonblank(&item.revision)
-                    && unique.insert(&item.key)
-            })
-    };
+    let items = !row.items.is_empty()
+        && row.items.iter().all(|item| {
+            record::valid_item_key(&item.key)
+                && nonblank(&item.revision)
+                && unique.insert(&item.key)
+        });
+    let items = receipt
+        .detail
+        .items_digest()
+        .map_or(items, |_| row.items.is_empty());
     if row.schema != SCHEMA
         || row.writer_run_id != run
         || !record::valid_run_id(run)
@@ -326,6 +326,37 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// Read one bounded receipt. An invalid file never counts as a missing or complete step.
+pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
+    use std::io::Read;
+    let path = directory(state, run)?.join(T::FILE);
+    let file = match record_file::open_record(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
+        .then(|| serde_json::from_slice(&bytes))
+        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
+    let limit = size_limit(&row.detail);
+    if bytes.len() as u64 > limit {
+        let mut wire: BTreeMap<String, Value> = serde_json::from_slice(&bytes)?;
+        let source = wire.remove("fetched_from");
+        if !source
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(nonblank)
+            || serde_json::to_vec(&wire)?.len() as u64 > limit
+        {
+            return Err(io::Error::other("chain record exceeds size limit"));
+        }
+    }
+    validate(&row, run)?;
+    Ok(Some(row))
+}
+
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
     write_receipt(state, receipt, true, None)
@@ -355,13 +386,9 @@ fn write_receipt<T: Step>(
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
     let path = dir.join(T::FILE);
-    let sync = || -> io::Result<()> {
+    let notify = || {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
-        Ok(())
-    };
-    let notify = || {
-        sync()?;
         super::lifecycle::chain_changed_for(state, run, wait)?;
         fs::remove_file(&pending)
     };
@@ -398,21 +425,25 @@ fn write_receipt<T: Step>(
     }
     // Keep the notification due across a failed journal write or interrupted publication.
     record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
-    sync()?;
-    match replace {
-        Some(replace) => replace(&path, Some(&bytes))?,
-        None => record_io::atomic_write_private_in_existing_dir(&path, &bytes)?,
+    #[cfg(unix)]
+    fs::File::open(&dir)?.sync_all()?;
+    if let Some(replace) = replace {
+        replace(&path, Some(&bytes))?;
+    } else {
+        record_io::atomic_write_private_in_existing_dir(&path, &bytes)?;
     }
     if notify_now {
         notify()
     } else {
-        sync()
+        #[cfg(unix)]
+        fs::File::open(&dir)?.sync_all()?;
+        Ok(())
     }
 }
 
 #[path = "chain_record_transport.rs"]
 mod transport;
-pub use transport::{import, owned, read};
+pub use transport::{import, owned};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

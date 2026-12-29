@@ -80,6 +80,32 @@ fn compact_vote_replays_notification_after_rename() {
     assert_eq!(cursor(), 2);
 }
 
+/// Checked publication can replay a failed notification without another replacement.
+#[cfg(unix)]
+#[test]
+fn checked_vote_replays_notification_without_replacing_the_vote() {
+    use super::super::lifecycle;
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path();
+    let vote = compact_vote();
+    let run = &vote.common.writer_run_id;
+    let dir = record::run_dir(state, run).unwrap();
+    let row = serde_json::json!({"run_id":run,"status":"running"});
+    lifecycle::publish(state, &dir.join("record.json"), &row).unwrap();
+    let next = state.join("run-lifecycle/2.json");
+    assert!(write_vote_checked(state, &vote, |_| fs::create_dir(&next)).is_err());
+    let path = dir.join("chain/vote.json");
+    let initial = fs::metadata(&path).unwrap().ino();
+    assert_eq!(read::<Vote>(state, run).unwrap(), Some(vote.clone()));
+    fs::remove_dir(&next).unwrap();
+    assert_eq!(lifecycle::page(state, 1).unwrap()["next_cursor"], 1);
+    write_vote_checked(state, &vote, |_| Ok(())).unwrap();
+    assert_eq!(fs::metadata(path).unwrap().ino(), initial);
+    assert_eq!(lifecycle::page(state, 1).unwrap()["next_cursor"], 2);
+}
+
 /// A run-bound receipt must account for every recorded epoch with a launch-owned key.
 #[test]
 fn run_bound_admission_requires_launch_claims_for_all_epochs() {

@@ -333,7 +333,7 @@ impl StepActions for Actions {
         record_outcome(&mut self.record, code, reason);
         let saved = self.host.save(&self.record);
         if self.vote_publisher {
-            vote::reconcile_file(&self.host);
+            vote::reconcile_terminal_vote(&self.host.record_path);
         }
         saved
     }
@@ -402,10 +402,10 @@ impl StepActions for Actions {
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
         let run = self.review_run(head, stamp)?;
-        if run["head"] == head && run["verdict"] == "no_verdict" {
+        if self.vote_publisher && run["head"] == head && run["verdict"] == "no_verdict" {
             if let Some(reason) = run["reason"].as_str().filter(|s| !s.trim().is_empty()) {
                 self.record["batch_review_refusal"] =
-                    json!({"run":run,"basis":self.record["review_base"]});
+                    vote::refusal(&self.host, &self.record["review_base"], &run, reason);
                 self.host.save(&self.record)?;
                 return Err(reason.to_owned());
             }
