@@ -50,12 +50,23 @@ fn selected(root: &Path) -> Box<Attempt> {
 
 /// Read both local and daemon-owned sources using the real projection entry point.
 fn projection(root: &Path) -> Projection {
+    let goals = BTreeSet::from(["goal".to_owned()]);
+    let acceptance = |_: &Common, entry: &Activation| {
+        (entry.computer == "fixture-install"
+            && entry.activation == "activation"
+            && entry.acceptance_digest == "digest")
+            .then_some(&goals)
+    };
     project(
         root,
         "fixture-local",
         "fixture-local",
         &Default::default(),
         REPO,
+        &InstallEvidence {
+            checkout: root,
+            acceptance: &acceptance,
+        },
     )
 }
 
@@ -83,6 +94,26 @@ fn landing(head: &str, commit: &str) -> Value {
     })
 }
 
+/// Build an activation with separately controlled proof and answers.
+fn install_receipt(
+    attempt: u64,
+    revision: &str,
+    activation: &str,
+    digest: &str,
+    answers: Value,
+) -> Value {
+    receipt(
+        RUN,
+        "installed",
+        attempt,
+        json!({"entries":[{
+            "computer":"fixture-install","contains_merge_commit":true,"activation":activation,
+            "revision":revision,"acceptance_digest":digest,"answers":answers,
+            "watch_start":AT,"watch_end":AT
+        }]}),
+    )
+}
+
 /// Both downstream files on disk must prove the selected merge even after a newer head lands.
 #[test]
 fn a_second_merge_cannot_inherit_the_first_install_or_close() {
@@ -91,16 +122,7 @@ fn a_second_merge_cannot_inherit_the_first_install_or_close() {
     merge(root.path(), 1, HEAD, MERGE);
     save::<Install>(
         root.path(),
-        receipt(
-            RUN,
-            "installed",
-            1,
-            json!({"entries":[{
-                "computer":"fixture-install","contains_merge_commit":true,"activation":"activation",
-                "revision":MERGE,"acceptance_digest":"digest","answers":{"goal":"passed"},
-                "watch_start":AT,"watch_end":AT
-            }]}),
-        ),
+        install_receipt(1, MERGE, "activation", "digest", json!({"goal":"passed"})),
     );
     save::<Outcome>(
         root.path(),
@@ -241,9 +263,15 @@ fn remote_wire_needs_verified_receipt_identity_and_keeps_unreadable_stages() {
     remote_writer(root.path(), RUN);
     let without_chain = projection(root.path());
     assert!(without_chain.batches.is_empty());
-    assert!(without_chain
-        .issues
-        .contains(&Issue::Unidentified(RUN.into())));
+    assert!(without_chain.issues.is_empty());
+
+    let owner = root.path().join("run-lifecycle/owner-projection.json");
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&owner).unwrap()).unwrap();
+    snapshot["padding"] =
+        json!("x".repeat(pg_worker_core::run::record_file::MAX_RECORD_BYTES as usize));
+    snapshot["hosts"]["fixture-remote"]["runs"]["run-review"] =
+        json!({"run_id":"run-review","role":"review"});
+    fs::write(&owner, snapshot.to_string()).unwrap();
 
     let admission = receipt(
         RUN,
@@ -276,10 +304,23 @@ fn remote_wire_needs_verified_receipt_identity_and_keeps_unreadable_stages() {
     )
     .unwrap();
     fs::write(chain.join(Write::FILE), "{").unwrap();
+    assert!(!projection(root.path())
+        .issues
+        .contains(&Issue::Unidentified("run-review".into())));
     let attempt = selected(root.path());
     assert_eq!(attempt.computer, "fixture-remote");
     assert_eq!(attempt.items, ["sample:BUILD"]);
     assert!(matches!(attempt.write, Fact::Unreadable));
+
+    fs::OpenOptions::new()
+        .write(true)
+        .open(owner)
+        .unwrap()
+        .set_len(128 * 1024 * 1024)
+        .unwrap();
+    let unavailable = projection(root.path());
+    assert!(unavailable.batches.is_empty());
+    assert!(unavailable.issues.contains(&Issue::OwnerSnapshot));
 }
 
 /// A cross-host retry with a lower wall clock cannot silently lose its proof row.
@@ -313,3 +354,6 @@ fn different_computers_do_not_rank_attempts_by_wall_clock() {
         Selection::Ambiguous(roster) if roster.contains("sample:BUILD")
     ));
 }
+
+#[path = "batches_regressions.rs"]
+mod regressions;

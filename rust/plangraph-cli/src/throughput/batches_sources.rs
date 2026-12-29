@@ -5,7 +5,12 @@ use pg_worker_core::{
     run::{record::valid_run_id, record_file, review_signal::is_origin_copy},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Read},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in super::super) enum Issue {
@@ -21,7 +26,39 @@ pub(super) struct Writer {
     pub remote: bool,
 }
 
-/// Discover authenticated remote writers and locally owned run records.
+/// The daemon's aggregate needs its own limit. Read one inode and reject truncation.
+fn owner_snapshot(state: &Path) -> Option<Value> {
+    const LIMIT: u64 = 64 * 1024 * 1024;
+    let file = record_file::open_record(&state.join("run-lifecycle/owner-projection.json")).ok()?;
+    if file.metadata().ok()?.len() > LIMIT {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= LIMIT)
+        .then(|| serde_json::from_slice(&bytes).ok())
+        .flatten()
+}
+
+/// A canonical receipt path makes a run relevant even if its contents are unreadable.
+fn has_chain(run: &Path) -> bool {
+    let chain = run.join("chain");
+    chain.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        && [
+            chain_record::Pick::FILE,
+            chain_record::Admission::FILE,
+            chain_record::Write::FILE,
+            chain_record::Vote::FILE,
+            chain_record::Landing::FILE,
+            chain_record::LandingQueue::FILE,
+            chain_record::Install::FILE,
+            chain_record::Outcome::FILE,
+        ]
+        .iter()
+        .any(|file| chain.join(file).symlink_metadata().is_ok())
+}
+
+/// Discover ownership only for local directories with batch receipt evidence.
 pub(super) fn writers(
     state: &Path,
     local: &str,
@@ -33,7 +70,7 @@ pub(super) fn writers(
         issues.push(Issue::LocalRecords);
         return BTreeMap::new();
     }
-
+    let mut candidates = BTreeSet::new();
     let mut runs = BTreeMap::new();
     let mut register = |id: &str, host: &str, remote| {
         runs.entry(id.to_owned())
@@ -45,34 +82,6 @@ pub(super) fn writers(
                 })
             });
     };
-    let snapshot = record_file::read_json(&state.join("run-lifecycle/owner-projection.json"));
-    if let Some(hosts) = snapshot
-        .as_ref()
-        .ok()
-        .and_then(|value| value["hosts"].as_object())
-    {
-        for (host, owner) in hosts
-            .iter()
-            .filter(|(host, _)| !same_host(host, local, known))
-        {
-            let Some(entries) = owner["runs"].as_object() else {
-                issues.push(Issue::OwnerSnapshot);
-                continue;
-            };
-            for (id, row) in entries {
-                if !host.is_empty()
-                    && valid_run_id(id)
-                    && row["run_id"] == *id
-                    && !is_origin_copy(row)
-                {
-                    register(id, host, true);
-                }
-            }
-        }
-    } else {
-        issues.push(Issue::OwnerSnapshot);
-    }
-
     let entries = fs::read_dir(root);
     if entries
         .as_ref()
@@ -89,10 +98,10 @@ pub(super) fn writers(
         let Some(id) = name.to_str().filter(|id| valid_run_id(id)) else {
             continue;
         };
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            issues.push(Issue::UnreadableRun(id.into()));
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) || !has_chain(&entry.path()) {
             continue;
         }
+        candidates.insert(id.to_owned());
         match record_file::read_json(&entry.path().join("record.json")) {
             Ok(row) if row["run_id"] == id => {
                 let local_host = row["host"]
@@ -105,15 +114,48 @@ pub(super) fn writers(
             _ => issues.push(Issue::UnreadableRun(id.into())),
         }
     }
-    runs.into_iter()
-        .filter_map(|(id, writer)| match writer {
-            Some(writer) => Some((id, writer)),
-            None => {
+    if candidates.is_empty() {
+        return BTreeMap::new();
+    }
+
+    let snapshot = owner_snapshot(state);
+    let hosts = snapshot.as_ref().and_then(|row| row["hosts"].as_object());
+    let mut unavailable = hosts.is_none();
+    for (host, owner) in hosts
+        .into_iter()
+        .flatten()
+        .filter(|(host, _)| !host.is_empty() && !same_host(host, local, known))
+    {
+        let Some(entries) = owner["runs"].as_object() else {
+            unavailable = true;
+            continue;
+        };
+        for (id, row) in entries {
+            if candidates.contains(id) && row["run_id"] == *id && !is_origin_copy(row) {
+                register(id, host, true);
+            }
+        }
+    }
+    let mut unresolved = false;
+    let writers = candidates
+        .into_iter()
+        .filter_map(|id| match runs.remove(&id) {
+            Some(Some(writer)) => Some((id, writer)),
+            Some(None) => {
                 issues.push(Issue::ConflictingOwner(id));
                 None
             }
+            None => {
+                unresolved = true;
+                issues.push(Issue::Unidentified(id));
+                None
+            }
         })
-        .collect()
+        .collect();
+    if unresolved && unavailable {
+        issues.push(Issue::OwnerSnapshot);
+    }
+    writers
 }
 
 /// Decode the provenance and original typed payload in the same canonical read.

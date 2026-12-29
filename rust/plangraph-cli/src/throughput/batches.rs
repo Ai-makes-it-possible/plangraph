@@ -3,8 +3,8 @@ use crate::keeper_policy::is_commit_id;
 use pg_worker_core::{
     hosts::names::{same_host, KnownNames},
     run::chain_record::{
-        self, Admission, Common, GoalAnswer, Install, Landing, LandingQueue, Outcome, Pick,
-        Receipt, Step, Vote, Write,
+        self, Activation, Admission, Common, GoalAnswer, Install, Landing, LandingQueue, Outcome,
+        Pick, Receipt, Step, Vote, Write,
     },
 };
 use std::{
@@ -18,7 +18,7 @@ pub(super) use sources::Issue;
 use sources::{read, writers};
 
 /// Recorded evidence retains the producer's state. Waiting carries a projection explanation.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub(super) enum Fact<T> {
     Missing,
     Unreadable,
@@ -28,25 +28,21 @@ pub(super) enum Fact<T> {
 
 impl<T> Fact<T> {
     /// Get the header of evidence whose source has been verified.
-    fn header(&self) -> Result<Option<&Common>, ()> {
+    fn header(&self) -> Option<&Common> {
         match self {
-            Self::Recorded(row) => Ok(Some(&row.common)),
-            Self::Unreadable => Err(()),
-            _ => Ok(None),
+            Self::Recorded(row) => Some(&row.common),
+            _ => None,
         }
     }
 
-    /// Bind a receipt to the selected batch roster before it supplies any proof.
+    /// Require the ordered roster and its revisions as well as the writer and batch binding.
     fn bind(self, identity: &Common) -> Self {
         match self.header() {
-            Ok(Some(row))
-                if (row.batch_id.as_str(), row.repository.as_str())
-                    != (identity.batch_id.as_str(), identity.repository.as_str())
-                    || !row
-                        .items
-                        .iter()
-                        .map(|item| &item.key)
-                        .eq(identity.items.iter().map(|item| &item.key)) =>
+            Some(row)
+                if row.batch_id != identity.batch_id
+                    || row.writer_run_id != identity.writer_run_id
+                    || row.repository != identity.repository
+                    || row.items != identity.items =>
             {
                 Self::Unreadable
             }
@@ -88,6 +84,60 @@ pub(super) struct Projection {
     pub issues: Vec<Issue>,
 }
 
+/// Obtain the required goals only from a trusted acceptance matching the roster and activation.
+type Acceptance<'a> = dyn Fn(&Common, &Activation) -> Option<&'a BTreeSet<String>> + 'a;
+
+pub(super) struct InstallEvidence<'a> {
+    pub checkout: &'a Path,
+    pub acceptance: &'a Acceptance<'a>,
+}
+
+impl InstallEvidence<'_> {
+    /// Check literal Git ancestry in the caller's trusted repository and verify completed watches.
+    fn covers(&self, merge: &str, common: &Common, entry: &Activation) -> bool {
+        let bound = is_commit_id(&entry.revision)
+            && (entry.revision == merge
+                || crate::land::git::is_ancestor(self.checkout, merge, &entry.revision)
+                    == Ok(true));
+        bound
+            && (common.state != "installed"
+                || (entry.contains_merge_commit
+                    && !entry.computer.trim().is_empty()
+                    && !entry.activation.trim().is_empty()
+                    && !entry.acceptance_digest.trim().is_empty()
+                    && entry.watch_start <= entry.watch_end
+                    && (self.acceptance)(common, entry).is_some_and(|goals| {
+                        !goals.is_empty()
+                            && goals
+                                .iter()
+                                .all(|goal| entry.answers.get(goal) == Some(&GoalAnswer::Passed))
+                            && entry
+                                .answers
+                                .values()
+                                .all(|answer| *answer == GoalAnswer::Passed)
+                    })))
+    }
+}
+
+/// Bracket dependent receipts with the head and both landing routes, retrying at most once.
+fn consistent<P: PartialEq, R>(
+    mut pins: impl FnMut() -> P,
+    mut receipts: impl FnMut() -> R,
+) -> (P, R, bool) {
+    let mut sample = || {
+        let before = pins();
+        let evidence = receipts();
+        let stable = before == pins();
+        (before, evidence, stable)
+    };
+    let first = sample();
+    if first.2 {
+        first
+    } else {
+        sample()
+    }
+}
+
 /// Select a verified writer run when the available receipts identify one attempt.
 pub(super) fn project(
     state: &Path,
@@ -95,53 +145,64 @@ pub(super) fn project(
     controller: &str,
     known: &KnownNames,
     repository: &str,
+    install_evidence: &InstallEvidence<'_>,
 ) -> Projection {
     let mut projection = Projection::default();
     let controller = (!same_host(controller, local, known)).then_some(controller);
     for (run, writer) in writers(state, local, known, &mut projection.issues) {
         let author = writer.remote.then_some(writer.computer.as_str());
-        let pick = read::<Pick>(state, &run, author, known);
-        let admission = match read::<Admission>(state, &run, author, known) {
+        let ((write, land, queue), (pick, admission, review, install, close), stable) = consistent(
+            || {
+                (
+                    read::<Write>(state, &run, author, known),
+                    read::<Landing>(state, &run, author, known),
+                    read::<QueueInput>(state, &run, controller, known),
+                )
+            },
+            || {
+                (
+                    read::<Pick>(state, &run, author, known),
+                    read::<Admission>(state, &run, author, known),
+                    read::<Vote>(state, &run, author, known),
+                    read::<Install>(state, &run, author, known),
+                    read::<Outcome>(state, &run, controller, known),
+                )
+            },
+        );
+        let admission = match admission {
             Fact::Recorded(row) if !same_host(&row.detail.computer, &writer.computer, known) => {
                 Fact::Unreadable
             }
             fact => fact,
         };
-        let write = read::<Write>(state, &run, author, known);
-        let review = read::<Vote>(state, &run, author, known);
-        let land = read::<Landing>(state, &run, author, known);
-        let queue = read::<QueueInput>(state, &run, controller, known);
-        let install = read::<Install>(state, &run, author, known);
-        let close = read::<Outcome>(state, &run, controller, known);
         let headers = [
-            pick.header(),
             admission.header(),
             write.header(),
+            pick.header(),
             review.header(),
             land.header(),
             queue.header(),
             install.header(),
             close.header(),
         ];
-        let Some(identity) = headers
-            .iter()
-            .find_map(|header| header.ok().flatten())
-            .cloned()
-        else {
-            if author.is_some() || headers.contains(&Err(())) {
-                projection.issues.push(Issue::Unidentified(run));
-            }
+        let Some(identity) = headers.into_iter().flatten().next().cloned() else {
+            projection.issues.push(Issue::Unidentified(run));
             continue;
         };
         if !identity.repository.eq_ignore_ascii_case(repository) {
             continue;
         }
-        let write = write
-            .bind(&identity)
-            .requiring("Write proof is incomplete.", |row| {
-                is_commit_id(&row.detail.head)
-                    && (row.common.state != "checked" || !row.detail.check_stamp.trim().is_empty())
-            });
+        let write = if stable {
+            write
+                .bind(&identity)
+                .requiring("Write proof is incomplete.", |row| {
+                    is_commit_id(&row.detail.head)
+                        && (row.common.state != "checked"
+                            || !row.detail.check_stamp.trim().is_empty())
+                })
+        } else {
+            Fact::Waiting("Write or landing changed during receipt reads.".into())
+        };
         let head = match &write {
             Fact::Recorded(row) => Some(row.detail.head.as_str()),
             _ => None,
@@ -173,17 +234,14 @@ pub(super) fn project(
         let install = install.bind(&identity).requiring(
             "Install proof for the selected merge is pending.",
             |row| {
-                !row.detail.entries.is_empty()
-                    && row.detail.entries.iter().all(|entry| {
-                        Some(entry.revision.as_str()) == commit
-                            && (row.common.state != "installed"
-                                || (entry.contains_merge_commit
-                                    && entry.watch_start <= entry.watch_end
-                                    && entry
-                                        .answers
-                                        .values()
-                                        .all(|answer| *answer == GoalAnswer::Passed)))
-                    })
+                commit.is_some_and(|merge| {
+                    !row.detail.entries.is_empty()
+                        && row
+                            .detail
+                            .entries
+                            .iter()
+                            .all(|entry| install_evidence.covers(merge, &row.common, entry))
+                })
             },
         );
         let reference = commit
@@ -244,24 +302,21 @@ impl Step for QueueInput {
 
 /// Prefer controller evidence for the same handoff, and require the canonical merge proof on both routes.
 fn landing(writer: Fact<Landing>, queue: Fact<QueueInput>, head: Option<&str>) -> Fact<Landing> {
+    let handoff = match &writer {
+        Fact::Recorded(row) if Some(row.detail.reviewed_head.as_str()) == head => {
+            Some(row.detail.number)
+        }
+        _ => None,
+    };
+    let has_queue = !matches!(queue, Fact::Missing);
     let row = match queue {
         Fact::Recorded(Receipt {
             common,
             detail: QueueInput(detail),
-        }) => {
-            if let Fact::Recorded(handoff) = &writer {
-                if Some(handoff.detail.reviewed_head.as_str()) == head
-                    && handoff.detail.number != detail.landing.number
-                {
-                    return Fact::Waiting("The queue receipt and writer handoff disagree.".into());
-                }
-            }
+        }) if Some(detail.landing.reviewed_head.as_str()) == head
+            && handoff.is_none_or(|number| number == detail.landing.number) =>
+        {
             Receipt { common, detail }
-        }
-        Fact::Unreadable => {
-            return Fact::Waiting(
-                "The queue receipt is unreadable or has incomplete merge proof.".into(),
-            )
         }
         _ => match writer {
             Fact::Recorded(row) => Receipt {
@@ -272,6 +327,12 @@ fn landing(writer: Fact<Landing>, queue: Fact<QueueInput>, head: Option<&str>) -
             },
             Fact::Unreadable => {
                 return Fact::Waiting("The writer landing receipt is unreadable.".into())
+            }
+            _ if has_queue => {
+                return Fact::Waiting(
+                    "Current queue proof is pending because it is unavailable or incomplete."
+                        .into(),
+                )
             }
             _ => return Fact::Missing,
         },
