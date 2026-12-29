@@ -1,2 +1,3 @@
 - With owner publication enabled, Now shows recent batch proof, reasons for missing and waiting stages, and each batch's first broken stage. The publisher withdraws batch files from all kept releases when publication is disabled or the private-word list is unavailable.
 - The newest attempt supplies each batch row, and a new head withholds earlier downstream proof.
+- Batch evidence is created with owner and group access only. Now keeps unresolved waits and breaks visible and reports stale remote polls and unreadable local run records.

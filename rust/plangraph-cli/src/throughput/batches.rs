@@ -124,7 +124,7 @@ pub(crate) struct Batch {
 /// Project each batch once, attributed to the writer whose matching chain is selected.
 pub(crate) fn project(runs: impl IntoIterator<Item = Run>, repo: &str, now: i64) -> Vec<Batch> {
     let mut writers = BTreeMap::<_, Candidate>::new();
-    let candidates = runs.into_iter().filter_map(|run| candidate(run, now));
+    let candidates = runs.into_iter().filter_map(candidate);
     for candidate in candidates.filter(|row| row.identity.repo.eq_ignore_ascii_case(repo)) {
         let key = (
             candidate.identity.id.clone(),
@@ -137,16 +137,20 @@ pub(crate) fn project(runs: impl IntoIterator<Item = Run>, repo: &str, now: i64)
             writers.insert(key, candidate);
         }
     }
-    let mut eligible: Vec<_> = writers
-        .into_values()
-        .filter(|row| row.identity.at >= now.saturating_sub(WINDOW))
-        .collect();
-    eligible.sort_by(|a, b| b.rank().cmp(&a.rank()));
+    let mut attempts: Vec<_> = writers.into_values().collect();
+    attempts.sort_by(|a, b| b.rank().cmp(&a.rank()));
     let mut seen = BTreeSet::new();
-    let mut rows: Vec<_> = eligible
+    let mut rows: Vec<_> = attempts
         .into_iter()
         .filter(|row| seen.insert(row.identity.id.clone()))
         .map(|batch| batch.row(now))
+        .filter(|row| {
+            row.updated_at >= now.saturating_sub(WINDOW)
+                || row
+                    .steps
+                    .iter()
+                    .any(|step| matches!(step.state, Status::Waiting | Status::Broken))
+        })
         .collect();
     rows.sort_by_key(|row| {
         let has = |status| row.steps.iter().any(|step| step.state == status);
@@ -187,7 +191,7 @@ impl Attempt {
 }
 
 /// Bind a run to its roster and collect current evidence in each stage.
-fn candidate(run: Run, now: i64) -> Option<Candidate> {
+fn candidate(run: Run) -> Option<Candidate> {
     let owned = |record: &Observation| {
         record.common.writer_run_id == run.id
             && record
@@ -195,13 +199,8 @@ fn candidate(run: Run, now: i64) -> Option<Candidate> {
                 .as_ref()
                 .is_none_or(|name| name == &run.computer)
     };
-    let identity = run.batch.filter(|batch| batch.at <= now).or_else(|| {
-        let common = &run
-            .receipts
-            .iter()
-            .find(|(_, row)| owned(row) && row.common.time.timestamp() <= now)?
-            .1
-            .common;
+    let identity = run.batch.or_else(|| {
+        let common = &run.receipts.iter().find(|(_, row)| owned(row))?.1.common;
         Some(BatchIdentity {
             id: common.batch_id.clone(),
             repo: common.repository.clone(),
@@ -210,7 +209,7 @@ fn candidate(run: Run, now: i64) -> Option<Candidate> {
         })
     })?;
     let mut candidate = Candidate {
-        started: identity.at,
+        started: run.started.unwrap_or(identity.at),
         identity,
         run_id: run.id.clone(),
         computer: run.computer.clone(),
@@ -220,9 +219,6 @@ fn candidate(run: Run, now: i64) -> Option<Candidate> {
     for (slot, row) in run.receipts {
         let common = &row.common;
         let at = common.time.timestamp();
-        if at > now {
-            continue;
-        }
         if !owned(&row) {
             candidate.gaps.insert(slot, FOREIGN);
         } else if common.batch_id != candidate.identity.id
@@ -235,7 +231,6 @@ fn candidate(run: Run, now: i64) -> Option<Candidate> {
         {
             candidate.gaps.insert(slot, UNREADABLE);
         } else {
-            candidate.started = candidate.started.min(at);
             candidate.identity.at = candidate.identity.at.max(at);
             candidate.add(
                 slot,
@@ -245,9 +240,6 @@ fn candidate(run: Run, now: i64) -> Option<Candidate> {
                 },
             );
         }
-    }
-    if let Some(start) = run.started.filter(|at| *at <= now) {
-        candidate.started = start;
     }
     Some(candidate)
 }
@@ -272,8 +264,8 @@ impl Candidate {
     }
 
     /// Prefer the newest writer attempt, regardless of the stages it has reached.
-    fn rank(&self) -> (i64, i64, &str) {
-        (self.started, self.identity.at, &self.run_id)
+    fn rank(&self) -> (i64, &str) {
+        (self.started, &self.run_id)
     }
 
     /// Explain a stage absent from the selected writer attempt.
@@ -309,20 +301,15 @@ impl Candidate {
         let landing = queue
             .filter(|row| handoff.is_none_or(|h| (h.pull, &h.head) == (row.pull, &row.head)))
             .or(handoff);
-        let merge = landing
-            .filter(|row| row.milestone.state == Status::Done)
-            .and_then(|row| row.milestone.at);
-        let after_merge = |row: &&Observation| {
-            !has_write
-                || write.zip(merge).is_some_and(|(w, at)| {
-                    (w.common.time.timestamp()..=row.common.time.timestamp()).contains(&at)
-                })
-        };
+        // Run and roster binding is checked before joining receipt attempts. The
+        // matching landing proves the current head without comparing host clocks.
+        let after_merge =
+            !has_write || landing.is_some_and(|row| row.milestone.state == Status::Done);
         let steps = Stage::ALL.map(|stage| {
             let receipt = match stage {
                 Stage::Land => landing,
                 Stage::Review => find(stage).filter(current_head),
-                Stage::Install | Stage::Close => find(stage).filter(after_merge),
+                Stage::Install | Stage::Close => find(stage).filter(|_| after_merge),
                 Stage::Shown => {
                     return Milestone {
                         state: Status::Done,

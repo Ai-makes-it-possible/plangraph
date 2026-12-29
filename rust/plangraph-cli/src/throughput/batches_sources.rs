@@ -22,6 +22,8 @@ use std::{collections::BTreeMap, fs, io, path::Path};
 
 // The daemon projection contains retained runs across the fleet, unlike one run record.
 const PROJECTION_LIMIT: u64 = 64 * 1024 * 1024;
+// Match the freshness window used by the daemon's owner poll.
+const POLL_FRESH_SECONDS: i64 = 45;
 
 pub(crate) struct RunSources {
     pub runs: Vec<Run>,
@@ -48,10 +50,10 @@ struct Owner {
 }
 
 /// Read retained writers and report incomplete local or remote sources.
-pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> RunSources {
+pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames, now: i64) -> RunSources {
     let mut problems = Vec::new();
     let mut unmatched = Vec::new();
-    let snapshot = snapshot(state, &mut problems);
+    let snapshot = snapshot(state, now, &mut problems);
     let mut remote = remote(&snapshot);
     let local = host_id(local_computer, known);
     let matches_local = |name: &str| name == "local" || same_host(name, &local, known);
@@ -63,12 +65,16 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
         problems.push("Local batch records could not be read.");
     }
     let mut runs = Vec::new();
-    for (id, base) in entries
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(local_record)
-    {
+    let mut unreadable = false;
+    for entry in entries.into_iter().flatten() {
+        let (id, base) = match entry.map_err(|_| ReadError::Invalid).and_then(local_record) {
+            Ok(Some(record)) => record,
+            Ok(None) => continue,
+            Err(_) => {
+                unreadable = true;
+                continue;
+            }
+        };
         let name = base["host"].as_str().unwrap_or_default();
         let started = seconds(&base["started"]);
         let (computer, (receipts, gaps)) = if matches_local(name) {
@@ -104,6 +110,9 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
             gaps,
         });
     }
+    if unreadable {
+        problems.push("Local batch evidence is incomplete: a run's record.json could not be read or verified.");
+    }
     for (id, (host, base)) in remote {
         let (receipts, gaps) = receipts(state, id, Some(host), host, |name| {
             same_host(name, host, known)
@@ -125,30 +134,36 @@ pub(crate) fn read(state: &Path, local_computer: &str, known: &KnownNames) -> Ru
 }
 
 /// Read a real run directory and skip origin copies in the retained local records.
-fn local_record(entry: fs::DirEntry) -> Option<(String, Value)> {
+fn local_record(entry: fs::DirEntry) -> Result<Option<(String, Value)>, ReadError> {
     let name = entry.file_name();
-    let id = name.to_str().filter(|id| valid_run_id(id))?;
-    if !entry.file_type().ok()?.is_dir() {
-        return None;
+    let Some(id) = name.to_str().filter(|id| valid_run_id(id)) else {
+        return Ok(None);
+    };
+    if !entry.file_type().map_err(|_| ReadError::Invalid)?.is_dir() {
+        return Ok(None);
     }
-    let base = record_file::read_json(&entry.path().join("record.json")).ok()?;
-    (base["run_id"] == id && !is_origin_copy(&base)).then(|| (id.into(), base))
+    let base = record_file::read_json(&entry.path().join("record.json"))?;
+    if base["run_id"] != id {
+        return Err(ReadError::Invalid);
+    }
+    Ok((!is_origin_copy(&base)).then(|| (id.into(), base)))
 }
 
 /// Read the fleet projection within its own limit and report any unfinished poll.
-fn snapshot(state: &Path, problems: &mut Vec<&'static str>) -> Snapshot {
+fn snapshot(state: &Path, now: i64, problems: &mut Vec<&'static str>) -> Snapshot {
     let path = state.join("run-lifecycle/owner-projection.json");
     match record_file::read_bytes_with_limit(&path, PROJECTION_LIMIT).and_then(|bytes| {
         serde_json::from_slice::<Snapshot>(&bytes).map_err(|_| ReadError::Invalid)
     }) {
         Ok(snapshot) => {
             if snapshot.error.is_some()
-                || snapshot
-                    .hosts
-                    .values()
-                    .any(|host| host.current_at.is_none())
+                || snapshot.hosts.values().any(|host| {
+                    host.current_at.is_none_or(|at| {
+                        !(0..=POLL_FRESH_SECONDS).contains(&now.saturating_sub(at))
+                    })
+                })
             {
-                problems.push("Remote batch evidence may be stale: owner-projection.json did not finish polling every host.");
+                problems.push("Remote batch evidence may be stale: owner-projection.json did not finish polling every host recently.");
             }
             snapshot
         }

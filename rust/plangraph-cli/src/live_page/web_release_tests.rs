@@ -31,6 +31,51 @@ fn names(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn batches_are_private_in_pending_and_kept_releases() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    let mut pending = files("one");
+    let name = super::super::web_batches::FILE;
+    pending.insert(name.into(), b"{}".to_vec());
+    let mode = |path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    publish(&site, "abc", &pending, &|step| {
+        if step == Step::Written {
+            let releases = site.join("releases");
+            let staged = names(&releases).remove(0);
+            assert_eq!(mode(releases.join(staged).join(name)), 0o640);
+        }
+        Ok(())
+    })
+    .unwrap();
+    let kept = fs::canonicalize(site.join("current")).unwrap();
+    publish(&site, "abc", &pending, &go).unwrap();
+    assert_eq!(mode(kept.join(name)), 0o640);
+}
+
+#[test]
+fn batches_with_a_weak_pending_mode_stop_the_switch() {
+    let root = tempfile::tempdir().unwrap();
+    let site = root.path().join("site");
+    publish(&site, "abc", &files("one"), &go).unwrap();
+    let mut pending = files("two");
+    let name = super::super::web_batches::FILE;
+    pending.insert(name.into(), b"{}".to_vec());
+    let result = publish(&site, "abc", &pending, &|step| {
+        if step == Step::Written {
+            let releases = site.join("releases");
+            let staged = names(&releases).remove(0);
+            fs::set_permissions(
+                releases.join(staged).join(name),
+                fs::Permissions::from_mode(0o644),
+            )?;
+        }
+        Ok(())
+    });
+    assert!(result.unwrap_err().to_string().contains(name));
+    assert_eq!(served(&site), "<html>one</html>");
+}
+
+#[test]
 fn a_release_is_reached_through_a_relative_link_and_holds_only_files() {
     let root = tempfile::tempdir().unwrap();
     let site = root.path().join("site");

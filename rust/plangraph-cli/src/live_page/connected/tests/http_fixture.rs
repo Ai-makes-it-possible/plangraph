@@ -139,6 +139,34 @@ fn connected_reports_protection_and_fails_on_exposure() {
     assert_eq!(run(&[]), 2);
 }
 
+#[test]
+fn disabled_batches_require_absence_even_with_an_observation() {
+    let fixture = Fixture::serve(|_, _| response("403 Forbidden", "", "", ""));
+    let directory = tempfile::tempdir().unwrap();
+    let args = [
+        fixture.base.to_string(),
+        "0123456789".into(),
+        "--data-dir".into(),
+        directory.path().display().to_string(),
+        "--batches-off".into(),
+        "--observe".into(),
+        "batches".into(),
+    ];
+    for present in [false, true] {
+        if present {
+            std::fs::write(directory.path().join("batches.json"), "{}").unwrap();
+        }
+        let mut lines = Vec::new();
+        let _ = audit(parse(&args).unwrap(), |line| lines.push(line));
+        let expected = if present {
+            "batches: bad"
+        } else {
+            "batches: ok"
+        };
+        assert!(lines.iter().any(|line| line.starts_with(expected)));
+    }
+}
+
 /// The same HTTP client reads transitive assets, checks MIME, and refuses redirects and stale data.
 #[test]
 fn reads_asset_graph_and_owner_data() {

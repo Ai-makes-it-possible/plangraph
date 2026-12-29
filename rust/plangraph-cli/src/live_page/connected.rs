@@ -96,6 +96,7 @@ struct Audit {
     commit: String,
     links: Vec<Url>,
     data_dir: Option<PathBuf>,
+    batches_off: bool,
     observed: BTreeSet<String>,
     retire: bool,
 }
@@ -103,7 +104,7 @@ struct Audit {
 /// Validate the command arguments before performing any requests.
 fn parse(args: &[String]) -> Result<Audit, String> {
     let [base, commit, options @ ..] = args else {
-        return Err("usage: plangraph live-page connected URL COMMIT [--link URL] [--data-dir DIR] [--observe NAME] [--retire-old]".into());
+        return Err("usage: plangraph live-page connected URL COMMIT [--link URL] [--data-dir DIR] [--batches-off] [--observe NAME] [--retire-old]".into());
     };
     let base = address(base)?;
     if base.path() != "/next/"
@@ -116,6 +117,7 @@ fn parse(args: &[String]) -> Result<Audit, String> {
     }
     let mut links = Vec::new();
     let mut data_dir = None;
+    let mut batches_off = false;
     let mut observed = BTreeSet::new();
     let mut retire = false;
     let mut remaining = options.iter();
@@ -129,6 +131,7 @@ fn parse(args: &[String]) -> Result<Audit, String> {
                     remaining.next().ok_or("missing signed-in data directory")?,
                 ));
             }
+            "--batches-off" if !batches_off => batches_off = true,
             "--observe" => {
                 let item = remaining.next().ok_or("missing observed connection name")?;
                 if observation(item).is_none() || !observed.insert(item.clone()) {
@@ -144,6 +147,7 @@ fn parse(args: &[String]) -> Result<Audit, String> {
         commit: commit[..10].to_ascii_lowercase(),
         links,
         data_dir,
+        batches_off,
         observed,
         retire,
     })
@@ -174,6 +178,7 @@ fn audit(
         commit,
         links,
         data_dir,
+        batches_off,
         observed,
         retire,
     }: Audit,
@@ -238,6 +243,7 @@ fn audit(
                     .and_then(|reply| refused(reply.status))
                     .map(|()| Some(format!("{target} /next/api/{route} returned 401")))
             }
+            "batches" if batches_off => site.batches_absent(data_dir.as_deref()),
             _ if target.ends_with(".json") => site.data(target, data_dir.as_deref()).map(|data| {
                 if id == "agents" {
                     fleet_read = Some(

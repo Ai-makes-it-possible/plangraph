@@ -1,5 +1,6 @@
 use super::*;
 use crate::live_page::web_batches::{FILE, SETTING};
+use std::os::unix::fs::PermissionsExt;
 
 /// The retained interface gives the publisher a complete release without building the UI.
 fn batch_site() -> Fixture {
@@ -62,4 +63,18 @@ fn batch_owner_file_lifecycle_withdraws_all_releases_before_failure() {
             "batch evidence was kept after lost_words={lost_words}"
         );
     }
+}
+
+#[test]
+fn batch_owner_file_lifecycle_withdraws_insecure_kept_evidence_and_fails() {
+    let mut site = batch_site();
+    site.env.insert(SETTING.into(), "on".into());
+    assert_eq!(site.publish("enabled"), 0);
+    let current = site.cfg.out.join("site/current");
+    let before = fs::read_link(&current).unwrap();
+    fs::set_permissions(current.join(FILE), fs::Permissions::from_mode(0o644)).unwrap();
+
+    assert_eq!(site.publish("blocked"), 1);
+    assert_eq!(fs::read_link(&current).unwrap(), before);
+    assert!(!current.join(FILE).exists());
 }

@@ -1,5 +1,4 @@
 use super::*;
-use pg_worker_core::run::chain_record::Landing;
 
 /// A newer pick-only attempt supersedes an admitted run inside or outside the cutoff.
 #[test]
@@ -22,27 +21,89 @@ fn the_latest_pick_wins_over_an_older_admission() {
     }
 }
 
-/// Missing merge time and a queue without a reason still yield readable waiting stages.
 #[test]
 fn landing_waits_include_times_and_reasons() {
+    let root = tempfile::tempdir().unwrap();
+    let chain = root.path().join("runs/run-fixture/chain");
+    std::fs::create_dir_all(&chain).unwrap();
     for (state, reason) in [
         ("queued", "The pull request is queued."),
-        ("merged", "Merge time pending"),
+        ("waiting", "Merge time pending"),
     ] {
         let mut row = landing_queue();
         row["state"] = json!(state);
         row["merge_time"] = Value::Null;
-        let evidence = if state == "queued" {
-            observed::<LandingQueue>(&row)
-        } else {
+        if state == "waiting" {
             row["reason"] = json!(reason);
-            observed::<Landing>(&row)
-        };
+        }
+        std::fs::write(chain.join(LandingQueue::FILE), row.to_string()).unwrap();
+        let receipt = chain_record::read::<LandingQueue>(root.path(), "run-fixture")
+            .unwrap()
+            .unwrap();
+        let evidence = (Slot::Queue, Observation::from_receipt(receipt));
         let rows = project([run(vec![evidence])], REPO, NOW);
         let step = &rows[0].steps[4];
         assert_eq!(step.state, Status::Waiting);
         assert!(step.at.is_some());
         assert_eq!(step.reason.as_deref(), Some(reason));
+    }
+    let mut invalid = landing_queue();
+    invalid["merge_time"] = Value::Null;
+    std::fs::write(chain.join(LandingQueue::FILE), invalid.to_string()).unwrap();
+    assert!(chain_record::read::<LandingQueue>(root.path(), "run-fixture").is_err());
+}
+
+#[test]
+fn a_future_dated_write_still_replaces_old_downstream_evidence() {
+    let mut records = full();
+    let mut latest = written();
+    latest["attempt"] = json!(2);
+    latest["head"] = json!("b".repeat(40));
+    latest["time"] = json!("2026-12-27T10:00:00Z");
+    records.push(observed::<Write>(&latest));
+    let rows = project([run(records)], REPO, NOW);
+    assert_eq!(rows[0].steps[2].state, Status::Done);
+    assert!(rows[0].steps[3..7]
+        .iter()
+        .all(|step| step.state == Status::Missing));
+}
+
+#[test]
+fn a_skewed_writer_clock_does_not_hide_matching_install_and_close_proof() {
+    let mut records = full();
+    let mut write = written();
+    write["time"] = json!("2026-12-26T11:00:00Z");
+    records[2] = observed::<Write>(&write);
+    let mut activation = install();
+    activation["entries"][0]["watch_end"] = json!("2026-12-26T11:01:00Z");
+    records[5] = observed::<Install>(&activation);
+    let rows = project([run(records)], REPO, NOW);
+    assert!(rows[0].steps[4..7]
+        .iter()
+        .all(|step| step.state == Status::Done));
+}
+
+#[test]
+fn unresolved_waits_and_breaks_remain_after_the_activity_window() {
+    let now = NOW + WINDOW + 1;
+    for (state, status) in [("waiting", Status::Waiting), ("broken", Status::Broken)] {
+        let mut open = written();
+        open["state"] = json!(state);
+        open["reason"] = json!("The check needs attention");
+        let rows = project([run(vec![observed::<Write>(&open)])], REPO, now);
+        assert_eq!(rows[0].steps[2].state, status);
+
+        let mut done = written();
+        done["attempt"] = json!(2);
+        let rows = project(
+            [run(vec![
+                observed::<Write>(&open),
+                observed::<Write>(&done),
+            ])],
+            REPO,
+            now,
+        );
+        assert!(rows.is_empty());
     }
 }
 

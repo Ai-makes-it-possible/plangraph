@@ -1,11 +1,11 @@
 //! Write one complete release folder and switch `current` to it in one step.
 
-use super::{web_check, web_source};
+use super::{web_batches, web_check, web_source};
 use std::{
     collections::BTreeMap,
     fs,
     io::{self, Write},
-    os::unix::fs::{symlink, PermissionsExt},
+    os::unix::fs::{symlink, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 
@@ -171,12 +171,19 @@ pub(super) fn write(root: &Path, files: &Files) -> io::Result<()> {
                 directory(&path)?;
             }
         }
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = if name == web_batches::FILE {
+            let file = options.mode(0o640).open(&path)?;
+            file.set_permissions(fs::Permissions::from_mode(0o640))?;
+            web_batches::check_mode(&path, &file.metadata()?)?;
+            file
+        } else {
+            let file = options.mode(0o644).open(&path)?;
+            file.set_permissions(fs::Permissions::from_mode(0o644))?;
+            file
+        };
         file.write_all(bytes)?;
-        file.set_permissions(fs::Permissions::from_mode(0o644))?;
     }
     Ok(())
 }
@@ -200,7 +207,11 @@ fn check(root: &Path, files: &Files) -> io::Result<()> {
     let mut found = Vec::new();
     walk(root, &mut found)?;
     let mut count = 0;
+    let batch_file = root.join(web_batches::FILE);
     for (path, metadata) in found {
+        if path == batch_file {
+            web_batches::check_mode(&path, &metadata)?;
+        }
         if metadata.is_dir() {
             continue;
         }

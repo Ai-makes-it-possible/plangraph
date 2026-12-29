@@ -12,10 +12,13 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
+    fs, io,
+    os::unix::fs::PermissionsExt,
     path::Path,
 };
 
 pub(super) const FILE: &str = "batches.json";
+pub(super) const MODE: u32 = 0o640;
 pub(super) const SETTING: &str = "PLANGRAPH_WEB_BATCHES_OWNER_ONLY";
 
 /// Report an invalid switch while keeping publication off.
@@ -35,23 +38,67 @@ pub(super) fn add(
     repo: &str,
     files: &mut Files,
 ) -> std::io::Result<()> {
-    if let Some(words) = private_words(out, env)? {
+    let words = private_words(out, env)?;
+    if words.is_none() {
+        files.remove(crate::settings_page::NAME);
+    }
+    if let Some(words) = words.filter(|_| enabled(env)) {
         publish(files, env, repo, chrono::Utc::now().timestamp(), &words);
+    } else {
+        files.remove(FILE);
     }
     Ok(())
 }
 
-/// Withdraw private files before a release can fail and return the policy for enabled batches.
+fn enabled(env: &BTreeMap<String, String>) -> bool {
+    env.get(SETTING).is_some_and(|value| value == "on")
+}
+
+/// Apply the policy to existing releases and return the readable word list.
 pub(super) fn private_words(
     out: &Path,
     env: &BTreeMap<String, String>,
 ) -> std::io::Result<Option<PrivateWords>> {
-    use crate::settings_page::{withdraw_files, NAME};
-    match crate::settings_page::words(env) {
-        Some(words) if env.get(SETTING).is_some_and(|value| value == "on") => Ok(Some(words)),
-        Some(_) => withdraw_files(out, &[FILE]).map(|()| None),
-        None => withdraw_files(out, &[FILE, NAME]).map(|()| None),
+    use crate::settings_page::{visit_release_files, withdraw_files, NAME};
+    let words = crate::settings_page::words(env);
+    if words.is_none() {
+        withdraw_files(out, &[FILE, NAME])?;
+    } else if enabled(env) {
+        let mut fault = None;
+        visit_release_files(out, &[FILE], |path| {
+            let result = match fs::symlink_metadata(path) {
+                Ok(metadata) => check_mode(path, &metadata),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(io::Error::other(format!("{FILE}: {}", error.kind()))),
+            };
+            if let Err(error) = result {
+                fault = Some(error);
+            }
+            Ok(())
+        })?;
+        if let Some(error) = fault {
+            return Err(error);
+        }
+    } else {
+        withdraw_files(out, &[FILE])?;
     }
+    Ok(words)
+}
+
+/// Withdraw unsafe evidence and refuse to publish a release on this run.
+pub(super) fn check_mode(path: &Path, metadata: &fs::Metadata) -> io::Result<()> {
+    if metadata.is_file() && metadata.permissions().mode() & 0o7777 == MODE {
+        return Ok(());
+    }
+    fs::remove_file(path).map_err(|error| {
+        io::Error::other(format!(
+            "{FILE}: unsafe mode or file type, removal failed ({})",
+            error.kind()
+        ))
+    })?;
+    Err(io::Error::other(format!(
+        "{FILE}: expected a regular file with mode 0640"
+    )))
 }
 
 /// Publish batches tied to the visible plan and apply the private-word policy.
@@ -93,7 +140,7 @@ fn publish(
         pg_worker_core::spawn_state::resolve_state(None, |key| env.get(key).map(OsString::from));
     let (rows, problems) = match state {
         Ok(state) => {
-            let sources = batches::read(&state, &local, &known);
+            let sources = batches::read(&state, &local, &known, now);
             let mut problems: Vec<_> = sources.problems.into_iter().map(str::to_owned).collect();
             problems.extend(unmatched_writers(sources.unmatched, repo, now, words));
             (batches::project(sources.runs, repo, now), problems)
@@ -112,10 +159,10 @@ fn unmatched_writers(
     now: i64,
     words: &PrivateWords,
 ) -> Option<String> {
-    let age = now.saturating_sub(batches::WINDOW)..=now;
+    let cutoff = now.saturating_sub(batches::WINDOW);
     let matching = runs
         .into_iter()
-        .filter(|run| run.repository.eq_ignore_ascii_case(repo) && age.contains(&run.started));
+        .filter(|run| run.repository.eq_ignore_ascii_case(repo) && run.started >= cutoff);
     let mut count = 0;
     let computers: BTreeSet<_> = matching
         .map(|run| {
@@ -209,10 +256,10 @@ fn data(
         }
         let public_link = |link: String| proof_link(words, &batch.repository, &keys, &link);
         for step in &mut batch.steps {
-            step.reason = step
-                .reason
-                .take()
-                .and_then(|value| public_text(words, &value));
+            step.reason = step.reason.take().map(|value| {
+                public_text(words, &value)
+                    .unwrap_or_else(|| "The recorded reason was withheld.".into())
+            });
             step.link = step
                 .link
                 .take()

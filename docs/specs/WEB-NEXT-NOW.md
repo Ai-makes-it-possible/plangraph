@@ -26,7 +26,7 @@ On an unread computer the card shows any retained runs with their old status. On
 
 `ui/src/App.tsx::App` shows `ui/src/pages/NowPage.tsx::NowPage`, which draws `ui/src/model/now.ts::hostCards` of `ui/src/data/agents.ts::readAgents`.
 
-When owner batch publication is enabled, Now lists the last 48 hours of batches alongside the host cards, with broken and waiting batches first. Each batch identifies its first broken stage. Each batch shows eight stages with Done, Running, Waiting, Broken or Missing states, plus timestamps and proof links where available. The Now model translates known reason codes into readable labels and displays other batch reasons as reported.
+When owner batch publication is enabled, Now lists the last 48 hours of batches and older unresolved waits and breaks alongside the host cards. Broken and waiting batches appear first. Each batch identifies its first broken stage. Each batch shows eight stages with Done, Running, Waiting, Broken or Missing states, plus timestamps and proof links where available. The Now model translates known reason codes into readable labels and displays other batch reasons as reported.
 
 ## Reuse
 

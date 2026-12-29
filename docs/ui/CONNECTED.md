@@ -17,6 +17,11 @@ hosts even when only one inventory names them. Live runs started after that host
 published reading are reported separately. Paired rows of unknown liveness are
 reported separately from running matches.
 
+For a deployment with batch publication disabled, also pass `--batches-off`.
+The audit requires anonymous refusal and checks that the owner data directory
+has no `batches.json`. Without an owner directory, record a signed-in observation
+that the file is absent before passing `--observe batches`.
+
 The plan's Keeper read and the agents' collection have a 15-minute limit. Other files
 have a 24-hour limit. The checker uses the groups source file time, the last successful
 pull-request refresh, the knowledge export time, the settings and telemetry projection
@@ -38,7 +43,7 @@ The release test checks the copied groups file against its source modification t
 | settings | Read settings.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `settings.spec.ts` |
 | telemetry | Read telemetry.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `telemetry.spec.ts` |
 | history | Read resource-history.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `resource-history.spec.ts` |
-| batches | Check anonymous refusal, then verify the enabled owner file's stage records and age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` and `now-batches.spec.ts` |
+| batches | Check anonymous refusal, then verify the owner file's stage records and age or its absence when publication is disabled | `connected::tests::each_data_file_fails_when_missing_invalid_or_old`, `connected::tests::http_fixture::disabled_batches_require_absence_even_with_an_observation` and `now-batches.spec.ts` |
 | knowledge | Read kg-export.json and its age | `connected::tests::each_data_file_fails_when_missing_invalid_or_old` |
 | state | GET /next/api/state gives 401 | `connected::tests::anonymous_api_requires_401` |
 | answer-history | GET /next/api/history gives 401 | `connected::tests::anonymous_api_requires_401` |

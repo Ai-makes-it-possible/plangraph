@@ -21,6 +21,10 @@ fn the_owner_projection_failure_names_the_file_and_reason() {
             Some(r#"{"hosts":{"fixture-node":{"runs":{}}}}"#),
             "did not finish",
         ),
+        (
+            Some(r#"{"hosts":{"fixture-node":{"runs":{},"current_at":1798279100}}}"#),
+            "stale",
+        ),
     ] {
         if let Some(bytes) = bytes {
             fs::write(folder.join("owner-projection.json"), bytes).unwrap();
@@ -30,6 +34,50 @@ fn the_owner_projection_failure_names_the_file_and_reason() {
         let diagnostic = output["reason"].as_str().unwrap();
         assert!(diagnostic.contains("owner-projection.json"), "{diagnostic}");
         assert!(diagnostic.contains(reason), "{diagnostic}");
+    }
+}
+
+#[test]
+fn an_unreadable_run_record_leaves_a_visible_source_fault() {
+    let root = tempfile::tempdir().unwrap();
+    pick_receipt(root.path());
+    fs::write(root.path().join("runs/run-fixture/record.json"), "{").unwrap();
+    let env = publisher_env(root.path());
+    let words = fixture_words(root.path(), "");
+    let mut files = Files::new();
+    publish(&mut files, &env, REPO, AT, &words);
+    let output: Value = serde_json::from_slice(&files[FILE]).unwrap();
+    assert!(output["reason"].as_str().unwrap().contains("record.json"));
+}
+
+#[test]
+fn a_lost_private_word_list_removes_already_assembled_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let env = publisher_env(root.path());
+    let mut files = Files::from([(crate::settings_page::NAME.into(), b"{}".to_vec())]);
+    add(root.path(), &env, REPO, &mut files).unwrap();
+    assert!(!files.contains_key(crate::settings_page::NAME));
+}
+
+#[test]
+fn an_unsafe_waiting_reason_leaves_a_safe_explanation() {
+    let root = tempfile::tempdir().unwrap();
+    let words = fixture_words(root.path(), "");
+    for reason in [
+        "/fixture/path".into(),
+        "line\nbreak".into(),
+        "x".repeat(1025),
+    ] {
+        let mut row = broken(&[]);
+        row.steps[3].state = Status::Waiting;
+        row.steps[3].reason = Some(reason);
+        let output: Value =
+            serde_json::from_slice(&data(vec![row], &plan(), &Value::Null, &words, AT, None))
+                .unwrap();
+        assert_eq!(
+            output["batches"][0]["steps"][3]["reason"],
+            "The recorded reason was withheld."
+        );
     }
 }
 
@@ -73,16 +121,27 @@ fn local_names_resolve_and_unmatched_writers_are_reported() {
     write(root.path(), &admission).unwrap();
     let path = folder.join("record.json");
     let mut files = Files::from([("plan.json".into(), plan().to_string().into_bytes())]);
-    for (host, computer, stage) in [
-        ("local", "fixture-writer", "done"),
-        ("fixture-alias", "fixture-writer", "done"),
-        ("fixture-unmatched", "fixture-unmatched", "missing"),
+    for (host, computer, stage, started) in [
+        ("local", "fixture-writer", "done", AT - 120),
+        ("fixture-alias", "fixture-writer", "done", AT - 120),
+        (
+            "fixture-unmatched",
+            "fixture-unmatched",
+            "missing",
+            AT - 120,
+        ),
+        (
+            "fixture-unmatched",
+            "fixture-unmatched",
+            "missing",
+            AT + 120,
+        ),
     ] {
         fs::write(
             &path,
             json!({
                 "run_id":"run-fixture", "host":host, "batch_id":"pick-fixture",
-                "repository":REPO, "item_keys":["sample:BUILD"], "started": AT - 120,
+                "repository":REPO, "item_keys":["sample:BUILD"], "started": started,
             })
             .to_string(),
         )

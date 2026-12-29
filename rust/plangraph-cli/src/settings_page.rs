@@ -250,6 +250,18 @@ pub(crate) fn published(
 
 /// Remove private files from every real release directory without following directory links.
 pub(crate) fn withdraw_files(out: &Path, names: &[&str]) -> io::Result<()> {
+    visit_release_files(out, names, |path| match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    })
+}
+
+/// Visit a file path in every real release, including interrupted staging directories.
+pub(crate) fn visit_release_files(
+    out: &Path,
+    names: &[&str],
+    mut visit: impl FnMut(&Path) -> io::Result<()>,
+) -> io::Result<()> {
     let site = out.join("site");
     for folder in [&site, &site.join("releases")] {
         match fs::symlink_metadata(folder) {
@@ -265,10 +277,7 @@ pub(crate) fn withdraw_files(out: &Path, names: &[&str]) -> io::Result<()> {
             continue;
         }
         for name in names {
-            match fs::remove_file(release.path().join(name)) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-                _ => {}
-            }
+            visit(&release.path().join(name))?;
         }
     }
     Ok(())

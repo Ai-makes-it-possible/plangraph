@@ -5,7 +5,11 @@ use crate::live_page::web_batches::{self, FILE as BATCHES};
 use crate::live_page::{web_check, web_release::Files};
 use serde_json::Value;
 use std::{
-    fs::OpenOptions, io::Read, os::unix::fs::OpenOptionsExt, path::Path, sync::LazyLock,
+    fs::{self, OpenOptions},
+    io::{self, Read},
+    os::unix::fs::OpenOptionsExt,
+    path::Path,
+    sync::LazyLock,
     time::Duration,
 };
 use url::Url;
@@ -110,6 +114,29 @@ impl Site {
             data,
             format!("anonymous access refused, owner copy {reason}"),
         )))
+    }
+
+    /// Keep anonymous refusal mandatory when the owner expects batch publication to be off.
+    pub(super) fn batches_absent(
+        &self,
+        directory: Option<&Path>,
+    ) -> Result<Option<String>, String> {
+        self.data(BATCHES, None)?;
+        let Some(directory) = directory else {
+            return Ok(None);
+        };
+        if !directory.is_dir() {
+            return Err("the owner data directory is unavailable".into());
+        }
+        match fs::symlink_metadata(directory.join(BATCHES)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                Ok(Some("anonymous access refused, owner file absent".into()))
+            }
+            Err(error) => Err(format!("{BATCHES}: {}", error.kind())),
+            Ok(_) => Err(format!(
+                "{BATCHES}: present with batch publication disabled"
+            )),
+        }
     }
 
     /// Check an old address delivers HTML or leads directly to the replacement.

@@ -240,7 +240,6 @@ impl Show for Install {
         let (mut failed, mut watching) = (false, false);
         for entry in latest_activations(&self.entries).values() {
             failed |= !entry.contains_merge_commit;
-            watching |= entry.watch_end > common.time;
             let readback = if entry.contains_merge_commit {
                 "contains the merge commit"
             } else {

@@ -261,7 +261,7 @@ fn remote_files_require_the_authenticated_owner_and_the_controller_owns_outcome(
         &serde_json::from_value::<Receipt<Outcome>>(outcome()).unwrap(),
     )
     .unwrap();
-    let read_runs = || read(state, "fixture-controller", &Default::default()).runs;
+    let read_runs = || read(state, "fixture-controller", &Default::default(), NOW).runs;
     assert!(project(read_runs(), REPO, NOW).is_empty());
 
     let folder = state.join("run-lifecycle");
