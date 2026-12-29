@@ -503,7 +503,8 @@ in a job that terminates the tree when its supervisor exits.
 
 The writer publication policy build uses the same unprofiled build-drive floor
 as native writer start and resume. An explicit percentage or generated profile
-still governs the build mount.
+still governs the build mount. Hand-writer seed copies use the same floor to
+calculate how much disk space they can use before the publication build.
 
 Private records are written atomically through the worker-core record helper. A
 caller that manages its own state directory, such as the spawner daemon's RSS

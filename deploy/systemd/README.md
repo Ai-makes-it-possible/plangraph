@@ -640,6 +640,8 @@ disk hygiene and worktree sweep. On disk-hygiene workers,
 before the first tick. The `worktree-sweep` family generates `worktree-sweep.env`
 with the checkout, pins and worktree roots. The sweep loads existing site settings
 from `disk-hygiene.env` after those defaults, including its claims reader and token.
+The Cargo pool idle sweep reclaims abandoned hand-writer seed scratch after
+one hour when it can lock the destination directory.
 Both disk units read `plangraph.env`, `host-link.env`, `disk-hygiene.env`,
 `hand-writer-reaper.env` and `disk-hygiene-service.env` in that order.
 The installer supplies the commented hand-writer template when the file is

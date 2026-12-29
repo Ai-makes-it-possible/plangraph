@@ -20,7 +20,7 @@ use std::{
 pub const BUILD_MOUNTS: &str = "PLANGRAPH_BUILD_MOUNTS";
 pub const BUILD_SELECTION: &str = "PLANGRAPH_BUILD_MOUNT_SELECTION";
 pub const PIN_ENV: &str = "PLANGRAPH_ADMITTED_CARGO_TARGET";
-const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
+pub const FREE_PERCENT: &str = "PLANGRAPH_DISK_MIN_FREE_PERCENT";
 const PRIMARY: &str = "plangraph/cargo-target";
 pub(crate) const UNAVAILABLE: &str = "work mount unavailable";
 
@@ -31,7 +31,7 @@ mod profile;
 pub(crate) use probe::BuildMountProbe;
 pub(crate) use profile::start_build;
 #[cfg(target_os = "linux")]
-pub(crate) use profile::{hand_writer_target, resolve_writer};
+pub(crate) use profile::{hand_writer_target, resolve_writer, writer_seed_floor};
 pub use profile::{has_configured_mounts, preview, resolve, resolve_native};
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]

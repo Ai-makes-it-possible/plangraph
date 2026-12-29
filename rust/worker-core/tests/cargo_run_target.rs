@@ -280,6 +280,37 @@ fn sweep_reclaims_abandoned_seed_copies_and_keeps_the_held_one() {
     assert!(!busy.exists(), "{report:?}");
 }
 
+/// The scheduled sweep also covers private scratch in the admitted hand target.
+#[cfg(target_os = "linux")]
+#[test]
+fn scheduled_sweep_reclaims_unleased_hand_seed_scratch() {
+    let temp = tempfile::tempdir().unwrap();
+    let primary = temp.path().join("target");
+    fs::create_dir(&primary).unwrap();
+    let scratch = primary.join(".seed-fixture.tmp");
+    let unrelated = primary.join(".seed-not.scratch.tmp");
+    let state = temp.path().join("state");
+    for path in [&scratch, &unrelated, &state] {
+        fs::create_dir(path).unwrap();
+    }
+    let lease = fs::File::open(&primary).unwrap();
+    use std::os::fd::AsRawFd;
+    // SAFETY: the fixture keeps the directory descriptor open until it releases the flock.
+    assert_eq!(
+        unsafe { libc::flock(lease.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) },
+        0
+    );
+    let later = SystemTime::now() + Duration::from_secs(2 * 3600);
+    let sweep =
+        || sweep_at_for_tests(&primary, Some(&state), true, later, &mut Report::default()).unwrap();
+    sweep();
+    assert!(scratch.exists());
+    drop(lease);
+    sweep();
+    assert!(!scratch.exists());
+    assert!(unrelated.exists());
+}
+
 #[test]
 fn the_sweep_keeps_a_live_runs_target_and_removes_a_dead_ones() {
     idle_sweep::check();

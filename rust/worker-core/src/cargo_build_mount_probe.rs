@@ -19,8 +19,30 @@ pub(crate) fn test_build_mount() -> Option<PathBuf> {
 
 impl crate::cargo_build_target::MountProbe for BuildMountProbe {
     /// Read real headroom, with fixed readings for the isolated publication test mount.
-    #[cfg(all(test, target_os = "linux"))]
+    #[cfg(all(
+        target_os = "linux",
+        any(test, all(debug_assertions, feature = "test-support"))
+    ))]
     fn sample(&self, path: &Path) -> io::Result<crate::disk_runtime::DiskSpace> {
+        #[cfg(all(debug_assertions, feature = "test-support"))]
+        if test_build_mount().is_some_and(|mount| {
+            path == mount
+                || (path.starts_with("/proc/self/fd")
+                    && path
+                        .canonicalize()
+                        .is_ok_and(|target| target == mount.join(super::PRIMARY)))
+        }) {
+            if let Ok(space) = std::env::var("PG_TEST_BUILD_SPACE") {
+                let invalid = || io::Error::other("invalid fixture build space");
+                let (free, total) = space.split_once(':').ok_or_else(invalid)?;
+                return crate::disk_runtime::DiskSpace {
+                    free: free.parse().map_err(|_| invalid())?,
+                    total: total.parse().map_err(|_| invalid())?,
+                }
+                .validate();
+            }
+        }
+        #[cfg(test)]
         if std::env::var_os("PG_TEST_POLICY_FLOOR_MOUNT").as_deref() == Some(path.as_os_str()) {
             return Ok(crate::disk_runtime::DiskSpace {
                 free: 100_000_000_000,

@@ -3,6 +3,7 @@ use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
     cargo_build_target::{self, Placement, PIN_ENV},
     cargo_cache::{self, BuildMount, CacheLease},
+    cargo_run_target::{seed_hand_target, HandSeed},
     priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
 };
@@ -20,6 +21,7 @@ use std::{
 };
 
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
+type WriterLease = (Option<BuildMount>, CacheLease);
 
 fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
     let pin = cargo_build_target::resolve_child().map_err(|e| e.to_string())?;
@@ -32,29 +34,23 @@ fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
     Ok((target, pin))
 }
 
+/// Resolve a relative Cargo home from the writer's checkout, like Cargo does.
+fn cargo_home(cwd: &Path) -> Option<PathBuf> {
+    env::var_os("CARGO_HOME")
+        .filter(|home| !home.is_empty())
+        .map(|home| cwd.join(home))
+        .or_else(|| env::var_os("HOME").map(|home| cwd.join(home).join(".cargo")))
+}
+
 /// Keep the original launch lease and prepare an empty target opportunistically.
-fn prepare_target(
-    pin: &Placement,
-    target: &Path,
-) -> Result<(Option<BuildMount>, CacheLease), String> {
+fn prepare_target(cwd: &Path, pin: &Placement, target: &Path) -> Result<WriterLease, String> {
     let lease = cargo_cache::build_writer_lease(pin, target).map_err(|error| error.to_string())?;
     let start = Instant::now();
-    let bytes = env::var_os("CARGO_HOME")
-        .filter(|home| !home.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
-        .and_then(|home| {
-            pg_worker_core::cargo_run_target::seed_hand_target(
-                pin,
-                lease.0.as_ref(),
-                target,
-                &home.join("registry/src"),
-                crate::native_writer::DISK_FLOOR_GB << 30,
-            )
-            .ok()
-        })
-        .unwrap_or(0);
-    let outcome = if bytes == 0 { "cold" } else { "seeded" };
+    let (outcome, bytes) = match seed_hand_target(pin, target, cargo_home(cwd).as_deref()) {
+        HandSeed::Cold => ("cold", 0),
+        HandSeed::Warm => ("warm", 0),
+        HandSeed::Seeded(bytes) => ("seeded", bytes),
+    };
     eprintln!(
         "hand-run: cargo seed={outcome} copy_seconds={:.3} bytes={bytes}",
         start.elapsed().as_secs_f64()
@@ -105,7 +101,7 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
         [] => {
             verify_writer_launch(&cwd, model)?;
             let (target, pin) = writer_target(&cwd)?;
-            let _lease = prepare_target(&pin, &target)?;
+            let _lease = prepare_target(&cwd, &pin, &target)?;
             let mut child = Command::new(program);
             let encoded = serde_json::to_string(&pin).map_err(|e| e.to_string())?;
             child
@@ -197,17 +193,32 @@ fn start_unit(
         .arg(format!("--unit={unit}"))
         .arg(format!("--working-directory={}", cwd.display()))
         .arg(format!("--setenv=PATH={path}"));
-    for key in [
+    let general = [
         "PLANGRAPH_SPAWN_STATE",
         "XDG_STATE_HOME",
         "PLANGRAPH_HOST",
         "PLANGRAPH_SPAWN_ITEM",
-    ] {
-        if let Ok(value) = env::var(key) {
-            unit_command.arg(format!("--setenv={key}={value}"));
-        }
+    ];
+    let writer = [
+        "XDG_CONFIG_HOME",
+        cargo_build_target::BUILD_MOUNTS,
+        cargo_build_target::BUILD_SELECTION,
+        cargo_build_target::FREE_PERCENT,
+        pg_worker_core::host_profile::BUILD_POLICY,
+    ];
+    let home = target.as_ref().and_then(|_| cargo_home(cwd));
+    let settings = general
+        .into_iter()
+        .chain(writer.into_iter().filter(|_| target.is_some()))
+        .filter_map(|key| env::var_os(key).map(|value| (key, value)))
+        .chain(home.map(|path| ("CARGO_HOME", path.into_os_string())));
+    for (key, value) in settings {
+        let mut arg = std::ffi::OsString::from(format!("--setenv={key}="));
+        arg.push(value);
+        unit_command.arg(arg);
     }
     if let Some((target, pin)) = target {
+        unit_command.arg("--property=TimeoutStartSec=60s");
         pin.revalidate().map_err(|e| e.to_string())?;
         let encoded = serde_json::to_string(&pin).map_err(|e| e.to_string())?;
         unit_command
@@ -250,7 +261,7 @@ fn run_unit_child(
     let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
     let _lease = target
         .as_ref()
-        .map(|(target, pin)| prepare_target(pin, target))
+        .map(|(target, pin)| prepare_target(cwd, pin, target))
         .transpose()?;
     if let Some((target, pin)) = target {
         child

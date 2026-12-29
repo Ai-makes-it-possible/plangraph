@@ -181,6 +181,47 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
             }
         }
     }
+    #[cfg(target_os = "linux")]
+    if let Sweep::Idle { state, apply, now } = scope {
+        freed = freed.saturating_add(sweep_hand_seed_scratch(primary, state, apply, now, report)?);
+    }
+    Ok(freed)
+}
+
+/// Reclaim abandoned hand seeds under the same directory lock their copier holds.
+#[cfg(target_os = "linux")]
+fn sweep_hand_seed_scratch(
+    primary: &Path,
+    state: &Path,
+    apply: bool,
+    now: SystemTime,
+    report: &mut Report,
+) -> io::Result<u64> {
+    let Ok(target) = crate::cargo_build_target::native_directory(primary) else {
+        return Ok(0);
+    };
+    let Ok(dir) = crate::hand_writer_output::open_owned_directory(&target) else {
+        return Ok(0);
+    };
+    let Some(_lease) = hand_seed::lock_target(&dir)? else {
+        return Ok(0);
+    };
+    let mut freed = 0u64;
+    for scratch in seed_scratch_dirs(&crate::disk_runtime::fd_path(&dir)) {
+        let modified = scratch.symlink_metadata().and_then(|meta| meta.modified());
+        if modified
+            .is_ok_and(|stamp| now.duration_since(stamp).unwrap_or_default() >= MISSING_GRACE)
+        {
+            freed = freed.saturating_add(remove_idle(
+                &target,
+                &target.join(scratch.file_name().unwrap()),
+                state,
+                None,
+                apply,
+                report,
+            )?);
+        }
+    }
     Ok(freed)
 }
 

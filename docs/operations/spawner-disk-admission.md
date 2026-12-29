@@ -36,6 +36,9 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 `~/.cache/plangraph/cargo-target` when the list is empty. Worktree placement
 is independent.
 
+An optional hand-writer seed uses fresh free-space readings above the
+publication build's effective byte and percentage floor on the admitted drive.
+
 The local pressure hold applies to native admission, profile placement and
 `host build-target` previews. A held filesystem returns `disk_low` before drive
 selection or inherited pin validation. The startup writability probe resolves
@@ -211,8 +214,9 @@ temporary target and a disposable checkout. Every native writer uses its own
 run target independently. The fleet checks disk headroom before placing a
 check. Pool sizing uses shared Cargo artifacts, and private run targets
 affect the free-disk reading only.
-Cargo seed copies hold leases on unique scratch directories. The pool sweep
-reclaims an abandoned copy after one hour of inactivity.
+Native Cargo seeds lease unique scratch directories. Hand-writer seeds lock
+the destination directory while staging profiles inside it. The pool sweep
+honors both locks and reclaims abandoned copies after one hour of inactivity.
 
 Setting `PG_FAST_CHECK_SLOT_WAIT_S` replaces the temporary-target fallback with
 a wait for a warm slot. It accepts whole seconds from 0 to 7200 inclusive.

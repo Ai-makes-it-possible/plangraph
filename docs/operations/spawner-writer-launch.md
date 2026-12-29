@@ -80,11 +80,16 @@ Foreground and transient-unit hand writers can seed their configured empty
 Cargo target from an idle build pool slot. The launcher copies registry
 library output and its freshness files from Cargo's per-crate build layout.
 Cargo builds workspace crates and rechecks the imported fingerprints normally.
-A busy pool, an unavailable registry cache, insufficient free space above the
-writer disk floor, or a failed copy gives a cold start. A populated target is
-left alone.
+Seed preparation takes a nonblocking lock on the destination directory and
+uses only free space above the byte and percentage floors the publication
+build requires. It tries another idle donor when a copy is oversized or fails.
+The launcher waits up to five seconds for a seed. A busy destination or pool,
+missing registry cache, or failed or expired seed gives a cold launch. Completed
+profiles move into the existing target, preserving its access and default ACLs.
+The idle pool sweep can reclaim scratch left by an interrupted copy.
 
-The startup log reports `cargo seed=seeded` or `cargo seed=cold` with
-`copy_seconds` and `bytes`. For a transient writer, read the unit journal.
-Systemd acknowledges startup after the child acquires the writer lease and
-launches the harness.
+The startup log reports `cargo seed=seeded`, `cargo seed=warm` for a populated
+target, or `cargo seed=cold` with `copy_seconds` and `bytes`. A transient unit
+receives the caller's effective `CARGO_HOME`. Read its startup log in the unit
+journal. It has a 60-second startup deadline and acknowledges readiness after
+the child acquires the writer lease and launches the harness.

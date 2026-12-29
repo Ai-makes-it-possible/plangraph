@@ -64,6 +64,28 @@ pub(crate) fn resolve_writer() -> io::Result<Placement> {
     })
 }
 
+/// Compute the publication-policy floor for a fresh sample of the hand writer's drive.
+#[cfg(target_os = "linux")]
+pub(crate) fn writer_seed_floor(
+    pin: &Placement,
+    space: crate::disk_runtime::DiskSpace,
+) -> io::Result<u64> {
+    let config = BuildConfig::local()?;
+    let policy = config.policy()?;
+    let index = if let Some(mount) = &pin.mount {
+        configured_mounts(config.mounts.as_deref())
+            .and_then(|paths| paths.iter().position(|path| path == mount))
+            .ok_or_else(|| pin.lost_mount())
+            .map(Some)?
+    } else if config.mounts.is_some() {
+        return Err(pin.lost_mount());
+    } else {
+        None
+    };
+    let share = free_share(env::var_os(FREE_PERCENT).as_deref(), policy.is_some(), true)?;
+    Ok(share.required_free(space, super::pin_floor(policy.as_ref(), index)))
+}
+
 /// Apply writer admission to build settings supplied by the receiving host.
 #[cfg(target_os = "linux")]
 fn resolve_writer_with(

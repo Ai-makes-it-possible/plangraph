@@ -256,16 +256,19 @@ fn seed_scratch_dirs(root: &Path) -> Vec<PathBuf> {
         .flatten()
         .filter(|entry| {
             entry.file_type().is_ok_and(|kind| kind.is_dir())
-                && entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.strip_prefix(SEED_PREFIX)?.strip_suffix(SEED_SUFFIX))
-                    .is_some_and(|name| {
-                        !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                    })
+                && is_seed_scratch_name(&entry.file_name())
         })
         .map(|entry| entry.path())
         .collect()
+}
+
+/// Match only private seed directory names emitted by the Cargo staging code.
+fn is_seed_scratch_name(name: &OsStr) -> bool {
+    name.to_str()
+        .and_then(|name| name.strip_prefix(SEED_PREFIX)?.strip_suffix(SEED_SUFFIX))
+        .is_some_and(|name| {
+            !name.is_empty() && name.bytes().all(|byte| byte.is_ascii_alphanumeric())
+        })
 }
 
 /// List the reusable contents of the slot while its lease is held.
@@ -352,4 +355,4 @@ pub use sweep::{sweep_at_for_tests, sweep_run_targets};
 #[path = "cargo_hand_seed.rs"]
 mod hand_seed;
 #[cfg(target_os = "linux")]
-pub use hand_seed::seed_hand_target;
+pub use hand_seed::{seed_hand_target, HandSeed};
