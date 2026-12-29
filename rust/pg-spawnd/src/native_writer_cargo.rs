@@ -282,7 +282,7 @@ mod tests {
 
     fn target_of(host: &Host, session: Option<&str>) -> PathBuf {
         let turn = host
-            .writer_command("codex", session, host.record_path.parent().unwrap())
+            .writer_command("codex", session, host.record_path.parent().unwrap(), None)
             .unwrap();
         let (_, target) = turn
             .get_envs()
@@ -379,7 +379,8 @@ mod tests {
         pinned(&host, &pin);
         fs::write(&pin.primary, "occupied").unwrap();
 
-        let Err(error) = host.writer_command("codex", None, host.record_path.parent().unwrap())
+        let Err(error) =
+            host.writer_command("codex", None, host.record_path.parent().unwrap(), None)
         else {
             panic!("an occupied primary must refuse the launch");
         };

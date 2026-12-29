@@ -71,8 +71,7 @@ fn codex_child() {
         "sandbox" => {
             let child = args.iter().position(|arg| *arg == "--").unwrap() + 1;
             if let [_, "--child-start", control, denied] = &args[child..] {
-                if fixture_rules_apply(&args[..child])
-                    && denies(&args[..child], Path::new(denied).parent().unwrap())
+                if fixture_rules_apply(&args[..child]) && denies(&args[..child], Path::new(denied))
                 {
                     assert_eq!(fs::read(control).unwrap(), b"public stand-in\n");
                     output
@@ -303,6 +302,29 @@ fn resume_turn(args: &[&str], original: &str, prompt: &str, cwd: &Path, record: 
         .unwrap();
     for root in [&git_dir, &common_dir] {
         assert!(roots.contains(&format!("{root:?}=\"write\"")));
+    }
+    if prompt.contains("SSH fixture") {
+        let home = PathBuf::from(env::var_os("HOME").unwrap());
+        assert!(denies(args, &home.join(".ssh")));
+        assert!(denies(args, &home.join("fixture-agent.sock")));
+        assert!(env::var_os("SSH_AUTH_SOCK").is_none());
+        git(&[
+            "fetch",
+            "ssh://fixture.invalid/repo.git",
+            "main:refs/remotes/fixture/main",
+        ]);
+        let rejected = Command::new("git")
+            .args([
+                "fetch",
+                "ssh://untrusted.invalid/repo.git",
+                "main:refs/remotes/untrusted/main",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            !rejected.status.success(),
+            "untrusted host reached upload-pack"
+        );
     }
     if prompt.contains("external fix") {
         assert_eq!(

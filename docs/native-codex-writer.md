@@ -16,9 +16,9 @@ Before a run record is created, target-host admission resolves `cargo`, `git` an
 with `tool_missing: <tool>`. Configure the host's launch environment (the overflow
 host's `env_file` for remote launches) to include the Cargo and nvm Node bin
 paths where needed; admission does not source a login profile or guess paths.
-For structured memory, an optional host environment passes
-`OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` to the writer. A host without
-these settings can run the writer without recall.
+With `OG_MEMORY_BASE_URL` and `OG_MEMORY_TOKEN_FILE` set on the host, the supervisor
+uses the installed sibling `og-memory` to put bounded global and project recall in
+the turn. The reader settings and file stay with the supervisor.
 Records retain `tool_path` and `resolved_tools`. Relative PATH entries are made
 absolute against the caller's directory so they retain their meaning in the
 worktree. The writer, its resumed sessions and final gates all use that recorded
@@ -317,19 +317,33 @@ fails, the launch refusal includes the path and the filesystem error.
 Fresh launches and resumes set the worktree explicitly with `--cd`
 and pass its own Git directory with the exec-level `--add-dir` flag so the index
 and HEAD can be updated during a commit. The child's environment is an allowlist (`ENV_ALLOW`: home, locale, harness auth,
-git identity, ssh agent, proxy and TLS settings, cargo and rustup homes); every other variable of
+git identity, proxy and TLS settings, cargo and rustup homes); every other variable of
 the supervisor, including host secrets, is dropped. A canary run on a worker host comes first
 after a change to either list.
 Set `[sandbox]` and `additional_read_bans = ["~/extra-login"]` in the host site
 settings to add absolute or home-relative credential paths. The defaults and
-`PG_TOKEN_FILE` apply. Plangraph's private files are covered under the default
+`PG_TOKEN_FILE` apply. The profile also denies every site `keeper.profiles.*.token_file`
+path and its resolved target. Plangraph's private files are covered under the default
 config root and an absolute `XDG_CONFIG_HOME`. Public site settings remain readable.
+
+Git over SSH requires an already trusted host key. The supervisor can supply an
+absolute public source via `PLANGRAPH_WRITER_KNOWN_HOSTS`. For the standard
+account files `known_hosts` and `known_hosts2`, it exports only public records
+to a turn-lifetime file outside the writer's writable roots. Unsafe or malformed
+account files refuse the launch. System host keys remain available. Git disables
+automatic trust updates and agent access. The supervisor fetches at base pinning
+and when preparing review after a resumed turn
+commits. A writer-issued authenticated fetch during the turn needs a supervisor
+route for that caller.
 
 Package placement requires a fresh `workspace-write` record from `pg-host-readiness`.
 An installed readiness binary verifies a stand-in read is refused and commits in a scratch worktree using the
 same sandbox overrides as the writer. On Linux, the writer account's AppArmor policy
 must allow Codex's Bubblewrap helper to create its user namespace. A denied sandbox
 startup marks the host unready.
+
+The readiness sandbox step checks the configured deny inventory and mirrors its
+Plangraph rule on a disposable file next to a readable control.
 
 Run the live read, write and Git fixtures on a candidate host:
 

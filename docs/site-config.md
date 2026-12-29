@@ -16,7 +16,8 @@ needs behaviour gets a `plangraph` subcommand, not a script.
 - `~/` in a local path expands to the home directory. `$HOME` in a `host_run` value
   expands on the remote host.
 - Secrets never go in the file: a keeper principal names its `token_file` (mode 0600,
-  checked before use; the token itself is read only by the keeper client).
+  checked before use; the token itself is read only by the keeper client). Native
+  Codex writer rules deny the configured path and its resolved target.
 
 Host facts (SSH route, WSL distribution, checkout roots per repo) stay in the host
 registry `hosts.json` (`pg_worker_core::hosts`); the site config points at it with

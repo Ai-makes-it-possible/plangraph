@@ -194,7 +194,7 @@ fn writer_provenance_native_launch_binds_run_identity() {
     let (mut host, repo, worktree) = fixture_host(&directory);
     for session in [None, Some("session-fixture")] {
         let command = host
-            .writer_command("codex", session, directory.path())
+            .writer_command("codex", session, directory.path(), None)
             .unwrap();
         let environment: std::collections::BTreeMap<_, _> = command.get_envs().collect();
         let arguments: Vec<_> = command.get_args().collect();
@@ -214,7 +214,7 @@ fn writer_provenance_native_launch_binds_run_identity() {
         host.lab.enabled = true;
         host.lab.jail_bin = Some(jail);
         let command = host
-            .writer_command("/bin/true", Some("session-fixture"), directory.path())
+            .writer_command("/bin/true", Some("session-fixture"), directory.path(), None)
             .unwrap();
         let args: Vec<_> = command.get_args().collect();
         let start = args
@@ -235,7 +235,7 @@ fn writer_provenance_native_launch_binds_run_identity() {
         fs::write(path, []).unwrap();
     }
     let refusal = host
-        .writer_command("codex", None, directory.path())
+        .writer_command("codex", None, directory.path(), None)
         .unwrap_err();
     assert!(refusal.contains("--install-managed"), "{refusal}");
     let hooks = directory.path().join("stale-hooks");
@@ -248,7 +248,7 @@ fn writer_provenance_native_launch_binds_run_identity() {
         .unwrap()
         .success());
     let refusal = host
-        .writer_command("codex", None, directory.path())
+        .writer_command("codex", None, directory.path(), None)
         .unwrap_err();
     assert!(refusal.contains("--install-managed"), "{refusal}");
 }
@@ -263,7 +263,7 @@ fn writer_and_fast_checks_use_admitted_build_target() {
     let pin = Placement::legacy(dir.path().join("admitted/target"));
     fs::write(&host.record_path, json!({"cargo_build":pin}).to_string()).unwrap();
     for session in [None, Some("session-1")] {
-        let command = host.writer_command("codex", session, run).unwrap();
+        let command = host.writer_command("codex", session, run, None).unwrap();
         let vars: std::collections::HashMap<_, _> = command.get_envs().collect();
         let base = host.base_pin();
         let refusal = run.join("language-refusal.json");
@@ -326,7 +326,7 @@ fn writer_command_is_workspace_write_and_never_danger_full_access() {
     let git_dir = host.git(&["rev-parse", "--absolute-git-dir"]).unwrap();
     for session in [None, Some("session-1")] {
         let command = host
-            .writer_command("codex", session, &dir.path().join("run"))
+            .writer_command("codex", session, &dir.path().join("run"), None)
             .unwrap();
         let args: Vec<String> = command
             .get_args()
@@ -348,11 +348,14 @@ fn writer_command_is_workspace_write_and_never_danger_full_access() {
             .iter()
             .find(|arg| arg.starts_with("permissions.writer.filesystem="))
             .unwrap();
-        let readonly = pg_worker_core::host_readiness::codex_sandbox::ReadBans::current()
+        let readiness = pg_worker_core::host_readiness::codex_sandbox::ReadBans::current(None)
             .unwrap()
-            .args(None)
+            .args(&[])
             .unwrap();
-        assert!(roots.ends_with(readonly[5].split_once(',').unwrap().1));
+        let (_, denials) = readiness[5]
+            .split_once(r#"":project_roots"={"."="write"},"#)
+            .unwrap();
+        assert!(roots.ends_with(denials));
         for named in [
             dir.path().join("reviews"),
             dir.path().join("run"),
@@ -418,7 +421,7 @@ fn native_child_environment_probe() {
         ),
     );
     let mut command = host
-        .writer_command(&fixture, None, &dir.path().join("run"))
+        .writer_command(&fixture, None, &dir.path().join("run"), None)
         .unwrap();
     assert!(command.status().unwrap().success());
 }
@@ -623,7 +626,7 @@ fn lab_writer_wraps_the_native_command_in_the_worker_jail() {
         jail_bin: Some(std::env::current_exe().unwrap()),
         ..Default::default()
     };
-    let command = host.writer_command(std::env::current_exe().unwrap(), None, run);
+    let command = host.writer_command(std::env::current_exe().unwrap(), None, run, None);
     #[cfg(target_os = "linux")]
     {
         let command = command.unwrap();

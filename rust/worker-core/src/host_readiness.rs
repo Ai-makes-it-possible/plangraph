@@ -111,11 +111,7 @@ pub fn writer_sandbox_args(
     roots: &[PathBuf],
     extra_auth_home: Option<&Path>,
 ) -> io::Result<Vec<String>> {
-    let mut bans = codex_sandbox::ReadBans::current()?;
-    if let Some(home) = extra_auth_home {
-        bans.add(&home.join("auth.json"));
-    }
-    bans.args(Some(roots))
+    codex_sandbox::ReadBans::current(extra_auth_home)?.args(roots)
 }
 
 fn record_path(state: &Path, host: &str, sandbox: &str) -> io::Result<PathBuf> {

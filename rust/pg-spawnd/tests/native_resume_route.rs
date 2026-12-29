@@ -7,6 +7,8 @@ mod binary;
 mod claim;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_resume_route/ssh.rs"]
+mod ssh;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 use test_python::cargo_manifest;
@@ -39,11 +41,19 @@ struct Fixture {
     root: tempfile::TempDir,
     repo: PathBuf,
     directory: PathBuf,
+    public_hosts: Option<tempfile::TempDir>,
+    account_trust: bool,
 }
 
 impl Fixture {
     fn new() -> Self {
+        Self::setup(false, false)
+    }
+
+    /// The SSH case needs a supervisor trust directory outside the writer's writable temp root.
+    fn setup(ssh: bool, account_trust: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
+        let public_hosts = ssh.then(|| tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap());
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
         fs::create_dir(&repo).unwrap();
@@ -58,6 +68,26 @@ impl Fixture {
 
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
+        if let Some(public_hosts) = &public_hosts {
+            let trust = if account_trust {
+                root.path().join(".ssh")
+            } else {
+                public_hosts.path().to_path_buf()
+            };
+            fs::create_dir_all(&trust).unwrap();
+            ssh::install_fixture(&trust, &remote, &bin);
+        }
+        if account_trust {
+            git(
+                &repo,
+                &[
+                    "remote",
+                    "set-url",
+                    "origin",
+                    "ssh://fixture.invalid/repo.git",
+                ],
+            );
+        }
         std::os::unix::fs::symlink(binary::spawnd(), bin.join("pg-spawnd")).unwrap();
         write_executable(bin.join("codex"), codex_fixture::script("/bin/bash"));
         write_executable(
@@ -83,13 +113,20 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
 "#,
         )
         .unwrap();
-        let directory = root.path().join("state/runs").join(RUN);
+        let state = if account_trust {
+            public_hosts.as_ref().unwrap().path()
+        } else {
+            root.path()
+        };
+        let directory = state.join("state/runs").join(RUN);
         fs::create_dir_all(&directory).unwrap();
         fs::create_dir(root.path().join("build-mount")).unwrap();
         let fixture = Self {
             root,
             repo,
             directory,
+            public_hosts,
+            account_trust,
         };
         let record = json!({
             "run_id": RUN, "host": "fixture-host", "status": "running", "started": 1.0,
@@ -126,12 +163,17 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         assert_eq!(admitted["status"], "completed", "{admitted:#}");
         assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
         // Model a resume after the host's start window has elapsed.
-        fs::remove_file(fixture.root.path().join("state/last-codex-writer-start")).unwrap();
+        fs::remove_file(fixture.state().join("last-codex-writer-start")).unwrap();
         fixture
     }
 
     fn tool_path(&self) -> String {
         format!("{}:/usr/bin:/bin", self.root.path().join("bin").display())
+    }
+
+    /// Both control routes and the supervisor use the same synthetic state root.
+    fn state(&self) -> &Path {
+        self.directory.ancestors().nth(2).unwrap()
     }
 
     fn command(&self) -> Command {
@@ -150,6 +192,15 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
                 json!(["python3", self.root.path().join("review.py")]).to_string(),
             );
         git_test_support::configure(&mut cmd, self.root.path());
+        if self.public_hosts.is_some() {
+            cmd.env("SSH_AUTH_SOCK", self.root.path().join("fixture-agent.sock"));
+        }
+        if let Some(public_hosts) = self.public_hosts.as_ref().filter(|_| !self.account_trust) {
+            cmd.env(
+                "PLANGRAPH_WRITER_KNOWN_HOSTS",
+                public_hosts.path().join("known_hosts"),
+            );
+        }
         cmd
     }
 
@@ -174,7 +225,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             .command()
             .env("PLANGRAPH_PROC_ROOT", proc)
             .args(["resume-local", RUN, "--state"])
-            .arg(self.root.path().join("state"))
+            .arg(self.state())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -211,7 +262,12 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
         assert!(Instant::now() < deadline, "{row:#}");
         std::thread::sleep(Duration::from_millis(50));
     };
-    assert_eq!(end["status"], "completed", "{end:#}");
+    assert_eq!(
+        end["status"],
+        "completed",
+        "{end:#}\n{}",
+        fs::read_to_string(fixture.directory.join("native.log")).unwrap_or_default()
+    );
     for key in ["run_id", "host", "session_id", "cwd"] {
         assert_eq!(end[key], prior[key], "{key}");
     }
@@ -341,7 +397,7 @@ fn refuses_mismatched_pins_before_start() {
 /// The fake Codex runs the real child if either the turn or the stand-in denial is missing.
 #[test]
 fn read_ban_fixture_refuses_a_profile_missing_its_deny_rule() {
-    use pg_worker_core::host_readiness::{probe_read_ban, ReadBanProbe};
+    use pg_worker_core::host_readiness::{codex_sandbox::ReadBans, probe_read_ban, ReadBanProbe};
     let root = tempfile::tempdir().unwrap();
     let codex = root.path().join("codex");
     pg_worker_core::executable_test_support::write_executable(
@@ -351,15 +407,14 @@ fn read_ban_fixture_refuses_a_profile_missing_its_deny_rule() {
     let probe = ReadBanProbe::new(root.path()).unwrap();
     let cfg = root.path().join(".config/plangraph/keeper.json");
     let needed = format!(",{}=\"none\"", serde_json::to_string(&cfg).unwrap());
-    let profile = [
-        "-c".into(),
-        "default_permissions=\"writer\"".into(),
-        "-c".into(),
-        format!("permissions.writer.filesystem={{\":root\"=\"read\"{needed}}}"),
-    ];
-    let mut args = probe
-        .args(&profile, Path::new(env!("CARGO_BIN_EXE_pg-spawnd")))
-        .unwrap();
+    let bans = ReadBans::load(root.path(), &root.path().join("site.toml")).unwrap();
+    let profile = bans.args(&[]).unwrap();
+    let helper = Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
+    let mut incomplete = profile.clone();
+    incomplete[5] = incomplete[5].replace(&needed, "");
+    let refusal = probe.args(&bans, &incomplete, helper).unwrap_err();
+    assert!(refusal.to_string().contains("required credential denial"));
+    let mut args = probe.args(&bans, &profile, helper).unwrap();
     let check = |args: &[std::ffi::OsString]| {
         probe_read_ban(
             Command::new(&codex)
@@ -370,10 +425,10 @@ fn read_ban_fixture_refuses_a_profile_missing_its_deny_rule() {
     };
     assert!(check(&args).is_ok());
     for missing in [
-        args[4].to_str().unwrap().replace(&needed, ""),
-        profile[3].clone(),
+        args[6].to_str().unwrap().replace(&needed, ""),
+        profile[5].clone(),
     ] {
-        args[4] = missing.into();
+        args[6] = missing.into();
         let refused = check(&args).unwrap_err();
         assert!(refused.to_string().contains("credential read ban"));
     }

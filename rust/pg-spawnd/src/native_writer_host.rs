@@ -184,6 +184,7 @@ impl Host {
         codex: impl AsRef<std::ffi::OsStr>,
         session: Option<&str>,
         directory: &Path,
+        public_hosts: Option<&Path>,
     ) -> Result<Command, String> {
         use pg_worker_core::writer_publish;
         if writer_publish::is_managed_repository(&self.repo) {
@@ -211,6 +212,14 @@ impl Host {
         if !self.lab.enabled {
             roots.extend(pg_spawnd::uv_guard::prepare(&mut command, &self.cwd)?);
         }
+        let (ssh, public_hosts) = crate::native_writer_sandbox::ssh_transport(
+            public_hosts,
+            roots
+                .iter()
+                .map(PathBuf::as_path)
+                .chain([self.cwd.as_path()]),
+        )?;
+        command.env("GIT_SSH_COMMAND", ssh);
         if let Some(words) = review::scrub_words() {
             command.env("PLANGRAPH_SCRUB_WORDS", words);
         }
@@ -235,6 +244,7 @@ impl Host {
             .lab
             .enabled
             .then(|| self.lab.writer_home.as_deref().unwrap_or(&lab_home));
+        let sandbox = crate::native_writer_sandbox::sandbox_args(&roots, auth_home);
         settings.apply(&mut command, jobs);
         command
             .env("PLANGRAPH_CARGO_TARGET_DIR", &pin.primary)
@@ -243,10 +253,7 @@ impl Host {
             .args(["--json"])
             .args(model_args(&self.effort))
             .args(["-c", "approval_policy=never"])
-            .args(
-                crate::native_writer_sandbox::sandbox_args(&roots, auth_home)
-                    .map_err(|e| e.to_string())?,
-            )
+            .args(sandbox.map_err(|e| e.to_string())?)
             .arg("-o")
             .arg(directory.join(if self.lab.enabled {
                 "lab-tmp/native.last"
@@ -255,7 +262,7 @@ impl Host {
             }))
             .arg("-");
         if self.lab.enabled {
-            return self.lab_writer_command(command, roots, directory, cargo_target);
+            return self.lab_writer_command(command, roots, directory, cargo_target, public_hosts);
         }
         Ok(command)
     }

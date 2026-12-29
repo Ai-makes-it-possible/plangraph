@@ -23,7 +23,6 @@ pub struct SiteConfig {
     pub land_app: LandApp,
     pub ci_waiting: CiWaiting,
     pub lab: pg_worker_core::lab_profile::Lab,
-    /// Validate the site setting that the writer profile consumes.
     #[serde(rename = "sandbox")]
     _sandbox: pg_worker_core::host_readiness::codex_sandbox::SandboxSettings,
     /// Keeper project name -> its repository and pause, for `sessions.waiting`.
@@ -310,11 +309,7 @@ pub fn path(home: &Path) -> PathBuf {
 
 /// `~` and `~/x` relative to `home`; anything else unchanged.
 pub fn expand(home: &Path, value: &str) -> PathBuf {
-    match value.strip_prefix('~') {
-        Some("") => home.to_path_buf(),
-        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
-        _ => PathBuf::from(value),
-    }
+    pg_worker_core::host_readiness::codex_sandbox::expand_site_path(home, value)
 }
 
 /// Resolve the landing hosts registry path from `PG_LANDING_HOSTS` or the site config.

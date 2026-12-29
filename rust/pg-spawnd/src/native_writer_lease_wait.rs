@@ -213,7 +213,7 @@ mod tests {
             Value::Null
         });
 
-        let turn = host.writer_command("codex", None, host.record_path.parent().unwrap());
+        let turn = host.writer_command("codex", None, host.record_path.parent().unwrap(), None);
 
         let holder = release.join().unwrap();
         turn.unwrap_or_else(|error| panic!("{error}"));
@@ -251,7 +251,7 @@ mod tests {
             fs::write(record.with_file_name("landing-stop.json"), "{}").unwrap();
         });
 
-        let turn = host.writer_command("codex", None, &directory);
+        let turn = host.writer_command("codex", None, &directory, None);
 
         stop.join().unwrap();
         let Err(refusal) = turn else {

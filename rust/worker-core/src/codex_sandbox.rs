@@ -1,7 +1,7 @@
 //! Filesystem permissions shared by Codex writers and host readiness.
 use serde::{de::Error as _, Deserialize, Deserializer};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     env, fs, io,
     path::{Path, PathBuf},
 };
@@ -19,7 +19,9 @@ const PLANGRAPH_BANS: &[&str] = &[
     "keeper.json", "keeper.json.*", "*.token", "*.key", "*.pem", "claim-heartbeat", "plangraph.env",
     "og-memory.env", "gh-token.env", "land-queue.env", "render.env", "keeper-backup.env",
 ];
-const PROFILE: &str = "writer";
+const PROFILE: &str = "default_permissions=\"writer\"";
+const NETWORK: &str = "permissions.writer.network.enabled=true";
+const FILESYSTEM: &str = "permissions.writer.filesystem=";
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -28,34 +30,47 @@ pub struct SandboxSettings {
     additional_read_bans: Vec<PathBuf>,
 }
 
-/// Validate the path syntax when either consumer deserializes the site settings.
 fn absolute_or_home_paths<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<PathBuf>, D::Error> {
     let paths = Vec::<PathBuf>::deserialize(de)?;
-    if paths
+    paths
         .iter()
-        .any(|path| !path.is_absolute() && path.strip_prefix("~/").is_err())
-    {
-        return Err(D::Error::custom(
-            "additional_read_bans requires absolute or ~/ paths",
-        ));
-    }
-    Ok(paths)
+        .all(|path| path.is_absolute() || path.starts_with("~/"))
+        .then_some(paths)
+        .ok_or_else(|| D::Error::custom("additional_read_bans requires absolute or ~/ paths"))
 }
 
+#[derive(Default)]
 pub struct ReadBans(BTreeSet<PathBuf>);
 
+pub fn expand_site_path(home: &Path, path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => home.to_path_buf(),
+        Some(rest) if rest.starts_with('/') => home.join(&rest[1..]),
+        _ => PathBuf::from(path),
+    }
+}
+
+fn expand_home(home: &Path, path: PathBuf) -> PathBuf {
+    match path.strip_prefix("~/") {
+        Ok(rest) => home.join(rest),
+        Err(_) => path,
+    }
+}
+
 impl ReadBans {
-    /// Resolve host defaults, the site additions and token-file paths without opening them.
-    pub fn current() -> io::Result<Self> {
-        Self::from_env(|name| {
+    /// Resolve the host inventory and optional lab home without opening the credential files.
+    pub fn current(extra_home: Option<&Path>) -> io::Result<Self> {
+        Self::from_env(extra_home, |name| {
             env::var_os(name)
                 .filter(|value| !value.is_empty())
                 .map(PathBuf::from)
         })
     }
 
-    /// Resolve settings using the account environment supplied by the supervisor.
-    fn from_env(path: impl Fn(&str) -> Option<PathBuf>) -> io::Result<Self> {
+    fn from_env(
+        extra_home: Option<&Path>,
+        path: impl Fn(&str) -> Option<PathBuf>,
+    ) -> io::Result<Self> {
         let home = path("HOME")
             .or_else(|| path("USERPROFILE"))
             .filter(|home| home.is_absolute())
@@ -67,48 +82,51 @@ impl ReadBans {
             bans.add(&config.join("gh"));
             bans.add_plangraph(&config);
         }
-        for token in [path("PG_TOKEN_FILE"), path("OG_MEMORY_TOKEN_FILE")]
-            .into_iter()
-            .flatten()
-        {
-            bans.add(&match token.strip_prefix("~/") {
-                Ok(relative) => home.join(relative),
-                Err(_) => std::path::absolute(token)?,
-            });
+        let names = ["PG_TOKEN_FILE", "OG_MEMORY_TOKEN_FILE", "SSH_AUTH_SOCK"];
+        for token in names.into_iter().filter_map(&path) {
+            bans.add(&std::path::absolute(expand_home(&home, token))?);
         }
-        if let Some(codex_home) = path("CODEX_HOME") {
+        for codex_home in path("CODEX_HOME")
+            .into_iter()
+            .chain(extra_home.map(Path::to_owned))
+        {
             bans.add(&std::path::absolute(codex_home)?.join("auth.json"));
         }
         Ok(bans)
     }
 
-    /// Read only site settings and append additional deny paths to the built-in list.
-    fn load(home: &Path, site: &Path) -> io::Result<Self> {
-        #[derive(Deserialize)]
+    pub fn load(home: &Path, site: &Path) -> io::Result<Self> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
         struct Site {
-            #[serde(default)]
             sandbox: SandboxSettings,
+            keeper: Keeper,
+        }
+        #[derive(Default, Deserialize)]
+        struct Keeper {
+            #[serde(default)]
+            profiles: BTreeMap<String, Principal>,
+        }
+        #[derive(Deserialize)]
+        struct Principal {
+            token_file: String,
         }
         let settings = match fs::read_to_string(site) {
-            Ok(text) => {
-                toml::from_str::<Site>(&text)
-                    .map_err(|_| io::Error::other("invalid sandbox site settings"))?
-                    .sandbox
-            }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => SandboxSettings::default(),
+            Ok(text) => toml::from_str::<Site>(&text)
+                .map_err(|_| io::Error::other("invalid sandbox site settings"))?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Site::default(),
             Err(error) => return Err(error),
         };
-        let mut bans = Self(BTreeSet::new());
-        for path in HOME_BANS {
-            bans.add(&home.join(path));
-        }
+        let mut bans = Self::default();
+        HOME_BANS.iter().for_each(|path| bans.add(&home.join(path)));
         bans.add_plangraph(&home.join(".config"));
-        for path in settings.additional_read_bans {
-            let path = path
-                .strip_prefix("~/")
-                .map(|p| home.join(p))
-                .unwrap_or(path);
-            bans.add(&path);
+        for path in settings.sandbox.additional_read_bans {
+            bans.add(&expand_home(home, path));
+        }
+        for Principal { token_file } in settings.keeper.profiles.into_values() {
+            if !token_file.is_empty() {
+                bans.add(&std::path::absolute(expand_site_path(home, &token_file))?);
+            }
         }
         Ok(bans)
     }
@@ -124,50 +142,53 @@ impl ReadBans {
         }
     }
 
-    /// Deny both the supplied path and the resolved target of any symlink.
-    pub fn add(&mut self, path: &Path) {
+    fn add(&mut self, path: &Path) {
         self.0.insert(path.into());
         if let Ok(target) = path.canonicalize() {
             self.0.insert(target);
         }
     }
 
-    /// Build exec overrides. Some roots selects writer permissions, and None selects read-only.
-    pub fn args(&self, writable: Option<&[PathBuf]>) -> io::Result<Vec<String>> {
-        let mut entries = vec![r#"":root"="read""#.to_owned()];
-        let network = writable.is_some();
-        if let Some(roots) = writable {
-            entries.extend([
-                r#"":tmpdir"="write""#.into(),
-                r#"":slash_tmp"="write""#.into(),
-                r#"":project_roots"={"."="write"}"#.into(),
-            ]);
-            for path in roots.iter().collect::<BTreeSet<_>>() {
-                if !self.0.contains(path) {
-                    entries.push(format!("{}=\"write\"", quote(path)?));
-                }
-            }
+    /// Prove the emitted launch denies every required path before making a stand-in.
+    pub(super) fn checked_rules(&self, rules: &[String]) -> io::Result<()> {
+        let invalid = || io::Error::other("writer profile lacks a required credential denial");
+        let ["-c", PROFILE, "-c", NETWORK, "-c", filesystem] =
+            rules.iter().map(String::as_str).collect::<Vec<_>>()[..]
+        else {
+            return Err(invalid());
+        };
+        let table = filesystem.strip_prefix(FILESYSTEM).ok_or_else(invalid)?;
+        let parsed: BTreeMap<String, toml::Table> =
+            toml::from_str(&format!("rules={table}")).map_err(|_| invalid())?;
+        let paths = parsed.get("rules").ok_or_else(invalid)?;
+        let rule = |path: &PathBuf| paths.get(path.to_str()?)?.as_str();
+        self.0
+            .iter()
+            .all(|path| rule(path) == Some("none"))
+            .then_some(())
+            .ok_or_else(invalid)
+    }
+
+    pub fn args(&self, roots: &[PathBuf]) -> io::Result<Vec<String>> {
+        let mut entries = vec![r#"":root"="read",":tmpdir"="write",":slash_tmp"="write",":project_roots"={"."="write"}"#.to_owned()];
+        let writable = roots.iter().collect::<BTreeSet<_>>();
+        for path in writable.into_iter().filter(|path| !self.0.contains(*path)) {
+            entries.push(format!("{}=\"write\"", quote(path)?));
         }
         for path in &self.0 {
             entries.push(format!("{}=\"none\"", quote(path)?));
         }
-        Ok([
-            format!("default_permissions=\"{PROFILE}\""),
-            format!("permissions.{PROFILE}.network.enabled={network}"),
-            format!("permissions.{PROFILE}.filesystem={{{}}}", entries.join(",")),
-        ]
-        .into_iter()
-        .flat_map(|value| ["-c".into(), value])
-        .collect())
+        let table = format!("{FILESYSTEM}{{{}}}", entries.join(","));
+        Ok(["-c", PROFILE, "-c", NETWORK, "-c", &table]
+            .map(str::to_owned)
+            .into())
     }
 }
 
-/// Encode a filesystem path as a quoted TOML key.
 pub(super) fn quote(path: &Path) -> io::Result<String> {
-    let path = path
-        .to_str()
-        .ok_or_else(|| io::Error::other("sandbox path is not UTF-8"))?;
-    serde_json::to_string(path).map_err(io::Error::other)
+    let quoted =
+        serde_json::to_string(path).map_err(|_| io::Error::other("sandbox path is not UTF-8"))?;
+    Ok(quoted.replace('\u{7f}', "\\u007f"))
 }
 
 #[cfg(all(test, unix))]
@@ -179,7 +200,7 @@ mod tests {
     fn site_settings_and_xdg_credentials() {
         let home = tempfile::tempdir().unwrap();
         let xdg = home.path().join("xdg");
-        let bans = ReadBans::from_env(|key| match key {
+        let bans = ReadBans::from_env(None, |key| match key {
             "HOME" => Some(home.path().to_owned()),
             "XDG_CONFIG_HOME" => Some(xdg.clone()),
             _ => None,
@@ -192,6 +213,27 @@ mod tests {
         }
         assert!(toml::from_str::<SandboxSettings>("additional_read_bans = ['relative']").is_err());
         assert!(toml::from_str::<SandboxSettings>("additional_read_bans = ['~/stand-in']").is_ok());
+    }
+
+    /// Resolve arbitrary configured Keeper paths without opening their contents.
+    #[test]
+    fn configured_keeper_paths_are_denied_alongside_public_site() {
+        let home = tempfile::tempdir().unwrap();
+        let site = home.path().join("public-site.toml");
+        let original = home.path().join("unusually named file");
+        let alias = home.path().join("linked fixture");
+        fs::write(&original, "stand-in").unwrap();
+        std::os::unix::fs::symlink(&original, &alias).unwrap();
+        fs::write(
+            &site,
+            "[keeper.profiles.reader]\ntoken_file = '~/linked fixture'\n",
+        )
+        .unwrap();
+        let bans = ReadBans::load(home.path(), &site).unwrap();
+        for path in [&alias, &original] {
+            assert!(bans.0.contains(path), "missing {}", path.display());
+        }
+        assert!(!bans.0.contains(&site));
     }
 
     /// A site can append an alias and its target while retaining every default.
@@ -210,13 +252,13 @@ mod tests {
             "[sandbox]\nadditional_read_bans = [\"~/login link\"]",
         )
         .unwrap();
-        let bans = ReadBans::from_env(|name| match name {
+        let bans = ReadBans::from_env(None, |name| match name {
             "HOME" => Some(home.path().into()),
             "PG_TOKEN_FILE" => Some(token.clone()),
             _ => None,
         })
         .unwrap();
-        let args = bans.args(None).unwrap();
+        let args = bans.args(&[]).unwrap();
         let rules: toml::Table = args[5]
             .replacen("permissions.writer.filesystem=", "fs=", 1)
             .parse()
@@ -246,7 +288,7 @@ mod tests {
         assert_eq!(fs::read(&alias).unwrap(), b"private stand-in");
         let args = ReadBans::load(home, &home.join("site.toml"))
             .unwrap()
-            .args(Some(&[]))
+            .args(&[])
             .unwrap();
         let keeper = home.join(".config/plangraph/keeper.json");
         fs::create_dir_all(keeper.parent().unwrap()).unwrap();

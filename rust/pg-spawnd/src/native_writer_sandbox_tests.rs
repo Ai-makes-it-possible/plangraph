@@ -1,5 +1,121 @@
 use super::*;
 
+/// Refuse public files in either a caller-owned root or a writable temporary root.
+#[cfg(unix)]
+#[test]
+fn ssh_transport_rejects_writable_public_sources() {
+    let state = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let public = tempfile::NamedTempFile::new_in(state.path()).unwrap();
+    let alias_root = tempfile::tempdir().unwrap();
+    let alias = alias_root.path().join("state");
+    std::os::unix::fs::symlink(state.path(), &alias).unwrap();
+    assert!(ssh_transport(Some(public.path()), [state.path()]).is_err());
+    assert!(ssh_transport(Some(public.path()), [alias.as_path()]).is_err());
+    for root in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+        let public = tempfile::NamedTempFile::new_in(root).unwrap();
+        assert!(ssh_transport(Some(public.path()), std::iter::empty()).is_err());
+    }
+}
+
+/// Refuse links to other files and keep only the original public trust fields.
+#[cfg(unix)]
+#[test]
+fn account_host_keys_keep_markers_and_refuse_links() {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let home = tempfile::tempdir().unwrap();
+    let account = home.path().join(".ssh");
+    std::fs::create_dir(&account).unwrap();
+    let known = account.join("known_hosts2");
+    let mut key = b"\0\0\0\x0bssh-ed25519\0\0\0\x20".to_vec();
+    key.extend([1; 32]);
+    let record = format!(
+        "@revoked fixture.invalid ssh-ed25519 {}",
+        STANDARD.encode(key)
+    );
+    std::fs::write(&known, format!("# ignored\n{record} ignored comment\n")).unwrap();
+    let copy = account_host_keys(home.path(), home.path())
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(copy.path()).unwrap(),
+        format!("{record}\n")
+    );
+    std::os::unix::fs::symlink(&known, account.join("known_hosts")).unwrap();
+    assert!(account_host_keys(home.path(), home.path()).is_err());
+    std::fs::remove_file(account.join("known_hosts")).unwrap();
+    std::fs::hard_link(&known, account.join("known_hosts")).unwrap();
+    assert!(account_host_keys(home.path(), home.path()).is_err());
+}
+
+/// Negotiate using only the public records exported by the production supervisor helper.
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires OpenSSH client, ssh-keygen and local synthetic sshd"]
+fn exported_account_pin_accepts_known_key_and_refuses_changed_key() {
+    let home = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let account = home.path().join(".ssh");
+    std::fs::create_dir(&account).unwrap();
+    for name in ["server", "wrong"] {
+        assert!(Command::new("/usr/bin/ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(home.path().join(name))
+            .status()
+            .unwrap()
+            .success());
+    }
+    let server = home.path().join("server");
+    let server = shlex::try_quote(server.to_str().unwrap()).unwrap();
+    let proxy = format!(
+        "ProxyCommand=/usr/sbin/sshd -i -f /dev/null -o AuthorizedKeysFile=none -h {server}"
+    );
+    let known = account.join("known_hosts");
+    for name in ["server", "wrong"] {
+        let record = std::fs::read_to_string(home.path().join(format!("{name}.pub"))).unwrap();
+        let pin = format!("fixture.invalid {} annotation-to-remove\n", record.trim());
+        std::fs::write(&known, &pin).unwrap();
+        let exported = account_host_keys(home.path(), state.path())
+            .unwrap()
+            .unwrap();
+        let (ssh, public) = ssh_transport(Some(exported.path()), std::iter::empty()).unwrap();
+        let public = public.unwrap();
+        assert!(!std::fs::read_to_string(public)
+            .unwrap()
+            .contains("annotation-to-remove"));
+        let args = shlex::split(&ssh).unwrap();
+        let output = Command::new("/usr/bin/ssh")
+            .env_clear()
+            .env("HOME", home.path())
+            .args(&args[1..])
+            .args([
+                "-v",
+                "-l",
+                "fixture",
+                "-o",
+                "ConnectTimeout=5",
+                "-o",
+                "GlobalKnownHostsFile=none",
+                "-o",
+                "PreferredAuthentications=none",
+                "-o",
+                &proxy,
+                "fixture.invalid",
+                "exit",
+            ])
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let expected = if name == "server" {
+            "is known and matches the ED25519 host key"
+        } else {
+            "Host key verification failed"
+        };
+        assert_eq!(output.status.code(), Some(255), "{stderr}");
+        assert!(stderr.contains(expected), "{stderr}");
+        assert_eq!(std::fs::read_to_string(&known).unwrap(), pin);
+    }
+}
+
 fn roots() -> Vec<PathBuf> {
     writable_roots(
         Path::new("/cache/target"),
@@ -46,6 +162,7 @@ fn only_allowlisted_variables_survive() {
         var("OG_MEMORY_BASE_URL"),
         var("OG_MEMORY_TOKEN_FILE"),
         var("OG_MEMORY_TOKEN"),
+        var("SSH_AUTH_SOCK"),
         var("LC_FIXTURE_PASSWORD"),
         var("AWS_SECRET_ACCESS_KEY"),
         var("GITHUB_TOKEN"),
@@ -53,17 +170,7 @@ fn only_allowlisted_variables_survive() {
         var("PATH"),
     ]);
     let names: Vec<_> = kept.iter().map(|(n, _)| n.to_str().unwrap()).collect();
-    assert_eq!(
-        names,
-        [
-            "HOME",
-            "CODEX_HOME",
-            "LC_ALL",
-            "HTTPS_PROXY",
-            "OG_MEMORY_BASE_URL",
-            "OG_MEMORY_TOKEN_FILE"
-        ]
-    );
+    assert_eq!(names, ["HOME", "CODEX_HOME", "LC_ALL", "HTTPS_PROXY",]);
 }
 
 #[cfg(unix)]

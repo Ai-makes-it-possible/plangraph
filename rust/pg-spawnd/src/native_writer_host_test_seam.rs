@@ -7,6 +7,7 @@ use std::cell::RefCell;
 thread_local! {
     static TURN: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
     static REVIEW: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+    static MISSING_DENY: RefCell<Option<String>> = const { RefCell::new(None) };
 }
 
 pub(crate) struct StandIns(Option<Vec<String>>, Option<Vec<String>>);
@@ -32,6 +33,27 @@ pub(super) fn turn() -> Option<Vec<String>> {
 
 pub(super) fn review() -> Option<Vec<String>> {
     REVIEW.with(|slot| slot.borrow().clone())
+}
+
+/// Plant a removed deny in the resolved launch for a single production-path fixture.
+pub(super) fn without_deny<T>(path: &std::path::Path, f: impl FnOnce() -> T) -> T {
+    struct Restore(Option<String>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            MISSING_DENY.with(|rule| rule.replace(self.0.take()));
+        }
+    }
+    let rule = format!(",{}=\"none\"", serde_json::to_string(path).unwrap());
+    let _restore = Restore(MISSING_DENY.with(|slot| slot.replace(Some(rule))));
+    f()
+}
+
+/// Remove only the selected fixture rule from the commands the preflight received.
+pub(super) fn fixture_rules(rules: Vec<String>) -> Vec<String> {
+    MISSING_DENY.with(|slot| match slot.borrow().as_ref() {
+        Some(rule) => rules.into_iter().map(|arg| arg.replace(rule, "")).collect(),
+        None => rules,
+    })
 }
 
 pub(super) fn run_turn_stand_in(

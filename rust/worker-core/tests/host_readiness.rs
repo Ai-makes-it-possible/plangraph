@@ -413,6 +413,10 @@ fn readiness_reports_a_missing_profile_drive() {
 #[path = "host_readiness/packed_clone.rs"]
 mod packed_clone;
 
+#[cfg(unix)]
+#[path = "host_readiness/read_ban.rs"]
+mod read_ban;
+
 /// An unavailable configured worktree mount must be visible in machine-readable readiness.
 #[test]
 fn readiness_reports_worktree_admission_refusal() {

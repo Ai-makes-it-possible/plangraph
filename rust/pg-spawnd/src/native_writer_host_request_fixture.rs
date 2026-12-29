@@ -30,7 +30,7 @@ fn admitted_writer_roster_reaches_the_hook_and_head_gate() {
     fs::write(&host.record_path, record.to_string()).unwrap();
 
     let command = host
-        .writer_command("codex", None, directory.path())
+        .writer_command("codex", None, directory.path(), None)
         .unwrap();
     let env = command
         .get_envs()

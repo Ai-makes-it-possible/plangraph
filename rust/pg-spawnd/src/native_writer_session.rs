@@ -2,9 +2,10 @@
 use super::Host;
 #[path = "native_writer_preflight.rs"]
 mod preflight;
+#[path = "native_writer_recall.rs"]
+mod recall;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use pg_worker_core::writer_publish::COMMIT_REFUSAL;
-use preflight::preflight;
 use serde_json::Value;
 use std::{
     fs,
@@ -93,7 +94,11 @@ fn follow_up_payload(
     session: Option<&str>,
     prompt: &str,
 ) -> Result<String, String> {
-    let turn = format!("{prompt}\nReview directory: {}\n", host.reviews.display());
+    let memory = recall::context(&host.repo);
+    let turn = format!(
+        "{prompt}\nReview directory: {}\n{memory}",
+        host.reviews.display()
+    );
     if session.is_none() {
         return Ok(turn);
     }
@@ -159,7 +164,22 @@ pub(super) fn execute_with_disk_guard(
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
-    let mut command = host.writer_command(&codex, session, directory)?;
+    let configured = std::env::var_os("PLANGRAPH_WRITER_KNOWN_HOSTS").filter(|p| !p.is_empty());
+    let home = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .find_map(|key| std::env::var_os(key).filter(|p| !p.is_empty()));
+    let snapshot = match (&configured, home.as_deref()) {
+        (None, Some(home)) => {
+            crate::native_writer_sandbox::account_host_keys(Path::new(home), &host.state)
+                .map_err(|error| format!("writer SSH trust unavailable: {error}"))?
+        }
+        _ => None,
+    };
+    let trust = configured
+        .as_deref()
+        .map(Path::new)
+        .or_else(|| snapshot.as_ref().map(|file| file.path()));
+    let mut command = host.writer_command(&codex, session, directory, trust)?;
     let pin = host.cargo_build()?;
     probe(host, &codex, &command)?;
     command
@@ -266,6 +286,26 @@ pub(super) fn execute_with_disk_guard(
         let _ = child.wait();
     }
     result
+}
+
+/// Test the resolved Codex executable and its sandbox in the actual writer checkout.
+fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> {
+    let launch = preflight::Launch::resolve(writer, codex)?;
+    let setting = |name| launch.setting(name);
+    let codex_home = setting("CODEX_HOME")
+        .map(std::path::PathBuf::from)
+        .or_else(|| {
+            setting("HOME")
+                .or_else(|| setting("USERPROFILE"))
+                .map(|home| std::path::PathBuf::from(home).join(".codex"))
+        })
+        .ok_or("preflight_approval: Codex settings home is unavailable")?;
+    if !pg_worker_core::host_readiness::unattended_codex_approval(&codex_home) {
+        return Err(
+            "preflight_approval: the unattended writer requires approval_policy=never".into(),
+        );
+    }
+    preflight::run(&host.state, &codex_home, launch)
 }
 
 #[cfg(all(test, unix))]

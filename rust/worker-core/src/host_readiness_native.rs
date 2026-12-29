@@ -1,7 +1,8 @@
 //! Native Codex readiness probes and writer clone preparation.
 use super::{
-    bwrap_start_failure, codex_sandbox::quote, writer_git_dirs, writer_sandbox_args, Probe, Runner,
-    WRITER_SANDBOX,
+    bwrap_start_failure,
+    codex_sandbox::{quote, ReadBans},
+    writer_git_dirs, writer_sandbox_args, Probe, Runner, WRITER_SANDBOX,
 };
 use crate::{host_command, workspace_resolver::git_command};
 use std::{
@@ -96,11 +97,9 @@ impl Runner for Native {
             Probe::Sandbox => {
                 if sandbox == WRITER_SANDBOX {
                     let probe = ReadBanProbe::new(scratch)?;
-                    let rules = writer_sandbox_args(&[], None)?;
-                    return probe_read_ban(
-                        cmd.current_dir(scratch)
-                            .args(probe.args(&rules, &self.executable)?),
-                    );
+                    let bans = ReadBans::current(None)?;
+                    let args = probe.args(&bans, &bans.args(&[])?, &self.executable)?;
+                    return probe_read_ban(cmd.current_dir(scratch).args(args));
                 }
                 configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
                 let out = host_command::capture(
@@ -222,62 +221,46 @@ fn alpha_regression_readiness_recovers_from_partial_checkouts() {
 
 pub const READ_BAN_OK: &[u8] = b"plangraph sandbox read denial verified\n";
 const READ_BAN_CONTROL: &[u8] = b"public stand-in\n";
+const DENIAL_FAILED: &str = "Codex did not refuse the credential read ban probe";
 
-/// Own the stand-ins until the portable child finishes proving its sandbox rules.
-pub struct ReadBanProbe {
-    fixture: tempfile::TempDir,
-    denied: tempfile::NamedTempFile,
-}
+pub struct ReadBanProbe(tempfile::TempDir);
 
 impl ReadBanProbe {
-    /// Create the control and private file under a directory the outer launch can access.
     pub fn new(root: &Path) -> io::Result<Self> {
         let fixture = tempfile::tempdir_in(root)?;
-        let banned = fixture.path().join("private");
-        fs::create_dir(&banned)?;
-        let denied = tempfile::NamedTempFile::new_in(banned)?;
+        fs::write(fixture.path().join("keeper.json"), b"private stand-in\n")?;
         fs::write(fixture.path().join("control"), READ_BAN_CONTROL)?;
-        Ok(Self { fixture, denied })
+        Ok(Self(fixture))
     }
 
-    /// Reuse the turn's resolved filesystem rules and add the fixture to that same table.
-    pub fn args(&self, rules: &[String], executable: &Path) -> io::Result<Vec<OsString>> {
-        let mut rules = rules.to_vec();
-        let mut tables = rules
-            .iter_mut()
-            .filter(|arg| arg.starts_with("permissions.writer.filesystem={"));
-        let table = tables
-            .next()
-            .ok_or_else(|| io::Error::other("writer filesystem profile is missing"))?;
-        if tables.next().is_some() || !table.ends_with('}') {
-            return Err(io::Error::other("writer filesystem profile is ambiguous"));
-        }
-        let banned = self.fixture.path().join("private");
+    /// Mirror the checked Plangraph rule on the fixture, leaving the real rules intact.
+    pub fn args(&self, bans: &ReadBans, rules: &[String], exe: &Path) -> io::Result<Vec<OsString>> {
+        bans.checked_rules(rules)?;
+        let denied = self.0.path().join("keeper.json");
+        let canonical = denied.canonicalize()?;
+        let mut table = rules[5].clone();
         table.pop();
-        let canonical = banned.canonicalize()?;
-        for path in [banned, canonical]
-            .into_iter()
-            .collect::<std::collections::BTreeSet<_>>()
-        {
-            table.push_str(&format!(",{}=\"none\"", quote(&path)?));
+        table.push_str(&format!(",{}=\"none\"", quote(&denied)?));
+        if canonical != denied {
+            table.push_str(&format!(",{}=\"none\"", quote(&canonical)?));
         }
         table.push('}');
-        let mut args = vec!["sandbox".into()];
-        args.extend(rules.into_iter().map(OsString::from));
+        let mut args = vec![OsString::from("sandbox")];
+        args.extend(rules[..5].iter().map(|rule| OsString::from(rule.as_str())));
         args.extend([
+            OsString::from(table),
             "-c".into(),
             "approval_policy=never".into(),
             "--".into(),
-            executable.as_os_str().into(),
+            exe.into(),
             "--child-start".into(),
-            self.fixture.path().join("control").into(),
-            self.denied.path().as_os_str().into(),
+            self.0.path().join("control").into(),
+            denied.into(),
         ]);
         Ok(args)
     }
 }
 
-/// Use the installed readiness entry point to prove the control read and private refusal.
 pub fn child_start(args: &[String], out: &mut dyn io::Write) -> io::Result<()> {
     let (control, denied) = match args {
         [] => return Ok(()),
@@ -287,33 +270,24 @@ pub fn child_start(args: &[String], out: &mut dyn io::Write) -> io::Result<()> {
     if fs::read(control)? != READ_BAN_CONTROL {
         return Err(io::Error::other("invalid sandbox read control"));
     }
-    match fs::File::open(denied) {
-        Err(error)
-            if matches!(
-                error.kind(),
-                io::ErrorKind::PermissionDenied | io::ErrorKind::NotFound
-            ) =>
-        {
-            out.write_all(READ_BAN_OK)
-        }
-        _ => Err(io::Error::other(
-            "Codex did not refuse the credential read ban probe",
-        )),
+    use io::ErrorKind::{NotFound, PermissionDenied};
+    if fs::File::open(denied).is_err_and(|err| matches!(err.kind(), NotFound | PermissionDenied)) {
+        return out.write_all(READ_BAN_OK);
     }
+    Err(io::Error::other(DENIAL_FAILED))
 }
 
-/// Require the child proof, keeping the same environment and wrapper as the writer.
 pub fn probe_read_ban(command: &mut Command) -> io::Result<()> {
-    let output = host_command::capture_with_environment_until(
+    use host_command::capture_with_environment_until as capture;
+    let output = capture(
         command.stdin(Stdio::null()),
         Instant::now() + Duration::from_secs(30),
     )?;
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if output.status.success() && output.stdout == READ_BAN_OK {
+    let reason = if output.status.success() && output.stdout == READ_BAN_OK {
         return Ok(());
-    }
-    let reason = if stderr.contains("did not refuse the credential read ban probe") {
-        "Codex did not refuse the credential read ban probe"
+    } else if stderr.contains("did not refuse the credential read ban probe") {
+        DENIAL_FAILED
     } else if stderr.contains("app-server socket directory") {
         "Codex app-server socket directory must be user-owned and mode 0700"
     } else {
@@ -329,11 +303,9 @@ fn windows_read_ban_probe_uses_the_installed_readiness_executable() {
     let scratch = tempfile::tempdir().unwrap();
     let fixture = ReadBanProbe::new(scratch.path()).unwrap();
     let executable = Path::new(r"C:\Tools\pg-host-readiness.exe");
-    let profile = vec![
-        "-c".into(),
-        "permissions.writer.filesystem={\":root\"=\"read\"}".into(),
-    ];
-    let args = fixture.args(&profile, executable).unwrap();
+    let bans = ReadBans::load(scratch.path(), &scratch.path().join("site.toml")).unwrap();
+    let profile = bans.args(&[]).unwrap();
+    let args = fixture.args(&bans, &profile, executable).unwrap();
     let child = args.iter().position(|arg| arg == "--").unwrap();
     assert_eq!(args[child + 1], executable.as_os_str());
     assert_eq!(args[child + 2], "--child-start");
@@ -344,7 +316,7 @@ fn windows_read_ban_probe_uses_the_installed_readiness_executable() {
     let mut proof = Vec::new();
     assert!(child_start(&files, &mut proof).is_err());
     assert!(proof.is_empty());
-    drop(fixture.denied);
+    fs::remove_file(&files[1]).unwrap();
     child_start(&files, &mut proof).unwrap();
     assert_eq!(proof, READ_BAN_OK);
 }

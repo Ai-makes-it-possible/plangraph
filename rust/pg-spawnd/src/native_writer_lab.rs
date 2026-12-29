@@ -55,6 +55,7 @@ impl Host {
         mut roots: Vec<PathBuf>,
         directory: &Path,
         cargo_target: &Path,
+        public_hosts: Option<PathBuf>,
     ) -> Result<Command, String> {
         let jail = self.lab.jail()?;
         let tmp = directory.join("lab-tmp");
@@ -81,6 +82,7 @@ impl Host {
             program.to_owned()
         };
         let mut ro = scope::system_ro();
+        ro.extend(public_hosts);
         ro.extend(
             scope::binary_ro(binary.to_str().ok_or("invalid lab writer executable")?)
                 .map_err(|e| e.to_string())?,
@@ -127,6 +129,7 @@ impl Host {
                             | "CARGO_INCREMENTAL"
                             | "CARGO_BUILD_JOBS"
                             | "RUST_TEST_THREADS"
+                            | "GIT_SSH_COMMAND"
                             | "CARGO_PROFILE_DEV_DEBUG"
                     )
                 )

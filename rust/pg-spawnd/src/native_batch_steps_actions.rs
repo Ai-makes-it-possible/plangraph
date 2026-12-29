@@ -540,6 +540,9 @@ pub(in crate::native_writer_host) mod tests {
     use serde_json::json;
     use std::{fs, path::Path};
 
+    #[path = "native_batch_read_ban_tests.rs"]
+    mod read_bans;
+
     pub(super) const ITEMS: [&str; 1] = ["demo:ONE"];
     const SESSION: &str = "writer-session";
 
