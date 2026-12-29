@@ -4,7 +4,7 @@ use chrono::{DateTime, Utc};
 use computer::Computer;
 use list::{Format, List, Source};
 use pg_worker_core::private_words::PrivateWords;
-use pg_worker_core::settings_receipt::REGISTRY;
+use pg_worker_core::settings_receipt::{registry_host, REGISTRY};
 use previous::{lost, previous_rows, registry_rows, remember, PriorLimit};
 use registry::Registry;
 use rows::{computers, public, row, unlisted, Row};
@@ -84,7 +84,12 @@ fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) ->
         list.agents_stale_seconds,
         names,
     );
-    let registry = Registry::read(private_inventory, inputs.now, list.agents_stale_seconds);
+    let registry = Registry::read(
+        private_inventory,
+        inputs.now,
+        list.agents_stale_seconds,
+        computer.admission.as_ref(),
+    );
     let previous = previous_rows(inputs.previous);
     let prior_limits = registry_rows(&previous, computer.admission.as_ref());
     let mut rows = Vec::new();
@@ -168,12 +173,13 @@ fn file_rows(
     let leaves = match location(source, inputs, computer).map(fs::read_to_string) {
         Some(Ok(text)) => read::leaves(source, &text, false)?,
         Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            if source.installed.is_none() && !source.profile {
+            if source.file == REGISTRY || (source.installed.is_none() && !source.profile) {
                 return None;
             }
             Vec::new()
         }
         Some(Err(_)) => return None,
+        None if source.file == REGISTRY => return None,
         None => Vec::new(),
     };
     let mut unnamed = 0;
@@ -201,7 +207,8 @@ fn file_rows(
     for entry in &source.setting {
         let key: Vec<String> = entry.key.split('.').map(str::to_owned).collect();
         let named = entry.not_a_setting.is_none() && !entry.key.contains('*');
-        if named && !leaves.iter().any(|leaf| leaf.key == key) {
+        let registry_limit = registry.validated && registry_host(&source.file, &key).is_some();
+        if named && !registry_limit && !leaves.iter().any(|leaf| leaf.key == key) {
             rows.push(row(
                 source,
                 entry,
@@ -303,14 +310,17 @@ fn report_only_rows(
         .flatten()
         .map(|leaf| leaf.key.as_slice())
         .collect();
+    let prior = prior_limits
+        .values()
+        .filter(|_| !registry.validated || leaves.is_none());
     let known: BTreeSet<_> = registry
         .keys()
-        .chain(prior_limits.values().map(|limit| limit.key.as_slice()))
+        .chain(prior.map(|limit| limit.key.as_slice()))
         .collect();
     for key in known.difference(&present).copied() {
         if let Some(entry) = source
             .entry(key)
-            .filter(|entry| entry.not_a_setting.is_none())
+            .filter(|entry| entry.not_a_setting.is_none() && entry.running.is_none())
         {
             if leaves.is_some() && !entry.key.contains('*') {
                 continue;
@@ -325,8 +335,8 @@ fn report_only_rows(
                     inputs.words,
                     Some(registry),
                 );
-                if leaves.is_none() && limit.running.is_some() {
-                    limit.reason = Some("the file could not be read".into());
+                if leaves.is_none() {
+                    limit.registry_unknown("the file could not be read");
                 }
                 rows.push(limit);
             }

@@ -143,7 +143,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let admission = config_dir(&home).join(REGISTRY);
-    let remote_registry = (!local)
+    let remote_registry = (!local && writing)
         .then(|| HostRegistry::load(&admission).ok())
         .flatten();
     let me = Computer::read(&config, host, remote_registry);
@@ -230,10 +230,14 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
             .into_iter()
             .flat_map(|data| settings_receipt::inventory(data, merged_at))
             .filter_map(resolve);
-        let loads = settings_receipt::history(old, current.into_iter().filter_map(resolve));
+        let loads =
+            settings_receipt::history(old, current.into_iter().filter_map(resolve), now as i64);
         if !loads.is_empty() {
             projected[FIELD] = json!(loads);
         }
+    } else if let Some(loads) = previous.get(FIELD).filter(|_| writing) {
+        // An unreadable registry conveys no removals or new readings.
+        projected[FIELD] = loads.clone();
     }
     let mut data = projected;
     if writing {

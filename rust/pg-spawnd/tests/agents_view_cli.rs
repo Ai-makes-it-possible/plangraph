@@ -56,7 +56,7 @@ fn receipt_command(home: &Path) -> Command {
         )
         .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
         .env("PLANGRAPH_SCRUB_WORDS", home.join("words"))
-        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "1");
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "6");
     command
 }
 
@@ -237,13 +237,18 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let written = run(&["--local", "--json", "--write"]);
     assert_eq!(keys(&written), ["generated_at", "hosts"]);
     let stored = || serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap();
-    let previous = limit(&stored(), "implement")["at"].clone();
+    assert!(limit(&stored(), "implement")["at"].is_i64());
     let mut changed = registry(2048);
     changed["hosts"][0]["warmup"]["ramp_mb"] = json!({});
     put(path, "admission/plangraph/hosts.json", changed);
     run(&["--local", "--json", "--write"]);
-    assert_eq!(limit(&stored(), "implement")["at"], previous);
-    assert_eq!(limit(&stored(), "implement")["stale"], true);
+    assert!(stored()["settings_loads"]["near"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|load| load["values"][0]["key"].as_array().unwrap().last().unwrap() != "implement"));
+    let retained = stored()["settings_loads"].clone();
+    assert_ne!(limit(&stored(), "mem_floor_mb")["at"], Value::Null);
     put(
         path,
         "admission/plangraph/hosts.json",
@@ -254,6 +259,11 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let invalid = run(&["--local", "--json", "--settings-receipts"]);
     assert_eq!(invalid["hosts"][0]["readable"], true);
     assert!(invalid.get("settings_loads").is_none());
+    run(&["--local", "--write", "--json"]);
+    assert_eq!(stored()["settings_loads"], retained);
+    fs::remove_file(path.join("admission/plangraph/hosts.json")).unwrap();
+    run(&["--local", "--write", "--json"]);
+    assert_eq!(stored()["settings_loads"], retained);
 }
 
 #[test]
@@ -362,6 +372,7 @@ fn a_writer_reads_the_previous_inventory_under_the_write_lock() {
     assert!(waiting.wait().unwrap().success());
     let inventory: Value = serde_json::from_slice(&fs::read(stored).unwrap()).unwrap();
     assert_eq!(inventory["settings_loads"]["far"][0]["at"], at);
+    assert_ne!(inventory["settings_loads"]["far"][0]["stale"], true);
     assert_eq!(
         inventory["settings_loads"]["far"][0]["values"][0]["value"],
         11

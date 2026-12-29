@@ -18,7 +18,7 @@ pub struct Leaf {
 pub fn leaves(source: &Source, text: &str, commented: bool) -> Option<Vec<Leaf>> {
     match source.format {
         Format::Toml => toml_leaves(text),
-        Format::Json => json_leaves(text),
+        Format::Json => json_leaves(source, text),
         Format::Env => Some(env_leaves(text, commented)),
         Format::Unit => Some(unit_leaves(text)),
         Format::Agents => None,
@@ -104,8 +104,11 @@ fn plain(value: &Value) -> String {
 }
 
 /// The keys of a JSON file.
-fn json_leaves(text: &str) -> Option<Vec<Leaf>> {
+fn json_leaves(source: &Source, text: &str) -> Option<Vec<Leaf>> {
     let document: serde_json::Value = serde_json::from_str(text).ok()?;
+    if source.file == pg_worker_core::settings_receipt::REGISTRY && !document["hosts"].is_array() {
+        return None;
+    }
     let raw: &RawValue = serde_json::from_str(text).ok()?;
     let mut found = Vec::new();
     json(&document, raw, &mut Vec::new(), text, &mut found);

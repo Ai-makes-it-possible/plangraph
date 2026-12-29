@@ -35,15 +35,16 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
-The SSH collector asks for private registry readings with
-`agents-view --local --json --settings-receipts`. The default local JSON reply gives the
-masked agent inventory. An older peer that rejects the option is asked for its usual reply
-and supplies no registry readings. The admission registry under `XDG_CONFIG_HOME` or
-`HOME` resolves the route and reported names to one computer, independently of the overflow
-configuration directory. The private inventory keeps the last answer for each computer and
-numeric registry key, including across a rename that retains the former name as an alias.
-An exclusive lock covers reading, merging validated receipts, and replacing that inventory.
-Receipts with timestamps ahead of the collector's clock are rejected.
+A writing collector with a usable admission registry asks over SSH for private registry
+readings with `agents-view --local --json --settings-receipts`. Ordinary JSON collection asks
+for the public inventory. An older peer that rejects the private option is asked for its
+usual reply within the same time budget. The admission registry under `XDG_CONFIG_HOME`
+or `HOME` resolves the route and reported names independently of the overflow configuration.
+The private inventory keeps the latest answer for each computer and numeric key, dated by
+the answer itself. A readable registry removes answers for removed computers and keys.
+An unreadable registry leaves the stored answers intact. An older collection leaves
+answers dated after it began fresh. An exclusive lock covers reading, merging and replacing
+the inventory. Receipts allow up to five seconds of clock skew.
 `agents-view --publish` projects the public agent schema. The
 [Settings publisher](../settings-page.md#registry-load-reports) uses the private readings.
 

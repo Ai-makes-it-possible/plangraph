@@ -27,6 +27,7 @@ const SNAPSHOT: &str = r#"<script type="application/json" id="snapshot-data">"#;
 const BUILD_LIMIT: Duration = Duration::from_secs(300);
 const LOCK_WAIT: Duration = Duration::from_secs(360);
 /// The deadline the renderer gives the same publication step.
+const NOT_OBJECT: &str = "it is no JSON object";
 const PUBLISH_LIMIT: Duration = Duration::from_secs(10);
 /// The host permits user namespaces to this path only, so no copy of the program is started.
 const BWRAP: &str = "/usr/bin/bwrap";
@@ -242,7 +243,8 @@ fn holds_items(plan: &str) -> bool {
 
 /// The stored agent list as it may be published: `pg-spawnd` masks it with the current
 /// private-word list and redactor, as for the rendered page.
-fn published_agents(web: &Web) -> Option<Vec<u8>> {
+fn published_agents(web: &Web) -> Result<Vec<u8>, &'static str> {
+    const FAILED: &str = "pg-spawnd agents-view --publish failed";
     let run = |program: &Path| {
         let mut command = Command::new(program);
         command
@@ -252,16 +254,20 @@ fn published_agents(web: &Web) -> Option<Vec<u8>> {
             .stdin(Stdio::null());
         pg_worker_core::host_command::capture_task(&mut command, PUBLISH_LIMIT)
     };
-    let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).ok()?;
-    let bytes = output.status.success().then_some(output.stdout)?;
-    let mut view: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let output = spawner_inventory(web.env.get("HOME").map(Path::new), run).map_err(|_| FAILED)?;
+    let bytes = output
+        .status
+        .success()
+        .then_some(output.stdout)
+        .ok_or(FAILED)?;
+    let mut view: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| NOT_OBJECT)?;
     if !view.is_object() {
-        return None;
+        return Err(NOT_OBJECT);
     }
     if crate::settings_page::strip_inventory(&mut view) {
-        return serde_json::to_vec(&view).ok();
+        return Ok(view.to_string().into_bytes());
     }
-    Some(bytes)
+    Ok(bytes)
 }
 
 /// Find the same spawner in an interactive shell and in a service with a reduced PATH.
@@ -306,10 +312,8 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         private = web_source::file(&path, "agents.json")?;
         if private.is_some() {
             match published_agents(web) {
-                Some(view) => agents = Some(view),
-                None => faults.push(
-                    "agents.json: left out, pg-spawnd agents-view --publish failed".to_owned(),
-                ),
+                Ok(view) => agents = Some(view),
+                Err(reason) => faults.push(format!("agents.json: left out, {reason}")),
             }
         }
     }
@@ -346,7 +350,7 @@ fn data(cfg: &Config, web: &Web, html: &str, files: &mut Files) -> io::Result<Ve
         if serde_json::from_slice::<BTreeMap<String, IgnoredAny>>(&bytes).is_ok() {
             files.insert(name.into(), bytes);
         } else {
-            faults.push(format!("{name}: left out, it is no JSON object"));
+            faults.push(format!("{name}: left out, {NOT_OBJECT}"));
         }
     }
     if !web.old {
