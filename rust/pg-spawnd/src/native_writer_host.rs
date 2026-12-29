@@ -636,6 +636,7 @@ impl Driver for Host {
         if test_seam::turn().is_some() {
             return Ok(());
         }
+        session::bind_read_denial(self, record)?;
         if record["nav_index"].is_null() {
             native_writer::nav::admit(self, record, 5).map_err(|(_, error)| error)?;
         }

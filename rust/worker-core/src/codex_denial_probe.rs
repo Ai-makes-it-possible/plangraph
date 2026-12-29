@@ -1,10 +1,12 @@
 //! Run the same model-free read check from writer preflight and installed readiness.
 use super::{quote, ReadBans};
-use crate::{host_command, host_readiness::bwrap_start_failure};
+use crate::{host_command, host_readiness::bwrap_start_failure, run::record_file::open_record};
+use same_file::Handle;
 use std::{
     ffi::OsString,
-    fs, io,
-    path::Path,
+    fs,
+    io::{self, Read},
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
@@ -12,39 +14,42 @@ use std::{
 pub const READ_DENIAL_CHILD: &str = "--child-read-denial";
 const PASSED: &[u8] = b"plangraph sandbox read denial verified\n";
 const CONTROL: &[u8] = b"public stand-in\n";
+const MARKER: &[u8] = b"plangraph disposable read-denial marker\n";
+const MARKER_CHANGED: &str = "credential probe marker was removed, unreadable or replaced";
 const DENIAL_FAILED: &str = "Codex did not refuse the credential read denial probe";
 
 /// Keep the fixture local and disposable for the lifetime of one probe.
-pub struct ReadDenialProbe(tempfile::TempDir);
+pub struct ReadDenialProbe(tempfile::TempDir, PathBuf, Handle);
 
 impl ReadDenialProbe {
-    /// Create an initially readable private stand-in and a separate readable control.
-    pub fn new(root: &Path) -> io::Result<Self> {
+    /// Open the configured marker or create a private stand-in beside a separate control.
+    pub fn new(root: &Path, marker: Option<PathBuf>) -> io::Result<Self> {
         let fixture = tempfile::tempdir_in(root)?;
-        fs::write(fixture.path().join("keeper.json"), b"private stand-in\n")?;
+        let scratch_marker = fixture.path().join("keeper.json");
+        let marker = marker.unwrap_or_else(|| scratch_marker.clone());
+        if marker == scratch_marker {
+            fs::write(&marker, MARKER)?;
+        }
         fs::write(fixture.path().join("control"), CONTROL)?;
-        Ok(Self(fixture))
+        let identity = marker_identity(&marker)?;
+        Ok(Self(fixture, marker, identity))
     }
 
-    /// Retain the verified launch profile and mirror its denial onto the stand-in.
+    /// Retain the verified launch profile, mirroring denial only for the scratch marker.
     pub fn args(&self, bans: &ReadBans, rules: &[String], exe: &Path) -> io::Result<Vec<OsString>> {
-        bans.checked_rules(rules)?;
-        let denied = self.0.path().join("keeper.json");
-        let canonical = denied.canonicalize()?;
-        let mut table = rules[5]
-            .trim_end()
-            .strip_suffix('}')
-            .ok_or_else(|| io::Error::other("invalid writer filesystem profile"))?
-            .to_owned();
-        table.push_str(&format!(",{}=\"none\"", quote(&denied)?));
-        if canonical != denied {
-            table.push_str(&format!(",{}=\"none\"", quote(&canonical)?));
-        }
-        table.push('}');
+        let profile = bans.checked_rules(rules)?;
+        let denied = &self.1;
         let mut args = vec![OsString::from("sandbox")];
-        args.extend(rules[..5].iter().map(|rule| OsString::from(rule.as_str())));
+        args.extend(rules.iter().map(OsString::from));
+        if denied.starts_with(self.0.path()) {
+            let mut table = profile.to_owned();
+            let paths = std::collections::BTreeSet::from([denied.clone(), denied.canonicalize()?]);
+            for path in paths {
+                table.push_str(&format!(",{}=\"none\"", quote(&path)?));
+            }
+            args[6] = format!("{table}}}").into();
+        }
         args.extend([
-            OsString::from(table),
             "-c".into(),
             "approval_policy=never".into(),
             "--".into(),
@@ -57,17 +62,26 @@ impl ReadDenialProbe {
     }
 
     /// Require the child to report success for both reads.
-    pub fn check(command: &mut Command) -> io::Result<()> {
+    pub fn check(&self, command: &mut Command) -> io::Result<()> {
+        let verify = || {
+            if marker_identity(&self.1).is_ok_and(|marker| marker == self.2) {
+                return Ok(());
+            }
+            Err(io::Error::new(io::ErrorKind::InvalidData, MARKER_CHANGED))
+        };
+        verify()?;
         let output = host_command::capture_with_environment_until(
             command.stdin(Stdio::null()),
             Instant::now() + Duration::from_secs(30),
-        )?;
+        );
+        verify()?;
+        let output = output?;
         if output.status.success() && output.stdout == PASSED {
             return Ok(());
         }
         let stderr = String::from_utf8_lossy(&output.stderr);
         let reason = if stderr.contains(DENIAL_FAILED) {
-            DENIAL_FAILED
+            return Err(io::Error::new(io::ErrorKind::InvalidData, DENIAL_FAILED));
         } else if stderr.contains("app-server socket directory") {
             "Codex app-server socket directory must be user-owned and mode 0700"
         } else {
@@ -76,6 +90,21 @@ impl ReadDenialProbe {
         };
         Err(io::Error::other(reason))
     }
+}
+
+/// Keep an open file identity and require the exact synthetic contents.
+fn marker_identity(path: &Path) -> io::Result<Handle> {
+    let file = open_record(path)?;
+    let mut contents = Vec::new();
+    (&file)
+        .take(MARKER.len() as u64 + 1)
+        .read_to_end(&mut contents)?;
+    if contents != MARKER {
+        return Err(io::Error::other(
+            "invalid disposable credential probe marker",
+        ));
+    }
+    Handle::from_file(file)
 }
 
 /// Report success from inside the sandbox only after observing both outcomes.
@@ -89,8 +118,9 @@ pub fn read_denial_child(args: &[String], out: &mut dyn io::Write) -> io::Result
         return Err(io::Error::other("invalid sandbox read control"));
     }
     use io::ErrorKind::{NotFound, PermissionDenied};
-    if fs::File::open(denied).is_err_and(|err| matches!(err.kind(), NotFound | PermissionDenied)) {
-        return out.write_all(PASSED);
+    match fs::File::open(denied) {
+        Err(e) if matches!(e.kind(), NotFound | PermissionDenied) => out.write_all(PASSED),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other(DENIAL_FAILED)),
     }
-    Err(io::Error::other(DENIAL_FAILED))
 }

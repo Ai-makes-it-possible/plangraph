@@ -7,6 +7,8 @@ mod binary;
 mod claim;
 #[path = "native_writer_fixture/codex.rs"]
 mod codex_fixture;
+#[path = "native_resume_route/read_denial.rs"]
+mod read_denial;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 use test_python::cargo_manifest;
@@ -48,9 +50,17 @@ impl Fixture {
 
     /// Start the normal native route with its optional credential profile.
     fn with_read_denial(enabled: bool) -> Self {
+        Self::start(enabled, false)
+    }
+
+    /// Start with a sandbox stand-in that can leave its private marker readable.
+    fn start(enabled: bool, ineffective: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
         if enabled {
             fs::write(root.path().join("expect-read-denial"), []).unwrap();
+        }
+        if ineffective {
+            fs::write(root.path().join("ineffective-read-denial"), []).unwrap();
         }
         let repo = root.path().join("repo");
         let remote = root.path().join("remote.git");
@@ -131,6 +141,15 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
             String::from_utf8_lossy(&output.stderr)
         );
         let admitted = fixture.record();
+        if ineffective {
+            read_denial::assert_denial_refusal(&admitted);
+            assert!(!fixture.root.path().join("model-starts").exists());
+            assert_eq!(
+                fs::read(fixture.root.path().join("read-denial-proofs")).unwrap(),
+                b"x"
+            );
+            return fixture;
+        }
         assert_eq!(admitted["status"], "completed", "{admitted:#}");
         assert_eq!(admitted["session_id"], "fixture-session", "{admitted:#}");
         // Model a resume after the host's start window has elapsed.
@@ -183,6 +202,7 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
         fs::write(proc.join("pressure/cpu"), "some avg60=95.00 total=1\n").unwrap();
         let mut child = self
             .command()
+            .env_remove("PLANGRAPH_NATIVE_WRITER_READ_DENIAL")
             .env("PLANGRAPH_PROC_ROOT", proc)
             .args(["resume-local", RUN, "--state"])
             .arg(self.root.path().join("state"))
@@ -227,15 +247,7 @@ fn read_denial_precedes_fresh_and_saved_model_turns() {
 
 /// Check that the saved session continued from the worktree's previous head.
 fn assert_resumed(fixture: &Fixture, prior: &Value) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let end = loop {
-        let row = fixture.record();
-        if row["ended"].is_number() && row["resume_number"] == 1 {
-            break row;
-        }
-        assert!(Instant::now() < deadline, "{row:#}");
-        std::thread::sleep(Duration::from_millis(50));
-    };
+    let end = resumed_record(fixture);
     assert_eq!(end["status"], "completed", "{end:#}");
     for key in ["run_id", "host", "session_id", "cwd"] {
         assert_eq!(end[key], prior[key], "{key}");
@@ -247,6 +259,19 @@ fn assert_resumed(fixture: &Fixture, prior: &Value) {
     assert_eq!(git(cwd, &["rev-parse", "HEAD^"]), prior["final_head"]);
     assert_eq!(git(cwd, &["rev-parse", "HEAD"]), end["final_head"]);
     assert_eq!(git(cwd, &["log", "-1", "--format=%s"]), "fix");
+}
+
+/// Wait for the acknowledged resume to publish its final record.
+fn resumed_record(fixture: &Fixture) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let row = fixture.record();
+        if row["ended"].is_number() && row["resume_number"] == 1 {
+            return row;
+        }
+        assert!(Instant::now() < deadline, "{row:#}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[test]

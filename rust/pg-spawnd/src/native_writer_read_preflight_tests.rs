@@ -25,7 +25,7 @@ fn bounded_retry_covers_read_probe_timeouts() {
         || {
             attempts += 1;
             if attempts < 3 {
-                Err("read probe timed out".into())
+                Err(io::Error::other("read probe timed out"))
             } else {
                 Ok(())
             }
@@ -41,14 +41,25 @@ fn bounded_retry_covers_read_probe_timeouts() {
         retry(
             || {
                 attempts += 1;
-                Err("denial unproven".into())
+                Err(io::Error::other("denial unproven"))
             },
             |delay| delays.push(delay.as_secs())
-        ),
-        Err("denial unproven".into())
+        )
+        .unwrap_err()
+        .to_string(),
+        "denial unproven"
     );
     assert_eq!(attempts, 4);
     assert_eq!(delays, [60, 180, 600]);
+    assert_eq!(
+        retry(
+            || Err(io::Error::new(io::ErrorKind::InvalidData, "marker changed")),
+            |_| panic!("an invalid marker cannot be retried"),
+        )
+        .unwrap_err()
+        .kind(),
+        io::ErrorKind::InvalidData
+    );
 }
 
 /// Keep Windows on its installed shell, independent of Unix tools.
@@ -122,7 +133,7 @@ fn resolved_lab_read_probe_keeps_wrapper_and_codex_home() {
     let effective = PathBuf::from(launch.setting("CODEX_HOME").unwrap());
     assert_eq!(effective, home.canonicalize().unwrap());
     bans.check_codex_home(&effective).unwrap();
-    let fixture = ReadDenialProbe::new(&run.join("lab-tmp")).unwrap();
+    let fixture = ReadDenialProbe::new(&run.join("lab-tmp"), None).unwrap();
     let args = fixture.args(&bans, &launch.rules, &executable).unwrap();
     let command = launch.command(&args, Some(&executable)).unwrap();
     assert_eq!(command.get_program(), writer.get_program());

@@ -99,6 +99,7 @@ fn host_reaps_a_writer_when_disk_crosses_the_stop_floor() {
     let dir = tempfile::tempdir_in(root).unwrap();
     let mut host = local_base_fixture(dir.path());
     host.cwd = host.repo.clone();
+    fs::write(&host.record_path, "{}").unwrap();
     pg_worker_core::executable_test_support::write_private_executable(
         dir.path().join("codex"),
         "#!/bin/sh\necho $$ > writer.pid\nexec sleep 600\n",

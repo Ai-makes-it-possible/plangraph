@@ -5,6 +5,7 @@ use super::Host;
 use pg_worker_core::codex_denial::ReadBans;
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use pg_worker_core::writer_publish::COMMIT_REFUSAL;
+pub(super) use read_preflight::bind as bind_read_denial;
 use serde_json::Value;
 use std::{
     fs,
@@ -159,13 +160,7 @@ pub(super) fn execute_with_disk_guard(
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
-    let lab_home = directory.join("lab-home");
-    let lab_auth_home = host
-        .lab
-        .enabled
-        .then(|| host.lab.writer_home.as_deref().unwrap_or(&lab_home));
-    let bans = ReadBans::current(&host.cwd, lab_auth_home)
-        .map_err(|error| pg_worker_core::host_readiness::sandbox_unavailable(&error.to_string()))?;
+    let bans = read_preflight::binding(host, &super::commands::read_record(&host.record_path)?)?;
     let mut command =
         host.writer_command_with_denials(&codex, session, directory, bans.as_ref())?;
     let pin = host.cargo_build()?;

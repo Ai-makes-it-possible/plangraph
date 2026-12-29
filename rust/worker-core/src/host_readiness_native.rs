@@ -100,10 +100,8 @@ impl Runner for Native {
                 cmd.args(["login", "status"]);
             }
             Probe::Sandbox => {
-                if sandbox == WRITER_SANDBOX {
-                    if let Some(bans) = ReadBans::current(scratch, None)? {
-                        return self.check_read_denial(&mut cmd, scratch, scratch, &bans);
-                    }
+                if sandbox == WRITER_SANDBOX && self.credential_probe(scratch, scratch)? {
+                    return Ok(());
                 }
                 configure_sandbox(&mut cmd, scratch, sandbox, &[])?;
                 let out = host_command::capture(
@@ -133,27 +131,20 @@ impl Runner for Native {
 }
 
 impl Native {
-    /// Exercise the configured native profile without checking login or starting a model.
-    pub fn credential_probe(&self, cwd: &Path, scratch: &Path) -> io::Result<()> {
-        let bans = ReadBans::current(cwd, None)?
-            .ok_or_else(|| io::Error::other("native writer read denial is not enabled"))?;
+    /// Exercise the configured marker, returning false for a legacy workspace-write profile.
+    pub fn credential_probe(&self, cwd: &Path, scratch: &Path) -> io::Result<bool> {
+        let Some(bans) = ReadBans::current(cwd, None)? else {
+            return Ok(false);
+        };
         let mut command = Command::new(&self.codex);
         if let Some(path) = &self.tool_path {
             command.env("PATH", path);
         }
-        self.check_read_denial(&mut command, cwd, scratch, &bans)
-    }
-
-    fn check_read_denial(
-        &self,
-        command: &mut Command,
-        cwd: &Path,
-        scratch: &Path,
-        bans: &ReadBans,
-    ) -> io::Result<()> {
-        let probe = ReadDenialProbe::new(scratch)?;
-        let args = probe.args(bans, &bans.args(&[])?, &self.executable)?;
-        ReadDenialProbe::check(command.current_dir(cwd).args(args))
+        let probe = ReadDenialProbe::new(scratch, Some(bans.configured_marker()?))?;
+        command
+            .current_dir(cwd)
+            .args(probe.args(&bans, &bans.args(&[])?, &self.executable)?);
+        probe.check(&mut command).map(|()| true)
     }
 
     /// Exercise both linked and independent, packed checkouts before admitting writers.

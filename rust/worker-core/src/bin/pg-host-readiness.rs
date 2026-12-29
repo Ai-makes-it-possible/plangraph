@@ -91,18 +91,25 @@ fn run(mut args: impl Iterator<Item = String>, out: &mut impl io::Write) -> io::
         return Err(io::Error::other("invalid sandbox mode"));
     }
     if credential_probe {
+        if json {
+            return Err(io::Error::other(
+                "--json cannot be combined with --credential-probe",
+            ));
+        }
         if sandbox != WRITER_SANDBOX || registry.is_some() || state.is_some() || profile.is_some() {
             return Err(io::Error::other(
                 "credential probe expects the native writer profile",
             ));
         }
-        Native {
+        let native = Native {
             codex,
             executable: env::current_exe()?,
             tool_path: None,
+        };
+        if !native.credential_probe(&project, &std::path::absolute(scratch_root)?)? {
+            return Err(io::Error::other("native writer read denial is not enabled"));
         }
-        .credential_probe(&project, &std::path::absolute(scratch_root)?)?;
-        writeln!(out, "CONFIG-DENIED CONTROL-READABLE")?;
+        out.write_all(b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n")?;
         return Ok(true);
     }
     let home = env::var_os("CODEX_HOME")

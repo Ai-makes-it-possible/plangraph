@@ -1,6 +1,8 @@
 //! Model-free Codex process shared by the native writer and resume integration tests.
 #[path = "codex_failures.rs"]
 mod failures;
+#[path = "read_denial.rs"]
+mod read_denial;
 use failures::{interrupted_turn, quota_stop};
 use serde_json::{json, Value};
 use std::{
@@ -46,30 +48,20 @@ fn codex_child() {
         }
         "sandbox" => {
             let child = args.iter().position(|arg| *arg == "--").unwrap() + 1;
-            if let [_, "--child-read-denial", _, denied] = &args[child..] {
-                let root = PathBuf::from(env::var_os("HOME").unwrap());
-                assert!(root.join("expect-read-denial").is_file());
-                assert_read_rule(&args, &root.join(".config/plangraph/reader.json"));
-                let denied = Path::new(denied);
-                assert_read_rule(&args, denied);
-                fs::rename(denied, denied.with_extension("hidden")).unwrap();
-                fs::OpenOptions::new()
-                    .create(true)
-                    .append(true)
-                    .open(root.join("read-denial-proofs"))
-                    .unwrap()
-                    .write_all(b"x")
-                    .unwrap();
-            }
+            let hidden = read_denial::before_probe(&args, child);
             let status = Command::new(args[child])
                 .args(&args[child + 1..])
                 .stdout(Stdio::from(output))
                 .status()
                 .unwrap();
+            if let Some(path) = hidden {
+                fs::rename(path.with_extension("hidden"), path).unwrap();
+            }
             process::exit(status.code().unwrap_or(1));
         }
         _ => {}
     }
+    read_denial::model_start(&args);
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
     if input.contains("sandbox error marker") {
@@ -86,16 +78,6 @@ fn codex_child() {
     }
     let cwd = env::current_dir().unwrap();
     let run = cwd.parent().unwrap();
-    let home = PathBuf::from(env::var_os("HOME").unwrap());
-    if home.join("expect-read-denial").is_file() {
-        assert_read_rule(&args, &home.join(".config/plangraph/reader.json"));
-        let expected = if args.contains(&"resume") {
-            b"xx".as_slice()
-        } else {
-            b"x".as_slice()
-        };
-        assert_eq!(fs::read(home.join("read-denial-proofs")).unwrap(), expected);
-    }
     let briefing;
     let (original, prompt) = if args.contains(&"resume") {
         let brief: PathBuf = serde_json::from_str(
@@ -269,16 +251,6 @@ fn commit(message: &str, paths: &[&str]) {
         args.extend(["-m", trailer]);
     }
     git(&args);
-}
-
-/// Verify the selected profile and the exact private rule in the fixture argv.
-fn assert_read_rule(args: &[&str], path: &Path) {
-    let deny = format!("{}=\"none\"", serde_json::to_string(path).unwrap());
-    assert!(args.contains(&"default_permissions=\"writer\""));
-    assert!(!args.iter().any(|arg| arg.starts_with("sandbox_mode=")));
-    assert!(args
-        .iter()
-        .any(|arg| arg.starts_with("permissions.writer.filesystem=") && arg.contains(&deny)));
 }
 
 /// Check the saved session boundary, sandbox arguments and admission capacity on resume.

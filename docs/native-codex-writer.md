@@ -327,22 +327,27 @@ startup marks the host unready.
 
 ### Opt-in credential read denial
 
-Set `PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1` in the supervisor and readiness
-environments to enable the native profile. With the setting absent or set to
-`0`, launches and readiness use the existing workspace-write path.
+Set `PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1` for new supervisor runs and
+readiness. With the setting absent or `0`, new runs and readiness use the
+existing workspace-write path. At the first turn, the supervisor binds the
+enabled inventory to the run. Saved runs reuse it even from a CLI without the
+flag. A missing or inconsistent saved binding refuses an enabled run. Legacy
+saved runs keep their existing workspace-write behavior.
 The enabled profile keeps the worktree, Git directories and admitted scratch
 roots writable. Before each fresh write or resumed fix, preflight checks the
-resolved profile and requires a synthetic private file to be unreadable and a
-separate control file to stay readable. Missing rules refuse the turn immediately.
-An ineffective probe must pass within the existing retry budget before a model
-can start. Lab writers probe through their resolved launch wrapper.
+resolved profile and requires a synthetic private file to be unreadable inside
+the sandbox, a separate control to stay readable, and the original private
+marker to remain readable outside. Missing rules, a readable private marker
+inside, or a changed marker refuse the turn. Transient failures keep the
+existing retry budget. Labs probe through their resolved launch wrapper.
 
 The built-in inventory covers Codex `auth.json` under the default and effective
 Codex homes, including a symlinked or dedicated lab home. It covers Keeper
 `keeper.json` and `reader.json` under the default, XDG and local-share Plangraph
 directories, configured Keeper profile paths, and the files selected by
 `PG_CONFIG` and `PG_TOKEN_FILE`. Public site settings can add paths under
-`[sandbox]`. Path resolution covers both link names and their targets.
+`[sandbox]`. Path resolution covers both link names and their targets. An
+unresolved link refuses the profile.
 
 SSH keys, agent sockets, host-key records, HTTPS credential stores, other
 provider credentials and memory credentials are outside the built-in inventory.
@@ -353,19 +358,33 @@ their credential paths can be denied. An installation using a covered Keeper
 path for Git or memory authentication must retain the default profile until
 those paths are separated.
 
-On an approved host, run the installed probe against the intended checkout:
+For live readiness on an approved host, precreate a disposable directory
+named `plangraph-denial-probe` and put only the fixed synthetic marker inside:
 
 ```sh
-PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1 pg-host-readiness --credential-probe --project PATH --codex CODEX
+probe_root=$(mktemp -d)
+probe_dir="$probe_root/plangraph-denial-probe"
+mkdir "$probe_dir"
+printf '%s\n' 'plangraph disposable read-denial marker' > "$probe_dir/marker"
 ```
 
-The command checks the declared inventory in the generated profile and tests
-a disposable Keeper stand-in and readable control in the real Codex sandbox.
-It reports `CONFIG-DENIED CONTROL-READABLE` only when both observations pass.
-Regular opted-in workspace-write readiness also checks the read proof and
-commits in disposable checkouts. The synthetic fixture results cover argument
-and refusal handling. Real sandbox proof, the same-session SSH canary and
-three-host evidence require runs on the approved hosts.
+Have the supervisor configure the absolute `probe_dir` path in
+`[sandbox].additional_read_bans` in the public site policy used for the check.
+Run the installed probe against the intended checkout with scratch outside
+that boundary:
+
+```sh
+PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1 pg-host-readiness --credential-probe --project PATH --codex CODEX --scratch-root "$probe_root"
+```
+
+The selected directory's existing deny rule must block its marker. The control
+is outside that directory. The command refuses without the precreated marker
+and refuses `--json` with this selector. `CONFIG-MARKER-DENIED CONTROL-READABLE
+MARKER-UNCHANGED` reports the observations for that configured boundary.
+Regular opted-in workspace-write readiness uses the same configured marker and
+also tests Git commits in disposable checkouts. Synthetic fixtures cover
+arguments and refusals. Real sandbox proof, the same-session SSH canary and
+three-host evidence require approved-host runs.
 
 Run the live write-boundary and Git fixtures on a candidate host:
 

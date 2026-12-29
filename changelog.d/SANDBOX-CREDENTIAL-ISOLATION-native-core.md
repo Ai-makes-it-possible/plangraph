@@ -1,1 +1,1 @@
-An opt-in native writer profile verifies denial of Plangraph and Codex credential paths before fresh and resumed model turns. The installed host-readiness command can exercise the same deny rules with disposable files.
+An opt-in native writer profile persists its credential denials across resume and checks them before model startup. Installed host readiness tests an existing configured deny rule with a disposable marker and confirms that the marker remains readable outside the sandbox.

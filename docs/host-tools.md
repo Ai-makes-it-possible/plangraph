@@ -435,7 +435,7 @@ to the Git directories for each checkout and fails admission if either commit
 fails. For writers launched in a standalone local clone, prepare the checkout
 with `pg-host-readiness --clone-writer SOURCE DESTINATION` before running
 readiness. This transfers objects into the destination without hard links or
-alternates, including for a local clone. See the [opt-in credential probe](native-codex-writer.md#opt-in-credential-read-denial).
+alternates. Opted-in readiness requires the [precreated credential probe marker](native-codex-writer.md#opt-in-credential-read-denial).
 The probes make no model call. Use `--scratch-root` to match the intended
 worktree filesystem. The default is the process's
 temporary directory. A scratch filesystem with less than 10 GiB available

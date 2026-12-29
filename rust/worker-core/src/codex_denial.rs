@@ -1,5 +1,5 @@
 //! Opt-in filesystem denial for Plangraph and Codex credential paths.
-use serde::{de::Error as _, Deserialize, Deserializer};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
@@ -51,7 +51,7 @@ struct Principal {
 }
 
 /// Required denials for one launch, including known aliases of credential paths.
-#[derive(Default)]
+#[derive(Default, Deserialize, Serialize)]
 pub struct ReadBans(BTreeSet<PathBuf>);
 
 impl ReadBans {
@@ -60,7 +60,7 @@ impl ReadBans {
     pub fn fixture(paths: impl IntoIterator<Item = PathBuf>) -> Self {
         let mut bans = Self::default();
         for path in paths {
-            bans.add(path);
+            bans.add(path).unwrap();
         }
         bans
     }
@@ -68,7 +68,7 @@ impl ReadBans {
     /// Reject a launch whose effective Codex home differs from the prepared inventory.
     pub fn check_codex_home(&self, home: &Path) -> io::Result<()> {
         let mut effective = Self::default();
-        effective.add(home.join("auth.json"));
+        effective.add(home.join("auth.json"))?;
         effective
             .0
             .is_subset(&self.0)
@@ -85,11 +85,21 @@ impl ReadBans {
             Some(_) => return Err(io::Error::other("native writer read denial expects 0 or 1")),
         }
         Self::load(&std::path::absolute(cwd)?, lab_home, |key| {
-            env::var_os(key)
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from)
+            env::var_os(key).filter(|p| !p.is_empty()).map(Into::into)
         })
         .map(Some)
+    }
+
+    /// Select the reserved probe beneath an existing configured directory denial.
+    pub(crate) fn configured_marker(&self) -> io::Result<PathBuf> {
+        self.0
+            .iter()
+            .find(|path| {
+                path.ends_with("plangraph-denial-probe")
+                    && path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+            })
+            .map(|path| path.join("marker"))
+            .ok_or_else(|| io::Error::other("no configured plangraph-denial-probe directory"))
     }
 
     /// Read the public site inventory and resolve paths relative to their consumers.
@@ -118,16 +128,15 @@ impl ReadBans {
             .map(|p| p.join("plangraph"))
             .unwrap_or_else(|| config.clone());
         for dir in [config, xdg, home.join(".local/share/plangraph")] {
-            for name in ["keeper.json", "reader.json"] {
-                result.add(dir.join(name));
-            }
+            result.add(dir.join("keeper.json"))?;
+            result.add(dir.join("reader.json"))?;
         }
-        result.add(home.join(".codex/auth.json"));
+        result.add(home.join(".codex/auth.json"))?;
         if let Some(dir) = path("CODEX_HOME") {
-            result.add(cwd.join(dir).join("auth.json"));
+            result.add(cwd.join(dir).join("auth.json"))?;
         }
         if let Some(dir) = lab_home {
-            result.add(std::path::absolute(dir)?.join("auth.json"));
+            result.add(std::path::absolute(dir)?.join("auth.json"))?;
         }
         let selected = ["PG_CONFIG", "PG_TOKEN_FILE"].into_iter().filter_map(&path);
         let principals = site.keeper.profiles.into_values().map(|p| p.token_file);
@@ -139,30 +148,32 @@ impl ReadBans {
                 continue;
             }
             if let Ok(suffix) = path.strip_prefix("~/") {
-                result.add(home.join(suffix));
+                result.add(home.join(suffix))?;
             } else {
-                result.add(std::path::absolute(&path)?);
-                result.add(cwd.join(path));
+                result.add(std::path::absolute(&path)?)?;
+                result.add(cwd.join(path))?;
             }
         }
         Ok(result)
     }
 
     /// Record the original path and its effective location, even for an absent leaf.
-    fn add(&mut self, path: PathBuf) {
+    fn add(&mut self, path: PathBuf) -> io::Result<()> {
         // An auth file may not exist yet beneath a symlinked Codex home.
+        let missing = |error: &io::Error| error.kind() == io::ErrorKind::NotFound;
         for parent in path.ancestors() {
-            if let Ok(canonical) = parent.canonicalize() {
-                let tail = path.strip_prefix(parent).expect("credential path ancestor");
-                self.0.insert(if tail.as_os_str().is_empty() {
-                    canonical
-                } else {
-                    canonical.join(tail)
-                });
-                break;
+            match parent.canonicalize() {
+                Ok(mut canonical) => {
+                    canonical.extend(path.strip_prefix(parent).expect("credential path ancestor"));
+                    self.0.extend([canonical, path]);
+                    return Ok(());
+                }
+                Err(e) if missing(&e) && parent.symlink_metadata().as_ref().is_err_and(missing) => {
+                }
+                Err(_) => break,
             }
         }
-        self.0.insert(path);
+        Err(io::Error::other("unresolved credential denial path"))
     }
 
     /// Build the named Codex profile with the writer's existing writable roots.
@@ -183,7 +194,7 @@ impl ReadBans {
     }
 
     /// Verify required rules in the resolved launch before mirroring its private read.
-    fn checked_rules(&self, rules: &[String]) -> io::Result<()> {
+    fn checked_rules<'a>(&self, rules: &'a [String]) -> io::Result<&'a str> {
         let invalid = || io::Error::other("writer profile lacks a required credential denial");
         let ["-c", PROFILE, "-c", NETWORK, "-c", filesystem] =
             rules.iter().map(String::as_str).collect::<Vec<_>>()[..]
@@ -195,10 +206,10 @@ impl ReadBans {
             toml::from_str(&format!("rules={table}")).map_err(|_| invalid())?;
         let paths = parsed.get("rules").ok_or_else(invalid)?;
         let rule = |path: &PathBuf| paths.get(path.to_str()?)?.as_str();
-        self.0
-            .iter()
-            .all(|path| rule(path) == Some("none"))
-            .then_some(())
+        filesystem
+            .trim_end()
+            .strip_suffix('}')
+            .filter(|_| self.0.iter().all(|path| rule(path) == Some("none")))
             .ok_or_else(invalid)
     }
 }

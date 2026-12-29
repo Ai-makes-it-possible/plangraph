@@ -1,13 +1,17 @@
 //! Model-free checks for the resolved native Codex turn.
+use super::Host;
 use pg_worker_core::{
     codex_denial::{ReadBans, ReadDenialProbe},
     codex_start_window::reserve,
     host_command::capture_with_environment_until as capture,
     host_readiness::{bwrap_start_failure, sandbox_unavailable, unattended_codex_approval},
-    run::finalize::now,
+    run::{finalize::now, record_file, record_io::atomic_write_private},
 };
+use serde_json::Value;
+use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
+    io,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -15,6 +19,52 @@ use std::{
 
 const DEADLINE: Duration = Duration::from_secs(30);
 const INVALID_LAB: &str = "sandbox_unavailable: cannot resolve the lab Codex launch";
+const BINDING: &str = "native_read_denial";
+
+fn binding_path(host: &Host) -> PathBuf {
+    host.state.join(BINDING).join(&host.run_id)
+}
+
+/// Bind at the first production turn, before the normal turn record is published.
+pub(in crate::native_writer_host) fn bind(host: &Host, record: &mut Value) -> Result<(), String> {
+    let started = record["writer_turns"].get(0).is_some();
+    if binding(host, record)?.is_some() || started || record["session_id"].is_string() {
+        return Ok(());
+    }
+    let lab_home = host.record_path.with_file_name("lab-home");
+    let lab = host.lab.writer_home.as_deref().unwrap_or(&lab_home);
+    let lab = host.lab.enabled.then_some(lab);
+    if let Some(bans) = ReadBans::current(&host.cwd, lab).map_err(unavailable)? {
+        let bytes = serde_json::to_vec(&bans).map_err(|e| unavailable(e.into()))?;
+        atomic_write_private(&binding_path(host), &bytes).map_err(unavailable)?;
+        record[BINDING] = serde_json::json!(format!("{:x}", Sha256::digest(bytes)));
+    }
+    Ok(())
+}
+
+/// Reopen only a policy that agrees with the supervisor's saved binding.
+pub(super) fn binding(host: &Host, record: &Value) -> Result<Option<ReadBans>, String> {
+    match (
+        record.get(BINDING),
+        record_file::read_bytes(&binding_path(host)),
+    ) {
+        (None, Err(record_file::ReadError::Missing)) => Ok(None),
+        (Some(digest), Ok(bytes)) if *digest == format!("{:x}", Sha256::digest(&bytes)) => {
+            serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|e| unavailable(e.into()))
+        }
+        _ => Err(sandbox_unavailable(
+            "native writer credential denial binding is missing or inconsistent",
+        )),
+    }
+}
+
+/// Report probe failures through the spawner's portable local-host resolver.
+fn unavailable(error: std::io::Error) -> String {
+    let host = crate::lane_admit::local_batch_host();
+    sandbox_unavailable(&format!("{host}: {error}"))
+}
 
 pub(super) struct Launch<'a> {
     writer: &'a Command,
@@ -117,14 +167,16 @@ impl<'a> Launch<'a> {
 }
 
 fn retry(
-    mut check: impl FnMut() -> Result<(), String>,
+    mut check: impl FnMut() -> io::Result<()>,
     mut wait: impl FnMut(Duration),
-) -> Result<(), String> {
+) -> io::Result<()> {
     for seconds in [60, 180, 600] {
-        if check().is_ok() {
-            return Ok(());
+        match check() {
+            Err(error) if error.kind() != io::ErrorKind::InvalidData => {
+                wait(Duration::from_secs(seconds))
+            }
+            result => return result,
         }
-        wait(Duration::from_secs(seconds));
     }
     check()
 }
@@ -162,14 +214,7 @@ fn stagger(state: &Path) -> Result<(), String> {
     let loaded = {
         let mut load = 0.0;
         #[cfg(target_os = "linux")]
-        let cores = {
-            // SAFETY: sched_getaffinity writes to the correctly sized local mask.
-            let mut mask: libc::cpu_set_t = unsafe { std::mem::zeroed() };
-            let status =
-                unsafe { libc::sched_getaffinity(0, std::mem::size_of_val(&mask), &mut mask) };
-            // SAFETY: a successful sched_getaffinity initialized the local CPU mask.
-            (status == 0).then(|| unsafe { libc::CPU_COUNT(&mask) as f64 })
-        };
+        let cores = crate::agent_view_resources::affinity().map(|count| count as f64);
         #[cfg(not(target_os = "linux"))]
         // SAFETY: sysconf reads a system property without using a pointer.
         let cores =
@@ -206,21 +251,19 @@ pub(super) fn run(
         .get_current_dir()
         .unwrap_or(Path::new("."))
         .join(home);
-    let unavailable =
-        |e| sandbox_unavailable(&format!("{}: {e}", pg_spawnd::session::local_hostname()));
     bans.check_codex_home(&home).map_err(unavailable)?;
     if !unattended_codex_approval(&home) {
         return Err(
             "preflight_approval: the unattended writer requires approval_policy=never".into(),
         );
     }
-    let lab = !launch.prefix.is_empty();
-    let scratch = match lab {
-        true => PathBuf::from(launch.setting("TMPDIR").ok_or(INVALID_LAB)?),
-        false => std::env::temp_dir(),
+    let scratch = if launch.prefix.is_empty() {
+        std::env::temp_dir()
+    } else {
+        PathBuf::from(launch.setting("TMPDIR").ok_or(INVALID_LAB)?)
     };
     let executable = std::env::current_exe().map_err(unavailable)?;
-    let probe = ReadDenialProbe::new(&scratch).map_err(unavailable)?;
+    let probe = ReadDenialProbe::new(&scratch, None).map_err(unavailable)?;
     let args = probe
         .args(bans, &launch.rules, &executable)
         .map_err(unavailable)?;
@@ -240,26 +283,32 @@ pub(super) fn run(
         || {
             for (label, expected, cmd) in &mut controls {
                 let output = capture(cmd, Instant::now() + DEADLINE)
-                    .map_err(|error| format!("preflight_{label}: {error}"))?;
+                    .map_err(|error| io::Error::other(format!("preflight_{label}: {error}")))?;
                 let stdout = String::from_utf8_lossy(&output.stdout);
                 let stderr = String::from_utf8_lossy(&output.stderr);
-                let success = output.status.success();
-                if *label == "version" {
-                    let report = if stdout.is_empty() { stderr } else { stdout };
-                    if !success || !version_at_least_minimum(&report) {
-                        return Err("preflight_version: Codex CLI 0.169.0 or newer required".into());
-                    }
-                } else if !success || stdout.trim() != *expected {
-                    return Err(match bwrap_start_failure(&stderr) {
-                        Some(error) => unavailable(std::io::Error::other(error)),
-                        None => format!("preflight_{label}: {label} probe failed"),
-                    });
+                let version = *label == "version";
+                let valid = if version {
+                    version_at_least_minimum(if stdout.is_empty() { &stderr } else { &stdout })
+                } else {
+                    stdout.trim() == *expected
+                };
+                if output.status.success() && valid {
+                    continue;
                 }
+                let reason = match bwrap_start_failure(&stderr) {
+                    _ if version => "preflight_version: Codex CLI 0.169.0 or newer required".into(),
+                    Some(error) => unavailable(io::Error::other(error)),
+                    None => format!("preflight_{label}: {label} probe failed"),
+                };
+                return Err(io::Error::other(reason));
             }
-            ReadDenialProbe::check(&mut read).map_err(unavailable)
+            probe
+                .check(&mut read)
+                .map_err(|error| io::Error::new(error.kind(), unavailable(error)))
         },
         std::thread::sleep,
-    )?;
+    )
+    .map_err(|error| error.to_string())?;
     stagger(state)
 }
 

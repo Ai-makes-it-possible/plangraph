@@ -245,7 +245,7 @@ fn disk(from: &Sources, early: &Early) -> Value {
 /// The CPUs this process may run on, as writer admission counts them: a CPU quota does not
 /// lower the number.
 #[cfg(target_os = "linux")]
-fn affinity() -> Option<u64> {
+pub(super) fn affinity() -> Option<u64> {
     // SAFETY: a zeroed cpu_set_t is an empty set, and the call writes at most its size.
     let count = unsafe {
         let mut set: libc::cpu_set_t = std::mem::zeroed();

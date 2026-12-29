@@ -34,6 +34,7 @@ saphyr = "0.3.4"
 shlex = "1"
 syn = { version = "2", features = ["full"] }
 sha2 = "0.10"
+same-file = "1"
 tempfile = "3"
 toml = "0.8"
 url = "2"
