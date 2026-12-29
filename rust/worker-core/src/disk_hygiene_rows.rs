@@ -43,7 +43,7 @@ pub(super) fn protected_rows(
     candidates.retain(|item| seen.insert(item.path.clone()));
     scan.order(
         &mut candidates,
-        initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()),
+        initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()) && !report.partial(),
     );
     let targets = candidates.iter().take_while(|item| is_target(item)).count();
     let mut rows: Vec<(Candidate, Ranked)> = Vec::with_capacity(candidates.len());
@@ -90,6 +90,7 @@ pub(super) fn protected_rows(
             target: index < targets,
             cached: scan.unchanged(&item.path),
             wrapped: scan.passed(&item, index < targets),
+            deferred: index >= targets && scan.deferred(&item.path),
             ..Ranked::default()
         };
         rows.push((item, row));

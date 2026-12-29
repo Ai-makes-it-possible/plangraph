@@ -87,7 +87,14 @@ pub(super) fn rank_slices(
         let mut turns: Vec<usize> = (0..rows.len())
             .filter(|&index| rows[index].1.target == targets)
             .collect();
-        turns.sort_by_key(|&i| (rows[i].1.wrapped, (!targets).then_some(&rows[i].0.path)));
+        turns.sort_by_key(|&i| {
+            let (item, row) = &rows[i];
+            (
+                row.wrapped && !row.deferred,
+                row.deferred,
+                (!targets).then_some(&item.path),
+            )
+        });
         loop {
             let before = left;
             for &index in &turns {

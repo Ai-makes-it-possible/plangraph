@@ -1,1 +1,2 @@
 - Resume bounded Linux hygiene scans after interruption and report allocated sizes for idle hand-writer and review clone targets.
+- Preserve cleanup time and zero-progress errors when the clone count is incomplete, and label cached target sizes as estimates.

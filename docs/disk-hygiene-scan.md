@@ -12,6 +12,7 @@ is over, and keeps what it measured for the next pass.
 4. Checkouts of finished runs, once, before the first candidate that is not a build target,
    also when every target was skipped.
 5. The other candidates, then the cache sweep of worktrees.
+6. The report-only clone target count in the remaining pass time.
 
 A build target is a pool slot, a per-run target, a hand-writer `rust/target` or
 `node_modules`, a folder named `target` or a recognized Cargo target. The hand-writer
@@ -50,11 +51,31 @@ The report row has:
 | `partial` | a time or listing limit left work for the next pass |
 | `not_reached` | at most 50 of those paths with their reason, largest known first |
 | `not_reached_count` | how many there are |
-| `counted_targets` | measured or reusable allocated sizes of idle `target` and `rust/target` folders in writer and review clones |
 
 A partial pass exits 0 unless a real error occurred. A partial pass that freed nothing below the
 cleanup floor queues its alert as a complete one does, without the zero-progress error. A
 complete pass with zero progress fails.
+
+## Clone target count
+
+The count uses the initial process inventory and checks target leases, including on cache hits.
+It runs after reclamation, for up to 15 seconds within the original pass deadline.
+
+| Field | Meaning |
+| --- | --- |
+| `counted_targets` | allocated sizes of idle `target` and `rust/target` folders in writer and review clones |
+| `census_incomplete` | some directories could not be listed or some targets could not be checked or measured |
+| `census_kept` | paths omitted from the count and their reasons |
+
+A row with reason `cached_estimate` reuses an earlier size while the target root's identity and
+mtime match. Descendants can change without updating the root's mtime. Fresh measurements
+have reason `counted`. An unavailable root still raises the root alarm, and an incomplete
+count leaves the cleanup result and its zero-progress error intact.
+
+Linux saves the listing position of each clone root and resumes from it while the directory's
+metadata matches. The target round wraps after the listings finish and every known target has
+had a turn. A target that exceeds its measurement budget remains uncounted and its next
+measurement starts again from its root.
 
 ## What is kept between passes
 
@@ -98,8 +119,9 @@ Kept paths and cleanup targets belong to their innermost configured mount.
 
 An apply pass writes `disk-hygiene-scan.json` in its state folder: per measured candidate the
 device, inode, modification time, bytes, whether the measurement was complete and when it was
-made. The target rounds record the paths they settled. The other candidates resume after the last
-settled path in path order. A dry run only reads the file. A damaged position is reported as
+made. The first checkpoint saves settled ranking progress before removals. The target rounds
+record the paths they settled. Other candidates resume after the last settled path in path
+order and retain deferred gaps for retry. A dry run only reads the file. A damaged position is reported as
 `scan state reset` and the scan starts at the beginning.
 
 - A complete size is reused while device, inode and modification time are unchanged and it is

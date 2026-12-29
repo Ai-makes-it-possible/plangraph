@@ -62,6 +62,7 @@ pub fn reclaim_in_order(
         .insert("inventory", now().duration_since(begin).as_secs_f64());
     // Out of time is not a broken reader: the candidates wait for the next pass.
     let mut usable = initial.as_ref().err().is_none_or(timed_out);
+    let complete_inventory = initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene());
     // Every candidate is then kept as probe_unavailable; the report names why.
     if let Some(error) = initial.as_ref().err().filter(|_| !usable) {
         report.summary.alarm = true;
@@ -118,7 +119,9 @@ pub fn reclaim_in_order(
         }
         if first {
             rank_slices(&mut rows, budget, ranking_end, false, None);
-            // Kept now: the pass may be stopped before its end.
+            if complete_inventory {
+                scan.advance(&mut rows);
+            }
             keep(&mut scan, &rows, report);
         } else {
             refresh_with_lease(
@@ -384,8 +387,8 @@ pub fn reclaim_in_order(
     if !others_run && usable {
         run_between(report, &mut free, checks, after_targets);
     }
-    if usable && initial.as_ref().is_ok_and(|inv| inv.complete_for_hygiene()) {
-        scan.advance(&rows);
+    if usable && complete_inventory {
+        scan.advance(&mut rows);
     }
     keep(&mut scan, &rows, report);
     for (item, row) in rows {

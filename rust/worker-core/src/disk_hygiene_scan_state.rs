@@ -1,5 +1,7 @@
 //! What earlier passes measured and where the last one stopped, kept in the state directory.
-use super::{display_path, rank::is_target, Candidate, HygieneReport, Ranked};
+use super::{
+    census_listing::Listing, display_path, rank::is_target, Candidate, HygieneReport, Ranked,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
@@ -29,11 +31,15 @@ struct Saved {
     entries: BTreeMap<String, Entry>,
     cursor: Option<String>,
     #[serde(default)]
+    deferred: BTreeSet<String>,
+    #[serde(default)]
     targets_reached: BTreeSet<String>,
     #[serde(default)]
     clones_reached: BTreeSet<String>,
     #[serde(default)]
     clone_sizes: BTreeMap<String, Entry>,
+    #[serde(default)]
+    clone_listings: BTreeMap<String, Listing>,
 }
 
 /// The stored scan of one state directory; without one it holds and writes nothing.
@@ -63,16 +69,18 @@ impl Scan {
     }
 
     /// Start with targets still due a turn, largest stored size first.
-    pub fn order(&mut self, candidates: &mut [Candidate], complete_inventory: bool) {
+    pub fn order(&mut self, candidates: &mut [Candidate], round_can_wrap: bool) {
         let targets: BTreeSet<_> = candidates
             .iter()
             .filter(|item| is_target(item))
             .map(|item| display_path(&item.path))
             .collect();
         let reached = self.reached();
-        reached.retain(|path| targets.contains(path));
-        if complete_inventory && targets.is_subset(reached) {
-            reached.clear();
+        if round_can_wrap {
+            reached.retain(|path| targets.contains(path));
+            if targets.is_subset(reached) {
+                reached.clear();
+            }
         }
         candidates.sort_by_cached_key(|item| {
             let target = is_target(item);
@@ -101,6 +109,26 @@ impl Scan {
             .is_some_and(|cursor| item.path.as_path() <= Path::new(cursor))
     }
 
+    /// A non-target past the cursor still needs a turn.
+    pub fn deferred(&self, path: &Path) -> bool {
+        self.saved.deferred.contains(&display_path(path))
+    }
+
+    /// Retrieve the census listing of one configured or discovered root.
+    pub fn listing(&mut self, root: &Path) -> &mut Listing {
+        self.saved
+            .clone_listings
+            .entry(display_path(root))
+            .or_default()
+    }
+
+    /// Drop saved listings for roots that are no longer in the census.
+    pub fn retain_listings(&mut self, roots: &BTreeSet<String>) {
+        self.saved
+            .clone_listings
+            .retain(|path, _| roots.contains(path));
+    }
+
     fn reached(&mut self) -> &mut BTreeSet<String> {
         if self.clones {
             &mut self.saved.clones_reached
@@ -118,7 +146,7 @@ impl Scan {
         sizes.get(path.to_str()?)
     }
 
-    /// The stored size of a directory unchanged since a complete measurement of the last day.
+    /// The complete size from the last day if the directory root's metadata still matches.
     pub fn unchanged(&self, path: &Path) -> Option<u64> {
         let entry = self.entry(path)?;
         let meta = fs::symlink_metadata(path).ok()?;
@@ -152,17 +180,31 @@ impl Scan {
         }
     }
 
-    /// Advance only past items whose measurement or exclusion was settled.
-    pub fn advance(&mut self, rows: &[(Candidate, Ranked)]) {
+    /// Checkpoint settled rows, keeping earlier gaps eligible for another turn.
+    pub fn advance(&mut self, rows: &mut [(Candidate, Ranked)]) {
+        for (_, row) in rows.iter_mut() {
+            row.settled |= done(row);
+        }
         self.reached().extend(
             rows.iter()
-                .filter(|(_, row)| row.target && done(row))
+                .filter(|(_, row)| row.target && row.settled)
                 .map(|(item, _)| display_path(&item.path)),
         );
-        let mut others: Vec<_> = rows.iter().filter(|(_, row)| !row.target).collect();
-        others.sort_by_key(|(item, row)| (row.wrapped, &item.path));
-        if let Some((item, _)) = others.into_iter().take_while(|(_, row)| done(row)).last() {
-            self.saved.cursor = item.path.to_str().map(str::to_owned);
+        let others = || rows.iter().filter(|(_, row)| !row.target);
+        let last = others()
+            .filter(|(item, row)| row.settled && item.path.to_str().is_some())
+            .map(|(item, row)| (row.wrapped, &item.path))
+            .max();
+        for (item, row) in others() {
+            let path = display_path(&item.path);
+            if row.settled {
+                self.saved.deferred.remove(&path);
+            } else if last.is_some_and(|last| (row.wrapped, &item.path) < last) {
+                self.saved.deferred.insert(path);
+            }
+        }
+        if let Some((_, path)) = last {
+            self.saved.cursor = path.to_str().map(str::to_owned);
         }
     }
 
@@ -206,6 +248,7 @@ fn read(file: &Path) -> io::Result<Saved> {
     if saved
         .cursor
         .iter()
+        .chain(&saved.deferred)
         .chain(&saved.targets_reached)
         .chain(&saved.clones_reached)
         .any(|path| !Path::new(path).is_absolute())

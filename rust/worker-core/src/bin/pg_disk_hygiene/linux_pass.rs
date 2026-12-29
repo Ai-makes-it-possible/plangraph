@@ -135,6 +135,7 @@ pub(super) fn execute_with(
     };
     let tick = (budget.clock)();
     let initial = inventory(budget.start + budget.rank_for);
+    let census_inventory = initial.as_ref().cloned().map_err(io::Error::kind);
     let inventory_seconds = (budget.clock)().duration_since(tick).as_secs_f64();
     watchdog::stage("discovery");
     let mut candidates = layout.discover_with_build_mounts(
@@ -149,7 +150,6 @@ pub(super) fn execute_with(
         writer_roots,
         pressure_targets.as_mut(),
     )?;
-    disk_hygiene::count_clone_targets(&mut report, state, &roots, writer_roots, &initial, budget)?;
     let cutoff = SystemTime::now() - disk_hygiene::HYGIENE_IDLE;
     for candidate in &mut candidates {
         candidate.enforce_age_floor(cutoff);
@@ -295,6 +295,15 @@ pub(super) fn execute_with(
     let (_, grace) = watchdog::times(budget.pass_for);
     disk_hygiene_drive::sample_final(&drives, &mut report, end + grace / 2, free);
     report.keep_timed_out();
+    watchdog::stage("clone_census");
+    disk_hygiene::count_clone_targets(
+        &mut report,
+        state,
+        &roots,
+        writer_roots,
+        &census_inventory,
+        budget,
+    )?;
     report.sync_timing(budget);
     report.unreadable_processes = unreadable.into_inner();
     if let Some(fault) = reader_fault.take() {

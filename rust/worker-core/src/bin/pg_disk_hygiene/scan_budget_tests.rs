@@ -18,7 +18,7 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-const SCAN_STATE: &str = "disk-hygiene-scan.json";
+pub(super) const SCAN_STATE: &str = "disk-hygiene-scan.json";
 
 /// A private repository, worktree root, scratch root and state directory for applying passes.
 pub(super) struct Fixture {
@@ -119,7 +119,7 @@ fn days_ago(days: u64) -> SystemTime {
 }
 
 /// An idle Cargo target that holds `bytes` of output.
-fn idle_cargo_target(path: &Path, bytes: usize) {
+pub(super) fn idle_cargo_target(path: &Path, bytes: usize) {
     fs::create_dir_all(path.join("debug")).unwrap();
     fs::write(path.join(".rustc_info.json"), "{}").unwrap();
     fs::write(path.join("debug/output"), vec![0u8; bytes]).unwrap();
@@ -325,6 +325,7 @@ fn a_bad_state_file_is_replaced() {
 }
 
 #[test]
+/// Invalidate the first target's cache so the cursor must yield to the pending target.
 fn an_unfinished_target_round_resumes_after_restart() {
     if !support::isolated_test(|_| {}) {
         return;
@@ -345,6 +346,22 @@ fn an_unfinished_target_round_resumes_after_restart() {
     };
     let progress = |state: &serde_json::Value| state["targets_reached"].as_array().unwrap().len();
     assert_eq!(progress(&pass(1)), 0);
-    assert_eq!(progress(&pass(5)), 1);
-    assert_eq!(progress(&pass(5)), 2);
+    let first = pass(5);
+    assert_eq!(progress(&first), 1);
+    let reached = first["targets_reached"][0].as_str().unwrap();
+    fs::File::open(reached)
+        .unwrap()
+        .set_modified(days_ago(2))
+        .unwrap();
+    let final_state = pass(5);
+    let pending = targets
+        .iter()
+        .find(|path| **path != Path::new(reached))
+        .unwrap();
+    assert_eq!(progress(&final_state), 2);
+    assert_eq!(
+        final_state["entries"][pending.to_str().unwrap()]["complete"],
+        true
+    );
+    assert_eq!(final_state["entries"][reached], first["entries"][reached]);
 }

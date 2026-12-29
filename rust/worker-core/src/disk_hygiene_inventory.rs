@@ -8,7 +8,7 @@ use std::{
 };
 
 /// Versioned process paths. Byte arrays preserve paths that are not UTF-8.
-#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HygieneInventory {
     version: u8,
     pub(crate) cwds: BTreeSet<Vec<u8>>,

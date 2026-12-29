@@ -40,7 +40,7 @@ reclaims ignored `target/`, `rust/target/`, `node_modules/`, and nested
 `__pycache__/` / `.pytest_cache/` in registered clean worktrees
 idle over 24 hours. The timer can also remove clean linked worktrees from
 terminal native runs. Git probe failures keep the affected checkout. Freed
-bytes include caches and worktrees actually removed. Linux reports idle clone target sizes under writer and review roots in `counted_targets`.
+bytes include caches and worktrees actually removed. After reclamation, Linux reports idle clone target sizes under writer and review roots in `counted_targets`. A cached size has reason `cached_estimate`.
 The main checkout, locked trees, pinned paths, `plangraph-md-sync`, keeper
 `live-*` paths, active runs and process working directories are protected.
 The mandatory pins file is a JSON array of absolute paths exported by md-sync;

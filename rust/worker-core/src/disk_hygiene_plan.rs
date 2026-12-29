@@ -7,6 +7,8 @@ use rank::{is_target, rank_slices};
 pub use removal::{reclaim, reclaim_in_order, reclaim_with_final_protection, ReclaimChecks};
 #[path = "disk_hygiene_census.rs"]
 mod census;
+#[path = "disk_hygiene_census_listing.rs"]
+mod census_listing;
 #[path = "disk_hygiene_plan_discovery.rs"]
 mod discovery;
 #[path = "disk_hygiene_rank.rs"]
@@ -81,6 +83,10 @@ pub struct Ranked {
     cached: Option<u64>,
     /// An earlier pass already came this far: taken after the others of the same size.
     wrapped: bool,
+    /// A non-target left pending when the cursor passed it.
+    deferred: bool,
+    /// Ranking settled this row before a later removal check could change its reason.
+    settled: bool,
     work: usize,
     spent: Duration,
 }
