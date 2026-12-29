@@ -20,7 +20,9 @@ No new state. The records of the spawner stay the owner of its runs (`rust/pg-sp
 
 ## Call paths
 
-`pg-spawnd agents-view` -> `agent_view.rs::execute` -> the scan in `agent_view_processes.rs` -> `agent_view_inventory.rs::local`, which joins each process to a record by the recorded process identity or by the Claude session id and adds a row for each process without one.
+`pg-spawnd agents-view` calls `agent_view.rs::execute`, which feeds the process scan into `agent_view_inventory.rs::collect`. The inventory joins each process to a record by process identity or Claude session ID and adds a row for each process without one.
+
+A hand-started agent on a batch writer branch is counted as a writer. If its arguments and stdin supply no item, the collector reads the checkout's structured `BRIEF.md` assignment before falling back to the branch name.
 
 ## Reuse
 

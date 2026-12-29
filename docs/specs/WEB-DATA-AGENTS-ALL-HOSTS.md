@@ -35,6 +35,8 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
+Fleet replies can carry a private harness page for the throughput collector. The controller accumulates these pages in a separate private inbox. The written agent inventory and `agents-view --publish` use the public schema and omit the page. See [Collecting harness sessions](../throughput-telemetry.md#collecting-harness-sessions).
+
 ## Call paths
 
 E1. `rust/pg-spawnd/src/agent_view.rs::local` collects one host. E2. `rust/pg-spawnd/src/agent_view.rs::execute` merges the remote hosts collected by `agent_view_remote.rs`, run by `deploy/systemd/plangraph-agents-view.service`. E3. `src/plangraph/render.py::_published_agents_view` through `--publish` into `src/plangraph/web/page_agents.js`.

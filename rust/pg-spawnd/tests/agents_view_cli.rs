@@ -161,3 +161,142 @@ fn a_written_inventory_is_named_in_one_line() {
     let printed: Value = serde_json::from_str(&run(&["--write", "--json"])).unwrap();
     assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
 }
+
+/// The installed publication command removes telemetry even from previously stored inventories.
+#[test]
+fn agents_view_publish_omits_private_session_summaries() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let secret = "fixture-token";
+    let inventory = ".local/state/plangraph/agents-view.json";
+    put(
+        path,
+        inventory,
+        json!({"hosts":[{"host":"sample-node","readable":true,"agents":[],
+            "harness_sessions":{"complete":true,"records":[
+                {"id":"0123456701234567","branch":secret,"started":1,"last":2}
+            ]},"extra":secret}]}),
+    );
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env_clear()
+        .env("HOME", path)
+        .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+        .args(["agents-view", "--publish"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let published = String::from_utf8(output.stdout).unwrap();
+    assert!(published.contains("sample-node"));
+    assert!(!published.contains(secret));
+    assert!(!published.contains("harness_sessions"));
+    assert!(fs::read_to_string(path.join(inventory))
+        .unwrap()
+        .contains(secret));
+}
+
+/// Real transcript collection and the private controller write use the same summaries.
+#[test]
+fn agents_view_collects_both_harnesses_into_the_private_inbox() {
+    use pg_worker_core::{git_test_support, resource_history::harness};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let checkout = root.join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    for args in [
+        &["init", "-q", "-b", "codex/batch-fixture"][..],
+        &["remote", "add", "origin", "https://github.com/fixture/repo"],
+    ] {
+        assert!(git_test_support::command(&checkout)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::write(
+        checkout.join("BRIEF.md"),
+        "Plan item: fixture:HARNESS-ITEM\n",
+    )
+    .unwrap();
+    fs::write(root.join("words.txt"), "# none\n").unwrap();
+    put(root, "overflow.json", json!({"hosts":{}}));
+    put(
+        root,
+        "state/runs/fixture/record.json",
+        json!({"status":"completed","role":"review",
+        "item_key":"fixture:REVIEW-ITEM","session_id":"01234567-0123-4567-8123-0123456789ac"}),
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let codex = "01234567-0123-4567-8123-0123456789ab";
+    let claude = "01234567-0123-4567-8123-0123456789ac";
+    let codex_path = ".codex/sessions/2026/01/01/rollout-fixture.jsonl";
+    put(
+        root,
+        codex_path,
+        json!({"type":"session_meta","timestamp":now,
+        "payload":{"id":codex,"cwd":checkout}}),
+    );
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(codex_path))
+        .unwrap();
+    writeln!(
+        file,
+        "\n{}",
+        json!({"type":"event_msg","timestamp":now,"payload":{"type":"task_complete"}})
+    )
+    .unwrap();
+    let claude_path = ".claude/projects/fixture/session.jsonl";
+    put(
+        root,
+        claude_path,
+        json!({"type":"assistant","timestamp":now,"sessionId":claude,
+        "cwd":checkout,"message":{"id":"fixture-message","model":"claude-fixture",
+        "usage":{"input_tokens":2,"output_tokens":1}}}),
+    );
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(claude_path))
+        .unwrap();
+    writeln!(file).unwrap();
+    let run = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg("agents-view")
+            .args(flags)
+            .env_clear()
+            .env("HOME", root)
+            .env("HOSTNAME", "fixture")
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PLANGRAPH_AGENTS_PROC", root)
+            .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
+            .env("PLANGRAPH_OVERFLOW_HOSTS", root.join("overflow.json"))
+            .env("PLANGRAPH_SCRUB_WORDS", root.join("words.txt"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    let wire = run(&["--local", "--json"]);
+    assert_eq!(
+        wire["hosts"][0][harness::SOURCE]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{wire}"
+    );
+    let written = run(&["--write", "--json"]);
+    assert!(written["hosts"][0].get(harness::SOURCE).is_none());
+    let inbox = harness::Inbox::load(&root.join(harness::INBOX)).unwrap();
+    let session = |id| &inbox.rows[&harness::session_tag(id)].session;
+    assert_eq!(session(codex).role.as_deref(), Some("implement"));
+    assert_eq!(session(codex).item.as_deref(), Some("fixture:HARNESS-ITEM"));
+    assert_eq!(session(codex).ended, session(codex).last);
+    assert_eq!(session(claude).role.as_deref(), Some("review"));
+    assert_eq!(session(claude).tokens.unwrap().total, 3);
+    assert!(!run(&["--publish"]).to_string().contains("HARNESS-ITEM"));
+    assert!(!fs::read_to_string(root.join(harness::INBOX))
+        .unwrap()
+        .contains(&checkout.to_string_lossy().to_string()));
+}
