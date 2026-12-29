@@ -2,16 +2,21 @@
 use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
     cargo_build_target::{self, Placement, PIN_ENV},
-    cargo_cache,
+    cargo_cache::{self, BuildMount, CacheLease},
     priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
 };
 use serde_json::json;
+use std::os::{
+    linux::net::SocketAddrExt,
+    unix::net::{SocketAddr, UnixDatagram},
+};
 use std::{
     env, fs, io,
     os::unix::process::ExitStatusExt,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
+    time::Instant,
 };
 
 const USAGE: &str = "Usage: pg-spawnd hand-run [--writer-model MODEL] [--review | --unit NAME --result PATH [--review-output PATH]] -- PROGRAM [ARGS ...]";
@@ -25,6 +30,49 @@ fn writer_target(cwd: &Path) -> Result<(PathBuf, Placement), String> {
     )
     .map_err(|error| error.to_string())?;
     Ok((target, pin))
+}
+
+/// Keep the original launch lease and prepare an empty target opportunistically.
+fn prepare_target(
+    pin: &Placement,
+    target: &Path,
+) -> Result<(Option<BuildMount>, CacheLease), String> {
+    let lease = cargo_cache::build_writer_lease(pin, target).map_err(|error| error.to_string())?;
+    let start = Instant::now();
+    let bytes = env::var_os("CARGO_HOME")
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".cargo")))
+        .and_then(|home| {
+            pg_worker_core::cargo_run_target::seed_hand_target(
+                pin,
+                lease.0.as_ref(),
+                target,
+                &home.join("registry/src"),
+                crate::native_writer::DISK_FLOOR_GB << 30,
+            )
+            .ok()
+        })
+        .unwrap_or(0);
+    let outcome = if bytes == 0 { "cold" } else { "seeded" };
+    eprintln!(
+        "hand-run: cargo seed={outcome} copy_seconds={:.3} bytes={bytes}",
+        start.elapsed().as_secs_f64()
+    );
+    Ok(lease)
+}
+
+/// A detached writer acknowledges startup once the lease is held and the harness exists.
+fn notify_ready() -> io::Result<()> {
+    let Some(socket) = env::var_os("NOTIFY_SOCKET") else {
+        return Ok(());
+    };
+    let address = match socket.as_encoded_bytes().strip_prefix(b"@") {
+        Some(name) => SocketAddr::from_abstract_name(name)?,
+        None => SocketAddr::from_pathname(socket)?,
+    };
+    UnixDatagram::unbound()?.send_to_addr(b"READY=1", &address)?;
+    Ok(())
 }
 
 fn status_code(status: ExitStatus) -> i32 {
@@ -57,8 +105,7 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
         [] => {
             verify_writer_launch(&cwd, model)?;
             let (target, pin) = writer_target(&cwd)?;
-            let _lease = cargo_cache::build_writer_lease(&pin, &target)
-                .map_err(|error| error.to_string())?;
+            let _lease = prepare_target(&pin, &target)?;
             let mut child = Command::new(program);
             let encoded = serde_json::to_string(&pin).map_err(|e| e.to_string())?;
             child
@@ -67,15 +114,18 @@ pub(crate) fn execute(args: &[String]) -> Result<i32, String> {
                 .env("CARGO_BUILD_BUILD_DIR", &target)
                 .env(PIN_ENV, encoded);
             pin.revalidate().map_err(|e| e.to_string())?;
-            run_registered(&mut child, "implement", model)
+            run_registered(&mut child, "implement", model, false)
                 .map(status_code)
                 .map_err(|error| format!("hand-run {program}: {error}"))
         }
-        [review] if review == "--review" => {
-            run_registered(Command::new(program).args(&command[1..]), "review", None)
-                .map(status_code)
-                .map_err(|error| format!("hand-run {program}: {error}"))
-        }
+        [review] if review == "--review" => run_registered(
+            Command::new(program).args(&command[1..]),
+            "review",
+            None,
+            false,
+        )
+        .map(status_code)
+        .map_err(|error| format!("hand-run {program}: {error}")),
         [child, result, review] if child == "--unit-child" => run_unit_child(
             &cwd,
             Path::new(result),
@@ -139,8 +189,10 @@ fn start_unit(
         crate::native_writer_tools::resolve_on_path(path.as_ref(), cwd, "systemd-run")?;
     let launcher = env::current_exe().map_err(|error| error.to_string())?;
     let mut unit_command = Command::new(systemd_run);
+    let unit_type = if review.is_none() { "notify" } else { "exec" };
     unit_command
-        .args(["--user", "--collect", "--property=Type=exec"])
+        .args(["--user", "--collect"])
+        .arg(format!("--property=Type={unit_type}"))
         .args(priority::unit_properties(Class::AGENT))
         .arg(format!("--unit={unit}"))
         .arg(format!("--working-directory={}", cwd.display()))
@@ -198,9 +250,8 @@ fn run_unit_child(
     let target = review.is_none().then(|| writer_target(cwd)).transpose()?;
     let _lease = target
         .as_ref()
-        .map(|(target, pin)| cargo_cache::build_writer_lease(pin, target))
-        .transpose()
-        .map_err(|error| error.to_string())?;
+        .map(|(target, pin)| prepare_target(pin, target))
+        .transpose()?;
     if let Some((target, pin)) = target {
         child
             .env("CARGO_TARGET_DIR", &target)
@@ -216,6 +267,7 @@ fn run_unit_child(
             "implement"
         },
         model.filter(|_| review.is_none()),
+        review.is_none(),
     ) {
         Ok(status) => (status_code(status), None),
         Err(error) => {
@@ -273,6 +325,7 @@ fn run_registered(
     command: &mut Command,
     role: &str,
     model: Option<&str>,
+    detached_writer: bool,
 ) -> io::Result<ExitStatus> {
     let state =
         crate::state::resolve_state(None, |key| env::var_os(key)).map_err(io::Error::other)?;
@@ -310,6 +363,12 @@ fn run_registered(
         }
     };
     let registered = lifecycle.child(child.id());
+    if let Err(error) = detached_writer.then(notify_ready).transpose() {
+        let _ = child.kill();
+        let _ = child.wait();
+        lifecycle.finish("failed", 126, Some("launch_failed"))?;
+        return Err(error);
+    }
     let exit = child.wait()?;
     let status = if exit.success() {
         "completed"

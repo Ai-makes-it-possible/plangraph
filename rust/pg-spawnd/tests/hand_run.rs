@@ -388,3 +388,6 @@ fn detached_child_preserves_exit_127_and_reports_empty_review() {
     );
     assert!(String::from_utf8_lossy(&output.stderr).contains("ALERT stuck-work"));
 }
+
+#[path = "hand_run/seed.rs"]
+mod seed;

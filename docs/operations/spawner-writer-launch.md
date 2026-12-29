@@ -73,3 +73,18 @@ failed gate in the originating run or Git output. Retry with updated inputs and
 a fresh preparation for the current protected base.
 The protected hook fetches freshness information from the checkout's original
 upstream and streams its diagnostics as the checks run.
+
+## Seed an empty hand writer Cargo target
+
+Foreground and transient-unit hand writers can seed their configured empty
+Cargo target from an idle build pool slot. The launcher copies registry
+library output and its freshness files from Cargo's per-crate build layout.
+Cargo builds workspace crates and rechecks the imported fingerprints normally.
+A busy pool, an unavailable registry cache, insufficient free space above the
+writer disk floor, or a failed copy gives a cold start. A populated target is
+left alone.
+
+The startup log reports `cargo seed=seeded` or `cargo seed=cold` with
+`copy_seconds` and `bytes`. For a transient writer, read the unit journal.
+Systemd acknowledges startup after the child acquires the writer lease and
+launches the harness.

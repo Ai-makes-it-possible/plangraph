@@ -347,3 +347,9 @@ mod sweep;
 #[cfg(target_os = "linux")]
 pub(crate) use sweep::sweep_run_targets_under_pressure;
 pub use sweep::{sweep_at_for_tests, sweep_run_targets};
+
+#[cfg(target_os = "linux")]
+#[path = "cargo_hand_seed.rs"]
+mod hand_seed;
+#[cfg(target_os = "linux")]
+pub use hand_seed::seed_hand_target;
