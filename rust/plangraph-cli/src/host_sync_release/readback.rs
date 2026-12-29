@@ -177,6 +177,10 @@ pub(in crate::host_sync) fn check(args: &[OsString]) -> i32 {
                 readback(repo, head, &home, keeper, scope)
             }?;
             super::rollout::check_mirrors(repo, &home, env.xdg_config_home.as_deref())?;
+            #[cfg(target_os = "linux")]
+            if matches!(scope, Readback::Full) {
+                super::live_services::release::check(repo, &home)?;
+            }
             Ok(receipt)
         });
     match result {

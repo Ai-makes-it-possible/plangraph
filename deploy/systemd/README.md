@@ -339,8 +339,19 @@ an operator investigates a missing drive or an environment mismatch.
 
 #### Installed is what runs
 
+After an installation, host-sync restarts the separately provisioned
+`pg-owner-web.service` if it is enabled and running. This also applies when
+the installed artifacts are reused. A failed restart or failure to come up on
+the installed program fails the installation and names the unit. Stopped or
+disabled owner-web units keep their disposition.
+
+A full `host-sync --check-release` names every running, installed managed
+user service observed on a deleted or replaced executable, including
+separately provisioned units. The installed artifact probe remains suitable
+for checking staged delivery.
+
 Only a host whose `host-sync.env` sets `PLANGRAPH_RESTART_STALE_SERVICES=1`
-restarts a service because its executable was replaced, and replaces a
+restarts other services because their executables were replaced, and replaces a
 hand-started spawner unit. Every other host lists such a service without failing
 for it or recording it; `host-sync run --dry-run` there still shows what the
 setting would restart. On every host the spawner is checked for readiness and an
@@ -643,7 +654,7 @@ from `disk-hygiene.env` after those defaults, including its claims reader and to
 Both disk units read `plangraph.env`, `host-link.env`, `disk-hygiene.env`,
 `hand-writer-reaper.env` and `disk-hygiene-service.env` in that order.
 The installer supplies the commented hand-writer template when the file is
-absent and preserves existing settings. Set `PLANGRAPH_HAND_WRITER_ROOTS` there
+absent and preserves existing settings. Use [work places setup](../../docs/setup-components.md#work-places)
 to give both units the same checkout roots as the reaper. Configure
 `PLANGRAPH_BUILD_MOUNTS` in the per-worker
 `plangraph.env` and give the long-lived worker the same environment.

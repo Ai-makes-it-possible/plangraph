@@ -43,21 +43,28 @@ trait Restarter {
 struct SystemctlUser;
 
 impl Restarter for SystemctlUser {
+    /// Apply a restart selected from the unit's process inventory.
     fn restart(&mut self, unit: &str) -> Result<(), String> {
-        let output = std::process::Command::new("systemctl")
-            .args(["--user", "restart", "--", unit])
-            .output()
-            .map_err(|error| format!("systemctl: {error}"))?;
-        if output.status.success() {
-            return Ok(());
-        }
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        Err(format!(
-            "systemctl {}: {}",
-            output.status,
-            stderr.lines().last().unwrap_or("").trim()
-        ))
+        restart_unit(unit, "restart")
     }
+}
+
+/// Send the selected restart to the user manager and retain the job's failure detail.
+pub(super) fn restart_unit(unit: &str, action: &str) -> Result<(), String> {
+    let mut command = std::process::Command::new("systemctl");
+    command.args(["--user", action, "--", unit]);
+    let output =
+        pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(120))
+            .map_err(|error| format!("systemctl: {error}"))?;
+    if output.status.success() {
+        return Ok(());
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    Err(format!(
+        "systemctl {}: {}",
+        output.status,
+        stderr.lines().last().unwrap_or("").trim()
+    ))
 }
 
 /// Accept an exact systemd unit argument, including systemd's hex escapes.

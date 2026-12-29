@@ -43,6 +43,8 @@ pub(in crate::host_sync::release) struct Snapshot {
     #[serde(default)]
     restore_profile: bool,
     #[serde(default)]
+    restore_owner_web: bool,
+    #[serde(default)]
     completion: Completion,
     #[serde(skip)]
     progress_unknown: bool,
@@ -150,6 +152,7 @@ impl Snapshot {
             reload: false,
             activation: Vec::new(),
             restore_profile: false,
+            restore_owner_web: false,
             completion,
             progress_unknown: false,
         };
@@ -285,6 +288,13 @@ impl Snapshot {
         self.save().map_err(io::Error::other)
     }
 
+    /// Remember that rollback must bring the previously running owner web back on its old binary.
+    #[cfg(target_os = "linux")]
+    pub(in crate::host_sync::release) fn capture_owner_web_restart(&mut self) -> io::Result<()> {
+        self.restore_owner_web = true;
+        self.save().map_err(io::Error::other)
+    }
+
     /// Roll the pinned checkout and each captured file back, keeping the journal on any failure.
     pub(super) fn restore(&self, config: &Config, home: &Path) -> Result<(), String> {
         self.restore_release(&config.repo, home)
@@ -341,6 +351,10 @@ impl Snapshot {
             restore_profile().map_err(|error| error.to_string())?;
         } else if self.reload {
             reload(&self.repo)?;
+        }
+        #[cfg(target_os = "linux")]
+        if self.restore_owner_web {
+            super::super::live_services::release::restore(home)?;
         }
         super::super::projections::refresh(home).map_err(|e| e.to_string())?;
         Ok(())

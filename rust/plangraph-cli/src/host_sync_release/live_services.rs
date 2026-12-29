@@ -17,6 +17,8 @@ use std::{
 mod limit;
 #[path = "live_process.rs"]
 mod process;
+#[path = "live_release.rs"]
+pub(super) mod release;
 #[path = "live_sightings.rs"]
 mod sightings;
 #[path = "live_spawnd.rs"]
@@ -43,7 +45,7 @@ pub(super) fn sweep(
 ) -> Result<bool, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
-    if !has_shipped_unit_file(&manifest, &dir)? {
+    if !has_shipped_unit_file(&manifest, &dir, false)? {
         return Ok(false);
     }
     let mut found = Sweep {
@@ -217,9 +219,10 @@ impl Sweep<'_> {
     }
 }
 
-/// The manifest is the one list of services: a user unit it ships, directly or through a renderer.
-fn shipped(manifest: &Manifest, unit: &str) -> bool {
-    let user = |scope, skipped: &Option<String>| scope == Scope::User && skipped.is_none();
+/// The manifest lists the user services, including separate provisioning for release checks.
+fn shipped(manifest: &Manifest, unit: &str, manual: bool) -> bool {
+    let user =
+        |scope, skipped: &Option<String>| scope == Scope::User && (manual || skipped.is_none());
     matches!(manifest.unit_source(unit), Ok(Some((_, entry, _))) if user(entry.scope, &entry.not_deployed))
         || manifest.unit.iter().any(|entry| {
             user(entry.scope, &entry.not_deployed)
@@ -239,7 +242,7 @@ fn installed(dir: &Path, unit: &str) -> bool {
 }
 
 /// Keep hosts without installed services away from the user manager.
-fn has_shipped_unit_file(manifest: &Manifest, dir: &Path) -> Result<bool, String> {
+fn has_shipped_unit_file(manifest: &Manifest, dir: &Path, manual: bool) -> Result<bool, String> {
     let entries = match fs::read_dir(dir) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -249,7 +252,7 @@ fn has_shipped_unit_file(manifest: &Manifest, dir: &Path) -> Result<bool, String
         entry
             .file_name()
             .to_str()
-            .is_some_and(|name| name.ends_with(".service") && shipped(manifest, name))
+            .is_some_and(|name| name.ends_with(".service") && shipped(manifest, name, manual))
     }))
 }
 
@@ -263,6 +266,17 @@ fn candidates(
     home: &Path,
     dir: &Path,
 ) -> Result<(BTreeSet<String>, Enablement), String> {
+    let mut units = running()?;
+    let enabled = dir.join(SPAWND).exists().then(|| spawner_enabled(home));
+    if matches!(enabled, Some(Ok(true))) {
+        units.insert(SPAWND.into());
+    }
+    units.retain(|unit| shipped(manifest, unit, false) && installed(dir, unit));
+    Ok((units, enabled))
+}
+
+/// Ask the user manager for services with running processes.
+fn running() -> Result<BTreeSet<String>, String> {
     let listed = systemctl(&[
         "list-units",
         "--type=service",
@@ -270,17 +284,11 @@ fn candidates(
         "--plain",
         "--no-legend",
     ])?;
-    let mut units: BTreeSet<String> = listed
+    Ok(listed
         .lines()
         .filter_map(|line| line.split_whitespace().next())
         .map(str::to_owned)
-        .collect();
-    let enabled = dir.join(SPAWND).exists().then(|| spawner_enabled(home));
-    if matches!(enabled, Some(Ok(true))) {
-        units.insert(SPAWND.into());
-    }
-    units.retain(|unit| shipped(manifest, unit) && installed(dir, unit));
-    Ok((units, enabled))
+        .collect())
 }
 
 fn spawner_enabled(home: &Path) -> Result<bool, String> {

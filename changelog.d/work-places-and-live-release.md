@@ -1,0 +1,2 @@
+- Set up hand-writer and build directories from site configuration and report missing, blocked or operator-set values by computer.
+- Restart a running, enabled owner-web service on release install and report managed user services still running replaced executables in the release check.
