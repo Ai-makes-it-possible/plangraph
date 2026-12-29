@@ -1,0 +1,47 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "DATA-NO-CODE-S3-SESSION-LIFECYCLE": {
+      "outcome": "Complete the ctx-watchdog port as the first session-lifecycle cutover using the existing Rust watchdog.",
+      "read_set": [
+        "rust/pg-spawnd/src/session/restart/context_watch.rs",
+        "rust/pg-spawnd/tests/fleet_launch/watchdog.rs"
+      ],
+      "write_set": [
+        "rust/pg-spawnd/src/session/restart/cli.rs",
+        "rust/pg-spawnd/src/session/restart/context_watch/compare_tests.rs",
+        "rust/pg-spawnd/tests/session_lifecycle.rs",
+        "deploy/ctx-watchdog/ctx-watchdog.service.in",
+        "deploy/manifest.toml",
+        "docs/watchdog-migration.md",
+        "changelog.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.md",
+        "capabilities.d/DATA-NO-CODE-S3-SESSION-LIFECYCLE.toml",
+        "rust/pg-spawnd/Cargo.toml",
+        "rust/pg-spawnd/src/lib.rs",
+        "rust/pg-spawnd/src/bin/ctx-watchdog.rs",
+        "docs-map.d/176693737fe452fb1a005bbc2d36a6f91dcbd2286ca2caf0644ef85e98b65b02.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p pg-spawnd installed_ctx_watchdog_uses_the_native_pass_and_preserves_dry_run",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

@@ -1,0 +1,22 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/fleet_limits.rs	write	yes	E1	writer reservation and reconciliation (new)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/startup.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/feeder/workflow/claims.rs	write	yes	E2	claim_batch refusal readback (changed)
+rust/plangraph-cli/src/feeder/runtime/judge.rs	write	yes	E2	Keeper limit authority (changed)
+rust/plangraph-cli/src/feeder/adapters.rs	write	yes	E2	writer claim intent (changed)
+rust/plangraph-cli/src/feeder/policy.rs	write	yes	E2	existing budget configuration compatibility (changed)
+rust/pg-spawnd/src/native_batch_services.rs	write	yes	E1	native claim intent (changed)
+rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/tests/feeder_batches.rs	write	yes	E1	implementation (changed)
+docs/keeper-operations.md	write	yes	E1	implementation (changed)
+docs/writer-feeder-quota.md	write	yes	E1	implementation (changed)
+changelog.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.md	write	yes	E1	change record (new)
+capabilities.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.toml	write	yes	E1	capability and documentation (new)
+src/plangraph/keeper/store_verbs.py	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs	write	yes	E1	implementation scope (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs	write	yes	E1	implementation scope (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs	write	yes	E1	implementation scope (changed)
+docs-map.d/ffd4c8c7ba53c838079105e118162d1142c19ac2ae1e922480b7ab1920377a42.map	write	yes	E1	rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/fleet_limits.rs -> docs/keeper-operations.md (new)

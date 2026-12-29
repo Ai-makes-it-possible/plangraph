@@ -1,0 +1,11 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/setup.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/setup_components.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/setup/data_ops_retirement.rs	write	yes	E1	retirement receipt check (new)
+rust/plangraph-cli/tests/setup_contract.rs	write	yes	E1	implementation (changed)
+setup/manifest.toml	write	yes	E1	implementation (changed)
+docs/setup.md	write	yes	E1	implementation (changed)
+changelog.d/DATA-NO-CODE-S4-OPS-INSTALLERS-REGRESSION-1.md	write	yes	E1	change record (new)
+capabilities.d/DATA-NO-CODE-S4-OPS-INSTALLERS-REGRESSION-1.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/setup_fleet.rs	read	yes	E1	base contract
+docs-map.d/8b1ecb27ece61c3696cd009d3c247e3aefad9fce993d39128878ca0ba69f24cf.map	write	yes	E1	rust/plangraph-cli/src/setup/data_ops_retirement.rs -> docs/setup.md (new)

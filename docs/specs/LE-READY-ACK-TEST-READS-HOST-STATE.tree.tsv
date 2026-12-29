@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/session/restart/context_watch/tests.rs	write	yes	E1	implementation (changed)
+rust/pg-spawnd/tests/fleet_launch/watchdog.rs	write	yes	E1	implementation (changed)
+docs/watchdog-migration.md	write	yes	E1	implementation (changed)
+changelog.d/LE-READY-ACK-TEST-READS-HOST-STATE.md	write	yes	E1	change record (new)
+capabilities.d/LE-READY-ACK-TEST-READS-HOST-STATE.toml	write	yes	E1	capability and documentation (new)
+rust/pg-spawnd/src/session/restart/context_watch/decide.rs	read	yes	E1	base contract
+rust/pg-spawnd/src/session/restart/context_watch/machine.rs	read	yes	E1	base contract
+rust/pg-spawnd/src/session/restart/context_watch/machine.rs	write	yes	E1	implementation scope (changed)

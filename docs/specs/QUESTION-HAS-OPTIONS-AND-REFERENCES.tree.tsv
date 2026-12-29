@@ -1,0 +1,8 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/question.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/question_tests.rs	write	yes	E1	implementation (changed)
+docs/keeper/question-parts.md	write	yes	E1	implementation (changed)
+changelog.d/QUESTION-HAS-OPTIONS-AND-REFERENCES.md	write	yes	E1	change record (changed)
+capabilities.d/QUESTION-HAS-OPTIONS-AND-REFERENCES.toml	write	yes	E1	capability and documentation (changed)
+src/plangraph/keeper/store_ops.py	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/question_rules.rs	read	yes	E1	base contract

@@ -1,0 +1,59 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "operator_question",
+      "id": "Q-WRITER-CAP"
+    },
+    {
+      "kind": "held_at_dispatch",
+      "value": true
+    }
+  ],
+  "cards": {
+    "FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM": {
+      "outcome": "Reserve fleet writer slots and hourly token allowance atomically in the Keeper claim transaction.",
+      "read_set": [
+        "src/plangraph/keeper/store_verbs.py",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/fleet_limits.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/startup.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs",
+        "rust/plangraph-cli/src/feeder/workflow/claims.rs",
+        "rust/plangraph-cli/src/feeder/runtime/judge.rs",
+        "rust/plangraph-cli/src/feeder/adapters.rs",
+        "rust/plangraph-cli/src/feeder/policy.rs",
+        "rust/pg-spawnd/src/native_batch_services.rs",
+        "rust/plangraph-cli/tests/keeper_merge_refresh/prerequisites.rs",
+        "rust/plangraph-cli/tests/feeder_batches.rs",
+        "docs/keeper-operations.md",
+        "docs/writer-feeder-quota.md",
+        "changelog.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.md",
+        "capabilities.d/FLEET-WRITER-CAP-AND-TOKEN-BUDGET-AT-THE-KEEPER-CLAIM.toml",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/project_access.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs",
+        "docs-map.d/ffd4c8c7ba53c838079105e118162d1142c19ac2ae1e922480b7ab1920377a42.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli two_writers_cannot_reserve_the_last_fleet_slot && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli keeper_reserves_and_reconciles_hourly_writer_tokens && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli writer_claim_reports_keeper_fleet_limit_without_starting",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [
+        "migration",
+        "money",
+        "live-step"
+      ],
+      "estimate_tokens": 12000
+    }
+  }
+}

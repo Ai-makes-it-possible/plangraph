@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/owner_web/intake.rs	write	yes	E1	owner ask intake (new)
+rust/plangraph-cli/tests/owner_web/commands.rs	write	yes	E1	implementation (changed)
+skills/keeper-item/SKILL.md	write	yes	E1	implementation (changed)
+skills/keeper-item/references/question-form.md	write	yes	E1	intake form (new)
+docs/owner-web.md	write	yes	E1	implementation (changed)
+changelog.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.md	write	yes	E1	change record (new)
+capabilities.d/OWNER-QUESTIONS-TASKS-DECISIONS-NEVER-ONLY-IN-A-CHAT.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/keeper_define.rs	read	yes	E1	base contract
+rust/plangraph-cli/src/keeper_policy/question_rules.rs	read	yes	E1	base contract
+docs/specs/OWNER-ANSWER-REACHES-THE-AGENT-BY-ITSELF.md	read	yes	E1	base contract
+docs-map.d/c05515e965917bb9547f7121d63f6ec2373628d413802b7554d5f9520fda041e.map	write	yes	E1	rust/plangraph-cli/src/owner_web/intake.rs -> docs/owner-web.md (new)

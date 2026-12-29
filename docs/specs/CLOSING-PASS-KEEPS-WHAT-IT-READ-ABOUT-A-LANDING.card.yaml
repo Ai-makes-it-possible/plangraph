@@ -1,0 +1,41 @@
+{
+  "project": "plangraph",
+  "prerequisites": [
+    {
+      "kind": "held_at_dispatch",
+      "value": false
+    }
+  ],
+  "cards": {
+    "CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING": {
+      "outcome": "Reuse complete immutable landing evidence across Keeper closing passes and retry landings whose read was deferred.",
+      "read_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/moved.rs",
+        "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/objects.rs"
+      ],
+      "write_set": [
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/observations.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/cache.rs",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/warming.rs",
+        "docs/keeper/merged-close.md",
+        "changelog.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.md",
+        "capabilities.d/CLOSING-PASS-KEEPS-WHAT-IT-READ-ABOUT-A-LANDING.toml",
+        "docs-map.d/a4cf274fc162c099b9b0a5eac3e467e37f5a5d65372d33b5b138ed7434163c64.map"
+      ],
+      "exports": [],
+      "forbid_paths": [
+        ".github/"
+      ],
+      "smoke_checks": [
+        "git diff --check"
+      ],
+      "check_cmd": "cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli closing_pass_reuses_complete_immutable_landings && cargo test --locked --manifest-path rust/Cargo.toml -p plangraph-cli deferred_landing_is_first_next_pass_and_partial_reads_are_never_cached",
+      "heldout_check": null,
+      "window_class": "128k",
+      "risk_tags": [],
+      "estimate_tokens": 12000
+    }
+  }
+}

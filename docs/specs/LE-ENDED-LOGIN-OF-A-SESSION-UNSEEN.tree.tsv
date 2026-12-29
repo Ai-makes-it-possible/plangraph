@@ -1,0 +1,9 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/oversight/checks/sessions.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/oversight/checks/sessions/local.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/oversight/checks/sessions/local_tests.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/oversight/checks/sessions_tests.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/oversight/runtime_checks.toml	write	yes	E1	implementation (changed)
+docs/operations/oversight-inbox.md	write	yes	E1	implementation (changed)
+changelog.d/LE-ENDED-LOGIN-OF-A-SESSION-UNSEEN.md	write	yes	E1	change record (new)
+capabilities.d/LE-ENDED-LOGIN-OF-A-SESSION-UNSEEN.toml	write	yes	E1	capability and documentation (new)

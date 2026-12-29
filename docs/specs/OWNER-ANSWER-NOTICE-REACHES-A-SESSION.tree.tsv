@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/owner_web/mod.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/owner_web/config.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/owner_web/deliver.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/setup.rs	write	yes	E1	implementation (changed)
+rust/plangraph-cli/src/setup_components.rs	write	yes	E1	implementation (changed)
+setup/manifest.toml	write	yes	E1	implementation (changed)
+deploy/systemd/owner-web.toml.example	write	yes	E1	implementation (changed)
+rust/plangraph-cli/tests/owner_web/deliver.rs	write	yes	E1	implementation (changed)
+docs/owner-web.md	write	yes	E1	implementation (changed)
+changelog.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.md	write	yes	E1	change record (new)
+capabilities.d/OWNER-ANSWER-NOTICE-REACHES-A-SESSION.toml	write	yes	E1	capability and documentation (new)
+rust/plangraph-cli/src/pass/folder.rs	read	yes	E1	base contract
