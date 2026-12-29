@@ -55,11 +55,23 @@ pub fn push_with_receipt(
     repo: &Path,
     head: &str,
     target: &str,
+    run: impl FnMut(&[&str]) -> Result<String, String>,
+) -> Result<(), String> {
+    push_with_receipt_checked(repo, head, target, || Ok(()), run)
+}
+
+/// Check publication authority after remote lookup and immediately before the Git write.
+pub fn push_with_receipt_checked(
+    repo: &Path,
+    head: &str,
+    target: &str,
+    before_write: impl FnOnce() -> Result<(), String>,
     mut run: impl FnMut(&[&str]) -> Result<String, String>,
 ) -> Result<(), String> {
     let target = branch_ref(target);
     let lane_update = format!("{head}:{target}");
     if !is_lane_target(&target) {
+        before_write()?;
         return run(&["push", "origin", &lane_update]).map(|_| ());
     }
     let target = lane_ref(repo, &target)?;
@@ -80,6 +92,7 @@ pub fn push_with_receipt(
         };
     }
 
+    before_write()?;
     push_pair(
         &lane_update,
         &designated,

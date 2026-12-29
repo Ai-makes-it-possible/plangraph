@@ -206,7 +206,10 @@ counts as unanswered as well.
 - A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
+  the parent holds its saved live epoch. For a run-bound claim, the stored run must
+  match the verified local parent. A forwarded launch without that provenance
+  cannot borrow a run-bound grant. The child leaves the parent's claim in place.
+  Scope approvals without a saved epoch require a fresh typed addition before publishing.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
   back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
 - A failed launch or a run that ends releases the claims the guard took. A stopped

@@ -1,5 +1,6 @@
 //! Read and verify launcher claim receipts through the Keeper boundary.
 use super::*;
+use pg_spawnd::lane_keeper::{live_claim, LiveGrant};
 
 /// Only a complete launch-owned roster participates in the new claim lifecycle.
 pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
@@ -8,8 +9,18 @@ pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
         .as_ref()
         .is_some_and(|keys| !keys.is_empty() && keys.len() == admission.epochs.len())
 }
-
 impl Services {
+    /// Project an admitted batch grant into the shared live Keeper fence.
+    pub(super) fn live_grant(&self, claimant: &str, grant: &Grant) -> LiveGrant {
+        LiveGrant {
+            key: grant.key.clone(),
+            claimant: Some(claimant.into()),
+            epoch: grant.epoch,
+            run_id: grant.run_bound.then(|| self.run_id.clone()),
+            allow_legacy: false,
+        }
+    }
+
     /// Confirm the process's configured login, without returning or storing its credential.
     pub(in super::super) fn principal(&self, deadline: Option<Instant>) -> Result<String, String> {
         self.keeper_identity(deadline).map(|(name, _)| name)
@@ -42,21 +53,8 @@ impl Services {
         grant: &Grant,
         deadline: Option<Instant>,
     ) -> Result<(), String> {
-        let key = &grant.key;
-        let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, deadline)?;
-        if row["error"] == "not_found" {
-            return Err(format!("Keeper claim on {key}: item missing"));
-        }
-        if row["key"] != *key || !row["state"].is_string() {
-            return Err(format!("Keeper did not return the live claim on {key}"));
-        }
-        live_grant(Some(&row), key, claimant, grant)?;
-        if grant.run_bound && row["claim_run_id"] != self.run_id {
-            return Err(format!(
-                "Keeper claim on {key}: run differs from the recorded grant"
-            ));
-        }
-        Ok(())
+        let row = live_claim(&grant.key, &self.tool_path, deadline)?;
+        self.live_grant(claimant, grant).check(&row)
     }
 
     /// Read the revisions from a live snapshot and confirm bound runs through the item endpoint.
@@ -78,8 +76,14 @@ impl Services {
             .iter()
             .zip(grants)
             .map(|(key, grant)| {
-                let row = rows.iter().find(|row| row["key"] == *key);
-                let row = live_grant(row, key, claimant, grant)?;
+                if grant.key != *key {
+                    return Err(format!("Keeper claim roster differs at {key}"));
+                }
+                let row = rows
+                    .iter()
+                    .find(|row| row["key"] == *key)
+                    .ok_or_else(|| format!("Keeper claim on {key}: item missing"))?;
+                self.live_grant(claimant, grant).check_lease(row)?;
                 if grant.run_bound {
                     self.confirm_grant(claimant, grant, Some(deadline))?;
                 }
@@ -114,6 +118,41 @@ impl Services {
             .filter(|admission: &Receipt<Admission>| launch_owned(&admission.detail))
             .map(Some)
             .ok_or_else(|| "launcher admission missing".into())
+    }
+
+    /// Read the publication roster from the same admission and digest used by renewal.
+    pub(in super::super) fn publication_grants(
+        &self,
+        items: &[String],
+        claim: &Claim,
+    ) -> Result<Vec<LiveGrant>, String> {
+        Ok(self
+            .checked_admission(items, claim)?
+            .map_or_else(Vec::new, |(claimant, grants)| {
+                grants
+                    .iter()
+                    .map(|grant| self.live_grant(&claimant, grant))
+                    .collect()
+            }))
+    }
+
+    /// Check receipt identity before exposing any of its saved epochs.
+    pub(super) fn checked_admission(
+        &self,
+        items: &[String],
+        claim: &Claim,
+    ) -> Result<Option<(String, Vec<Grant>)>, String> {
+        let Some(admission) = self.read_admission()? else {
+            return Ok(None);
+        };
+        if admission.common.state != "admitted" {
+            return Err("launcher claim has been released".into());
+        }
+        let grants = Self::admitted_grants(&admission, items)?;
+        if claim.claim != Self::claim_digest(&grants)?.claim {
+            return Err("saved epoch receipt differs from the batch claim".into());
+        }
+        Ok(Some((admission.detail.claimant, grants)))
     }
 
     /// Reorder saved epochs to the exact roster expected by Keeper's batch replies.
@@ -154,24 +193,4 @@ impl Services {
             claim: key(&encoded),
         })
     }
-}
-
-/// Require the item identity, claimant and epoch to match a currently held lease.
-fn live_grant<'a>(
-    row: Option<&'a Value>,
-    key: &str,
-    claimant: &str,
-    grant: &Grant,
-) -> Result<&'a Value, String> {
-    let reason = match row {
-        None => "item missing",
-        Some(row) if row["state"] != "claimed" => "item is no longer claimed",
-        Some(row) if row["claimed_by"] != claimant => "holder differs from the recorded claimant",
-        Some(row) if grant.key != key || row["epoch"] != grant.epoch => {
-            "epoch differs from the recorded grant"
-        }
-        Some(row) if !current_lease(row) => "lease is missing or expired",
-        Some(row) => return Ok(row),
-    };
-    Err(format!("Keeper claim on {key}: {reason}"))
 }

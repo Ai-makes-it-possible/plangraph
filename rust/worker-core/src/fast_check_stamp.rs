@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 pub mod full;
 pub mod landing_gate;
 mod lane;
-pub use lane::{fetch_lane_receipt, is_lane_target, push_with_receipt, reserve_lane};
+pub use lane::{
+    fetch_lane_receipt, is_lane_target, push_with_receipt, push_with_receipt_checked, reserve_lane,
+};
 
 /// Temporary Cargo pool contention prevented the fast checks from running.
 pub const BUSY_EXIT: i32 = 75;

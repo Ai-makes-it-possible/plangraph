@@ -31,6 +31,8 @@ the existing Python registration under the host lock. A Linux writer card with
 probe. A replay returns the existing run. A fresh registration checks lanes
 and acquires the claim under the batch lock, then counts places and publishes
 the private supervisor request and run record under the host lock.
+The Linux launcher records a parent run for typed scope changes when the launch
+process descends from that run's recorded supervisor PID and start time.
 The ordinary supervisor samples CPU under the drive reservation lock before drive
 selection. It publishes its start or a terminal CPU refusal with exit 3. The refusal
 carries the launch's status path so the feeder can settle a queued start. Batch starts

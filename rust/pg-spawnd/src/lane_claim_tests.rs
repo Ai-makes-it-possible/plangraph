@@ -35,7 +35,7 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
                 }
             }
             Verb::Show(key) => match rows.0.get(key) {
-                Some((true, epoch, holder)) => json!({"state":"claimed","epoch":epoch,
+                Some((true, epoch, holder)) => json!({"key":key,"state":"claimed","epoch":epoch,
                     "claimed_by":holder,"lease_until":lease(rows.1.contains(key))}),
                 _ => json!({"state":"open"}),
             },
@@ -210,7 +210,16 @@ fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
     parent.keep();
     let take_as = |principal: &str| {
         let held = Held {
-            parent: BTreeMap::from([("demo:K".into(), principal.into())]),
+            parent: BTreeMap::from([(
+                "demo:K".into(),
+                LiveGrant {
+                    key: "demo:K".into(),
+                    claimant: Some(principal.into()),
+                    epoch: 1,
+                    run_id: None,
+                    allow_legacy: false,
+                },
+            )]),
             ..Held::default()
         };
         take(host(&rows, "fixture-a"), &["demo:K".into()], &held, false)
@@ -220,9 +229,11 @@ fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
     assert!(take_as("fixture-other").is_err());
     rows.lock().unwrap().1.insert("demo:K".into());
     assert!(take_as("fixture-parent").is_err());
-    // A key the parent no longer holds is claimed like any other.
+    // A typed grant cannot make the child acquire a replacement for the parent.
     rows.lock().unwrap().0.get_mut("demo:K").unwrap().0 = false;
-    let (claims, _) = take_as("fixture-parent").unwrap();
+    assert!(take_as("fixture-parent").is_err());
+    assert!(!claimed(&rows, "demo:K"));
+    let (claims, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
     assert_eq!(claims.epochs().get("demo:K"), Some(&2));
 }
 

@@ -9,7 +9,8 @@
 
 use crate::{
     lane_guard::{canonical_keys, normalize, valid_key, Refusal},
-    record_file::read_json,
+    lane_keeper::LiveGrant,
+    record_file::{read_json, ReadError},
 };
 use chrono::{DateTime, Utc};
 use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
@@ -45,7 +46,7 @@ pub struct Held {
     pub own: BTreeMap<String, u64>,
     /// Keys a scope addition admitted on the claim of the launch parent, by that principal:
     /// used while it holds them, never released here.
-    pub parent: BTreeMap<String, String>,
+    pub parent: BTreeMap<String, LiveGrant>,
 }
 
 /// Whether `show` is a claim whose lease still runs. A lease that cannot be read has lapsed.
@@ -171,6 +172,15 @@ pub fn presented(value: &Value) -> Result<BTreeMap<String, u64>, Refusal> {
         .collect()
 }
 
+/// Read the ordinary writer's saved epochs, keeping malformed receipts distinguishable.
+pub fn saved_epochs(directory: &Path) -> Result<BTreeMap<String, u64>, String> {
+    match read_json(&directory.join(FILE)) {
+        Ok(value) => presented(&value).map_err(|error| error.message),
+        Err(ReadError::Missing) => Ok(BTreeMap::new()),
+        Err(ReadError::Invalid) => Err("invalid saved lane epochs".into()),
+    }
+}
+
 /// Describe a Keeper claim when the claiming principal, epoch and lease are the only evidence.
 pub fn holder(show: &Value) -> String {
     describe_holder(show, "")
@@ -225,14 +235,20 @@ pub fn take(
             code: "keeper_claim_unknown",
             message: format!("keeper_claim_unknown: {key}: {error}"),
         };
+        if let Some(parent) = held.parent.get(key) {
+            let show = call(Verb::Show(key)).map_err(unknown)?;
+            parent.check(&show).map_err(unknown)?;
+            continue;
+        }
         let own = held.own.get(key);
         let presented = held.presented.get(key);
         if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if presented.is_some() {
+            let same_epoch = show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch);
+            if presented.is_some() || same_epoch {
                 check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
             }
-            if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
+            if same_epoch {
                 if leased(&show) {
                     if own.is_some() {
                         claims.held.insert(key.clone(), *epoch);
@@ -244,12 +260,6 @@ pub fn take(
                 if own.is_some() {
                     let _ = call(Verb::Release(key, *epoch));
                 }
-            }
-        }
-        if let Some(parent) = held.parent.get(key) {
-            let show = call(Verb::Show(key)).map_err(unknown)?;
-            if leased(&show) && show["claimed_by"] == parent.as_str() {
-                continue;
             }
         }
         let answer = call(Verb::Claim(key)).map_err(unknown)?;
@@ -296,7 +306,7 @@ pub fn for_run(
     directory: &Path,
     card: &Value,
     record: &mut Value,
-    parent: BTreeMap<String, String>,
+    parent: BTreeMap<String, LiveGrant>,
 ) -> Result<Claims, String> {
     let Some(call) = call.filter(|_| card["lane_admitted"] == true) else {
         return Ok(Claims::default());
@@ -316,10 +326,7 @@ pub fn for_run(
             .map_err(|refusal| refusal.message)?
             .unwrap_or_default(),
         // An unreadable file names no claim: the Keeper then refuses the key as claimed.
-        own: read_json(&file)
-            .ok()
-            .and_then(|value| presented(&value).ok())
-            .unwrap_or_default(),
+        own: saved_epochs(directory).unwrap_or_default(),
         parent,
     };
     let reason = card["lane_override_reason"]

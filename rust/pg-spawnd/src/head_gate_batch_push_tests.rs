@@ -12,6 +12,8 @@ enum ClaimLoss {
     LeaseBeforePush,
     LeaseBeforeDraft,
     RunBeforePush,
+    ParentBeforeDraft,
+    RosterChangedBeforePush,
 }
 
 /// The positive path publishes the accepted head and its receipt together.
@@ -43,6 +45,15 @@ fn losing_the_claim_at_publication_stops_the_batch() {
 fn losing_the_bound_run_at_publication_stops_the_batch() {
     if !super::lifecycle_tests::isolate_keeper_fixture() {
         try_publication(false, Some(ClaimLoss::RunBeforePush));
+    }
+}
+
+/// Scope additions share the batch fence before Git and draft creation.
+#[test]
+fn losing_added_scope_or_an_earlier_grant_stops_batch_publication() {
+    if !super::lifecycle_tests::isolate_keeper_fixture() {
+        try_publication(false, Some(ClaimLoss::ParentBeforeDraft));
+        try_publication(false, Some(ClaimLoss::RosterChangedBeforePush));
     }
 }
 
@@ -86,13 +97,23 @@ fn try_publication(refuse: bool, lose_claim: Option<ClaimLoss>) {
         );
     }
     fs::create_dir_all(run.join("cargo")).unwrap();
-    let record = json!({
+    let mut record = json!({
         "run_id":"run-fixture","run_kind":"native-codex","host":"fixture","status":"running",
         "repo":repo,"cwd":repo,"review_dir":run.join("reviews"),
         "tool_path":format!("{}:/usr/bin:/bin", tools.display()),
         "base_ref":"refs/heads/main",
         "cargo_build": Placement::legacy(run.join("cargo")),
     });
+    let scoped = matches!(
+        lose_claim,
+        Some(ClaimLoss::ParentBeforeDraft | ClaimLoss::RosterChangedBeforePush)
+    );
+    if scoped {
+        record["keeper_parent_principal"] = json!("fixture-holder");
+        record["keeper_parent_run_id"] = json!("run-parent");
+        record["scope_admissions"] = json!([{"decision":"D-1","add_items":["demo:PARENT"],
+            "grants":[{"key":"demo:PARENT","epoch":8,"claimant":"fixture-holder","run_id":"run-parent"}]}]);
+    }
     fs::write(run.join("record.json"), record.to_string()).unwrap();
     let args = args(&run, &repo, &brief, &provider, &base);
     let items: Vec<String> = ITEMS.map(str::to_owned).into();
@@ -101,7 +122,7 @@ fn try_publication(refuse: bool, lose_claim: Option<ClaimLoss>) {
         Some(node("accept_review_stand_in")),
     );
     let mut services = services(root.path(), &run, &tools, &base);
-    let run_bound = lose_claim == Some(ClaimLoss::RunBeforePush);
+    let run_bound = scoped || lose_claim == Some(ClaimLoss::RunBeforePush);
     if lose_claim.is_some() {
         use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
         services.claim_path = run.join("chain/admission.json");
@@ -136,7 +157,30 @@ fn try_publication(refuse: bool, lose_claim: Option<ClaimLoss>) {
             },
         )
         .unwrap();
-        let live_reply = if run_bound {
+        let live_reply = if scoped {
+            r#"#!/bin/sh
+key=
+for arg do
+    case "$arg" in key=*) key=${arg#key=};; esac
+    target=$arg
+done
+writer='{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch":7,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":"run-fixture","updated_at":"r1"}'
+parent='{"key":"demo:PARENT","state":"claimed","claimed_by":"fixture-holder","epoch":8,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":"run-parent","updated_at":"r2"}'
+case "$target:$key" in
+  */v1/show:demo:ONE) printf '%s' "$writer";;
+  */v1/show:demo:PARENT)
+      if [ -e "${0%/*}/parent.ended" ]; then
+          printf '%s' '{"key":"demo:PARENT","state":"open","epoch":8}'
+      else
+          printf '%s' "$parent"
+      fi;;
+  */v1/snapshot:)
+      test ! -e "${0%/*}/writer.changed" || writer='{"key":"demo:ONE","state":"parked","epoch":7}'
+      printf '{"items":[%s,%s]}' "$writer" "$parent";;
+  *) exit 98;;
+esac
+"#
+        } else if run_bound {
             r#"#!/bin/sh
 run=run-fixture
 test ! -e "${0%/*}/pg.ended" || run=run-replaced
@@ -192,6 +236,22 @@ create) touch "$0.called"; exit 1;;
 esac
 "#,
             ),
+            Some(ClaimLoss::ParentBeforeDraft) => write_private_executable(
+                tools.join("gh"),
+                r#"#!/bin/sh
+case "$2" in
+view) touch "${0%/*}/parent.ended"; exit 1;;
+create) touch "$0.called"; exit 1;;
+esac
+"#,
+            ),
+            Some(ClaimLoss::RosterChangedBeforePush) => write_private_executable(
+                tools.join("git"),
+                r#"#!/bin/sh
+if [ "$1" = ls-remote ]; then touch "${0%/*}/writer.changed"; fi
+PATH=/usr/bin:/bin exec git "$@"
+"#,
+            ),
             None => {}
         }
         use pg_spawnd::{
@@ -239,6 +299,10 @@ esac
         let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
         let reason = if refuse {
             "missing Writer trailer"
+        } else if lose_claim == Some(ClaimLoss::ParentBeforeDraft) {
+            "claim on demo:PARENT"
+        } else if lose_claim == Some(ClaimLoss::RosterChangedBeforePush) {
+            "claim on demo:ONE"
         } else if run_bound {
             "Keeper claim on demo:ONE: run differs from the recorded grant"
         } else {
@@ -257,7 +321,10 @@ esac
         );
         assert_eq!(
             refs.is_empty(),
-            lose_claim != Some(ClaimLoss::LeaseBeforeDraft),
+            !matches!(
+                lose_claim,
+                Some(ClaimLoss::LeaseBeforeDraft | ClaimLoss::ParentBeforeDraft)
+            ),
             "{refs}"
         );
         assert!(!tools.join("gh.called").exists());

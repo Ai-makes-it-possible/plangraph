@@ -98,6 +98,53 @@ fn writer_provenance_native_push_refuses_before_transport() {
             ]
         )
     );
+
+    let tools = directory.path().join("policy-tools");
+    let token = directory.path().join("fixture-token");
+    fs::write(&token, "fixture-token").unwrap();
+    // This fixture runs in its own process.
+    std::env::set_var("PG_URL", "http://127.0.0.1");
+    std::env::set_var("PG_TOKEN_FILE", token);
+    let row = json!({"key":"demo:PARENT","epoch":7,"claimed_by":"fixture-holder",
+        "claim_run_id":"run-parent","state":"claimed","lease_until":"2099-01-01T00:00:00Z"});
+    pg_worker_core::executable_test_support::write_ready_executable(
+        tools.join("git"),
+        r#"#!/bin/sh
+for arg do
+    if [ "$arg" = ls-remote ] && [ -f "${0%/*}/lose-grant" ]; then
+        touch "${0%/*}/grant-lost"
+    fi
+done
+case " $* " in *" --no-replace-objects push "*) touch "${0%/*}/managed-push";; esac
+export PATH="${PATH#*:}"
+exec git "$@"
+"#,
+    );
+    pg_worker_core::executable_test_support::write_ready_executable(
+        tools.join("curl"),
+        format!("#!/bin/sh\ncat >/dev/null\nif [ -f \"${{0%/*}}/grant-lost\" ]; then cat \"${{0%/*}}/changed-grant\"; else printf '%s' '{row}'; fi\n"),
+    );
+    let mut record = commands::read_record(&host.record_path).unwrap();
+    record["keeper_parent_principal"] = json!("fixture-holder");
+    record["keeper_parent_run_id"] = json!("run-parent");
+    record["scope_admissions"] = json!([{"decision":"D-1","add_items":["demo:PARENT"],
+        "grants":[{"key":"demo:PARENT","epoch":7,"claimant":"fixture-holder","run_id":"run-parent"}]}]);
+    fs::write(&host.record_path, record.to_string()).unwrap();
+    host.publish_head(&replacement, "refs/heads/lane/scope-matches")
+        .unwrap();
+    assert!(tools.join("managed-push").is_file());
+    fs::write(tools.join("lose-grant"), "").unwrap();
+    let target = "refs/heads/lane/scope-lost";
+    let receipt = pg_worker_core::fast_check_stamp::receipt_ref_for(target);
+    for (field, value) in [("claim_run_id", json!("run-replaced")), ("epoch", json!(8))] {
+        let mut lost = row.clone();
+        lost[field] = value;
+        fs::write(tools.join("changed-grant"), lost.to_string()).unwrap();
+        let refusal = host.publish_head(&replacement, target).unwrap_err();
+        assert!(refusal.contains("demo:PARENT"), "{refusal}");
+        fs::remove_file(tools.join("grant-lost")).unwrap();
+        assert!(git_in(&origin, &["for-each-ref", target, &receipt]).is_empty());
+    }
 }
 
 /// The owning host reclaims its admitted cache before pushing the recorded head.

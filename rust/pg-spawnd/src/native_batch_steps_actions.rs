@@ -466,11 +466,16 @@ impl StepActions for Actions {
         let services = &self.services;
         let items = &self.items;
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
+        let host = &self.host;
         let pushed = self.shell.push_checked(head, stamp, || {
-            if services.uses_launcher_admission() {
-                services.renew(items, claim)?;
-            }
-            Ok(())
+            crate::native_writer_scope::confirm_publication(
+                &host.record_path,
+                &host.run_id,
+                &host.tool_path,
+                crate::native_writer_scope::PublicationGrants::Batch(
+                    services.publication_grants(items, claim)?,
+                ),
+            )
         })?;
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;

@@ -159,18 +159,14 @@ impl<R: CommandRunner> ShellSteps<R> {
         }
         let dir = self.config.worktree_dir.clone();
         let branch = self.config.branch.clone();
-        pg_worker_core::fast_check_stamp::push_with_receipt(
+        pg_worker_core::fast_check_stamp::push_with_receipt_checked(
             &dir,
             head,
             &format!("refs/heads/{branch}"),
+            &confirm,
             |args| {
                 let mut command = argv(&["git"]);
                 command.extend(argv(args));
-                if args.starts_with(&["--no-replace-objects", "push"])
-                    || args.starts_with(&["push"])
-                {
-                    confirm()?;
-                }
                 self.runner.run(&dir, &command)
             },
         )?;

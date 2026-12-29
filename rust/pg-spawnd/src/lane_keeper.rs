@@ -8,6 +8,9 @@ use crate::{
 };
 use pg_worker_core::host_command;
 use serde_json::{json, Value};
+#[path = "lane_keeper_grants.rs"]
+mod grants;
+pub use grants::{confirm_grants, confirm_observed, LiveGrant};
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -240,6 +243,11 @@ pub fn lease_cli(run_id: &str) -> Command {
 /// Read current claim identities and item update timestamps from the Keeper snapshot.
 #[cfg(target_os = "linux")]
 pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
+    claim_snapshot_with(Command::new("curl"), deadline)
+}
+
+/// Read the same batch projection using the writer's admitted tool path.
+fn claim_snapshot_with(curl: Command, deadline: Instant) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required for claim admission")?;
     let (url, token_file) = login.parts()?;
     let target = format!("{}/v1/snapshot", url.trim_end_matches('/'));
@@ -258,7 +266,7 @@ pub fn claim_snapshot(deadline: Instant) -> Result<Value, String> {
         &target,
     ];
     request(
-        Command::new("curl"),
+        curl,
         token_file,
         &args,
         "the claim snapshot",

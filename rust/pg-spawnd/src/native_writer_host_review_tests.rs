@@ -110,6 +110,7 @@ pub(super) fn assert_item_trailers_bound_to_brief(
         &crate::native_writer_scope::Admission {
             decision: "D-1".into(),
             add_items: vec!["plangraph:UNASSIGNED".into()],
+            grants: Vec::new(),
         },
     );
     fs::write(&host.record_path, writer.to_string()).unwrap();

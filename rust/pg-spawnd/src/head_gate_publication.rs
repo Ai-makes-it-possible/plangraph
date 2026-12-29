@@ -115,19 +115,36 @@ impl Host {
             &pg_worker_core::writer_hooks::host_registry(),
         )?;
         self.check_publication(head)?;
-        pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
-            let mut command = self.command("git");
-            self.apply_cargo_target(&mut command)?;
-            output(
-                command
-                    .arg("-C")
-                    .arg(&self.cwd)
-                    .args(args)
-                    .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
-                    // The hook runs under the control lock and never waits there.
-                    .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
-            )
-        })
+        let lane = target
+            .strip_prefix("refs/heads/")
+            .unwrap_or(target)
+            .starts_with("lane/");
+        pg_worker_core::fast_check_stamp::push_with_receipt_checked(
+            &self.cwd,
+            head,
+            target,
+            || {
+                crate::native_writer_scope::confirm_publication(
+                    &self.record_path,
+                    &self.run_id,
+                    &self.tool_path,
+                    crate::native_writer_scope::PublicationGrants::Ordinary { lane },
+                )
+            },
+            |args| {
+                let mut command = self.command("git");
+                self.apply_cargo_target(&mut command)?;
+                output(
+                    command
+                        .arg("-C")
+                        .arg(&self.cwd)
+                        .args(args)
+                        .env("PLANGRAPH_NATIVE_PUSH_RECORD", "1")
+                        // The hook runs under the control lock and never waits there.
+                        .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0"),
+                )
+            },
+        )
     }
 
     /// Require protected publication policy on the outgoing commit before transport.

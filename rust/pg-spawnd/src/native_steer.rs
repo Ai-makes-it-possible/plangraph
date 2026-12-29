@@ -108,7 +108,7 @@ fn append_typed(
     if messages.len() as u64 >= MAX_MESSAGES {
         return Err("steer queue full".into());
     }
-    let admission = scope::admit(state, &record, items, decision)?;
+    let admission = scope::admit(&record, items, decision)?;
     let message_id = messages.len() as u64 + 1;
     messages.push(Message {
         id: message_id,
