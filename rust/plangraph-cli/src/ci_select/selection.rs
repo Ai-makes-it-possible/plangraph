@@ -112,6 +112,7 @@ pub(super) fn example_input(path: &str) -> bool {
 fn keeper_batch_input(path: &str) -> bool {
     [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/",
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims/",
         "rust/plangraph-cli/tests/keeper_batch_graph/",
         "rust/plangraph-cli/tests/keeper_storage_schema/",
     ]
@@ -121,6 +122,8 @@ fn keeper_batch_input(path: &str) -> bool {
             path,
             "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs"
+                | "rust/pg-spawnd/src/lane_keeper.rs"
                 | "rust/plangraph-cli/tests/keeper_storage_schema.rs"
         )
 }

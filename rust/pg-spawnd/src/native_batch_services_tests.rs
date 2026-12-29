@@ -261,46 +261,59 @@ esac
     assert!(!services.claim_path.exists());
 }
 
+/// Replay unanswered requests in both saved formats and return only confirmed grants.
 #[test]
 fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
-    let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
-    let deadline = Instant::now() + Duration::from_secs(45);
-    write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\",\"run_id\":\"run-fixture\"}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
-    ));
-    let items = vec!["demo:ONE".into(), "demo:TWO".into()];
-    let request = Services::new_claim_request(true);
-    assert!(services
-        .request_claim(&items, &request, Some(deadline))
-        .unwrap_err()
-        .contains("unknown"));
-    assert!(!dir.path().join("released").exists());
-    let refused = services
-        .request_claim(&items, &request, Some(deadline))
-        .unwrap();
-    assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
-    for grant in refused.grants {
-        services.release(&grant, Some(deadline)).unwrap();
+    for (run_bound, expected_run, run_echo) in [
+        (false, "", ""),
+        (true, "run-fixture", r#","run_id":"run-fixture""#),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let services = fixture(dir.path());
+        let deadline = Instant::now() + Duration::from_secs(45);
+        write_private_executable(dir.path().join("pg"), format!(
+            "#!/bin/sh\ntest \"${{PG_CLAIM_RUN_ID:-}}\" = \"{expected_run}\" || exit 98\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"{run_echo}}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+        ));
+        let items = vec!["demo:ONE".into(), "demo:TWO".into()];
+        let request = Services::new_claim_request(run_bound);
+        assert!(services
+            .request_claim(&items, &request, Some(deadline))
+            .unwrap_err()
+            .contains("unknown"));
+        assert!(!dir.path().join("released").exists());
+        let refused = services
+            .request_claim(&items, &request, Some(deadline))
+            .unwrap();
+        assert!(matches!(refused.refusal, Some(ClaimRefusal::Denied(_))));
+        let [grant] = refused.grants.as_slice() else {
+            panic!("expected exactly one acknowledged grant");
+        };
+        assert_eq!(grant.key, "demo:ONE");
+        assert_eq!(grant.run_bound, run_bound);
+        services.release(grant, Some(deadline)).unwrap();
+        let granted = services
+            .request_claim(
+                &items,
+                &Services::new_claim_request(run_bound),
+                Some(deadline),
+            )
+            .unwrap();
+        assert!(granted.refusal.is_none());
+        let grants = granted.grants;
+        assert_eq!(
+            grants.iter().map(|grant| grant.epoch).collect::<Vec<_>>(),
+            [18, 19]
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join("released")).unwrap(),
+            "demo:ONE 17\n"
+        );
+        let keys = fs::read_to_string(dir.path().join("claim-keys")).unwrap();
+        let keys: Vec<_> = keys.lines().collect();
+        assert_eq!(keys.len(), 3);
+        assert_eq!(keys[0], keys[1]);
+        assert_ne!(keys[1], keys[2]);
     }
-    let granted = services
-        .request_claim(&items, &Services::new_claim_request(true), Some(deadline))
-        .unwrap();
-    assert!(granted.refusal.is_none());
-    let grants = granted.grants;
-    assert_eq!(
-        grants.iter().map(|grant| grant.epoch).collect::<Vec<_>>(),
-        [18, 19]
-    );
-    assert_eq!(
-        fs::read_to_string(dir.path().join("released")).unwrap(),
-        "demo:ONE 17\n"
-    );
-    let keys = fs::read_to_string(dir.path().join("claim-keys")).unwrap();
-    let keys: Vec<_> = keys.lines().collect();
-    assert_eq!(keys.len(), 3);
-    assert_eq!(keys[0], keys[1]);
-    assert_ne!(keys[1], keys[2]);
 }
 
 #[test]
@@ -346,6 +359,7 @@ fn live_keeper(test: &str) -> Option<Services> {
         path.join("pg"),
         r#"#!/bin/sh
 case "$1" in
+claim-batch) cat claim-reply; exit 2;;
 release) exit 2;;
 show) printf '%s' '{"key":"demo:ONE","epoch":17,"state":"open"}';;
 heartbeat-batch) printf '%s' '{"results":[{"key":"demo:ONE","error":"bad_state"}]}'; exit 2;;
@@ -370,24 +384,47 @@ esac
     None
 }
 
-/// Confirm a refused legacy release via the Keeper show command.
+/// Confirm a refused legacy partial grant only when live Keeper shows it has ended.
 #[test]
-fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
-    let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
+fn refused_legacy_release_checks_the_live_epoch() {
+    let Some(services) = live_keeper("refused_legacy_release_checks_the_live_epoch") else {
+        return;
+    };
     let deadline = Instant::now() + Duration::from_secs(45);
-    write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}'; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
-    ));
-    let items = vec!["demo:ONE".into()];
-    // The epoch already advanced, so `release` refuses; `show` must confirm the release
-    // without the `--live` flag the keeper CLI does not have.
+    fs::write(
+        services.repo_dir.join("claim-reply"),
+        json!({"results":[{"key":"demo:ONE","epoch":17,"lease_until":LEASE},
+            {"key":"demo:TWO","error":"denied"}]})
+        .to_string(),
+    )
+    .unwrap();
     let answer = services
-        .request_claim(&items, &Services::new_claim_request(false), Some(deadline))
+        .request_claim(
+            &["demo:ONE".into(), "demo:TWO".into()],
+            &Services::new_claim_request(false),
+            Some(deadline),
+        )
         .unwrap();
-    assert!(answer.refusal.is_some());
-    assert_eq!(answer.grants[0].epoch, 17);
-    services.release(&answer.grants[0], Some(deadline)).unwrap();
+    assert!(matches!(answer.refusal, Some(ClaimRefusal::Denied(_))));
+    let [grant] = answer.grants.as_slice() else {
+        panic!("expected exactly one acknowledged grant");
+    };
+    assert!(!grant.run_bound);
+    assert_eq!(grant.epoch, 17);
+    let release = |epoch| {
+        fs::write(
+            services.repo_dir.join("live-item"),
+            json!({"key":grant.key,"epoch":epoch,"state":"claimed"}).to_string(),
+        )
+        .unwrap();
+        services.release(grant, Some(deadline))
+    };
+    assert_eq!(
+        release(17).unwrap_err(),
+        "claim release could not be confirmed"
+    );
+    release(18).unwrap();
+    fs::write(services.repo_dir.join("verified"), "").unwrap();
 }
 
 /// Use current Keeper evidence to settle a failed return.

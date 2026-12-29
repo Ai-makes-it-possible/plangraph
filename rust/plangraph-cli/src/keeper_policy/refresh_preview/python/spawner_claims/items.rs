@@ -2,11 +2,12 @@
 use super::super::claim_activity::last_claim_binding;
 use super::{
     invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result, Verb,
-    LEASE_ONLY, RUN_REQUIRED,
+    LEASE, LEASE_ONLY, RUN_REQUIRED,
 };
 use crate::keeper_policy::claim_activity::Claim;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
+pub(super) static LEASE_EPOCH: MethodDef = method(c"native_spawner_lease_epoch", lease_epoch);
 pub(super) static SHOW_CLAIM: MethodDef = method(c"native_spawner_claim_show", show_claim);
 
 enum LeaseWrite {
@@ -45,38 +46,31 @@ pub(in super::super) fn legacy_item(
     require_legacy(py, store, &item.decode_json()?, "forbidden", LEASE_ONLY)
 }
 
-/// Fence the claimant's journal with the sink's final conflict status.
-pub(super) fn legacy_journal(
-    py: &Python,
-    store: &Object<'_>,
-    principal: &Object<'_>,
-    item: &Object<'_>,
-) -> Result<bool> {
-    require_legacy_for_holder(
-        py,
-        store,
-        principal,
-        item,
-        "conflict",
-        "a run-bound claim bars completion journal entries",
-    )
-}
-
-/// Apply the run-bound restriction to actions which already authorize an independent principal.
-fn require_legacy_for_holder(
-    py: &Python,
-    store: &Object<'_>,
-    principal: &Object<'_>,
-    item: &Object<'_>,
-    code: &str,
-    message: &str,
-) -> Result<bool> {
-    let claim: Claim = item.decode_json()?;
-    let login: String = py.decode(&principal.attr("name")?)?;
-    if claim.claimed_by.as_deref() != Some(login.as_str()) {
-        return Ok(true);
-    }
-    require_legacy(py, store, &claim, code, message)
+/// Match batch heartbeat's exact integer check when the stored single lease is run-bound.
+unsafe extern "C" fn lease_epoch(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let single = LEASE.with_borrow(|lease| {
+            lease
+                .as_ref()
+                .is_some_and(|request| matches!(request.verb, Verb::Heartbeat | Verb::Release))
+        });
+        if single {
+            let builtins = py.module("builtins")?;
+            let epoch = args.tuple_at(2)?;
+            if builtins.method("type", &[&epoch])?.value != builtins.attr("int")?.value
+                && !require_legacy(
+                    py,
+                    &args.tuple_at(0)?,
+                    &args.tuple_at(1)?.decode_json()?,
+                    "validation",
+                    "epoch must be an integer",
+                )?
+            {
+                return Ok(None);
+            }
+        }
+        original.forward_preserving_error(&args, || Ok(()))
+    })
 }
 
 /// A holder's recorded run survives an epoch advance for the purpose of fencing writes.

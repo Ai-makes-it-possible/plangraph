@@ -88,6 +88,8 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
     let grant = send("claim", &json!({"key":KEY,"run_id":FIRST})).unwrap();
     let epoch = &grant[0]["epoch"];
     assert!(epoch.as_u64().unwrap() > old["epoch"].as_u64().unwrap());
+    let (journal, _) = write_case("record_run", epoch, "").unwrap();
+    assert_eq!(send("record_run", &journal).unwrap()[0]["run_id"], SECOND);
     clock
         .set("return_value", &py.json(&(START + 1)).unwrap())
         .unwrap();
@@ -299,10 +301,12 @@ fn write_case(
             ROLE,
         ),
         "reconfirm" => (json!({"key":KEY,"decision":"D-1"}), ROLE),
-        "record_run" => (
-            json!({"key":KEY,"run":{"run_id":SECOND,"phase":"finished","rc":0}}),
-            "conflict: a run-bound claim bars completion journal entries",
-        ),
+        "record_run" => {
+            return Some((
+                json!({"key":KEY,"run":{"run_id":SECOND,"phase":"finished","rc":0}}),
+                Ok(json!([{"key":KEY,"run_id":SECOND,"phase":"finished","duplicate":true}, false])),
+            ))
+        }
         "record_spawn_attempt" => (
             json!({"exit_class":"check_fail"}),
             "validation: attempt_id is required",

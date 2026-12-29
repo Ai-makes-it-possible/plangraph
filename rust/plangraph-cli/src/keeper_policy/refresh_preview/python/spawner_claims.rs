@@ -88,6 +88,7 @@ pub(super) fn install_lease_fences(py: &Python, store: &Object<'_>) -> Result<()
     for name in ["_renew_lease", "_release_claim"] {
         py.bind_method(store, name, &items::LEASE_WRITE)?;
     }
+    py.bind_method(store, "_epoch_ok", &items::LEASE_EPOCH)?;
     py.bind_method(store, "_show", &items::SHOW_CLAIM)
 }
 
@@ -142,20 +143,6 @@ unsafe extern "C" fn request(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             } else {
                 original.forward_keywords(&args, kwargs)
             };
-        }
-        if matches!(kind, Verb::Heartbeat | Verb::Release) {
-            let epoch = body.method("get", &[&py.text("epoch")?])?;
-            // Match batch heartbeat's exact integer check, including the exclusion of bool.
-            if builtins.method("type", &[&epoch])?.value != builtins.attr("int")?.value {
-                return refuse_write(
-                    py,
-                    &args,
-                    &verb,
-                    &principal,
-                    "validation",
-                    "epoch must be an integer",
-                );
-            }
         }
         let raw = body.method("get", &[&py.text("run_id")?])?;
         let run_id = if is_string(&builtins, &raw)? && raw.method("isascii", &[])?.truth()? {
@@ -405,25 +392,20 @@ unsafe extern "C" fn append(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let principal = args.tuple_at(1)?;
         if is_spawner(py, &principal)? {
             let kind = py.decode(&args.tuple_at(3)?)?;
-            let store = args.tuple_at(0)?;
             if let Some(request) = lease(&principal).filter(|_| kind == "claimed") {
                 args.tuple_at(4)?.method(
                     "__setitem__",
                     &[&py.text("run_id")?, &py.text(&request.run_id)?],
                 )?;
-            } else if matches!(kind.as_str(), "delegated" | "item_defined" | "run_recorded") {
+            } else if matches!(kind.as_str(), "delegated" | "item_defined") {
+                let store = args.tuple_at(0)?;
                 let Some(item) = store
                     .attr("_get_or_refuse")?
                     .call_unprinted(&[&args.tuple_at(2)?], &[])?
                 else {
                     return Ok(None);
                 };
-                let allowed = if kind == "run_recorded" {
-                    items::legacy_journal(py, &store, &principal, &item)?
-                } else {
-                    legacy_item(py, &store, &item)?
-                };
-                if !allowed {
+                if !legacy_item(py, &store, &item)? {
                     return Ok(None);
                 }
             }

@@ -110,7 +110,6 @@ fn disabled_fences(fixture: &Fixture<'_>) {
             json!({"key":KEY,"epoch":1,"kind":"decision","ref":{"id":"D-1"}}),
             "spawner leases authorize",
         ),
-        ("record_run", journal_body(), "run-bound"),
         (
             "heartbeat",
             json!({"key":KEY,"epoch":1}),
@@ -136,6 +135,10 @@ fn disabled_fences(fixture: &Fixture<'_>) {
         assert!(error.contains(reason), "{verb}: {error}");
         assert_eq!(snapshot(fixture), before, "{verb}");
     }
+    assert_eq!(
+        send("record_run", journal_body()).unwrap()["phase"],
+        "finished"
+    );
     let renewed = send("heartbeat", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap();
     assert_eq!(renewed["epoch"], 1);
     assert_eq!(renewed["run_id"], FIRST);
@@ -447,20 +450,32 @@ fn spawner_legacy_heartbeat_omits_unbound_run_id() {
     assert_eq!(released, json!({"key":KEY}));
 }
 
-/// Exercise single-lease request validation on the embedded Keeper store.
+/// Preserve legacy epoch coercion while requiring exact integers for bound leases.
 #[test]
-fn spawner_login_rejects_noninteger_lease_epochs() {
+fn spawner_login_requires_integer_epochs_only_for_bound_leases() {
     let Some(py) = super::interpreter_for(
         module_path!(),
-        "spawner_login_rejects_noninteger_lease_epochs",
+        "spawner_login_requires_integer_epochs_only_for_bound_leases",
     ) else {
         return;
     };
     let fixture = Fixture::unbound(&py);
     super::start_spawner_claims(&py);
     let login = spawner(&fixture);
+    restore_claim(&fixture, &login, None);
+    for run_id in [Value::Null, json!(FIRST)] {
+        let renewed = write(
+            &fixture,
+            &login,
+            "heartbeat",
+            json!({"key":KEY,"epoch":"1","run_id":run_id}),
+        )
+        .unwrap();
+        assert!(renewed.get("run_id").is_none(), "{renewed}");
+    }
+    write(&fixture, &login, "release", json!({"key":KEY,"epoch":"1"})).unwrap();
+    assert_eq!(fixture.show(KEY)["state"], "open");
     let epoch = claim(&fixture, &login);
-    assert_eq!(epoch, 1);
     assert_invalid_lease_epochs(&fixture, epoch, |verb, body| {
         write(&fixture, &login, verb, body)
     });
@@ -541,11 +556,12 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
             let epoch = reopened["epoch"].as_u64().unwrap();
             assert_eq!(epoch, original + 1);
             assert_eq!(reopened["claimed_by"], "fixture-spawner");
-            let before = snapshot(fixture);
             let send = |verb, body| write(fixture, &login, verb, body);
-            let journal = send("record_run", journal_body()).unwrap_err();
-            assert!(journal.contains("run-bound"), "{journal}");
-            assert_eq!(snapshot(fixture), before, "record_run");
+            assert_eq!(
+                send("record_run", journal_body()).unwrap()["phase"],
+                "finished"
+            );
+            let before = snapshot(fixture);
 
             for (verb, body) in [
                 (
@@ -632,132 +648,34 @@ fn journal_body() -> Value {
     json!({"key":KEY,"run":{"run_id":"run-finished","phase":"finished","rc":0}})
 }
 
-/// The bound-item refusal uses the completion protocol's final status and retains its reason.
+/// The spawner holding a run-bound lease can record its completion through Keeper's route.
 #[test]
-fn postgres_spawner_login_completion_is_audited_as_a_final_conflict() {
-    with_postgres(
+fn spawner_login_records_completion_of_a_run_bound_claim() {
+    let Some(py) = super::interpreter_for(
         module_path!(),
-        "postgres_spawner_login_completion_is_audited_as_a_final_conflict",
-        |fixture| {
-            let py = fixture.py;
-            super::start_spawner_claims(py);
-            let login = spawner(fixture);
-            let epoch = claim(fixture, &login);
-            let before = snapshot(fixture);
-            let error = write(fixture, &login, "record_run", journal_body()).unwrap_err();
-            let (code, _) = error.split_once(':').unwrap();
-            let status: u16 = py
-                .module("plangraph.keeper.api_routes")
-                .unwrap()
-                .attr("STATUS")
-                .unwrap()
-                .method("__getitem__", &[&py.text(code).unwrap()])
-                .unwrap()
-                .decode_json()
-                .unwrap();
-            assert_eq!(
-                completion_delivery(fixture, status),
-                (1, Some("refused: HTTP 409\n".into()))
-            );
-            assert_eq!(completion_delivery(fixture, 403), (2, None));
-            assert_eq!(status, 409, "{error}");
-            assert_eq!(snapshot(fixture), before);
-            assert_eq!(
-                fixture.text_of(
-                    "SELECT COUNT(*)::text FROM audit_log
-            WHERE action='record_run' AND ok=0 AND code='conflict' AND msg LIKE '%run-bound%'"
-                ),
-                "1"
-            );
-            let dispatcher = spawner_named(fixture, "fixture-dispatcher");
-            let receipt = write(fixture, &dispatcher, "record_run", journal_body()).unwrap();
-            assert_eq!(receipt["run_id"], "run-finished");
-            assert_eq!(receipt["phase"], "finished");
-            assert_eq!(
-                fixture.text_of("SELECT run_ids FROM items WHERE key='demo:LAMPS'"),
-                r#"["run-finished"]"#
-            );
-            let item = fixture.show(KEY);
-            assert_eq!(item["claimed_by"], "fixture-spawner");
-            assert_eq!(item["epoch"], epoch);
-            assert_eq!(item["state"], "claimed");
-        },
-    );
-}
-
-/// Replay the real completion handler twice with Keeper's HTTP status at the transport boundary.
-fn completion_delivery(fixture: &Fixture<'_>, status: u16) -> (u64, Option<String>) {
-    use pg_worker_core::run::record_io::atomic_write_private;
-    let py = fixture.py;
-    let state = tempfile::tempdir().unwrap();
-    let directory = state.path().join("runs/run-finished");
-    std::fs::create_dir_all(&directory).unwrap();
-    for name in [
-        "parent.delivered",
-        "session.delivered",
-        "parent.hook.delivered",
-        "keeper.hook.delivered",
-    ] {
-        atomic_write_private(&directory.join(name), b"delivered\n").unwrap();
-    }
-    let token = state.path().join("token");
-    atomic_write_private(&token, b"fixture-token").unwrap();
-    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
-    let url = py.text("http://127.0.0.1").unwrap();
-    let none = py.module("builtins").unwrap().attr("None").unwrap();
-    let error = py
-        .module("urllib.error")
-        .unwrap()
-        .attr("HTTPError")
-        .unwrap()
-        .call(
-            &[
-                &url,
-                &py.json(&status).unwrap(),
-                &py.text("fixture refusal").unwrap(),
-                &none,
-                &none,
-            ],
-            &[],
-        )
-        .unwrap();
-    let opener = mock.call(&[], &[]).unwrap();
-    let open = mock.call(&[], &[("side_effect", &error)]).unwrap();
-    opener.set("open", &open).unwrap();
-    let network = py.module("urllib.request").unwrap();
-    let original = network.attr("build_opener").unwrap();
-    let factory = mock.call(&[], &[("return_value", &opener)]).unwrap();
-    network.set("build_opener", &factory).unwrap();
-    let sink = py
-        .module("plangraph.spawner.notify")
-        .unwrap()
-        .attr("KeeperSink")
-        .unwrap()
-        .call(&[&url, &py.text(token.to_str().unwrap()).unwrap()], &[])
-        .unwrap();
-    let service = py
-        .module("plangraph.spawner.runner")
-        .unwrap()
-        .attr("spawn_service")
-        .unwrap()
-        .call(
-            &[],
-            &[
-                ("keeper_sink", &sink),
-                ("state", &py.text(state.path().to_str().unwrap()).unwrap()),
-            ],
-        )
-        .unwrap();
-    let record = py.json(&json!({"run_id":"run-finished","status":"completed","ended":1,
-        "role":"implement","completion":{"run_id":"run-finished","event":"DONE","item":KEY,"rc":0}})).unwrap();
-    let save = service.attr("_save").unwrap();
-    for _ in 0..2 {
-        save.call(&[&record], &[("retry", &py.json(&true).unwrap())])
-            .unwrap();
-    }
-    network.set("build_opener", &original).unwrap();
-    (
-        open.attr("call_count").unwrap().decode_json().unwrap(),
-        std::fs::read_to_string(directory.join("keeper.delivered")).ok(),
+        "spawner_login_records_completion_of_a_run_bound_claim",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    let login = spawner(&fixture);
+    let epoch = claim(&fixture, &login);
+    let receipt = write(
+        &fixture,
+        &login,
+        "record_run",
+        json!({"key":KEY,"run":{"run_id":FIRST,"phase":"finished","rc":0}}),
     )
+    .unwrap();
+    assert_eq!(receipt["run_id"], FIRST);
+    assert_eq!(receipt["phase"], "finished");
+    assert_eq!(
+        fixture.text_of("SELECT run_ids FROM items WHERE key='demo:LAMPS'"),
+        format!(r#"["{FIRST}"]"#)
+    );
+    let item = fixture.show(KEY);
+    assert_eq!(item["claimed_by"], "fixture-spawner");
+    assert_eq!(item["epoch"], epoch);
+    assert_eq!(item["state"], "claimed");
 }
