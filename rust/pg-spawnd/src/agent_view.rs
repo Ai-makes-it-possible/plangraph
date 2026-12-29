@@ -150,8 +150,8 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let measurement = super::agent_view_measure::start(&state, private || writing);
     let sessions = super::agent_view_harness::start(&home, now as i64);
     let running = super::agent_view_processes::running(&home);
-    let (local, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
-    let mut hosts = vec![local];
+    let (own, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
+    let mut hosts = vec![own];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {
