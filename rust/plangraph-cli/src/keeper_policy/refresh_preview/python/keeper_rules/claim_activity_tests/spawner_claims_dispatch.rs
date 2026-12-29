@@ -90,6 +90,7 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
     let epoch = &grant[0]["epoch"];
     assert!(epoch.as_u64().unwrap() > old["epoch"].as_u64().unwrap());
     let mut journal = json!({"key":KEY,"run":{"run_id":SECOND,"phase":"finished","rc":0}});
+    journal["run"]["writer"] = json!({"model":"codex"});
     let before = snapshot(fixture);
     assert_eq!(send("record_run", &journal).unwrap_err(), JOURNAL_CONFLICT);
     assert_eq!(snapshot(fixture), before);

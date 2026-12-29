@@ -16,6 +16,7 @@ pub(super) static JOURNAL_ITEM: MethodDef = method(c"native_spawner_journal_item
 struct Journal {
     principal: String,
     run_id: Option<String>,
+    input: Raw,
 }
 
 thread_local! {
@@ -71,11 +72,45 @@ unsafe extern "C" fn record_run(original: Raw, args: Raw) -> Raw {
         let previous = JOURNAL.replace(Some(Journal {
             principal: py.decode(&principal.attr("name")?)?,
             run_id,
+            input: run.value,
         }));
         let reply = original.forward_preserving_error(&args, || Ok(()));
         JOURNAL.replace(previous);
         reply
     })
+}
+
+impl Journal {
+    /// Allow completion metadata and review facts from a run other than the bound run.
+    fn allows_foreign_run(&self, py: &Python) -> Result<bool> {
+        // The outer record_run callback holds the input through both item checks.
+        unsafe { (py.0.incref)(self.input) };
+        let input = py.object(self.input, "journal run input")?;
+        let runs = py.module("plangraph.keeper.store_runs")?;
+        let refused = runs.attr("Refused")?;
+        let Some(run) = runs
+            .attr("normalise_run")?
+            .call_preserving_error(&[&input], || Ok(()))?
+        else {
+            if py.clear_if(&refused) {
+                return Ok(false);
+            }
+            return Err("Keeper could not normalize the journal run".into());
+        };
+
+        let builtins = py.module("builtins")?;
+        let fields: Vec<String> = builtins.method("list", &[&run])?.decode_json()?;
+        for field in fields {
+            match field.as_str() {
+                "run_id" | "phase" | "rc" | "item_key" | "seats" => {}
+                "writer"
+                    if run.method("get", &[&py.text("writer")?])?.value
+                        == builtins.attr("None")?.value => {}
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
+    }
 }
 
 /// Check a holder's stored binding before duplicate detection and inside the write transaction.
@@ -90,15 +125,21 @@ unsafe extern "C" fn journal_item(original: Raw, args: Raw) -> Raw {
                     let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
                         return Ok(None);
                     };
-                    if binding.is_some_and(|binding| {
-                        let run = binding.run_at(claim.epoch);
-                        run.is_none() || run != journal.run_id.as_deref()
-                    }) {
-                        return refused(
-                            py,
-                            "conflict",
-                            &format!("{}: run_id does not own this claim epoch", claim.key),
-                        );
+                    if let Some(binding) = binding {
+                        let allowed = match binding.run_at(claim.epoch) {
+                            Some(run) => {
+                                journal.run_id.as_deref() == Some(run)
+                                    || journal.allows_foreign_run(py)?
+                            }
+                            None => false,
+                        };
+                        if !allowed {
+                            return refused(
+                                py,
+                                "conflict",
+                                &format!("{}: run_id does not own this claim epoch", claim.key),
+                            );
+                        }
                     }
                 }
             }

@@ -63,6 +63,9 @@ The claim activity hooks (`claim_activity.rs` and `claim_activity/bindings.rs`)
 also select that suite. So do the native batch claim and lease paths in
 `pg-spawnd` (`batch_launch_claim.rs`, `batch_claim_services.rs`,
 `batch_claim_watch.rs`, and `native_batch_services.rs`).
+The selector also covers the PostgreSQL spawner lease fixtures, the native
+Keeper client entry point and its lease wiring, and the saved admission format
+in `worker-core/src/run/chain_record.rs`.
 
 The run summary lists suite jobs left outside the pull request selection.
 

@@ -108,7 +108,7 @@ pub(super) fn example_input(path: &str) -> bool {
         )
 }
 
-/// Whether the path changes the Keeper batch graph, its hook, or the PostgreSQL tests that run it.
+/// Whether a change affects the Keeper batch graph or lease lifecycle on PostgreSQL.
 fn keeper_batch_input(path: &str) -> bool {
     [
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph/",
@@ -120,17 +120,26 @@ fn keeper_batch_input(path: &str) -> bool {
     .any(|prefix| path.starts_with(prefix))
         || matches!(
             path,
-            "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
+            "rust/plangraph-cli/src/keeper_policy/refresh_preview.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity/bindings.rs"
                 | "rust/pg-spawnd/src/batch_launch_claim.rs"
+                | "rust/pg-spawnd/src/batch_launch_claim_postgres_tests.rs"
                 | "rust/pg-spawnd/src/batch_claim_watch.rs"
                 | "rust/pg-spawnd/src/batch_claim_services.rs"
                 | "rust/pg-spawnd/src/lane_keeper.rs"
                 | "rust/pg-spawnd/src/native_batch_services.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims_dispatch.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/keeper_rules/claim_activity_tests/spawner_claims_regressions.rs"
+                | "rust/plangraph-cli/src/site/keeper_as.rs"
                 | "rust/plangraph-cli/tests/keeper_storage_schema.rs"
+                | "rust/worker-core/src/run/chain_record.rs"
         )
 }
 

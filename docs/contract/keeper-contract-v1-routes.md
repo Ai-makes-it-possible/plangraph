@@ -252,12 +252,12 @@ approval. Restart Keeper to apply a change.
 The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
-This right is limited to batch runs with a saved admission, and fleet sessions
-and ordinary writer cards use their existing claim flow. The batch watcher uses
-the acquiring run ID acknowledged by Keeper. Fresh claims under ordinary logins
-use the configured `pg` client. The PostgreSQL fixture verifies that the watcher
-extends the saved epoch's lease after a restart with issuance disabled and then
-returns it.
+The native batch launcher requires a saved admission to resume a run-bound
+claim. Fleet sessions and ordinary writer cards use their existing claim flow.
+The batch watcher uses the acquiring run ID acknowledged by Keeper. Fresh claims
+under ordinary logins use the configured `pg` client. The PostgreSQL fixture
+verifies that the watcher extends the saved epoch's lease after a restart with
+issuance disabled and then returns it.
 
 For `claim`, `claim_batch`, `heartbeat`, `heartbeat_batch` and `release`,
 the spawner sends a top-level `run_id`. Keeper applies the ordinary project,
@@ -409,12 +409,25 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
-family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. When a spawner holds the item and Keeper has a stored run binding, the
-journal must name the bound run at the current epoch. A different run or a
-binding that cannot establish ownership at that epoch returns an audited
-`409 conflict`, which the completion sink treats as final. Existing journal
-authorization applies to legacy claims and to callers who do not hold the item,
+family,source}, seats:[{model,verdict,run_id}], native_launch_refusal]}}` on a
+`claimed` or `in_review` item.
+
+When the spawner login holds the item and Keeper has stored a run binding,
+Keeper classifies the normalized report. A report carrying any writer fact must
+name the bound run at the current epoch, even if it also reports review seats.
+The `writer` block and `native_launch_refusal` carry writer facts. Unknown run
+fields also require the bound run. A foreign writer report or a binding that
+cannot establish ownership at the current epoch returns an audited
+`409 conflict`. The completion sink treats that conflict as final.
+
+A report with only run metadata and optional seat results follows the existing
+journal behavior for other runs. The run ID, phase, return code and item key
+are metadata, and an empty seat list is accepted. These reports can add run
+citations and update seat models while preserving the claim state, holder,
+epoch, lease, bound run and writer facts. The spawner login can still submit
+review facts from an unrelated run.
+That behavior has its own plan item. The existing authorization applies to claims
+without a stored binding and to calls by a spawner login other than the holder,
 regardless of the issuance setting.
 `200 {key, run_id, phase, writer_model, seat_models, run_ids}` [RecordRun].
 An authorized repeat of the same `(run_id, phase)` returns `{..., duplicate:

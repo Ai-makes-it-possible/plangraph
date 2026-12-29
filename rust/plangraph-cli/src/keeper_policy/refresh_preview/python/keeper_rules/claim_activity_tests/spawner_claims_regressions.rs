@@ -700,17 +700,35 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     super::start_spawner_claims(&py);
     let login = spawner(&fixture);
     let epoch = claim(&fixture, &login);
-    let send = |principal, run| write(&fixture, principal, "record_run", journal_body(run));
+    let send = |principal, body| write(&fixture, principal, "record_run", body);
+    let mut writer = journal_body(SECOND);
+    writer["run"]["writer"] = json!({"model":"codex"});
+    let mut mixed = review_journal_body();
+    mixed["run"]["writer"] = writer["run"]["writer"].clone();
+    let mut refusal = journal_body(SECOND);
+    refusal["run"]["rc"] = json!(1);
+    let completion = refusal.clone();
+    refusal["run"]["native_launch_refusal"] = json!("fixture launch refusal");
+    let mut unknown = journal_body(SECOND);
+    unknown["run"]["extra"] = json!("fixture");
     let before = snapshot(&fixture);
-    assert!(send(&login, SECOND).unwrap_err().starts_with("conflict:"));
-    assert_eq!(snapshot(&fixture), before);
+    for body in [writer.clone(), mixed.clone(), refusal.clone(), unknown] {
+        assert_eq!(
+            send(&login, body.clone()).unwrap_err(),
+            "conflict: demo:LAMPS: run_id does not own this claim epoch",
+            "{body}"
+        );
+        assert_eq!(snapshot(&fixture), before);
+    }
     assert_eq!(
         fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
-        "1"
+        "4"
     );
-    let receipt = send(&login, FIRST).unwrap();
+    writer["run"]["run_id"] = json!(FIRST);
+    let receipt = send(&login, writer).unwrap();
     assert_eq!(receipt["run_id"], FIRST);
     assert_eq!(receipt["phase"], "finished");
+    assert_eq!(receipt["writer_model"], "codex");
     assert_eq!(
         fixture.text_of("SELECT run_ids FROM items WHERE key='demo:LAMPS'"),
         format!(r#"["{FIRST}"]"#)
@@ -720,6 +738,160 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     assert_eq!(item["epoch"], epoch);
     assert_eq!(item["state"], "claimed");
     let other = spawner_named(&fixture, "fixture-other-spawner");
-    assert_eq!(send(&other, SECOND).unwrap()["run_id"], SECOND);
-    assert!(send(&login, SECOND).unwrap_err().starts_with("conflict:"));
+    assert_eq!(send(&other, completion).unwrap()["run_id"], SECOND);
+    let before = snapshot(&fixture);
+    assert!(send(&login, mixed).unwrap_err().starts_with("conflict:"));
+    assert!(send(&login, refusal).unwrap_err().starts_with("conflict:"));
+    assert_eq!(snapshot(&fixture), before);
+    assert_eq!(
+        fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
+        "6"
+    );
+}
+
+/// A review report includes seat results and their cited run IDs.
+fn review_journal_body() -> Value {
+    let mut body = journal_body(SECOND);
+    body["run"]["writer"] = Value::Null;
+    body["run"]["seats"] = json!([{"model":"opus","verdict":"pass","run_id":"run-seat"}]);
+    body
+}
+
+/// Record the same report through the main Store and through a live bound claim.
+fn bound_journal(test: &str, body: Value, check: impl FnOnce(Value, Value)) {
+    let Some(py) = super::interpreter_for(module_path!(), test) else {
+        return;
+    };
+    let main = Fixture::unbound(&py);
+    let legacy_login = spawner(&main);
+    main.call("claim", "lead", &[json!(KEY)]).unwrap();
+    let mut writer = journal_body(FIRST);
+    writer["run"]["writer"] = json!({"model":"codex","family":"openai","source":"fixture"});
+    let record = |fixture: &Fixture<'_>, login: &Object<'_>, body: Value| {
+        write(fixture, login, "record_run", body).unwrap()
+    };
+    record(&main, &legacy_login, writer.clone());
+    let expected = record(&main, &legacy_login, body.clone());
+    let duplicate = record(&main, &legacy_login, body.clone());
+    let main_events = snapshot(&main).1;
+    let main_event = main_events.as_array().unwrap().last().unwrap();
+
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    let login = spawner(&fixture);
+    claim(&fixture, &login);
+    record(&fixture, &login, writer);
+    let before = fixture.show(KEY);
+    let before_events = snapshot(&fixture).1;
+    assert_eq!(record(&fixture, &login, body.clone()), expected);
+    assert_eq!(record(&fixture, &login, body.clone()), duplicate);
+
+    let after_events = snapshot(&fixture).1;
+    let before_events = before_events.as_array().unwrap();
+    let after_events = after_events.as_array().unwrap();
+    assert_eq!(after_events.len(), before_events.len() + 1);
+    assert_eq!(&after_events[..before_events.len()], before_events);
+    let event = after_events.last().unwrap();
+    assert_eq!(event["type"], "run_recorded");
+    assert_eq!(event["payload"], main_event["payload"]);
+    let payload: Value = serde_json::from_str(event["payload"].as_str().unwrap()).unwrap();
+    assert_eq!(payload["run_id"], SECOND);
+    assert_eq!(payload["seats"], body["run"]["seats"]);
+    check(before, fixture.show(KEY));
+}
+
+/// A review completion uses the exact payload sent by KeeperSink.deliver.
+#[test]
+fn spawner_login_bound_review_accepts_completion_sink_payload() {
+    let mut completion = journal_body(SECOND);
+    completion["run"]["rc"] = json!(1);
+    bound_journal(
+        "spawner_login_bound_review_accepts_completion_sink_payload",
+        completion,
+        |before, after| {
+            assert_eq!(before["state"], "claimed");
+            assert_eq!(before["claimed_by"], "fixture-spawner");
+            assert_eq!(before["claim_run_id"], FIRST);
+            assert_eq!(before["writer_model"], "codex");
+            for field in [
+                "state",
+                "claimed_by",
+                "epoch",
+                "lease_until",
+                "claim_run_id",
+                "writer_model",
+            ] {
+                assert_eq!(after[field], before[field], "{field}");
+            }
+            assert_eq!(before["run_ids"], json!([FIRST]));
+            assert_eq!(after["run_ids"], json!([FIRST, SECOND]));
+        },
+    );
+}
+
+/// A completion can include the item key and an empty seat list.
+#[test]
+fn spawner_login_bound_review_accepts_empty_seats() {
+    let mut body = journal_body(SECOND);
+    body["run"]["item_key"] = json!(KEY);
+    body["run"]["seats"] = json!([]);
+    bound_journal(
+        "spawner_login_bound_review_accepts_empty_seats",
+        body,
+        |before, after| {
+            assert_eq!(after["writer_model"], before["writer_model"]);
+            assert_eq!(after["run_ids"], json!([FIRST, SECOND]));
+            assert_eq!(after["seat_models"], json!([]));
+        },
+    );
+}
+
+/// A foreign review receives the ordinary reply and leaves the lease untouched.
+#[test]
+fn spawner_login_bound_review_preserves_lease() {
+    bound_journal(
+        "spawner_login_bound_review_preserves_lease",
+        review_journal_body(),
+        |before, after| {
+            assert_eq!(before["state"], "claimed");
+            assert_eq!(before["claimed_by"], "fixture-spawner");
+            assert!(before["epoch"].is_u64());
+            assert!(before["lease_until"].is_string());
+            for field in ["state", "claimed_by", "epoch", "lease_until"] {
+                assert_eq!(after[field], before[field], "{field}");
+            }
+        },
+    );
+}
+
+/// A foreign review preserves the run identified by the acquiring event.
+#[test]
+fn spawner_login_bound_review_preserves_binding() {
+    bound_journal(
+        "spawner_login_bound_review_preserves_binding",
+        review_journal_body(),
+        |before, after| {
+            assert_eq!(before["claim_run_id"], FIRST);
+            assert_eq!(after["claim_run_id"], FIRST);
+        },
+    );
+}
+
+/// A foreign review adds review facts without altering the cached writer model.
+#[test]
+fn spawner_login_bound_review_preserves_writer_facts() {
+    bound_journal(
+        "spawner_login_bound_review_preserves_writer_facts",
+        review_journal_body(),
+        |before, after| {
+            assert_eq!(before["writer_model"], "codex");
+            assert_eq!(after["writer_model"], before["writer_model"]);
+            assert_eq!(before["run_ids"], json!([FIRST]));
+            assert_eq!(after["run_ids"], json!([FIRST, SECOND, "run-seat"]));
+            assert_eq!(
+                after["seat_models"],
+                json!([{"model":"opus","verdict":"pass"}])
+            );
+        },
+    );
 }

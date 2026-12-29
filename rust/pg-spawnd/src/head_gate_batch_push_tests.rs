@@ -7,6 +7,13 @@ use pg_worker_core::{
 use serde_json::json;
 use std::fs;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaimLoss {
+    LeaseBeforePush,
+    LeaseBeforeDraft,
+    RunBeforePush,
+}
+
 /// The positive path publishes the accepted head and its receipt together.
 #[test]
 fn accepted_review_reaches_the_lane_push() {
@@ -21,17 +28,26 @@ fn writer_provenance_batch_push_refuses_before_transport() {
     }
 }
 
+/// Check the lease again before pushing the head and before opening the draft.
 #[test]
 fn losing_the_claim_at_publication_stops_the_batch() {
     if super::lifecycle_tests::isolate_keeper_fixture() {
         return;
     }
-    try_publication(false, Some("ls-remote"));
-    try_publication(false, Some("pr-view"));
+    try_publication(false, Some(ClaimLoss::LeaseBeforePush));
+    try_publication(false, Some(ClaimLoss::LeaseBeforeDraft));
+}
+
+/// A different live run prevents publication even if the holder, epoch and lease still match.
+#[test]
+fn losing_the_bound_run_at_publication_stops_the_batch() {
+    if !super::lifecycle_tests::isolate_keeper_fixture() {
+        try_publication(false, Some(ClaimLoss::RunBeforePush));
+    }
 }
 
 /// Drive the same accepted Actions boundary with and without a protected policy refusal.
-fn try_publication(refuse: bool, lose_claim: Option<&str>) {
+fn try_publication(refuse: bool, lose_claim: Option<ClaimLoss>) {
     let (root, run, tools) = fixture();
     let repo = root.path().join("repo");
     let brief = root.path().join("brief.md");
@@ -85,6 +101,7 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
         Some(node("accept_review_stand_in")),
     );
     let mut services = services(root.path(), &run, &tools, &base);
+    let run_bound = lose_claim == Some(ClaimLoss::RunBeforePush);
     if lose_claim.is_some() {
         use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
         services.claim_path = run.join("chain/admission.json");
@@ -109,7 +126,7 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
                     claimant: "fixture-holder".into(),
                     epochs: [(items[0].clone(), 7)].into(),
                     launch_claimed: Some(items.iter().cloned().collect()),
-                    run_bound: false,
+                    run_bound,
                     implicit_launch: None,
                     branch: "refs/heads/lane/fixture".into(),
                     base_commit: base.clone(),
@@ -119,14 +136,20 @@ fn try_publication(refuse: bool, lose_claim: Option<&str>) {
             },
         )
         .unwrap();
-        write_private_executable(
-            tools.join("curl"),
+        let live_reply = if run_bound {
+            r#"#!/bin/sh
+run=run-fixture
+test ! -e "${0%/*}/pg.ended" || run=run-replaced
+printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch":7,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":"%s"}\n' "$run"
+"#
+        } else {
             r#"#!/bin/sh
 lease=2099-01-01T00:00:00Z
 test ! -e "${0%/*}/pg.ended" || lease=2000-01-01T00:00:00Z
 printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch":7,"lease_until":"%s"}\n' "$lease"
-"#,
-        );
+"#
+        };
+        write_private_executable(tools.join("curl"), live_reply);
     }
     let mut actions = Actions::new(
         host(root.path(), &run, &repo, &tools),
@@ -151,7 +174,7 @@ printf '{"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder","epoch
     assert_progress(&run, "reviewed", &head);
     if refuse || lose_claim.is_some() {
         match lose_claim {
-            Some("ls-remote") => {
+            Some(ClaimLoss::LeaseBeforePush | ClaimLoss::RunBeforePush) => {
                 write_private_executable(
                     tools.join("git"),
                     r#"#!/bin/sh
@@ -160,7 +183,7 @@ PATH=/usr/bin:/bin exec git "$@"
 "#,
                 );
             }
-            Some("pr-view") => write_private_executable(
+            Some(ClaimLoss::LeaseBeforeDraft) => write_private_executable(
                 tools.join("gh"),
                 r#"#!/bin/sh
 case "$2" in
@@ -169,7 +192,7 @@ create) touch "$0.called"; exit 1;;
 esac
 "#,
             ),
-            _ => {}
+            None => {}
         }
         use pg_spawnd::{
             step_runner::{Inputs, Limits, Outcome, Runner},
@@ -216,6 +239,8 @@ esac
         let outcome = runner.run(&mut actions, &mut sink, &mut || 10);
         let reason = if refuse {
             "missing Writer trailer"
+        } else if run_bound {
+            "Keeper claim on demo:ONE: run differs from the recorded grant"
         } else {
             "claim on demo:ONE"
         };
@@ -230,7 +255,11 @@ esac
             &root.path().join("origin.git"),
             &["for-each-ref", "refs/heads/lane/fixture", "refs/notes/"],
         );
-        assert_eq!(refs.is_empty(), lose_claim != Some("pr-view"), "{refs}");
+        assert_eq!(
+            refs.is_empty(),
+            lose_claim != Some(ClaimLoss::LeaseBeforeDraft),
+            "{refs}"
+        );
         assert!(!tools.join("gh.called").exists());
         assert_progress(&run, "reviewed", &head);
         return;
