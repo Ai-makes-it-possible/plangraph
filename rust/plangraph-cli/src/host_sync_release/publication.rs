@@ -117,7 +117,7 @@ pub(super) fn install_units(
     let plan = unit_plan::prepare(repo, release, host.home, explicit, host.systemd())?;
     let records = units::install(plan, host, snapshot.as_deref_mut())?;
     #[cfg(target_os = "linux")]
-    super::live_services::release::restart(repo, host.home, || {
+    super::live_services::release::restart(host.home, || {
         if let Some(journal) = snapshot {
             journal.capture_owner_web_restart()?;
         }

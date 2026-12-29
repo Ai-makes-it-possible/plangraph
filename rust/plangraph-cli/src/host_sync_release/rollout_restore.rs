@@ -354,7 +354,8 @@ impl Snapshot {
         }
         #[cfg(target_os = "linux")]
         if self.restore_owner_web {
-            super::super::live_services::release::restore(home)?;
+            super::super::live_services::release::restore(home)
+                .map_err(|error| error.to_string())?;
         }
         super::super::projections::refresh(home).map_err(|e| e.to_string())?;
         Ok(())

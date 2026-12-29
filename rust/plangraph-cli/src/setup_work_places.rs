@@ -2,6 +2,7 @@
 use super::{apply, Entry, Mode};
 use crate::site::config::{expand, SiteConfig, WorkPlaces};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     env,
     ffi::OsStr,
     fs, io,
@@ -13,6 +14,7 @@ const SETTINGS: &str = ".config/plangraph/hand-writer-reaper.env";
 const CLONES: &str = "PLANGRAPH_HAND_WRITER_ROOT";
 const BUILD: &str = "PLANGRAPH_CARGO_TARGET_DIR";
 const CLEANER: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+const KEYS: [&str; 3] = [CLONES, BUILD, CLEANER];
 
 /// Apply configured site roots, or report each unset or unusable setting on this computer.
 pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>) {
@@ -50,7 +52,15 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
             return (2, rows);
         }
     };
+    let consumers = match consumer_settings(home, &settings) {
+        Ok(settings) => settings,
+        Err(file) => {
+            report(&mut rows, &file, "unreadable-settings");
+            return (2, rows);
+        }
+    };
     let mut defaults = String::new();
+    let mut additions = Vec::new();
     let mut code = 0;
     let mut safe = true;
     for (key, configured) in [
@@ -76,7 +86,13 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
         let saved = settings.get(key).map(OsStr::new);
         let from_env = env::var_os(key);
         let mut kept = false;
-        for value in [saved, from_env.as_deref()].into_iter().flatten() {
+        let configured_values: BTreeSet<_> = consumers
+            .iter()
+            .filter_map(|settings| settings.get(key).map(OsStr::new))
+            .chain(saved)
+            .chain(from_env.as_deref())
+            .collect();
+        for value in configured_values {
             if expected
                 .as_ref()
                 .is_ok_and(|expected| OsStr::new(expected) == value)
@@ -113,12 +129,15 @@ pub(super) fn run(home: &Path, mode: Mode, selected: bool) -> (i32, Vec<String>)
                     code = 1;
                 }
                 _ => {
-                    if mode == Mode::DryRun {
-                        report(&mut rows, key, "would-add");
-                    }
+                    additions.push(key);
                     defaults.push_str(&format!("{key}={expected}\n"));
                 }
             },
+        }
+    }
+    if safe && mode == Mode::DryRun {
+        for key in additions {
+            report(&mut rows, key, "would-add");
         }
     }
     if safe && mode == Mode::Apply && !defaults.is_empty() {
@@ -193,12 +212,60 @@ fn supported(path: &str) -> bool {
 }
 
 /// Read the same literal assignments used by setup's atomic environment writer.
-fn read_settings(path: &Path) -> Result<std::collections::BTreeMap<String, String>, ()> {
+fn read_settings(path: &Path) -> Result<BTreeMap<String, String>, ()> {
+    crate::env::parse(&read_optional(path)?).map_err(|_| ())
+}
+
+fn read_optional(path: &Path) -> Result<String, ()> {
     match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Default::default()),
         Ok(meta) if meta.is_file() => {}
         _ => return Err(()),
     }
-    let text = fs::read_to_string(path).map_err(|_| ())?;
-    crate::env::parse(&text).map_err(|_| ())
+    fs::read_to_string(path).map_err(|_| ())
+}
+
+/// Follow the shipped unit file order and the interactive build reader's fallback.
+fn consumer_settings(
+    home: &Path,
+    saved: &BTreeMap<String, String>,
+) -> Result<Vec<BTreeMap<String, String>>, String> {
+    use crate::deploy_manifest::scan::environment_files;
+
+    let relevant = |path: &Path| {
+        let text = read_optional(path)?;
+        text.lines()
+            .filter(|line| {
+                line.split_once('=')
+                    .is_some_and(|(key, _)| KEYS.contains(&key.trim()))
+            })
+            .try_fold(BTreeMap::new(), |mut settings, line| {
+                settings.extend(crate::env::parse(line).map_err(|_| ())?);
+                Ok::<_, ()>(settings)
+            })
+    };
+    let config = home.join(".config/plangraph");
+    let cli_path = env::var_os("PLANGRAPH_ENV_FILE")
+        .map_or_else(|| config.join("plangraph.env"), PathBuf::from);
+    let mut cli = relevant(&cli_path).map_err(|_| "plangraph.env".to_owned())?;
+    cli.extend(saved.clone());
+    let mut consumers = vec![cli];
+    for unit in [
+        include_str!("../../../deploy/systemd/pg-spawnd-serve.service"),
+        include_str!("../../../deploy/systemd/plangraph-host-sync.service"),
+        include_str!("../../../deploy/systemd/pg-worktree-sweep.service"),
+        include_str!("../../../deploy/systemd/pg-disk-hygiene.service"),
+        include_str!("../../../deploy/systemd/pg-disk-pressure.service"),
+    ] {
+        let mut effective = BTreeMap::new();
+        for (file, _) in environment_files(unit) {
+            if file == "hand-writer-reaper.env" {
+                effective.extend(saved.clone());
+            } else {
+                effective.extend(relevant(&config.join(file)).map_err(|_| file.to_owned())?);
+            }
+        }
+        consumers.push(effective);
+    }
+    Ok(consumers)
 }

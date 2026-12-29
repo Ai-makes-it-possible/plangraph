@@ -1,6 +1,10 @@
 #![cfg(unix)]
 
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::Path,
+    process::{Command, Output},
+};
 
 #[cfg(target_os = "linux")]
 #[path = "host_sync_release/owner_web.rs"]
@@ -34,18 +38,24 @@ fn previous_installer_activates_next_manifest() {
         .expect("old decoder must reject");
     assert!(error.to_string().contains("unknown field `config_files`"));
     // The runner below uses the real candidate binary and artifact verification.
-    release_install_fixture(true, "");
+    release_install_fixture(true, None);
 }
 
 const FUTURE_UNIT: &str = "name = 'fixture'\nfiles = ['fixture.service']\nhosts = ['all']\nfirst_run = 'fixture starts'\nconfig_files = ['fixture.json']\n";
 
 #[test]
 fn release_install_publishes_only_selected_artifact_records() {
-    release_install_fixture(false, "");
+    release_install_fixture(false, None);
 }
 
+type OwnerWebCheck = fn(&Path, &Path, &Path, &dyn Fn() -> Output, &dyn Fn() -> Output);
+
 /// Drive the direct install fixture with optional candidate CLI staging.
-fn release_install_fixture(candidate: bool, extra_manifest: &str) {
+fn release_install_fixture(candidate: bool, owner_web_check: Option<OwnerWebCheck>) {
+    #[cfg(target_os = "linux")]
+    let extra_manifest = owner_web_check.map_or("", |_| owner_web::MANIFEST);
+    #[cfg(not(target_os = "linux"))]
+    let extra_manifest = "";
     let root = if candidate {
         fs::create_dir_all(env!("CARGO_TARGET_TMPDIR")).unwrap();
         tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
@@ -130,7 +140,10 @@ fn release_install_fixture(candidate: bool, extra_manifest: &str) {
         {
             let release = target.join("release");
             fs::create_dir_all(&release).unwrap();
-            owner_web::write_process_fixture(&release.join("plangraph"));
+            pg_worker_core::executable_test_support::write_executable(
+                release.join("plangraph"),
+                fs::read(std::env::current_exe().unwrap()).unwrap(),
+            );
         }
         pg_worker_core::executable_test_support::write_executable(
             tools.join("systemctl"),
@@ -333,9 +346,10 @@ done
         output.status.success(),
         "Disk quota exceeded indicates a host scratch quota fault: {output:?}"
     );
-    #[cfg(target_os = "linux")]
-    if extra_manifest == owner_web::MANIFEST {
-        owner_web::verify(home, &tools, || run(&[]), || check_release(&head, &[]));
+    if let Some(verify) = owner_web_check {
+        verify(home, &repo, &tools, &|| run(&[]), &|| {
+            check_release(&head, &[])
+        });
         return;
     }
     assert_projections();

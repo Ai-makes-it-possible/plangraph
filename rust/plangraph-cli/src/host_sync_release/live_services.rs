@@ -45,8 +45,9 @@ pub(super) fn sweep(
 ) -> Result<bool, String> {
     let manifest = Manifest::load_from_repo(repo)?;
     let dir = unit_dir(home);
+    let owner = release::check_receipted(home).map_err(|error| error.to_string());
     if !has_shipped_unit_file(&manifest, &dir, false)? {
-        return Ok(false);
+        return owner.map(|()| installed(&dir, release::OWNER_WEB));
     }
     let mut found = Sweep {
         repo,
@@ -60,6 +61,9 @@ pub(super) fn sweep(
         not_live: BTreeMap::new(),
         errors: Vec::new(),
     };
+    if let Err(error) = owner {
+        found.errors.push(error);
+    }
     if !dry_run {
         if let Err(error) = spawnd::resume(home, &found.dir, &found.manifest) {
             found.errors.push(format!("{SPAWND}: {error}"));

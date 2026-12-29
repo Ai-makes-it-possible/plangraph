@@ -78,8 +78,10 @@ when the site file declares work places.
 
 `plangraph setup apply --component work-places` adds the missing settings to
 `~/.config/plangraph/hand-writer-reaper.env` once the directories are present
-and allowed. A different value already supplied by the operator is reported
-and kept. The hand-writer root is also the default scan root for the cleaner.
+and allowed. Setup checks operator values using the environment file order of
+the affected services and reports and keeps different values. Dry-run shows
+proposed additions after the work-place settings pass validation. The
+hand-writer root is also the default scan root for the cleaner.
 
 ## WSL executable interop
 

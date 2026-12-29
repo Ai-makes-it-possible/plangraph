@@ -45,17 +45,37 @@ struct SystemctlUser;
 impl Restarter for SystemctlUser {
     /// Apply a restart selected from the unit's process inventory.
     fn restart(&mut self, unit: &str) -> Result<(), String> {
-        restart_unit(unit, "restart")
+        #[cfg(target_os = "linux")]
+        if unit == super::live_services::release::OWNER_WEB {
+            let home = Env::from_process().home.ok_or("HOME is not set")?;
+            return super::live_services::release::restart_requested(&home)
+                .map_err(|error| error.to_string());
+        }
+        let output = std::process::Command::new("systemctl")
+            .args(["--user", "restart", "--", unit])
+            .output()
+            .map_err(|error| format!("systemctl: {error}"))?;
+        restart_result(output)
     }
 }
 
-/// Send the selected restart to the user manager and retain the job's failure detail.
-pub(super) fn restart_unit(unit: &str, action: &str) -> Result<(), String> {
+/// Bound the owner-web stop/start without truncating other units' systemd stop budgets.
+#[cfg(target_os = "linux")]
+pub(super) fn restart_owner_unit(action: &str) -> Result<(), String> {
     let mut command = std::process::Command::new("systemctl");
-    command.args(["--user", action, "--", unit]);
+    command.args([
+        "--user",
+        action,
+        "--",
+        super::live_services::release::OWNER_WEB,
+    ]);
     let output =
         pg_worker_core::host_command::capture(&mut command, std::time::Duration::from_secs(120))
             .map_err(|error| format!("systemctl: {error}"))?;
+    restart_result(output)
+}
+
+fn restart_result(output: std::process::Output) -> Result<(), String> {
     if output.status.success() {
         return Ok(());
     }
