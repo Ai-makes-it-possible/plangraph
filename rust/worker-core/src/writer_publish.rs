@@ -24,7 +24,9 @@ pub const WRITER_RUN_ID: &str = "PG_WRITER_RUN_ID";
 /// A managed hook's private diagnostic for the current writer turn.
 pub const COMMIT_REFUSAL: &str = "PG_WRITER_COMMIT_REFUSAL";
 
-pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/1";
+pub const MANAGED_HOOK_VERSION: &str = "plangraph-managed-writer-hooks/2";
+pub const SCOPE_FENCE: &str = "PG_WRITER_SCOPE_FENCE";
+pub const SCOPE_FENCE_EXE: &str = "PG_WRITER_SCOPE_FENCE_EXE";
 
 /// A declared model is a single launcher-selected token.
 pub fn valid_writer_model(model: &str) -> bool {

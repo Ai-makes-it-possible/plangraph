@@ -10,8 +10,9 @@ use super::{
 };
 use pg_spawnd::{
     batch_steps_cli::Args,
+    lane_keeper::LiveGrant,
     step_runner::StepActions,
-    step_runner_shell::{CommandRunner, ShellConfig, ShellSteps},
+    step_runner_shell::{CommandOutput, CommandRunner, ShellConfig, ShellSteps},
 };
 use pg_worker_core::{
     batch_steps::{
@@ -30,7 +31,7 @@ use std::{
 struct AdmittedTools(String);
 
 impl CommandRunner for AdmittedTools {
-    fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
+    fn run_fenced(&mut self, dir: &Path, argv: &[String], grants: &[LiveGrant]) -> CommandOutput {
         let (program, args) = argv.split_first().ok_or("empty batch command")?;
         let mut cmd = Command::new(program);
         cmd.current_dir(dir)
@@ -40,6 +41,7 @@ impl CommandRunner for AdmittedTools {
             // A batch push holds the control lock: its hook never waits there for a lease.
             .env(pg_worker_core::cargo_lease_wait::BOUND_ENV, "0");
         super::python::apply(&mut cmd, dir, &self.0, true);
+        pg_spawnd::lane_keeper::attach_push_fence(&mut cmd, dir, grants)?;
         let (code, stdout, stderr) = crate::adapter::run_command(cmd, Duration::from_secs(120))
             .map_err(|error| error.into_error_data().message.into_owned())?;
         if code != 0 {
@@ -273,6 +275,8 @@ impl Actions {
     fn activate(&mut self) -> Result<(), String> {
         native_writer::clear_ended(&mut self.record, native_writer::SAVED_REOPEN_FIELDS);
         commands::mark_process(&mut self.record);
+        #[cfg(target_os = "linux")]
+        crate::native_writer_scope_control::activate(&self.host.state, &self.host.record_path)?;
         self.record["batch_steps_file"] = json!(self.steps);
         self.record["base_sha"] = json!(self.services.base);
         self.record["admitted_base_sha"] = self.record["base_sha"].clone();
@@ -468,14 +472,15 @@ impl StepActions for Actions {
         let claim = self.claim.as_ref().ok_or("batch claim unavailable")?;
         let host = &self.host;
         let pushed = self.shell.push_checked(head, stamp, || {
-            crate::native_writer_scope::confirm_publication(
+            let grants = crate::native_writer_scope::publication_grants(
                 &host.record_path,
                 &host.run_id,
-                &host.tool_path,
                 crate::native_writer_scope::PublicationGrants::Batch(
                     services.publication_grants(items, claim)?,
                 ),
-            )
+            )?;
+            pg_spawnd::lane_keeper::confirm_grants(&grants, host.tool_path.as_ref())?;
+            Ok(grants)
         })?;
         stage::reached(&mut self.record, stage::Reached::Pushed, head);
         self.host.save(&self.record)?;

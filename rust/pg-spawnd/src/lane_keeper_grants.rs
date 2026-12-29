@@ -20,21 +20,19 @@ pub struct LiveGrant {
 }
 
 impl LiveGrant {
+    fn uses_configured_client(&self) -> bool {
+        self.claimant.is_none() && self.run_id.is_none()
+    }
+
     /// Match the exact item, holder and epoch against a current claim projection.
     pub fn check_lease(&self, row: &Value) -> Result<(), String> {
-        let holder = row["claimed_by"].as_str().filter(|name| !name.is_empty());
-        let reason = if row["error"] == "not_found" || row["key"] != self.key {
+        let holder = row["claimed_by"].as_str().unwrap_or_default();
+        let epoch = row["epoch"].as_u64().unwrap_or_default();
+        let reason = if row["key"] != self.key {
             "item missing or differs from the recorded grant"
-        } else if row["state"] != "claimed" {
-            "item is no longer claimed"
-        } else if holder.is_none()
-            || self
-                .claimant
-                .as_deref()
-                .is_some_and(|name| Some(name) != holder)
-        {
+        } else if holder.is_empty() || self.claimant.as_deref().unwrap_or(holder) != holder {
             "holder differs from the recorded claimant"
-        } else if self.epoch == 0 || row["epoch"] != self.epoch {
+        } else if epoch == 0 || (self.epoch != 0 || self.run_id.is_some()) && epoch != self.epoch {
             "epoch differs from the recorded grant"
         } else if !leased(row) {
             "lease is missing or expired"
@@ -63,9 +61,13 @@ impl LiveGrant {
 /// Check run bindings and fence a multi-item publication against one final lease snapshot.
 pub fn confirm_grants(grants: &[LiveGrant], tools: &OsStr) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(30);
-    let mut observed = Vec::new();
+    let mut observed = Vec::with_capacity(grants.len());
     for grant in grants {
-        let row = live_claim(&grant.key, tools, Some(deadline))?;
+        let row = if grant.uses_configured_client() {
+            configured(tools, &["show", "--json", &grant.key], deadline)?
+        } else {
+            live_claim(&grant.key, tools, Some(deadline))?
+        };
         grant.check(&row)?;
         observed.push(row);
     }
@@ -79,13 +81,14 @@ pub fn confirm_observed(
     tools: &OsStr,
     deadline: Instant,
 ) -> Result<(), String> {
-    if grants.len() != observed.len() {
-        return Err("Keeper claim observations do not match the saved grants".into());
-    }
     if let [_, _, ..] = grants {
-        let mut curl = Command::new("curl");
-        curl.env("PATH", tools);
-        let snapshot = claim_snapshot_with(curl, deadline)?;
+        let snapshot = if grants.iter().any(LiveGrant::uses_configured_client) {
+            configured(tools, &["snapshot", "--json"], deadline)?
+        } else {
+            let mut curl = Command::new("curl");
+            curl.env("PATH", tools);
+            claim_snapshot_with(curl, deadline)?
+        };
         let rows = snapshot["items"]
             .as_array()
             .ok_or("Keeper claim snapshot missing items")?;
@@ -95,12 +98,11 @@ pub fn confirm_observed(
                 .next()
                 .ok_or_else(|| format!("Keeper claim on {}: item missing", grant.key))?;
             grant.check_lease(row)?;
-            // Keeper records the run at acquisition of the epoch. The snapshot
-            // must still show the holder and revision observed with that binding.
+            // The binding is recorded for the acquisition epoch. Both endpoints
+            // expose that epoch and holder, while only the snapshot has a revision.
             if matching.next().is_some()
                 || row["claimed_by"] != before["claimed_by"]
-                || !row["updated_at"].is_string()
-                || row["updated_at"] != before["updated_at"]
+                || row["epoch"] != before["epoch"]
             {
                 return Err(format!(
                     "Keeper claim on {}: changed during publication",
@@ -110,4 +112,50 @@ pub fn confirm_observed(
         }
     }
     Ok(())
+}
+
+fn configured(tools: &OsStr, args: &[&str], deadline: Instant) -> Result<Value, String> {
+    let output = pg_worker_core::host_command::capture_with_environment_limit_until(
+        Command::new("pg").args(args).env("PATH", tools),
+        deadline,
+        32 * 1024 * 1024,
+    )
+    .map_err(|err| format!("Keeper {}: {err}", args[0]))?;
+    if !output.status.success()
+        || String::from_utf8_lossy(&output.stderr).contains("READ-ONLY fallback")
+    {
+        return Err(format!("Keeper {} refused publication", args[0]));
+    }
+    serde_json::from_slice(&output.stdout).map_err(|err| err.to_string())
+}
+
+/// Carry an already checked roster to the managed hook for its final Keeper read.
+pub fn attach_push_fence(
+    command: &mut Command,
+    repo: &std::path::Path,
+    grants: &[LiveGrant],
+) -> Result<(), String> {
+    use pg_worker_core::writer_publish::{self, SCOPE_FENCE, SCOPE_FENCE_EXE};
+    command.env_remove(SCOPE_FENCE).env_remove(SCOPE_FENCE_EXE);
+    if !grants.is_empty() && writer_publish::is_managed_repository(repo) {
+        writer_publish::verify_managed_hooks(repo)?;
+        command
+            .env(
+                SCOPE_FENCE,
+                serde_json::to_string(grants).map_err(|err| err.to_string())?,
+            )
+            .env(
+                SCOPE_FENCE_EXE,
+                std::env::current_exe().map_err(|err| err.to_string())?,
+            );
+    }
+    Ok(())
+}
+
+/// Run the same live validation after the managed hook's existing checks.
+pub fn confirm_push_fence() -> Result<(), String> {
+    let encoded = std::env::var(pg_worker_core::writer_publish::SCOPE_FENCE)
+        .map_err(|err| err.to_string())?;
+    let grants: Vec<LiveGrant> = serde_json::from_str(&encoded).map_err(|err| err.to_string())?;
+    confirm_grants(&grants, &std::env::var_os("PATH").unwrap_or_default())
 }

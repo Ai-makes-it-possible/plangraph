@@ -10,7 +10,9 @@ use pg_worker_core::host_command;
 use serde_json::{json, Value};
 #[path = "lane_keeper_grants.rs"]
 mod grants;
-pub use grants::{confirm_grants, confirm_observed, LiveGrant};
+pub use grants::{
+    attach_push_fence, confirm_grants, confirm_observed, confirm_push_fence, LiveGrant,
+};
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},

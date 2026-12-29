@@ -55,31 +55,31 @@ pub fn push_with_receipt(
     repo: &Path,
     head: &str,
     target: &str,
-    run: impl FnMut(&[&str]) -> Result<String, String>,
+    mut run: impl FnMut(&[&str]) -> Result<String, String>,
 ) -> Result<(), String> {
-    push_with_receipt_checked(repo, head, target, || Ok(()), run)
+    push_with_receipt_checked(repo, head, target, || Ok(()), |args, _| run(args))
 }
 
 /// Check publication authority after remote lookup and immediately before the Git write.
-pub fn push_with_receipt_checked(
+pub fn push_with_receipt_checked<T>(
     repo: &Path,
     head: &str,
     target: &str,
-    before_write: impl FnOnce() -> Result<(), String>,
-    mut run: impl FnMut(&[&str]) -> Result<String, String>,
+    before_write: impl FnOnce() -> Result<T, String>,
+    mut run: impl FnMut(&[&str], Option<T>) -> Result<String, String>,
 ) -> Result<(), String> {
     let target = branch_ref(target);
     let lane_update = format!("{head}:{target}");
     if !is_lane_target(&target) {
-        before_write()?;
-        return run(&["push", "origin", &lane_update]).map(|_| ());
+        return run(&["push", "origin", &lane_update], Some(before_write()?)).map(|_| ());
     }
     let target = lane_ref(repo, &target)?;
     let receipt = local_green_receipt(repo, head)?;
     let designated = receipt_ref_for(&target);
 
-    let url = push_endpoint(&mut run)?;
-    let advertised = RemoteRefs::read(&url, &target, Some(&designated), &mut run)?;
+    let mut read = |args: &[&str]| run(args, None);
+    let url = push_endpoint(&mut read)?;
+    let advertised = RemoteRefs::read(&url, &target, Some(&designated), &mut read)?;
     if advertised.tip == head {
         // Git omits up-to-date branches from pre-push input. A retry may confirm the same pair,
         // but it cannot replace a receipt by pushing it alone.
@@ -92,14 +92,14 @@ pub fn push_with_receipt_checked(
         };
     }
 
-    before_write()?;
+    let mut grants = Some(before_write()?);
     push_pair(
         &lane_update,
         &designated,
         &receipt,
         &advertised.receipt,
         &[],
-        &mut run,
+        &mut |args| run(args, grants.take()),
     )
     .map(|_| ())
 }

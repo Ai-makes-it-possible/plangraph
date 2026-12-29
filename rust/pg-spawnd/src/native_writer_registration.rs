@@ -221,8 +221,7 @@ fn register_before(
         record["lane_admitted"] = card["lane_admitted"].clone();
         annotate_provenance(&mut record, deadline.work);
         annotate_creator(&mut record, card, state, run);
-        #[cfg(target_os = "linux")]
-        crate::native_writer_scope::bind_launch_parent(state, &mut record);
+        crate::native_writer_scope_control::bind(state, &record)?;
         if request["start"] == true {
             // Main's adapter interprets exit 3 from lane-admit as a place wait.
             // Return the CPU sentence through ordinary refusal and roll back the claim below.

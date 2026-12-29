@@ -87,7 +87,7 @@ fn append_typed(
     let _lock = lockfile::try_lock(&directory.join("steer.lock"))
         .map_err(|e| e.to_string())?
         .ok_or("steer queue busy")?;
-    let record = crate::records::read_record_file(&directory.join("record.json"))
+    let mut record = crate::records::read_record_file(&directory.join("record.json"))
         .map_err(|e| e.into_error_data().message.into_owned())?;
     if record["run_id"] != id
         || record["run_kind"] != "native-codex"
@@ -108,7 +108,8 @@ fn append_typed(
     if messages.len() as u64 >= MAX_MESSAGES {
         return Err("steer queue full".into());
     }
-    let admission = scope::admit(&record, items, decision)?;
+    project_admissions(&directory, &mut record)?;
+    let admission = scope::admit(state, &record, items, decision)?;
     let message_id = messages.len() as u64 + 1;
     messages.push(Message {
         id: message_id,

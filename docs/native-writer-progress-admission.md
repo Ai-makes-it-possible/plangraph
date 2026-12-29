@@ -205,13 +205,18 @@ counts as unanswered as well.
 
 - A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
-- A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds its saved live epoch. For a run-bound claim, the stored run must
-  match the verified local parent. A forwarded launch without that provenance
-  cannot borrow a run-bound grant. The child leaves the parent's claim in place.
-  Scope approvals without a saved epoch require a fresh typed addition before publishing.
+- For run-bound scope, admission pins the owning parent run and epoch in owner-side
+  state outside the writer's writable run directory. The nearest live supervisor
+  supplies parent provenance. A forwarded launch without that provenance cannot
+  borrow a run-bound grant. The configured scope verifier can refuse an addition.
+- Older scope approvals may reuse a live unbound claim of the same launch principal.
+  On resume an open key may be claimed by the writer. A borrowed claim stays with
+  its parent. Run-bound scope requires the exact saved run and epoch at reuse.
+- The managed pre-push hook runs `pg-spawnd native-scope-fence` after its existing
+  checks. The owner passes the grants for that push and the fence reads them live
+  before Git sends refs.
 - A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
+  back and claims anew. A lapsed run-bound parent or launcher grant refuses.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command

@@ -11,10 +11,10 @@ pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
 }
 impl Services {
     /// Project an admitted batch grant into the shared live Keeper fence.
-    pub(super) fn live_grant(&self, claimant: &str, grant: &Grant) -> LiveGrant {
+    pub(super) fn live_grant(&self, claimant: Option<&str>, grant: &Grant) -> LiveGrant {
         LiveGrant {
             key: grant.key.clone(),
-            claimant: Some(claimant.into()),
+            claimant: claimant.map(str::to_owned),
             epoch: grant.epoch,
             run_id: grant.run_bound.then(|| self.run_id.clone()),
             allow_legacy: false,
@@ -54,7 +54,7 @@ impl Services {
         deadline: Option<Instant>,
     ) -> Result<(), String> {
         let row = live_claim(&grant.key, &self.tool_path, deadline)?;
-        self.live_grant(claimant, grant).check(&row)
+        self.live_grant(Some(claimant), grant).check(&row)
     }
 
     /// Read the revisions from a live snapshot and confirm bound runs through the item endpoint.
@@ -83,7 +83,7 @@ impl Services {
                     .iter()
                     .find(|row| row["key"] == *key)
                     .ok_or_else(|| format!("Keeper claim on {key}: item missing"))?;
-                self.live_grant(claimant, grant).check_lease(row)?;
+                self.live_grant(Some(claimant), grant).check_lease(row)?;
                 if grant.run_bound {
                     self.confirm_grant(claimant, grant, Some(deadline))?;
                 }
@@ -126,24 +126,21 @@ impl Services {
         items: &[String],
         claim: &Claim,
     ) -> Result<Vec<LiveGrant>, String> {
-        Ok(self
-            .checked_admission(items, claim)?
-            .map_or_else(Vec::new, |(claimant, grants)| {
-                grants
-                    .iter()
-                    .map(|grant| self.live_grant(&claimant, grant))
-                    .collect()
-            }))
+        let (claimant, grants) = self.checked_receipt(items, claim)?;
+        Ok(grants
+            .iter()
+            .map(|grant| self.live_grant(claimant.as_deref(), grant))
+            .collect())
     }
 
     /// Check receipt identity before exposing any of its saved epochs.
-    pub(super) fn checked_admission(
+    pub(super) fn checked_receipt(
         &self,
         items: &[String],
         claim: &Claim,
-    ) -> Result<Option<(String, Vec<Grant>)>, String> {
+    ) -> Result<(Option<String>, Vec<Grant>), String> {
         let Some(admission) = self.read_admission()? else {
-            return Ok(None);
+            return Ok((None, self.checked_standalone(items, claim)?));
         };
         if admission.common.state != "admitted" {
             return Err("launcher claim has been released".into());
@@ -152,7 +149,7 @@ impl Services {
         if claim.claim != Self::claim_digest(&grants)?.claim {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
-        Ok(Some((admission.detail.claimant, grants)))
+        Ok((Some(admission.detail.claimant), grants))
     }
 
     /// Reorder saved epochs to the exact roster expected by Keeper's batch replies.

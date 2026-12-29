@@ -342,6 +342,9 @@ pub(crate) fn execute(
             result => result,
         };
     }
+    if verb.as_deref() == Some("native-scope-fence") {
+        return pg_spawnd::lane_keeper::confirm_push_fence();
+    }
     if verb.as_deref() == Some("writer-stop") {
         return crate::writer_control::stop_cli(rest);
     }

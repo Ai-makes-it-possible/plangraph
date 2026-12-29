@@ -466,3 +466,7 @@ marked `plangraph-lane-delete=app`, when the record holds that ref and SHA and
 `refs/plangraph/restore/<sha>` pins the commit. The hook calls `plangraph` from `PATH`; the delete
 door puts the directory of its own binary first and hands a relative `PLANGRAPH_SITE_CONFIG` on as an
 absolute path.
+
+Managed scope pushes carry the supervisor's Keeper grants into pre-push. After
+the installed policy and custom hooks succeed, the managed hook asks the
+supervisor executable to verify the grants live before Git sends refs.

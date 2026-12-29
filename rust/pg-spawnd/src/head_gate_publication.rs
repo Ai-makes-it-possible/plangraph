@@ -124,16 +124,22 @@ impl Host {
             head,
             target,
             || {
-                crate::native_writer_scope::confirm_publication(
+                let grants = crate::native_writer_scope::publication_grants(
                     &self.record_path,
                     &self.run_id,
-                    &self.tool_path,
                     crate::native_writer_scope::PublicationGrants::Ordinary { lane },
-                )
+                )?;
+                pg_spawnd::lane_keeper::confirm_grants(&grants, self.tool_path.as_ref())?;
+                Ok(grants)
             },
-            |args| {
+            |args, grants| {
                 let mut command = self.command("git");
                 self.apply_cargo_target(&mut command)?;
+                pg_spawnd::lane_keeper::attach_push_fence(
+                    &mut command,
+                    &self.cwd,
+                    &grants.unwrap_or_default(),
+                )?;
                 output(
                     command
                         .arg("-C")

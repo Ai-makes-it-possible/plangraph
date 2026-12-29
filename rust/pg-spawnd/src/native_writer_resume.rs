@@ -134,11 +134,16 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
             ));
         }
     }
+    let steer = pg_worker_core::lockfile::try_lock(&directory.join("steer.lock"))
+        .map_err(|e| e.to_string())?
+        .ok_or("steer queue busy")?;
+    crate::native_steer::project_admissions(&directory, &mut record)?;
     let prompt = match &mode {
         ResumeMode::PromptFile(path) => read_prompt(path)?,
         #[cfg(unix)]
         ResumeMode::Request(request, _) => {
             match crate::native_writer_scope::admit(
+                state,
                 &record,
                 &request.add_items,
                 request.decision.as_deref(),
@@ -195,7 +200,10 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
         )?
     };
     mark_process(&mut record);
+    #[cfg(target_os = "linux")]
+    crate::native_writer_scope_control::activate(state, &host.record_path)?;
     host.save(&record)?;
+    drop(steer);
     #[cfg(unix)]
     mode.acknowledge(&record);
     let ended = if recheck {

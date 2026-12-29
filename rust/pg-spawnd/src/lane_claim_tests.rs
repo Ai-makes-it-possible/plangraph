@@ -229,12 +229,16 @@ fn a_parent_claim_admits_only_its_own_key_while_it_is_held_and_leased() {
     assert!(take_as("fixture-other").is_err());
     rows.lock().unwrap().1.insert("demo:K".into());
     assert!(take_as("fixture-parent").is_err());
-    // A typed grant cannot make the child acquire a replacement for the parent.
+    // The legacy path can borrow the parent's next epoch and can claim an open key.
     rows.lock().unwrap().0.get_mut("demo:K").unwrap().0 = false;
-    assert!(take_as("fixture-parent").is_err());
-    assert!(!claimed(&rows, "demo:K"));
-    let (claims, _) = fresh(host(&rows, "fixture-a"), &["demo:K"]).unwrap();
-    assert_eq!(claims.epochs().get("demo:K"), Some(&2));
+    fresh(host(&rows, "fixture-parent"), &["demo:K"])
+        .unwrap()
+        .0
+        .keep();
+    assert!(take_as("fixture-parent").unwrap().0.epochs().is_empty());
+    rows.lock().unwrap().0.get_mut("demo:K").unwrap().0 = false;
+    let (claims, _) = take_as("fixture-parent").unwrap();
+    assert_eq!(claims.epochs().get("demo:K"), Some(&3));
 }
 
 #[test]

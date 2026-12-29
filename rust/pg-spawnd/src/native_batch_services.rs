@@ -460,16 +460,23 @@ impl Services {
 
     /// Check an admitted lease or renew the epochs of a standalone batch claim.
     pub(super) fn renew(&self, items: &[String], claim: &Claim) -> Result<(), String> {
-        if let Some((claimant, grants)) = self.checked_admission(items, claim)? {
-            return self.confirm(&claimant, &grants);
+        let (claimant, grants) = self.checked_receipt(items, claim)?;
+        match claimant {
+            Some(claimant) => self.confirm(&claimant, &grants),
+            None => self.verify(items, &grants),
         }
+    }
+
+    fn checked_standalone(&self, items: &[String], claim: &Claim) -> Result<Vec<Grant>, String> {
         let Some(ClaimRecord::Held { grants }) = self.read_claim()? else {
             return Err("saved batch claim unavailable".into());
         };
-        if claim.claim != Self::claim_digest(&grants)?.claim {
+        if claim.claim != Self::claim_digest(&grants)?.claim
+            || !grants.iter().map(|grant| &grant.key).eq(items)
+        {
             return Err("saved epoch receipt differs from the batch claim".into());
         }
-        self.verify(items, &grants)
+        Ok(grants)
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {

@@ -291,7 +291,18 @@ pub(super) fn push() -> Result<i32> {
     if let Some(preparation) = &prepared {
         legacy.env(MANAGED_POLICY, preparation.record());
     }
-    replay(&mut legacy, &input)
+    let code = replay(&mut legacy, &input)?;
+    if code == 0 && std::env::var_os(writer_publish::SCOPE_FENCE).is_some() {
+        let program = std::env::var_os(writer_publish::SCOPE_FENCE_EXE)
+            .filter(|program| Path::new(program).is_absolute())
+            .ok_or("writer scope fence is missing its supervisor executable")?;
+        return Ok(Command::new(program)
+            .arg("native-scope-fence")
+            .status()?
+            .code()
+            .unwrap_or(1));
+    }
+    Ok(code)
 }
 
 /// Match the legacy hook's Cargo bin lookup for non-login shells.

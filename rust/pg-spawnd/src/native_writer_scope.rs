@@ -1,5 +1,6 @@
 //! Authorize and retain typed additions to a native writer's admitted items.
-use pg_spawnd::lane_keeper::{confirm_grants, confirm_observed, live_claim, LiveGrant};
+use crate::native_writer_scope_control::Binding;
+use pg_spawnd::lane_keeper::{confirm_observed, live_claim, LiveGrant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -41,7 +42,7 @@ fn admit_with(
     record: &Value,
     items: &[String],
     decision: Option<&str>,
-    verify: impl FnOnce(&str, &[String]) -> Result<Vec<LiveGrant>, String>,
+    verify: impl FnOnce(&[String]) -> Result<Vec<LiveGrant>, String>,
 ) -> Result<Option<Admission>, String> {
     if items.is_empty() && decision.is_none() {
         return Ok(None);
@@ -68,11 +69,7 @@ fn admit_with(
     if combined.len() > pg_spawnd::lane_guard::MAX_KEYS {
         return Err("scope addition exceeds the native writer item limit".into());
     }
-    let parent = record["keeper_parent_principal"]
-        .as_str()
-        .filter(|value| !value.is_empty())
-        .ok_or("native writer has no authenticated Keeper parent for a scope addition")?;
-    let grants = verify(parent, &keys)?;
+    let grants = verify(&keys)?;
     Ok(Some(Admission {
         decision: decision.into(),
         add_items: keys,
@@ -80,53 +77,56 @@ fn admit_with(
     }))
 }
 
-/// Pin a locally launched child's parent to its recorded live supervisor ancestry.
-#[cfg(target_os = "linux")]
-pub(crate) fn bind_launch_parent(state: &Path, record: &mut Value) {
-    use pg_worker_core::run::{group_unix, record::run_dir};
-    let parent_run = || {
-        let principal = record["keeper_parent_principal"].as_str()?;
-        let run = std::env::var(pg_worker_core::writer_publish::WRITER_RUN_ID).ok()?;
-        let path = run_dir(state, &run).ok()?.join("record.json");
-        let parent = pg_spawnd::record_file::read_json(&path).ok()?;
-        let pid = u32::try_from(parent["supervisor_pid"].as_u64()?).ok()?;
-        let proc_root = Path::new("/proc");
-        let start = group_unix::proc_start_time(proc_root, pid)?;
-        let ancestors = std::iter::successors(Some(std::process::id()), |pid| {
-            group_unix::proc_parent(proc_root, *pid)
-        });
-        (parent["run_id"] == run
-            && parent["run_kind"] == "native-codex"
-            && parent["status"] == "running"
-            && parent["keeper_parent_principal"] == principal
-            && parent["supervisor_pid_start"] == start
-            && ancestors.skip(1).take(64).any(|ancestor| ancestor == pid))
-        .then_some(run)
-    };
-    record["keeper_parent_run_id"] = json!(parent_run());
-}
-
-/// Verify and pin the currently held parent epochs before queueing additions.
+/// Let the configured verifier veto a typed addition before checking its live grant.
 pub(crate) fn admit(
+    state: &Path,
     record: &Value,
     items: &[String],
     decision: Option<&str>,
 ) -> Result<Option<Admission>, String> {
-    admit_with(record, items, decision, |parent, keys| {
+    if items.is_empty() && decision.is_none() {
+        return Ok(None);
+    }
+    let run = record["run_id"].as_str().ok_or("scope run id missing")?;
+    let mut binding = Binding::load(state, run)?.unwrap_or_else(|| Binding {
+        principal: record["keeper_parent_principal"]
+            .as_str()
+            .map(str::to_owned),
+        grants: legacy_grants(record),
+        ..Binding::default()
+    });
+    let admission = admit_with(record, items, decision, |keys| {
+        let parent = binding
+            .principal
+            .as_deref()
+            .ok_or("no authenticated Keeper parent")?;
+        let request = json!({"parent":parent, "items":keys}).to_string();
+        let (code, out, stderr) = crate::adapter::Adapter(state)
+            .run_input(
+                &["verify-writer-scope".into()],
+                Duration::from_secs(30),
+                Some(&request),
+            )
+            .map_err(|error| error.into_error_data().message.into_owned())?;
+        if code != 0 {
+            return Err(format!("scope addition refused: {stderr}"));
+        }
+        let receipt: Value =
+            serde_json::from_slice(&out).map_err(|_| "invalid scope verification receipt")?;
+        if receipt["ok"] != true {
+            return Err("Keeper scope verification did not confirm the claims".into());
+        }
         let deadline = Instant::now() + Duration::from_secs(30);
         let tools = std::env::var_os("PATH").unwrap_or_default();
-        let mut grants = Vec::with_capacity(keys.len());
-        let mut observed = Vec::with_capacity(keys.len());
+        let mut grants = Vec::new();
+        let mut observed = Vec::new();
         for key in keys {
             let row = live_claim(key, &tools, Some(deadline))?;
             let grant = LiveGrant {
                 key: key.clone(),
                 claimant: Some(parent.into()),
                 epoch: row["epoch"].as_u64().unwrap_or_default(),
-                run_id: row
-                    .get("claim_run_id")
-                    .and_then(|_| record["keeper_parent_run_id"].as_str())
-                    .map(str::to_owned),
+                run_id: row.get("claim_run_id").and(binding.parent.clone()),
                 allow_legacy: false,
             };
             grant.check(&row)?;
@@ -135,102 +135,72 @@ pub(crate) fn admit(
         }
         confirm_observed(&grants, &observed, &tools, deadline)?;
         Ok(grants)
-    })
+    })?;
+    if let Some(admission) = &admission {
+        for grant in &admission.grants {
+            binding.grants.insert(grant.key.clone(), grant.clone());
+        }
+        binding.save(state, run)?;
+    }
+    Ok(admission)
 }
 
-/// Load one recorded parent grant for every key in the admitted scope.
-pub(crate) fn parent_grants(record: &Value) -> Result<BTreeMap<String, LiveGrant>, String> {
-    let mut grants = BTreeMap::new();
-    for value in record["scope_admissions"].as_array().into_iter().flatten() {
-        let admission: Admission =
-            serde_json::from_value(value.clone()).map_err(|_| "invalid saved scope admission")?;
-        for grant in admission.grants {
-            if !admission.add_items.contains(&grant.key)
-                || grant.claimant.as_deref() != record["keeper_parent_principal"].as_str()
-                || grant.claimant.is_none()
-                || grant.allow_legacy
-                || grant
-                    .run_id
-                    .as_deref()
-                    .is_some_and(|run| record["keeper_parent_run_id"] != run)
-            {
-                return Err(format!(
-                    "{}: saved scope grant differs from the launch parent",
-                    grant.key
-                ));
-            }
-            grants.insert(grant.key.clone(), grant);
-        }
-    }
-    if let Some(key) = admitted_keys(record)
+fn legacy_grants(record: &Value) -> BTreeMap<String, LiveGrant> {
+    let parent = record["keeper_parent_principal"]
+        .as_str()
+        .filter(|p| !p.is_empty());
+    record["scope_admissions"]
+        .as_array()
         .into_iter()
-        .find(|key| !grants.contains_key(key))
-    {
-        return Err(format!(
-            "{key} has no saved parent lease epoch; add it again with typed steer"
-        ));
-    }
-    Ok(grants)
+        .flatten()
+        .filter(|row| row["grants"].is_null() || row["grants"] == json!([]))
+        .flat_map(|row| row["add_items"].as_array().into_iter().flatten())
+        .filter_map(Value::as_str)
+        .filter_map(|key| {
+            Some((
+                key.into(),
+                LiveGrant {
+                    key: key.into(),
+                    claimant: Some(parent?.into()),
+                    epoch: 0,
+                    run_id: None,
+                    allow_legacy: false,
+                },
+            ))
+        })
+        .collect()
 }
 
-/// Select the original writer grants supplied by the publication caller.
-pub(crate) enum PublicationGrants {
-    Ordinary { lane: bool },
-    Batch(Vec<LiveGrant>),
-}
-
-/// Fence scoped writes using the same recorded and queued grants as the trailer gate.
-pub(crate) fn confirm_publication(
-    path: &Path,
+/// Use the owner-side grants, with a compatibility read for older unbound approvals.
+pub(crate) fn parent_grants(
+    state: &Path,
     run: &str,
-    tools: &str,
-    publication: PublicationGrants,
-) -> Result<(), String> {
-    use pg_spawnd::{
-        lane_claim,
-        record_file::{read_json, ReadError},
-    };
-    let mut record = match read_json(path) {
-        Ok(record) => record,
-        Err(ReadError::Missing)
-            if matches!(publication, PublicationGrants::Ordinary { lane: false }) =>
-        {
-            return Ok(())
-        }
-        Err(error) => return Err(format!("writer publication record: {error:?}")),
-    };
-    let directory = path.parent().ok_or("writer record directory missing")?;
-    crate::native_steer::project_admissions(directory, &mut record)?;
-    let parents = parent_grants(&record)?;
-    if !parents.is_empty() && record["run_id"] != run {
+    record: &Value,
+) -> Result<BTreeMap<String, LiveGrant>, String> {
+    let keys = admitted_keys(record);
+    if keys.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    if record["run_id"] != run {
         return Err("writer scope belongs to a different run".into());
     }
-    let (mut grants, ordinary) = match publication {
-        PublicationGrants::Batch(grants) => (grants, false),
-        PublicationGrants::Ordinary { .. } => (Vec::new(), true),
-    };
-    if ordinary && !parents.is_empty() {
-        let mut epochs = BTreeMap::new();
-        if record["native_request_sha256"].is_string() {
-            let request = read_verified_request(&record, &directory.join("native-request.json"))?;
-            epochs.extend(
-                lane_claim::supplied(&request["card"])
-                    .map_err(|e| e.message)?
-                    .unwrap_or_default(),
-            );
-        }
-        epochs.extend(lane_claim::saved_epochs(directory)?);
-        grants.extend(epochs.into_iter().map(|(key, epoch)| LiveGrant {
-            key,
-            epoch,
-            claimant: None,
-            run_id: Some(run.into()),
-            allow_legacy: true,
-        }));
-    }
-    grants.extend(parents.into_values());
-    confirm_grants(&grants, tools.as_ref())
+    let mut grants = Binding::load(state, run)?.map_or_else(|| legacy_grants(record), |b| b.grants);
+    keys.into_iter()
+        .map(|key| {
+            let mut grant = grants
+                .remove(&key)
+                .ok_or_else(|| format!("{key} lacks a supervisor scope grant"))?;
+            if grant.run_id.is_none() {
+                grant.epoch = 0;
+            }
+            Ok((key, grant))
+        })
+        .collect()
 }
+
+#[path = "native_writer_scope_publication.rs"]
+mod publication;
+pub(crate) use publication::{publication_grants, PublicationGrants};
 
 /// Project an idempotent scope grant into the native record and its active item membership.
 pub(crate) fn record_admission(record: &mut Value, admission: &Admission) {
@@ -356,12 +326,11 @@ mod tests {
     fn scope_admits_only_claims_verified_for_the_launch_parent() {
         let record = json!({"keeper_parent_principal":"fixture-parent"});
         let claim = "demo:CLAIMED".to_string();
-        let verify = |parent: &str, keys: &[String]| {
-            assert_eq!(parent, "fixture-parent");
+        let verify = |keys: &[String]| {
             if keys == [claim.as_str()] {
                 Ok(vec![LiveGrant {
                     key: claim.clone(),
-                    claimant: Some(parent.into()),
+                    claimant: Some("fixture-parent".into()),
                     epoch: 7,
                     run_id: None,
                     allow_legacy: false,
@@ -379,7 +348,7 @@ mod tests {
         assert_eq!(admitted_keys(&record), BTreeSet::from([claim]));
         assert_eq!(record["scope_admissions"].as_array().unwrap().len(), 1);
         assert_eq!(record["scope_admissions"][0]["decision"], "D-1");
-        let denied = admit_with(&record, &["demo:UNCLAIMED".into()], Some("D-1"), |_, _| {
+        let denied = admit_with(&record, &["demo:UNCLAIMED".into()], Some("D-1"), |_| {
             Err("not claimed".into())
         });
         assert_eq!(denied.err().as_deref(), Some("not claimed"));

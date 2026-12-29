@@ -32,10 +32,11 @@ Trial selection uses the runner's hosted owner/repository and GitHub override ch
 The worktree step checks the 5 GB native writer floor before and after creation. It verifies and reuses an existing registered detached worktree, including after interruption before the worktree step was saved. It records the intended head before reserving the lane on the forge with an absence lease and the base's green receipt, and reuses that reservation when the forge still advertises both.
 Reservation reads Git's porcelain report to confirm creation. Routine lane publication pushes the accepted head and receipt atomically. For claims acquired at launch, the runner checks Keeper directly before reserving or pushing a branch, creating its pull request, and handing off to the train provider. A refusal ends the step with Keeper's reason.
 
-The batch checks the original grants and typed scope additions together after
-remote ref lookup, immediately before Git writes. It repeats that check before
-creating a draft pull request. For several grants, a final Keeper snapshot
-confirms the holder, epoch, revision, and live lease of every item together.
+The batch checks launcher or standalone grants and typed scope additions together
+after remote ref lookup. Managed Git pushes repeat the check after pre-push policy,
+and the batch checks again before draft creation. For several grants, a final
+Keeper snapshot confirms the holder, epoch and live lease of every item together.
+Standalone grants use the configured Keeper client for those reads.
 
 A Keeper claim collision at launch reports the held item, the claimant and the epoch, with `run not known yet` when the Keeper claim is the only evidence of the winner.
 The launch receipt records each item's `updated_at` from the live Keeper snapshot used to confirm the grant. Before saving a run-bound admission, the launcher also verifies the item's live run binding against the acquiring run. A pending claim is settled only by an admission for the same granted epochs, even when a retry reuses a run ID.

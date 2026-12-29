@@ -127,6 +127,24 @@ exec git "$@"
     let mut record = commands::read_record(&host.record_path).unwrap();
     record["keeper_parent_principal"] = json!("fixture-holder");
     record["keeper_parent_run_id"] = json!("run-parent");
+    record["scope_admissions"] = json!([{"decision":"D-1","add_items":["demo:PARENT"]}]);
+    fs::write(&host.record_path, record.to_string()).unwrap();
+    let unbound = serde_json::to_string(
+        &json!({"key":"demo:PARENT","epoch":7,"claimed_by":"fixture-holder",
+        "state":"claimed","lease_until":"2099-01-01T00:00:00Z"}),
+    )
+    .unwrap();
+    fs::write(tools.join("changed-grant"), unbound).unwrap();
+    fs::write(tools.join("grant-lost"), "").unwrap();
+    host.publish_head(&replacement, "refs/heads/lane/legacy-scope")
+        .unwrap();
+    fs::remove_file(tools.join("grant-lost")).unwrap();
+    let control = host.state.join("run-lifecycle/scope");
+    fs::create_dir_all(&control).unwrap();
+    fs::write(control.join(&host.run_id), json!({
+        "principal":"fixture-holder","parent":"run-parent",
+        "grants":{"demo:PARENT":{"key":"demo:PARENT","epoch":7,"claimant":"fixture-holder","run_id":"run-parent"}}
+    }).to_string()).unwrap();
     record["scope_admissions"] = json!([{"decision":"D-1","add_items":["demo:PARENT"],
         "grants":[{"key":"demo:PARENT","epoch":7,"claimant":"fixture-holder","run_id":"run-parent"}]}]);
     fs::write(&host.record_path, record.to_string()).unwrap();

@@ -1,21 +1,29 @@
 //! The deterministic steps that are plain commands: worktree, fast checks and publication.
 
+use crate::lane_keeper::LiveGrant;
 use pg_worker_core::batch_steps::{FastChecks, Push, Worktree};
 use std::path::{Path, PathBuf};
 
+pub type CommandOutput = Result<String, String>;
+
 /// Runs one command in a directory; `Ok` is its stdout, `Err` its failure text.
 pub trait CommandRunner {
-    fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String>;
+    fn run(&mut self, dir: &Path, argv: &[String]) -> CommandOutput {
+        self.run_fenced(dir, argv, &[])
+    }
+
+    fn run_fenced(&mut self, dir: &Path, argv: &[String], grants: &[LiveGrant]) -> CommandOutput;
 }
 
 pub struct SystemRunner;
 
 impl CommandRunner for SystemRunner {
-    fn run(&mut self, dir: &Path, argv: &[String]) -> Result<String, String> {
+    fn run_fenced(&mut self, dir: &Path, argv: &[String], grants: &[LiveGrant]) -> CommandOutput {
         let (program, args) = argv.split_first().ok_or("empty command")?;
-        let out = std::process::Command::new(program)
-            .args(args)
-            .current_dir(dir)
+        let mut command = std::process::Command::new(program);
+        command.args(args).current_dir(dir);
+        crate::lane_keeper::attach_push_fence(&mut command, dir, grants)?;
+        let out = command
             .output()
             .map_err(|err| format!("{program}: {err}"))?;
         let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -149,7 +157,7 @@ impl<R: CommandRunner> ShellSteps<R> {
         &mut self,
         head: &str,
         stamp: &str,
-        confirm: impl Fn() -> Result<(), String>,
+        confirm: impl Fn() -> Result<Vec<LiveGrant>, String>,
     ) -> Result<Push, String> {
         let expected = self.stamp_path(head)?;
         let green = std::fs::read_to_string(&expected)
@@ -164,10 +172,11 @@ impl<R: CommandRunner> ShellSteps<R> {
             head,
             &format!("refs/heads/{branch}"),
             &confirm,
-            |args| {
+            |args, fence| {
                 let mut command = argv(&["git"]);
                 command.extend(argv(args));
-                self.runner.run(&dir, &command)
+                self.runner
+                    .run_fenced(&dir, &command, &fence.unwrap_or_default())
             },
         )?;
         let pr = draft_pr(

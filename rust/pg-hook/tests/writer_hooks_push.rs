@@ -35,6 +35,9 @@ fn delegate_checks_the_pushed_rows() {
             std::process::exit(code);
         }
     }
+    if let Some(marker) = std::env::var_os("PG_FIXTURE_HOOK_DONE") {
+        fs::write(marker, "").unwrap();
+    }
 }
 
 struct Fixture {
@@ -166,6 +169,16 @@ impl Fixture {
 
     /// Commit `content` and push it to a lane branch through whatever hooks Git finds.
     fn push(&self, checkout: &Path, content: &str, branch: &str) -> Output {
+        self.push_with(checkout, content, branch, |_| {})
+    }
+
+    fn push_with(
+        &self,
+        checkout: &Path,
+        content: &str,
+        branch: &str,
+        setup: impl FnOnce(&mut Command),
+    ) -> Output {
         write(&checkout.join(format!("{branch}.txt")), content.as_bytes());
         run(checkout, &["add", "."]);
         run(
@@ -191,9 +204,9 @@ impl Fixture {
             .env_remove("PLANGRAPH_WRITER_LAUNCH_BASE")
             .env_remove("PG_WRITER_PLAN_ITEMS")
             .env_remove("PG_WRITER_MODEL")
-            .env_remove("PG_WRITER_RUN_ID")
-            .output()
-            .unwrap()
+            .env_remove("PG_WRITER_RUN_ID");
+        setup(&mut push);
+        push.output().unwrap()
     }
 
     fn published(&self, branch: &str) -> bool {
@@ -265,4 +278,42 @@ fn a_native_writer_worktree_installs_hooks_for_itself_only() {
     };
     assert!(setting(&worktree));
     assert!(!setting(&host));
+}
+
+#[test]
+fn last_scope_fence_runs_after_the_policy_hook_and_stops_the_git_write() {
+    use pg_worker_core::writer_publish::{SCOPE_FENCE, SCOPE_FENCE_EXE};
+    let fixture = Fixture::new();
+    let checkout = fixture.clone("scope-fence");
+    writer_hooks::arm(&checkout, &fixture.registry, fixture.cargo()).unwrap();
+    let marker = fixture.root.join("policy-finished");
+    let gate = fixture.root.join("verify-scope");
+    write_ready_executable(
+        &gate,
+        r#"#!/bin/sh
+test "$1" = native-scope-fence && test -f "$PG_FIXTURE_HOOK_DONE" || exit 2
+printf '%s
+' 'fixture lease expired during pre-push checks' >&2
+exit 1
+"#,
+    );
+    let refused = fixture.push_with(
+        &checkout,
+        "ordinary content
+",
+        "expired-scope",
+        |command| {
+            command
+                .env(SCOPE_FENCE, "synthetic")
+                .env(SCOPE_FENCE_EXE, &gate)
+                .env("PG_FIXTURE_HOOK_DONE", &marker);
+        },
+    );
+    assert!(!refused.status.success(), "{refused:?}");
+    assert!(
+        String::from_utf8_lossy(&refused.stderr)
+            .contains("fixture lease expired during pre-push checks"),
+        "{refused:?}"
+    );
+    assert!(!fixture.published("expired-scope"));
 }

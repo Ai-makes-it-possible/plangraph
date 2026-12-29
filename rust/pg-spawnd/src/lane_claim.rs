@@ -237,8 +237,13 @@ pub fn take(
         };
         if let Some(parent) = held.parent.get(key) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            parent.check(&show).map_err(unknown)?;
-            continue;
+            if parent.run_id.is_some() || show.get("claim_run_id").is_some() {
+                parent.check(&show).map_err(unknown)?;
+                continue;
+            }
+            if leased(&show) && show["claimed_by"].as_str() == parent.claimant.as_deref() {
+                continue;
+            }
         }
         let own = held.own.get(key);
         let presented = held.presented.get(key);

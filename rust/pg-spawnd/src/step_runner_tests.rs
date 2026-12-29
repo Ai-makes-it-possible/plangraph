@@ -434,7 +434,12 @@ struct Fake {
 }
 
 impl CommandRunner for Fake {
-    fn run(&mut self, _: &Path, argv: &[String]) -> Result<String, String> {
+    fn run_fenced(
+        &mut self,
+        _: &Path,
+        argv: &[String],
+        _grants: &[crate::lane_keeper::LiveGrant],
+    ) -> Result<String, String> {
         self.log.push(argv.join(" "));
         if self
             .fail_on
@@ -512,7 +517,7 @@ fn shell_steps_create_the_worktree_check_the_exact_head_and_push_a_draft_pr() {
     );
     assert!(Path::new(&checked.stamp).is_file());
     let pushed = steps
-        .push_checked(&head, &checked.stamp, || Ok(()))
+        .push_checked(&head, &checked.stamp, || Ok(Vec::new()))
         .unwrap();
     assert_eq!(pushed.pr, 42);
     let log = steps.runner.log.join("\n");

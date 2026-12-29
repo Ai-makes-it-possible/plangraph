@@ -1,1 +1,1 @@
-- Bind typed writer scope additions to the launch parent's live Keeper run and epoch. Recheck the saved grants at the Git write and batch draft creation boundaries.
+- Bind typed writer scope additions to the launch parent's live Keeper run and epoch. Recheck live grants at Git publication, after managed pre-push checks, and before batch draft creation. Preserve legacy scope reuse and the configured verifier.

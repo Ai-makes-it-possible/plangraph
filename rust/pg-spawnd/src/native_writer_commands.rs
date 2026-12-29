@@ -204,8 +204,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
-    #[cfg(target_os = "linux")]
-    crate::native_writer_scope::bind_launch_parent(state, &mut record);
+    crate::native_writer_scope_control::bind(state, &record)?;
     let pin = request.get("cargo_build");
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
@@ -311,6 +310,13 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     );
     pg_worker_core::priority::enter(pg_worker_core::priority::Class::AGENT);
     mark_process(&mut record);
+    #[cfg(target_os = "linux")]
+    let state = record_path
+        .ancestors()
+        .nth(3)
+        .ok_or("writer state missing")?;
+    #[cfg(target_os = "linux")]
+    crate::native_writer_scope_control::activate(state, &record_path)?;
     pg_spawnd::lane_guard::publish_marker(request, &mut record);
     // Claim before anything starts the writer; every early return below releases it.
     let claims = match claim_run(&record_path, &request["card"], &mut record) {
@@ -377,7 +383,13 @@ fn claim_run(
     let directory = record_path.parent().ok_or("record directory missing")?;
     let login = pg_spawnd::lane_keeper::login();
     // A scope addition was admitted because the launch parent holds the claim on its key.
-    let parent = crate::native_writer_scope::parent_grants(record)?;
+    crate::native_steer::project_admissions(directory, record)?;
+    let state = record_path
+        .ancestors()
+        .nth(3)
+        .ok_or("writer state missing")?;
+    let run = record["run_id"].as_str().ok_or("scope run id missing")?;
+    let parent = crate::native_writer_scope::parent_grants(state, run, record)?;
     pg_spawnd::lane_claim::for_run(login, directory, card, record, parent)
 }
 
