@@ -330,7 +330,7 @@ fn every_served_plan_location_requires_a_login() {
         .iter()
         .filter(|location| !location.only_redirects())
         .count();
-    assert_eq!(served, 4);
+    assert_eq!(served, 5);
 }
 
 /// Each edit that switches, widens or drops the login is refused.

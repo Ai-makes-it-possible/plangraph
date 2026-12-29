@@ -164,6 +164,8 @@ pub struct LandingQueue {
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Install {
     pub entries: Vec<Activation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -190,6 +192,8 @@ pub enum GoalAnswer {
 pub struct Outcome {
     pub missing_goals: Vec<String>,
     pub proofs: BTreeMap<String, Proof>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub incident: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -244,7 +248,7 @@ fn nonblank(text: &str) -> bool {
 }
 
 /// A chain commit pin is a full lowercase Git object ID.
-fn commit_id(value: &str) -> bool {
+pub fn commit_id(value: &str) -> bool {
     matches!(value.len(), 40 | 64)
         && value
             .bytes()
@@ -292,33 +296,17 @@ fn validate<T: Step>(receipt: &Receipt<T>, run: &str) -> io::Result<()> {
 
 /// Resolve a chain file using the run directory shared by every step producer.
 fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
-    let dir = record::run_dir(state, run)
-        .map_err(io::Error::other)?
-        .join("chain");
-    if let Ok(meta) = fs::symlink_metadata(&dir) {
-        if !meta.is_dir() {
-            return Err(io::Error::other("chain path is not a directory"));
+    let parent = record::run_dir(state, run).map_err(io::Error::other)?;
+    let dir = parent.join("chain");
+    for path in [&parent, &dir] {
+        match fs::symlink_metadata(path) {
+            Ok(meta) if meta.is_dir() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+            Ok(_) => return Err(io::Error::other("run or chain path is not a directory")),
         }
     }
     Ok(dir)
-}
-
-/// Read one bounded receipt. An invalid file never counts as a missing or complete step.
-pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
-    use std::io::Read;
-    let path = directory(state, run)?.join(T::FILE);
-    let file = match record_file::open_record(&path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let mut bytes = Vec::new();
-    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
-        .then(|| serde_json::from_slice(&bytes))
-        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
-    validate(&row, run)?;
-    Ok(Some(row))
 }
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
@@ -394,7 +382,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
 
 #[path = "chain_record_transport.rs"]
 mod transport;
-pub use transport::{import, owned};
+pub use transport::{import, owned, read, read_fetched, ForeignOwner};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

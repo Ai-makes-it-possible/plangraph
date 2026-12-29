@@ -15,12 +15,14 @@ import { useNow } from "@/lib/useNow"
 import { indexItems } from "@/model/details"
 import { hostCards } from "@/model/now"
 import { trees } from "@/model/nowTree"
+import type { BatchesFile } from "@/model/nowBatches"
 import { Note } from "@/shell/Note"
+import { BatchList } from "./NowBatches"
 import { NowTrees } from "./NowTrees"
 import { ProjectProgress } from "./ProjectProgress"
 
 /** Join current cards and their published resource history by computer name. */
-export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile }) {
+export function NowPage({ plan, agents, groups, batches }: { plan: PlanFile | null; agents: Loaded<AgentsFile> | undefined; groups: GroupsFile; batches?: Loaded<BatchesFile> }) {
   const { duration, number, storageNumber } = useFormats()
   const now = useNow()
   const history = useResourceHistory()
@@ -45,6 +47,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
         {age === null ? "Data time unknown" : `${duration(age)} ago`}
       </p>}>Now</PageTitle>
       <ProjectProgress groups={groups} now={now} />
+      <BatchList batches={batches} />
       {agents && !agents.ok && (file ? <p className="text-xs text-warn">{failure} This is the older list inside the plan.</p> : (
         <Note>{unreadable(agents, plan) || "No data about agents yet."}</Note>
       ))}

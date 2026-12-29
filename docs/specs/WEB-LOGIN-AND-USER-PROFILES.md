@@ -70,6 +70,7 @@ reader gets only the projects given to them.
   and an alert.
   A state read that changes a tab's project grants or reader status clears its plan data and learned
   questions, then fetches the files again for the current grants.
+  Batch receipts are owner-only and require publisher opt-in. Now omits the section when the file is absent or refused.
 
 ## Hand-over: the proxy of the published data (Server repository, not done here)
 
@@ -107,7 +108,7 @@ location ~ ^/(plan|groups|agents|pull-requests|kg-export|project-progress)\.json
     if ($plan_access = "")       { return 403; }
     if ($plan_access = "reader") { rewrite ^ /readers/$plan_reader$uri break; }
 }
-location ~ ^/(settings|resource-history|telemetry)\.json$ {
+location ~ ^/(settings|resource-history|telemetry|batches)\.json$ {
     root /srv/plan/site/current;
     add_header Cache-Control "no-store" always;
     if ($plan_access != "owner") { return 403; }
@@ -116,12 +117,14 @@ location ^~ /readers/       { return 404; }
 location = /plan-cdn.html   { if ($plan_access != "owner") { return 403; } root /srv/plan; }
 ```
 
+The [nginx example](../../deploy/nginx/plan-page.conf.example) refuses `/batches.json` for every login. Replace its exact refusal with the owner-only rule above before setting `PLANGRAPH_WEB_BATCHES_OWNER_ONLY=on` on the publisher. Apply both changes together. When disabling batches, switch off batch publication and restore the refusal together.
+
 `/plan`, `/plan/` and the old start page (`PLANGRAPH_WEB_MAIN=old`) hold the whole plan and are denied in
 the same way to all but the owner. Live check: as the owner and as a reader, saving the profile on the page
 (`POST /next/api/profile`) returns 200; as a reader, `plan.json` holds only the given projects and
 `readers/<other>/plan.json` is not found. Check the reader's `project-progress.json` and Now page against
-the grant, with a finding outside it visible to the owner. Confirm the owner gets `settings.json`, `resource-history.json`
-and `telemetry.json` and a reader gets HTTP 403 for all three. A login without rights or with a letter
+the grant, with a finding outside it visible to the owner. Confirm the owner gets `settings.json`, `resource-history.json`,
+`telemetry.json` and a reader gets HTTP 403 for each. With batch publication enabled, check the same for `batches.json`. A login without rights or with a letter
 in a different case is refused every data file.
 
 ## Reuse

@@ -411,6 +411,7 @@ hosts = "the publishing computer"
 projects = "all"
 setting = [
   { key = "PLANGRAPH_WEB_MAIN", subject = "Page", name = "Which interface is the main page", default = "new", running = { env = "PLANGRAPH_WEB_MAIN" } },
+  { key = "PLANGRAPH_WEB_BATCHES_OWNER_ONLY", subject = "Page", name = "Publish batch evidence behind the owner restriction", default = "off", running = { env = "PLANGRAPH_WEB_BATCHES_OWNER_ONLY" } },
   { key = "PLANGRAPH_ALERT_GRACE_S", subject = "Time spans", name = "Lag of the page before an alert, seconds", default = "1800", running = { env = "PLANGRAPH_ALERT_GRACE_S" } },
   { key = "PLANGRAPH_LIVE_AGENTS", subject = "Page", name = "The old page shows the agents", running = { env = "PLANGRAPH_LIVE_AGENTS" } },
   { key = "PLANGRAPH_LOCAL_LIBS", subject = "Page", name = "The old page serves its own libraries", running = { env = "PLANGRAPH_LOCAL_LIBS" } },

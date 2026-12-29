@@ -1,7 +1,7 @@
 //! Compose the served folder from the rendered page, the built interface and the data files.
 
 use super::{
-    publish,
+    publish, web_batches,
     web_build::{self, Npm},
     web_deployment, web_history, web_readers,
     web_release::{self, Files},
@@ -51,6 +51,7 @@ impl Web {
             Some("old") => true,
             Some(_) => return Err("PLANGRAPH_WEB_MAIN must be new or old".into()),
         };
+        web_batches::warn_setting(env);
         let sha = get("PLANGRAPH_BUILD_SHA")
             .filter(|sha| sha.bytes().all(|byte| byte.is_ascii_alphanumeric()))
             .map_or_else(|| "unknown".into(), |sha| sha.chars().take(10).collect());
@@ -107,11 +108,11 @@ impl Alerts<'_> {
 
 /// Withdraw what a lost word list leaves behind, before any step that can stop a publication.
 pub(super) fn withdraw(out: &Path, env: &BTreeMap<String, String>) -> io::Result<()> {
-    if crate::settings_page::words(env).is_some() || !out.join("site").exists() {
+    if !out.join("site").exists() {
         return Ok(());
     }
     let _held = crate::atomic::lock_for(&out.join("web-release"), LOCK_WAIT)?;
-    crate::settings_page::withdraw_unmasked(out, env)
+    web_batches::private_words(out, env).map(|_| ())
 }
 
 /// Publish `site/` beside `plan-cdn.html`. A fault leaves the old release served.
@@ -142,7 +143,7 @@ pub(super) fn publish(cfg: &Config, web: &Web, page: &Path, alert: &dyn Fn(&str)
 /// Compose and switch one release, under the publication lock.
 fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Result<i32> {
     // First: a release that stops below leaves the served one as it is.
-    crate::settings_page::withdraw_unmasked(&cfg.out, &web.env)?;
+    web_batches::private_words(&cfg.out, &web.env)?;
     let html = fs::read_to_string(page)?;
     let mut files = Files::new();
     if web.old {
@@ -177,6 +178,7 @@ fn release(cfg: &Config, web: &Web, page: &Path, alerts: &mut Alerts) -> io::Res
     let mut faults = data(cfg, web, &html, &mut files)?;
     if !web.old {
         publish_settings(cfg, web, &mut files, &mut faults);
+        web_batches::add(&cfg.out, &web.env, &cfg.repo, &mut files)?;
     }
     if web
         .env

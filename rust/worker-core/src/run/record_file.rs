@@ -49,14 +49,19 @@ pub fn read_json(path: &Path) -> Result<Value, ReadError> {
 
 /// The bytes of a record file, for a caller that reads only part of them.
 pub fn read_bytes(path: &Path) -> Result<Vec<u8>, ReadError> {
+    read_bytes_with_limit(path, MAX_RECORD_BYTES)
+}
+
+/// Read a regular file with the limit of the representation stored in it.
+pub fn read_bytes_with_limit(path: &Path, limit: u64) -> Result<Vec<u8>, ReadError> {
     let read = || -> std::io::Result<Vec<u8>> {
         let metadata = std::fs::symlink_metadata(path)?;
-        if !metadata.is_file() || metadata.len() > MAX_RECORD_BYTES {
+        if !metadata.is_file() || metadata.len() > limit {
             return Err(std::io::Error::other("invalid run record"));
         }
         let mut bytes = Vec::new();
         open_record(path)?
-            .take(MAX_RECORD_BYTES + 1)
+            .take(limit.saturating_add(1))
             .read_to_end(&mut bytes)?;
         Ok(bytes)
     };
@@ -67,7 +72,7 @@ pub fn read_bytes(path: &Path) -> Result<Vec<u8>, ReadError> {
             ReadError::Invalid
         }
     })?;
-    if bytes.len() as u64 > MAX_RECORD_BYTES {
+    if bytes.len() as u64 > limit {
         return Err(ReadError::Invalid);
     }
     Ok(bytes)

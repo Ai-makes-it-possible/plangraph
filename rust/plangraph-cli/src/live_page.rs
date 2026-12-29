@@ -14,6 +14,9 @@ mod state;
 #[path = "live_page/web.rs"]
 mod web;
 #[cfg(unix)]
+#[path = "live_page/web_batches.rs"]
+mod web_batches;
+#[cfg(unix)]
 #[path = "live_page/web_build.rs"]
 mod web_build;
 #[cfg(unix)]
@@ -252,7 +255,7 @@ pub fn run(args: &[String]) -> i32 {
         let withdraw = || {
             if let Some(out) = env.get("PLANGRAPH_OUT").filter(|out| !out.is_empty()) {
                 if let Err(error) = web::withdraw(std::path::Path::new(out), &env) {
-                    eprintln!("live-page: warning: kept settings were not withdrawn: {error}");
+                    eprintln!("live-page: warning: kept private files were not withdrawn: {error}");
                 }
             }
         };

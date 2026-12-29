@@ -35,6 +35,7 @@ fn missing_or_stale_data_is_bad() {
 /// Every documented data file needs a usable object and its own fresh timestamp.
 #[test]
 fn each_data_file_fails_when_missing_invalid_or_old() {
+    assert!(CHECKS.contains(&("batches", "batches.json")));
     let now = 1_800_000_000;
     let stamp = |time| {
         chrono::DateTime::from_timestamp(time, 0)
@@ -52,6 +53,7 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
                 "kg-export.json" => json!({"generated": stamp(time)}),
                 "resource-history.json" => json!({"last_observed_at": time}),
                 "telemetry.json" => json!({"generated_at": time}),
+                "batches.json" => json!({"schema": 1, "generated_at": time, "batches": []}),
                 _ => panic!("missing data fixture for {path}"),
             };
             value.to_string().into_bytes()
@@ -78,6 +80,12 @@ fn each_data_file_fails_when_missing_invalid_or_old() {
             "{path} invalid"
         );
     }
+    let mut malformed = reply(200, "application/json");
+    malformed.bytes = json!({"schema": 1, "generated_at": now, "batches":[{}]})
+        .to_string()
+        .into_bytes();
+    assert!(http::data_reply(&malformed, "batches.json", now).is_err());
+
     let mut disabled = reply(200, "application/json");
     disabled.bytes = br#"{"enabled":false}"#.to_vec();
     assert!(http::data_reply(&disabled, "kg-export.json", now).is_err());

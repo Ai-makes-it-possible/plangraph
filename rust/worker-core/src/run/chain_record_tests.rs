@@ -47,7 +47,12 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     );
     fs::write(lifecycle.join("published"), b"1").unwrap();
     write(state.path(), &receipt).unwrap();
+    let path = directory(state.path(), "run-fixture")
+        .unwrap()
+        .join(Admission::FILE);
+    let time = fs::metadata(&path).unwrap().modified().unwrap();
     write(state.path(), &receipt).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), time);
     assert_eq!(
         super::super::lifecycle::page(state.path(), 1).unwrap()["next_cursor"],
         2
@@ -62,13 +67,126 @@ fn admission_attempts_bind_the_same_run_and_ordered_items() {
     assert!(write(state.path(), &receipt).is_err());
     receipt.common.attempt = 2;
     write(state.path(), &receipt).unwrap();
-    let path = directory(state.path(), "run-fixture")
-        .unwrap()
-        .join(Admission::FILE);
+    assert_eq!(
+        read(state.path(), "run-fixture").unwrap(),
+        Some(receipt.clone())
+    );
     for (field, value) in [("schema", serde_json::json!(2)), ("items", Value::Null)] {
         let mut broken = serde_json::to_value(&receipt).unwrap();
         broken[field] = value;
         fs::write(&path, serde_json::to_vec(&broken).unwrap()).unwrap();
         assert!(read::<Admission>(state.path(), "run-fixture").is_err());
     }
+}
+
+/// Construct a receipt using the admission producer's field names and types.
+fn admission() -> Receipt<Admission> {
+    serde_json::from_value(serde_json::json!({
+        "schema":1, "attempt":1, "batch_id":"pick-fixture", "writer_run_id":"run-fixture",
+        "repository":"example/sample", "items":[{"key":"sample:BUILD","revision":"r1"}],
+        "time":"2026-12-26T10:00:00Z", "state":"admitted",
+        "claimant":"fixture-writer", "epochs":{"sample:BUILD":1}, "computer":"fixture-node",
+        "branch":"refs/heads/batch/fixture", "base_commit":"1".repeat(40)
+    }))
+    .unwrap()
+}
+
+/// Missing fields, unknown schemas and a non-ready state without a reason fail closed.
+#[test]
+fn chain_rejects_unreadable_receipts() {
+    let state = tempfile::tempdir().unwrap();
+    let dir = directory(state.path(), "run-fixture").unwrap();
+    fs::create_dir_all(&dir).unwrap();
+    let canonical = serde_json::to_value(admission()).unwrap();
+    let path = dir.join(Admission::FILE);
+    let mutations = ["schema", "items", "time", "epochs", "attempt"].map(|key| (key, None));
+    for (field, replacement) in mutations.into_iter().chain([
+        ("schema", Some(serde_json::json!(2))),
+        ("state", Some(serde_json::json!("waiting"))),
+    ]) {
+        let mut value = canonical.clone();
+        if let Some(replacement) = replacement {
+            value[field] = replacement;
+        } else {
+            value.as_object_mut().unwrap().remove(field);
+        }
+        fs::write(&path, value.to_string()).unwrap();
+        assert!(
+            read::<Admission>(state.path(), "run-fixture").is_err(),
+            "{field}"
+        );
+    }
+}
+
+/// A chain read or publication cannot follow a linked receipt or chain directory.
+#[cfg(unix)]
+#[test]
+fn chain_rejects_linked_files_and_directories() {
+    use std::os::unix::fs::symlink;
+    let state = tempfile::tempdir().unwrap();
+    let dir = directory(state.path(), "run-fixture").unwrap();
+    let other = state.path().join("other");
+    fs::create_dir_all(&other).unwrap();
+    fs::create_dir_all(dir.parent().unwrap()).unwrap();
+    let record = admission();
+    let target = other.join(Admission::FILE);
+    fs::write(&target, serde_json::to_vec(&record).unwrap()).unwrap();
+    symlink(&other, &dir).unwrap();
+    assert!(read::<Admission>(state.path(), "run-fixture").is_err());
+    assert!(write(state.path(), &record).is_err());
+    fs::remove_file(&dir).unwrap();
+    fs::create_dir(&dir).unwrap();
+    symlink(target, dir.join(Admission::FILE)).unwrap();
+    assert!(read::<Admission>(state.path(), "run-fixture").is_err());
+    assert!(write(state.path(), &record).is_err());
+
+    let run_dir = dir.parent().unwrap();
+    let relocated = state.path().join("relocated");
+    fs::remove_file(dir.join(Admission::FILE)).unwrap();
+    fs::write(
+        dir.join(Admission::FILE),
+        serde_json::to_vec(&record).unwrap(),
+    )
+    .unwrap();
+    fs::rename(run_dir, &relocated).unwrap();
+    symlink(relocated, run_dir).unwrap();
+    assert!(read::<Admission>(state.path(), "run-fixture").is_err());
+}
+
+/// Only a copy imported from the named writer may prove its admission.
+#[test]
+fn a_mirror_needs_the_authenticated_writer_and_cannot_supply_controller_outcome() {
+    let state = tempfile::tempdir().unwrap();
+    let record = admission();
+    let value = serde_json::to_value(&record).unwrap();
+    let run = "run-fixture";
+    import(
+        state.path(),
+        run,
+        "fixture-node",
+        Admission::FILE,
+        &value,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        read_fetched(state.path(), run, "fixture-node").unwrap(),
+        Some(record)
+    );
+    let error = read_fetched::<Admission>(state.path(), run, "fixture-other").unwrap_err();
+    assert!(error.get_ref().unwrap().is::<ForeignOwner>());
+
+    let mut outcome = value;
+    outcome["state"] = serde_json::json!("done");
+    outcome["missing_goals"] = serde_json::json!([]);
+    outcome["proofs"] = serde_json::json!({});
+    assert!(import(
+        state.path(),
+        run,
+        "fixture-node",
+        Outcome::FILE,
+        &outcome,
+        false
+    )
+    .is_err());
 }

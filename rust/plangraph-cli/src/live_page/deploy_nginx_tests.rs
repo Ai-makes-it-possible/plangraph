@@ -136,6 +136,7 @@ type Served = (&'static str, &'static str);
 /// What a location answers: a redirect, or a file with the old page only and with a release.
 #[derive(Clone, Copy)]
 enum Answer {
+    Refuse,
     Redirect(&'static str),
     File(Option<Served>, Option<Served>),
 }
@@ -149,11 +150,12 @@ const ASSET: Served = (
 );
 
 /// One request per `location` header of the example.
-const CASES: [(&str, &str, Answer); 6] = [
+const CASES: [(&str, &str, Answer); 7] = [
     ("= /plan", "/plan?item=a", Answer::Redirect("/?item=a")),
     ("= /plan/", "/plan/?item=a", Answer::Redirect("/?item=a")),
     ("= /", "/", Answer::File(Some(OLD), Some(INDEX))),
     ("@old", PROBE, Answer::File(Some(OLD), Some(OLD))),
+    ("= /batches.json", "/batches.json", Answer::Refuse),
     ("/", "/plan.json", Answer::File(None, Some(DATA))),
     (
         "^~ /assets/",
@@ -174,6 +176,10 @@ fn ask_every_location(nginx: &Nginx, release: bool) {
             let (status, head, body) = nginx.ask(path, account);
             let at = format!("{at}, account {account:?}");
             match answer {
+                Answer::Refuse => {
+                    assert_eq!(status, 403, "{at}");
+                    assert!(!body.contains("private"), "{at}: {body}");
+                }
                 Answer::Redirect(to) => {
                     assert_eq!(status, 301, "{at}");
                     assert_eq!(header(&head, "Location"), Some(to), "{at}");
@@ -231,6 +237,7 @@ fn a_real_nginx_asks_for_the_login_in_every_location_of_the_example() {
     ask_every_location(&nginx, false);
     write("site/current/index.html", INDEX.0);
     write("site/current/plan.json", DATA.0);
+    write("site/current/batches.json", DATA.0);
     write("site/current/assets/app-0a1b.js", ASSET.0);
     ask_every_location(&nginx, true);
 }

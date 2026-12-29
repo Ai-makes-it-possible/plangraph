@@ -1,6 +1,62 @@
 //! Owner-bound chain copies carried by lifecycle pages.
 use super::*;
 
+/// The receipt came from a different host or lacked an authenticated source.
+#[derive(Debug, thiserror::Error)]
+#[error("chain copy does not come from the writer")]
+pub struct ForeignOwner;
+
+/// Read one bounded receipt. An invalid file never counts as a missing or complete step.
+pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
+    read_receipt(state, run, None)
+}
+
+/// Read a copy only if the owner transport marked it as fetched from this host.
+pub fn read_fetched<T: Step>(
+    state: &Path,
+    run: &str,
+    owner: &str,
+) -> io::Result<Option<Receipt<T>>> {
+    read_receipt(state, run, Some(owner))
+}
+
+/// Use the same bounded read and validation for local receipts and authenticated copies.
+fn read_receipt<T: Step>(
+    state: &Path,
+    run: &str,
+    owner: Option<&str>,
+) -> io::Result<Option<Receipt<T>>> {
+    use std::io::Read;
+    let path = directory(state, run)?.join(T::FILE);
+    let file = match record_file::open_record(&path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other("chain record exceeds size limit"));
+    }
+    let row = if let Some(owner) = owner {
+        #[derive(Deserialize)]
+        struct Fetched<T> {
+            fetched_from: Option<String>,
+            #[serde(flatten)]
+            receipt: Receipt<T>,
+        }
+        let fetched: Fetched<T> = serde_json::from_slice(&bytes)?;
+        if fetched.fetched_from.as_deref() != Some(owner) {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, ForeignOwner));
+        }
+        fetched.receipt
+    } else {
+        serde_json::from_slice(&bytes)?
+    };
+    validate(&row, run)?;
+    Ok(Some(row))
+}
+
 /// Read only the chain steps owned by the host serving this row.
 pub fn owned(state: &Path, run: &str, controller: bool) -> serde_json::Map<String, Value> {
     fn add<T: Step>(rows: &mut serde_json::Map<String, Value>, state: &Path, run: &str) {

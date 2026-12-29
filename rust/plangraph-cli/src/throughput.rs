@@ -1,5 +1,7 @@
 //! Hourly throughput collection in the landing database, with UTC daily rollups.
 mod ancestry;
+#[cfg(unix)]
+pub(crate) mod batches;
 mod closed_items;
 mod completions;
 mod database;

@@ -1,4 +1,5 @@
 use super::*;
+use pg_worker_core::run::chain_record;
 use serde_json::{json, Value};
 use std::{
     io::{BufRead, BufReader, Write},
@@ -116,6 +117,71 @@ fn release_projects_fresh_progress_and_its_failures_for_each_reader() {
     assert_eq!(reader["sources"], json!(["Project progress sources"]));
     assert!(!reader.to_string().contains("tools"));
     assert!(!site.served("index.html").unwrap().contains("tools"));
+}
+
+#[path = "web_batches_access_tests.rs"]
+mod batch_access;
+
+/// An ungranted project's batch is published only in the owner data.
+#[test]
+fn release_keeps_batch_evidence_out_of_reader_data() {
+    let mut site = Fixture::new();
+    cached_interface(&site);
+    site.write("scrub-words", "");
+    site.cfg.repo = "Owner/Repo".into();
+    site.env
+        .insert(crate::live_page::web_batches::SETTING.into(), "on".into());
+    site.write("readers.toml", "[readers]\nguest = [\"demo\"]\n");
+    for (name, path) in [
+        ("PLANGRAPH_WEB_READERS", "readers.toml"),
+        ("PLANGRAPH_SPAWN_STATE", "spawn"),
+    ] {
+        site.env
+            .insert(name.into(), site.path(path).display().to_string());
+    }
+    site.env
+        .insert("PLANGRAPH_HOST".into(), "fixture-node".into());
+    let now = chrono::Utc::now();
+    let snapshot = json!({"generated":now, "items":[
+        {"key":"demo:BUILD", "project":"demo"},
+        {"key":"tools:BUILD", "project":"tools"}
+    ]});
+    site.write(
+        "staged.html",
+        &rendered("one").replace(&plan("one"), &snapshot.to_string()),
+    );
+    site.write(
+        "spawn/runs/run-fixture/record.json",
+        r#"{"run_id":"run-fixture","host":"fixture-node"}"#,
+    );
+    let receipt = json!({
+        "schema":1, "batch_id":"pick-fixture", "writer_run_id":"run-fixture", "repository":"owner/repo",
+        "items":[{"key":"tools:BUILD","revision":"r1"}], "time":now, "attempt":1, "state":"admitted",
+        "claimant":"fixture-writer","epochs":{"tools:BUILD":1},"computer":"fixture-node",
+        "branch":"refs/heads/lane/fixture","base_commit":"a".repeat(40)
+    });
+    chain_record::write::<chain_record::Admission>(
+        &site.path("spawn"),
+        &serde_json::from_value(receipt).unwrap(),
+    )
+    .unwrap();
+
+    assert_eq!(
+        publish(&site.cfg, &site.web(), &site.path("staged.html"), &|_| true),
+        0
+    );
+    let owner = site.served("batches.json").unwrap();
+    assert!(
+        owner.contains("pick-fixture") && owner.contains("tools:BUILD"),
+        "{owner}"
+    );
+    let reader = site.served("readers/guest/plan.json").unwrap();
+    assert!(
+        reader.contains("demo:BUILD") && !reader.contains("tools:BUILD"),
+        "{reader}"
+    );
+    assert!(!reader.contains("pick-fixture"));
+    assert!(site.served("readers/guest/batches.json").is_none());
 }
 
 /// Reader data and configuration alerts are available during legacy releases too.

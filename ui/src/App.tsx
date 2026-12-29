@@ -235,7 +235,7 @@ function Page({ route, address, picked, data, plan, groups, owner, answers, ques
         {unread}
         <div className="min-h-0 flex-1 overflow-auto">
           {route.page === "now" ? (
-            <NowPage plan={plan} agents={data.agents} groups={groups} />
+            <NowPage plan={plan} agents={data.agents} groups={groups} batches={data.batches} />
           ) : (
             <PullsPage pulls={data.pulls} items={plan?.items ?? NO_ITEMS} groups={groups} />
           )}

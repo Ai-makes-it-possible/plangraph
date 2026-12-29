@@ -93,7 +93,7 @@ fn the_hand_over_serves_each_login_its_own_files_and_no_other() {
                 "{login} {file}"
             );
         }
-        for file in ["settings", "resource-history", "telemetry"] {
+        for file in ["settings", "resource-history", "telemetry", "batches"] {
             let expected = if login == "owner" {
                 "the whole plan"
             } else {
