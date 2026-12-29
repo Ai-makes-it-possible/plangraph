@@ -1,4 +1,6 @@
 //! Applying adapter for pg-reap's pure policy; all authority is collected live.
+#[cfg(target_os = "linux")]
+pub mod local_branches;
 use crate::{
     disk_hygiene::git,
     lane_delete,

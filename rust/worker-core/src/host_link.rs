@@ -18,6 +18,8 @@ pub use worker_alerts::{lock_worker_alerts, worker_alert_filename};
 pub const WORKER_ALERT_REFUSED_EXIT: i32 = 3;
 pub const DISK_HYGIENE_ZERO_PROGRESS: &str = "disk-hygiene-zero-progress";
 pub const DISK_HYGIENE_BELOW_ALARM: &str = "disk-hygiene-below-alarm-floor";
+/// The daily cleaner found too many retained local branch names.
+pub const LOCAL_BRANCH_PRESSURE: &str = "local-branch-pressure";
 /// A configured outer volume had no final free-space reading.
 pub const DISK_HYGIENE_OUTER_PROBE_FAILED: &str = "disk-hygiene-outer-probe-failed";
 pub const TRAIN_DEPLOY_FAILED: &str = "train-deploy-failed";

@@ -1,2 +1,5 @@
 ["plangraph lane-cleanup --merged-branches"]
 documentation = "docs/lane-lifetime.md#merged-work-branches"
+
+["pg-worktree-sweep --reap --daily"]
+documentation = "docs/pg-reap.md#restore-a-local-branch-name"

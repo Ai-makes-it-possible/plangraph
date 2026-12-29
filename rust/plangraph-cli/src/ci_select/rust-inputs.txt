@@ -113,6 +113,8 @@ rust-toolchain.toml
 # Maintained documentation is checked against the live CLI and workflow.
 README.md
 docs/ci-gate.md
+# The local branch sweep fixture checks the documented restore command.
+docs/pg-reap.md
 # The connected-page audit embeds these inventories.
 docs/ui/CONNECTED.md
 docs/ui/VIEWS.md

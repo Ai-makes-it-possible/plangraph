@@ -1,0 +1,1 @@
+- The daily worktree sweeper retires old merged local branch names after saving a synced restore list and alerts when at least 4,500 names remain.

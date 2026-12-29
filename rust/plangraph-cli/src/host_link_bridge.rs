@@ -1,7 +1,7 @@
 //! Deliver host-link outbox events to the keeper message bus.
 use pg_worker_core::host_link::{
     DISK_HYGIENE_BELOW_ALARM, DISK_HYGIENE_OUTER_PROBE_FAILED, DISK_HYGIENE_ZERO_PROGRESS,
-    SITE_COMMAND_FAILED, TRAIN_DEPLOY_FAILED,
+    LOCAL_BRANCH_PRESSURE, SITE_COMMAND_FAILED, TRAIN_DEPLOY_FAILED,
 };
 use serde_json::{json, Value};
 use std::{
@@ -135,6 +135,10 @@ fn deliver(
     let summary = match rule {
         DISK_HYGIENE_ZERO_PROGRESS | DISK_HYGIENE_BELOW_ALARM => {
             disk_pressure_text(event, rule, host).ok_or("invalid disk hygiene event")?
+        }
+        LOCAL_BRANCH_PRESSURE => {
+            let stay = event["stay"].as_u64().ok_or("invalid local branch count")?;
+            format!("Local branch pressure on {host}: {stay} names remain after the daily sweep")
         }
         DISK_HYGIENE_OUTER_PROBE_FAILED => {
             outer_probe_failure_text(event, host).ok_or("invalid outer drive probe event")?
@@ -291,6 +295,7 @@ fn route(
                 | DISK_HYGIENE_ZERO_PROGRESS
                 | DISK_HYGIENE_BELOW_ALARM
                 | DISK_HYGIENE_OUTER_PROBE_FAILED
+                | LOCAL_BRANCH_PRESSURE
                 | pg_worker_core::disk_pressure::RULE
                 | pg_worker_core::disk_pressure::STOPPED_BUILD_RULE
                 | SITE_COMMAND_FAILED

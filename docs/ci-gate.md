@@ -262,6 +262,7 @@ page and its publisher read page files, graph libraries with their licences, the
 `docs/keeper-operations.md` this way, so a change to one of them selects Rust. The route test of `owner-web` reads
 `deploy/keeper-proxy/README.md` the same way, and the setup test of the memory-kill order reads
 `deploy/earlyoom/avoid.regex`.
+The local branch sweep test checks the restore command in `docs/pg-reap.md`, so edits to that guide select Rust.
 The settings-page coverage tests load `configuration/settings-page.toml` from the checkout and the host-profile
 test embeds it, so a change to that file selects Rust.
 The `owner-web` profile tests read `capabilities.d/WEB-LOGIN-AND-USER-PROFILES.toml` to check the profile save

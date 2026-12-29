@@ -82,8 +82,8 @@ branch), then `git worktree add PATH SHORT_BRANCH`. For detached rows (branch
 recorded SHA, and a remote SHA lease. The timer never passes it. A missing PR does
 not relax ancestry or push safety. `--apply --dry-run` is a refusal.
 
-The `pg-worktree-sweep.timer` runs the approved reaper in report mode daily. Disk checks stay
-on their 30-minute timer. Install both sweep units and both binaries. See
+The `pg-worktree-sweep.timer` runs the approval report and the local branch sweep daily. Disk
+checks stay on their 30-minute timer. Install both sweep units and both binaries. See
 `deploy/systemd/disk-hygiene.env.example` for all four roots, pins, and the
 claims-reader settings (`PG_SWEEP_CLAIMS_READER`, `PG_URL`, `PG_TOKEN_FILE`).
 Per host, the operator mints an unscoped read-only `sweep` principal
@@ -96,6 +96,26 @@ and an empty `~/.config/plangraph/pins.json` (`[]`) if missing. Set
 configured for that unscoped `sweep` (or `router`) token. This verb reads every project directly
 from keeper, refuses unknown/truncated open lanes and changing snapshots, and
 never falls back to a local copy. The reader setting is a trusted shell invocation.
+
+### Restore a local branch name
+
+The daily `--reap --daily` pass checks local branches against `origin/main`.
+A name must be unchecked in every registered worktree and older than three days,
+measured from its last reflog update or, when there is no entry, its commit date.
+The pass keeps `main`, `alpha`, `beta`, protected projects and names pinned in
+`<state>/local-branch-pins.txt` (one branch name or full `refs/heads/` ref per line).
+
+The date-stamped `<state>/local-branches-*.tsv` lists full refs and commits,
+separated by a tab. The sweep syncs the entire list before deleting any name.
+To restore a branch, copy its two fields into `ref` and `commit`, then run this
+in the swept repository. Git refuses to overwrite an existing branch.
+
+```sh
+git branch -- "${ref#refs/heads/}" "$commit"
+```
+
+The journal line reports `total`, `removed` and `stay`. At 4,500 or more retained
+names it queues a `local-branch-pressure` alert through the disk cleaner's outbox.
 
 `merge_batch.py land` invokes one `--apply --delete-remote --include-merged` sweep for exact
 `--target PATH:refs/heads/BRANCH:SHA` tuples taken from batch state and the matching
