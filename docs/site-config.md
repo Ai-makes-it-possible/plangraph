@@ -154,13 +154,17 @@ timeout to the preview command in the running Plangraph binary. The preview reso
 against the caller's directory, and it supports JSON output and unambiguous
 option abbreviations even when the configured checkout predates previews.
 On Unix, `show`, `ready`, `blocked`, `critical`, `alerts`, `digest`, `whoami`,
-`heartbeat-batch`, and the
-local YAML admin verbs use the native client with the profile's configured
-Python and checkout. The embedded runtime uses UTF-8 under every locale.
+the local YAML admin verbs, and the lease verbs `claim`, `claim-batch`,
+`heartbeat`, `heartbeat-batch`, and `release` use the native client with the
+profile's configured Python and checkout. The embedded runtime uses UTF-8
+under every locale. Lease writes refuse redirects.
 If the configured Python has no compatible shared library, these reads run
 through the profile's Python process with the legacy renderer and offline
-views. The launcher reports the compatibility reason on stderr. The native
-YAML verbs require a compatible shared library.
+views. The launcher reports the compatibility reason on stderr. With
+`PG_CLAIM_RUN_ID` unset, the Rust transport can handle the batch runner's
+legacy JSON claim and heartbeat batches and releases with a saved epoch.
+Run-bound lease writes and the native YAML verbs require a compatible shared
+library.
 
 `add-dep` and `remove-dep` use the selected profile's URL, credential and
 timeout directly. The Keeper checks the role of the credential. Pass the decision

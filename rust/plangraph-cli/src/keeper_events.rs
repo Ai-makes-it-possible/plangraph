@@ -81,15 +81,7 @@ impl Client {
         path: &str,
         body: &impl Serialize,
     ) -> Result<T, String> {
-        let mut response = self
-            .agent
-            .post(format!("{}/{path}", self.url))
-            .header("Authorization", format!("Bearer {}", self.token.trim()))
-            .config()
-            .http_status_as_error(false)
-            .build()
-            .send_json(body)
-            .map_err(request_error)?;
+        let mut response = self.post_response(path, body, None, CLIENT_LIMIT)?;
         let status = response.status();
         if !status.is_success() {
             let details = response.body_mut().read_json::<Value>().ok();
@@ -106,6 +98,30 @@ impl Client {
             .body_mut()
             .read_json()
             .map_err(|_| "invalid keeper response".into())
+    }
+
+    /// Send a JSON write with an explicit replay key and expose its HTTP status.
+    pub(crate) fn post_response(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+        key: Option<&str>,
+        limit: Duration,
+    ) -> Result<ureq::http::Response<ureq::Body>, String> {
+        let mut request = self
+            .agent
+            .post(format!("{}/{path}", self.url))
+            .header("Authorization", format!("Bearer {}", self.token.trim()));
+        if let Some(key) = key {
+            request = request.header("Idempotency-Key", key);
+        }
+        request
+            .config()
+            .timeout_global(Some(limit))
+            .http_status_as_error(false)
+            .build()
+            .send_json(body)
+            .map_err(request_error)
     }
 
     /// Read with a shorter limit than the client's own.

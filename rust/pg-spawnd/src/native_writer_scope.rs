@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeSet,
+    collections::{BTreeMap, BTreeSet},
     io::Read,
     path::Path,
     time::{Duration, Instant},
@@ -13,6 +13,8 @@ use std::{
 pub(crate) struct Admission {
     pub decision: String,
     pub add_items: Vec<String>,
+    #[serde(default)]
+    pub parent_epochs: BTreeMap<String, (u64, bool)>,
 }
 
 /// Refuse invalid keys before asking Keeper to check who holds them.
@@ -38,7 +40,7 @@ fn admit_with(
     record: &Value,
     items: &[String],
     decision: Option<&str>,
-    verify: impl FnOnce(&str, &[String]) -> Result<(), String>,
+    verify: impl FnOnce(&str, &[String]) -> Result<BTreeMap<String, (u64, bool)>, String>,
 ) -> Result<Option<Admission>, String> {
     if items.is_empty() && decision.is_none() {
         return Ok(None);
@@ -69,10 +71,11 @@ fn admit_with(
         .as_str()
         .filter(|value| !value.is_empty())
         .ok_or("native writer has no authenticated Keeper parent for a scope addition")?;
-    verify(parent, &keys)?;
+    let parent_epochs = verify(parent, &keys)?;
     Ok(Some(Admission {
         decision: decision.into(),
         add_items: keys,
+        parent_epochs,
     }))
 }
 
@@ -108,16 +111,69 @@ pub(crate) fn admit(
     admit_with(record, items, decision, |parent, keys| {
         let deadline = Instant::now() + Duration::from_secs(30);
         let tools = std::env::var_os("PATH").unwrap_or_default();
-        for key in keys {
-            let show = pg_spawnd::lane_keeper::live_claim(key, &tools, Some(deadline))?;
-            if !pg_spawnd::lane_claim::parent_holds(&show, parent, parent_run)
-                .map_err(|error| format!("{key}: {error}"))?
-            {
-                return Err(format!("{key} is not claimed by the native writer parent"));
-            }
-        }
-        Ok(())
+        keys.iter()
+            .map(|key| {
+                parent_epoch(key, parent, parent_run, &tools, deadline)
+                    .map(|grant| (key.clone(), grant))
+            })
+            .collect()
     })
+}
+
+/// Read the epoch and binding kind of a live claim held by the launch parent.
+fn parent_epoch(
+    key: &str,
+    parent: &str,
+    run: Option<&str>,
+    tools: &std::ffi::OsStr,
+    deadline: Instant,
+) -> Result<(u64, bool), String> {
+    let item = pg_spawnd::lane_keeper::live_claim(key, tools, Some(deadline))?;
+    if item["key"] == key
+        && pg_spawnd::lane_claim::parent_holds(&item, parent, run)
+            .map_err(|error| format!("{key}: {error}"))?
+    {
+        if let Some(epoch) = item["epoch"].as_u64().filter(|epoch| *epoch > 0) {
+            return Ok((epoch, item.get("claim_run_id").is_some()));
+        }
+    }
+    Err(format!(
+        "{key} has no live epoch held by the native writer parent"
+    ))
+}
+
+/// Check the saved parent grants for typed scope additions before Git writes.
+pub(super) fn confirm_publication(path: &Path, tools: &str) -> Result<(), String> {
+    let mut record =
+        pg_spawnd::record_file::read_json(path).map_err(|error| format!("{error:?}"))?;
+    let directory = path.parent().ok_or("writer record directory missing")?;
+    crate::native_steer::project_admissions(directory, &mut record)?;
+    let keys = admitted_keys(&record);
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let grants: Vec<Admission> = serde_json::from_value(record["scope_admissions"].clone())
+        .map_err(|_| "saved writer scope grants are invalid")?;
+    let epochs: BTreeMap<_, _> = grants
+        .into_iter()
+        .flat_map(|grant| grant.parent_epochs)
+        .collect();
+    let parent = record["keeper_parent_principal"]
+        .as_str()
+        .ok_or("writer scope has no parent")?;
+    let run = record["keeper_parent_run_id"].as_str();
+    let deadline = Instant::now() + Duration::from_secs(30);
+    for key in keys {
+        let saved = epochs.get(&key).ok_or_else(|| {
+            format!("{key} has no saved parent lease epoch; add it again with typed steer")
+        })?;
+        if parent_epoch(&key, parent, run, tools.as_ref(), deadline)? != *saved {
+            return Err(format!(
+                "{key} parent lease differs from the saved scope grant"
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Project an idempotent scope grant into the native record and its active item membership.
@@ -247,7 +303,7 @@ mod tests {
         let verify = |parent: &str, keys: &[String]| {
             assert_eq!(parent, "fixture-parent");
             if keys == [claim.as_str()] {
-                Ok(())
+                Ok(BTreeMap::from([(claim.clone(), (7, false))]))
             } else {
                 Err("item is not claimed by the parent".into())
             }

@@ -43,10 +43,55 @@ fn host(rows: &Arc<Mutex<Rows>>, login: &str) -> Call {
                 let row = rows.0.get_mut(key).unwrap();
                 assert_eq!(row.1, epoch, "a release names its own claim");
                 row.0 = false;
-                json!({})
+                json!({"key":key})
             }
         })
     })
+}
+
+/// An ordinary or fleet spawner cannot start without an acknowledged grant.
+#[test]
+fn spawner_admission_requires_a_grant_even_with_an_override() {
+    for (error, msg) in [
+        ("bad_state", "not open"),
+        ("not_found", "missing"),
+        ("conflict", "demo:A already claimed"),
+    ] {
+        let call: Call = Arc::new(move |verb| {
+            Ok(match verb {
+                Verb::Claim(_) => json!({"error":error,"msg":msg,"requires_run_grant":true}),
+                _ => json!({}),
+            })
+        });
+        assert!(take(call, &["demo:A".into()], &Held::default(), true).is_err());
+    }
+}
+
+/// An HTTP acknowledgment without the released key must leave the epoch recoverable.
+#[test]
+fn raw_release_reply_keeps_the_saved_epoch() {
+    let root = tempfile::tempdir().unwrap();
+    let call: Call = Arc::new(|verb| {
+        Ok(match verb {
+            Verb::Claim(_) => json!({"epoch":7}),
+            _ => json!({"raw":"unacknowledged"}),
+        })
+    });
+    let mut record = json!({"run_id":"run-fixture"});
+    let card = json!({"lane_admitted":true,"item_keys":["demo:A"]});
+    drop(for_run(Some(call), root.path(), &card, &mut record, BTreeMap::new()).unwrap());
+    assert_eq!(
+        read_json(&root.path().join(FILE)).unwrap(),
+        json!({"demo:A":7})
+    );
+}
+
+/// A claimed item past its lease cannot supply a parent scope grant.
+#[test]
+fn expired_parent_lease_cannot_grant_scope() {
+    let item = json!({"state":"claimed","claimed_by":"fixture-parent",
+        "claim_run_id":"run-parent","lease_until":"2020-01-01T00:00:00Z"});
+    assert!(!parent_holds(&item, "fixture-parent", Some("run-parent")).unwrap());
 }
 
 fn claimed(rows: &Arc<Mutex<Rows>>, key: &str) -> bool {

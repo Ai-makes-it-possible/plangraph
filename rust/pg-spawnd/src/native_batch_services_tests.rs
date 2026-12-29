@@ -432,6 +432,14 @@ fn refused_legacy_release_checks_the_live_epoch() {
         "claim release could not be confirmed"
     );
     release(18).unwrap();
+    for state in ["parked", "waiting", "failed", "needs_input"] {
+        fs::write(
+            services.repo_dir.join("live-item"),
+            json!({"key":grant.key,"epoch":17,"state":state,"claimed_by":null}).to_string(),
+        )
+        .unwrap();
+        services.release(grant, Some(deadline)).unwrap();
+    }
     for (reply, confirmed) in [
         (json!({}), false),
         (json!({"key":"demo:TWO"}), false),
@@ -491,9 +499,9 @@ fn batch_renewal_checks_the_live_run_in_review() {
         run_bound: true,
     }];
     for (epoch, run, expected) in [
-        (17, Some("run-fixture"), Ok(1)),
-        (17, Some("run-other"), Ok(0)),
-        (18, Some("run-fixture"), Ok(0)),
+        (17, Some("run-fixture"), Ok((0, 1))),
+        (17, Some("run-other"), Ok((0, 0))),
+        (18, Some("run-fixture"), Ok((0, 0))),
         (16, Some("run-fixture"), Err(())),
         (17, None, Err(())),
     ] {
@@ -505,7 +513,7 @@ fn batch_renewal_checks_the_live_run_in_review() {
         .unwrap();
         let result = services
             .renewed_grants(&items, &grants)
-            .map(|live| live.len())
+            .map(|(live, in_review)| (live.len(), in_review))
             .map_err(|_| ());
         assert_eq!(result, expected, "{epoch} {run:?}");
     }

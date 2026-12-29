@@ -941,7 +941,7 @@ let the operating system allocate a fixture port without a handoff race.
 
 Batch claims and renewals accept l1 or worker logins. Keeper can also issue grants to a spawner for a run when issuance is enabled. The native batch watcher renews and returns its own grants using the acquiring run and epoch from the saved admission. The current claimant or a router may return the current epoch under the normal Keeper checks.
 Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner lease request](contract/keeper-contract-v1-routes.md). The native client and `plangraph keeper --as ROLE` forward it on lease writes.
-The native Keeper lease client refuses redirects for claim, heartbeat and release, including batch requests and requests without a run ID. Reads can still use the compatibility client when the configured Python lacks a compatible shared library.
+The native Keeper lease client refuses redirects for claim, heartbeat and release. Ordinary batch logins can use its Rust JSON lease transport when the configured Python lacks a compatible shared library. Reads can still use the compatibility client.
 The native batch watcher keeps the admission while the saved run and epoch are in review.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of

@@ -292,6 +292,79 @@ fn keeper_client_preserves_compatibility_reads_with_a_run_id() {
     }
 }
 
+/// A legacy release keeps working with a mismatched Python and refuses a cross-origin redirect.
+#[cfg(unix)]
+#[test]
+fn legacy_lease_client_uses_rust_transport_when_python_differs() {
+    use std::{
+        io::{BufRead, BufReader, Read, Write},
+        net::TcpListener,
+        process::Command,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let python = dir.path().join("fixture-python");
+    let token = dir.path().join("fixture-token");
+    fs::write(&token, "fixture-credential").unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        &python,
+        "#!/bin/sh\nprintf '%s\\n' 'py_version_short = 0.0'\n",
+    );
+    for status in [200, 307] {
+        let origin = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", origin.local_addr().unwrap());
+        let target = TcpListener::bind("127.0.0.1:0").unwrap();
+        target.set_nonblocking(true).unwrap();
+        let location = target.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = origin.accept().unwrap();
+            let mut request = BufReader::new(&mut stream);
+            let mut line = String::new();
+            request.read_line(&mut line).unwrap();
+            assert!(line.starts_with("POST /v1/release?fmt=json "));
+            let mut length = 0;
+            loop {
+                line.clear();
+                assert_ne!(request.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+                if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = value.trim().parse().unwrap();
+                }
+            }
+            let mut body = vec![0; length];
+            request.read_exact(&mut body).unwrap();
+            assert_eq!(
+                serde_json::from_slice::<serde_json::Value>(&body).unwrap(),
+                serde_json::json!({"key":"demo:ITEM","epoch":7})
+            );
+            let body = r#"{"key":"demo:ITEM"}"#;
+            write!(stream, "HTTP/1.1 {status} Fixture\r\nLocation: http://{location}/elsewhere\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
+            .args(["keeper-policy", "client", "--python"])
+            .arg(&python)
+            .args(["--", "release", "--json", "demo:ITEM"])
+            .env_remove("PG_CLAIM_RUN_ID")
+            .env("PG_URL", url)
+            .env("PG_TOKEN_FILE", &token)
+            .env("PG_EPOCH", "7")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.success(), status == 200, "{output:?}");
+        if status == 307 {
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains("HTTP 307"),
+                "{output:?}"
+            );
+        }
+        server.join().unwrap();
+        assert!(
+            matches!(target.accept(), Err(error) if error.kind() == std::io::ErrorKind::WouldBlock)
+        );
+    }
+}
+
 /// Role-scoped previews resolve caller-relative files and run the native client with profile credentials.
 #[test]
 fn role_scoped_preview_routes_abbreviations_and_global_options() {

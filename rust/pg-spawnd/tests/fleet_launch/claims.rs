@@ -59,7 +59,7 @@ test -n "$PG_CLAIM_RUN_ID" || exit 96
 printf '%s %s\n' "$4" "$PG_CLAIM_RUN_ID" >> "$FIXTURE_ROOT/run-lease-calls"
 printf '/v1/%s\n' "$4" >> "$FIXTURE_ROOT/calls"
 case "$4" in
-  claim) printf '{"epoch":4,"run_id":"%s"}' "$PG_CLAIM_RUN_ID" ;;
+  claim) printf '{"key":"%s","epoch":4,"run_id":"%s"}' "$6" "$PG_CLAIM_RUN_ID" ;;
   release) test "$PG_EPOCH" = 4 || exit 97; printf '{"key":"%s"}' "$6" ;;
   *) exit 98 ;;
 esac
@@ -80,7 +80,15 @@ esac
         let record = s.json(&format!("xdg/plangraph/runs/{run}/record.json"));
         assert_eq!(record["run_id"], run);
         let calls = fs::read_to_string(s.path("run-lease-calls")).unwrap();
-        assert_eq!(calls, format!("claim {run}\nrelease {run}\n"));
+        if exit_code == 0 {
+            assert_eq!(calls, format!("claim {run}\n"));
+            assert_eq!(
+                s.json(&format!("xdg/plangraph/runs/{run}/lane-claim.json"))["demo:FIXTURE"],
+                4
+            );
+        } else {
+            assert_eq!(calls, format!("claim {run}\nrelease {run}\n"));
+        }
     }
     let calls = fs::read_to_string(s.path("calls")).unwrap_or_default();
     (calls.contains("/v1/claim"), calls.contains("/v1/release"))
@@ -97,6 +105,7 @@ fn unresolved_job(s: &Sandbox) {
 }
 
 pub fn check(launcher: &Launcher) {
+    assert_eq!(launch(launcher, 0, true, |_, _| {}), (true, false));
     let stopped = launch(launcher, 2, true, |s, _| unresolved_job(s));
     assert_eq!(stopped, (true, true), "a stopped job gives its claim back");
     let unacknowledged = launch(launcher, 2, false, |s, _| {

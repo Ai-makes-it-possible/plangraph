@@ -432,13 +432,15 @@ impl Services {
         deadline: Option<Instant>,
     ) -> Result<ClaimAfterRefusal, String> {
         let item = pg_spawnd::lane_keeper::live_claim(&grant.key, &self.tool_path, deadline)?;
-        let epoch = item["epoch"]
-            .as_u64()
-            .filter(|&epoch| item["key"] == grant.key && epoch >= grant.epoch)
-            .ok_or_else(|| format!("Keeper did not confirm the current epoch for {}", grant.key))?;
+        if item["key"] != grant.key || item["epoch"].as_u64().is_none_or(|seen| seen < grant.epoch)
+        {
+            return Err(format!(
+                "Keeper did not confirm the current epoch for {}",
+                grant.key
+            ));
+        }
         let state = item["state"].as_str().unwrap_or_default();
-        if epoch > grant.epoch
-            || matches!(state, "open" | "done" | "cancelled")
+        if pg_spawnd::lane_claim::returned_epoch(&item, &grant.key, grant.epoch)
             || (!grant.run_bound && state == "in_review")
         {
             return Ok(ClaimAfterRefusal::Ended);
@@ -478,7 +480,8 @@ impl Services {
     }
 
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
-        if self.renewed_grants(items, grants)?.len() == grants.len() {
+        let (renewed, in_review) = self.renewed_grants(items, grants)?;
+        if renewed.len() + in_review == grants.len() {
             Ok(())
         } else {
             Err("Keeper did not renew every saved epoch".into())
@@ -490,7 +493,7 @@ impl Services {
         &self,
         items: &[String],
         grants: &'a [Grant],
-    ) -> Result<Vec<&'a Grant>, String> {
+    ) -> Result<(Vec<&'a Grant>, usize), String> {
         if grants.len() != items.len()
             || grants
                 .iter()
@@ -513,7 +516,7 @@ impl Services {
             return Err("Keeper did not renew every saved epoch".into());
         }
         let mut live = Vec::new();
-        let mut renewed = 0;
+        let mut in_review = 0;
         for (row, grant) in ordered_rows(&answer, items)?.iter().zip(grants) {
             match row["error"].as_str() {
                 None if row["epoch"] == grant.epoch
@@ -521,14 +524,13 @@ impl Services {
                     && current_lease(row) =>
                 {
                     live.push(grant);
-                    renewed += 1;
                 }
                 Some("bad_state" | "epoch_stale" | "locked" | "forbidden")
                     if code == 2 && run_bound =>
                 {
                     match self.claim_after_refusal(grant, None)? {
                         ClaimAfterRefusal::Ended => {}
-                        ClaimAfterRefusal::InReview => live.push(grant),
+                        ClaimAfterRefusal::InReview => in_review += 1,
                         ClaimAfterRefusal::Unconfirmed => {
                             return Err(format!(
                                 "Keeper did not renew saved epoch for {}",
@@ -549,10 +551,10 @@ impl Services {
                 }
             }
         }
-        if code == 2 && renewed == grants.len() {
+        if code == 2 && live.len() == grants.len() {
             return Err("Keeper did not renew every saved epoch".into());
         }
-        Ok(live)
+        Ok((live, in_review))
     }
 
     pub(super) fn ci_class(&self, head: &str, pr: u64) -> Result<CiClass, String> {

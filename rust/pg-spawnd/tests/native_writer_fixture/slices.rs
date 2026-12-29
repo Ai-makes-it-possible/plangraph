@@ -263,6 +263,9 @@ fn serve(listener: TcpListener) -> Vec<String> {
         reader.read_exact(&mut body).unwrap();
 
         let (status, reply) = match request.split_whitespace().collect::<Vec<_>>().as_slice() {
+            ["GET", "/v1/whoami?fmt=json", _] => {
+                ("200 OK", json!({"name":"fixture-writer","role":"worker"}))
+            }
             ["GET", path, _]
                 if path.eq_ignore_ascii_case("/v1/show?key=demo%3aFIXTURE&fmt=json") =>
             {
@@ -291,7 +294,8 @@ fn serve(listener: TcpListener) -> Vec<String> {
             }
             ["POST", "/v1/release?fmt=json", _] => {
                 requests.push("release".to_owned());
-                ("200 OK", json!({}))
+                let payload: Value = serde_json::from_slice(&body).unwrap();
+                ("200 OK", json!({"key":payload["key"]}))
             }
             ["POST", "/v1/create_items?fmt=json", _] => {
                 requests.push("create_items".to_owned());

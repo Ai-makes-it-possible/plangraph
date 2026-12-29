@@ -358,6 +358,21 @@ fn lease_fixture_child() {
     let saved_card: Value =
         serde_json::from_slice(&fs::read(root.join("card.json")).unwrap()).unwrap();
     match phase.as_str() {
+        "fleet-live" | "fleet-terminal" => {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let ended = phase == "fleet-terminal";
+            let mut record = json!({"run_id":RUN,"run_kind":"fleet-session",
+                "status": if ended { "completed" } else { "running" },
+                "session_id":"fixture-session","keeper_run_claims":true});
+            if ended {
+                record["ended"] = json!(1);
+            }
+            let epoch_file = path.with_file_name(pg_spawnd::lane_claim::FILE);
+            fs::write(&epoch_file, json!({ITEM:7}).to_string()).unwrap();
+            fs::write(&path, record.to_string()).unwrap();
+            crate::native_writer_host::claim_watch::maintain_single_claim(RUN, &path).unwrap();
+            assert_eq!(epoch_file.exists(), !ended);
+        }
         "retry-identity" => {
             use pg_spawnd::lane_claim::Verb;
             let call = pg_spawnd::lane_keeper::login(Some(RUN)).unwrap();

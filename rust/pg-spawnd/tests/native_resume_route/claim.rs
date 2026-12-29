@@ -18,12 +18,14 @@ cat >/dev/null
 printf '%s\n' "$*" >> "$FIXTURE_CALLS"
 for last do :; done
 case "$last" in
+  */v1/whoami*) printf '{"name":"fixture-writer","role":"worker"}' ;;
   */v1/claim*)
     case "$*" in
       *"$FIXTURE_CLAIMED"*) printf '{"error":"conflict","msg":"%s already claimed"}' "$FIXTURE_CLAIMED" ;;
       *) printf '{"epoch":4}' ;;
     esac ;;
-  */v1/show) printf '{"state":"claimed","epoch":9,"claimed_by":"%s","lease_until":"2030-01-01T00:00:00Z"}' "$FIXTURE_HOLDER" ;;
+  */v1/show) printf '{"key":"demo:ADDED","state":"claimed","epoch":9,"claimed_by":"%s","lease_until":"2030-01-01T00:00:00Z"}' "$FIXTURE_HOLDER" ;;
+  */v1/release*) printf '{"key":"demo:FIXTURE"}' ;;
   *) printf '{}' ;;
 esac
 "#;

@@ -98,12 +98,44 @@ pub(super) fn maintain_single_claim(run: &str, path: &Path) -> Result<(), String
     let record = pg_spawnd::record_file::read_json(path).map_err(|error| format!("{error:?}"))?;
     if record["keeper_run_claims"] != true
         || record["run_id"] != run
-        || record["status"] != "running"
-        || !record["supervisor_pid"].is_u64()
         || pg_worker_core::run::review_signal::is_origin_copy(&record)
-        || crate::records::supervisor_gone(&record)
     {
         return Ok(());
+    }
+    let fleet = record["run_kind"] == "fleet-session";
+    let fleet_ended = fleet
+        && record["session_id"].is_string()
+        && record["ended"].is_number()
+        && record["status"] != "running";
+    let alive = record["status"] == "running"
+        && if fleet {
+            record["session_id"].is_string()
+        } else {
+            record["supervisor_pid"].is_u64() && !crate::records::supervisor_gone(&record)
+        };
+    if !alive && !fleet_ended {
+        return Ok(());
+    }
+    if fleet_ended {
+        use pg_spawnd::lane_claim::{release_epoch, FILE};
+        let file = path.with_file_name(FILE);
+        if !file.exists() {
+            return Ok(());
+        }
+        let call =
+            lane_keeper::login_for_run(Some(run), path.parent()).ok_or("Keeper URL unset")?;
+        let failures: Vec<_> = single_epochs(path, &record)?
+            .into_iter()
+            .filter_map(|(key, epoch)| {
+                release_epoch(&call, &key, epoch)
+                    .err()
+                    .map(|e| format!("{key}: {e}"))
+            })
+            .collect();
+        if !failures.is_empty() {
+            return Err(failures.join("; "));
+        }
+        return std::fs::remove_file(file).map_err(|error| error.to_string());
     }
     let epochs = single_epochs(path, &record)?;
     let tools = std::env::var_os("PATH").unwrap_or_default();
@@ -480,11 +512,10 @@ pub(super) fn maintain(
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
-    if live.len() < grants.len() {
-        for grant in live {
-            service.release(grant, None)?;
-        }
+    let (live, in_review) = service.renewed_grants(&items, &grants)?;
+    if live.len() + in_review < grants.len() {
+        let live: Vec<_> = live.into_iter().cloned().collect();
+        service.release_claims(&live, None)?;
         save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())

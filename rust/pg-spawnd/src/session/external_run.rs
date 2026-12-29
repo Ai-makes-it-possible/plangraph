@@ -152,7 +152,12 @@ pub(super) fn claim(keeper: Option<Call>, admitted: &mut Value) -> io::Result<Cl
 /// Immediately before launch registration: check the lanes again, then claim.
 pub(super) fn recheck(cwd: &Path, admitted: &mut Value, run_id: &str) -> io::Result<Claims> {
     recheck_with(cwd, admitted, check_writer_lanes)?;
-    claim(crate::lane_keeper::login(Some(run_id)), admitted)
+    let directory = pg_worker_core::run::record::run_dir(&spawner_state()?, run_id)
+        .map_err(io::Error::other)?;
+    claim(
+        crate::lane_keeper::login_for_run(Some(run_id), Some(&directory)),
+        admitted,
+    )
 }
 
 /// Recheck the keys recorded in the prepared fleet launch with the supplied lane source. The

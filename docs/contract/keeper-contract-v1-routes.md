@@ -283,8 +283,9 @@ Merge locks, landing stage telemetry and other established writes continue
 through their existing authorization checks.
 
 ### `POST /v1/claim`
-`l1`, `worker`, or `phase-worker` scoped to the project. When `spawner_claims_enabled`
-is on, a scoped spawner can also claim with a valid `run_id`.
+`l1`, `worker`, or `phase-worker`. The project scope check applies to l1 and
+worker. When `spawner_claims_enabled` is on, a project-scoped spawner can claim
+with a valid `run_id`.
 `{key[, lease_s]}`; `lease_s` is clamped to
 60..86400. `200 {key, epoch, lease_until}` [Claim]. Errors: `400 bad_state`
 (not open, or dependencies unfinished), `409 conflict` (already claimed;
@@ -311,8 +312,8 @@ A renewal of a legacy claim has no `run_id` in its response.
 `400 bad_state` unless `claimed`.
 
 ### `POST /v1/heartbeat_batch`
-l1 or worker, subject to the existing holder checks on each item. The spawner
-can renew only its own claims with the stored `run_id` and current epoch for
+l1 or worker, subject to the existing holder checks on each item. A spawner
+can renew only claims matching its login, stored `run_id` and current epoch for
 each item, including when new spawner claims are disabled.
 `{claims: [{key, epoch}]}` returns `200 {results: [...]}` in request order. Each successful row uses
 [Heartbeat]. A refused row contains `{key, error, msg}`.

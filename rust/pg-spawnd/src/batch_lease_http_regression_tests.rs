@@ -1,6 +1,26 @@
 //! Exercise the native lease client against HTTP failures.
 use super::*;
 
+/// An owning fleet record keeps its lease live and normal completion returns it.
+#[test]
+fn fleet_lease_is_renewed_and_returned_by_the_watcher() {
+    let writes = recorded_lease_requests(false, None, |root, runtime, url| {
+        let _repo = seed_batch(root);
+        run_phase(root, runtime, url, "claim");
+        run_phase(root, runtime, url, "fleet-live");
+        run_phase(root, runtime, url, "fleet-terminal");
+    });
+    let bound = json!({"key":ITEM,"epoch":7,"run_id":RUN});
+    assert_eq!(
+        writes,
+        [
+            ("claim_batch".into(), json!({"keys":[ITEM],"run_id":RUN})),
+            ("heartbeat".into(), bound.clone()),
+            ("release".into(), bound)
+        ]
+    );
+}
+
 /// A redirected single or batch write must stop at the first server.
 #[test]
 fn lease_writes_refuse_redirects() {

@@ -75,7 +75,7 @@ pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<
 
 /// Check the current holder and any persisted run binding for a scope grant.
 pub fn parent_holds(show: &Value, principal: &str, run_id: Option<&str>) -> Result<bool, String> {
-    if show["state"] != "claimed" || show["claimed_by"] != principal {
+    if !leased(show) || show["claimed_by"] != principal {
         return Ok(false);
     }
     check_claim_binding(show, run_id)?;
@@ -105,6 +105,25 @@ impl Claims {
     /// The epochs of the claims this start releases.
     pub fn epochs(&self) -> &BTreeMap<String, u64> {
         &self.held
+    }
+
+    /// Whether the watcher must maintain this run's claims.
+    pub fn has_bound_epochs(&self) -> bool {
+        !self.bound.is_empty()
+    }
+
+    /// Save acknowledged epochs and the subset maintained under this run ID.
+    pub fn persist(&mut self, file: PathBuf, record: &mut Value) -> Result<(), String> {
+        if !self.held.is_empty() {
+            atomic_write_private(&file, json!(self.held).to_string().as_bytes())
+                .map_err(|error| format!("lane claim could not be saved: {error}"))?;
+            self.file = Some(file);
+        }
+        if !self.bound.is_empty() || record.get("keeper_run_claims").is_some() {
+            record["keeper_run_claims"] = json!(!self.bound.is_empty());
+            record["keeper_run_claim_keys"] = json!(self.bound);
+        }
+        Ok(())
     }
 
     /// The writer keeps running or keeps its keys: leave the claims to their lease.
@@ -139,10 +158,7 @@ impl Drop for Claims {
             return;
         }
         self.held.retain(|key, epoch| {
-            let failure = match call(Verb::Release(key, *epoch)) {
-                Ok(answer) => answer.get("error").map(Value::to_string),
-                Err(error) => Some(error),
-            };
+            let failure = release_epoch(&call, key, *epoch).err();
             if let Some(error) = &failure {
                 eprintln!("lane guard: claim on {key} stays until its lease ends: {error}");
             }
@@ -152,6 +168,38 @@ impl Drop for Claims {
             let _ = fs::remove_file(file);
         }
     }
+}
+
+/// Keep the saved epoch until Keeper acknowledges the key or confirms its claim ended.
+pub fn release_epoch(call: &Call, key: &str, epoch: u64) -> Result<(), String> {
+    if call(Verb::Release(key, epoch))
+        .is_ok_and(|reply| reply["key"] == key && reply.get("error").is_none())
+    {
+        return Ok(());
+    }
+    if call(Verb::Show(key)).is_ok_and(|item| returned_epoch(&item, key, epoch)) {
+        return Ok(());
+    }
+    Err("Keeper did not confirm release".into())
+}
+
+/// A newer epoch, or a known item with no active claimant, settles a saved return.
+pub fn returned_epoch(item: &Value, key: &str, epoch: u64) -> bool {
+    item["key"] == key
+        && item["epoch"].as_u64().is_some_and(|seen| {
+            seen > epoch
+                || (seen == epoch
+                    && match item["state"].as_str() {
+                        Some("open" | "done" | "cancelled") => true,
+                        Some(
+                            "parked" | "waiting" | "failed" | "needs_input" | "ready" | "running",
+                        ) => {
+                            matches!(item.get("claimed_by"), Some(Value::Null))
+                                || item["claimed_by"].as_str() == Some("")
+                        }
+                        _ => false,
+                    })
+        })
 }
 
 /// Read a card's caller-supplied claims. Only a nonempty, valid map supplies epochs.
@@ -264,9 +312,7 @@ pub fn take(
         }
         if let Some(parent) = held.parent.get(key) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if leased(&show)
-                && parent_holds(&show, parent, held.parent_run_id.as_deref()).map_err(unknown)?
-            {
+            if parent_holds(&show, parent, held.parent_run_id.as_deref()).map_err(unknown)? {
                 continue;
             }
         }
@@ -281,11 +327,12 @@ pub fn take(
             continue;
         };
         let message = answer["msg"].as_str().unwrap_or_default();
+        let strict = answer["requires_run_grant"] == true;
         match error.as_str() {
             Some(_) if is_claim_collision(&answer) => {
                 let show = call(Verb::Show(key)).unwrap_or(Value::Null);
                 let refusal = format!("lane_collision: {key} is held by {}", holder(&show));
-                if !override_requested {
+                if strict || !override_requested {
                     return Err(Refusal {
                         code: "lane_collision",
                         message: refusal,
@@ -294,7 +341,7 @@ pub fn take(
                 eprintln!("lane guard: overridden {refusal}");
                 overridden = true;
             }
-            Some("bad_state" | "not_found") => {
+            Some("bad_state" | "not_found") if !strict => {
                 eprintln!("lane guard: no claim on {key}: {message}");
             }
             Some(error) => {
@@ -353,15 +400,7 @@ pub fn for_run(
     if let Some(reason) = reason.filter(|_| overridden) {
         record["lane_override"] = json!(reason);
     }
-    if !claims.held.is_empty() {
-        atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
-            .map_err(|error| format!("lane claim could not be saved: {error}"))?;
-        claims.file = Some(file);
-    }
-    if !claims.bound.is_empty() || record.get("keeper_run_claims").is_some() {
-        record["keeper_run_claims"] = json!(!claims.bound.is_empty());
-        record["keeper_run_claim_keys"] = json!(claims.bound);
-    }
+    claims.persist(file, record)?;
     Ok(claims)
 }
 

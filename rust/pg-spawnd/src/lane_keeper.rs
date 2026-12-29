@@ -208,8 +208,14 @@ fn from_env(deadline: Option<Instant>) -> Option<Fetch> {
 
 /// Use the configured login and route a writer's spawner leases through the batch client.
 pub fn login(run_id: Option<&str>) -> Option<Call> {
+    login_for_run(run_id, None)
+}
+
+/// Use a run directory to retain the idempotency key of an unanswered claim.
+pub fn login_for_run(run_id: Option<&str>, directory: Option<&Path>) -> Option<Call> {
     let login = Login::from_env()?;
     let run_id = run_id.map(str::to_owned);
+    let directory = directory.map(Path::to_owned);
     let spawner = OnceLock::new();
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
@@ -248,9 +254,17 @@ pub fn login(run_id: Option<&str>) -> Option<Call> {
                 }
             };
             if bound {
+                let pending = directory
+                    .as_deref()
+                    .map(|directory| claim_intent(directory, key));
+                if name == "claim" {
+                    return bound_claim(run, key, pending.as_deref());
+                }
                 let answer = lease_write(run, name, key, epoch)?;
-                if name == "claim" && answer.get("error").is_none() && answer["run_id"] != run {
-                    return Err("Keeper claim did not confirm the requested run".into());
+                if answer["key"] == key && answer.get("error").is_none() {
+                    if let Some(pending) = pending {
+                        let _ = fs::remove_file(pending);
+                    }
                 }
                 return Ok(answer);
             }
@@ -263,15 +277,91 @@ pub fn login(run_id: Option<&str>) -> Option<Call> {
     }))
 }
 
+/// Name the private claim intent for this exact normalized key.
+fn claim_intent(directory: &Path, key: &str) -> std::path::PathBuf {
+    use sha2::{Digest, Sha256};
+    directory.join(format!("lane-claim-{:x}.pending", Sha256::digest(key)))
+}
+
+/// Save the claim key before the request and retry an ambiguous outcome with the same body.
+fn bound_claim(run: &str, key: &str, pending: Option<&Path>) -> Result<Value, String> {
+    use pg_worker_core::run::{
+        record::{new_run_id, valid_run_id},
+        record_io::{atomic_write_private, ensure_private_dir},
+    };
+    let mut request = new_run_id();
+    let mut replay = false;
+    if let Some(path) = pending {
+        ensure_private_dir(path.parent().expect("claim intent directory"))
+            .map_err(|e| e.to_string())?;
+        match fs::read_to_string(path) {
+            Ok(saved) if valid_run_id(&saved) => {
+                request = saved;
+                replay = true;
+            }
+            Ok(_) => return Err("saved claim request ID is invalid".into()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                atomic_write_private(path, request.as_bytes()).map_err(|e| e.to_string())?
+            }
+            Err(error) => return Err(format!("cannot read saved claim request: {error}")),
+        }
+    }
+    let claim = || lease_write_request(run, "claim", key, None, Some(&request));
+    let mut answer = claim().or_else(|_| claim())?;
+    if answer.get("error").is_some() {
+        if let Some(path) = pending {
+            let _ = fs::remove_file(path);
+        }
+        answer["requires_run_grant"] = json!(true);
+        return Ok(answer);
+    }
+    let epoch = answer["epoch"]
+        .as_u64()
+        .filter(|epoch| *epoch > 0)
+        .ok_or("Keeper claim did not confirm the epoch")?;
+    if answer["key"] != key || answer["run_id"] != run {
+        return Err("Keeper claim did not confirm the requested item and run".into());
+    }
+    if replay {
+        let tools = std::env::var_os("PATH").unwrap_or_default();
+        let item = live_claim(key, tools, None)?;
+        if crate::lane_claim::returned_epoch(&item, key, epoch) {
+            let path = pending.expect("a replay has a saved request");
+            fs::remove_file(path).map_err(|error| error.to_string())?;
+            return bound_claim(run, key, pending);
+        }
+        live_grant(Some(&item), key, None, epoch)?;
+        if item["key"] != key || item["claim_run_id"] != run {
+            return Err("Keeper replay did not confirm the current item and run".into());
+        }
+    }
+    Ok(answer)
+}
+
 /// Send one run-bound lease write and preserve in-band Keeper refusals.
 pub fn lease_write(run: &str, verb: &str, key: &str, epoch: Option<u64>) -> Result<Value, String> {
+    lease_write_request(run, verb, key, epoch, None)
+}
+
+/// Allow claim preflight and commit to finish under the saved idempotency key.
+fn lease_write_request(
+    run: &str,
+    verb: &str,
+    key: &str,
+    epoch: Option<u64>,
+    request: Option<&str>,
+) -> Result<Value, String> {
     let epoch = epoch.map(|value| value.to_string()).unwrap_or_default();
     let mut command = lease_cli(Some(run));
     command
         .args([verb, "--json", key])
         .env_remove("PG_IDEMPOTENCY_KEY")
         .env("PG_EPOCH", epoch);
-    let output = host_command::capture(&mut command, Duration::from_secs(15))
+    if let Some(request) = request {
+        command.env("PG_IDEMPOTENCY_KEY", request);
+    }
+    let timeout = if verb == "claim" { 75 } else { 15 };
+    let output = host_command::capture(&mut command, Duration::from_secs(timeout))
         .map_err(|error| format!("Keeper {verb} for {key}: {error}"))?;
     if output.status.success() {
         return serde_json::from_slice(&output.stdout)

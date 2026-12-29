@@ -115,14 +115,20 @@ impl Host {
             &pg_worker_core::writer_hooks::host_registry(),
         )?;
         self.check_publication(head)?;
-        pg_spawnd::lane_keeper::confirm_single_publication(
-            &self.record_path,
-            &self.run_id,
-            &self.tool_path,
-        )?;
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             let mut command = self.command("git");
             self.apply_cargo_target(&mut command)?;
+            if args.first() == Some(&"push") {
+                pg_spawnd::lane_keeper::confirm_single_publication(
+                    &self.record_path,
+                    &self.run_id,
+                    &self.tool_path,
+                )?;
+                crate::native_writer_scope::confirm_publication(
+                    &self.record_path,
+                    &self.tool_path,
+                )?;
+            }
             output(
                 command
                     .arg("-C")

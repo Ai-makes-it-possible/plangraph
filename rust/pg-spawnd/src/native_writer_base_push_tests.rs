@@ -104,10 +104,22 @@ fn writer_provenance_native_push_refuses_before_transport() {
     std::env::set_var("PG_URL", "http://127.0.0.1");
     std::env::set_var("PG_TOKEN_FILE", token);
     let live = json!({"key":"demo:ONE","state":"claimed","claimed_by":"fixture-holder",
-        "epoch":7,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":"run-replacement"});
+        "epoch":7,"lease_until":"2099-01-01T00:00:00Z","claim_run_id":host.run_id});
+    let mut replaced = live.clone();
+    replaced["claim_run_id"] = json!("run-replacement");
+    pg_worker_core::executable_test_support::write_ready_executable(
+        directory.path().join("policy-tools/git"),
+        r#"#!/bin/sh
+for arg do
+    if [ "$arg" = ls-remote ]; then touch "${0%/*}/lease-replaced"; fi
+done
+export PATH="${PATH#*:}"
+exec git "$@"
+"#,
+    );
     pg_worker_core::executable_test_support::write_ready_executable(
         directory.path().join("policy-tools/curl"),
-        format!("#!/bin/sh\ncat >/dev/null\nprintf '%s' '{live}'\n"),
+        format!("#!/bin/sh\ncat >/dev/null\nif [ -f \"${{0%/*}}/lease-replaced\" ]; then printf '%s' '{replaced}'; else printf '%s' '{live}'; fi\n"),
     );
     fs::write(
         &host.record_path,
@@ -121,6 +133,10 @@ fn writer_provenance_native_push_refuses_before_transport() {
     .unwrap();
     let target = "refs/heads/lane/reassigned";
     let refusal = host.publish_head(&replacement, target).unwrap_err();
+    assert!(directory
+        .path()
+        .join("policy-tools/lease-replaced")
+        .is_file());
     assert!(
         refusal.contains("run differs from the recorded grant"),
         "{refusal}"

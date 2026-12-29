@@ -197,8 +197,9 @@ For a batch launch, lane and Keeper admission precede the locked host capacity c
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
 names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`.
-An ordinary writer may start unclaimed when the Keeper cannot claim a key (not
-open, unfinished dependencies, unknown). Batch admission refuses that start and returns
+An ordinary writer using a legacy worker login may start unclaimed when Keeper
+cannot claim a key. A spawner login requires a grant for each key it must acquire.
+Batch admission refuses that start and returns
 any grants the launcher already took. Any other refusal or an unreadable answer
 refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
@@ -209,6 +210,7 @@ counts as unanswered as well.
   the parent holds it. A run-bound claim must name the recorded parent run. The
   child leaves that claim with the parent. A forwarded launch without verified local
   parent ancestry is refused when it tries to add an item on a run-bound parent claim.
+  Typed grants record the parent's live epoch and verify it again before Git writes.
 - An ordinary writer reuses a claim only while its lease runs. It gives its own
   lapsed claim back and claims anew on resume. A lapsed launcher or parent claim
   refuses the launch.
@@ -232,6 +234,8 @@ counts as unanswered as well.
   watcher renews and returns spawner claims using the acquiring run ID from the
   admission. A resumed batch verifies its saved admission. After a lease ends,
   acquiring a new epoch requires a fresh launch.
+  Fleet launches save their acquired run-bound epochs for renewal and normal
+  completion cleanup. A single spawner claim saves its replay key before sending.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

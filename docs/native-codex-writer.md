@@ -61,7 +61,7 @@ same admitted item keys at the commit hook and trailer gate, including approved 
 The native turn clears the previous turn's hook refusal before starting Codex
 on Linux and Windows.
 For these launches, publication checks the live Keeper claim at the Git push and pull request creation boundaries.
-An ordinary writer with run-bound claims also checks its saved run and epochs against the live leases before a Git push.
+An ordinary writer with run-bound claims checks its saved run and epochs against live Keeper at the Git write boundary. A recheck that can publish reacquires the run's released grants. Typed additions also check the launch parent's saved live epochs at that boundary.
 The batch watcher reads the lease binding from the saved admission after a spawner restart. It sends the acquiring run ID for grants that Keeper tied to that run.
 Batch lifecycle tests cover disk refusals around worktree creation and the resume number
 recorded after a failed finish.

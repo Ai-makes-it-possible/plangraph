@@ -7,6 +7,7 @@ mod deployment_graph;
 mod installation;
 mod landings;
 mod lanes;
+mod legacy_lease;
 mod observations;
 mod options;
 mod python;
@@ -179,7 +180,14 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
                 "{reason}. Cannot start the Keeper compatibility client: {error}"
             ));
         }
-        Err(reason) => return Err(reason),
+        Err(reason) => {
+            if std::env::var_os(CLAIM_RUN_ENV).is_none() {
+                if let Some(status) = legacy_lease::run(rest)? {
+                    return Ok(status);
+                }
+            }
+            return Err(reason);
+        }
     };
     let status = py.deployment_client(rest)?;
     let sys = py.module("sys")?;

@@ -72,6 +72,21 @@ impl Registered {
         self.record["run_id"].as_str().unwrap()
     }
 
+    /// Persist fleet lease ownership before the child can outlive its launcher.
+    pub(crate) fn save_claims(&mut self, claims: &mut crate::lane_claim::Claims) -> io::Result<()> {
+        if !claims.has_bound_epochs() {
+            return Ok(());
+        }
+        let before = self.record.clone();
+        claims
+            .persist(
+                self.path.with_file_name(crate::lane_claim::FILE),
+                &mut self.record,
+            )
+            .map_err(io::Error::other)?;
+        lifecycle::publish_recovered(&self.state, &self.path, &before, &self.record)
+    }
+
     /// Whether the launch carries a verified batch base and needs gated recovery.
     pub fn is_admitted_batch(&self) -> bool {
         self.record["admitted_base"].is_string()

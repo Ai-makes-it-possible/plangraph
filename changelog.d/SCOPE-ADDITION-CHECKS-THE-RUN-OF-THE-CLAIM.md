@@ -1,2 +1,3 @@
 - Verify the launch parent's run when adding or reusing a run-bound Keeper claim. Ordinary native writers carry their own run ID through Keeper claim, heartbeat, and release.
 - Refuse redirects on Keeper lease writes, retry failed identity reads, bind fleet claims to the registered run, check live ordinary writer claims before a push, and preserve competing launch refusal journals.
+- Require spawner grants before starting, keep lease writes available to legacy batch logins across Python versions, and check saved writer and parent epochs at publication. Maintain placed fleet leases and settle returned batch grants from live Keeper evidence.

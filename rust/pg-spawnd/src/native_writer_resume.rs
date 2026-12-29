@@ -184,8 +184,8 @@ fn reopen(state: &Path, id: &str, mode: ResumeMode<'_>) -> Result<Value, String>
     if let ResumeMode::Request(request, _) = &mode {
         request.remember(&mut record);
     }
-    // A recheck starts no writer turn, so it claims nothing.
-    let claims = if recheck {
+    // A recheck can publish a new receipt and needs the same claim fence as a writer turn.
+    let claims = if recheck && record["keeper_run_claims"] != true {
         Default::default()
     } else {
         claim_run(

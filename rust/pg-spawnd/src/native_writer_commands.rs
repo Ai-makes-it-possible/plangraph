@@ -375,7 +375,7 @@ pub(super) fn claim_run(
     record: &mut Value,
 ) -> Result<pg_spawnd::lane_claim::Claims, String> {
     let directory = record_path.parent().ok_or("record directory missing")?;
-    let login = pg_spawnd::lane_keeper::login(record["run_id"].as_str());
+    let login = pg_spawnd::lane_keeper::login_for_run(record["run_id"].as_str(), Some(directory));
     // A scope addition was admitted because the launch parent holds the claim on its key.
     let parent = record["keeper_parent_principal"].as_str();
     let parent = parent.map_or_else(Default::default, |parent| {
