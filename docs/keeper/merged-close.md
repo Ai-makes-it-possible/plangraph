@@ -7,19 +7,20 @@ after installing a release.
 
 ## Installation watches
 
-The configured controller reads its merged queue receipts during an applying
-close pass and takes one host-sync snapshot from that pass. Each receipt binds
-the repository, run, ordered item revisions, and exact selected merge. The
-controller takes required host and unit goals from the selected merge's
-deployment scope. A host advances only when its current activation includes
-that merge and supplies the required binary or unit health answers.
+During an applying close pass the controller examines a bounded page of its
+run receipts and records `install_watch` in the journal. Readiness stays
+pending until Stage 2d supplies the authoritative writer, reviewed head,
+pull request, and merge run, and Keeper can resolve the deployment duties
+for the selected item revisions. Prior install proof is withdrawn when the
+controller can no longer verify that input. Each save checks the selected
+queue receipt under the chain lock.
 
-The controller saves the aggregate in the run's `chain/install.json` and logs
-its state as `install_watch`. A healthy activation starts a two-hour watch,
-or a 24-hour watch for core pipeline components. An unchanged activation can
-resume the saved start after a restart. Missing coverage leaves the receipt
-pending and breaks that host's watch. A detected goal failure records a
-failed receipt for that scope.
+The watch reducer measures two hours of healthy observations, or 24 hours
+for core pipeline components. An observation gap over 20 minutes or a
+change of release activation, including a new host boot, restarts that
+host's watch. A failure from a process started after installation stays
+recorded while the other hosts continue to receive observations. A
+verified empty deployment scope has the explicit `no_install` result.
 
 ## Scheduled close during a refresh
 

@@ -27,6 +27,10 @@ pub(crate) struct UnitHealth {
     /// Enabled or running, the unit or its family timer.
     on: bool,
     failed: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    activation_failed: bool,
+    #[serde(skip)]
+    started_us: Option<i64>,
     /// Whether the loaded definition is the release's; `None` when either cannot be read.
     pub(crate) current: Option<bool>,
     pub(crate) run: Run,
@@ -36,6 +40,14 @@ impl UnitHealth {
     /// An earlier reader's record says it in its one word only.
     pub(crate) fn failed(&self) -> bool {
         self.failed || self.state == "failed"
+    }
+
+    /// Whether the failed process started after the current release was installed.
+    pub(crate) fn watch_failed(&self) -> bool {
+        self.current == Some(true)
+            && self.run != Run::OldProcess
+            && self.failed()
+            && self.activation_failed
     }
 }
 
@@ -184,6 +196,10 @@ impl Release<'_> {
             failed,
             current,
             run,
+            started_us: (props.get("LoadState") == Some("loaded"))
+                .then(|| props.get("ExecMainStartTimestamp").and_then(exit_micros))
+                .flatten(),
+            activation_failed: false,
         }
     }
 
@@ -235,8 +251,21 @@ impl Release<'_> {
 }
 
 /// Observe the units of this host, giving each manager call a deadline.
-pub(super) fn observe_host(repo: &Path, head: &str) -> BTreeMap<String, UnitHealth> {
-    observe(repo, head, &|argv| manager(argv, MANAGER_DEADLINE))
+pub(super) fn observe_host(
+    repo: &Path,
+    head: &str,
+    installed_at_ms: u64,
+) -> BTreeMap<String, UnitHealth> {
+    let mut units = observe(repo, head, &|argv| manager(argv, MANAGER_DEADLINE));
+    for row in units.values_mut() {
+        row.activation_failed = row.failed()
+            && row.current == Some(true)
+            && row
+                .started_us
+                .and_then(|start| u64::try_from(start).ok())
+                .is_some_and(|start| start / 1000 > installed_at_ms);
+    }
+    units
 }
 
 /// Observe the manifest's systemd units against their definitions at `head`.

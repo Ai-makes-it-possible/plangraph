@@ -70,7 +70,9 @@ absent.
 (`PLANGRAPH_RELEASE_ARTIFACT_RECEIPT=1`). Each manager call has a deadline of
 three seconds. The record only grows: it keeps `state` and `on`, and a host
 that reports only those gives unknown health for its units, keeps a `failed`
-unit failed and still proves binaries. A unit's reading holds three separate facts:
+unit failed and still proves binaries. For installation watches, the
+`activation_failed` field attests that a failed process started after the
+current release was installed. A unit's reading also holds these facts:
 
 - `failed`: the unit is failed or its last result was not success.
 - `current`: the loaded definition equals the release's file and no daemon

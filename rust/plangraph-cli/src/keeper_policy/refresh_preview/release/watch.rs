@@ -29,8 +29,10 @@ fn answer(unit: &str, binaries: &BTreeSet<String>, health: &serde_json::Value) -
         };
     }
     match serde_json::from_value::<UnitHealth>(health[unit].clone()).ok() {
-        Some(read) if read.failed() => GoalAnswer::Failed,
-        Some(read) if read.current == Some(true) && read.run == Run::Proven => GoalAnswer::Passed,
+        Some(read) if read.watch_failed() => GoalAnswer::Failed,
+        Some(read) if !read.failed() && read.current == Some(true) && read.run == Run::Proven => {
+            GoalAnswer::Passed
+        }
         _ => GoalAnswer::Unclear,
     }
 }
@@ -57,7 +59,8 @@ fn watch_period(goals: &BTreeSet<String>) -> TimeDelta {
     TimeDelta::hours(if core { 24 } else { 2 })
 }
 
-/// Advance a host only while the same activation answers every goal.
+/// Advance a host using only samples from the same activation and a ten-minute
+/// timer with up to one missed scheduled sample.
 fn sample(
     computer: &str,
     units: &BTreeSet<String>,
@@ -68,7 +71,7 @@ fn sample(
 ) -> Activation {
     let revision = release.map_or("", |row| row.0.as_str());
     let activation = release.and_then(|row| row.4.as_deref()).unwrap_or_default();
-    let answers = units
+    let answers: BTreeMap<_, _> = units
         .iter()
         .map(|unit| {
             let value = release
@@ -76,19 +79,16 @@ fn sample(
                 .map_or(GoalAnswer::Unclear, |row| answer(unit, &row.2, &row.3));
             (unit.clone(), value)
         })
-        .collect::<BTreeMap<_, _>>();
-    let last = last.filter(|row| {
-        row.activation == activation
-            && row.revision == revision
-            && row.answers == answers
-            && row.watch_start <= now
-            && row.watch_end <= now
-    });
-    let start = last.map_or(now, |row| row.watch_start);
-    let passing =
-        !activation.is_empty() && answers.values().all(|value| *value == GoalAnswer::Passed);
-    let end = if passing && now - start >= watch_period(units) {
-        last.filter(|row| row.watch_end > start)
+        .collect();
+    let start = last
+        .filter(|row| {
+            row.activation == activation && row.revision == revision && row.answers == answers
+        })
+        .map_or(now, |row| row.watch_start);
+    let passed =
+        !activation.is_empty() && answers.values().all(|answer| *answer == GoalAnswer::Passed);
+    let end = if passed && now - start >= watch_period(units) {
+        last.filter(|row| row.watch_start == start && row.watch_end > start)
             .map_or(now, |row| row.watch_end)
     } else {
         start
@@ -105,98 +105,119 @@ fn sample(
     }
 }
 
-/// Publish changed evidence through the existing receipt writer and retry its pending notification.
+/// Reduce one aggregate snapshot, including withdrawing proof when its input disappears.
 fn observe(
     state: &Path,
-    queued: &Receipt<LandingQueue>,
-    goals: &Goals,
+    run: &str,
+    queued: Option<&Receipt<LandingQueue>>,
+    scope: super::Result<Goals>,
     releases: &Coverage,
     now: DateTime<Utc>,
-) -> super::Result<Receipt<Install>> {
-    use chain_record::Step;
-    let run = &queued.common.writer_run_id;
-    let landing = &queued.detail.landing;
-    let merge = landing
-        .merge_commit
-        .as_deref()
-        .ok_or("missing selected merge")?;
+) -> super::Result<Option<Receipt<Install>>> {
     let prior = chain_record::read::<Install>(state, run).map_err(|e| e.to_string())?;
-    if prior.is_some() && !chain_record::owned(state, run, false).contains_key(Install::FILE) {
-        return Err("install receipt belongs to another publisher".into());
-    }
-    let common = &queued.common;
-    let digest = content_digest(json!([
-        common.writer_run_id,
-        common.batch_id,
-        common.repository,
-        common.items,
-        [
-            landing.number,
-            landing.reviewed_head,
-            landing.merge_run_id,
-            merge,
-            landing.merge_time
-        ],
-        goals
-    ]));
-    let previous = prior.as_ref().filter(|row| {
-        row.detail.entries.len() == goals.len()
-            && row
-                .detail
-                .entries
-                .iter()
-                .zip(goals.keys())
-                .all(|(entry, host)| entry.acceptance_digest == digest && &entry.computer == host)
-    });
-    if let Some(row) = previous.filter(|row| row.common.state == "failed") {
-        chain_record::write(state, row).map_err(|e| e.to_string())?;
-        return Ok(row.clone());
-    }
-    let entries: Vec<_> = goals
-        .iter()
-        .enumerate()
-        .map(|(index, (host, units))| {
-            let release = releases.get(host).and_then(Option::as_ref).filter(|row| {
-                row.1.contains(merge) && landing.merge_time.is_some_and(|at| at <= now)
-            });
-            sample(
-                host,
-                units,
-                release,
-                previous.map(|row| &row.detail.entries[index]),
-                &digest,
-                now,
-            )
-        })
-        .collect();
-    let mut common = queued.common.clone();
-    (common.state, common.reason) = if entries
-        .iter()
-        .flat_map(|row| row.answers.values())
-        .any(|answer| *answer == GoalAnswer::Failed)
-    {
-        ("failed".into(), Some("required host goal failed".into()))
-    } else if !entries.is_empty()
-        && entries
-            .iter()
-            .all(|entry| entry.watch_end > entry.watch_start)
-    {
-        ("installed".into(), None)
-    } else {
-        (
-            "pending".into(),
-            Some("required coverage or watch time outstanding".into()),
-        )
+    let Some(mut common) = queued
+        .map(|row| &row.common)
+        .or_else(|| prior.as_ref().map(|row| &row.common))
+        .cloned()
+    else {
+        return Ok(None);
     };
+    let mut entries = Vec::new();
+    let (status, reason) = match scope {
+        Err(reason) => ("pending", Some(reason)),
+        Ok(goals) => {
+            let landing = &queued.ok_or("merged receipt missing")?.detail.landing;
+            let merge = landing
+                .merge_commit
+                .as_deref()
+                .ok_or("selected merge missing")?;
+            let digest = content_digest(json!([
+                common.writer_run_id,
+                common.batch_id,
+                common.repository,
+                common.items,
+                landing,
+                goals
+            ]));
+            let previous = prior.as_ref().filter(|row| {
+                !row.detail.entries.is_empty()
+                    && row
+                        .detail
+                        .entries
+                        .iter()
+                        .all(|entry| entry.acceptance_digest == digest)
+            });
+            let continuous = previous.filter(|row| {
+                now >= row.common.time && now - row.common.time <= TimeDelta::minutes(20)
+            });
+            for (host, units) in &goals {
+                let release = releases.get(host).and_then(Option::as_ref).filter(|row| {
+                    row.1.contains(merge) && landing.merge_time.is_some_and(|at| at <= now)
+                });
+                let last = continuous.and_then(|row| {
+                    row.detail
+                        .entries
+                        .iter()
+                        .find(|entry| &entry.computer == host)
+                });
+                entries.push(sample(host, units, release, last, &digest, now));
+            }
+            let failure = previous
+                .filter(|row| row.common.state == "failed")
+                .and_then(|row| row.common.reason.clone())
+                .or_else(|| {
+                    entries.iter().find_map(|entry| {
+                        entry
+                            .answers
+                            .iter()
+                            .find(|(_, answer)| **answer == GoalAnswer::Failed)
+                            .map(|(goal, _)| {
+                                format!(
+                                    "{}: {goal} failed on activation {}",
+                                    entry.computer, entry.activation
+                                )
+                            })
+                    })
+                });
+            if let Some(reason) = failure {
+                ("failed", Some(reason))
+            } else if goals.is_empty() {
+                ("no_install", Some("verified empty deployment scope".into()))
+            } else if entries
+                .iter()
+                .all(|entry| entry.watch_end > entry.watch_start)
+            {
+                ("installed", None)
+            } else {
+                (
+                    "pending",
+                    Some("required coverage or watch time outstanding".into()),
+                )
+            }
+        }
+    };
+    common.state = status.into();
+    common.reason = reason;
     common.time = now;
     common.attempt = prior
         .as_ref()
         .map_or(1, |row| row.common.attempt.saturating_add(1));
     let detail = Install { entries };
-    let saved = previous
-        .filter(|row| row.detail == detail && row.common.state == common.state)
-        .cloned()
+    let live_sample = detail.entries.iter().any(|entry| {
+        !entry.answers.is_empty()
+            && entry
+                .answers
+                .values()
+                .all(|answer| *answer == GoalAnswer::Passed)
+    });
+    let saved = prior
+        .filter(|row| {
+            row.detail == detail
+                && row.common.state == common.state
+                && row.common.reason == common.reason
+                && (!live_sample || row.common.time == now)
+        })
         .unwrap_or(Receipt { common, detail });
-    chain_record::write(state, &saved).map_err(|e| e.to_string())?;
-    Ok(saved)
+    chain_record::write_install_checked(state, &saved, queued).map_err(|e| e.to_string())?;
+    Ok(Some(saved))
 }

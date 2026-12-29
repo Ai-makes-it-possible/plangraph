@@ -91,6 +91,23 @@ locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
 
+During an applying merge-close pass, the Keeper controller checks its
+origin-owned runs for the configured repository. The checked write for
+`chain/install.json` compares the full selected local queue receipt under the
+chain lock, including on replay. A save without a selected receipt requires
+`pending`. A changed selection or an imported install receipt refuses the
+write. An unchanged install receipt reuses its attempt. A changed receipt
+keeps the run identity and advances the attempt by one. The write saves the
+receipt atomically and leaves its lifecycle notification pending.
+
+The production controller records `pending` and withdraws prior install proof
+when it lacks the authoritative merged result. Readiness stays pending until
+Stage 2d supplies the verified writer run, reviewed head, pull request and
+merge run, Keeper can resolve the deployment scope at the pinned item
+revisions, and the transport can carry controller-owned install receipts. The
+lifecycle transport currently carries install receipts under writer ownership.
+See [installation watches](keeper/merged-close.md#installation-watches).
+
 A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
 record. The feeder shows it through `feed --once --readback`.
 

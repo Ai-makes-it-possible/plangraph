@@ -331,16 +331,50 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true)
+    write_receipt(state, receipt, true, || Ok(()))
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false)
+    write_receipt(state, receipt, false, || Ok(()))
+}
+
+/// Save a controller install observation only while the selected local queue receipt still matches.
+pub fn write_install_checked(
+    state: &Path,
+    receipt: &Receipt<Install>,
+    selected: Option<&Receipt<LandingQueue>>,
+) -> io::Result<()> {
+    let run = &receipt.common.writer_run_id;
+    write_receipt(state, receipt, false, || {
+        let files = owned(state, run, true);
+        let current = files
+            .get(LandingQueue::FILE)
+            .cloned()
+            .map(serde_json::from_value::<Receipt<LandingQueue>>)
+            .transpose()?;
+        if current.as_ref() != selected || (selected.is_none() && receipt.common.state != "pending")
+        {
+            return Err(io::Error::other("selected landing receipt changed"));
+        }
+        if read::<Install>(state, run)?.is_some()
+            && !owned(state, run, false).contains_key(Install::FILE)
+        {
+            return Err(io::Error::other(
+                "install receipt belongs to another publisher",
+            ));
+        }
+        Ok(())
+    })
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
-fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
+fn write_receipt<T: Step>(
+    state: &Path,
+    receipt: &Receipt<T>,
+    notify_now: bool,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
@@ -351,6 +385,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
         Duration::ZERO
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
+    check()?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
     let notify = || {
         #[cfg(unix)]

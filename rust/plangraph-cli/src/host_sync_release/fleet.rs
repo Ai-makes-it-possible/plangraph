@@ -101,9 +101,14 @@ fn collect(registry: &HostRegistry, deadline: Instant) -> BTreeMap<&str, Option<
             return None;
         }
         let mut report = json!({"revision": revision, "binaries": binaries});
-        if let Some(stamp) = result["installed_at_ms"].as_u64() {
+        if let (Some(stamp), Some(boot)) = (
+            result["installed_at_ms"].as_u64(),
+            result["activation_boot"]
+                .as_str()
+                .filter(|boot| !boot.is_empty()),
+        ) {
             report["activation"] = json!(pg_worker_core::run::chain_record_pick::content_digest(
-                json!([revision, binaries, stamp])
+                json!([revision, binaries, stamp, boot])
             ));
         }
         for key in ["process_reader_current", "process_reader_artifact_current"] {

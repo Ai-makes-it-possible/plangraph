@@ -121,8 +121,9 @@ fn readback_with(
         },
     )?;
     // The fleet's read is the one Keeper closes on.
+    let installed_at = restart_plan::modified_ms(&stamp_file)?;
     let unit_health = matches!(scope, Readback::Artifacts)
-        .then(|| super::receipt_health::observe_host(repo, receipt.activated_head()));
+        .then(|| super::receipt_health::observe_host(repo, receipt.activated_head(), installed_at));
     Ok(serde_json::json!({
         "status": "current",
         "schema": 1,
@@ -130,7 +131,8 @@ fn readback_with(
         "build_head": receipt.build_head,
         "activated_head": receipt.activated_head(),
         "rust_tree": tree,
-        "installed_at_ms": restart_plan::modified_ms(&stamp_file)?,
+        "installed_at_ms": installed_at,
+        "activation_boot": matches!(scope, Readback::Artifacts).then(super::rollout::boot_id),
         "process_reader_current": process_reader_current,
         "process_reader_artifact_current": process_reader_artifact_current,
         "units": receipt.units,

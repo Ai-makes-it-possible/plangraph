@@ -1,24 +1,24 @@
-//! Select merged receipts on the controller's existing close tick.
+//! Keep the scheduled watch pending until the controller has authoritative landing inputs.
 use super::*;
 use crate::{
     ci_watch::github::repository,
-    deploy_manifest::roles::registry_host_roles,
     keeper_policy::refresh_preview::{Result, Session},
-    land::{
-        deploy::{derive_landed, plan_with_roles, NoProbe},
-        git,
-    },
+    land::git,
 };
 use pg_worker_core::{
     hosts::HostRegistry,
-    run::{chain_record::Step, record::valid_run_id},
+    run::{chain_record::Step, record::valid_run_id, record_file, review_signal::is_origin_copy},
 };
-use serde_json::{json, Value};
-use std::fs;
+use std::{
+    fs,
+    path::PathBuf,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
 
-const PROJECT: &str = "plangraph";
+static RUNS: Mutex<Option<(PathBuf, fs::ReadDir)>> = Mutex::new(None);
 
-/// Reuse this pass's release snapshot while the existing apply lock owns publication.
+/// Reuse the applying pass's host observations under an independent watch budget.
 pub(in crate::keeper_policy::refresh_preview) fn tick(session: &Session<'_>) {
     if let Err(reason) = advance(session) {
         eprintln!(
@@ -28,171 +28,109 @@ pub(in crate::keeper_policy::refresh_preview) fn tick(session: &Session<'_>) {
     }
 }
 
-/// Poll only on the configured controller, using the same repository the close scanned.
+/// Visit a bounded page of local runs, including ones whose queue receipt disappeared.
 fn advance(session: &Session<'_>) -> Result<()> {
-    let Some(registry) = std::env::var_os("PG_LANDING_HOSTS").filter(|value| !value.is_empty())
-    else {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let Some(path) = std::env::var_os("PG_LANDING_HOSTS").filter(|path| !path.is_empty()) else {
         return Ok(());
     };
     let registry =
-        HostRegistry::load(Path::new(&registry)).map_err(|_| "landing registry unavailable")?;
-    let controller = registry.self_host();
-    if !controller.orchestration_only
+        HostRegistry::load(Path::new(&path)).map_err(|_| "landing registry unavailable")?;
+    let owner = registry.self_host();
+    if !owner.orchestration_only
         || registry
             .hosts
             .iter()
-            .filter(|host| host.orchestration_only)
+            .filter(|h| h.orchestration_only)
             .count()
             != 1
     {
         return Ok(());
     }
-    let state = Path::new(&controller.state_dir);
-    let runs = match fs::read_dir(state.join("runs")) {
-        Ok(runs) => runs,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err("controller run directory unavailable".into()),
-    };
-    let merged = runs
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let run = entry.file_name().into_string().ok()?;
-            if !valid_run_id(&run) || !entry.file_type().ok()?.is_dir() {
-                return None;
-            }
-            let row = chain_record::owned(state, &run, true).remove(LandingQueue::FILE)?;
-            serde_json::from_value::<Receipt<LandingQueue>>(row)
-                .ok()
-                .filter(|row| row.common.state == "merged")
-        })
-        .collect::<Vec<_>>();
-    if merged.is_empty() {
+    let state = Path::new(&owner.state_dir);
+    let Ok(mut scan) = RUNS.try_lock() else {
         return Ok(());
+    };
+    if scan.as_ref().is_none_or(|(path, _)| path != state) {
+        if !state.join("runs").exists() {
+            return Ok(());
+        }
+        *scan = Some((
+            state.into(),
+            fs::read_dir(state.join("runs")).map_err(|e| e.to_string())?,
+        ));
     }
     let py = session.py;
-    let project = py.text(PROJECT)?;
-    let bundle = session.refresh.attr("_bundle")?;
-    let get = |key| bundle.method("__getitem__", &[&py.text(key)?]);
-    let index = get("_warmed")?.method("get", &[&project])?;
-    if !index.truth()? {
-        return Err("current merged history unavailable".into());
-    }
-    let history = index.method("__getitem__", &[&py.text("merged_history")?])?;
-    let store = session.server.attr("store")?;
-    let repo: String = store
-        .method("_adapter", &[&py.text("git")?])?
-        .method("repo_path", &[&project])?
+    let releases: Coverage = session
+        .refresh
+        .attr("_bundle")?
+        .method("get", &[&py.text("_release_coverage")?, &py.dict()?])?
         .decode_json()?;
-    let repo = Path::new(&repo);
-    let slug = py.native(|| repository(&git::out(repo, &["remote", "get-url", "origin"])?))?;
-    let releases: Coverage = get("_release_coverage")?.decode_json()?;
-    let now = Utc::now();
-    for queued in merged
-        .iter()
-        .filter(|row| row.common.repository.eq_ignore_ascii_case(&slug))
-    {
-        let pin = queued
-            .detail
-            .landing
-            .merge_commit
-            .as_deref()
-            .ok_or("missing selected merge")?;
-        let selected: Option<(Vec<String>, Value)> =
-            history.method("get", &[&py.text(pin)?])?.decode_json()?;
-        let result = (|| {
-            let base = selected
-                .as_ref()
-                .filter(|(_, row)| !row.is_null())
-                .and_then(|(parents, _)| parents.first())
-                .ok_or("selected merge unavailable in current history")?;
-            let declared = declared_hosts(session, queued, &registry)?;
-            py.native(|| {
-                let goals = goals(repo, base, pin, &registry, &declared)?;
-                observe(state, queued, &goals, &releases, now)
-            })
-        })();
-        eprintln!(
-            "{}",
-            match result {
-                Ok(receipt) =>
-                    json!({"event":"install_watch","run":queued.common.writer_run_id,"merge":pin,
-                "state":receipt.common.state,"reason":receipt.common.reason}),
-                Err(reason) =>
-                    json!({"event":"install_watch_pending","run":queued.common.writer_run_id,"merge":pin,
-                "reason":reason}),
+    py.native(|| {
+        let Some(repo) = owner.repos.get("plangraph") else {
+            return;
+        };
+        let mut command = git::command(Path::new(&repo.root), None);
+        let slug = pg_worker_core::host_command::capture_with_environment_until(
+            command.args(["remote", "get-url", &repo.remote]),
+            deadline,
+        )
+        .ok()
+        .filter(|output| output.status.success())
+        .and_then(|output| repository(&String::from_utf8_lossy(&output.stdout)).ok());
+        for _ in (0..32).take_while(|_| Instant::now() < deadline) {
+            let Some(entry) = scan.as_mut().and_then(|(_, rows)| rows.next()) else {
+                *scan = None;
+                break;
+            };
+            let Ok(entry) = entry else {
+                continue;
+            };
+            let Ok(run) = entry.file_name().into_string() else {
+                continue;
+            };
+            if !valid_run_id(&run) || !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
             }
-        );
-    }
+            if !record_file::read_json(&entry.path().join("record.json"))
+                .is_ok_and(|row| is_origin_copy(&row))
+            {
+                continue;
+            }
+            let queue = chain_record::owned(state, &run, true)
+                .remove(LandingQueue::FILE)
+                .and_then(|row| serde_json::from_value::<Receipt<LandingQueue>>(row).ok());
+            if queue
+                .as_ref()
+                .is_none_or(|row| row.common.state != "merged")
+                && !entry.path().join("chain").join(Install::FILE).exists()
+            {
+                continue;
+            }
+            let previous = chain_record::read::<Install>(state, &run).ok().flatten();
+            let common = queue
+                .as_ref()
+                .map(|row| &row.common)
+                .or_else(|| previous.as_ref().map(|row| &row.common));
+            if !common
+                .zip(slug.as_deref())
+                .is_some_and(|(row, slug)| row.repository.eq_ignore_ascii_case(slug))
+            {
+                continue;
+            }
+            // Stage 2d supplies the authority that binds the write, PR and merge result.
+            let scope = Err("authoritative merged writer/head/PR/run result unavailable".into());
+            let (status, reason) =
+                match observe(state, &run, queue.as_ref(), scope, &releases, Utc::now()) {
+                    Ok(Some(row)) => (row.common.state, row.common.reason),
+                    Err(reason) => ("pending".into(), Some(reason)),
+                    Ok(None) => continue,
+                };
+            eprintln!(
+                "{}",
+                json!({"event":"install_watch","run":run,"state":status,"reason":reason})
+            );
+        }
+    });
     Ok(())
-}
-
-/// Read deployment declarations only for the merged receipt's item roster.
-fn declared_hosts(
-    session: &Session<'_>,
-    queued: &Receipt<LandingQueue>,
-    registry: &HostRegistry,
-) -> Result<BTreeMap<String, Vec<String>>> {
-    let py = session.py;
-    let evidence = py.module("plangraph.keeper.evidence")?;
-    let reader = session.server.method("read_store", &[])?;
-    py.with(&reader, |store| {
-        queued
-            .common
-            .items
-            .iter()
-            .map(|item| {
-                let row = store.method("_item", &[&py.text(&item.key)?])?;
-                if !row.truth()? {
-                    return Err("merged item's deployment scope unavailable".into());
-                }
-                let names: Vec<String> = evidence.method("deploy_hosts", &[&row])?.decode_json()?;
-                Ok((
-                    item.key.clone(),
-                    names.iter().map(|name| host_id(registry, name)).collect(),
-                ))
-            })
-            .collect()
-    })
-}
-
-/// Keep unresolved host names so the deployment planner reports them as blockers.
-fn host_id(registry: &HostRegistry, name: &str) -> String {
-    registry
-        .resolve(name)
-        .map_or(name, |host| host.id.as_str())
-        .to_owned()
-}
-
-/// Derive required host answers from the same landed range and role rules as deployment planning.
-fn goals(
-    repo: &Path,
-    base: &str,
-    pin: &str,
-    registry: &HostRegistry,
-    declared: &BTreeMap<String, Vec<String>>,
-) -> Result<Goals> {
-    let mut parts = derive_landed(repo, base, pin)?;
-    for part in &mut parts {
-        part.trailer_hosts = part
-            .trailer_hosts
-            .iter()
-            .map(|host| host_id(registry, host))
-            .collect();
-    }
-    let roles = registry
-        .hosts
-        .iter()
-        .filter(|host| host.repos.contains_key(PROJECT))
-        .map(|host| Ok((host.id.clone(), registry_host_roles(host)?)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let authorized = roles.keys().cloned().collect();
-    let plan = plan_with_roles(&parts, declared, &authorized, &roles, &NoProbe);
-    if !plan.blockers.is_empty() {
-        return Err("required host scope unresolved".into());
-    }
-    let mut goals = Goals::new();
-    for target in plan.targets {
-        goals.entry(target.host).or_default().insert(target.family);
-    }
-    Ok(goals)
 }

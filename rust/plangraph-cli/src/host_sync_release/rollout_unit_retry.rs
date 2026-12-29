@@ -43,7 +43,7 @@ fn valid_unit(name: &str) -> bool {
 }
 
 /// Read Linux's boot identity so later reprobes cannot classify a different boot's execution.
-fn boot_id() -> String {
+pub(in crate::host_sync::release) fn boot_id() -> String {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id")
         .unwrap_or_default()
         .trim()
