@@ -1,2 +1,3 @@
 - Now shows each recent batch on its writer computer with eight receipt stages, proof links and recorded wait reasons. Pipeline incidents use the same masked batch identifiers as the page.
 - The owner-only batch file reports unavailable sources, unresolved computers and rows omitted at the size limit. Now keeps priority rows and withholds old review and landing proof while a new write is headless.
+- Now keeps the claim stage done when its receipt records that the landing merged.

@@ -118,6 +118,7 @@ impl ChainRecord {
                 valid_item_key(&item.key) && !h.items[..i].iter().any(|prior| prior.key == item.key)
             })
             && (h.state.good() && step != Step::Pick
+                || h.state == State::Released && h.reason.is_none()
                 || h.reason.as_ref().is_some_and(|s| !s.trim().is_empty()))
             && self.evidence.valid(step, h.state)
     }

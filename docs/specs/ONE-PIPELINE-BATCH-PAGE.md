@@ -25,6 +25,8 @@ The shared `pg_worker_core::run::chain_record` module is the wire contract. Each
 
 A valid queue receipt takes precedence over the matching handover. While the newest write has no head, its review and landing are shown as missing. Retained legacy landing and completion histories continue to supply throughput separately. A landing or an installation never fills a missing Keeper outcome.
 
+An admission receipt in state `released` shows as done when its reason is `landing merged`. Other releases show as broken, including when the receipt omits the reason.
+
 ## Remote ownership and incident delivery
 
 A local writer receipt is bound to a run record for the controller's own computer, including `local` and registry aliases. Now counts retained runs in the repository whose computer cannot be matched and names their computers under the private-word policy. A remote writer receipt must match the digest recorded from its authenticated owner at `hosts.<computer>.runs.<writer_run_id>.chain.<filename>` in the existing `run-lifecycle/owner-projection.json` snapshot. If the snapshot is missing or unreadable, Now names the file and the reason alongside the available local rows. The digest is lowercase SHA-256 over the exact fetched file bytes. The daemon must publish that manifest alongside the fetched files. The controller reads its own `landing-queue.json` and `outcome.json` directly from the run directory. The fetch excludes these two files. The owner transport on the starting revision supplies lifecycle metadata only. Until its chain extension lands, remote writer stages lack evidence.

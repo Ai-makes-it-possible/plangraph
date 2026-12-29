@@ -1,7 +1,9 @@
 //! Surface the observations each producer actually recorded for its stage.
 
 use super::{Milestone, Proof, Stage, Status, DATA_LINK};
-use pg_worker_core::run::chain_record::{utc, Activation, Answer, ChainRecord, Evidence, State};
+use pg_worker_core::run::chain_record::{
+    utc, Activation, Answer, ChainRecord, Evidence, State, ADMISSION_RELEASE_MERGED,
+};
 use std::collections::BTreeMap;
 
 /// Convert the producer's states and safe link candidates into the shared page row.
@@ -29,7 +31,13 @@ pub(super) fn milestone(step: Stage, receipt: Option<&ChainRecord>) -> Milestone
             Status::Running
         }
         State::Waiting | State::Queued | State::ProofMissing => Status::Waiting,
-        State::Broken | State::Refused | State::OpenAgain => Status::Broken,
+        State::Released
+            if step == Stage::Admission
+                && h.reason.as_deref() == Some(ADMISSION_RELEASE_MERGED) =>
+        {
+            Status::Done
+        }
+        State::Broken | State::Refused | State::OpenAgain | State::Released => Status::Broken,
     };
     output.at = utc(&h.time);
     output.reason.clone_from(&h.reason);

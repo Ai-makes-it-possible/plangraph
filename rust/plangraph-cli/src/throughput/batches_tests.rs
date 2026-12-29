@@ -60,6 +60,44 @@ fn a_full_batch_has_eight_steps_with_times() {
     assert_eq!(steps[7].at, Some(NOW));
 }
 
+/// Replace the active claim with the release receipt written by the producer.
+fn released_admission(reason: Option<&str>) -> Vec<(Step, ChainRecord)> {
+    let mut records = full();
+    let mut value = serde_json::to_value(&records[1].1).unwrap();
+    value["attempt"] = json!(2);
+    value["state"] = json!("released");
+    value["reason"] = json!(reason);
+    records[1].1 = ChainRecord::decode(Step::Admission, value).unwrap();
+    records
+}
+
+/// A normally retired claim still proves the batch passed admission.
+#[test]
+fn admission_released_after_merge_is_done() {
+    let reason = Some("landing merged");
+    let rows = project([run(released_admission(reason))], NOW);
+    let step = &rows[0].steps[1];
+    assert_eq!(step.state, Status::Done);
+    assert_eq!(step.reason.as_deref(), reason);
+}
+
+/// Other ways an admission was released remain visible as interruptions.
+#[test]
+fn admission_released_without_merge_is_broken() {
+    for reason in [
+        Some("landing refused"),
+        Some("landing handover ended"),
+        Some("successful writer has no landing receipt after 48 hours"),
+        Some("writer ended before landing handoff"),
+        None,
+    ] {
+        let rows = project([run(released_admission(reason))], NOW);
+        let step = &rows[0].steps[1];
+        assert_eq!(step.state, Status::Broken);
+        assert_eq!(step.reason.as_deref(), reason);
+    }
+}
+
 #[test]
 fn a_missing_record_is_shown_as_missing_and_cannot_close_a_batch() {
     let mut records = full();

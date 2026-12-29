@@ -30,6 +30,7 @@ pub enum State {
     Running,
     Waiting,
     Broken,
+    Released,
     #[serde(alias = "handed over")]
     HandedOver,
     Queued,
@@ -73,6 +74,9 @@ pub struct Pick {
     pub expires: String,
     pub start_given_by: String,
 }
+
+/// Reason recorded when a merged landing retires its admission.
+pub const ADMISSION_RELEASE_MERGED: &str = "landing merged";
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub struct Admission {
@@ -198,7 +202,9 @@ impl Evidence {
                         .is_some_and(|(start, end)| start <= end)
             }
             (Step::Admission, Self::Admission(admission)) => {
-                ordinary && label(&admission.computer, 63) && valid_sha(&admission.base)
+                (ordinary || state == Released)
+                    && label(&admission.computer, 63)
+                    && valid_sha(&admission.base)
             }
             (Step::Write, Self::Write(write)) => {
                 ordinary
