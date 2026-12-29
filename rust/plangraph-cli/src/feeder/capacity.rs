@@ -1,7 +1,7 @@
 use super::deadline::check_source;
 use super::runtime::Options;
-use super::{canonical_host, same_host, windows_ram, writer_limit, Env, HostFacts, Policy, Run};
-use pg_worker_core::{cargo_pool, fleet_series::valid_host, host_probe, host_profile::HostProfile};
+use super::{windows_ram, writer_limit, Env, HostFacts, Policy};
+use pg_worker_core::host_probe;
 use std::io::Read;
 use std::path::Path;
 
@@ -180,75 +180,8 @@ pub(super) struct Limits {
     pub build_queue_limit: Option<usize>,
 }
 
-/// Read this host's trusted profile and count current waiters on its build pool.
-pub(super) fn live_limits(
-    repo: &Path,
-    host: &str,
-    policy: &Policy,
-    runs: &[Run],
-) -> Result<Limits, String> {
-    let id = canonical_host(host, policy);
-    if !valid_host(&id) {
-        return Err("invalid capacity profile host".into());
-    }
-    let path = repo.join("configuration/hosts").join(format!("{id}.toml"));
-    let profile = match std::fs::read_to_string(path) {
-        Ok(data) => {
-            let profile = HostProfile::parse(&data)?;
-            if profile.host != id {
-                return Err("capacity profile host mismatch".into());
-            }
-            Some(profile)
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(format!("capacity profile unreadable: {}", error.kind())),
-    };
-    let build_queue_depth = runs
-        .iter()
-        .filter(|run| {
-            waiting_for_build(run)
-                && same_host(
-                    run.capacity_wait["host"].as_str().unwrap_or(&run.host),
-                    host,
-                    policy,
-                )
-        })
-        .count();
-    Ok(Limits {
-        writer_ceiling: profile
-            .as_ref()
-            .and_then(HostProfile::writer_limit)
-            .map(|n| n as usize),
-        build_queue_depth,
-        build_queue_limit: Some(
-            profile
-                .and_then(|p| p.pool_slots)
-                .map_or_else(cargo_pool::slot_limit, |n| n as usize),
-        ),
-    })
-}
-
-/// Count live demand for a build lease, excluding review, disk, and CI waits.
-fn waiting_for_build(run: &Run) -> bool {
-    run.writer()
-        && run.writer_place_released
-        && matches!(
-            run.capacity_wait["phase"].as_str(),
-            Some("cargo" | "fast-checks" | "pre-review-checks")
-        )
-        && run.capacity_wait["reason"].as_str().is_some_and(|reason| {
-            reason.starts_with("fast_checks_busy")
-                || matches!(
-                    reason,
-                    "cargo pool slots are busy"
-                        | "cargo lease unavailable"
-                        | "CargoLeaseTimeout"
-                        | "cache lease held"
-                )
-                || reason.contains("cargo_lease_timeout")
-                || reason.contains("the run's cargo target is held by another process")
-        })
-}
+mod profile;
+pub(super) use profile::live_limits;
 
 /// Hosts admit by free RAM (D-5122): new writer slots = (free RAM - floor) / RAM per writer.
 /// Load never refuses; a host without a PSI file whose load1 is at or above its cpu count

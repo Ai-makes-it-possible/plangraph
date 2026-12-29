@@ -8,7 +8,7 @@ static SPAN: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Seconds of a span as systemd writes it, such as `1h 30min`; a bare number is itself.
-fn seconds(text: &str) -> Option<f64> {
+pub(super) fn seconds(text: &str) -> Option<f64> {
     let text = text.trim();
     let mut end = 0;
     let mut total = 0.0;
@@ -60,4 +60,28 @@ pub(super) fn judge(row: &mut Row, property: Option<&str>, services: &Services) 
         }
     }
     row.in_force = if same(&file, running) { "yes" } else { "no" };
+}
+
+/// Read systemd's scalar properties and each timer entry in a brace-delimited list.
+pub(super) fn properties(text: &str) -> std::collections::BTreeMap<String, String> {
+    let mut found = std::collections::BTreeMap::<String, String>::new();
+    let mut insert = |name: &str, value: &str| {
+        found
+            .entry(name.into())
+            .and_modify(|all| *all = format!("{all}, {value}"))
+            .or_insert_with(|| value.into());
+    };
+    for (name, value) in text.lines().filter_map(|line| line.split_once('=')) {
+        if let Some(timers) = value.strip_prefix("{ ") {
+            for timer in timers.split("} { ") {
+                if let Some((key, span)) = timer.split(" ;").next().and_then(|p| p.split_once('='))
+                {
+                    insert(key, span);
+                }
+            }
+        } else {
+            insert(name, value);
+        }
+    }
+    found
 }

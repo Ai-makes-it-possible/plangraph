@@ -308,6 +308,10 @@ Policy `batch_max_items` defaults to 6 when the source leaves it unset. The feed
 configured batch size and per-computer caps from the deployed policy. The batch size range is 1..=20.
 Set it to 1 for single-item runs. A value outside
 the range refuses the tick as `invalid_policy`. The tick reports `limits.batch_max_items` for settings readback.
+
+Recorded ticks also carry private receipts for the policy file, the native writer model,
+and the profile capacity inputs the tick used. The [Settings publisher](settings-page.md#load-reports)
+uses the installed feeder timer to account for a longer interval between ticks.
 A batch holds the first eligible item in launch order plus later eligible items of its family or sharing its
 files, in launch order. Every item is claimed on its own, then checked against the claimed
 items of every host (the keeper snapshot, queued runs included): a claim whose files overlap

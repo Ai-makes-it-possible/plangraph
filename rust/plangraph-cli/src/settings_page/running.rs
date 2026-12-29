@@ -1,22 +1,24 @@
 //! What the running services report. A file's value is never taken for a running one.
+use super::{
+    compare::{properties, seconds},
+    list::{List, Source},
+    loaded,
+};
 use crate::feeder::{same_host, Policy};
 use chrono::{DateTime, SecondsFormat, Utc};
+use pg_worker_core::settings_receipt::{
+    Receipt, CLEANUP_RECEIPT, MODEL, POLICY, PROFILE, REGISTRY, SITE,
+};
 use serde_json::Value;
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     fs,
-    io::{Read, Seek, SeekFrom},
     path::Path,
     process::{Command, Stdio},
     time::Duration,
 };
 
-const FEEDER_LOG: &str = ".local/state/plangraph/feeder/events.jsonl";
-/// What the scheduled dry tick records; a live tick appends to the log.
-const FEEDER_SHADOW: &str = ".local/state/plangraph/feeder/shadow.json";
-/// The log grows without bound; the last ticks stand at its end.
-const TAIL: u64 = 1 << 18;
 const ANSWER_LIMIT: Duration = Duration::from_secs(5);
 
 /// A value with the time the service gave it, or why there is none and when it last answered.
@@ -37,6 +39,7 @@ pub struct Services<'a> {
     units: RefCell<BTreeMap<String, Unit>>,
     /// The former names and aliases under which a computer is the same one.
     names: Policy,
+    loads: Vec<Receipt>,
 }
 
 /// A time as the page reads it, to the whole second.
@@ -68,49 +71,6 @@ fn text(value: &Value) -> Option<String> {
     }
 }
 
-/// Whether a row holds the limits its tick ran with.
-fn limited(row: &Value) -> bool {
-    row["limits"].as_object().is_some_and(|l| !l.is_empty())
-}
-
-/// The time of a tick row.
-fn ticked(row: &Value) -> Option<DateTime<Utc>> {
-    let at = DateTime::parse_from_rfc3339(row["at"].as_str()?).ok()?;
-    Some(at.to_utc())
-}
-
-/// The newest tick in the log of the live feeder.
-fn logged_tick(home: &Path) -> Option<Value> {
-    let mut file = fs::File::open(home.join(FEEDER_LOG)).ok()?;
-    let length = file.metadata().ok()?.len();
-    file.seek(SeekFrom::Start(length.saturating_sub(TAIL)))
-        .ok()?;
-    let mut tail = Vec::new();
-    file.read_to_end(&mut tail).ok()?;
-    String::from_utf8_lossy(&tail)
-        .lines()
-        .rev()
-        .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-        .find(limited)
-}
-
-/// The newest tick the scheduled shadow feeder recorded, its time written as the log writes it.
-fn shadow_tick(home: &Path) -> Option<Value> {
-    let bytes = fs::read(home.join(FEEDER_SHADOW)).ok()?;
-    let samples: Vec<Value> = serde_json::from_slice(&bytes).ok()?;
-    let mut row = samples.into_iter().rev().find(limited)?;
-    row["at"] = stamp(DateTime::from_timestamp(row["at"].as_i64()?, 0)?).into();
-    Some(row)
-}
-
-/// The newest tick, live or scheduled, that holds its limits.
-fn last_tick(home: &Path) -> Option<Value> {
-    [logged_tick(home), shadow_tick(home)]
-        .into_iter()
-        .flatten()
-        .max_by_key(ticked)
-}
-
 impl<'a> Services<'a> {
     /// Read the reports once for one document.
     pub fn new(
@@ -118,22 +78,74 @@ impl<'a> Services<'a> {
         here: String,
         agents: Option<&[u8]>,
         now: DateTime<Utc>,
-        feeder_stale: i64,
-        agents_stale: i64,
+        list: &List,
         names: Policy,
+        mut loads: Vec<Receipt>,
     ) -> Self {
         let home = env.get("HOME").filter(|home| !home.is_empty());
+        let (feeder, tick_loads) = home
+            .map(|home| loaded::feeder(Path::new(home)))
+            .unwrap_or_default();
+        loads.extend(tick_loads);
+        if let Some(load) = home
+            .and_then(|home| fs::read(Path::new(home).join(CLEANUP_RECEIPT)).ok())
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .and_then(|value| Receipt::decode(&value, &here, &[SITE]))
+        {
+            loads.push(load);
+        }
         Self {
             env,
             here,
             now,
-            feeder: home.and_then(|home| last_tick(Path::new(home))),
-            feeder_stale,
+            feeder,
+            feeder_stale: list.feeder_stale_seconds,
             agents: agents.and_then(|bytes| serde_json::from_slice(bytes).ok()),
-            agents_stale,
+            agents_stale: list.agents_stale_seconds,
             units: RefCell::default(),
             names,
+            loads,
         }
+    }
+
+    pub(super) fn loaded<'b>(
+        &'b self,
+        source: &Source,
+        key: &'b [String],
+    ) -> Option<(Report, &'b str)> {
+        let (host, stale_after) = match (source.file.as_str(), key) {
+            (REGISTRY, [table, host, ..]) if table == "hosts" => (host.as_str(), self.agents_stale),
+            (POLICY | MODEL | PROFILE, _) => (self.here(), self.feeder_freshness()),
+            (SITE, _) => (self.here(), 2 * 86_400),
+            _ => return None,
+        };
+        loaded::answer(
+            &self.loads,
+            &source.file,
+            key,
+            host,
+            self.now.timestamp(),
+            stale_after,
+        )
+        .map(|report| (report, host))
+    }
+
+    /// Give an active timer the full installed interval, including service and timer slack.
+    fn feeder_freshness(&self) -> i64 {
+        let span = |unit, property| {
+            self.systemd(unit, property)
+                .ok()
+                .and_then(|(value, _)| value.split(", ").filter_map(seconds).reduce(f64::max))
+        };
+        let timer = "pg-feeder.timer";
+        let period = span(timer, "OnUnitActiveUSec").or_else(|| span(timer, "OnUnitInactiveUSec"));
+        let Some(period) = period else {
+            return self.feeder_stale;
+        };
+        let grace = span(timer, "AccuracyUSec").unwrap_or(0.0)
+            + span(timer, "RandomizedDelayUSec").unwrap_or(0.0)
+            + span("pg-feeder.service", "TimeoutStartUSec").unwrap_or(0.0);
+        self.feeder_stale.max((period + grace).ceil() as i64)
     }
 
     /// The publisher is a running service: it reports the environment it runs with.
@@ -197,22 +209,20 @@ impl<'a> Services<'a> {
         let Some(at) = at else {
             return silent("the feeder's last tick has no time");
         };
-        if (self.now - at).num_seconds() > self.feeder_stale {
-            let minutes = self.feeder_stale / 60;
-            let reason = format!("the feeder last reported more than {minutes} minutes ago");
-            return Err((reason, Some(stamp(at))));
-        }
         let value = row.pointer(pointer).and_then(|value| match value {
             Value::Null => Some("not set".into()),
             value => text(value),
         });
-        match value {
-            Some(value) => Ok((value, stamp(at))),
-            None => Err((
-                "the feeder's last tick did not report this value".into(),
-                Some(stamp(at)),
-            )),
+        let Some(value) = value else {
+            return silent("the feeder's last tick did not report this value");
+        };
+        let stale_after = self.feeder_freshness();
+        if (self.now - at).num_seconds() > stale_after {
+            let minutes = stale_after / 60;
+            let reason = format!("the feeder last reported more than {minutes} minutes ago");
+            return Err((reason, Some(stamp(at))));
         }
+        Ok((value, stamp(at)))
     }
 
     /// Whether an agent list was published.
@@ -296,6 +306,7 @@ impl<'a> Services<'a> {
             "TimersMonotonic",
             "TimersCalendar",
             "AccuracyUSec",
+            "RandomizedDelayUSec",
             "TimeoutStartUSec",
         ] {
             command.args(["-p", property]);
@@ -322,40 +333,4 @@ impl<'a> Services<'a> {
             .success()
             .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
     }
-}
-
-/// When the list last heard of a computer, or why it does not reach it.
-pub fn reached(host: &Value) -> Result<String, (String, Option<String>)> {
-    let collected = host["collected_at"].as_str();
-    match collected {
-        Some(at) if host["readable"] == true && host["stale"] != true => Ok(at.into()),
-        _ => Err((
-            "the spawner's agent list does not reach this computer".into(),
-            collected
-                .or(host["last_contact_at"].as_str())
-                .map(str::to_owned),
-        )),
-    }
-}
-
-/// `Name=value` lines; a timer's `{ OnBootUSec=2min ; … }` gives the name inside the braces.
-fn properties(text: &str) -> BTreeMap<String, String> {
-    let mut found = BTreeMap::<String, String>::new();
-    for line in text.lines() {
-        let Some((name, value)) = line.split_once('=') else {
-            continue;
-        };
-        let (name, value) = match value.strip_prefix("{ ") {
-            Some(inner) => match inner.split(" ;").next().and_then(|p| p.split_once('=')) {
-                Some(pair) => pair,
-                None => continue,
-            },
-            None => (name, value),
-        };
-        found
-            .entry(name.into())
-            .and_modify(|all| *all = format!("{all}, {value}"))
-            .or_insert_with(|| value.into());
-    }
-    found
 }

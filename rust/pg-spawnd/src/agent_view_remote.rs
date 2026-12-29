@@ -7,6 +7,7 @@ use super::agent_view_projection::{
 };
 use super::agent_view_ssh::ask;
 use pg_worker_core::hosts::HostRegistry;
+use pg_worker_core::settings_receipt::{Receipt, REGISTRY};
 use serde_json::{json, Value};
 use std::{
     io,
@@ -32,6 +33,11 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
     if !entry.is_object() {
         return unavailable(host, "invalid_response");
     }
+    let loads = if entry["host"] == host {
+        Receipt::from_row(entry, &[REGISTRY])
+    } else {
+        Vec::new()
+    };
     // Whatever it can read of its agents, a host that answered has given its current numbers.
     let resources = match &entry["resources"] {
         found @ Value::Object(_) => found.clone(),
@@ -44,6 +50,7 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         unread["disks"] = entry["disks"].clone();
         keep_drive(&mut unread, entry);
         name_missing_disks(&mut unread, entry);
+        set_loads(&mut unread, loads);
         return unread;
     }
     let Some(rows) = entry["agents"]
@@ -58,7 +65,43 @@ pub(super) fn response(host: &str, bytes: &[u8]) -> Value {
         "resources":resources,"disks":entry["disks"]});
     keep_drive(&mut read, entry);
     name_missing_disks(&mut read, entry);
+    set_loads(&mut read, loads);
     read
+}
+
+fn set_loads(entry: &mut Value, loads: Vec<Receipt>) {
+    if !loads.is_empty() {
+        entry["settings_loads"] = json!(loads);
+    } else if let Some(fields) = entry.as_object_mut() {
+        fields.remove("settings_loads");
+    }
+}
+
+/// Keep the last registry answer even when the latest collection could read agent rows.
+pub(super) fn registry_loads(data: &mut Value, previous: &Value) {
+    for entry in data["hosts"].as_array_mut().into_iter().flatten() {
+        let mut loads = Receipt::from_row(entry, &[REGISTRY]);
+        if loads.iter().all(|load| load.stale) {
+            loads = loads
+                .into_iter()
+                .chain(
+                    previous["hosts"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter(|old| old["host"] == entry["host"])
+                        .flat_map(|old| Receipt::from_row(old, &[REGISTRY]))
+                        .map(|mut load| {
+                            load.stale = true;
+                            load
+                        }),
+                )
+                .max_by_key(|load| load.at)
+                .into_iter()
+                .collect();
+        }
+        set_loads(entry, loads);
+    }
 }
 /// A collector from before the list of disks sends none: a missing list like any other, named
 /// for an answer that was read or holds numbers.
@@ -315,4 +358,39 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
             .collect();
         entry["collected_at"] = old["collected_at"].clone();
     }
+}
+
+#[cfg(test)]
+#[test]
+fn remote_registry_evidence_is_independent_of_agent_rows() {
+    let load = Receipt::new(
+        REGISTRY,
+        "near",
+        20,
+        vec![pg_worker_core::settings_receipt::Reading::new(
+            ["hosts", "near", "caps", "mem_floor_mb"],
+            1024,
+        )],
+    );
+    let response_for =
+        |host, entry| response(host, json!({"hosts":[entry]}).to_string().as_bytes());
+    let answered = response_for(
+        "near",
+        json!({"host":"near","readable":false,"settings_loads":[load]}),
+    );
+    assert_eq!(answered["settings_loads"][0]["at"], 20);
+    assert_eq!(answered["readable"], false);
+    assert!(response_for(
+        "far",
+        json!({"host":"near","readable":true,"agents":[],"settings_loads":[load]})
+    )
+    .get("settings_loads")
+    .is_none());
+
+    let mut now =
+        json!({"hosts":[response_for("near", json!({"host":"near","readable":true,"agents":[]}))]});
+    registry_loads(&mut now, &json!({"hosts":[answered]}));
+    assert_eq!(now["hosts"][0]["readable"], true);
+    assert_eq!(now["hosts"][0]["settings_loads"][0]["at"], 20);
+    assert_eq!(now["hosts"][0]["settings_loads"][0]["stale"], true);
 }

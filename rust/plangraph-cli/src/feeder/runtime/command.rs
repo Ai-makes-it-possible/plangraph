@@ -202,11 +202,17 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         dry_decision::log(&row);
     }
     // The event of a live tick is written first: a failed shadow write must not hide a start.
+    let output = |row: &mut Value| {
+        if let Some(fields) = row.as_object_mut() {
+            fields.remove("settings_loads");
+        }
+        println!("{row}");
+    };
     if !o.dry {
         let log = append_event(&state, &row);
         if log.is_err() {
             eprintln!("cannot append feeder event");
-            println!("{row}");
+            output(&mut row);
             return 2;
         }
     }
@@ -215,10 +221,10 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             .and_then(|()| shadow::record(&state.join("shadow.json"), (o.clock)(), &row));
         if result.is_err() {
             eprintln!("cannot record feeder shadow");
-            println!("{row}");
+            output(&mut row);
             return 2;
         }
     }
-    println!("{row}");
+    output(&mut row);
     code
 }

@@ -16,6 +16,7 @@ kept|would-delete (<reason>)`), a `classes` line with the count of each class th
 (default 50, [site config](site-config.md)); the rest are reported and taken by a later run. A
 branch whose last attempt did not delete it goes behind the untried ones
 (`<state>/lane-attempts.json`, written before each attempt), so it cannot use up every run's limit.
+An applying sweep reports the limit it used to [Settings](settings-page.md#load-reports).
 
 ## Classes
 

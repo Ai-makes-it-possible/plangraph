@@ -43,12 +43,12 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | --- | --- |
 | `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper, and [deployment progress](../docs/specs/WEB-NEXT-PROJECT-LIST.md#state-and-ownership) from that snapshot, including zero totals for projects and tracks that have items but none done |
 | `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
-| `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
+| `agents.json` | `pg-spawnd agents-view --publish`: the public projection of the list `--write` stored, masked again with the current private-word list and secret redactor |
 | `resource-history.json` | the last 24 hours of existing agent-view readings, loaded when Now opens ([resource history](../docs/specs/WEB-NOW-RESOURCE-HISTORY.md)) |
 | `telemetry.json` | read-only aggregates from the [telemetry stores](../docs/specs/WEB-TELEMETRY-PAGE.md), loaded when Telemetry opens |
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
 | `kg-export.json` | `$PLANGRAPH_OUT/kg-export.json`, beside `plan-cdn.html` |
-| `settings.json` | the settings in force, from `configuration/settings-page.toml` and the running services ([settings page](../docs/settings-page.md)) |
+| `settings.json` | the settings in force, from the verified export's `configuration/settings-page.toml` and the running services, including [load reports](../docs/settings-page.md#load-reports) from the private agent inventory |
 | `project-progress.json` | the [findings on Now](../docs/owner-web.md#project-standstills-on-now) from Keeper readiness, the agent list, registered Git checkouts and the feeder shadow decision |
 | `readers/<login>/plan.json`, `groups.json`, `project-progress.json` | for each login of `[readers]` in the file that `PLANGRAPH_WEB_READERS` names (`owner-web.toml`, or a file with only that table): the fields of that login's projects, with deployment dispositions and totals computed from that login's own project rows |
 

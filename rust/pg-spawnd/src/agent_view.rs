@@ -3,7 +3,9 @@ use super::agent_view_journal::summary;
 #[cfg(test)]
 use super::agent_view_liveness::{Roster, Source};
 use super::agent_view_projection::{complete, mark_stale, project_view};
-use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
+use super::agent_view_remote::{
+    carry, configured_hosts, keep_hosts, local_run_hosts, registry_loads, Computer,
+};
 #[cfg(test)]
 use inventory::Inventory;
 use pg_worker_core::resource_history::{self, Frame};
@@ -153,7 +155,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
             }
         });
         let (numbers, drive, late) = measurement.finish();
-        super::agent_view_measure::enter(&mut hosts[0], numbers, drive, late);
+        super::agent_view_resources::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
         others
             .join()
@@ -180,9 +182,21 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     crate::agent_view_waits::keep_parents(&mut data, &previous);
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
-    let mut data = project_view(&data);
-    super::agent_view_projection::mask_words(&mut data, &words);
-    complete(&mut data);
+    let mut projected = project_view(&data);
+    super::agent_view_projection::mask_words(&mut projected, &words);
+    complete(&mut projected);
+    registry_loads(&mut data, &previous);
+    for (host, private) in projected["hosts"]
+        .as_array_mut()
+        .into_iter()
+        .flatten()
+        .zip(data["hosts"].as_array().into_iter().flatten())
+    {
+        if host["host"] == private["host"] && private["settings_loads"].is_array() {
+            host["settings_loads"] = private["settings_loads"].clone();
+        }
+    }
+    let data = projected;
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
         pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())

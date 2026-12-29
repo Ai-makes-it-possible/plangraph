@@ -161,3 +161,67 @@ fn a_written_inventory_is_named_in_one_line() {
     let printed: Value = serde_json::from_str(&run(&["--write", "--json"])).unwrap();
     assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
 }
+
+#[test]
+fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let registry = |floor| {
+        json!({"self":"near","hosts":[{
+            "id":"near","caps":{"mem_floor_mb":floor,"max_runs":99}
+        }]})
+    };
+    put(path, "admission/plangraph/hosts.json", registry(1024));
+    put(path, "routing/hosts.json", registry(2048));
+    fs::create_dir(path.join("state")).unwrap();
+    fs::write(path.join("words"), "").unwrap();
+    let run = |flags: &[&str]| {
+        let result = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg("agents-view")
+            .args(flags)
+            .env_clear()
+            .env("HOME", path)
+            .env("HOSTNAME", "near")
+            .env("PATH", path)
+            .env("PLANGRAPH_AGENTS_PROC", path)
+            .env("XDG_CONFIG_HOME", path.join("admission"))
+            .env(
+                "PLANGRAPH_OVERFLOW_HOSTS",
+                path.join("routing/overflow.json"),
+            )
+            .env("PLANGRAPH_SPAWN_STATE", path.join("state"))
+            .env("PLANGRAPH_SCRUB_WORDS", path.join("words"))
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        serde_json::from_slice::<Value>(&result.stdout).unwrap()
+    };
+    let first = run(&["--local", "--json", "--write"]);
+    assert_eq!(
+        first["hosts"][0]["settings_loads"][0]["values"],
+        json!([{"key":["hosts","near","caps","mem_floor_mb"],"value":"1024"}])
+    );
+    let previous = &first["hosts"][0]["settings_loads"][0]["at"];
+    fs::remove_file(path.join("admission/plangraph/hosts.json")).unwrap();
+    let later = run(&["--local", "--json", "--write"]);
+    assert_eq!(later["hosts"][0]["readable"], true);
+    assert_eq!(later["hosts"][0]["settings_loads"][0]["at"], *previous);
+    assert_eq!(later["hosts"][0]["settings_loads"][0]["stale"], true);
+    assert!(run(&["--publish"])["hosts"][0]
+        .get("settings_loads")
+        .is_none());
+}
+
+#[test]
+fn public_agent_schema_refuses_a_settings_receipt_field() {
+    let schema: Value = serde_json::from_str(include_str!(
+        "../../../src/plangraph/web/agents_schema.json"
+    ))
+    .unwrap();
+    let fields = listed(&schema, &["host_fields"]);
+    let accepts = |host: &Value| keys(host).iter().all(|key| fields.contains(key));
+    let mut row = json!({"host":"near","agents":[]});
+    assert!(accepts(&row));
+    row["settings_loads"] = json!([]);
+    assert!(!accepts(&row));
+}

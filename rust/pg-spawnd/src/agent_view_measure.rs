@@ -222,37 +222,12 @@ impl Measurement {
         if let Some(disks) = disks {
             numbers["disks"] = disks;
         }
+        if found["memory_gb"]["settings_load"].is_object() {
+            numbers["settings_loads"] = json!([found["memory_gb"]["settings_load"]]);
+        }
         let drive = found["disk_gb"]["limited_by_drive"].as_str();
         let drive = drive.map(str::to_owned);
         (numbers, drive, late)
-    }
-}
-
-/// Put what one measurement found into the entry of this computer. Disks that are missing
-/// are named like a number that is.
-pub(super) fn enter(
-    host: &mut Value,
-    mut numbers: Value,
-    drive: Option<String>,
-    mut late: Vec<Value>,
-) {
-    let disks = numbers
-        .as_object_mut()
-        .and_then(|numbers| numbers.remove("disks"))
-        .unwrap_or_default();
-    if disks.is_null() {
-        let why = late
-            .first()
-            .map_or_else(|| json!("unreadable"), |late| late["reason"].clone());
-        late.push(json!({"source":"disks","reason":why}));
-    }
-    host["resources"] = numbers;
-    host["disks"] = disks;
-    if let Some(drive) = drive {
-        host["limited_by_drive"] = json!(drive);
-    }
-    if let Some(failed) = host["failed_sources"].as_array_mut() {
-        failed.extend(late);
     }
 }
 

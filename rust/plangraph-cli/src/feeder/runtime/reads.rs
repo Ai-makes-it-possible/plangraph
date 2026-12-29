@@ -1,10 +1,14 @@
 //! The keeper and run reads of one tick, before admission is decided.
 use super::*;
+use pg_worker_core::{
+    host_profile::HostProfile,
+    settings_receipt::{Reading, Receipt, MODEL, MODEL_KEY, POLICY, PROFILE},
+};
 
 /// Read the ready work and the runs, decide, and add the rows the reads held back.
 pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Result<Value, String> {
     let off = feeder_off(home);
-    let mut policy = load_policy(&o.policy)?;
+    let (mut policy, policy_text) = policy_with_text(&o.policy)?;
     if !(1..TICK_LAUNCH_SECS).contains(&policy.tick_budget_seconds) {
         return Err("invalid tick_budget_seconds".into());
     }
@@ -60,6 +64,29 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         writers_unread,
         Some(&keeper),
     )?;
+    if (!o.dry || o.record_shadow) && row["host"].is_string() {
+        let host = row["host"].as_str().unwrap_or_default();
+        let now = (o.clock)();
+        let mut loads = row
+            .get("settings_loads")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        loads.push(json!(Receipt::new(
+            MODEL,
+            host,
+            now,
+            vec![Reading::new(
+                MODEL_KEY,
+                super::super::launch_text::writer_model()
+            ),]
+        )));
+        if !o.policy_by_hand || o.policy == o.repo.join(POLICY) {
+            let values = crate::settings_page::feeder_policy_values(&policy_text, host);
+            loads.push(json!(Receipt::new(POLICY, host, now, values)));
+        }
+        row["settings_loads"] = json!(loads);
+    }
     if !no_spec.is_empty() {
         let mut skipped = row["skipped"].as_array().cloned().unwrap_or_default();
         skipped.extend(no_spec);
@@ -71,4 +98,20 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         row["parked"] = json!(all);
     }
     Ok(row)
+}
+
+pub(super) fn profile_load(profile: &HostProfile, now: i64) -> Receipt {
+    let mut values = Vec::new();
+    if let Some(limit) = profile.writer_limit() {
+        let key = if profile.writer_places.is_some() {
+            "writer_places"
+        } else {
+            "max_writers"
+        };
+        values.push(Reading::new([key], limit));
+    }
+    if let Some(slots) = profile.pool_slots {
+        values.push(Reading::new(["pool_slots"], slots));
+    }
+    Receipt::new(PROFILE, &profile.host, now, values)
 }

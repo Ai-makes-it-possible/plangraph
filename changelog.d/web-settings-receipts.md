@@ -1,0 +1,1 @@
+Settings shows the values services loaded on each reporting computer and retains the last answer time when a setting goes quiet. The publisher applies the export's privacy rules and keeps receipts out of the public agent inventory.

@@ -6,6 +6,7 @@ use pg_worker_core::{
     disk_runtime::{disk_space, DiskSpace},
     host_probe::HostProbe,
     host_profile::HostProfile,
+    settings_receipt::{Reading, Receipt, REGISTRY},
     work_disks,
 };
 use serde_json::{json, Value};
@@ -139,10 +140,19 @@ fn memory(from: &Sources, _: &Early) -> Value {
     let gib = |mb: u64| tenth(mb as f64 / 1024.0);
     let probe = from.probe.as_ref();
     let total = probe.map(|probe| probe.mem_total_mb);
+    let load = from.host.id().zip(floor).map(|(host, floor)| {
+        Receipt::new(
+            REGISTRY,
+            host,
+            chrono::Utc::now().timestamp(),
+            vec![Reading::new(["hosts", host, "caps", "mem_floor_mb"], floor)],
+        )
+    });
     json!({
         "used":probe.map(|p| gib(p.mem_total_mb.saturating_sub(p.mem_available_mb))),
         "allowed":total.zip(floor).map(|(total, floor)| gib(total.saturating_sub(floor))),
         "total":total.map(gib),
+        "settings_load":load,
     })
 }
 
@@ -293,3 +303,37 @@ pub(super) const MEASURED: [Section; 5] = [
     SECTIONS[3],
     ("disks", super::agent_view_disks::section),
 ];
+
+/// Put what one measurement found into the entry of this computer. Disks that are missing
+/// are named like a number that is.
+pub(super) fn enter(
+    host: &mut Value,
+    mut numbers: Value,
+    drive: Option<String>,
+    mut late: Vec<Value>,
+) {
+    let disks = numbers
+        .as_object_mut()
+        .and_then(|numbers| numbers.remove("disks"))
+        .unwrap_or_default();
+    let settings = numbers
+        .as_object_mut()
+        .and_then(|numbers| numbers.remove("settings_loads"));
+    if let Some(settings) = settings {
+        host["settings_loads"] = settings;
+    }
+    if disks.is_null() {
+        let why = late
+            .first()
+            .map_or_else(|| json!("unreadable"), |late| late["reason"].clone());
+        late.push(json!({"source":"disks","reason":why}));
+    }
+    host["resources"] = numbers;
+    host["disks"] = disks;
+    if let Some(drive) = drive {
+        host["limited_by_drive"] = json!(drive);
+    }
+    if let Some(failed) = host["failed_sources"].as_array_mut() {
+        failed.extend(late);
+    }
+}
