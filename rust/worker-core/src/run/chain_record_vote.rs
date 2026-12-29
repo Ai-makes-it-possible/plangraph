@@ -9,7 +9,8 @@ pub struct VoteSummary {
     pub writer_families: Vec<String>,
     pub reader_families: BTreeMap<String, ReaderFamily>,
     pub review_sha256: String,
-    pub review_run_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_run_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
@@ -48,7 +49,10 @@ impl Step for Vote {
                 && matches!(common.state.as_str(), "accepted" | "refused" | "waiting")
                 && digest(&summary.items_sha256)
                 && digest(&summary.review_sha256)
-                && record::valid_run_id(&summary.review_run_id)
+                && summary.review_run_id.as_deref().map_or_else(
+                    || common.state == "refused" && summary.reader_families.is_empty(),
+                    record::valid_run_id,
+                )
                 && summary
                     .reader_families
                     .values()

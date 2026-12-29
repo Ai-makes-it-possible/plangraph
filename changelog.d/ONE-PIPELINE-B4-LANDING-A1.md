@@ -1,1 +1,1 @@
-- Launcher-admitted Linux batches publish a small review vote with family totals and a digest of the private result for the controller.
+- Controllers can read compact batch review votes. After controller rollout, an opted-in Linux writer card can publish them and retry an interrupted write with the saved review result.

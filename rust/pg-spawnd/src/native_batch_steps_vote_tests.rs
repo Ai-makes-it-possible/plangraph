@@ -52,7 +52,7 @@ fn with_keeper(test: impl FnOnce()) {
 }
 
 /// Exercise the real admitted review action with its local basis and late-review recovery.
-fn exercise(test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
+fn exercise(enabled: bool, test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
     with_keeper(|| {
         let (root, run, tools) = fixture();
         let repo = root.path().join("repo");
@@ -77,16 +77,52 @@ fn exercise(test: impl FnOnce(&Path, &mut Actions, &str, &str)) {
         .unwrap();
         chain::write(root.path(), &admission).unwrap();
         let args = args(&run, &repo, &run.join("brief"), &tools.join("pg"), &base);
-        let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into());
+        let mut pins = json!({});
+        if enabled {
+            pins["publish_review_vote"] = json!(true);
+        }
+        let mut actions = Actions::new(host, record, services, &args, "lane/fixture".into())
+            .with_vote_publisher(&pins);
         actions.claim(&ITEMS.map(str::to_owned)).unwrap();
         let stamp = actions.fast_checks(&head).unwrap().stamp;
         test(root.path(), &mut actions, &head, &stamp);
     });
 }
 
+/// An admitted card without the publisher setting leaves the old review path in use.
+#[test]
+fn publisher_off_keeps_review_and_transport_unchanged() {
+    exercise(false, |state, actions, head, stamp| {
+        let receipt = actions
+            .host
+            .basis_pending_path(&actions.record["review_base"], head);
+        ready(
+            &receipt,
+            &json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT"}),
+        );
+        assert!(matches!(
+            actions.review(head, stamp).unwrap().verdict,
+            Verdict::Accept
+        ));
+        assert!(owned(state).is_null());
+        assert!(fs::read_dir(&actions.host.reviews).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .starts_with("vote-")
+        }));
+    });
+}
+
 /// Supply an already evaluated result to main's existing recovery path.
 fn ready(pending: &Path, result: &Value) {
-    crate::late_review::save_pending(&pending.with_extension("ready.json"), result).unwrap();
+    save(&pending.with_extension("ready.json"), result);
+}
+
+/// Seed a local recovery record without advancing the writer page.
+fn save(path: &Path, result: &Value) {
+    crate::late_review::save_pending(path, result).unwrap();
 }
 
 /// Read the owner vote through the lifecycle page used by polling.
@@ -97,7 +133,7 @@ fn owned(state: &Path) -> Value {
 /// Waiting is visible, then an accepted split result replaces it with per-family totals.
 #[test]
 fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
-    exercise(|state, actions, head, stamp| {
+    exercise(true, |state, actions, head, stamp| {
         let receipt = actions
             .host
             .basis_pending_path(&actions.record["review_base"], head);
@@ -138,9 +174,31 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
         legacy.as_object_mut().unwrap().remove("summary");
         transfer(&legacy);
 
+        let group = format!("seats-{}", "a".repeat(32));
+        let pair = ["run-paira", "run-pairb"];
+        for id in pair {
+            let row = json!({"run_id":id,"status":"running","head_sha":head,"chosen_leg":{"family":"muse"}});
+            save(&state.join(format!("runs/{id}/record.json")), &row);
+        }
+        let request = json!({"head":head,"run_id":REVIEW,"group":{"seat_group":group,
+            "pending_replacement":true,"seats":[{"run_id":REVIEW}]}});
+        save(&receipt, &request);
+        let replacement = json!({"seat_group":group,"runs":pair,"replaced_run":REVIEW});
+        save(
+            &state.join(format!("seat-groups/{group}.json")),
+            &replacement,
+        );
+        assert!(actions.review(head, stamp).is_err());
+        let replacement = owned(state);
+        assert_eq!(
+            replacement["summary"]["reader_families"]["meta"]["seats"],
+            2
+        );
+        assert!(replacement["summary"]["reader_families"]["anthropic"].is_null());
+
         let seats: Vec<_> = (0..40).flat_map(|index| [
             json!({"run_id":format!("run-pass{index}"),"served_family":"anthropic","verdict":"ACCEPT",
-                "text":"1. **P1** retained\n- MED retained\n- P2 retained\nFINDING: LOW retained"}),
+                "text":"1. **P1** retained\n- MED retained\n- P2 retained\nFINDING: LOW retained\n```\nFINDING: HIGH example\n```"}),
             json!({"run_id":format!("run-other{index}"),"served_family":"muse","verdict":"ACCEPT"}),
         ]).collect();
         let result = json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT","seats":seats});
@@ -170,29 +228,41 @@ fn waiting_then_accepted_split_vote_is_small_and_replaces_at_controller() {
             .unwrap()
             .unwrap();
         assert_eq!(imported.common.state, "accepted");
+
+        ready(
+            &receipt,
+            &json!({"head":head,"verdict":"no_verdict","reason":"NOREVIEW"}),
+        );
+        assert!(actions.review(head, stamp).is_err());
+        let refused = owned(state);
+        assert_eq!(refused["reason"], "NOREVIEW");
+        assert_eq!(refused["summary"]["reader_families"], json!({}));
+        assert!(refused["summary"]["review_run_id"].is_null());
+        save(
+            &receipt,
+            &json!({"head":head,"run_id":REVIEW,"expected_end":4102444800_u64}),
+        );
+        for _ in 0..2 {
+            assert!(actions.review(head, stamp).is_err());
+        }
+        assert_eq!(owned(state)["state"], "waiting");
+        actions
+            .finish(4, Some("review attempts exhausted"))
+            .unwrap();
+        assert_eq!(owned(state)["state"], "refused");
+        assert_eq!(owned(state)["reason"], "review attempts exhausted");
     });
 }
 
 /// A refused publication after evaluation cannot export an acceptance from the old basis.
 #[test]
-fn failed_vote_write_rechecks_moved_main_before_refused_vote() {
-    exercise(|state, actions, head, stamp| {
-        let receipt = actions
-            .host
-            .basis_pending_path(&actions.record["review_base"], head);
-        ready(
-            &receipt,
-            &json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT"}),
+fn saved_vote_rechecks_moved_main_before_refused_vote() {
+    exercise(true, |state, actions, head, stamp| {
+        save(
+            &actions.host.reviews.join("vote-pending.json"),
+            &json!({"basis":actions.record["review_base"],
+                "run":{"head":head,"run_id":REVIEW,"verdict":"ACCEPT"}}),
         );
-        let watermark = state.join("run-lifecycle/published");
-        let prior = fs::read(&watermark).unwrap();
-        fs::write(&watermark, "unreadable").unwrap();
-        assert!(actions
-            .review(head, stamp)
-            .unwrap_err()
-            .contains("vote_write"));
-        fs::write(&watermark, prior).unwrap();
-        assert!(owned(state).is_null());
 
         let repo = &actions.host.cwd;
         git(repo, &["checkout", "-qb", "upstream-test", "origin/main"]);
@@ -228,4 +298,88 @@ fn failed_vote_write_rechecks_moved_main_before_refused_vote() {
         );
         assert_eq!(vote["summary"]["review_run_id"], "run-refused");
     });
+}
+
+/// Publication failures during either review attempt do not add an attempt or launch a seat.
+#[test]
+fn vote_write_retry_preserves_first_and_last_review_attempt() {
+    use pg_spawnd::step_runner::{Inputs, Limits, Outcome, Runner, StageSink};
+    struct StopAfterReview;
+    impl StageSink for StopAfterReview {
+        fn record(&mut self, _: &BatchSteps) -> Result<(), String> {
+            Err("test stopped after review".into())
+        }
+    }
+    for attempt in [1, 2] {
+        exercise(true, |state, actions, head, stamp| {
+            let pending = actions
+                .host
+                .basis_pending_path(&actions.record["review_base"], head);
+            let result = json!({"head":head,"run_id":REVIEW,"verdict":"ACCEPT"});
+            ready(&pending, &result);
+            let base = actions.services.base.clone();
+            let done = |output: Value| json!({"status":"completed","output":output});
+            let rows = |i, step: Value| {
+                json!({"step":step,
+                "stage":{"step_index":i,"attempt":1,"started_at_ms":0,"ended_at_ms":0}})
+            };
+            let prefix = json!([
+                {"type":"claim","items":ITEMS,"result":done(json!({"claim":"fixture"}))},
+                {"type":"worktree","claim":"fixture","base":base,"result":done(json!({"worktree":"fixture"}))},
+                {"type":"write","worktree":"fixture","brief":"fixture","result":done(json!({"head":head,"session":"fixture"}))},
+                {"type":"fast_checks","head":head,"result":done(json!({"stamp":stamp}))},
+                {"type":"review","head":head,"stamp":stamp,"result":{"status":"failed","reason":"no verdict"}}
+            ]);
+            let prefix = prefix
+                .as_array()
+                .unwrap()
+                .iter()
+                .take(3 + attempt as usize)
+                .cloned()
+                .enumerate()
+                .map(|(index, step)| rows(index, step))
+                .collect::<Vec<_>>();
+            let saved = serde_json::from_value(
+                json!({"version":1,"repo":"demo/repo","batch_key":"fixture","rows":prefix}),
+            )
+            .unwrap();
+            let inputs = Inputs {
+                repo: "demo/repo".into(),
+                batch_key: "fixture".into(),
+                items: ITEMS.map(str::to_owned).to_vec(),
+                base,
+                brief: "fixture".into(),
+            };
+            let mut runner = Runner::resume(inputs, Limits::default(), saved).unwrap();
+            let watermark = state.join("run-lifecycle/published");
+            let prior = fs::read(&watermark).unwrap();
+            fs::write(&watermark, "broken").unwrap();
+            let dir = state.join("runs").join(WRITER).join("chain");
+            let kept = actions.host.reviews.join("vote-pending.json");
+            let repair = thread::spawn(move || {
+                let deadline = std::time::Instant::now() + Duration::from_secs(10);
+                while std::time::Instant::now() < deadline {
+                    if dir.join("vote.json.notify-pending").exists()
+                        && pg_worker_core::lockfile::try_lock(&dir.join("lock"))
+                            .unwrap()
+                            .is_some()
+                    {
+                        let saved = pg_worker_core::run::record_file::read_json(&kept);
+                        fs::write(&watermark, prior).unwrap();
+                        assert_eq!(saved.unwrap()["run"], result);
+                        return;
+                    }
+                    thread::sleep(Duration::from_millis(10));
+                }
+                fs::write(&watermark, prior).unwrap();
+                panic!("no interrupted vote publication to repair");
+            });
+            let outcome = runner.run(actions, &mut StopAfterReview, &mut || 1);
+            repair.join().unwrap();
+            assert!(matches!(outcome, Outcome::NotSaved { .. }));
+            assert_eq!(runner.steps().rows.last().unwrap().stage.attempt, attempt);
+            assert_eq!(actions.host.reviews_started, 0);
+            assert_eq!(owned(state)["state"], "accepted");
+        });
+    }
 }

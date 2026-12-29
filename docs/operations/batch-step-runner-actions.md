@@ -38,6 +38,8 @@ Before a review, the runner requires the exact-head fast-check stamp and records
 
 ## Batch review vote
 
-For a launcher-admitted Linux batch, the review step writes `chain/vote.json` before reporting its result. The vote is at most 4 KiB and carries the decision, checked head and basis, writer families, and seat and finding totals by reader family. A digest binds the ordered item roster. The review run ID and SHA-256 identify the private evaluated result in the writer's review directory.
+Install compact vote readers on every controller before setting `publish_review_vote = true` in a launcher-admitted Linux writer card's `batch_steps` object. Publication is off by default and the runner uses the existing review path.
 
-A later decision replaces a waiting vote. A publication failure reports `vote_write`. The next pass uses the native review path and checks the basis again before publishing. The vote is evidence for the controller to inspect.
+When enabled, the review step writes `chain/vote.json` before reporting its result. The 4 KiB wire payload carries the decision, checked head and basis, writer families, seat and finding totals by reader family, and the roster digest. The SHA-256 and, when a seat ran, its run ID identify the private result.
+
+A later decision replaces a waiting vote. If the batch ends first, the runner publishes a refusal with the terminal reason. The runner saves the evaluated result before consuming late review evidence. An interrupted `vote_write` retries within the same review attempt and resumes from the saved result for the same head and basis. If the basis moves before publication, the existing `base_stale` retry runs.

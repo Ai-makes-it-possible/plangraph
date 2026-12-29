@@ -89,8 +89,8 @@ The daemon also imports chain files from the bound writer host and retains
 locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
-A launcher-admitted worker's compact vote carries a roster digest. The controller
-can import it alongside the original vote format with an explicit roster.
+The controller reads compact votes with a roster digest and original votes with
+an explicit roster. The 4 KiB compact wire limit excludes imported provenance.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.

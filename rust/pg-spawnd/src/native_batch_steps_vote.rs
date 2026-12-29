@@ -1,34 +1,138 @@
 //! Publish a bounded projection of the review that the native step just evaluated.
 use super::{Host, Verdict};
+use crate::late_review;
 use pg_worker_core::{
-    review_split::digest,
+    review_split::{digest, unquoted_lines},
     review_text::{finding_head, stated_identity},
     run::{
         chain_record::{self, Common, ReaderFamily, Receipt, Vote, VoteSummary},
+        lifecycle::durable_write,
         record::run_dir,
-        record_io::atomic_write_private,
     },
     writer_families::{keeper_family_table, python_command, writer_families},
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{
+    cell::Cell,
     collections::{BTreeMap, BTreeSet},
+    io,
     process::Command,
+    time::Duration,
 };
 
-/// Publish only for a launcher admission, using the already evaluated result.
-pub(super) fn publish(
-    host: &Host,
-    mut common: Common,
+/// Keep one exact-basis result and retry publication within the same review attempt.
+pub(super) fn review(
+    host: &mut Host,
+    common: Common,
     basis: &Value,
-    run: &Value,
-    verdict: Option<Verdict>,
-) -> Result<(), String> {
-    let (state, reason) = match verdict {
+    head: &str,
+    previous: Option<&Value>,
+) -> Result<Value, String> {
+    let path = host.reviews.join("vote-pending.json");
+    let saved = retry(|| late_review::read_pending(&path));
+    let kept = Cell::new(false);
+    let keep = |run: &Value| {
+        let bytes = json!({"basis":basis,"run":run}).to_string();
+        retry(|| durable_write(&path, bytes.as_bytes()));
+        kept.set(true);
+    };
+    let run = if let Some(saved) =
+        saved.filter(|saved| saved["basis"] == *basis && saved["run"]["head"] == head)
+    {
+        let pending = host.basis_pending_path(basis, head);
+        retry(|| late_review::consume_kept(&pending, &saved["run"]));
+        kept.set(true);
+        saved["run"].clone()
+    } else {
+        host.review_run(head, previous, Some(&keep))?
+    };
+    if run["status"] == "base_stale" || run["head"] != head {
+        return Ok(run);
+    }
+    if !kept.get() {
+        keep(&run);
+    }
+    let live = retry(|| publish(host, common.clone(), basis, &run));
+    retry(|| durable_write(&path, b"null"));
+    if live {
+        Ok(run)
+    } else {
+        Ok(json!({"head":head,"status":"base_stale",
+            "reason":"base_stale: review basis moved before vote publication"}))
+    }
+}
+
+/// Derive the same actionable verdict used by the native batch step.
+pub(super) fn verdict(run: &Value) -> Option<Verdict> {
+    match run["verdict"].as_str() {
+        Some("ACCEPT") => Some(Verdict::Accept),
+        Some("REQUEST_CHANGES")
+            if run["text"]
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty()) =>
+        {
+            Some(Verdict::RequestChanges)
+        }
+        _ => None,
+    }
+}
+
+/// Retry durable publication without spending a seat or returning a step failure.
+fn retry<T, E: std::fmt::Display>(mut operation: impl FnMut() -> Result<T, E>) -> T {
+    loop {
+        match operation() {
+            Ok(result) => return result,
+            Err(error) => eprintln!("vote_write: {error}"),
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Bound refusals carried on the wire, using the evaluator's reason when present.
+fn short_reason(reason: &str) -> String {
+    reason
+        .trim()
+        .chars()
+        .take(128)
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect()
+}
+
+/// Replace a still-live review's public waiting state when the batch records its outcome.
+pub(super) fn refuse_waiting(host: &Host, reason: &str) {
+    let Some(mut vote) = retry(|| chain_record::read::<Vote>(&host.state, &host.run_id))
+        .filter(|vote| vote.detail.summary.is_some())
+    else {
+        return;
+    };
+    let reason = Some(short_reason(reason));
+    if vote.common.state == "waiting" {
+        vote.common.attempt += 1;
+        vote.common.time = chrono::Utc::now();
+        vote.common.state = "refused".into();
+        vote.common.reason = reason.clone();
+    }
+    if vote.common.state == "refused" && vote.common.reason == reason {
+        retry(|| chain_record::write(&host.state, &vote));
+    }
+}
+
+/// Publish a bounded receipt or report a stale basis to the native review loop.
+fn publish(host: &Host, mut common: Common, basis: &Value, run: &Value) -> Result<bool, String> {
+    let review_id = run["run_id"]
+        .as_str()
+        .filter(|id| pg_worker_core::run::record::valid_run_id(id));
+    let (state, reason) = match verdict(run).filter(|_| review_id.is_some()) {
         Some(Verdict::Accept) => ("accepted", "review accepted"),
         Some(Verdict::RequestChanges) => ("refused", "review requested changes"),
         None if run["status"] == "review_running" => ("waiting", "review running"),
-        None => ("refused", "review has no actionable verdict"),
+        None => (
+            "refused",
+            run["reason"]
+                .as_str()
+                .filter(|reason| !reason.trim().is_empty())
+                .unwrap_or("review has no actionable verdict"),
+        ),
     };
     let head = run["head"].as_str().ok_or("review head missing")?;
     let base = basis["base"].as_str().ok_or("review basis missing")?;
@@ -48,15 +152,19 @@ pub(super) fn publish(
             &[super::super::WRITER_MODEL],
             &python,
         )?,
-        reader_families: readers(host, basis, head, state == "waiting", run, &python)?,
-        review_run_id: run["run_id"].as_str().ok_or("review run missing")?.into(),
+        reader_families: if review_id.is_some() {
+            readers(host, head, state == "waiting", run, &python)?
+        } else {
+            BTreeMap::new()
+        },
+        review_run_id: review_id.map(str::to_owned),
         review_sha256,
     };
     let artifact = host
         .reviews
         .join(format!("vote-{}.json", summary.review_sha256));
     common.state = state.into();
-    common.reason = Some(reason.into());
+    common.reason = Some(short_reason(reason));
     common.items.clear();
     let detail = Vote {
         head: head.into(),
@@ -70,43 +178,52 @@ pub(super) fn publish(
     common.attempt = 1;
     common.time = chrono::Utc::now();
     if let Some(previous) = previous {
-        common.attempt = previous
-            .common
-            .attempt
-            .checked_add(1)
-            .ok_or("vote attempt overflow")?;
-        if previous.detail == detail && previous.common.state == state {
+        if previous.detail == detail
+            && previous.common.state == state
+            && previous.common.reason == common.reason
+        {
             common.attempt = previous.common.attempt;
             common.time = previous.common.time;
+        } else {
+            common.attempt = previous
+                .common
+                .attempt
+                .checked_add(1)
+                .ok_or("vote attempt overflow")?;
         }
     }
 
-    atomic_write_private(&artifact, &result).map_err(|error| error.to_string())?;
-    if basis["observed_main"] != host.git(&["rev-parse", "--verify", "refs/remotes/origin/main"])? {
-        return Err("review basis moved before vote publication".into());
+    durable_write(&artifact, &result).map_err(|error| error.to_string())?;
+    let stale = Cell::new(false);
+    let written =
+        chain_record::write_vote_checked(&host.state, &Receipt { common, detail }, || {
+            let current = host
+                .git(&["rev-parse", "--verify", "refs/remotes/origin/main"])
+                .map_err(io::Error::other)?;
+            if basis["observed_main"] != current {
+                stale.set(true);
+                return Err(io::Error::other(
+                    "review basis moved before vote publication",
+                ));
+            }
+            Ok(())
+        });
+    if stale.get() {
+        Ok(false)
+    } else {
+        written.map(|()| true).map_err(|error| error.to_string())
     }
-    chain_record::write(&host.state, &Receipt { common, detail }).map_err(|error| error.to_string())
 }
 
 /// Count effective seat verdicts and existing finding tokens by canonical reader family.
 fn readers(
     host: &Host,
-    basis: &Value,
     head: &str,
     waiting: bool,
     run: &Value,
     python: &dyn Fn() -> Command,
 ) -> Result<BTreeMap<String, ReaderFamily>, String> {
-    let pending = if waiting {
-        crate::records::read_record_file(&host.basis_pending_path(basis, head)).unwrap_or_default()
-    } else {
-        Value::Null
-    };
-    let rows = run["seats"].as_array().or_else(|| {
-        pending["group"]["seats"]
-            .as_array()
-            .filter(|_| pending["head"] == head && pending["run_id"] == run["run_id"])
-    });
+    let rows = run["seats"].as_array();
     let mut seen = BTreeSet::new();
     let seats = rows
         .map_or(std::slice::from_ref(run), Vec::as_slice)
@@ -129,11 +246,8 @@ fn readers(
         let total = readers.entry(family.into()).or_default();
         total.seats += 1;
         total.accepted += u64::from(!waiting && seat["verdict"] == "ACCEPT");
-        for (severity, _) in seat["text"]
-            .as_str()
-            .unwrap_or_default()
-            .lines()
-            .filter_map(finding_head)
+        for (severity, _) in
+            unquoted_lines(seat["text"].as_str().unwrap_or_default()).filter_map(finding_head)
         {
             match severity {
                 "HIGH" | "P1" => total.high += 1,

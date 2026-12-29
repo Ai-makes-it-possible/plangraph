@@ -350,7 +350,16 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
         .then(|| serde_json::from_slice(&bytes))
         .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
     if bytes.len() as u64 > size_limit(&row.detail) {
-        return Err(io::Error::other("chain record exceeds size limit"));
+        let mut wire: BTreeMap<String, Value> = serde_json::from_slice(&bytes)?;
+        let provenance = wire.remove("fetched_from");
+        if !provenance
+            .as_ref()
+            .and_then(Value::as_str)
+            .is_some_and(nonblank)
+            || serde_json::to_vec(&wire)?.len() as u64 > size_limit(&row.detail)
+        {
+            return Err(io::Error::other("chain record exceeds size limit"));
+        }
     }
     validate(&row, run)?;
     Ok(Some(row))
@@ -358,16 +367,30 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true)
+    write_receipt(state, receipt, true, &|| Ok(()))
+}
+
+/// Publish a vote whose live basis must still match just before its atomic rename.
+pub fn write_vote_checked(
+    state: &Path,
+    receipt: &Receipt<Vote>,
+    check: impl Fn() -> io::Result<()>,
+) -> io::Result<()> {
+    write_receipt(state, receipt, true, &check)
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false)
+    write_receipt(state, receipt, false, &|| Ok(()))
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
-fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
+fn write_receipt<T: Step>(
+    state: &Path,
+    receipt: &Receipt<T>,
+    notify_now: bool,
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
@@ -379,16 +402,31 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
-    let notify = || {
+    let compact = receipt.detail.items_digest().is_some();
+    let sync = || -> io::Result<()> {
         #[cfg(unix)]
         fs::File::open(&dir)?.sync_all()?;
+        Ok(())
+    };
+    let notify = || {
+        sync()?;
         super::lifecycle::chain_changed(state, run)?;
+        fs::remove_file(&pending)
+    };
+    let publish_vote = |commit: &dyn Fn() -> io::Result<()>| {
+        super::lifecycle::chain_changed_after(state, run, || commit().and_then(|()| sync()))?;
         fs::remove_file(&pending)
     };
     let attempt = if let Some(previous) = read::<T>(state, run)? {
         if &previous == receipt {
             if notify_now && pending.try_exists()? {
-                notify()?;
+                if compact {
+                    publish_vote(check)?;
+                } else {
+                    notify()?;
+                }
+            } else if compact {
+                check()?;
             }
             return Ok(());
         }
@@ -413,23 +451,19 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
     if bytes.len() as u64 > size_limit(&receipt.detail) {
         return Err(io::Error::other("chain record exceeds size limit"));
     }
-    if notify_now && receipt.detail.items_digest().is_some() {
-        // The page holds the same journal lock. A journal failure leaves the prior vote visible.
-        return super::lifecycle::chain_changed_then(state, run, || {
-            record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)
-        });
-    }
     // Keep the notification due across a failed journal write or interrupted publication.
     record_io::atomic_write_private_in_existing_dir(&pending, b"")?;
-    #[cfg(unix)]
-    fs::File::open(&dir)?.sync_all()?;
+    sync()?;
+    if notify_now && compact {
+        return publish_vote(&|| {
+            record_io::atomic_write_private_checked(&dir.join(T::FILE), &bytes, check)
+        });
+    }
     record_io::atomic_write_private_in_existing_dir(&dir.join(T::FILE), &bytes)?;
     if notify_now {
         notify()
     } else {
-        #[cfg(unix)]
-        fs::File::open(&dir)?.sync_all()?;
-        Ok(())
+        sync()
     }
 }
 

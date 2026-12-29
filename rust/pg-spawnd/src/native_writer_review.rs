@@ -387,6 +387,7 @@ impl Host {
         &mut self,
         head: &str,
         previous: Option<&Value>,
+        keep: Option<late_review::KeepResult<'_>>,
     ) -> Result<Value, String> {
         let base = self.git(&["rev-parse", &format!("{}^{{commit}}", self.base_pin())])?;
         let base = base.as_str();
@@ -421,7 +422,7 @@ impl Host {
                     .ok_or("checked review delta missing")?;
                 (diff_base, self.basis_pending_path(checked, head))
             };
-        if let Some(result) = late_review::recover(&self.state, &pending, head)? {
+        if let Some(result) = late_review::recover_preserving(&self.state, &pending, head, keep)? {
             return Ok(result);
         }
         self.reviews_started += 1;
@@ -621,8 +622,8 @@ impl Host {
                 .unwrap_or_else(pg_worker_core::run::finalize::now);
             let mut request = json!({"head":head,"run_id":primary["run_id"],"expected_leg":expected_leg,
                 "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
-            if let Some(group) = group {
-                let ids = review_group::run_ids(&group)?;
+            if let Some(group) = group.as_ref() {
+                let ids = review_group::run_ids(group)?;
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],
@@ -633,7 +634,8 @@ impl Host {
                 request["python_src"] = json!(self.python_src);
             }
             late_review::save_pending(&pending, &request)?;
-            let mut result = late_review::pending_result(&request);
+            let group = group.as_ref().filter(|_| keep.is_some());
+            let mut result = late_review::pending_result(&request, group);
             if let Err(error) = late_review::start(&self.state, &pending) {
                 result["reason"] = json!(format!(
                     "{}; finisher launch failed: {error}",
