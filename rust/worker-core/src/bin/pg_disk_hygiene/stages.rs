@@ -12,6 +12,7 @@ pub(super) struct Stage<'a> {
     pub apply: bool,
     /// Checkouts that are judged and removed whole, never cache by cache.
     pub run_folders: Vec<PathBuf>,
+    pub writer_roots: &'a [PathBuf],
 }
 
 /// The run records' folder and the checkouts the registry records for a run.
@@ -26,6 +27,11 @@ impl Stage<'_> {
     /// The end of the whole pass.
     fn end(&self) -> Instant {
         self.budget.start + self.budget.pass_for
+    }
+
+    /// Keep hand-writer checkouts out of the generic whole-checkout removers.
+    fn protects_hand_writer(&self, path: &Path) -> bool {
+        pg_worker_core::automatic_reap::overlaps_hand_writer_root(path, self.writer_roots)
     }
 
     /// Whether `path` is inside a run folder.
@@ -54,7 +60,8 @@ impl Stage<'_> {
             end,
             self.apply,
             |tree| {
-                Ok(disk_hygiene::idle_tree(tree, self.cutoff, end)?
+                Ok(!self.protects_hand_writer(tree)
+                    && disk_hygiene::idle_tree(tree, self.cutoff, end)?
                     && copies::guard(end, clock, self.pins, self.state, &inventory)(tree)?)
             },
             &|| self.budget.before_unlink(end),
@@ -96,7 +103,13 @@ impl Stage<'_> {
             self.apply,
             inventory,
             managed,
-            referenced_by_unit,
+            |path| {
+                if self.protects_hand_writer(path) {
+                    Ok(true)
+                } else {
+                    referenced_by_unit(path)
+                }
+            },
             &|| self.budget.before_unlink(end),
         )?;
         if maintenance.freed_bytes != 0 {
@@ -151,7 +164,7 @@ impl Stage<'_> {
                 Some(end),
                 &|| self.budget.before_unlink(end),
                 |tree| {
-                    if self.in_run_folder(tree) {
+                    if self.in_run_folder(tree) || self.protects_hand_writer(tree) {
                         return Ok(false);
                     }
                     let item = Candidate::new(tree.to_path_buf(), root.clone(), SystemTime::now())?;

@@ -83,7 +83,7 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             if !belongs(&args.role, &path, session) {
                 return None;
             }
-            let date = NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%MZ").ok();
+            let date = card_date(stamp);
             Some((date, info.modified().ok(), path, handoff, text))
         })
         .max_by(|a, b| (&a.0, &a.1, &a.2).cmp(&(&b.0, &b.1, &b.2)));
@@ -138,10 +138,16 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
     Ok(Some(Card { path, handoff }))
 }
 
-fn card_header(card: &str) -> Option<(&str, &str)> {
+/// Read the session name and timestamp from the card title.
+pub(super) fn card_header(card: &str) -> Option<(&str, &str)> {
     let (_, fields) = card.lines().next()?.split_once(" card · ")?;
     let (session, stamp) = fields.split_once('·').unwrap_or((fields, ""));
     Some((session.trim(), stamp.trim()))
+}
+
+/// Parse the UTC timestamp from a card title.
+pub(super) fn card_date(stamp: &str) -> Option<NaiveDateTime> {
+    NaiveDateTime::parse_from_str(stamp, "%Y-%m-%dT%H:%MZ").ok()
 }
 
 fn belongs(role: &str, path: &Path, session: &str) -> bool {

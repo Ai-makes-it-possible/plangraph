@@ -32,19 +32,26 @@ settings. Verify the effective entries on each deployed host.
 `pg-hook session-compaction GUARD_DIR` uses the session ID to find the private override
 and its numbered launch record. Use `tools/hooks/install_hooks.sh --session-rust` to install
 the executable. The [launcher profile](spawner-sessions.md#compaction-window-of-a-launched-claude-session)
-registers it for `SessionStart` with source `compact` and for `PostToolUse`.
+registers it for `SessionStart` with source `compact`, `PreCompact`, and `PostToolUse`.
 
-After compaction the hook names both source files and returns the brief and the Markdown
-`Now` section from the state file in a single JSON response under 10,000 bytes. Both
-excerpts have their own share of the budget, including JSON escapes. The response identifies
-missing files and sections, and reports when the `Now` heading lies outside its 64 KiB read window.
+At the policy's `handoff_update_percent` of the compaction window, PostToolUse asks the
+session once per window to update its handoff at the recorded `state_file` path.
+PreCompact records whether the handoff changed since launch or the previous summary.
+The summary goes ahead even when the file is stale, missing, or its freshness cannot be
+verified. After compression, SessionStart directs the session to read the handoff and
+its Markdown `Now` section first. Stale or unverified handoffs are called out at the
+start of recovery with an order to complete them before any other work. Recovery names
+and excerpts the handoff's `Now` section before the brief in a JSON response under
+10,000 bytes. It names missing files and missing or empty sections, and reports when
+the heading lies outside its 64 KiB read window.
 
 PostToolUse uses `pg-spawnd context-usage TRANSCRIPT --compactions CURSOR_JSON` to read
 context fill and incrementally count complete `compact_boundary` system rows. The reader
 skips malformed and oversized rows, retains the count of readable boundaries and reports
 the gaps. An unfinished scan exposes a lower bound that can establish a reached limit.
-The hook announces each newly reached limit and repeats pending orders on PostToolUse
-after every compaction. Clean scans and compactions preserve the recent diagnostic
+The hook orders handover at the fifth completed summary by default, or when the age
+limit is reached. It repeats pending orders on PostToolUse after every compaction.
+The successor starts with its own transcript and count. Clean scans and compactions preserve the recent diagnostic
 history, so an intermittent incomplete row does not keep interrupting the session.
 A recent direct operator turn holds PostToolUse notices for the launch's attendance window.
 Attendance proof reads a bounded transcript head and tail, and the tail skips an initial

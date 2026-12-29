@@ -1,8 +1,8 @@
 //! The keeper Postgres schema version of a git revision, read from the frozen tree.
 //!
-//! A train that raises it cannot be started by a plain unit restart: the runtime role has no DDL and the
-//! keeper refuses a database behind its code. The GO must carry `MIGRATION <version>` and the deploy goes
-//! through `plangraph keeper-restart` (LE-KEEPER-SCHEMA-TRAIN-LANDS-WITHOUT-MIGRATION-FIELD).
+//! An increase in the startup minimum holds ordinary refresh and release. An increase in either the
+//! minimum or the latest installable version requires `MIGRATION <version>` in the GO for the train
+//! (LE-KEEPER-SCHEMA-TRAIN-LANDS-WITHOUT-MIGRATION-FIELD).
 //!
 //! The frozen registry is read by `registry_version` of `schema_pg.py` (a Python AST read that never
 //! executes the file). The retired batch land gate reads only that registry. The active gate also
@@ -11,6 +11,7 @@
 //! `plangraph` on the Python path and never runs code of the revision under test.
 use super::git;
 use crate::keeper_deployment_schema as native;
+use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -20,7 +21,7 @@ pub const SCHEMA_PATH: &str = "src/plangraph/keeper/schema_pg.py";
 
 /// Give operators the restart command for the schema being installed.
 pub(super) fn restart_command(version: u32) -> &'static str {
-    if version == native::VERSION {
+    if (native::VERSION..=native::LATEST).contains(&version) {
         "plangraph keeper-restart --deployment-state --apply --go DECISION PR REPOSITORY HEAD --backup-dir DIR --backup-dsn-file FILE CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
     } else {
         "plangraph keeper-restart CHECKOUT KEEPER_CONFIG MIGRATION_DSN_FILE"
@@ -66,9 +67,23 @@ pub fn parse_latest(python: &dyn Fn() -> Command, text: &str) -> Result<u32, Str
         .map_err(|e| format!("the keeper registry reader printed no version: {e}"))
 }
 
-/// The keeper schema version at `rev`; 0 when the revision exists and has no schema file. A revision that
-/// is not a commit of this repository is an error: a bad `--base` or `--head` must not read as version 0.
+/// The startup minimum at `rev`, or 0 when an existing commit has no schema file.
 pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, String> {
+    versions_at(repo, rev, python, SchemaFields::Required).map(|(version, _)| version)
+}
+
+enum SchemaFields {
+    Required,
+    Both,
+}
+
+/// Read the startup minimum and, for migration approval, the installable version.
+fn versions_at(
+    repo: &Path,
+    rev: &str,
+    python: &dyn Fn() -> Command,
+    fields: SchemaFields,
+) -> Result<(u32, u32), String> {
     git::out(
         repo,
         &[
@@ -84,7 +99,7 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         .status
         .success()
     {
-        return Ok(0);
+        return Ok((0, 0));
     }
     let text = String::from_utf8_lossy(&git::bytes(repo, &["show", &spec])?).into_owned();
     let legacy = parse_latest(python, &text)
@@ -94,47 +109,116 @@ pub fn at(repo: &Path, rev: &str, python: &dyn Fn() -> Command) -> Result<u32, S
         .status
         .success()
     {
-        return Ok(legacy);
+        return Ok((legacy, legacy));
     }
     let content = git::bytes(repo, &["show", &path])?;
-    let version = std::str::from_utf8(&content)
-        .ok()
-        .and_then(|source| {
-            source
-                .lines()
-                .find_map(|line| line.strip_prefix("pub const VERSION: u32 = "))
-        })
-        .and_then(|value| value.strip_suffix(';'))
-        .and_then(|value| value.parse::<u32>().ok())
-        .ok_or_else(|| format!("native Keeper migration version is unreadable at {rev}"))?;
+    let unreadable =
+        |name| format!("native Keeper migration version {name} is unreadable at {rev}");
+    let source = std::str::from_utf8(&content).map_err(|_| unreadable("declaration"))?;
+    let read = |name| {
+        source
+            .lines()
+            .find_map(|line| {
+                let rest = line.strip_prefix("pub const ")?.strip_prefix(name)?;
+                (rest.is_empty() || rest.starts_with(|ch: char| ch == ':' || ch.is_whitespace()))
+                    .then_some(rest)
+            })
+            .map(|value| {
+                value
+                    .strip_prefix(": u32 = ")
+                    .and_then(|value| value.strip_suffix(';'))
+                    .and_then(|value| value.parse::<u32>().ok())
+                    .ok_or_else(|| unreadable(name))
+            })
+            .transpose()
+    };
+    let version = read("VERSION")?.ok_or_else(|| unreadable("VERSION"))?;
     if version <= legacy {
         return Err(format!(
             "native Keeper migration version {version} overlaps the legacy registry at {rev}"
         ));
     }
-    Ok(version)
+    let latest = match fields {
+        SchemaFields::Required => version,
+        SchemaFields::Both => read("LATEST")?.unwrap_or(version),
+    };
+    if latest < version {
+        return Err(format!(
+            "native Keeper migration LATEST {latest} is below VERSION {version} at {rev}"
+        ));
+    }
+    Ok((version, latest))
 }
 
-/// The head version when `head` is above `base`; `None` when it is equal. A lower head is an error.
+/// The schema evidence at the train's pinned revisions. Older evidence uses one version per revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KeeperSchema {
+    pub base: u32,
+    pub head: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_version: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_version: Option<u32>,
+}
+
+impl KeeperSchema {
+    /// Read both versions and use the original evidence fields for the installable version.
+    pub(super) fn between(
+        repo: &Path,
+        base: &str,
+        head: &str,
+        python: &dyn Fn() -> Command,
+    ) -> Result<Self, String> {
+        let (base_version, base) = versions_at(repo, base, python, SchemaFields::Both)?;
+        let (head_version, head) = versions_at(repo, head, python, SchemaFields::Both)?;
+        Ok(Self {
+            base,
+            head,
+            base_version: (base_version != base).then_some(base_version),
+            head_version: (head_version != head).then_some(head_version),
+        })
+    }
+
+    /// Refuse a decrease in either version, even when the other increases.
+    pub(super) fn regression(&self) -> Option<String> {
+        let base_version = self.base_version.unwrap_or(self.base);
+        let head_version = self.head_version.unwrap_or(self.head);
+        [
+            ("VERSION", base_version, head_version),
+            ("LATEST", self.base, self.head),
+        ]
+        .into_iter()
+        .find_map(|(name, before, after)| {
+            (after < before)
+                .then(|| format!("keeper migration regressed from {before} to {after} ({name})"))
+        })
+    }
+
+    /// The installable version to name in an approval when either version has risen.
+    pub(super) fn migration(&self) -> Option<u32> {
+        let base_version = self.base_version.unwrap_or(self.base);
+        let head_version = self.head_version.unwrap_or(self.head);
+        (self.head > self.base || head_version > base_version).then_some(self.head)
+    }
+}
+
+/// The migration to approve, or an error if either version regresses.
 pub fn rise(
     repo: &Path,
     base: &str,
     head: &str,
     python: &dyn Fn() -> Command,
 ) -> Result<Option<u32>, String> {
-    let (before, after) = (at(repo, base, python)?, at(repo, head, python)?);
-    if after < before {
-        return Err(format!(
-            "keeper migration regressed from {before} to {after}"
-        ));
-    }
-    Ok((after > before).then_some(after))
+    let schema = KeeperSchema::between(repo, base, head, python)?;
+    schema
+        .regression()
+        .map_or_else(|| Ok(schema.migration()), Err)
 }
 
 /// `land-train keeper-schema --repo DIR --base SHA --head SHA [--project PROJECT] [--go-statement TEXT --pr N --slug OWNER/NAME]`:
 /// the two evidence fields of a train as one JSON line, `{"keeper_schema": {"base": N, "head": M},
-/// "migration": K|null}`. The versions come from the pinned revisions; `migration` is the field of the GO
-/// statement, which must name this pull request and canonical head or the command refuses.
+/// "migration": K|null}`. `base_version` and `head_version` carry startup minima that differ from the
+/// installable versions. `migration` comes from the GO statement, bound to this pull request and head.
 pub(super) fn run_cli(
     flags: &std::collections::BTreeMap<String, String>,
     python: &dyn Fn() -> Command,
@@ -152,7 +236,7 @@ pub(super) fn run_cli(
         .unwrap_or_default();
     let head_rev = aliases.required(need("head")?)?;
     let base_rev = aliases.required(need("base")?)?;
-    let (base, head) = (at(repo, base_rev, python)?, at(repo, head_rev, python)?);
+    let schema = KeeperSchema::between(repo, base_rev, head_rev, python)?;
     let migration = match flags.get("go-statement") {
         Some(text) => {
             let pr = need("pr")?
@@ -164,7 +248,7 @@ pub(super) fn run_cli(
         None => None,
     };
     Ok(vec![serde_json::json!({
-        "keeper_schema": {"base": base, "head": head},
+        "keeper_schema": schema,
         "migration": migration,
     })
     .to_string()])

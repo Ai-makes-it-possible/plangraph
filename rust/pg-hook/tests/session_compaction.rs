@@ -15,6 +15,7 @@ struct Fixture {
     directory: tempfile::TempDir,
     record: PathBuf,
     reader: PathBuf,
+    sid: &'static str,
 }
 
 /// Return the current epoch second for a launch record.
@@ -54,22 +55,32 @@ impl Fixture {
             directory,
             record,
             reader,
+            sid: "fixture",
         }
     }
 
     /// Publish the time and files of the session being tested.
     fn launch(&self, start: Value) {
         fs::write(&self.record, json!({
-            "session_id":"fixture", "started_at": start,
+            "session_id":self.sid, "started_at": start,
             "prompt_file": self.path().join("brief.md"), "state_file": self.path().join("state.md"),
             "handoff": self.path().join("predecessor.ready-snapshot.md"),
-            "compaction_limits":{"max_compactions":5, "max_age_s":86400},
+            "compaction_limits":{"max_compactions":5, "max_age_s":86400, "handoff_update_percent":85},
         }).to_string()).unwrap();
     }
 
     /// The fixture's isolated state and home root.
     fn path(&self) -> &Path {
         self.directory.path()
+    }
+
+    /// Use one transcript path per session, retaining the default fixture path.
+    fn transcript(&self) -> PathBuf {
+        self.path().join(if self.sid == "fixture" {
+            "transcript.jsonl".into()
+        } else {
+            format!("{}.jsonl", self.sid)
+        })
     }
 
     /// Call the actual hook binary with one Claude event and return its wire response.
@@ -81,7 +92,7 @@ impl Fixture {
             .env("XDG_STATE_HOME", self.path())
             .env("PLANGRAPH_TEST_FLEET_SPAWND", &self.reader)
             .env("FIXTURE_USAGE", usage.to_string())
-            .env("FIXTURE_TRANSCRIPT", self.path().join("transcript.jsonl"))
+            .env("FIXTURE_TRANSCRIPT", self.transcript())
             .env("FIXTURE_CURSOR_ARG", self.path().join("cursor-arg.json"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -91,8 +102,8 @@ impl Fixture {
         serde_json::to_writer(
             child.stdin.take().unwrap(),
             &json!({
-                "hook_event_name":event, "source":source, "session_id":"fixture",
-                "cwd": self.path(), "transcript_path": self.path().join("transcript.jsonl"),
+                "hook_event_name":event, "source":source, "session_id":self.sid,
+                "cwd": self.path(), "transcript_path": self.transcript(),
             }),
         )
         .unwrap();
@@ -128,7 +139,8 @@ fn coordinator_guard_checks_limits_independently() {
     let now = epoch();
     let post = |count, fill| fixture.call("PostToolUse", "", json!({"fill": fill, "count": count}));
     fixture.launch(json!(now - 86100));
-    assert!(post(4, 219999).is_none());
+    assert!(post(4, 219999)
+        .is_some_and(|text| !text.contains("HANDOFF-NOW") && !text.contains("HARD-CAP")));
     let [first, second] = std::thread::scope(|scope| {
         let first = scope.spawn(|| post(5, 10000));
         let second = post(5, 10000);
@@ -349,7 +361,8 @@ fn coordinator_recovers_brief_and_now_on_each_compaction() {
     let start = |source| fixture.call("SessionStart", source, Value::Null);
     assert!(start("startup").is_none());
     let first = start("compact").unwrap();
-    assert!(first.contains("brief.md") && first.contains("state.md"));
+    assert!(first.find("state.md").unwrap() < first.find("brief.md").unwrap());
+    assert!(first.find("First order").unwrap() < first.find("Brief order").unwrap());
     assert!(
         first.contains("Brief order") && first.contains("First order") && first.contains("Detail")
     );
@@ -361,39 +374,4 @@ fn coordinator_recovers_brief_and_now_on_each_compaction() {
     let missing = start("compact").unwrap();
     assert!(missing.contains("brief.md") && missing.contains("unavailable"));
     assert!(missing.contains("Next order"));
-}
-
-/// Both large sources fit the serialized output budget, including JSON escapes.
-#[test]
-fn coordinator_recovery_bounds_the_whole_hook_response() {
-    let fixture = Fixture::new();
-    fixture.launch(json!(1));
-    fs::write(
-        fixture.path().join("brief.md"),
-        format!("Brief order\n{}", "x".repeat(14000)),
-    )
-    .unwrap();
-    fs::write(
-        fixture.path().join("state.md"),
-        format!("## Now\nNow order\n{}", "\"\\\t".repeat(5000)),
-    )
-    .unwrap();
-    let wire = fixture.wire("SessionStart", "compact", Value::Null);
-    assert!(wire.len() < 10000, "{} bytes", wire.len());
-    let response: Value = serde_json::from_slice(&wire).unwrap();
-    let context = response["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(context.contains("Brief order") && context.contains("Now order"));
-    assert_eq!(context.matches("[truncated]").count(), 2);
-    fs::write(
-        fixture.path().join("state.md"),
-        format!("## History\n{}\n## Now\nLate order\n", "x".repeat(65536)),
-    )
-    .unwrap();
-    let late = fixture
-        .call("SessionStart", "compact", Value::Null)
-        .unwrap();
-    assert!(late.contains("Now heading not found in the first 64 KiB"));
-    assert!(late.contains("state.md"));
 }

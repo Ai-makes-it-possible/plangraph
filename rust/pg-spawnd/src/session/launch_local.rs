@@ -364,7 +364,7 @@ pub(super) fn local(
         },
         &name,
         seq,
-        (&lifecycle, Some(&sid)),
+        (&lifecycle, Some(&sid), launched_ms),
     )?;
     settings.follow_collector(&paths.home, &sid, Path::new(&args.cwd));
     storage::setup(paths, &spec, caps, request.worker, &sid, &name)?;

@@ -2,6 +2,8 @@
 
 #[path = "live_page/config.rs"]
 mod config;
+#[cfg(unix)]
+mod connected;
 #[path = "live_page/export.rs"]
 mod export;
 #[path = "live_page/publish.rs"]
@@ -219,16 +221,26 @@ fn sha(value: &str) -> Option<&str> {
 
 /// Dispatch the live page operations with one result line for each audit.
 pub fn run(args: &[String]) -> i32 {
+    #[cfg(unix)]
+    if let [verb, rest @ ..] = args {
+        if verb == "connected" {
+            return connected::run(rest);
+        }
+    }
     if let [verb, program, rest @ .., message] = args {
         if verb == "alert" {
             return i32::from(!invoke_alert(program, rest, message));
         }
     }
     let command = match args {
+        #[cfg(unix)]
+        [command] if command == "publish-settings" => command.as_str(),
         [command, flag, _] if command == "publish" && flag == "--page" => command.as_str(),
         [command] if matches!(command.as_str(), "follow" | "check" | "export") => command.as_str(),
         _ => {
-            eprintln!("plangraph live-page follow|check|export|publish --page FILE");
+            eprintln!(
+                "plangraph live-page follow|check|export|publish --page FILE|connected URL COMMIT"
+            );
             return 2;
         }
     };
@@ -265,6 +277,26 @@ fn run_command(command: &str, args: &[String], env: &BTreeMap<String, String>) -
         }
     };
     let runner = Process { cfg: &cfg, env };
+    #[cfg(unix)]
+    if command == "publish-settings" {
+        return match web::sync_settings(&cfg, env) {
+            web::SettingsPublication::Active(Ok(statuses)) => {
+                println!("{statuses}");
+                i32::from(statuses.as_object().is_some_and(|rows| {
+                    rows.values()
+                        .any(|row| row["state"] == "unknown" || row["state"] == "refused")
+                }))
+            }
+            web::SettingsPublication::Disabled { reason, .. }
+            | web::SettingsPublication::Active(Err(
+                crate::fleet_msg::Failure::Refused(reason)
+                | crate::fleet_msg::Failure::Transport(reason),
+            )) => {
+                eprintln!("settings publisher: {reason}");
+                1
+            }
+        };
+    }
     if command == "publish" {
         #[cfg(unix)]
         let web = match web::Web::read(env) {

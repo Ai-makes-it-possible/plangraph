@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const UNAVAILABLE: &str = "postgres_test_fixture_unavailable";
@@ -121,13 +121,26 @@ fn statement_key(line: &str) -> Option<String> {
 pub struct Requirements {
     repo: PathBuf,
     tree: String,
+    deadline: Option<Instant>,
 }
 
 impl Requirements {
     /// Resolve a Git checkout root without requiring a remote-tracking main ref.
     pub fn checkout_root(repo: &Path) -> Result<PathBuf, &'static str> {
-        let top = git(repo, &["rev-parse", "--show-toplevel"])
-            .map_err(|_| "trusted spec repository unavailable")?;
+        Self::checkout_root_before(repo, None)
+    }
+
+    /// Resolve the checkout within the launch's remaining budget.
+    pub fn checkout_root_before(
+        repo: &Path,
+        deadline: Option<Instant>,
+    ) -> Result<PathBuf, &'static str> {
+        let top = git(
+            repo,
+            &["rev-parse", "--show-toplevel"],
+            deadline,
+            "trusted spec repository unavailable",
+        )?;
         let repo = PathBuf::from(top.trim_end_matches(['\r', '\n']));
         repo.is_absolute()
             .then_some(repo)
@@ -136,15 +149,22 @@ impl Requirements {
 
     /// Resolve a checkout, including a Git worktree or subdirectory, and pin its origin/main tree.
     pub fn new(repo: &Path) -> Result<Self, &'static str> {
-        let repo = Self::checkout_root(repo)?;
+        Self::new_before(repo, None)
+    }
+
+    /// Pin the trusted tree and use the same deadline for every subsequent card read.
+    pub fn new_before(repo: &Path, deadline: Option<Instant>) -> Result<Self, &'static str> {
+        let repo = Self::checkout_root_before(repo, deadline)?;
         let tree = git(
             &repo,
             &["rev-parse", "--verify", &format!("{MAIN}^{{tree}}")],
-        )
-        .map_err(|_| "trusted origin/main tree unavailable")?;
+            deadline,
+            "trusted origin/main tree unavailable",
+        )?;
         Ok(Self {
             repo,
             tree: tree.trim().to_owned(),
+            deadline,
         })
     }
 
@@ -165,7 +185,12 @@ impl Requirements {
         let repo = &self.repo;
         let tree = &self.tree;
         let path = format!("docs/specs/{id}.card.yaml");
-        let entry = git(repo, &["ls-tree", "--full-tree", tree, "--", &path])?;
+        let entry = git(
+            repo,
+            &["ls-tree", "--full-tree", tree, "--", &path],
+            self.deadline,
+            "trusted spec card unavailable",
+        )?;
         if entry.is_empty() {
             return Ok(false);
         }
@@ -180,7 +205,12 @@ impl Requirements {
                 .flatten()
             })
             .ok_or("invalid trusted spec card entry")?;
-        let text = git(repo, &["cat-file", "blob", blob])?;
+        let text = git(
+            repo,
+            &["cat-file", "blob", blob],
+            self.deadline,
+            "trusted spec card unavailable",
+        )?;
         let value = parse_card(&text)?;
         if let Some(card_project) = value.as_mapping_get("project") {
             if card_project
@@ -211,14 +241,27 @@ impl Requirements {
 }
 
 /// Read literal committed objects without inheriting a caller's Git overrides.
-fn git(repo: &Path, args: &[&str]) -> Result<String, &'static str> {
-    let output = host_command::capture(
+fn git(
+    repo: &Path,
+    args: &[&str],
+    deadline: Option<Instant>,
+    unavailable: &'static str,
+) -> Result<String, &'static str> {
+    let output = host_command::capture_before(
         git_command(repo).arg("--no-replace-objects").args(args),
         Duration::from_secs(4),
+        deadline,
     )
-    .ok()
-    .filter(|out| out.status.success())
-    .ok_or("trusted spec card unavailable")?;
+    .map_err(|error| {
+        if deadline.is_some() && error.kind() == std::io::ErrorKind::TimedOut {
+            "writer admission timed out reading the trusted spec"
+        } else {
+            unavailable
+        }
+    })?;
+    if !output.status.success() {
+        return Err(unavailable);
+    }
     String::from_utf8(output.stdout).map_err(|_| "invalid trusted spec card encoding")
 }
 

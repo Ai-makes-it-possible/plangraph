@@ -1,0 +1,1 @@
+- Fixed telemetry line styles and storage headings, aligned the Now disk bar with its warning threshold, and corrected Escape handling and the single-wish count on Projects.

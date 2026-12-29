@@ -1,0 +1,1 @@
+- Every item and brief names the wish it serves, its chain, what it takes in and gives, and what it replaces. A review asks first whether the real path calls the new code and whether the old way is gone.

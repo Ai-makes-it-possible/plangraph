@@ -186,11 +186,18 @@ When `FLEET_HOST_POLICY` selects a host policy file, use that file for role memb
 and compaction limits. Opt in by listing the role in `worker_roles` and adding an object under
 `compacting_roles` keyed by role. An empty object selects five compactions and 24 hours.
 Set positive integer `max_compactions` or `max_age_s` to override either limit.
-Set `state_file` in that object or pass `--state-file PATH` with the launch of an opted-in role.
-The launcher refuses the flag for roles without a compaction profile. The explicit
-argument takes precedence, followed by the saved launch record on respawn and then the policy.
-Relative state paths resolve against the session's working directory. The recorded age starts
-at launch, stays with the same session ID on resume, and starts fresh for a successor.
+Set `handoff_update_percent` to an integer from 1 to 99 to change when the hook asks
+the coordinator to update the handoff before compaction. The default is 85 percent
+of the worker's compaction window.
+
+Set `state_file` in the policy or pass `--state-file PATH` to name the handoff the
+coordinator maintains and eventually marks ready. The explicit argument takes
+precedence, followed by the configured path saved on respawn, then the policy.
+Without an override the handoff is `<state>/launch/sessions/<session-name>.handoff.md`.
+Relative paths resolve against the session's working directory. Keep open orders
+under `### Now` in the handoff's `## Do now` section. The launcher accepts the flag
+for opted-in roles. A same-ID resume retains the original start time. A successor
+starts with a fresh start time and compaction count.
 
 The coordinator profile is `<state>/launch-settings/compacting-<role>.json`. It registers
 the [compaction hooks](guard-hooks.md#coordinator-compaction-hooks) and binds their private

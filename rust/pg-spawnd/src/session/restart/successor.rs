@@ -3,9 +3,10 @@
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
 use super::lifecycle::{
-    claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped, session_id,
+    claim_stamp, in_role, launch_spec, lock_role, own_role, read_json, role_stopped, session_id,
     sha256_of, start_role, stop_verified, Ctx, Host, LockError,
 };
+use super::newer::after_ready;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -52,6 +53,27 @@ pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
     Err(problems.join("; "))
 }
 
+/// Use the checked card's timestamp, with the ready marker as a legacy fallback.
+pub(super) fn ready_at(marker: &Value) -> Option<f64> {
+    let card_at = || {
+        let path = resolved(Path::new(marker["cwd"].as_str()?), &marker["card_snapshot"])?;
+        let hash = marker["card_sha256"].as_str()?;
+        if sha256_of(&path).as_deref() != Some(hash) {
+            return None;
+        }
+        let text = crate::session::paths::read_text(&path).ok()?;
+        let (_, stamp) = super::card::card_header(&text)?;
+        Some(super::card::card_date(stamp)?.and_utc().timestamp_millis() as f64)
+    };
+    card_at().or_else(|| {
+        marker["ts"]
+            .as_f64()
+            .filter(|at| *at > 0.0)
+            .map(|at| at * 1000.0)
+    })
+}
+
+/// Start a checked handoff once and stop the outgoing session after proof.
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     let Some(marker) = read_json(marker_path) else {
         return Outcome::Skipped("ready marker unreadable".to_owned());
@@ -67,10 +89,6 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return Outcome::Skipped(format!("session {sid} is not in the agents roster"));
     };
     let role = own_role(&ctx.state, own);
-    // Another live session of the role (older or newer, interactive or resumed) already owns it.
-    if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
-        return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
-    }
     let handoff = match verified_handoff(&marker) {
         Ok(path) => path,
         Err(why) => {
@@ -102,16 +120,28 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if role_stopped(&ctx.state, &role) {
         return Outcome::Skipped("role deliberately stopped".to_owned());
     }
-    // Under the lock the roster is read again: a launcher that held it before may have started one.
-    match host.roster() {
-        Ok(rows) => {
-            if let Some(other) = other_live(host, &rows, &ctx.state, &role, sid) {
-                return Outcome::Skipped(format!("live session {} of {role}", session_id(other)));
-            }
-        }
+    // A launcher that held the lock before may have started a successor.
+    let rows = match host.roster() {
+        Ok(rows) => rows,
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
+    };
+    let current = launch_spec(&ctx.state, &role);
+    let recorded = current
+        .as_ref()
+        .and_then(|spec| spec["session_id"].as_str());
+    let card_at = ready_at(&marker);
+    let peers = rows
+        .iter()
+        .filter(|row| session_id(row) != sid && in_role(row, &role, recorded) && host.live(row));
+    for peer in peers {
+        let id = session_id(peer);
+        if after_ready(peer, own, &role, card_at) {
+            return Outcome::Skipped(format!("newer live session {id} of {role}"));
+        }
+        let name = peer["name"].as_str().unwrap_or(id);
+        eprintln!("ready successor {role}: leaving existing session {name} ({id}) running");
     }
-    if let Err(reason) = host.handoff_check() {
+    if let Err(reason) = host.handoff_check(sid, &role) {
         return fail(host, &role, reason);
     }
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {

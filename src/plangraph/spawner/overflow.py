@@ -20,6 +20,7 @@ from plangraph.keeper.credential_guard import mask
 from plangraph.fleet_sync.genconfig import REMOTE_PLACEMENT_CLOSED, config_dir, generate, remote_open
 from plangraph.routing_errors import ParameterRefused, SpawnRefused
 
+from .base_fresh import ADMISSION_STARTED, ADMISSION_TIMEOUT
 from .host_ready_source import available_memory_mb, _windows_available_memory_mb, live_native_writers
 from .private_io import atomic_write_private
 from .run_refusal import named_spawn_refusal, remote_refusal_fields
@@ -881,7 +882,7 @@ def native_repo(card):
     return Path(repo).resolve()
 
 
-def lane_admit(service, card, prompt):
+def lane_admit(service, card, prompt, **placement):
     """Admit the launch against this host's run records; return the card to register.
 
     The one door of the lane guard: every native launch that runs here (MCP, CLI, a forwarded
@@ -890,7 +891,7 @@ def lane_admit(service, card, prompt):
     from plangraph.fleet_snapshot import _projection_binary
     from plangraph.routing_errors import SpawnRefused
     done = subprocess.run([_projection_binary(), 'lane-admit', '--state', str(service.state)],
-                          input=json.dumps(dict(prompt=prompt, card=card)).encode(),
+                          input=json.dumps(dict(prompt=prompt, card=card, **placement)).encode(),
                           capture_output=True, timeout=60)
     if done.returncode:
         raise SpawnRefused(done.stderr.decode(errors='replace').strip() or 'lane admission failed')
@@ -932,7 +933,7 @@ async def native_spawn(self, card, options):
     from plangraph.routing_errors import SpawnRefused
     repo, effort = native_launch_checks(card, options)
     binary = _projection_binary()
-    card = await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
+    card = card if (batch := sys.platform.startswith('linux') and isinstance(card.get('batch_steps'), dict) and card.get('claim_epochs') in (None, {})) else await asyncio.to_thread(lane_admit, self, card, options.get('prompt', ''))
     from .host_ready import CARGO_BUILD, cargo_child_env, harness_path, refill_writer_host
     tool_env = dict(os.environ)
     tool_env['PATH'] = harness_path(tool_env, native_writer=True)
@@ -981,6 +982,9 @@ async def native_spawn(self, card, options):
     if controller:
         profile = dict(profile, orchestration_only=True)
     places = local_writer_places(profile)
+    if batch and (launched := await asyncio.to_thread(subprocess.run, [binary, 'lane-admit', '--state', str(self.state)], input=json.dumps(dict(card=card, prompt=options.get('prompt', ''), launch=dict(record=record, profile=profile, places=places, cargo_build=CARGO_BUILD.get(), start=True, starter_pid=os.getpid(), wait_seconds=options.get('wait_seconds'), admission_until=ADMISSION_TIMEOUT + (time.monotonic() if options.get('_writer_queue') else ADMISSION_STARTED.get() or time.monotonic())))), capture_output=True, text=True, encoding='utf-8', errors='replace', env=cargo_child_env(os.environ))):
+        if launched.returncode: raise (WriterPlaceUnavailable if launched.returncode == 3 else SpawnRefused)(launched.stderr.strip())
+        return record if (record := json.loads(launched.stdout)['registration'][0]) and options.get('wait_seconds') is not None else await self.wait(record['run_id'])
     # The target's run records are authoritative. Readiness is only a placement hint.
     with inbox_lock(self.state / 'native-writer-admission'):
         active, places = live_native_writers(dict(profile=profile, card=card, places=places, state=str(self.state)), 'capacity')
@@ -1079,7 +1083,7 @@ def main(argv=None):
             card = json.loads(Path(args.card).read_text())
         except (OSError, ValueError):
             card = None  # Local CLI owns malformed input diagnostics.
-        if (card or {}).get('run_kind') == 'native-codex':
+        if (card or {}).get('run_kind') == 'native-codex' or 'batch_steps' in (card or {}):
             return cli.main([*local, Path(args.prompt).read_text(), *options])
         from .prompt_input import resolve_cwd
         cwd = resolve_cwd(args.cwd, card)

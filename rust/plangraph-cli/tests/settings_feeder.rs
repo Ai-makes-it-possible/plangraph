@@ -49,7 +49,7 @@ fn every_value_the_list_takes_from_the_feeder_is_read_from_its_scheduled_tick() 
     feeder.write(
         "policy.toml",
         format!(
-            "live_host = \"{HOST}\"\nopen_pr_bound = 7\nlanding_backlog_max = 9\n\
+            "live_host = \"{HOST}\"\nbatch_max_items = 5\nopen_pr_bound = 7\nlanding_backlog_max = 9\n\
              token_budget_per_hour = 1000000\n{policy}"
         ),
     );
@@ -65,6 +65,7 @@ fn every_value_the_list_takes_from_the_feeder_is_read_from_its_scheduled_tick() 
     let policy = |key: &str| row(&document, &format!("deploy/feeder/policy.toml#{key}"));
     for (key, running) in [
         ("max_writers.fixture-writer", "1"),
+        ("batch_max_items", "5"),
         ("live_host", HOST),
         ("open_pr_bound", "7"),
         ("landing_backlog_max", "9"),

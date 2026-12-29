@@ -1,6 +1,6 @@
 //! Writer-place accounting for readiness, placement and target admission.
-use pg_worker_core::host_profile::HostProfile;
 pub(crate) use pg_worker_core::hosts::{host_row, trusted_checkout};
+use pg_worker_core::{host_profile::HostProfile, run::record::counts_against_writer_cap};
 use serde_json::{json, Value};
 use std::{
     io::{Read, Write},
@@ -27,18 +27,6 @@ pub(crate) fn writer_record(row: &Value) -> bool {
 pub(crate) fn live_writer(row: &Value) -> bool {
     may_hold_place(row)
         && writer_record(row)
-        && row["writer_place_released"] != true
-        && row["origin_receipt"] != true
-        && row["overflow_remote"] != true
-}
-
-/// Whether a record of this computer counts against a caller's writer cap. Every writer counts,
-/// however it was started; a queued start holds no place yet, a stopped or ended run none any more.
-fn counts_against_cap(row: &Value) -> bool {
-    let text = |key: &str| row[key].as_str().unwrap_or_default();
-    pg_worker_core::run::record::holds_writer_place(text("role"), text("status"))
-        && !matches!(text("status"), "queued" | "unknown" | "stopped")
-        && row["ended"].is_null()
         && row["writer_place_released"] != true
         && row["origin_receipt"] != true
         && row["overflow_remote"] != true
@@ -148,6 +136,15 @@ pub(crate) fn host_profile(
 
 /// Evaluate a placement request or verify the fields to persist on a new native run.
 pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
+    decision_before(request, action, None)
+}
+
+/// Verify placement policy and cap any external admission check by the launch deadline.
+pub(crate) fn decision_before(
+    request: &Value,
+    action: &str,
+    deadline: Option<std::time::Instant>,
+) -> Result<Value, String> {
     Ok(match action {
         "occupancy" => occupancy(request),
         "places" => json!(writer_places(
@@ -225,7 +222,8 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                     let mut record =
                         json!({"writer_places":places,"writer_capacity_scope":project});
                     if card.get("batch_exception").is_some() {
-                        let receipt = crate::native_batch_admission::owner_incident_receipt(card)?;
+                        let receipt =
+                            crate::native_batch_admission::owner_incident_receipt(card, deadline)?;
                         record["batch_exception"] = receipt["batch_exception"].clone();
                         record["batch_exception_count"] = receipt["batch_exception_count"].clone();
                     }
@@ -244,7 +242,10 @@ pub(crate) fn decision(request: &Value, action: &str) -> Result<Value, String> {
                     // The native admission holds its lock here, so no writer registers between
                     // this count and the saved record.
                     if let (Some(cap), Some(records)) = (cap, &records) {
-                        let all = records.iter().filter(|row| counts_against_cap(row)).count();
+                        let all = records
+                            .iter()
+                            .filter(|row| counts_against_writer_cap(row))
+                            .count();
                         if all as u64 >= cap {
                             return Ok(json!([all, capped]));
                         }
@@ -428,6 +429,7 @@ mod tests {
         assert_eq!(ask("capacity", None), json!([0, 4]));
     }
 
+    /// Admission counts active local writers and ignores records that have no place to hold.
     #[test]
     fn a_queued_or_parked_start_holds_no_place_under_a_cap() {
         let row = |fields: Value| {
@@ -435,7 +437,7 @@ mod tests {
             row.as_object_mut()
                 .unwrap()
                 .extend(fields.as_object().unwrap().clone());
-            counts_against_cap(&row)
+            counts_against_writer_cap(&row)
         };
         assert!(row(json!({})));
         assert!(row(json!({"role":"orchestrate"})));

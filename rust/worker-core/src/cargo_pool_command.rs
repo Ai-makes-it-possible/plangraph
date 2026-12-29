@@ -24,10 +24,7 @@ pub fn busy_slots(primary: &Path) -> io::Result<usize> {
     for entry in entries {
         let entry = entry?;
         let name = entry.file_name();
-        let slot = name
-            .to_str()
-            .is_some_and(|name| name.starts_with("slot-") && !name.contains('.'));
-        if !(slot || crate::cargo_run_target::is_run_target_name(&name)) {
+        if !(super::pool_slot_name(&name) || crate::cargo_run_target::is_run_target_name(&name)) {
             continue;
         }
         let kind = entry.file_type()?;

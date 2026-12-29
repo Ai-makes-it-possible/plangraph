@@ -19,6 +19,16 @@ pub(super) fn older(row: &Value, than: &Value, role: &str, record: Option<&str>)
     }
 }
 
+/// A live peer wins over a ready card by a higher counter or a start after the card.
+pub(super) fn after_ready(row: &Value, outgoing: &Value, role: &str, card_at: Option<f64>) -> bool {
+    counter_of(row, role)
+        .zip(counter_of(outgoing, role))
+        .is_some_and(|(peer, outgoing)| peer > outgoing)
+        || card_at
+            .or_else(|| (started_at(outgoing) > 0.0).then(|| started_at(outgoing)))
+            .is_some_and(|at| started_at(row) > at)
+}
+
 #[cfg(test)]
 mod tests {
     use super::older;

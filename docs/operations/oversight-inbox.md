@@ -2,7 +2,7 @@
 
 The `pg-oversight.timer` user unit runs `plangraph oversight run --due` each
 minute. The host's role determines which checks run. Each check follows its cadence in
-`rust/plangraph-cli/src/oversight/checks.toml`. The runner updates
+`rust/plangraph-cli/src/oversight/checks.toml` and its runtime checks fragment. The runner updates
 `heartbeat.json` and appends check results to `runs.jsonl` under
 `~/.local/state/plangraph/oversight/`.
 The user service allows up to 90 seconds for each invocation. The oversight
@@ -39,6 +39,14 @@ To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
 `fleet-msg`. Delivery failures appear in the runner journal and the
 finding remains readable from the inbox.
+
+The `telemetry.freshness` check withholds new merge-chart findings during quiet
+coverage or while a recent hour is waiting for the collector. A recorded
+landing only counts as activity once its hour has been collected. Future
+publication or source times are invalid at the time each input is read.
+A chart finding clears on a fresh
+observation. SQLite lock contention defers that reading. If coverage is unreadable,
+chart and source freshness are assessed from the evidence that was read.
 
 ## Sessions waiting
 
@@ -87,6 +95,16 @@ reading that saw it. It is answered by `ANSWER:` on the line or on an indented l
 
 A question that is unanswered for an hour is reported with its file and line. With no state file
 configured the check stays blind and names that.
+
+For an individual handoff, pass `--session ID --role ROLE` to `plangraph oversight handoff-check`.
+Friction linked to the outgoing session or to its role alone can refuse the handoff. Other and
+unattributed friction is printed as a warning.
+
+## Queue runner offer
+
+The `ci.variables` finding for `CI_QUEUE_LINUX_POOL` gives the age of an expired
+offer. A missing offer from a configured publisher has an unknown age. Check
+the [publisher settings](ci-runners.md#merge-queue-canary-and-pool).
 
 ## Why a computer is loaded
 
@@ -285,6 +303,16 @@ of this host, or the receipt's Rust source differs from the checkout's
 
 `keeper.health` reads the Keeper each minute and alarms on the second read in a
 row that gets no answer.
+
+`keeper.fleet-projection` reads the Keeper host's published snapshot at the
+site's `paths.keeper_snapshot`. A `fleet_error` of `projection_failed` opens
+one finding and records the snapshot name and generation time. Each subsequent
+failed snapshot updates that finding. The first readable snapshot without the
+marker clears it. The snapshot read is bounded at 256 MiB. An unreadable snapshot
+produces an `oversight.blind` finding.
+The Keeper journal remains the fallback when the snapshot is unreadable or a
+projection warning is newer than the last healthy snapshot. Other journal
+findings use their existing rules.
 
 A runner that no longer starts cannot report itself. `oversight.keeper-runner`
 runs on the worker and WSL hosts, reads the heartbeat of every registry host

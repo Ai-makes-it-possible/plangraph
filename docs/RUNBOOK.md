@@ -9,6 +9,18 @@ keeper's Unix user:
     export KEEPER=$HOME/keeper
     mkdir -p "$KEEPER" && chmod 700 "$KEEPER"
     pg() { python -m plangraph.keeper.cli "$@"; }
+
+For a router with the native Keeper profile, use `pg add-dep` and
+`pg remove-dep` through this profile-aware shell function. [Dependency command
+syntax](BATCH.md#change-a-single-dependency) includes the required decision ID.
+
+    pg() {
+        case "$1" in
+            add-dep|remove-dep) plangraph keeper --as router "$@" ;;
+            *) python -m plangraph.keeper.cli "$@" ;;
+        esac
+    }
+
 ## 1. Init and config
 Write `$KEEPER/keeper.json`; any mode other than **600** is refused:
 

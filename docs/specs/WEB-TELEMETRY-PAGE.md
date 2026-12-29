@@ -7,7 +7,7 @@
 - evidence_after_deploy. The route fetches a bounded file only on entry. Failed sources yield a reason, and all charts expose their observed dates and missing coverage.
 
 ## Objective
-A lazy Telemetry page reads existing stores for seven measurements with UTC today, seven and thirty calendar-day spans.
+The Telemetry page starts with joined 24 h, 7 days, 30 days and Own range controls. Own accepts UTC dates and times. Range, grouping and available project, computer and model filters are in the address. Cards form two columns from 1,100 pixels. Kind groups tracks in one card per chart, with per-computer disk pictures. Computer and Project group the same series into their sections and put unassigned series last.
 
 ## Decision sources
 Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedules describe intended cadence. The controller's database, run roots and history are unavailable in this seat, so actual current coverage is unverified. The publisher reports coverage and observation dates from the data it finds.
@@ -21,24 +21,32 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | CI minutes | weekly_five_numbers, written by throughput/weekly.rs::publish, reads completed GitHub job attempts with weekly_ci::collect | Weekly UTC cohort. No daily CI minute total is persisted. Report the covered intervals without distributing a weekly total across days. |
 | Tokens | Throughput accept parts from run attempt ledgers, using the same accepted part source as Db::report | Hourly cohort, only complete recorded usage. |
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
-| Time to merge | throughput_pr_time from the queue's pull request lookup and the old landing table, throughput/page_merge_time.rs | Hourly collector. One value per pull request. |
+| Time to merge | The legacy `landing` table matches the repository key without regard to case and measures build start to landing. Queue lookups in `throughput_pr_time` measure ready for review to merge. | Hourly collector. One value per pull request in the window, with the legacy measurement taking precedence. |
 | Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
 | Keeper context | pg-telemetry::report_client | Reads current PostgreSQL events, gives event counts and weekly seat evidence, which cannot supply missing per-day PRs, proof of rounds or CI minutes. |
 
 ## State and ownership
-One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. Disks use numbered labels within a computer. A missing collector or a collector without observations has its own chart status.
+One 300 KB projection uses the existing telemetry stores with fixed metric labels, UTC time data and numeric results. Project labels require current published plan membership and the private-word mask. Model values must match the shipped catalog and pass the current private-word and credential masks before aggregation. Load and writer rows use the computer names in the published agent inventory. A short range covered by the public resource history uses the five-minute processor, memory and disk rows. If the history is unavailable, the daily rows state the reason. Disks use the exact published computer and disk ordinal to recover the published name and capacity where available.
 
 ## Missing sources
-Every chart can carry a `reason`: its source is not set, empty, unreadable or older than its limit (`last record of DATE`). The page shows it in place of an empty chart and its table, or beside data that is old. Load and writer charts take it from the agent samples, old after `agents_stale_seconds` of configuration/settings-page.toml. The other charts take it from the states the collector stores (docs/throughput-telemetry.md).
+Empty charts are counted under one closed disclosure, with each name, source reason or unsupported filter inside. The page distinguishes an unset source, an unreadable store and a collector without observations. The page follows a configured former name once the store has collected under the new name. The repository lookup and chart queries use the same SQLite snapshot. Collector-source freshness uses the clock after that snapshot opens. A chart with old data shows the last record date beside the plot. Load and writer charts use `agents_stale_seconds` from `configuration/settings-page.toml`. Other charts use the source states described in `docs/throughput-telemetry.md`.
+
+Empty throughput charts distinguish an empty hourly store, a store with hourly readings for other repositories only, and a span with no readings for the selected repository. The message includes no repository names.
 
 ## Call paths
-live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. Each chart carries its own age and coverage, offers a table and downloads the selected data as CSV.
+live_page/web_telemetry.rs puts telemetry.json beside plan.json. App lazily opens the page at #/telemetry. A single series shows its latest reading in the heading area. Multiple series put their latest readings in the legend. Daily sums mark the current day as “today so far”. A range with one reading per series shows readings without a plot. Plots start at zero and drop a leading gap longer than a quarter of the selected range, labelling the first reading date. Merge times display in hours and disks with a known capacity in percent, with used and total storage beside the latest value. Disk names and capacities come from agents.json, matched by computer and disk index. Point at a reading or use the arrow keys on the plot. Legend entries switch individual series and keep their colours when filtering. The info button shows the source, age and coverage. The export dialog opens with the page range and publishes CSV or JSON with the same fields as its preview. It follows the selected series and includes rows whose start is at or after From and before To. The dialog bounds the range to the published 30 daily days, seven hourly days or one day of five-minute readings, and shows the resolution and publication times. Plotted and spoken memory and disk amounts use GiB below 1,024 GiB and TiB from 1,024 GiB on. Exported storage values stay in GiB, named in the preview header and the CSV column `value_gib`. Other exported values keep their recorded units. A stored weekly CI interval retains its original start and end.
+The connection audit reads the projection's `generated_at` Unix timestamp. Individual sources report their own freshness on the charts.
+The release test checks that this timestamp falls within the publication run.
+
+All series that can share a plot draw from the same palette in publication order, including series without a project. The plot and legend use the same styles, assigned before grouping or filtering. Disk plots use a separate palette for each computer and value scale. Six colours and four line patterns give 24 distinct styles. The legend says “Line styles repeat.” when its entries reuse a style. Memory and disk headings omit the unit because each reading carries its own. When a daily series has only one reading in the selected range, the card suggests seven days only if the range is shorter.
+
+The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 
 ## Tests
-throughput/page_tests.rs checks a hand-counted daily fixture, sparse and empty observations, weekly CI intervals and masking at projection. ui/tests/telemetry.spec.ts exercises data, gaps, empty data, chart table and CSV at both widths. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.

@@ -52,6 +52,11 @@ suite runs the check of the committed examples, in the test
 `keeper_storage_schema/examples_inputs.rs`, which also fails when the generator
 reads a file whose change would not select the suite.
 
+Pull requests also select the PostgreSQL suite for changes to the Keeper batch
+graph (`batch_graph.rs` and `batch_graph/`), its hook installer (`daemon.rs`),
+or the storage-schema integration tests (`tests/keeper_storage_schema.rs`,
+`tests/keeper_storage_schema/`, and `tests/keeper_batch_graph/` in `plangraph-cli`).
+
 The run summary lists suite jobs left outside the pull request selection.
 
 The jobs `pytest` and `pytest-postgres` also wait for the job `helper`. A selected
@@ -67,13 +72,15 @@ job, or compiles itself when that job was skipped. A failed build job skips
 `postgres-fixtures` and keeps `ci-gate` red. The `pg-telemetry` parity test
 runs in the first PostgreSQL shard. After a failed helper both are skipped and
 `ci-gate` is red, because a full run needs the helper and every selected suite.
+Keeper's storage-schema target lists database-dependent daemon fixtures using
+the DSN available to the Nextest run, including when using an archived build.
 
 ### Interface checks
 
 The `ui` job runs the type check, unit tests, build and browser tests of `ui/`
-when a change touches `ui/` or a file of the list `UI_FILES` in
-`ci_select/selection.rs`: `.github/workflows/tests.yml`, the jail and command the
-job runs, and the files the tests of `ui/` read outside it. A test of the
+when a change reaches UI source, browser checks, the owner service or the Keeper
+behind a save. The path rules and `UI_FILES` in `ci_select/selection.rs` also include
+the workflow, jail, PostgreSQL fixture and files the interface tests read. A test of the
 selector searches `ui/` for paths that lead out and fails when the list lacks
 one; a change of `ui/` alone runs that test first in the merge queue. A pull
 request and a merge group with a narrowed selection select the job by the same
@@ -99,8 +106,11 @@ when the browser report is not of the slice that was asked for. Skipped tests do
 not count. Without Linux's bubblewrap there is no check: on
 Windows the command says so and ends with 1.
 
-The first pull request with this job is judged by a base gate that does not know
-it; the step `Gate (jobs added beside the suites)` requires it there.
+Both browser jobs download the checker built by `web-tools`. The first UI shard
+also runs `plangraph ci ui-check fit` on the checked build and `plangraph ci ui-check kept`
+with disposable PostgreSQL in the same offline build jail. The shard runs the
+prebuilt Chromium probe test against an off-screen fixture. A change to the proof's
+PostgreSQL setup, test launcher, proxy or Keeper support modules selects UI checks.
 
 ### PR repository guards
 
@@ -471,6 +481,9 @@ The [wrapper contract](specs/LE-CHECK-TARGET-LEASE-DOES-NOT-WAIT-ON-WAITER.md#en
 lists the accepted forms. Cargo help and version flags before the child delimiter
 use the ordinary caller deadline, including after the verb.
 
+For Cargo started from a hand-writer checkout, [`plangraph rust-build env`](setup.md#cargo-from-a-hand-writer-clone)
+uses the host's writer placement and exports the admitted shared target.
+
 `plangraph ci data preflight-policy-command` plans the policy build for a
 workspace that can supply it. `plangraph ci data preflight-policy` and
 `plangraph ci data preflight-train`
@@ -625,6 +638,9 @@ Audit of what a full run executes (no job was merged or re-wired; that needs a r
 | `rust-worker` | Rust worker crate (two matrix jobs) | partition 1 runs fmt, Clippy and tests. Partition 2 runs tests on full runs. Affected runs replay the selected worker tests in partition 1. | none |
 | `rust-spike` | Rust replay spike tests | `rust/spikes/temporal-spike` replay test. In merge groups this job is one of those that use the [canary-qualified Linux pool](operations/ci-runners.md#which-jobs-use-the-pool) while it has a free runner for them, and GitHub-hosted Linux otherwise. | none |
 | `ci-gate` | ci-gate | aggregates the jobs above | none |
+
+Worker-core covers Cargo's mounted admission floor and the hygiene cleanup limits
+read from the same host profile.
 
 
 ## Catalog limits

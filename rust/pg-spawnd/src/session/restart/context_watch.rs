@@ -149,7 +149,7 @@ fn run(
     }
     let live: Vec<&Value> = rows.iter().filter(|row| host.is_running(row)).collect();
     let unjudged = records(host, &rows, &background, lines);
-    let mut elsewhere = unjudged;
+    let mut elsewhere = Vec::new();
     for (computer, view) in &views {
         let HostView::Rows(rows) = view else { continue };
         for row in rows {
@@ -164,9 +164,14 @@ fn run(
     let live_roles: BTreeSet<String> = live
         .iter()
         .chain(&elsewhere)
+        .chain(&unjudged)
         .map(|row| role_of(row["name"].as_str().unwrap_or_default()).to_owned())
         .collect();
-    let around = Around { unknown, elsewhere };
+    let around = Around {
+        unknown,
+        elsewhere,
+        unjudged,
+    };
     let mut seen = Seen::load(watch);
     for row in &live {
         if session(host, watch, &mut seen, row, &live_roles, apply, lines) == Action::Recycle {

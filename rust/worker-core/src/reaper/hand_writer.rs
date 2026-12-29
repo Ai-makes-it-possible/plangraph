@@ -10,22 +10,98 @@ mod git;
 mod idle;
 #[path = "hand_writer_proof.rs"]
 mod proof;
-use proof::CloneProof;
+pub(crate) use idle::{OUTPUT, OUTPUT_HELD};
 pub(super) use proof::StatusUnreadable;
+use proof::{CloneProof, UnfinishedPull};
 use std::{
-    env, fs, io,
+    env,
+    ffi::OsString,
+    fs,
+    io::{self, Read as _},
+    os::unix::fs::OpenOptionsExt as _,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
 
+const ROOTS_ENV: &str = "PLANGRAPH_HAND_WRITER_ROOTS";
+
+/// Resolve the environment file read by the installed units, even under a custom XDG config.
+pub(crate) fn hand_writer_environment(
+    home: &Path,
+) -> io::Result<impl Fn(&str) -> Option<OsString>> {
+    let file = home.join(".config/plangraph/hand-writer-reaper.env");
+    let settings = read_settings(&file)
+        .map_err(|error| unavailable("hand-writer settings unavailable", error))?;
+    Ok(move |key: &str| {
+        env::var_os(key).or_else(|| {
+            settings
+                .iter()
+                .rev()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| OsString::from(value))
+        })
+    })
+}
+
+/// Treat only an absent file as empty and reject non-regular inputs without blocking.
+fn read_settings(path: &Path) -> io::Result<Vec<(String, String)>> {
+    let mut file = match fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return match path.symlink_metadata() {
+                Err(missing) if missing.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+                Err(other) => Err(other),
+                Ok(_) => Err(error),
+            };
+        }
+        Err(error) => return Err(error),
+    };
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other(
+            "expected a regular hand-writer settings file",
+        ));
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    crate::remote_steps::parse_env_file(&text).map_err(io::Error::other)
+}
+
+/// Parse the configured root list for both cleanup and manual writer builds.
+pub(crate) fn hand_writer_roots_with(lookup: &dyn Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+    crate::work_disks::configured_list(lookup(ROOTS_ENV).as_deref()).unwrap_or_default()
+}
+
 /// Read the same site root list for maintenance and disk-pressure passes.
-pub fn hand_writer_roots() -> Vec<PathBuf> {
-    crate::work_disks::configured_list(env::var_os("PLANGRAPH_HAND_WRITER_ROOTS").as_deref())
-        .unwrap_or_default()
+pub fn hand_writer_roots() -> io::Result<Vec<PathBuf>> {
+    let home = env::var_os("HOME").ok_or_else(|| io::Error::other("HOME unset"))?;
+    let lookup = hand_writer_environment(Path::new(&home))?;
+    Ok(hand_writer_roots_with(&lookup))
+}
+
+/// Retain explicit roots for pressure sampling when the settings file cannot be read.
+pub fn hand_writer_roots_for_sampling() -> (Vec<PathBuf>, Option<io::Error>) {
+    match hand_writer_roots() {
+        Ok(roots) => (roots, None),
+        Err(error) => (hand_writer_roots_with(&|key| env::var_os(key)), Some(error)),
+    }
+}
+
+/// Apply the writer-root exclusion to other cleanup providers and whole-checkout sweeps.
+pub fn overlaps_hand_writer_root(path: &Path, roots: &[PathBuf]) -> bool {
+    roots.iter().any(|root| {
+        root.is_absolute()
+            && root.parent().is_some()
+            && (path.starts_with(root) || root.starts_with(path))
+    })
 }
 
 /// Admit a real configured parent without following a relocated or redirected root.
 pub fn validate_hand_writer_root(path: &Path) -> io::Result<()> {
+    reject_protected(path)?;
     if !path.is_absolute() || path.parent().is_none() || path.canonicalize()? != path {
         return Err(io::Error::other("invalid hand-writer root"));
     }
@@ -39,7 +115,7 @@ pub fn hand_writer_apply() -> bool {
 
 /// Inspect configured roots and report or apply the authorized removals.
 pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
-    let roots = hand_writer_roots();
+    let roots = hand_writer_roots()?;
     let dry_run = !hand_writer_apply();
     if roots.is_empty() {
         return Ok(Report {
@@ -47,15 +123,14 @@ pub fn reap_hand_writers(mode: Mode) -> io::Result<Report> {
             ..Report::default()
         });
     }
-    match with_cleanup(Duration::from_secs(600), |cleanup, report| {
+    match with_cleanup(Duration::from_secs(600), &roots, |cleanup, report| {
         cleanup.hand_writers(&roots, mode, &sweep_facts::origin_branch_pulls, report);
-        if let Err(error) =
-            AutomaticDetails::persist(report, cleanup.state, "hand-writer-reap.json")
-        {
-            report
-                .error
-                .get_or_insert_with(|| format!("hand-writer report unavailable: {error}"));
-        }
+        AutomaticDetails::publish(
+            report,
+            cleanup.state,
+            "hand-writer-reap.json",
+            "hand-writer report",
+        );
     }) {
         Err(error)
             if error
@@ -142,8 +217,7 @@ impl Pass<'_> {
         Ok(())
     }
 
-    /// Reclaim build output and, when asked, finished clones. The scheduled pass takes the output of
-    /// any idle clone; the cache-only pass takes Cargo targets of finished clones alone.
+    /// Reclaim verified build output, followed by a finished clone when scheduled.
     fn reap_clone(
         &self,
         root: &Path,
@@ -153,25 +227,56 @@ impl Pass<'_> {
     ) -> io::Result<()> {
         reject_protected(clone)?;
         self.cleanup.directory_metadata(root, clone)?;
-        if mode == Mode::TargetsOnly && !has_checkout_target(clone) {
-            return Ok(());
-        }
-        if !clone.join(".git").symlink_metadata()?.is_dir() {
+        let has_target = has_checkout_target(clone);
+        if !clone
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|meta| meta.is_dir())
+        {
+            if mode == Mode::TargetsOnly && !has_target {
+                return Ok(());
+            }
             return Err(io::Error::other("not a standalone clone"));
+        }
+        let pending = crate::hand_writer_output::pending(clone)?;
+        if mode == Mode::TargetsOnly && !has_target && pending.is_none() {
+            return Ok(());
         }
         let proof = CloneProof::new(self, root, clone)?;
         let idle = mode == Mode::ClonesAndTargets;
-        let outputs = if idle {
+        if idle {
             proof.hosted()?;
+        }
+        let unfinished = match proof.finished() {
+            Ok(()) => None,
+            Err(error)
+                if idle
+                    && error
+                        .get_ref()
+                        .is_some_and(|cause| cause.is::<UnfinishedPull>()) =>
+            {
+                Some(error)
+            }
+            Err(error) => return Err(error),
+        };
+        if let Some((original, parked)) = pending {
+            if idle || !original.ends_with("node_modules") {
+                proof.recover_output(&original, &parked, report)?;
+            }
+            // A replacement at the original path is evaluated separately on the next pass.
+            return Ok(());
+        }
+        let outputs = if idle {
             idle::build_outputs(self.cleanup, clone)?
         } else {
-            proof.finished()?;
             checkout_target_paths(clone)
                 .map(|(relative, path)| (relative.to_owned(), path))
                 .collect()
         };
         for (relative, target) in outputs {
-            if let Err(error) = proof.reap(&target, Some(&relative), idle, report) {
+            if let Err(error) =
+                proof.reap(&target, Some(&relative), idle, unfinished.is_none(), report)
+            {
                 if error
                     .get_ref()
                     .is_some_and(|cause| cause.is::<StatusUnreadable>())
@@ -183,8 +288,10 @@ impl Pass<'_> {
             }
         }
         if mode == Mode::ClonesAndTargets {
-            proof.finished()?;
-            proof.reap(clone, None, false, report)?;
+            if let Some(error) = unfinished {
+                return Err(error);
+            }
+            proof.reap(clone, None, false, true, report)?;
         }
         Ok(())
     }

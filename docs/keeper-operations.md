@@ -50,6 +50,9 @@ Receipts come from `plangraph host-sync run`. A `--dry-run` preview and the
 handoff child that a rollout starts write no line to the site command log; the
 rollout itself writes one.
 
+The worker disk sampler sends a prolonged build-stop alarm to the `routing`
+and `attended-impl` inboxes through host-link. See [the sampler](operations/worker-disks.md#build-pressure-sampler).
+
 ## Router retier of an in-review item (D-950 rule)
 
 The router may `edit` `review_tier` / `evidence_kinds` of a `claimed` or `in_review` item (the keeper allows it; an L1
@@ -300,6 +303,40 @@ these refusals and exit 2. Other validation failures still refuse atomically;
 `kp check` prints `CANCELLED-GATE-DEP <gate> -> <dependency>` for gates and goals,
 including frozen ones. JSON exposes `cancelled_gate_deps`; `--strict` exits 1.
 
+### Batch graph reads
+
+The native Keeper installs the batch hooks before accepting HTTP requests.
+An eligible `apply_ops` reads the committed graph while the HTTP request lock
+is free. The first oversight check confirms a prefetched refusal once against
+current rows before recording a denial. The write transaction checks the
+snapshot position before the second oversight check. When the position is
+readable, the daemon compares PostgreSQL row revisions and dependency pairs
+in SQL and reloads affected keys. If the position is unavailable, it reads the
+graph under the lock. The batch uses the verified graph for keyed item reads and lends
+definition checks the rows they inspect. Dependency replacements preserve the
+pairs that stay in the list. A savepoint rollback invalidates the rows changed
+by that operation so the next operation reads their restored state. Slice
+creation's read-only parent lookup keeps the held graph available. Final
+validation runs before commit. It reuses the prefetched findings for the before
+graph if reconciliation keeps them and for the after graph if the batch also
+leaves validation fields and dependency pairs unchanged. A metadata-only update
+found during reconciliation also discards the prefetched findings, so final
+validation computes them again.
+
+The batch fixtures use the explicit test DSN and claim each fresh PostgreSQL
+schema in its migration transaction. The commit-race tests require one full
+item read when another client commits during the early read and check the exact
+order of the item lookups that reconcile a commit before the lock. HTTP tests
+check that committed graph reads happen outside the request lock. The 400-change
+fixture requires one full item-table read. `BATCH_FIXTURE_PROFILE` sets the output
+path for an optional profile of the ignored lock-budget benchmark.
+
+The `request_timing` line for `apply_ops` includes `changes` and
+`whole_item_reads`, plus `final_check_ms` for the pre-commit check. The
+read count includes a discarded snapshot and any
+other whole item reads during that request. An unsupported `Idempotency-Key`
+is refused before the graph reader opens.
+
 ### Claude Code review witnesses
 
 Install the Rust `pg-seat-evidence` binary alongside the keeper. Attach evidence
@@ -340,9 +377,9 @@ publication, idle inputs and render age.
 Each configured HTTP snapshot request emits `snapshot_serve_timing`. Each
 file attempt emits `snapshot_file_timing`. Both include `outcome`, `view`,
 `cache`, `serve_ms`, `hold_ms`, `build_ms`, `encode_ms` and `bytes`.
-The new records contain fixed labels and numeric fields. Skipped work
-contributes zero. The existing writer and request timings still attribute
-capture, encoding, signing and file replacement when those steps run.
+On HTTP, `bytes` counts the response body in its wire encoding, named by
+`encoding=gzip` or `encoding=identity`. Skipped work contributes zero.
+Writer and request timings attribute capture, encoding, signing and replacement.
 An isolated snapshot reader that loses its database session returns 503
 and records the usual request failure line. On a file write it fails only
 that attempt and Keeper stays up. A failed background write is
@@ -372,12 +409,12 @@ So before a request that used the document commits, the Keeper asks the remote f
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with
 `the decisions could not be checked, send it again`. When the head moved, nothing is committed:
 the document is read again outside the lock and the request runs again; after the third move it is
-refused with `the decisions changed three times while this request ran, send it again`. When the
-database session ends during that roll back, the request is answered with 503 and does not run
-again. A head that
-cannot be read refuses like an unreadable origin. A request that did not use the document, and a
-dry run, do not ask. A refusal rolls back the batch's changes; the record of an oversight refusal
-is still committed, except over the cap on refusals, where none is written. A row that lands
+refused with `the decisions changed three times while this request ran, send it again`. Before
+reading again, Keeper checks the original writer session under the request lock. A lost or
+replaced writer returns 503 before another fetch. Keeper refuses an unreadable head like an
+unreadable origin. Dry runs and writes that do not use the document skip the head check.
+A refusal rolls back the batch's changes. Keeper still commits the record of an oversight refusal
+within the cap on refusals. A row that lands
 between this question and the commit itself is still not seen. A failed early read is not kept: the
 verb tries once more when it needs the document, which is then under the lock. Requests never share
 a document. Keep a batch to at most 20 ops; its author cuts a larger one before sending it (the
@@ -393,6 +430,9 @@ one result. The fetch phase is capped at 45 seconds. Each fetch uses at most
 time carried forward. Indexing and candidate evidence use bounded windows
 afterward. A default-ref failure or an exhausted index deadline skips that
 repository while Keeper publishes the verified indexes for its peers.
+
+GitHub repository identity is compared without regard to case when verifying
+merge associations. Branch names and immutable commit identities must still match.
 
 The Keeper journal records `merged_default_ref_refreshed` or
 `merged_default_ref_refresh_failed` with the project, Git exit code and
@@ -466,8 +506,8 @@ batches cold commit associations by repository and target branch. The
 generation shares the exact landing and CI results, including misses.
 Subsequent generations can reuse verified landing records. Forge batch time
 is included in `landing_warm` and `merged_pr_for`. [GitHub commit associations](https://docs.github.com/en/graphql/reference/commits)
-The same query also returns when each pull request was opened and marked ready for review. The
-throughput collector reads these for time to merge; keeper records do not store them.
+The same query returns when each pull request was opened and marked ready for review for the collector's time-to-merge calculation. Keeper records omit these times.
+Telemetry setup uses the same forge repository identity to resolve the checkout origin before repairing a rename.
 
 Each generation reads fleet receipts after warming the repositories. Every
 candidate uses the resulting coverage from the published index. Keeper
@@ -625,10 +665,10 @@ pin or warmed index stays eligible for bootstrap on the next scheduled pass.
 Applying reports expose initial seeds in `seeded_from` and retain evaluated
 pending keys. The journal reports partial deliveries as `merged-part`.
 
-Throughput collection uses the same bounded forge association reader for
-first-parent commits on main. Its membership report keeps the merged PR's
-original head and landed commit separately. A single-parent landing requires
-a forge-proved single-commit PR to attribute that commit to the PR.
+Throughput uses the same bounded forge reader for first-parent commits on main.
+The ledger keeps the original PR head and landed commit separately. Single-parent
+attribution requires a forge-proved single-commit PR. The collector distinguishes
+redirects, access errors, deadlines and invalid answers while requiring the exact repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the
@@ -867,12 +907,10 @@ nothing and an item that is no longer claimed:
 
 ## Decision row read for feeder live starts
 
-`plangraph feed decision-row D-<number>` prints the decision cell of one row of
-the protected decision log as the Keeper's decision reader sees it on the log's
-origin main, or names why the row decides nothing. The feeder runs it on a writer
-computer before a live tick; see [live starts](writer-feeder.md#live-starts). It
-reads only: it needs no Keeper database and changes nothing but the log
-checkout's `origin/main`.
+`plangraph feed decision-row D-<number>` prints one active decision cell or the
+reason it cannot grant a start. It reads the explicit log or the
+[configured decision source](decision-record.md). A missing, ambiguous, withdrawn
+or unreadable decision holds the writer. See [live starts](writer-feeder.md#live-starts).
 
 ## Split-review receipt read-back
 
@@ -901,6 +939,8 @@ let the operating system allocate a fixture port without a handoff race.
 
 ## Claim heartbeat
 
+Batch claims and batch renewal use an l1 or worker Keeper login. Release requires the current claimant or a router and the current epoch.
+
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
 `PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run
 that is not stale and not a mirror of another host's run, or a writer session of this host with a
@@ -925,7 +965,7 @@ The exit status is 1 when a source or a whole renewal call failed.
 `plangraph-claim-heartbeat@.timer` (one instance per profile) runs it every 45 minutes with
 `~/.config/plangraph/claim-heartbeat/PROFILE.env`, which sets `PG_URL`, `PG_TOKEN_FILE` and
 `PLANGRAPH_CLAIM_HEARTBEAT_CONFIG`. Writer sessions are read from the host the unit
-runs on. No instance is enabled by host sync.
+runs on. The separate [renewed-claim watchdog](keeper/crit-path-stall.md#renewed-claims) follows bounded scan pages and reports idle epochs in shadow mode by default. No heartbeat instance is enabled by host sync.
 
 ## A stopped Keeper
 

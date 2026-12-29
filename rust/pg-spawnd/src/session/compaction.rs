@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Limits {
     max_compactions: u64,
     max_age_s: u64,
+    handoff_update_percent: u64,
     #[serde(skip_serializing)]
     state_file: Option<PathBuf>,
 }
@@ -23,6 +24,7 @@ impl Default for Limits {
         Self {
             max_compactions: 5,
             max_age_s: 86400,
+            handoff_update_percent: 85,
             state_file: None,
         }
     }
@@ -49,15 +51,19 @@ impl Limits {
         if !worker || limits.max_compactions == 0 || limits.max_age_s == 0 {
             return Err(format!("compacting_roles entry for {role} requires worker_roles membership and positive limits"));
         }
+        if !(1..100).contains(&limits.handoff_update_percent) {
+            return Err(format!("compacting_roles entry for {role} requires handoff_update_percent between 1 and 99"));
+        }
         Ok(Some(limits))
     }
 
     /// Prefer the caller's state file, then the saved launch's file, then the policy default.
     pub(super) fn state_file(&self, request: &Request) -> Option<PathBuf> {
-        let supplied = request
-            .args
-            .option("state-file")
-            .or_else(|| request.spec["state_file"].as_str());
+        let supplied = request.args.option("state-file").or_else(|| {
+            (request.spec["state_file_default"] != true)
+                .then_some(request.spec["state_file"].as_str())
+                .flatten()
+        });
         let path = supplied.map(Path::new).or(self.state_file.as_deref())?;
         (!path.as_os_str().is_empty()).then(|| resolve(&Path::new(&request.args.cwd).join(path)))
     }
@@ -92,7 +98,11 @@ pub(super) fn register_hooks(doc: &mut Value, paths: &Paths) -> Result<(), Strin
     let command = format!(
         "sh -c 'if test -x \"$1\"; then exec \"$1\" session-compaction \"$2\"; fi; exec pg-hook session-compaction \"$2\"' _ \"$HOME/.local/share/plangraph/hooks/pg-hook\" {guard_dir}"
     );
-    for (event, matcher) in [("SessionStart", "compact"), ("PostToolUse", "")] {
+    for (event, matcher) in [
+        ("SessionStart", "compact"),
+        ("PreCompact", ""),
+        ("PostToolUse", ""),
+    ] {
         let groups = hooks.entry(event).or_insert_with(|| json!([]));
         let groups = groups
             .as_array_mut()

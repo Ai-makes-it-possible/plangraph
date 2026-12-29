@@ -43,6 +43,8 @@ fn fixture(home: &Path, first: &str, rule: &str) -> (BuildConfig, Drives) {
     (
         BuildConfig {
             host: Some(profile.host),
+            #[cfg(target_os = "linux")]
+            drives: profile.drives,
             mounts: generated.remove(BUILD_MOUNTS).map(Into::into),
             policy: generated.remove(BUILD_POLICY).map(Into::into),
             managed_writer: true,

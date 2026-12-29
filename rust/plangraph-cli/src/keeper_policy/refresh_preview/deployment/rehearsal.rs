@@ -47,7 +47,7 @@ pub(crate) fn rehearse(
     drop(database);
     py.bind_claim_landings()?;
     py.bind_delivery_gate()?;
-    let session = Session::new(&py, config_path, &raw)?;
+    let session = Session::new(&py, config_path, &raw, true)?;
     let principal = py.module("plangraph.keeper.auth")?.method(
         "Principal",
         &[
@@ -211,8 +211,7 @@ pub(crate) fn rehearse(
         .iter()
         .map(|(project, keys)| (project, keys.len()))
         .collect();
-    Ok(
-        json!({"migration": crate::keeper_deployment_schema::VERSION,
+    Ok(json!({"migration": crate::keeper_deployment_schema::LATEST,
         "native_schema_installed": installed, "counts_before": counts, "counts_after": after_counts,
         "deploy_counts_before": deploy_counts_before, "deploy_counts_after": deploy_counts_after,
         "would_close": keys, "would_close_count": would_close_count,
@@ -221,8 +220,7 @@ pub(crate) fn rehearse(
         "ready_baseline_us": baseline_us, "ready_native_us": native_us,
         "ready_before_us": before_us, "ready_after_us": after_us,
         "ready_within_10_percent": (items.len() == 6000).then_some(native_us * 10 <= baseline_us * 11),
-        "items":items.len(), "named_report":proof}),
-    )
+        "items":items.len(), "named_report":proof}))
 }
 
 #[derive(Clone, Default, serde::Serialize)]

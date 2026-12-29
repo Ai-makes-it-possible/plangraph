@@ -1,7 +1,7 @@
 // Browser tests of the review findings; the number or letter in a title is the finding's.
 import type { Page } from "@playwright/test"
 import { harbourGroups, harbourItems, item, plan } from "./support/fixtures.ts"
-import { graphEvents, looking, pan, within } from "./support/graph-drag.ts"
+import { graphEvents, looking, pan, panDownTo, within } from "./support/graph-drag.ts"
 import { moving, painted, still } from "./support/painted.ts"
 import { expect, noSidewaysOverflow, test, type App } from "./support/test.ts"
 
@@ -76,7 +76,8 @@ test("2: a phase deep in a group keeps the group's name at the top edge", async 
   const events = await graphEvents(page)
   const revealed = await (async () => {
     try {
-      for (let i = 0; i < 8 && !(await within(page, '[data-phase="G0P9"]')); i++) await pan(page, 0, -200)
+      await panDownTo(page, last)
+      expect(await within(page, '[data-phase="G0P9"]')).toBe(true)
       const view = await moving(page)
       await last.click()
       await expect(page.getByTestId("panel")).toBeVisible()

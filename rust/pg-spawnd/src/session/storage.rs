@@ -250,7 +250,7 @@ pub(super) fn publish(
     settings: ClaudeLaunchSettings<'_>,
     name: &str,
     seq: u64,
-    (lifecycle, sid): (&crate::external_run::Registered, Option<&str>),
+    (lifecycle, sid, launched_ms): (&crate::external_run::Registered, Option<&str>, u128),
 ) -> io::Result<Value> {
     let args = &request.args;
     let mut spec = request.spec.clone();
@@ -298,15 +298,23 @@ pub(super) fn publish(
     spec["append_system_prompt"] = json!(settings.append_system_prompt);
     if let Some(limits) = &request.compaction {
         spec["compaction_limits"] = json!(limits);
-        spec["state_file"] = json!(limits.state_file(request));
-        spec["started_at"] = if sid.is_some_and(|id| request.spec["session_id"] == id) {
+        let resumed = sid.is_some_and(|id| request.spec["session_id"] == id);
+        let configured = limits.state_file(request);
+        spec["state_file_default"] = json!(configured.is_none());
+        spec["state_file"] = json!(configured.unwrap_or_else(|| {
+            resolve(&paths.session_spec(name).with_extension("handoff.md"))
+        }));
+        if !resumed {
+            spec["started_at_ms"] = json!(launched_ms as u64);
+        }
+        spec["started_at"] = if resumed {
             request
                 .spec
                 .get("started_at")
                 .unwrap_or(&request.spec["ts"])
                 .clone()
         } else {
-            json!(timestamp())
+            json!((launched_ms / 1000) as u64)
         };
     } else {
         spec.as_object_mut().unwrap().remove("compaction_limits");

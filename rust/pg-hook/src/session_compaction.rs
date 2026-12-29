@@ -32,7 +32,7 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
     }
     let event: Value = serde_json::from_slice(&bytes)?;
     let kind = event["hook_event_name"].as_str().unwrap_or_default();
-    if !matches!(kind, "SessionStart" | "PostToolUse")
+    if !matches!(kind, "SessionStart" | "PreCompact" | "PostToolUse")
         || kind == "SessionStart" && event["source"] != "compact"
         || event["agent_id"].as_str().is_some_and(|id| !id.is_empty())
     {
@@ -52,11 +52,20 @@ pub fn run(directory: &Path, input: impl Read, mut output: impl Write) -> io::Re
         .map(|path| read_json(Path::new(path)))
         .filter(|record| record["session_id"] == sid);
     let generation_path = directory.join(format!("{sid}.compaction-generation.json"));
+    let window = read_json(&generation_path);
+    if kind == "PreCompact" {
+        if let Some(record) = &record {
+            if let Err(error) = recovery::record_freshness(&generation_path, &window, record) {
+                eprintln!("session-compaction: cannot record handoff freshness: {error}");
+            }
+        }
+        return Ok(0);
+    }
     let context = if kind == "SessionStart" {
-        let mut context = recovery::context(record.as_ref());
+        let mut context = recovery::context(record.as_ref(), window["fresh"].as_bool());
         if let Err(error) = mark_compaction(&generation_path) {
             eprintln!("session-compaction: cannot mark compaction: {error}");
-            recover_pending_orders(directory, sid, &mut context);
+            recover_pending_orders(directory, sid, record.as_ref(), &mut context);
         }
         Some(context)
     } else {
@@ -87,12 +96,17 @@ fn mark_compaction(path: &Path) -> io::Result<()> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let generation = json!(format!("{now}-{}", std::process::id()));
+    let generation = json!({"boundary_ns": now as u64});
     atomic_write_private(path, generation.to_string().as_bytes())
 }
 
 /// Recover known pending orders when a failed write cannot re-arm the next tool event.
-fn recover_pending_orders(directory: &Path, sid: &str, context: &mut String) {
+fn recover_pending_orders(
+    directory: &Path,
+    sid: &str,
+    record: Option<&Value>,
+    context: &mut String,
+) {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok();
     let until = guard_state_dir()
         .and_then(|dir| read_json(&dir.join(format!("{sid}.attended.json")))["until"].as_f64());
@@ -108,8 +122,12 @@ fn recover_pending_orders(directory: &Path, sid: &str, context: &mut String) {
         .filter_map(|(key, reason)| (previous[key] == true).then_some(reason))
         .collect();
     if !reasons.is_empty() {
-        let order = handoff("Pending handover after compaction:", &reasons.join(", "));
-        context.insert_str(0, &format!("{order}\n\n"));
+        let order = handoff(
+            "Pending handover after compaction:",
+            &reasons.join(", "),
+            record.unwrap_or(&Value::Null),
+        );
+        context.push_str(&format!("\n\n{order}"));
     }
 }
 
@@ -183,7 +201,12 @@ fn post_tool(
             None
         }
     };
-    let generation = read_json(generation_path);
+    let window = read_json(generation_path);
+    let generation = window["boundary_ns"]
+        .as_u64()
+        .map(|number| json!(number))
+        .or_else(|| window.is_string().then_some(window))
+        .unwrap_or(Value::Null);
     let evidence = usage(directory, sid, event);
     let notice_path = directory.join(format!("{sid}.compaction-notice.json"));
     let previous = read_json(&notice_path);
@@ -287,7 +310,12 @@ fn post_tool(
     } else {
         &previous["hard_generation"]
     };
+    let update_sent = previous["generation"] == generation && previous["update_sent"] == true;
+    let update = (!update_sent)
+        .then(|| recovery::update_notice(record, guard, fill))
+        .flatten();
     let notices = json!({
+        "update_sent": update_sent || update.is_some(),
         "over_count":over_count, "over_age":over_age, "diagnostics":seen,
         "generation":generation, "hard_generation":hard_generation,
         "hard_rearm":hard_rearm && fill.zip(hard).is_none(),
@@ -311,7 +339,10 @@ fn post_tool(
         } else {
             "HANDOFF-NOW"
         };
-        diagnostics.insert(0, handoff(marker, &reasons.join(", ")));
+        diagnostics.insert(0, handoff(marker, &reasons.join(", "), record));
+    }
+    if let Some(update) = update {
+        diagnostics.push(update);
     }
     (!diagnostics.is_empty()).then(|| diagnostics.join("\n"))
 }
@@ -349,7 +380,7 @@ fn guard_state_dir() -> Option<PathBuf> {
 }
 
 /// Emit the ready command and card instructions used by the fleet handover protocol.
-fn handoff(marker: &str, reason: &str) -> String {
+fn handoff(marker: &str, reason: &str, record: &Value) -> String {
     let home = env::var_os("HOME").unwrap_or_default();
     let installed = PathBuf::from(home).join(".local/share/plangraph/hooks/context_guard.py");
     let adjacent = env::current_exe()
@@ -359,8 +390,11 @@ fn handoff(marker: &str, reason: &str) -> String {
     let guard = adjacent.unwrap_or(installed);
     let guard = guard.to_string_lossy();
     let guard = shlex::try_quote(&guard).unwrap_or_else(|_| "context_guard.py".into());
+    let destination = record["state_file"]
+        .as_str()
+        .map_or_else(String::new, |path| format!(" Use the handoff at {path:?}."));
     format!(
-        "{marker} {reason}: follow the fleet-handoff skill for your handoff, card and closeout. \
+        "{marker} {reason}: follow the fleet-handoff skill for your handoff, card and closeout.{destination} \
         After `handoff-check <card> --log` passes, run `python3 {guard} ready <handoff-path>`."
     )
 }

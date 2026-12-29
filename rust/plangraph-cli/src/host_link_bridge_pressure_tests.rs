@@ -1,4 +1,4 @@
-use pg_worker_core::disk_pressure::{record_with, Limits};
+use pg_worker_core::disk_pressure::{record_tick, Limits};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, fs};
 
@@ -39,15 +39,7 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
     let state = fixture.path();
     let limits = Limits::new(5, 10, 15).unwrap();
     for (at, free) in [(100, 4), (130, 20)] {
-        record_with(
-            state,
-            at,
-            BTreeMap::from([(7, free)]),
-            limits,
-            true,
-            |snapshot| snapshot.publish(state),
-        )
-        .unwrap();
+        record_tick(state, at, BTreeMap::from([(7, free)]), limits, true).unwrap();
     }
 
     let mut messages = Vec::new();
@@ -91,4 +83,28 @@ fn delivers_disk_pressure_transitions_from_the_sampler_outbox() {
             assert!(deliveries.contains(&(recipient.to_owned(), status.to_owned())));
         }
     }
+}
+
+/// Stopped-build alarms reach Keeper through the disk pressure bridge.
+#[test]
+fn delivers_the_stopped_build_alarm() {
+    let event = json!({
+        "kind": "alert", "rule": pg_worker_core::disk_pressure::STOPPED_BUILD_RULE,
+        "host": "fixture", "event_id": "stopped-build-fixture",
+        "recipient": "attended-impl", "item_key": "plangraph:HYGIENE-COUNTS-HAND-WRITER-CLONES",
+        "down_since": 100, "device": 0, "status": "alarm",
+    });
+    super::route(
+        serde_json::to_vec(&event).unwrap().as_slice(),
+        &|key| (key == "PG_HOST_LINK_SENDER").then(|| "system".into()),
+        |message| {
+            assert_eq!(message["to"], "attended-impl");
+            assert_eq!(
+                message["body"]["text"],
+                "Builds stopped for more than 10 minutes on fixture"
+            );
+            Ok(json!({"row": {"msg_id": message["msg_id"]}}))
+        },
+    )
+    .unwrap();
 }

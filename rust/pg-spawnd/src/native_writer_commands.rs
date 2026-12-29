@@ -50,21 +50,22 @@ pub(super) fn mark_process(record: &mut Value) {
     }
 }
 
-/// Choose the last green alpha run base unless the card justifies a pinned alternative.
+const MAIN_BASE: &str = "refs/heads/main";
+
+/// Choose main unless the card justifies a pinned alternative.
 fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
-    const GOOD: &str = "refs/heads/alpha-good";
     if let Some((base, _)) = super::merge::request(card)? {
         return Ok(base.into());
     }
     let Some(base) = record["base_ref"].as_str().filter(|base| !base.is_empty()) else {
-        return Ok(GOOD.into());
+        return Ok(MAIN_BASE.into());
     };
     // The transport rewrites a pinned source checkout to a content-addressed placement ref.
     let placement = base
         .strip_prefix("refs/heads/plangraph-placement/")
         .is_some_and(|name| name.len() == 32 && name.bytes().all(|byte| byte.is_ascii_hexdigit()))
         && card["lane_admitted"] == true;
-    if matches!(base, GOOD | "refs/heads/alpha")
+    if base == MAIN_BASE
         || placement
         || card["base_reason"]
             .as_str()
@@ -73,7 +74,7 @@ fn writer_base(record: &Value, card: &Value) -> Result<String, String> {
         Ok(base.into())
     } else {
         Err(format!(
-            "native writer: non-alpha base_ref {base} requires base_reason"
+            "native writer: base_ref {base} requires base_reason (default {MAIN_BASE})"
         ))
     }
 }
@@ -112,7 +113,7 @@ impl Host {
             base_ref: record["base_ref"]
                 .as_str()
                 .filter(|base| !base.is_empty())
-                .unwrap_or("refs/heads/alpha-good")
+                .unwrap_or(MAIN_BASE)
                 .into(),
             merge_other: None,
             tool_path: record["tool_path"]
@@ -158,6 +159,7 @@ impl Host {
     }
 }
 
+/// Start the admitted native writer after reserving its drives under the host lock.
 pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if cfg!(windows) {
         return Err("native writer requires the POSIX overflow transport in slice 1".into());
@@ -167,6 +169,16 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     };
     let (request, request_digest) =
         crate::native_writer_scope::read_request(Path::new(request_path))?;
+    #[cfg(target_os = "linux")]
+    if request["state_root"].is_string() && super::launch_claim::registered(&request["card"]) {
+        return match super::batch_steps::start_registered(&request, Path::new(request_path)) {
+            Err(reason) if crate::native_writer_cpu::reason(&reason).is_some() => {
+                eprintln!("{reason}");
+                std::process::exit(crate::native_writer_cpu::BATCH_EXIT_CODE);
+            }
+            result => result,
+        };
+    }
     let record_path = PathBuf::from(
         request["record_path"]
             .as_str()
@@ -176,6 +188,7 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    crate::records::bind_writer_paths(&mut record, &request["card"]);
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;
     if let Err(reason) = crate::card_sandbox::refuse(&request["card"]) {
@@ -192,13 +205,20 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
         .nth(3)
         .ok_or("record_path has no state root")?;
     let pin = request.get("cargo_build");
-    let admission = super::start_drives::start_drives(state, &record, pin, default);
-    let (cwd, placement) = match admission {
-        Ok(admission) => admission,
-        Err(reason) => return refuse_start(record, &record_path, 8, reason),
-    };
-    record["cwd"] = json!(cwd);
-    record["cargo_build"] = json!(placement);
+    if let Err(reason) =
+        super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
+    {
+        if crate::native_writer_cpu::reason(&reason).is_some() {
+            refuse_start(
+                record,
+                &record_path,
+                crate::native_writer_cpu::EXIT_CODE,
+                reason.clone(),
+            )?;
+            return Err(reason);
+        }
+        return refuse_start(record, &record_path, 8, reason);
+    }
     execute_request(&request, record)
 }
 
@@ -228,6 +248,7 @@ pub(super) fn refuse_start(
     }
     record["status"] = json!("refused");
     record["exit_code"] = json!(exit_code);
+    record["error"] = json!(reason);
     record["reason"] = json!(reason);
     record["ended"] = json!(std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -237,6 +258,7 @@ pub(super) fn refuse_start(
         .map_err(|error| error.to_string())
 }
 
+/// Resume an ordinary writer from its verified request and saved placement.
 pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     let [record] = args.as_slice() else {
         return Err("usage: pg-spawnd writer-resume RECORD".into());
@@ -274,9 +296,11 @@ pub(crate) fn resume_saved(args: Vec<String>) -> Result<(), String> {
     native_writer::clear_ended(&mut resumed, native_writer::SAVED_REOPEN_FIELDS);
     resumed["status"] = json!("running");
     resumed["cargo_build"] = json!(placement);
+    crate::records::bind_writer_paths(&mut resumed, &request["card"]);
     execute_request(&request, resumed)
 }
 
+/// Claim the writer's items and run the prepared activation.
 fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     let record_path = PathBuf::from(
         request["record_path"]
@@ -316,11 +340,6 @@ fn execute_request(request: &Value, mut record: Value) -> Result<(), String> {
     record["review_dir"] = json!(host.reviews);
     if let Some(reference) = request["card"]["push_ref"].as_str() {
         record["push_ref"] = json!(reference);
-    }
-    for field in ["writer_status_path", "writer_slices_path"] {
-        if let Some(path) = request["card"][field].as_str() {
-            record[field] = json!(path);
-        }
     }
     host.bind_writer_artifact_paths(&mut record);
     match writer_base(&record, &request["card"]) {
@@ -367,31 +386,8 @@ fn claim_run(
 }
 
 #[cfg(test)]
-#[test]
-fn batch_fix_empty_writer_base_uses_green_alpha() {
-    for card in [json!({}), json!({"base_reason":"explicit repair"})] {
-        assert_eq!(
-            writer_base(&json!({"base_ref": ""}), &card).unwrap(),
-            "refs/heads/alpha-good",
-        );
-    }
-}
-
-#[test]
-fn writer_base_defaults_to_green_alpha_and_requires_a_reason_for_main() {
-    assert_eq!(
-        writer_base(&json!({}), &json!({})).unwrap(),
-        "refs/heads/alpha-good"
-    );
-    let main = json!({"base_ref": "refs/heads/main"});
-    assert!(writer_base(&main, &json!({}))
-        .unwrap_err()
-        .contains("requires base_reason"));
-    assert_eq!(
-        writer_base(&main, &json!({"base_reason": "repair green alpha"})).unwrap(),
-        "refs/heads/main"
-    );
-}
+#[path = "native_writer_base_policy_tests.rs"]
+mod policy_tests;
 
 #[test]
 fn fix_bhxe_merge_card_base_takes_precedence_over_the_spawn_record() {

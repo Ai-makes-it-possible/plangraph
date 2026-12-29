@@ -142,7 +142,13 @@ pub(crate) fn execute(args: &[OsString], out: &mut dyn Write) -> Result<i32, Str
     };
     if verb == "wait" && !owner::settled(&row) {
         eprintln!("run wait timed out: {id}");
+        if let Some(error) = row["remote_query_error"].as_str() {
+            eprintln!("{error}");
+        }
         return Ok(1);
+    }
+    if matches!(verb, "wait" | "result") {
+        report_failure(&row);
     }
     write_json(out, &row)?;
     Ok(if verb == "wait" {
@@ -302,8 +308,22 @@ fn spawn(args: &[OsString], out: &mut dyn Write) -> Result<i32, String> {
     if !diagnostic.is_empty() {
         eprintln!("{diagnostic}");
     }
+    report_failure(&row);
     write_json(out, &row)?;
     Ok(code)
+}
+
+/// Print the stored diagnostic for completed failures, keeping stdout machine-readable.
+fn report_failure(row: &Value) {
+    if let Some(writers) = row["writers"].as_array() {
+        writers.iter().for_each(report_failure);
+    } else if owner::settled(row) && exit_code(row) != 0 {
+        row["error"]
+            .as_str()
+            .filter(|text| !text.trim().is_empty())
+            .into_iter()
+            .for_each(|error| eprintln!("{}", pg_worker_core::redact::redact(error)));
+    }
 }
 
 /// Preserve the first writer failure and require a seat capable of delivering a verdict.

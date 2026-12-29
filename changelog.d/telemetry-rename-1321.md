@@ -1,0 +1,1 @@
+Telemetry setup resolves the checkout origin through the forge and records former repository names for the next collector tick. During a forge outage, the telemetry installers preserve a saved repository and fill independent settings. They report a missing repository as `missing-not-checked` and exit with an error.

@@ -338,9 +338,12 @@ impl HygieneReport {
             host().and_then(|host| {
                 let mut queued = Ok(());
                 for event in alerts {
-                    let device = event["device"].as_u64().unwrap();
+                    let location = event["device"].as_u64().map_or_else(
+                        || format!("mount {}", event["mount"]),
+                        |device| format!("device {device}"),
+                    );
                     let result = enqueue_disk_hygiene(state, self.started_at, &host, event)
-                        .map_err(|error| io::Error::other(format!("device {device}: {error}")));
+                        .map_err(|error| io::Error::other(format!("{location}: {error}")));
                     queued = queued.and(result);
                 }
                 queued

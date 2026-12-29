@@ -19,15 +19,14 @@ ledger, because `--cleanup-free-bytes` counts up to half of the filesystem only.
 and writes the configured floor for hosts with Windows memory placement.
 See [the WSL rollout notes](operations/worker-disks.md#wsl-cache-guard).
 
-NOTE Host-sync sessions. Add `host-sync --check-protoc` to the host setup check
-and record its output on all three workers. On the affected worker, install the
-well-known include files that match its system protoc and repeat the check.
-Temporal builds use the SDK's vendored descriptor compiler. Verify the worker
-build during the Dell push-gate probe with its normal shared Cargo target.
+Record `host-sync --check-protoc` on each worker and repeat it after installing
+well-known includes that match system protoc. Temporal builds use the SDK's
+vendored descriptor compiler. Verify the Dell worker build with its shared target.
 
-Standalone `plangraph-cli` and `pg-spawnd` builds both preserve JSON object
-order when serializing part-credit generations. The outbox checks those
-bytes against the producer's stored digests before replay.
+Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
+The standalone `keeper_storage_schema` test target uses the same compiled binary for local and PostgreSQL CI runs.
+`plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
+to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
 
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
@@ -133,6 +132,7 @@ A pool slot's lease record names the holder's process id and, on Linux, its proc
 A process id from another namespace, for example that of a sandboxed caller, says nothing here,
 so the slot's file lock decides for such a record: while the lock is held the slot stays leased,
 and once it is free the record is removed and hygiene treats the slot as idle.
+Linux hygiene reads the lease from a bounded regular-file descriptor and keeps the target if that fails.
 Discovery checks marked `preflight-cargo-*` targets beside the configured
 shared target and recognizable test directories under scratch. The selector's in-directory
 lease protects active affected-test runs.
@@ -145,8 +145,13 @@ same observable process inventory. Any readable cwd, executable, descriptor, map
 allocation keeps its tree. The report records unreadable tasks by PID and
 process name in `unreadable_processes`, with the total in
 `unreadable_process_count`. The service rechecks process evidence, leases, pins
-and run ownership at removal. Kernel threads and exited tasks have no live
-references.
+and run ownership at removal. The scanner skips kernel threads and exited
+tasks, including those that become zombies during the scan.
+Outer-drive cleanup combines target and build locks with inventory evidence. It reports unreadable
+foreign tasks and keeps targets with any user's readable references or the cleanup user's missing evidence.
+Hand-writer cleanup reports the PID and name of an unreadable process that
+blocks its account-wide check. It accepts missing fields from recognized
+session helpers and still uses any readable references they supply.
 
 Host-sync installs `pg-process-cwds` with the other user binaries. Its
 `--hygiene-references` reply preserves absolute paths as byte arrays in the
@@ -156,6 +161,9 @@ leaves the observations from other PIDs usable. A failure to read the proc
 filesystem or decode an explicitly configured helper response still prevents
 cleanup that needs this evidence. `PG_PROCESS_CWD_READER` can select an
 equivalent absolute path for explicit reader mode.
+
+The inventory reports explicit target arguments on running Cargo and rustc processes alongside both Cargo target
+environment variables. Drive pressure still requires readable evidence from the account's live session helpers.
 
 ### Temporary filesystem quota cleanup
 
@@ -260,6 +268,7 @@ Cargo target after the run ends. Invalid site protection data blocks cleanup.
 The hand-writer reaper requires the site list and at least one observed process
 working directory for both clones and Cargo caches.
 See [scheduled hand-writer cleanup](pg-reap.md#scheduled-hand-writer-cleanup).
+Disk hygiene also reports and reclaims idle hand-writer caches per pressured device, in preview and apply mode.
 Ended-run process cleanup uses this policy to reject protected enrollment roots
 and candidate paths. See [ended run processes](operations/worker-disks.md#ended-run-processes).
 
@@ -411,25 +420,7 @@ first-parent history, so recent merges of old topics do not cause false alarms.
 An old HEAD with no missing upstream commits is current. Gate changes in a topic
 branch take effect in the shared hook checkout after they merge into main and that checkout syncs.
 
-## Fleet series history (Rust core)
-
-`pg_worker_core::fleet_series` stores minute samples in
-`<state>/fleet/<host>.ndjson` and attributes lost sessions only across adjacent,
-reachable samples with an increasing OOM counter. Terminal run records receive a
-host-specific `oom_kill_delta`, or null when coverage is unavailable.
-
-Per host, append retains the newest 1,440 samples (24 hours at minute cadence),
-limited further to 4 MiB. Reads seek directly to that byte tail and parse only the
-newest complete retained rows, so legacy oversized histories do not cause an
-unbounded scan. Older rows are discarded; summaries cover only retained data and
-run attribution becomes unknown when its baseline has expired. An individual
-sample exceeding 4 MiB is rejected without replacing history. Appends take the
-existing nonblocking host lock and atomically replace the private history file.
-
-This first slice supplies storage, summaries and run attribution. The reference
-branch's collection module, sampler CLI and systemd service/timer remain open;
-no timer or live-host action is installed by this slice.
-
+See [Fleet series history](fleet-series.md) for sampler deployment and retained readings.
 
 ### Package host readiness
 
@@ -506,7 +497,7 @@ It reads `PG_HOST_ROLES`, then the `host-roles` config file, then the local
 registry entry's `env.PG_HOST_ROLES`.
 Role files, the registry, and the generated host projections share
 `${XDG_CONFIG_HOME:-$HOME/.config}/plangraph`.
-Remote `ps` uses `genconfig sources-or-empty` for a bounded checkout lookup.
+When a host entry supplies `state_dir`, the generator includes it in both published host files. Remote `ps` uses `genconfig sources-or-empty` for a bounded lookup of the checkout and state directory in `hosts.json`.
 The lookup checks `PATH` and the user installation and checkout release
 directories when the installed launcher has supplied no helper path.
 Restart the affected spawner units. Run
@@ -577,7 +568,7 @@ schedules, collection, acknowledgements and the failed-unit baseline. For `plang
 reads the errors from every journal line. The same guide describes `units.service-failed` (one line per failed
 manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed
-unit of the manifest is named also when its file is gone, and a forced `oversight run --check host.load` neither files
+unit of the manifest is named also when its file is gone. `keeper.fleet-projection` checks the complete published snapshot up to 256 MiB. A forced `oversight run --check host.load` neither files
 nor clears the overflow finding and takes up no line to send. On workers, `plangraph oversight run --check
 feeder.notice` reads persisted feeder counters and warns when a current host and notice kind spans 24 hours. See the
 [feeder state and recovery rules](writer-feeder.md#scheduled-shadow-decisions). If the host registry is unreadable,
@@ -587,6 +578,8 @@ feeder.notice` reads persisted feeder counters and warns when a current host and
 `feeder.error` also reads the recorded ticks in `feeder/shadow.json`, dry ticks
 included. When every recorded tick has ended in an error for 15 minutes it raises
 one urgent finding with the last reason; one tick that decides again clears it.
+Oversight uses the shared writer capacity codes for routine placement refusals,
+including destination load and CPU pressure.
 A `feed --once` that stops at a refused `plangraph.env` is recorded there too, and
 `oversight` still runs on the lines of that file that the reader accepts.
 
@@ -619,13 +612,13 @@ the response supplies an applied version. The quota hold check reads
 `quota-pause` from the configured spawner state directory.
 Repository checks use `PG_REPO` or `~/code/plangraph` independently of the service directory.
 
-The keeper host's `ci.variables` check reads the GitHub Actions repository
-variable names for the checkout's `origin` every 30 minutes. The oversight
-inbox gets one finding for each missing variable among `LAND_CREATOR_ID`,
-`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. The check reports a blind finding
-if the probe cannot resolve `origin` or list its variables. Run
-`plangraph oversight run --check ci.variables` from the
-repository to refresh the check. Variable values are excluded from the observation.
+The keeper host's `ci.variables` check reads the GitHub Actions repository variables for the
+checkout's `origin` every 30 minutes. It reports each missing variable among `LAND_CREATOR_ID`,
+`CI_SELF_HOSTED`, and `CI_SELF_HOSTED_WIN`. It reports a blind finding if it cannot read the
+origin or list its variables. With `CI_SELF_HOSTED=1`, it reports the age of an expired queue
+pool offer or a missing offer when a publisher is configured. The observation records presence
+and age. Run `plangraph oversight run --check ci.variables` from the repository to refresh the
+check.
 
 To link a fix, copy the finding's `evidence.signature` from the JSON inbox into
 the open keeper item's description or note on a line beginning
@@ -643,9 +636,9 @@ prints daily totals and per-host counts from the configured spawner records in t
 attach to the experiment's active Keeper goal. The same goal registration check is used for the standing main CI goal.
 See the [run failure reasons experiment](specs/RUN-FAILURE-REASONS-WATCHED-AND-FIXED.md) for the Keeper item rules and
 measurement. CI Watch sends same-attempt Rust timeout advisories to this inbox after a successful CI run. The finding
-includes the run, attempt and test timings. Handoff checks can call `plangraph oversight handoff-check`, which exits 2
-and prints unresolved findings when friction is unacknowledged or coverage is incomplete. The status card of a session
-is checked by the separate release binary [`handoff-check`](fleet-sync.md#handoff-check), which `host-sync` puts on
+includes the run, attempt and test timings. Run `plangraph oversight handoff-check` to audit unresolved friction
+and incomplete coverage. Add `--session ID --role ROLE` to scope the refusal to an individual handoff.
+The separate release binary [`handoff-check`](fleet-sync.md#handoff-check) validates status cards. Host sync puts it on
 `PATH`. The inbox also holds a [live-page alarm](../deploy/README.md#live-page) that could not be delivered, as
 `live-page.alarm-command` or `live-page.keeper-incident`.
 
@@ -742,9 +735,9 @@ ready. Its evidence includes the window and the tick's admission count.
 ### Overdue retirement and operator work
 
 The keeper host sends `retirement.overdue` findings to
-`plangraph oversight inbox --role attended-impl --open`. Give oversight
-`PG_OVERSIGHT_DECISIONS_LOG` pointing to the authoritative decisions table with
-a `By` column, and the same `PG_URL` and `PG_TOKEN_FILE` used for keeper reads.
+`plangraph oversight inbox --role attended-impl --open`. Set
+`PG_OVERSIGHT_DECISIONS_LOG` for an explicit table with a `By` column, or configure the
+[Keeper decision source](decision-record.md) and use its full document.
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
@@ -873,6 +866,9 @@ and verifies the environment of any active service it restarts.
 An assignment in an environment file that a shipped unit reads, including
 `hand-writer-reaper.env` for `pg-disk-hygiene.service` and
 `pg-spawnd-serve.service`, overrides the profile default.
+An unreadable or malformed hand-writer settings file stops disk hygiene and skips hand-writer cleanup in host-sync.
+Host-sync checks verified inactive run caches and publishes the settings fault in its cache receipt.
+The pressure sampler measures explicitly configured roots and reports the settings error.
 
 A line the operator wrote in `plangraph.env` wins over the profile: the generated
 block leaves out its key, so no key stands twice. Before the installer replaces
@@ -953,10 +949,17 @@ See the [host release runbook](../deploy/systemd/README.md#host-release-binaries
 On Unix, the released `plangraph` binary includes `plangraph owner serve`, built with `hyper`,
 `hyper-util` and `http-body-util`; see [owner web](owner-web.md).
 
+### WSL interop warnings
+
+On WSL, host-sync and the `host.wsl-interop` oversight check name the computer,
+the state of `WSLInterop` and the [root setup command](setup-components.md#wsl-executable-interop)
+in one warning. Host-sync continues its normal checks.
+
 ## Writer PostgreSQL test readiness
 
 The worker-only fixture uses PostgreSQL 16 server tools and the test checkout's
-Python and psycopg. In the Plangraph checkout, run
+Python and psycopg. CI stages the CLI for the owner-web fixture with
+`web-save-proof`. In the Plangraph checkout, run
 `plangraph host-sync --install-env writer-test-postgres` as the writer account
 after the site package provisioner installs the tools. The manifest then
 activates `plangraph-writer-test-postgres.service`.
@@ -986,8 +989,12 @@ GitHub tool for it: the site config's `land_app.issuer` and the App's private ke
 ## Settings files and pages
 
 - `plangraph settings-export` writes the settings in force; see [the page Settings](settings-page.md).
-- `host-sync --install-env throughput` writes `~/.config/plangraph/throughput.env`, including the run
-  folder of the spawner's state folder. A file that exists gets only the run folder, and only when the
-  name is missing. See [throughput telemetry](throughput-telemetry.md).
+- Controller host sync refreshes the hourly collector and weekly report settings
+  after publishing the release binaries. The preview names settings files it
+  would prepare, including during a candidate rollout. The five-numbers family
+  reports quota availability separately. During a forge outage, both telemetry
+  environment installers fill independent defaults and report a missing
+  `PLANGRAPH_THROUGHPUT_REPO` on stderr. Settings file I/O failures roll back the release, including its
+  [telemetry settings](throughput-telemetry.md).
 - `plangraph-cli` checks a web address of the [owner web settings](owner-web.md#configuration) with the
   `url` crate, by the rules that a browser applies to it.

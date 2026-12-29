@@ -34,6 +34,10 @@ retries verification once. A bad or missing signature fails verification.
 | reaper | marks a rebuild or publishes synchronously | when the reap revision changes or a synchronous publication needs retry |
 | tests | file after a write | call `server.flush_snapshot()` or poll `head_seq` |
 
+The embedded snapshot and batch fixtures load PostgreSQL client dependencies
+from the same test interpreter. The storage-schema runner marks both sets of
+acceptance cases ignored when the authorized test DSN is absent.
+
 The daemon captures fleet, delivery observations, decision text, activity and
 `generated` once per cache generation: a new committed head starts one, and so does
 a changed deployment row. Those values may age indefinitely on an idle
@@ -51,6 +55,23 @@ later one. Filters are derived per head, and a request for a filter after
 a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
+
+## HTTP compression
+
+The Keeper sends gzip when `Accept-Encoding` permits it. An explicit `gzip;q=0`
+refuses gzip even when a wildcard allows other encodings. Successful snapshot
+responses include `Vary: Accept-Encoding`. Decompression yields the exact bytes
+the same view would return without gzip. Error responses and signed files stay
+plain.
+
+The first gzip reader compresses the full snapshot once per kept generation,
+outside the writer lock. Filtered JSON and text use the bounded per-generation
+view cache. A view that is evicted can be rebuilt on a later request.
+
+Feeder snapshot GETs use curl's `--compressed` and fall back to a plain request
+within the original budget if curl cannot initialize with it. The Keeper
+clients in CI Watch also accept gzip. A feeder and Keeper from different
+releases can still exchange plain snapshots. The feeder request limit is 20 seconds.
 
 The cache keeps one generation: the newest successful one by event number, also
 when commits overtook it during its build. A request keeps the first head it saw

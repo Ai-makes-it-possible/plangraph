@@ -128,7 +128,7 @@ impl Host for Fake {
         }
         self.run(argv).map(|(code, out)| (code, out, String::new()))
     }
-    fn handoff_check(&self) -> Result<(), String> {
+    fn handoff_check(&self, _sid: &str, _role: &str) -> Result<(), String> {
         self.handoff_refusal.map_or(Ok(()), |why| Err(why.into()))
     }
     fn assistant_turn(&self, id: &str) -> bool {
@@ -230,24 +230,6 @@ fn ready_starts_the_successor_from_the_snapshot_proves_it_and_stops_the_old_sess
         1,
         "{restart}"
     );
-    assert!(host.alerts.borrow().is_empty());
-}
-
-#[test]
-fn a_newer_live_session_of_the_role_means_no_launch() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = setup(dir.path());
-    let rows = vec![
-        row(OLD, "routing-0001", Some("working"), 1),
-        row(NEW1, "routing-0002", None, 2),
-    ];
-    let host = Fake::new(rows, vec![NEW2], vec![]);
-    let out = successor::run(&host, &ctx(dir.path()), &marker);
-    assert!(
-        matches!(&out, Outcome::Skipped(why) if why.contains(NEW1)),
-        "{out:?}"
-    );
-    assert_eq!(host.launches(), 0);
     assert!(host.alerts.borrow().is_empty());
 }
 
@@ -524,23 +506,6 @@ fn terminal_states_of_the_listing_are_not_live() {
         assert_eq!(out, Resume::Started(NEW1.to_owned()), "{state}");
         fs::remove_file(dir.path().join("state/role-locks/routing.last.json")).unwrap();
     }
-}
-
-#[test]
-fn an_older_live_session_of_the_role_also_blocks_the_successor() {
-    let dir = tempfile::tempdir().unwrap();
-    let marker = setup(dir.path());
-    let rows = vec![
-        row(OLD, "routing-0002", Some("working"), 2000),
-        row(NEW1, "routing-0001", None, 1000),
-    ];
-    let host = Fake::new(rows, vec![NEW2], vec![]);
-    let out = successor::run(&host, &ctx(dir.path()), &marker);
-    assert!(
-        matches!(&out, Outcome::Skipped(why) if why.contains(NEW1)),
-        "{out:?}"
-    );
-    assert_eq!(host.launches(), 0);
 }
 
 #[test]
@@ -968,3 +933,4 @@ fn required_live_session_alerts_once_at_31_minutes_with_pending_tool() {
 }
 
 mod more;
+mod ready_peers;

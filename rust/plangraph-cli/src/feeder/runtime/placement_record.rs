@@ -14,7 +14,7 @@ use std::{
     path::Path,
 };
 
-/// Scope the operator's shared writer reading to the configured fleet.
+/// Scope the collected shared writer readings to the configured fleet.
 pub(super) fn read(
     home: &Path,
     env: &Env,
@@ -22,23 +22,16 @@ pub(super) fn read(
     runs: Option<&[Run]>,
     policy: &Policy,
 ) -> Value {
-    let path = env
-        .get("PLANGRAPH_SPAWN_STATE")
-        .filter(|path| !path.is_empty())
-        .map(std::path::PathBuf::from)
-        .or_else(|| {
-            env.get("XDG_STATE_HOME")
-                .filter(|path| !path.is_empty())
-                .map(|path| Path::new(path).join("plangraph"))
-        })
-        .unwrap_or_else(|| home.join(".local/state/plangraph"));
+    let path = pg_worker_core::fleet_collect::state_path(home, |key| {
+        env.get(key).map(|value| value.as_str().into())
+    });
     let registry = HostRegistry::load(&crate::paths::config_from_env(home, env).join("hosts.json"))
         .map_err(|_| "fleet host registry unavailable or invalid".to_owned());
     let roster = registry.as_ref().ok().map(|registry| {
         registry
             .hosts
             .iter()
-            .filter(|host| !host.inventory_only() && host.roles.contains(&Role::Implement))
+            .filter(|host| host.roles.contains(&Role::Implement))
     });
     let sample = || -> Option<Value> {
         let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
@@ -66,9 +59,9 @@ pub(super) fn read(
                 let checked = |row: &Value| {
                     let at =
                         chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
-                    (now.saturating_sub(120)..=now)
-                        .contains(&at.timestamp())
-                        .then_some(at)
+                    admission::host_ready_age(now.try_into().ok()?, at.timestamp().try_into().ok()?)
+                        .ok()
+                        .map(|()| at)
                 };
                 let ready = names
                     .iter()
@@ -99,12 +92,13 @@ pub(super) fn read(
                     .collect();
                 let sample = series
                     .iter()
+                    .filter(|row| host_id(&row.host, known) == id)
+                    .max_by_key(|row| row.ts)
                     .filter(|row| {
-                        host_id(&row.host, known) == id
-                            && row.reachable
-                            && (now.saturating_sub(120)..=now).contains(&(row.ts as i64))
-                    })
-                    .max_by_key(|row| row.ts);
+                        row.reachable
+                            && u64::try_from(now)
+                                .is_ok_and(|now| admission::reading_age(now, row.ts).is_ok())
+                    });
                 let load = sample
                     .and_then(|row| CpuHeadroom::new(row.cpu_load, row.cores as u64, None))
                     .map(|cpu| cpu.load_per_core);
@@ -154,13 +148,22 @@ fn evaluate(
     let choice = admission::decide(request)?;
     let known = &policy.host_aliases;
     let candidates: BTreeMap<_, _> = request.hosts.iter().map(|host| {
-        let load = CpuHeadroom::new(host.load1, host.cpus.unwrap_or_default() as u64, None)
+        let current = (host.reachable && admission::reading_age(request.now, host.ts).is_ok())
+            .then_some(host);
+        let load = current.and_then(|host| CpuHeadroom::new(host.load1, host.cpus.unwrap_or_default() as u64, None))
             .map(|cpu| cpu.load_per_core);
         let refusal = choice.refusals.iter().find(|item| item.host == host.host).map(|item| &item.reason);
         let rank = choice.ranking.iter().position(|id| id == &host.host).map(|index| index + 1);
+        let running_writers = current.and_then(|host| host.running_writers)
+            .or_else(|| {
+                if host.writer_occupancy_refusal.is_some() {
+                    return None;
+                }
+                runs.map(|runs| occupancy(runs, &host.host, policy) as u64)
+            });
         (host_id(&host.host, known), json!({
-            "at":host.ts,"load_per_core":load,"free_memory_mb":host.mem_available_mb,
-            "build_free_bytes":host.cargo_free_bytes,"running_writers":runs.map(|runs| occupancy(runs, &host.host, policy)),
+            "at":host.ts,"load_per_core":load,"free_memory_mb":current.and_then(|host| host.mem_available_mb),
+            "build_free_bytes":current.and_then(|host| host.cargo_free_bytes),"running_writers":running_writers,
             "rank":rank,"refusal":refusal
         }))
     }).collect();

@@ -25,12 +25,12 @@ pub trait Host {
     }
     /// Whether the session's transcript holds an assistant turn.
     fn assistant_turn(&self, session_id: &str) -> bool;
-    /// Admit a handoff against the current oversight inbox.
     /// Whether the owner typed into the session within `window_s` seconds.
     fn attended(&self, _session_id: &str, _window_s: u64) -> bool {
         false
     }
-    fn handoff_check(&self) -> Result<(), String>;
+    /// Admit the outgoing session against the current oversight inbox.
+    fn handoff_check(&self, sid: &str, role: &str) -> Result<(), String>;
     fn alert(&self, line: &str);
     fn now(&self) -> f64;
     fn wait(&self, seconds: f64);

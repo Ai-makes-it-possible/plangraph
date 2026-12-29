@@ -390,7 +390,7 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         .split("10. On REQUEST_CHANGES")
         .nth(1)
         .unwrap()
-        .split("## Never")
+        .split("## Review policy")
         .next()
         .unwrap()
         .to_string();
@@ -402,18 +402,19 @@ fn the_places_that_quote_the_stop_rule_name_no_other_round_number() {
         .to_string();
     let allowed = [1, STALL_ROUNDS, MAX_ROUNDS, MAX_ROUNDS + 1];
     let number = regex_lite_numbers;
-    for (name, body) in [
-        ("R-batch-04", card),
-        ("batch-writer step 10", step),
-        ("settings.py", setting),
-    ] {
+    assert!(card.contains("../../batch-writer/SKILL.md#when-all-items-are-committed"));
+    assert!(
+        number(&card).is_empty(),
+        "the card links to the repair limit"
+    );
+    assert!(
+        step.contains(&format!("{MAX_ROUNDS} reviews ({} fixes)", MAX_ROUNDS - 1)),
+        "the batch-writer skill states the runner ceiling separately"
+    );
+    for (name, body) in [("batch-writer step 10", step), ("settings.py", setting)] {
         for n in number(&body) {
             assert!(allowed.contains(&n), "{name} names the round number {n}");
         }
-        assert!(
-            name == "settings.py" || body.contains(&MAX_ROUNDS.to_string()),
-            "{name} quotes the ceiling"
-        );
     }
     assert!(settings.contains(&format!("max_rounds: int = {MAX_ROUNDS}")));
 }

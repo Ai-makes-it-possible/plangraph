@@ -310,3 +310,61 @@ fn a_timer_that_is_off_names_its_marker_or_hold() {
         }
     }
 }
+
+/// Prefer the snapshot's current observation, retaining the journal fallback when it is unreadable.
+#[test]
+fn a_projection_journal_record_backs_up_an_unreadable_snapshot() {
+    use crate::oversight::{checks::Context, config};
+    use serde_json::{json, Value};
+    let home = std::path::Path::new("/fixture");
+    let path = home.join(".local/share/plangraph/plan.snapshot.json");
+    let unit = monitored("plangraph-keeper.service", None);
+    let mut probe = FakeProbe::default();
+    probe.commands.insert(
+        "systemctl --user show plangraph-keeper.service --property=Result,ExecMainStatus,ActiveState,LastTriggerUSec,UnitFileState,LoadState".into(),
+        (0, "Result=success\nExecMainStatus=0\nActiveState=active\n".into()),
+    );
+    let rows = [
+        "WARNING:plangraph.keeper.snapshot_io:Fleet snapshot projection failed: RuntimeError: projection unavailable",
+        "keeper: snapshot build failed (OSError), 1 consecutive; stale, retrying",
+    ].map(|message| json!({"MESSAGE":message,"SYSLOG_IDENTIFIER":"keeper",
+        "__REALTIME_TIMESTAMP":"1767225600500000"}).to_string());
+    probe.commands.insert(
+        "journalctl --user -u plangraph-keeper.service --since -60min --output=json --output-fields=MESSAGE,SYSLOG_IDENTIFIER --no-pager".into(),
+        (0, rows.join("\n")),
+    );
+    for (body, count) in [
+        ("{", 2),
+        (
+            r#"{"generated":"2026-01-01T00:00:00Z","items":[],"fleet_error":"projection_failed"}"#,
+            1,
+        ),
+        (r#"{"generated":"2026-01-01T00:00:00Z","items":[]}"#, 2),
+        (r#"{"generated":"2026-01-01T00:00:01Z","items":[]}"#, 1),
+    ] {
+        probe.file(&path, 1, 100, body);
+        let ctx = Context {
+            check: &Check::test("timer.noisy", 60),
+            config: &config::Config::parse(config::BUILTIN).unwrap(),
+            probe: &probe,
+            env: &Default::default(),
+            home,
+            host: "fixture",
+            roles: &["keeper".into()].into_iter().collect(),
+            prior: Value::Null,
+            now: 100,
+            heartbeat_age: None,
+        };
+        let observation = evaluate_units(&ctx, std::slice::from_ref(&unit), Vec::new()).unwrap();
+        assert_eq!(
+            observation.signals.len(),
+            count,
+            "{body}: {:?}",
+            observation.signals
+        );
+        assert!(observation
+            .signals
+            .iter()
+            .any(|row| row.summary.contains("snapshot build failed")));
+    }
+}

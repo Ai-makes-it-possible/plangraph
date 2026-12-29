@@ -38,8 +38,7 @@ They fail for a unit file or binary target the manifest does not name, for an en
 program a unit runs (`Exec*`, any directory) from a path its binary entry does not declare for the unit's roles, for an
 `EnvironmentFile` its entry omits, and for a template or `@NAME@` placeholder unit without an installer or with an
 installer script Git does not track. An invalid escape, NUL, or invalid UTF-8 in
-an executable path stops the scan with the unit and line number. Nothing in them reads systemd. The
-tables below describe the units; the manifest decides where they are installed.
+an executable path stops the scan with the unit and line number. The tests read Git and the working tree.
 
 `plangraph deploy-status` shows how long an entry has been observed not live.
 An unreadable sample leaves the host's status unknown and preserves pending
@@ -64,6 +63,7 @@ and `sample failed:` with the first line of the reason. The daily report carries
 | pg-snapshot-pull.timer | timer driving pg-snapshot-pull.service every 5 min | reader host |
 | og-memory-copy.service + .timer | Refreshes the private Omnigraph outage copy every 15 min. Check age with `og-memory doctor`. | Linux hosts with Omnigraph configured |
 | pg-host-link.service + .timer | Tailscale link to the coordinator | worker host |
+| pg-fleet-series.service + .timer | Samples the local worker and publishes fleet history and writer placement evidence each minute with a fixed per-host delay | worker and WSL deployment roles |
 | pg-host-ssh-link@.service + @.timer | SSH link and outage evidence for each configured worker | coordinator |
 | pg-ci-watch.service + .timer | Rust CI failure scan and keeper fix tasks every 5 min; see [CI watch](../../docs/ci-watch.md) | CI watcher host |
 | pg-merge-close.service + .timer | `plangraph merge-close --keeper-scope` applies eligible merged items every ten minutes through Keeper. The first pass seeds its durable cursors from Keeper evidence. The service uses `PG_URL` and a system `PG_TOKEN_FILE`. See [scheduled Keeper merge close](../../docs/keeper-operations.md#scheduled-keeper-merge-close). | keeper host |
@@ -258,6 +258,10 @@ eligible paths. The complete receipt is written to `host-sync-reap.json`
 under the host's spawner state directory. The release log's `report_only`
 and the receipt's `dry_run` describe the hand-writer gate. Run-cache
 removals can appear alongside hand-writer proposals.
+An unreadable or malformed hand-writer settings file skips hand-writer cleanup.
+Host-sync still checks verified inactive run caches and publishes the cache
+receipt with the settings fault, which also appears in the release log.
+If receipt publication fails too, the release log includes both errors.
 See [scheduled hand-writer cleanup](../../docs/pg-reap.md#scheduled-hand-writer-cleanup).
 A remaining refusal reports the fresh measurements, reclaimed paths and
 bytes, and why candidate targets were retained, including an error when the
@@ -349,7 +353,9 @@ The host profile still restarts services whose environment changed.
 
 After every timer run, including one that installs nothing, `host-sync run`
 lists the running user services that `deploy/manifest.toml` names and whose
-unit files are installed. A service whose main process executes a deleted file,
+unit files are installed. Each WSL host-sync run first warns about an unhealthy
+[`WSLInterop` registration](../../docs/setup-components.md#wsl-executable-interop).
+A service whose main process executes a deleted file,
 or another copy of a manifest binary than the one in `~/.local/bin`, goes
 on a host with the setting through the apply step of
 `--apply-release-restart`:
@@ -399,7 +405,7 @@ must import the launch module and refuse an empty request;
 executable by the daemon's user) and the gateway URL and a nonblank management
 credential. It reaches only a socket in a private folder served by the same
 user, and one 10 s deadline covers the exchange. The adapter questions leave no
-bytecode in the checkout. The receipt on stdout holds a
+bytecode in the checkout. The default adapters locate the installed checkout or use the host registry to resolve their import source. The receipt on stdout holds a
 status, check names, states and the running version, to which the client adds
 the serving process id (`pid`). It exits 0 when `ready`, 1
 when `unready` and 2 when no daemon answers (`absent`); `--receipt` exits 0 for
@@ -695,8 +701,11 @@ It verifies that `storage.sqlite` can supply quota snapshots and reports the
 searched paths on failure. The service opens the selected file read-only.
 
 
-On the orchestration host, run `host-sync --install-env throughput`. The
-installer derives the lander's repository identity from the `origin`
+On the orchestration host, setup component telemetry prepares the collector and
+weekly report environments. Host sync previews any missing settings files even
+when a candidate release needs its own manifest parser. It applies this step after
+publishing the release binaries and records settings in the rollout restore set. The collector
+waits while that journal is active. The installer derives the lander's repository identity from the `origin`
 remote of `~/code/plangraph` and sets the project to `plangraph`. The unit
 reads the keeper reader's default published snapshot at
 `~/.local/share/plangraph/plan.snapshot.json`. The checkout's

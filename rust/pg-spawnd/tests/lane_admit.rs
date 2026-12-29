@@ -5,6 +5,9 @@
 mod binary;
 #[path = "../../test_support/python.rs"]
 mod test_python;
+use test_python::cargo_manifest;
+#[path = "../../test_support/writer_proc.rs"]
+mod writer_proc;
 use serde_json::{json, Value};
 use std::{
     fs,
@@ -24,10 +27,102 @@ fn write_run(state: &Path, id: &str, record: &Value) {
 
 /// Start lane fixtures with local state and let Keeper cases supply their own environment.
 fn local_lane_environment(command: &mut Command) -> &mut Command {
-    command
+    writer_proc::idle(command)
         .env_remove("PLANGRAPH_SPAWN_ITEM")
         .env_remove("PG_URL")
         .env_remove("PG_TOKEN_FILE")
+}
+
+#[cfg(target_os = "linux")]
+#[path = "common/admission_cutoff.rs"]
+mod admission_cutoff;
+#[cfg(target_os = "linux")]
+use admission_cutoff::local_cutoff;
+
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+#[path = "../../plangraph-cli/tests/feeder_safety_support/mod.rs"]
+mod feeder_safety_support;
+
+/// The feeder settles a queue continuation using the real supervisor's CPU refusal.
+#[cfg(target_os = "linux")]
+#[test]
+fn queued_writer_cpu_refusal_settles_the_feeder_reservation() {
+    use feeder_safety_support::{Feeder, FIXED_FACTS};
+    use pg_worker_core::run::lifecycle;
+
+    let feeder = Feeder::new("fixture-writer");
+    let mut queued = json!({"run_id":"run-queue","role":"implement","status":"queued",
+        "reason":"no_writer_place","queue_position":1,"started":1});
+    let (_, start) = feeder.feed(&queued.to_string(), FIXED_FACTS);
+    assert_eq!(start["decision"], "pending", "{start}");
+    let card: Value =
+        serde_json::from_slice(&fs::read(feeder.at("card-at-spawn")).unwrap()).unwrap();
+    queued["item_key"] = card["item_key"].clone();
+    queued["item_keys"] = card["item_keys"].clone();
+    let state = feeder.at("spawn-state");
+    let queue_path = state.join("runs/run-queue/record.json");
+    lifecycle::publish(&state, &queue_path, &queued).unwrap();
+
+    let proc = state.join("proc");
+    fs::create_dir_all(proc.join("pressure")).unwrap();
+    fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
+    let mount = state.join("build");
+    fs::create_dir(&mount).unwrap();
+    let run = state.join("runs/run-cpu");
+    let record = run.join("record.json");
+    let request = run.join("native-request.json");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        &request,
+        json!({"record_path":record, "prompt":"Fixture writer", "card":card,
+        "record":{"run_id":"run-cpu","role":"implement","run_kind":"native-codex",
+            "status":"running","started":2,"repo":state,
+            "item_key":card["item_key"],"item_keys":card["item_keys"]}})
+        .to_string(),
+    )
+    .unwrap();
+    let output = Command::new(binary::spawnd_env::spawnd_binary())
+        .env_clear()
+        .env("HOME", &state)
+        .env("PLANGRAPH_PROC_ROOT", proc)
+        .env("PLANGRAPH_BUILD_MOUNTS", &mount)
+        .env("PG_TEST_BUILD_MOUNT", &mount)
+        .arg("native-writer")
+        .arg(&request)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let refused = pg_spawnd::record_file::read_json(&record).unwrap();
+    assert_eq!(refused["status"], "refused", "{refused}");
+    assert!(refused["ended"].is_number(), "{refused}");
+    assert_eq!(
+        refused["writer_status_path"], card["writer_status_path"],
+        "{refused}"
+    );
+    assert!(refused["cargo_build"].is_null(), "{refused}");
+
+    queued["status"] = json!("completed");
+    queued["ended"] = refused["ended"].clone();
+    queued["child_run_id"] = refused["run_id"].clone();
+    lifecycle::publish(&state, &queue_path, &queued).unwrap();
+    feeder.write("runs.json", json!({"runs":[queued, refused]}).to_string());
+    for claim in ["held-11", "held-22"] {
+        fs::remove_file(feeder.at(claim)).unwrap();
+    }
+    let (_, retry) = feeder.feed(r#"{"run_id":"run-retry","status":"running"}"#, FIXED_FACTS);
+    assert_eq!(retry["decision"], "spawned", "{retry}");
+    assert_eq!(retry["item_key"], card["item_key"], "{retry}");
+    let writes = feeder.rows("backoff-writes");
+    let settled: Vec<_> = writes.iter().filter(|row| row["op"] == "settle").collect();
+    assert_eq!(settled.len(), 2, "{writes:?}");
+    for row in settled {
+        assert_eq!(row["attempt"], writes[0]["attempt"], "{row}");
+        assert_eq!(row["outcome"], "capacity", "{row}");
+        assert_eq!(row["reason"], refused["reason"], "{row}");
+    }
+    assert_eq!(writes[4]["op"], "reserve", "{writes:?}");
+    assert_ne!(writes[4]["attempt"], writes[0]["attempt"], "{writes:?}");
 }
 
 /// The verb as the Python launch boundary calls it: JSON on stdin, the card to register on stdout.
@@ -41,7 +136,16 @@ fn lane_admit_with(
     card: Value,
     configure: impl FnOnce(&mut Command),
 ) -> Result<Value, String> {
-    let checkout = card
+    lane_request_with(state, json!({"prompt":prompt,"card":card}), configure)
+}
+
+/// Submit a lane check or registration to the actual command.
+fn lane_request_with(
+    state: &Path,
+    request: Value,
+    configure: impl FnOnce(&mut Command),
+) -> Result<Value, String> {
+    let checkout = request["card"]
         .get("repo")
         .is_none()
         .then(pg_worker_core::git_test_support::main_checkout);
@@ -61,14 +165,23 @@ fn lane_admit_with(
         .stdin
         .take()
         .unwrap()
-        .write_all(json!({"prompt":prompt,"card":card}).to_string().as_bytes())
+        .write_all(request.to_string().as_bytes())
         .unwrap();
     let output = child.wait_with_output().unwrap();
     if output.status.success() {
         Ok(serde_json::from_slice(&output.stdout).unwrap())
     } else {
-        assert_eq!(output.status.code(), Some(2));
-        Err(String::from_utf8(output.stderr).unwrap().trim().to_owned())
+        let error = String::from_utf8(output.stderr).unwrap().trim().to_owned();
+        if error
+            .lines()
+            .last()
+            .is_some_and(|line| line.starts_with("no_writer_place:"))
+        {
+            assert_eq!(output.status.code(), Some(3));
+        } else {
+            assert_eq!(output.status.code(), Some(2));
+        }
+        Err(error)
     }
 }
 
@@ -76,6 +189,37 @@ fn lane_admit_with(
 mod claim;
 #[path = "lane_admit/keeper.rs"]
 mod keeper;
+#[path = "lane_admit/registration.rs"]
+#[cfg(target_os = "linux")]
+mod registration;
+
+/// Refuse an unassigned launch even when the launching process has its own item.
+#[test]
+fn an_inherited_item_cannot_assign_a_native_writer() {
+    let state = tempfile::tempdir().unwrap();
+    let admit = |prompt, card| {
+        lane_admit_with(state.path(), prompt, card, |command| {
+            command.env("PLANGRAPH_SPAWN_ITEM", "demo:INHERITED");
+        })
+    };
+    let error = admit("A brief without an item statement", json!({})).unwrap_err();
+    assert_eq!(
+        error,
+        "native writer requires at least one plan item in the card or brief"
+    );
+    assert_eq!(fs::read_dir(state.path()).unwrap().count(), 0);
+
+    let from_brief = admit("### demo:BRIEF | fixture", json!({})).unwrap();
+    assert_eq!(from_brief["item_keys"], json!(["demo:BRIEF"]));
+    assert_eq!(from_brief["item_key"], "demo:BRIEF");
+    let from_card = admit(
+        "A brief without an item statement",
+        json!({"item":"demo:CARD"}),
+    )
+    .unwrap();
+    assert_eq!(from_card["item_keys"], json!(["demo:CARD"]));
+    assert!(pg_spawnd::lane_guard::record_keys(&from_card).contains("demo:CARD"));
+}
 
 /// What the spawner and the supervisor publish for an admitted launch: the record the production
 /// `annotate_item` writes from the card, then the mark and the saved brief the supervisor adds.
@@ -251,20 +395,27 @@ fn native_spawn_with(state: &Path, prompt: &str, card: &Value, options: Value) -
         .args(["-c", r#"
 import asyncio, json, os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from plangraph.routing_errors import SpawnRefused
 from plangraph.spawner import overflow
 from plangraph.spawner.service import SpawnService
 service = SpawnService(state=Path(os.environ['STATE']))
 card, options = json.loads(os.environ['CARD']), dict(json.loads(os.environ['OPTIONS']), prompt=os.environ['PROMPT'])
 real = overflow.lane_admit
+probe = AsyncMock(returncode=0)
+probe.communicate.return_value = (b'{"tool_path":"fixture","resolved_tools":{},"sandbox_ok":true}', b'')
 class Admitted(Exception):
     pass
-def stop_after_admission(*args):
-    raise Admitted(json.dumps(real(*args)))
+def stop_after_admission(*args, **kwargs):
+    raise Admitted(json.dumps(real(*args, **kwargs)))
+async def inline(function, *args, **kwargs):
+    return function(*args, **kwargs)
 try:
     with patch('plangraph.fleet_snapshot._projection_binary', return_value=os.environ['NATIVE_BINARY']), \
          patch.object(overflow, 'native_repo', return_value=Path('/')), \
+         patch.object(overflow, 'native_writer_profile', return_value={'writer_places': 1}), \
+         patch('asyncio.to_thread', inline), \
+         patch('asyncio.create_subprocess_exec', return_value=probe), \
          patch.object(overflow, 'lane_admit', stop_after_admission):
         asyncio.run(overflow.native_spawn(service, card, options))
 except Admitted as exc:
@@ -416,7 +567,7 @@ fn open_queue(state: &Path, prompt: &str, card: &Value, options: Value) -> Strin
         .args(["-c", r#"
 import json, os
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from plangraph.routing_errors import SpawnRefused
 from plangraph.spawner import overflow, seat_spawn
 from plangraph.spawner.service import SpawnService

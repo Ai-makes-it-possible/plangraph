@@ -1,127 +1,104 @@
-import { useEffect, useState } from "react"
-import { Trend } from "@/components/Trend"
+import { useEffect, useMemo, useState } from "react"
+import type { AgentsFile } from "@/data/agents"
+import { projectName, type GroupsFile } from "@/data/groups"
 import { loadFile, type Loaded } from "@/data/load"
-import { chartRows, DAY, DIMENSIONS, HOUR, options, readTelemetry, telemetryCsv, utcDay, utcRow, type Chart, type Filters, type TrendRow } from "@/data/telemetry"
-import { duration, secondsSince } from "@/lib/format"
+import { DAY, readTelemetry } from "@/data/telemetry"
 import { useNow } from "@/lib/useNow"
+import { useFormats } from "@/lib/locale"
+import { usePageOptions } from "@/lib/usePageOptions"
+import { pageRange, SPANS, telemetryView, utcInput, type Track } from "@/model/telemetryView"
 import { Note } from "@/shell/Note"
-
-const EMPTY_FILTERS: Filters = { project: "", computer: "", model: "" }
-const names = { project: "Project", computer: "Computer", model: "Model" }
-const daySpans = [[1, "Today"], [7, "7 days"], [30, "30 days"]] as const
+import { PageTitle } from "@/shell/PageTitle"
+import { diskDetails, historyRange, resourceCharts } from "@/model/telemetryResources"
+import { useResourceHistory } from "@/data/resourceHistory"
+import { hasPicture, TelemetryCard } from "./TelemetryCard"
+import { TelemetryDates, TelemetryFilters, TelemetrySpans } from "./TelemetryControls"
 
 /** Fetch the release's bounded telemetry only on entry to this route. */
-export function TelemetryPage() {
+export function TelemetryPage({ groups, agents }: { groups: GroupsFile; agents?: AgentsFile }) {
   const [file, setFile] = useState<Loaded<ReturnType<typeof readTelemetry>>>()
-  useEffect(() => {
-    void loadFile("./telemetry.json", readTelemetry).then(setFile)
-  }, [])
-  const [days, setDays] = useState(7)
-  const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS)
+  const [hidden, setHidden] = useState<Record<string, boolean>>({})
+  const { options, setOptions } = usePageOptions()
+  const { number } = useFormats()
   const now = useNow()
+  useEffect(() => { void loadFile("./telemetry.json", readTelemetry).then(setFile) }, [])
+  const span = SPANS.find(([id]) => id === options.get("range"))?.[0] ?? "7"
+  const by = options.get("group")
+  const grouping = by === "computer" || by === "project" ? by : "kind"
+  const project = options.get("project") ?? ""
+  const computer = options.get("computer") ?? ""
+  const model = options.get("model") ?? ""
+  const from = options.get("from") ?? undefined
+  const to = options.get("to") ?? undefined
+  const data = file?.ok ? file.data : null
+  const selected = data && pageRange(data.charts, data.today, span, from, to)
+  const wantsHistory = !!(selected && (span === "1" || (span === "own" && selected.to > selected.from && selected.to - selected.from <= DAY &&
+    selected.to > data.today - DAY && selected.from < data.today + DAY)))
+  const historyFile = useResourceHistory(wantsHistory)
+  const history = historyFile?.ok ? historyFile.data : undefined
+  const measured = useMemo(() => {
+    if (!data) return null
+    const bounds = historyRange(history)
+    const range = span === "1" && bounds && bounds.to > data.today ? bounds : pageRange(data.charts, data.today, span, from, to)
+    const charts = resourceCharts(data.charts, history, range, wantsHistory && !!historyFile)
+    const view = telemetryView(charts, { project, computer, model }, grouping, range, data.today,
+      (series) => diskDetails(agents, history, series))
+    return { range, view }
+  }, [data, project, computer, model, grouping, span, from, to, wantsHistory, history, historyFile, agents])
+
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4 p-3 sm:p-5">
-      <h1 className="text-xl font-semibold">Telemetry</h1>
+    <div className="mx-auto grid w-full max-w-7xl gap-3 p-3 sm:p-4">
+      <PageTitle controls={<TelemetrySpans value={span} select={(value) => setOptions({ range: value })} />}>Telemetry</PageTitle>
       {!file && <Note>Loading telemetry…</Note>}
       {file && !file.ok && <Note>Telemetry is not measured yet. The publication could not be read.</Note>}
-      {file?.ok && (
+      {span === "own" && measured && <TelemetryDates from={from ?? utcInput(measured.range.from)}
+        to={to ?? utcInput(measured.range.to)} change={setOptions} />}
+      {(data || project || computer || model) && (
+        <TelemetryFilters charts={data?.charts ?? []} grouping={grouping} filters={{ project, computer, model }} select={setOptions} />
+      )}
+      {data && measured && (
         <>
-          <div className="flex flex-wrap gap-x-4 gap-y-2">
-            <Picker label="Span" value={String(days)} choices={daySpans.map(([n, label]) => [String(n), label])} select={(value) => setDays(Number(value))} />
-            {DIMENSIONS.map((key) => {
-              const choices = options(file.data.charts, key)
-              return choices.length > 0 && (
-                <Picker key={key} label={names[key]} value={filters[key]} choices={[["", "All"], ...choices.map((value): [string, string] => [value, value])]} select={(value) => setFilters({ ...filters, [key]: value })} />
-              )
-            })}
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {utcDay(file.data.today - (days - 1) * DAY)} through {utcDay(file.data.today)} UTC
-          </p>
-          {file.data.charts.map((chart) => (
-            <Measurement key={chart.id} chart={chart} filters={filters} days={days} today={file.data.today} now={now} />
-          ))}
+          {!(measured.range.from < measured.range.to) ? <p className="text-sm text-warn">Enter a start and an end after it.</p> : (
+            <>
+              {measured.view.sections.map(([name, cards]) => {
+                const ordered = cards.filter(({ chart }) => chart.id !== "disk").concat(cards.filter(({ chart }) => chart.id === "disk"))
+                const compact = ordered.filter((entry) => !hasPicture(entry))
+                const plotted = ordered.filter(hasPicture)
+                const render = (entry: typeof cards[number]) => {
+                  const key = (id: Track["id"]) => JSON.stringify([entry.chart.id, id])
+                  return <TelemetryCard key={entry.chart.id} {...{ entry, now, grouping }} range={measured.range} today={data.today}
+                    publishedAt={data.generatedAt} shown={(id) => !hidden[key(id)]}
+                    toggle={(id) => setHidden((prior) => ({ ...prior, [key(id)]: !prior[key(id)] }))} />
+                }
+                return (
+                  <section key={name} className="grid min-w-0 gap-2">
+                    {grouping !== "kind" && <h2 className="text-base font-semibold wrap-anywhere">
+                      {grouping === "computer" ? name || "All computers" : name ? projectName(groups, name) : "Not per project"}
+                    </h2>}
+                    {compact.length > 0 && <div className="grid min-w-0 items-start gap-3 min-[700px]:grid-cols-3">{compact.map(render)}</div>}
+                    {plotted.length > 0 && <div className="grid min-w-0 gap-3 min-[1100px]:grid-cols-2">{plotted.map(render)}</div>}
+                  </section>
+                )
+              })}
+              {!!measured.view.empty.length && (
+                <details className="rounded-xl border bg-card">
+                  <summary className="disclosure min-h-10 cursor-pointer px-3 py-2 text-sm font-medium text-warn">
+                    {number(measured.view.empty.length)} {measured.view.empty.length === 1 ? "chart" : "charts"} without data
+                  </summary>
+                  <div className="divide-y border-t">
+                    {measured.view.empty.map(({ chart, reason }) => (
+                      <section key={chart.id} aria-label={chart.title} className="px-3 py-2 text-sm">
+                        <h2 className="font-medium">{chart.title}</h2>
+                        <p className="text-muted-foreground">{reason}</p>
+                      </section>
+                    ))}
+                  </div>
+                </details>
+              )}
+            </>
+          )}
         </>
       )}
     </div>
-  )
-}
-
-/** Use native selects for readable, keyboard-friendly filters at every width. */
-function Picker({ label, value, choices, select }: {
-  label: string; value: string; choices: readonly (readonly [string, string])[]; select: (value: string) => void;
-}) {
-  return (
-    <label className="flex min-w-0 max-w-full flex-col gap-1 text-xs font-medium">
-      {label}
-      <select className="h-10 min-w-0 max-w-full rounded-md border bg-card px-2 text-sm" value={value} onChange={(event) => select(event.target.value)}>
-        {choices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
-      </select>
-    </label>
-  )
-}
-
-/** Expose source coverage, a colour-independent trend and the exact values behind it. */
-function Measurement({ chart, filters, days, today, now }: {
-  chart: Chart; filters: Filters; days: number; today: number; now: number;
-}) {
-  const rows = chartRows(chart, filters, today - (days - 1) * DAY, today)
-  const hasData = rows.some((row) => row.value !== null)
-  // A named source failure takes the place of an empty chart and its empty table.
-  const blank = !hasData && chart.reason !== null
-  const age = chart.through === null ? null : secondsSince(new Date(chart.through * 1000).toISOString(), now)
-  const labels = [...new Set(rows.map((row) => row.label))]
-  const unsupported = DIMENSIONS.filter((key) => filters[key] && !chart.series.some((series) => series[key] !== null))
-  return (
-    <section aria-labelledby={`chart-${chart.id}`} className="grid min-w-0 gap-2 rounded-lg border bg-card p-3">
-      <h2 id={`chart-${chart.id}`} className="font-semibold">{chart.title} <span className="text-xs font-normal text-muted-foreground">· {chart.unit}</span></h2>
-      <p className="text-xs text-muted-foreground">{chart.source} · {age === null ? "Source age unknown" : `Last observation ${duration(age)} ago`}</p>
-      {chart.reason && <p className="rounded border border-dashed p-2 text-sm font-medium">{chart.reason}</p>}
-      <p className="text-sm text-muted-foreground">{!hasData && !blank && <strong>No data in this span. </strong>}{chart.missing}</p>
-      {unsupported.length > 0 && <p className="text-xs text-muted-foreground">No {unsupported.map((key) => names[key].toLowerCase()).join(", ")} breakdown for this source.</p>}
-      {hasData && labels.map((label) => {
-        const points = rows.filter((row) => row.label === label)
-        const values = chart.step === HOUR
-          ? points.map((point) => point.value)
-          : Array.from({ length: days }, (_, index) => points.find((point) => Math.max(point.at, today - (days - 1) * DAY) === today - (days - 1 - index) * DAY)?.value ?? null)
-        return (
-          <div key={label} className="grid gap-1">
-            {label && <p className="text-xs font-medium">{label}</p>}
-            <Trend label={label ? `${chart.title} · ${label}` : chart.title} values={values} />
-          </div>
-        )
-      })}
-      {!blank && (
-        <>
-          <details>
-            <summary className="flex h-10 min-w-10 cursor-pointer items-center text-sm font-medium">Data table</summary>
-            <Table rows={rows} step={chart.step} />
-          </details>
-          <a className="flex h-10 w-fit items-center rounded-md border px-3 text-sm font-medium" download={`telemetry-${chart.id}.csv`} href={`data:text/csv;charset=utf-8,${encodeURIComponent(telemetryCsv(rows, chart.step))}`}>Download CSV</a>
-        </>
-      )}
-    </section>
-  )
-}
-
-/** Report real zeros, missing points and sample counts as separate values in the table. */
-function Table({ rows, step }: { rows: TrendRow[]; step: number }) {
-  const formatted = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 })
-  return (
-    <table className="w-full table-fixed text-left text-xs">
-      <thead><tr><th className="w-1/2">{step === HOUR ? "UTC hour" : "UTC date"}</th><th>Value</th><th>Samples</th></tr></thead>
-      <tbody className="divide-y">
-        {rows.map(({ at, until, label, value, samples }) => (
-          <tr key={`${label}-${at}`}>
-            <th scope="row" className="py-1 pr-2 font-normal">
-              {utcRow(at, step)}{until !== null && ` to ${utcDay(until - DAY)}`}
-              {label && <span className="block text-muted-foreground">{label}</span>}
-            </th>
-            <td className="break-words pr-1">{value === null ? "Missing" : formatted.format(value)}</td>
-            <td>{samples || "—"}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   )
 }

@@ -8,6 +8,8 @@ mod trailer_tests;
 #[path = "finish_fixture.rs"]
 mod repository_fixture;
 use repository_fixture::*;
+#[path = "finish_keeper_tests.rs"]
+mod keeper_tests;
 
 struct Fake {
     calls: Vec<Vec<String>>,

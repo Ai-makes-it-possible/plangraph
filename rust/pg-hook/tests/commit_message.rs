@@ -1,5 +1,7 @@
 #![cfg(unix)]
-use std::path::Path;
+#[path = "../../test_support/cargo_manifest.rs"]
+mod cargo_manifest;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 
 /// Isolate the fixture from the managed writer invoking its test suite.
@@ -26,6 +28,7 @@ fn git(root: &Path, args: &[&str]) -> Output {
     fixture_git(root).args(args).output().unwrap()
 }
 
+/// Install the real hook and validator in an isolated repository for this test run.
 fn repo() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     assert!(git(dir.path(), &["init", "-b", "main"]).status.success());
@@ -33,9 +36,12 @@ fn repo() -> tempfile::TempDir {
     std::fs::create_dir(&tools).unwrap();
     let hooks = tools.join("hooks");
     std::fs::create_dir(&hooks).unwrap();
+    let hook = std::env::var_os("NEXTEST_BIN_EXE_commit-msg")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env!("CARGO_BIN_EXE_commit-msg")));
     pg_worker_core::executable_test_support::write_ready_executable(
         hooks.join("commit-msg"),
-        std::fs::read(env!("CARGO_BIN_EXE_commit-msg")).unwrap(),
+        std::fs::read(hook).unwrap(),
     );
     assert!(git(
         dir.path(),
@@ -43,11 +49,10 @@ fn repo() -> tempfile::TempDir {
     )
     .status
     .success());
-    std::fs::copy(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tools/ci_commit_gate.py"),
-        tools.join("ci_commit_gate.py"),
-    )
-    .unwrap();
+    let validator =
+        std::fs::read(cargo_manifest::manifest_dir().join("../../tools/ci_commit_gate.py"))
+            .unwrap();
+    std::fs::write(tools.join("ci_commit_gate.py"), validator).unwrap();
     dir
 }
 
@@ -608,6 +613,43 @@ fn writer_commits_refuse_staged_whitespace_and_unassigned_items() {
     assert!(String::from_utf8_lossy(&outside.stderr).contains("Plan-Item outside writer brief"));
     let accepted = attempt("ASSIGNED");
     assert!(accepted.status.success(), "{accepted:?}");
+}
+
+/// A rejected commit leaves its diagnostic, and a successful retry clears it.
+#[test]
+fn writer_hook_records_refusal_and_clears_it_on_success() {
+    let dir = repo();
+    let root = dir.path();
+    assert!(git(
+        root,
+        &["commit", "--allow-empty", "-qm", "base\n\nWriter: codex"]
+    )
+    .status
+    .success());
+    let receipt = root.join("refusal.json");
+    let attempt = |message: &str| {
+        pg_worker_core::git_test_support::command(root)
+            .args(["commit", "--allow-empty", "-m", message])
+            .env("PG_WRITER_PLAN_ITEMS", "[\"plangraph:ASSIGNED\"]")
+            .env(pg_worker_core::writer_publish::COMMIT_REFUSAL, &receipt)
+            .output()
+            .unwrap()
+    };
+    for (message, reason) in [
+        ("fixture\n\nWriter: codex", "missing Plan-Item trailer"),
+        (
+            "fixture\n\nWriter: codex\nPlan-Item: plangraph:OTHER",
+            "Plan-Item outside writer brief",
+        ),
+    ] {
+        let out = attempt(message);
+        assert!(!out.status.success(), "{out:?}");
+        let text: String = serde_json::from_slice(&std::fs::read(&receipt).unwrap()).unwrap();
+        assert!(text.contains(reason), "{text}");
+    }
+    let out = attempt("fixture\n\nWriter: codex\nPlan-Item: plangraph:ASSIGNED");
+    assert!(out.status.success(), "{out:?}");
+    assert!(!receipt.exists());
 }
 
 /// The writer's commit goes through the same range validators and staged formatter.

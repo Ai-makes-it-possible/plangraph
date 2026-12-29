@@ -106,3 +106,146 @@ fn compact_reports_pending_orders_when_the_generation_write_fails() {
     assert!(context.contains("Now state"), "{context}");
     assert!(context.contains(ready), "{context}");
 }
+
+/// Near-window reminders fire once, and recovery reports the pre-summary freshness.
+#[test]
+fn coordinator_checks_handoff_before_each_summary() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(epoch()));
+    let state = fixture.path().join("state.md");
+    let post = |fill| fixture.call("PostToolUse", "", json!({"fill":fill,"count":0}));
+    let pre = || fixture.call("PreCompact", "auto", Value::Null);
+    let recover = || {
+        fixture
+            .call("SessionStart", "compact", Value::Null)
+            .unwrap()
+    };
+
+    assert!(post(152999).is_none());
+    assert!(post(153000).unwrap().contains(state.to_str().unwrap()));
+    assert!(post(170000).is_none());
+    fs::write(&state, "## Now\nFirst order\n").unwrap();
+    assert!(pre().is_none());
+    let fresh = recover();
+    assert!(fresh.starts_with("After compaction, first read"), "{fresh}");
+    assert!(fresh.contains("First order"));
+    assert!(!fresh.contains("out of date"));
+
+    assert!(post(153000).unwrap().contains("state.md"));
+    assert!(pre().is_none());
+    fs::write(&state, "## Now\n \n").unwrap();
+    let stale = recover();
+    assert!(stale.starts_with("Handoff out of date"), "{stale}");
+    assert!(stale.contains("before any other work"));
+    assert!(stale.contains("Now section is empty"));
+    fs::write(&state, "## History\nold\n").unwrap();
+    assert!(recover().contains("Now section is missing"));
+}
+
+/// Both large sources fit the serialized output budget, including JSON escapes.
+#[test]
+fn coordinator_recovery_bounds_the_whole_hook_response() {
+    let fixture = Fixture::new();
+    fixture.launch(json!(1));
+    fs::write(
+        fixture.path().join("brief.md"),
+        format!("Brief order\n{}", "x".repeat(14000)),
+    )
+    .unwrap();
+    fs::write(
+        fixture.path().join("state.md"),
+        format!("## Now\nNow order\n{}", "\"\\\t".repeat(5000)),
+    )
+    .unwrap();
+    let wire = fixture.wire("SessionStart", "compact", Value::Null);
+    assert!(wire.len() < 10000, "{} bytes", wire.len());
+    let response: Value = serde_json::from_slice(&wire).unwrap();
+    let context = response["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(context.contains("Brief order") && context.contains("Now order"));
+    assert_eq!(context.matches("[truncated]").count(), 2);
+    fs::write(
+        fixture.path().join("state.md"),
+        format!("## History\n{}\n## Now\nLate order\n", "x".repeat(65536)),
+    )
+    .unwrap();
+    let late = fixture
+        .call("SessionStart", "compact", Value::Null)
+        .unwrap();
+    assert!(late.contains("Now heading not found in the first 64 KiB"));
+    assert!(late.contains("state.md"));
+}
+
+/// Check the fifth boundary and successor reset through the real hook.
+#[test]
+fn coordinator_orders_handover_on_the_fifth_summary_and_resets_for_the_successor() {
+    const ASSISTANT: &str = concat!(
+        r#"{"type":"assistant","message":{"usage":{"input_tokens":10000}}}"#,
+        "\n"
+    );
+    const BOUNDARY: &str = concat!(r#"{"type":"system","subtype":"compact_boundary"}"#, "\n");
+    let mut fixture = Fixture::new();
+    // CI and the fleet test runner supply the real reader. Standalone hook tests
+    // can still exercise the hook wire protocol without another Cargo package.
+    if let Some(reader) = std::env::var_os("PLANGRAPH_TEST_FLEET_SPAWND") {
+        fixture.reader = reader.into();
+    }
+    fixture.launch(json!(epoch()));
+    fs::write(fixture.transcript(), ASSISTANT).unwrap();
+    let mut transcript = fs::OpenOptions::new()
+        .append(true)
+        .open(fixture.transcript())
+        .unwrap();
+    let post = |fixture: &Fixture, count| {
+        fixture.call(
+            "PostToolUse",
+            "",
+            json!({
+                "fill": 10000, "count": count, "cursor": {"count": count}
+            }),
+        )
+    };
+    for count in 1..=5 {
+        assert!(fixture.call("PreCompact", "auto", Value::Null).is_none());
+        write!(transcript, "{BOUNDARY}{ASSISTANT}").unwrap();
+        assert!(fixture
+            .call("SessionStart", "compact", Value::Null)
+            .is_some());
+        let result = post(&fixture, count);
+        if count < 5 {
+            assert!(result.is_none(), "{result:?}");
+        } else {
+            let handoff = result.unwrap();
+            assert!(handoff.starts_with("HANDOFF-NOW 5 compactions (limit 5)"));
+            let command = handoff
+                .split_once("passes, run `")
+                .unwrap()
+                .1
+                .split('`')
+                .next()
+                .unwrap();
+            let argv = shlex::split(command).unwrap();
+            assert_eq!(argv.len(), 4);
+            assert_eq!(argv[0], "python3");
+            assert!(std::path::Path::new(&argv[1]).is_absolute());
+            assert!(argv[1].ends_with("/context_guard.py"));
+            assert_eq!(argv[2..], ["ready", "<handoff-path>"]);
+        }
+    }
+
+    fixture.sid = "successor";
+    fixture.record = fixture.path().join("successor-launch.json");
+    fs::write(
+        fixture.path().join("successor.json"),
+        json!({"off": true, "handoff": 180000, "hard": 220000, "compaction_record": fixture.record}).to_string(),
+    ).unwrap();
+    fixture.launch(json!(epoch()));
+    fs::write(fixture.transcript(), ASSISTANT).unwrap();
+    assert!(post(&fixture, 0).is_none());
+    for (sid, count) in [("fixture", 5), ("successor", 0)] {
+        let path = fixture.path().join(format!("{sid}.compaction-scan.json"));
+        let cursor: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(cursor["count"], count);
+    }
+}

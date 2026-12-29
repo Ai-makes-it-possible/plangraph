@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use super::lane_request_with;
 use super::{binary, lane_admit_with};
 use pg_worker_core::git_test_support::{command, main_checkout};
 use serde_json::{json, Value};
@@ -16,8 +18,9 @@ fn keeper_admit(answer: &str, card: Value) -> Result<Value, String> {
         state.path(),
         "curl",
         r#"#!/bin/sh
-        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         IFS= read -r header || exit 91
+        cat >/dev/null
+        for arg do case "$arg" in *fixture-token*) exit 90;; esac; done
         test "$header" = 'header = "Authorization: Bearer fixture-token"' || exit 92
         printf '%s' "$FIXTURE_KEEPER_REPLY"
         "#,
@@ -83,6 +86,144 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
     assert!(keeper_admit(answer, json!({"claim_epochs":[3]}))
         .unwrap_err()
         .contains("claim_epochs must be"));
+}
+
+/// A slow claim leaves another batch free to register, with one claim for its concurrent callers.
+#[cfg(target_os = "linux")]
+#[test]
+fn slow_claim_and_replayed_callers_share_the_last_place() {
+    use pg_worker_core::{executable_test_support::write_ready_script, run::chain_record};
+    use std::time::{Duration, Instant};
+
+    let state = tempfile::tempdir().unwrap();
+    let repo = main_checkout();
+    let origin = "git@example.invalid:fixture/repo.git";
+    assert!(command(repo.path())
+        .args(["remote", "add", "origin", origin])
+        .status()
+        .unwrap()
+        .success());
+    let base = command(repo.path())
+        .args(["rev-parse", "HEAD"])
+        .output()
+        .unwrap();
+    let base = std::str::from_utf8(&base.stdout).unwrap().trim();
+    let token = state.path().join("token");
+    fs::write(&token, "fixture-token").unwrap();
+    write_ready_script(
+        state.path(),
+        "curl",
+        r#"#!/bin/sh
+for last do :; done
+case "$last" in
+  */v1/show) printf '%s' '{"work_exists":{"lanes":[]}}' ;;
+  */v1/snapshot) printf '%s' "$FIXTURE_SNAPSHOT" ;;
+  *) exit 93 ;;
+esac
+"#,
+    );
+    write_ready_script(
+        state.path(),
+        "pg",
+        r#"#!/bin/sh
+case "$1" in
+  whoami) printf '%s' '{"name":"fixture-holder"}' ;;
+  claim-batch)
+    printf '%s\n' "$3" >> "$FIXTURE_STATE/claims"
+    if [ "$3" = demo:SLOW ]; then
+      touch "$FIXTURE_STATE/slow-entered"
+      until [ -f "$FIXTURE_STATE/slow-resume" ]; do sleep 0.05; done
+    fi
+    printf '{"results":[{"key":"%s","epoch":3,"lease_until":"2099-01-01T00:00:00Z"}]}' "$3"
+    ;;
+  release)
+    test "$PG_EPOCH" = 3 || exit 91
+    printf '%s\n' "$3" >> "$FIXTURE_STATE/releases"
+    printf '{}'
+    ;;
+  *) exit 99 ;;
+esac
+"#,
+    );
+    let rows = ["demo:SLOW", "demo:FAST"].map(|key| {
+        json!({
+            "key":key, "state":"claimed", "epoch":3, "claimed_by":"fixture-holder",
+            "lease_until":"2099-01-01T00:00:00Z", "updated_at":"2026-12-26T11:20:30Z",
+        })
+    });
+    let snapshot = json!({"items":rows});
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = std::env::join_paths(
+        std::iter::once(state.path().to_owned()).chain(std::env::split_paths(&path)),
+    )
+    .unwrap();
+    let launch = |run, batch, item| {
+        let request = json!({"prompt":format!("Plan item: demo:{item}"),
+            "card":{"repo":repo.path(),"batch_id":batch,"push_ref":format!("refs/heads/lane/{batch}"),
+                "batch_steps":{"repo":"fixture/repo","base":base,"origin":origin}},
+            "launch":{"places":1,"admission_until":super::local_cutoff(180.0),"record":{"run_id":run,"run_kind":"native-codex",
+                "role":"implement","status":"running","repo":repo.path()}}});
+        lane_request_with(state.path(), request, |cmd| {
+            cmd.env("PATH", &paths)
+                .env("PG_URL", "http://127.0.0.1")
+                .env("PG_TOKEN_FILE", &token)
+                .env("FIXTURE_STATE", state.path())
+                .env("FIXTURE_SNAPSHOT", snapshot.to_string());
+        })
+    };
+    // Resolve the checkout's CLI before measuring how long either launch waits on Keeper.
+    let _ = binary::spawnd();
+    std::thread::scope(|scope| {
+        let slow = scope.spawn(|| launch("run-slow", "slow", "SLOW"));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !state.path().join("slow-entered").exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let entered = state.path().join("slow-entered").exists();
+        let first = scope.spawn(|| launch("run-fast", "fast", "FAST"));
+        let second = scope.spawn(|| launch("run-fast", "fast", "FAST"));
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !(first.is_finished() && second.is_finished()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let fast_finished = first.is_finished() && second.is_finished();
+        fs::write(state.path().join("slow-resume"), "").unwrap();
+        assert!(
+            entered && fast_finished,
+            "fast launches waited on the slow Keeper request"
+        );
+        let first = first.join().unwrap().unwrap();
+        let second = second.join().unwrap().unwrap();
+        assert_eq!(first["registration"][0], second["registration"][0]);
+        assert_ne!(first["registration"][1], second["registration"][1]);
+        let refused = slow.join().unwrap().unwrap_err();
+        assert!(refused.starts_with("no_writer_place:"), "{refused}");
+        assert!(!refused.contains("claim release failed"), "{refused}");
+    });
+    assert_eq!(
+        fs::read_to_string(state.path().join("claims")).unwrap(),
+        "demo:SLOW\ndemo:FAST\n"
+    );
+    assert_eq!(
+        fs::read_to_string(state.path().join("releases")).unwrap(),
+        "demo:SLOW\n"
+    );
+    assert!(!state.path().join("runs/run-slow/record.json").exists());
+    let released = chain_record::read::<chain_record::Admission>(state.path(), "run-slow")
+        .unwrap()
+        .unwrap();
+    assert_eq!(released.common.state, "released");
+    assert_eq!(
+        released.detail.launch_claimed.unwrap(),
+        ["demo:SLOW".into()].into()
+    );
+    assert_eq!(
+        pg_worker_core::run::lifecycle::page(state.path(), 0).unwrap()["rows"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
 }
 
 #[test]

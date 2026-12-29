@@ -27,7 +27,11 @@ pub mod diffscan;
 #[cfg(target_os = "linux")]
 mod disk_growth;
 pub mod disk_hygiene;
+#[cfg(target_os = "linux")]
+pub mod disk_hygiene_drive;
 pub mod disk_pressure;
+#[cfg(target_os = "linux")]
+pub mod disk_pressure_tick;
 pub mod disk_runtime;
 #[cfg(target_os = "linux")]
 pub mod disk_watermark;
@@ -42,6 +46,7 @@ pub mod finalize_promote;
 pub mod finalize_publish;
 pub mod fleet_alarm_delivery;
 pub mod fleet_cap_resolver;
+pub mod fleet_collect;
 pub mod fleet_foundation_tick;
 pub mod fleet_owner_lease;
 pub mod fleet_owner_store;
@@ -236,3 +241,5 @@ pub mod orphan_keepalives;
 pub mod automatic_reap;
 #[cfg(target_os = "linux")]
 pub mod ended_run_processes;
+#[cfg(target_os = "linux")]
+mod hand_writer_output;

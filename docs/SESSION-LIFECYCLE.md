@@ -204,9 +204,13 @@ reason=done|idle ram_freed_mb=<MemAvailable delta or unknown> handle=<id>` (`sto
 `stop-failed` carry `why=` or `error=` instead of the last fields). A line that cannot be
 appended makes the run exit 2.
 
-Ready and boot relaunches run `plangraph oversight handoff-check` before
-claiming the handoff or launching a successor. A refusal leaves the session
-and its retry eligibility intact.
+Ready and boot relaunches run `plangraph oversight handoff-check --session ID --role ROLE`
+before claiming the handoff. The check refuses unresolved friction belonging to the
+outgoing session or role and warns about foreign or unattributed friction. A refusal
+leaves the session and its retry eligibility intact. For ready relaunches, a live
+session of the same role with a higher counter or a start after the ready card
+blocks a duplicate successor. The ready step names older live peers and leaves
+them running.
 
 The context guard's `ready` step also runs `plangraph handoff-form check <handoff>`
 (`rust/plangraph-cli/src/handoff_form.rs`): exit 1 prints one reason per line and refuses

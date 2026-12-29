@@ -246,18 +246,19 @@ fn a_worker_restart_prompt_is_checked_against_the_worker_window() {
     }
 }
 
-/// An opted-in coordinator uses the policy window and binds both hooks to its launch.
+/// An opted-in coordinator uses the policy window and binds all three hooks to its launch.
 fn coordinator_uses_policy_and_installs_hooks() {
     let s = sandbox("plan", 180_000, 220_000);
     let file = "hosts.json";
     let mut policy = s.json(file);
     policy["worker_roles"] = json!(["writer", "plan"]);
-    policy["compacting_roles"]["plan"] = json!({"state_file": "orders.md"});
+    policy["compacting_roles"]["plan"] = json!({});
     s.write_json(file, policy);
     let (window, settings) = launched(&s, "plan");
     assert_eq!(window, "180000");
     assert_window(&settings, "180000", "180000", "220000");
     assert_eq!(settings["hooks"]["SessionStart"][0]["matcher"], "compact");
+    assert_eq!(settings["hooks"]["PreCompact"][0]["matcher"], "");
     assert!(settings["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
         .as_str()
         .unwrap()
@@ -270,9 +271,13 @@ fn coordinator_uses_policy_and_installs_hooks() {
     assert_eq!(record["session_id"], SID);
     assert_eq!(
         record["compaction_limits"],
-        json!({"max_compactions": 5, "max_age_s": 86400})
+        json!({"max_compactions": 5, "max_age_s": 86400, "handoff_update_percent": 85})
     );
-    assert_eq!(record["state_file"], json!(s.path("work/orders.md")));
+    let name = record["session_name"].as_str().unwrap();
+    assert_eq!(
+        record["state_file"],
+        json!(s.path(&format!("state/launch/sessions/{name}.handoff.md")))
+    );
 }
 
 /// Read the current epoch second, as serialized in launch records.
@@ -314,7 +319,11 @@ fn coordinator_launch_keeps_state_and_session_age() {
     let fallback = launch(&["--respawn", "--session", &name]);
     assert_eq!(fallback["state_file"], json!(s.path("work/policy.md")));
 
-    // A role-level respawn starts a new ID from the saved handoff.
+    let mut policy = s.json("hosts.json");
+    policy["compacting_roles"]["writer"]["state_file"] = json!("later-policy.md");
+    s.write_json("hosts.json", policy);
+
+    // A role-level respawn starts a new ID and retains the configured handoff path.
     let successor = "98765432-1234-1234-1234-123456789abc";
     let handoff = s.path("work/handoff.md");
     fs::write(&handoff, "# Fixture handoff\n").unwrap();

@@ -5,6 +5,7 @@ use std::{
     fs,
     io::{self, Read},
     path::Path,
+    time::UNIX_EPOCH,
 };
 
 const READ_LIMIT: u64 = 64 * 1024;
@@ -13,18 +14,23 @@ const SECTION_LIMIT: usize = 3800;
 const NAME_LIMIT: usize = 512;
 
 /// Name both sources before adding available text, so truncation cannot hide either file.
-pub(super) fn context(record: Option<&Value>) -> String {
+pub(super) fn context(record: Option<&Value>, fresh: Option<bool>) -> String {
     let Some(record) = record else {
         return "After compaction: launch record unavailable; cannot locate the brief or Now state file.".into();
     };
     let brief = record["prompt_file"].as_str();
     let state = record["state_file"].as_str();
+    let first = match fresh {
+        Some(true) => "After compaction, first read the handoff and its Now section before any other step.",
+        Some(false) => "Handoff out of date at compaction. First read it and its Now section, then complete it before any other work.",
+        None => "Handoff freshness unverified at compaction. First read it and its Now section, then complete it before any other work.",
+    };
     let mut text = format!(
-        "After compaction, recover your open orders. Brief: {}. Now state: {}.",
-        name(brief),
-        name(state)
+        "{first} Now state: {}. Brief: {}.",
+        name(state),
+        name(brief)
     );
-    for (label, path) in [("Brief", brief), ("Now", state)] {
+    for (label, path) in [("Now", state), ("Brief", brief)] {
         let Some(path) = path else {
             text.push_str(&format!("\n{label} file missing from the launch record."));
             continue;
@@ -37,6 +43,10 @@ pub(super) fn context(record: Option<&Value>) -> String {
                     Some(body.as_str())
                 };
                 if let Some(section) = section {
+                    if label == "Now" && section.trim().is_empty() && !clipped {
+                        text.push_str("\nNow section is empty.");
+                        continue;
+                    }
                     let excerpt = bounded(section, SECTION_LIMIT);
                     text.push_str(&format!("\n\n{label}\n{excerpt}"));
                     if excerpt.len() < section.len() || clipped && body.ends_with(section) {
@@ -45,7 +55,7 @@ pub(super) fn context(record: Option<&Value>) -> String {
                 } else if clipped {
                     text.push_str("\nNow heading not found in the first 64 KiB [truncated]. Read the state file for the rest.");
                 } else {
-                    text.push_str("\nNow heading unavailable in the state file.");
+                    text.push_str("\nNow section is missing from the handoff.");
                 }
             }
             Err(error) => text.push_str(&format!(
@@ -55,6 +65,41 @@ pub(super) fn context(record: Option<&Value>) -> String {
         }
     }
     text
+}
+
+/// Record the handoff's freshness at PreCompact and retain the previous summary boundary.
+pub(super) fn record_freshness(path: &Path, window: &Value, record: &Value) -> io::Result<()> {
+    let boundary = window["boundary_ns"]
+        .as_u64()
+        .or_else(|| window.as_str()?.split_once('-')?.0.parse().ok());
+    let since = boundary
+        .or_else(|| record["started_at_ms"].as_u64()?.checked_mul(1_000_000))
+        .or_else(|| record["started_at"].as_u64()?.checked_mul(1_000_000_000));
+    let modified = record["state_file"]
+        .as_str()
+        .and_then(|name| fs::metadata(name).ok())
+        .filter(fs::Metadata::is_file)
+        .and_then(|file| file.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    let fresh = since
+        .zip(modified)
+        .is_some_and(|(since, modified)| modified.as_nanos() > u128::from(since));
+    let snapshot = serde_json::json!({"boundary_ns": boundary, "fresh": fresh});
+    pg_worker_core::run::record_io::atomic_write_private(path, snapshot.to_string().as_bytes())
+}
+
+/// Name the existing handoff at the configured percentage of the worker compaction window.
+pub(super) fn update_notice(record: &Value, guard: &Value, fill: Option<u64>) -> Option<String> {
+    let window = u128::from(super::positive(&guard["handoff"])?);
+    let percent = u128::from(super::positive(
+        &record["compaction_limits"]["handoff_update_percent"],
+    )?);
+    let path = record["state_file"].as_str()?;
+    (u128::from(fill?) * 100 >= window * percent).then(|| {
+        format!(
+            "Before compaction, update your handoff now at {path:?}, including its Now section."
+        )
+    })
 }
 
 /// Read a bounded UTF-8 prefix without waiting on a non-regular file.

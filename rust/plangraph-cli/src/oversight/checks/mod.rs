@@ -33,6 +33,7 @@ mod feeder_schedule_tests;
 pub(super) mod feeder_shadow;
 #[cfg(test)]
 mod feeder_tests;
+mod fleet_projection;
 pub(super) mod friction;
 mod host_fleet_share;
 mod host_load;
@@ -65,10 +66,12 @@ mod sessions_tests;
 pub(super) mod sessions_waiting;
 #[cfg(test)]
 mod sessions_waiting_tests;
+mod telemetry;
 pub(super) mod units;
 #[cfg(test)]
 mod units_tests;
 mod waiting;
+mod wsl_interop;
 pub(super) use alpha::ID as ALPHA_ID;
 pub(super) use host_load::ID as HOST_LOAD_ID;
 
@@ -96,6 +99,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     "integration.unproven",
     "quota.runway",
     "keeper.health",
+    fleet_projection::ID,
     "oversight.stale",
     "oversight.unit",
     units::keeper_runner::ID,
@@ -113,6 +117,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     memory::ID,
     host_load::ID,
     host_fleet_share::ID,
+    wsl_interop::ID,
     ci_variables::ID,
     alpha::ID,
     retirement::ID,
@@ -128,6 +133,7 @@ pub(super) const CHECK_IDS: &[&str] = &[
     ci_waiting::ID,
     merged_open::ID,
     sessions_waiting::ID,
+    telemetry::ID,
 ];
 #[cfg(test)]
 pub(super) const META_IDS: &[&str] = &["oversight.blind"];
@@ -170,6 +176,7 @@ pub(super) struct Observation {
 pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
     match ctx.check.id.as_str() {
         friction::ID => friction::evaluate(ctx),
+        telemetry::ID => telemetry::evaluate(ctx),
         run_failures::ID => run_failures::evaluate(ctx),
         ready::ID => ready::evaluate(ctx),
         cargo_queue::ID => cargo_queue::evaluate(ctx),
@@ -177,6 +184,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         memory::ID => memory::evaluate(ctx),
         host_load::ID => host_load::evaluate(ctx),
         host_fleet_share::ID => host_fleet_share::evaluate(ctx),
+        wsl_interop::ID => wsl_interop::evaluate(ctx),
         ci_variables::ID => ci_variables::evaluate(ctx),
         alpha::ID => alpha::evaluate(ctx),
         retirement::ID => retirement::evaluate(ctx),
@@ -200,6 +208,7 @@ pub(super) fn evaluate(ctx: &Context<'_>) -> Result<Observation, String> {
         land_queue::ID => land_queue::evaluate(ctx),
         ci_waiting::ID => ci_waiting::evaluate(ctx),
         "keeper.health" => keeper::evaluate(ctx),
+        fleet_projection::ID => fleet_projection::evaluate(ctx),
         "quota.runway" => quota::evaluate(ctx),
         "session.silent" | "session.expected" | "session.ctx" => sessions::evaluate(ctx),
         "bus.unanswered" | "bus.spool" => bus::evaluate(ctx),
@@ -224,6 +233,7 @@ pub(super) fn known_absences<'a>(id: &str, data: &'a Value) -> Vec<&'a str> {
         feeder_shadow::ID => feeder_shadow::known_absences(data),
         "feeder.error" => feeder_error_absences(data),
         sessions_waiting::ID => sessions_waiting::absences(data),
+        telemetry::ID => telemetry::absences(data),
         _ => Vec::new(),
     }
 }

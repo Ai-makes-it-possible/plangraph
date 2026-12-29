@@ -1,4 +1,79 @@
 use super::*;
+
+/// Each blocking CLI door prints the durable refusal and still returns the JSON record.
+#[test]
+fn caller_sees_saved_failure_detail() {
+    let fleet = Fleet::new();
+    publish(
+        &fleet.state,
+        &json!({"run_id":RUN, "status":"failed", "ended":2,
+        "exit_code":8, "error":"base_stale: behind=57"}),
+    );
+    for args in [
+        vec!["wait", RUN],
+        vec!["result", RUN],
+        vec!["spawn", "--wait=1"],
+    ] {
+        let out = fleet
+            .command(spawnd_env::spawn_binary())
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(8), "{out:?}");
+        assert_eq!(
+            String::from_utf8_lossy(&out.stderr).trim(),
+            "base_stale: behind=57"
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap()["error"],
+            "base_stale: behind=57"
+        );
+    }
+}
+
+/// Blocking spawn keeps settled diagnostics separate from the JSON receipt.
+#[test]
+fn blocking_spawn_reports_only_failed_writer_diagnostics() {
+    let fleet = Fleet::new();
+    let failed = json!({
+        "run_id": RUN, "status": "failed", "ended": 2, "exit_code": 8,
+        "error": "base rejected Bearer fixture-value",
+    });
+    let completed = json!({
+        "run_id": "run-completed", "status": "completed", "ended": 2, "exit_code": 0,
+        "error": "stale diagnostic on a completed writer",
+    });
+    publish(&fleet.state, &failed);
+    publish(&fleet.state, &completed);
+
+    let failed_start = json!({"run_id": RUN, "status": "running"});
+    let completed_start = json!({"run_id": "run-completed", "status": "running"});
+    let diagnostic = "base rejected Bearer [REDACTED]\n";
+    for (admitted, expected, code, stderr) in [
+        (failed_start.clone(), failed.clone(), 8, diagnostic),
+        (
+            json!({"writers": [completed_start, failed_start]}),
+            json!({"writers": [completed, failed]}),
+            8,
+            diagnostic,
+        ),
+        (completed_start, completed, 0, ""),
+    ] {
+        let out = fleet
+            .command(spawnd_env::spawn_binary())
+            .env("FIXTURE_SPAWN_ENVELOPE", admitted.to_string())
+            .args(["spawn", "--wait=1"])
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(code), "{admitted}: {out:?}");
+        assert_eq!(
+            serde_json::from_slice::<Value>(&out.stdout).unwrap(),
+            expected
+        );
+        assert_eq!(String::from_utf8_lossy(&out.stderr), stderr, "{admitted}");
+    }
+}
+
 use std::time::Duration;
 
 /// Ended legacy owner rows settle explicit waits and disappear from active ps.
@@ -110,6 +185,7 @@ fn owner_refusal_preserves_dispatcher_error() {
     publish(&fleet.owner, &legacy_owner);
     fleet.page(0);
     let (_daemon, mut shim) = fleet.mcp();
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 1);
     let reply = shim.call(
         "tools/call",
         json!({
@@ -128,6 +204,7 @@ fn owner_refusal_preserves_dispatcher_error() {
     publish(&fleet.state, &receipt);
     publish(&fleet.owner, &refused);
     fleet.page(1);
+    common::wait_for_owner_cursor(&fleet.state, "owner-fixture", 2);
     let row = fleet.query(&["status", RUN], 2);
     assert_eq!(row["error"], "fixture admission refused");
 }
@@ -150,7 +227,7 @@ fn owner_projection_retries_publication_lock() {
     .unwrap()
     .unwrap();
     let child = fleet
-        .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .command(spawnd_env::spawn_binary())
         .args(["status", RUN])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -177,7 +254,7 @@ fn owner_projection_retries_publication_lock() {
 fn installed_spawn_keeps_review_group_wait() {
     let fleet = Fleet::new();
     let output = fleet
-        .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .command(spawnd_env::spawn_binary())
         .env("FIXTURE_REVIEW_GROUP", "1")
         .args(["spawn", "--role", "review", "--wait=2", "--", "fixture"])
         .output()
@@ -187,7 +264,7 @@ fn installed_spawn_keeps_review_group_wait() {
     assert_eq!(row["seats"][1]["run_id"], "run-replacement");
 
     let output = fleet
-        .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .command(spawnd_env::spawn_binary())
         .env(
             "FIXTURE_SPAWN_ENVELOPE",
             r#"{"seats":[{"status":"queued"}]}"#,
@@ -215,7 +292,7 @@ fn installed_spawn_refreshes_all_leaves_with_sibling_publisher() {
     );
     fleet.page(0);
     let output = fleet
-        .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .command(spawnd_env::spawn_binary())
         .env(
             "FIXTURE_SPAWN_ENVELOPE",
             json!({"writers":[
@@ -233,7 +310,7 @@ fn installed_spawn_refreshes_all_leaves_with_sibling_publisher() {
     assert_eq!(row["writers"][0]["status"], "running");
     assert_eq!(row["writers"][1]["status"], "completed");
     assert_eq!(row["writers"][2]["status"], "queued");
-    let expected = fs::canonicalize(env!("CARGO_BIN_EXE_pg-spawnd")).unwrap();
+    let expected = fs::canonicalize(spawnd_env::spawnd_binary()).unwrap();
     let publisher = fs::read_to_string(fleet.root.path().join("publisher")).unwrap();
     assert_eq!(Path::new(publisher.trim()), expected);
 }
@@ -245,7 +322,7 @@ fn installed_negative_wait_arguments() {
     let run = fleet.query(&["spawn", "--wait", "-0.5"], 0);
     assert_eq!(run["run_id"], RUN);
     let output = fleet
-        .command(env!("CARGO_BIN_EXE_plangraph-spawn"))
+        .command(spawnd_env::spawn_binary())
         .args(["wait", RUN, "--timeout=-0.5"])
         .output()
         .unwrap();

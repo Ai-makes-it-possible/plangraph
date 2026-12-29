@@ -8,7 +8,7 @@
 
 ## Objective
 
-Count every writer fix turn in one batch ledger and force an evidence-backed replan after five fixes or two consecutive fixes without progress.
+Preserve the earlier ledger and replan proposal for reference. Use the [batch writer](../../skills/batch-writer/SKILL.md#when-all-items-are-committed) for the current repair limit.
 
 ## Decision sources
 

@@ -205,6 +205,8 @@ pub struct Candidate {
     pub(crate) selector_scratch: bool,
     pub(crate) legacy_scratch: bool,
     pub(crate) hand_writer: bool,
+    pub(crate) hand_writer_short_age: bool,
+    pub(crate) hand_writer_original: Option<PathBuf>,
     /// A whole Cargo target named for a native run.
     pub(crate) run_target: bool,
     /// Pytest run scratch: a repository inside is a test fixture, not a source tree.
@@ -238,6 +240,8 @@ impl Candidate {
             selector_scratch: false,
             legacy_scratch: false,
             hand_writer: false,
+            hand_writer_short_age: false,
+            hand_writer_original: None,
             run_target: false,
             fixtures: false,
             nested: Vec::new().into(),
@@ -248,6 +252,11 @@ impl Candidate {
         })
     }
 
+    /// Whether the candidate was admitted by the hand-writer output provider.
+    pub fn is_hand_writer_output(&self) -> bool {
+        self.hand_writer
+    }
+
     /// Validate the candidate identity, ownership and removal boundary.
     pub(crate) fn safe(&self, uid: u32) -> Result<(), &'static str> {
         use std::os::unix::fs::MetadataExt;
@@ -255,6 +264,9 @@ impl Candidate {
             io::ErrorKind::NotFound => "vanished",
             _ => "probe_unavailable",
         })?;
+        if self.hand_writer && meta.is_symlink() {
+            return Err("symlink");
+        }
         if !(meta.is_dir() || self.legacy_scratch && meta.is_file())
             || crate::disk_hygiene::file_identity(&meta) != self.identity
             || meta.uid() != uid

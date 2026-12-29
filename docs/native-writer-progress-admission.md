@@ -8,6 +8,18 @@ fixes for different members. The batch ledger governs admission, and each
 review verdict belongs to the member that was reviewed. This gate covers
 native-spawner implement runs with an item identity.
 
+Native Codex lane admission derives the writer roster from the launch card and
+brief. If both lack an item, it refuses the launch even when the spawning process
+has `PLANGRAPH_SPAWN_ITEM` set.
+A local batch that takes its own claim records its revision from the live Keeper snapshot's
+`updated_at` after verifying the claimant, epoch and lease in that snapshot.
+The admission records the epochs the launcher acquired and reserves time to return
+them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
+use the existing lane guard and retain responsibility for their leases.
+When a queued writer reaches the destination and CPU admission refuses it, the
+child receipt carries the feeder launch's status path. The feeder follows the
+queue's child run ID and can return the reserved start to the item.
+
 The first batch launch defaults to `round_cause: initial` and holds the ledger
 while it runs. Numbered fixes start at 1 and share one sequence across causes.
 Subsequent cards default to `review_finding`. The other fix causes, `red_ci`,
@@ -70,7 +82,7 @@ directory. Admission counts numbered implement rounds and skips prompt-only
 directories, dry runs, refusals, and voided attempts. Malformed existing
 records refuse admission.
 
-The stop rule lives in `rust/pg-spawnd/src/round_progress.rs`. A count must be
+The coordinating session applies the [batch writer repair limit](../skills/batch-writer/SKILL.md#when-all-items-are-committed), while the native admission backstop in `rust/pg-spawnd/src/round_progress.rs` allows up to eight rounds. A count must be
 strictly below the earlier best to reset the miss streak. Round 1 counts as
 a miss. Three consecutive misses trigger `no_progress`. From round 3 at the
 initial level, a count above half the round-1 count triggers `slow_progress`.
@@ -172,12 +184,20 @@ listed give no branch lanes.
 
 ### Claim before start
 
-The order of a start is: local checks, Keeper claim, start. The native writer
+Lane checks bound Git branch reads to ten seconds per command or the remaining registration budget, whichever is shorter.
+The launch computer checks [CPU headroom](placement-rules.md#cpu-headroom-at-writer-admission)
+just before a fresh start. A CPU refusal ends the attempt and returns grants
+acquired for that start.
+
+For a batch launch, lane and Keeper admission precede the locked host capacity check and journaled start. The native writer
 supervisor (manual resume included) and the fleet launch claim every key; the
 Keeper's compare-and-set lets one of two starts win, on one host or two. The refusal
-names the claiming login, epoch and lease (the Keeper records no lane or host). A key
-the Keeper cannot claim (not open, unfinished dependencies, unknown) starts
-unclaimed; any other refusal or an unreadable answer refuses, override or not.
+names the item, claiming login, epoch and lease. A concurrent batch claim without a run receipt says `run not known yet`.
+An ordinary writer may start unclaimed when the Keeper cannot claim a key (not
+open, unfinished dependencies, unknown). Batch admission refuses that start and returns
+any grants the launcher already took. Any other refusal or an unreadable answer
+refuses, override or not. A request that curl ends before it reads the header
+counts as unanswered as well.
 
 - A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
@@ -193,7 +213,7 @@ unclaimed; any other refusal or an unreadable answer refuses, override or not.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
-- The spawner's Keeper login needs the role that may claim.
+- Batch claims that the launcher takes itself require an l1 or worker login.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and
