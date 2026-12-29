@@ -1,0 +1,311 @@
+//! Current committed reads, snapshot independence and deployment projections.
+use super::{
+    fixture::{publish, run, Fixture, Reply},
+    read_trace::{observe, Samples},
+};
+use pyo3::prelude::*;
+use serde_json::json;
+use std::thread;
+
+#[path = "../keeper_merge_refresh/prerequisites/fixture.rs"]
+mod spec_fixture;
+
+const KINDS: usize = 7;
+const STATES: usize = 11;
+
+/// Seed all supported kinds and states with dependency and evidence history.
+fn seed(f: &mut Fixture, size: usize) {
+    let decisions = (1..=(size / 12).max(1))
+        .map(|id| format!("| D-{id} | fixture | Fixture decision for demo:K{id}. |\n"))
+        .collect::<String>();
+    std::fs::write(f.root.path().join("decisions.md"), decisions).unwrap();
+    f.sql(&format!(
+        "INSERT INTO items(key,project,id,kind,state,title,description,done_criteria,note,owner,priority,epoch,round,operator,estimate_h)
+         SELECT 'demo:K'||i,'demo','K'||i,
+          (ARRAY['lane','gate','goal','question','decision','operator_task','loop'])[1+(i-1)%7],
+          CASE WHEN ((i-1)/7)%11=5 THEN 'open' ELSE
+          (ARRAY['open','ready','claimed','in_review','done','cancelled','running','needs_input','waiting','failed','parked'])[1+((i-1)/7)%11] END,
+          'Card '||i, repeat('Scope and premise D-1 for the fixture. ',45),
+          repeat('Verify the outcome with a review. ',20),repeat('Working note. ',15),
+          CASE WHEN i%2=0 THEN 'reader' ELSE 'tester' END,i%10,1,2,
+          CASE WHEN i%9=0 THEN 1 ELSE 0 END,1+i%6
+         FROM generate_series(1,{size}) i;
+         INSERT INTO edges(src,dst)
+         SELECT 'demo:K'||i,'demo:K'||d FROM generate_series(30,{size}) i
+         CROSS JOIN LATERAL unnest(ARRAY[i-1,1+(i-1)/3]) d WHERE i%3<>0;
+         INSERT INTO decisions(id,ts,actor,kind,text)
+         SELECT 'D-'||i,'2023-11-14T00:00:00Z','router','operator','Fixture decision '||i
+         FROM generate_series(1, GREATEST(1,{size}/12)) i;
+         INSERT INTO evidence(key,epoch,kind,ref,verified,detail,at)
+         SELECT 'demo:K'||i,1,'decision','{{\"id\":\"D-1\"}}',1,'Fixture detail','2023-11-14T00:00:00Z'
+         FROM generate_series(1,{size},5) i;
+         INSERT INTO events(seq,key,ts,actor,type,payload,hash)
+         SELECT step*{size}+i,'demo:K'||i,'2023-11-14T00:00:00Z','router',
+          (ARRAY['item_created','submitted','review_verdict','incident_appended','cancelled'])[1+step],
+          CASE step WHEN 0 THEN json_build_object('description',repeat('Scope and premise D-1 for the fixture. ',45))::text
+           WHEN 2 THEN '{{\"epoch\":1,\"round\":2,\"reviewer\":\"reviewer\",\"family\":\"teamC\"}}'
+           WHEN 3 THEN '{{\"text\":\"Fixture incident\"}}'
+           WHEN 4 THEN '{{\"reason\":\"Fixture cancellation\"}}' ELSE '{{}}' END,
+          'fixture-'||(step*{size}+i)
+         FROM generate_series(0,4) step CROSS JOIN generate_series(1,{size}) i
+         WHERE step=0 OR step=1 AND i%2=0 OR step=2 AND i%3=0 OR step=3 AND i%8=0
+            OR step=4 AND ((i-1)/7)%11=5;
+         INSERT INTO events(seq,key,ts,actor,type,hash)
+         SELECT 5*{size}+i,'demo:K'||i,'2023-11-14T00:00:00Z','reviewer','review_passed','fixture-done-'||i
+         FROM generate_series(1,{size}) i WHERE ((i-1)/7)%11=4 AND i%2=0;
+         INSERT INTO attempts(id,key,n,exit_class,harness,model,tokens_in,tokens_out,cost)
+         SELECT i,'demo:K'||i,1,'ok','fixture','fixture-model',1200,200,0.01
+         FROM generate_series(1,{size},5) i;
+         UPDATE items SET corrects='demo:K29',fixes='demo:K30' WHERE key='demo:K1';
+         UPDATE items SET state='cancelled' WHERE ((substring(id from 2)::int-1)/7)%11=5;
+         INSERT INTO aliases(old_key,new_key) VALUES ('demo:OLD','demo:K1');
+         ANALYZE items; ANALYZE edges; ANALYZE events; ANALYZE evidence; ANALYZE attempts;"
+    ));
+}
+
+/// Check both negotiated formats through the original HTTP representation.
+fn assert_same(route: &str, actual: &Reply, expected: &Reply) {
+    assert_eq!(
+        (actual.status, &actual.mime),
+        (expected.status, &expected.mime),
+        "{route}"
+    );
+    if actual.mime.starts_with("application/json") {
+        assert_eq!(actual.json(), expected.json(), "{route}");
+    } else {
+        assert_eq!(actual.body, expected.body, "{route}");
+    }
+}
+
+case!(keeper_reads_during_snapshot_publication, |f| {
+    f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
+    seed(f, KINDS * STATES);
+    let specs = spec_fixture::repo();
+    spec_fixture::scaffold(specs.path(), "demo:K8");
+    spec_fixture::govern(specs.path(), "K8", &["demo:K29"], &[], false);
+    spec_fixture::git(specs.path(), &["add", "docs"]);
+    spec_fixture::git(specs.path(), &["commit", "-qm", "ready prerequisite"]);
+    f.configure(
+        "repos",
+        json!({"demo":{"path":specs.path(),"ref":"refs/heads/main"}}),
+    );
+    f.sql(
+        "INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K15');
+           UPDATE items SET state='open', design_ref='docs/specs/K8.md' WHERE key='demo:K8'",
+    );
+    f.configure("reap_interval", serde_json::json!(120));
+    f.start(10.0);
+    assert_eq!(f.get("snapshot", "reader").status, 200);
+    let captures = f.probes.captures.count();
+    let route = "ready?fmt=json";
+    let first = f.get(route, "reader");
+    assert_eq!(first.status, 200);
+    assert_eq!(
+        first.json()["spec_blocked"],
+        json!([{
+            "key":"demo:K8",
+            "reasons":[{"code":"missing_edge","prerequisite":"demo:K29","state":"done"}]
+        }])
+    );
+    assert_eq!(f.probes.captures.count(), captures);
+    f.mutate(|store, router| {
+        store
+            .call_method1("set_priority", (router, "demo:K2", 3))
+            .map(drop)
+    });
+    f.sql("INSERT INTO keeper_deployment(key,epoch,close_seq,disposition) VALUES ('demo:K29',1,0,'deployed')");
+    thread::scope(|threads| {
+        let gate = f.probes.captures.pause();
+        let server = f.server_ref();
+        let build = threads.spawn(move || publish(&server).unwrap());
+        gate.reached();
+        // The build stays paused until both formats of both verbs have answered.
+        for route in [
+            "ready?fmt=json",
+            "show/demo:K2?fmt=json",
+            "ready",
+            "show/demo:K2",
+        ] {
+            let reply = f.get(route, "reader");
+            assert_eq!(reply.status, 200, "{route} waited for a snapshot");
+            if route == "ready?fmt=json" {
+                assert_eq!(reply.json()["effective_counts"]["deployed"], 1);
+            } else if route == "show/demo:K2?fmt=json" {
+                assert_eq!(reply.json()["priority"], 3);
+            }
+        }
+        assert!(!build.is_finished());
+        drop(gate);
+        build.join().unwrap();
+    });
+    assert_eq!(f.probes.captures.count(), captures + 1);
+    assert_eq!(
+        f.get("ready?fmt=json", "reader").json()["effective_counts"]["deployed"],
+        1
+    );
+    f.sql(r#"INSERT INTO landing_trains(repo,pr,base,head,manifest)
+        VALUES ('fixture',1,'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb','{"parts":[{"pr":2,"head":"cccccccccccccccccccccccccccccccccccccccc","review_runs":{"demo:K15":"fixture-review"}}]}')"#);
+    let ready = f.get("ready?fmt=json&all=1", "reader").json();
+    assert!(["items", "in_progress", "needs_reconcile", "unknown"]
+        .iter()
+        .any(|group| {
+            ready[group].as_array().unwrap().iter().any(|row| {
+                row["key"] == "demo:K1"
+                    && row["base_sha"] == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            })
+        }));
+    assert_eq!(f.probes.captures.count(), captures + 1);
+    let published = f.pair();
+    f.publish().unwrap();
+    assert_eq!(f.get("ready?fmt=json&all=1", "reader").json(), ready);
+    // The train affects the direct ready read. Snapshot generations do not use trains.
+    assert_eq!(f.probes.captures.count(), captures + 1);
+    assert_eq!(f.pair(), published);
+});
+
+case!(
+    keeper_read_answers_are_independent_of_snapshot_publication,
+    |f| {
+        f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
+        seed(f, KINDS * STATES);
+        f.sql(
+            "UPDATE items SET note='' WHERE key='demo:K2';
+         UPDATE items SET note=NULL WHERE key='demo:K3';
+         INSERT INTO keeper_deployment(key,epoch,close_seq,disposition,landing,duties,reason)
+         VALUES ('demo:K29',1,1,'unknown','[]','[]','historical'),
+                ('demo:K30',1,1,'nothing_to_deploy','[]','[]',NULL),
+                ('demo:K31',1,1,'pending','[{\"pr\":1}]','[{\"disposition\":\"pending\"}]',NULL),
+                ('demo:K32',1,1,'pending','[]','[]',NULL),
+                ('demo:K32',1,2,'deployed','[{\"pr\":2}]','[{\"disposition\":\"deployed\"}]',NULL),
+                ('demo:K32',0,3,'pending','[]','[]','older epoch'),
+                ('demo:K2',1,4,'deployed','[]','[]','open item');
+         INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K32'),('demo:K1','demo:K31');
+         INSERT INTO keeper_deployed_edges SELECT src,dst FROM edges WHERE src='demo:K1'",
+        );
+        f.configure("reap_interval", serde_json::json!(120));
+        f.start(10.0);
+        assert_eq!(f.get("snapshot", "reader").status, 200);
+        let routes = (1..=KINDS * STATES)
+            .map(|i| format!("show/demo:K{i}"))
+            .chain(["show/demo:OLD".into(), "show/demo:MISSING".into()])
+            .flat_map(|route| {
+                [
+                    format!("{route}?fmt=json"),
+                    route.clone(),
+                    format!("{route}?brief=1"),
+                    format!("{route}?brief=1&fmt=json"),
+                ]
+            })
+            .chain(
+                [
+                    "ready",
+                    "ready?fmt=json",
+                    "ready?all=1&agent=1",
+                    "ready?fmt=json&project=demo&mine=true&include_merged=1",
+                    "ready?project=other&n=1",
+                    "ready?n=invalid",
+                ]
+                .map(str::to_owned),
+            )
+            .collect::<Vec<_>>();
+        for (key, note) in [("K2", json!("")), ("K3", json!(null))] {
+            let reply = f.get(&format!("show/demo:{key}?fmt=json"), "reader");
+            assert_eq!(reply.json().get("note"), Some(&note));
+        }
+        let baseline: Vec<_> = routes.iter().map(|route| f.get(route, "reader")).collect();
+        f.publish().unwrap();
+        for (route, expected) in routes.iter().zip(baseline) {
+            let actual = f.get(route, "reader");
+            assert_same(route, &actual, &expected);
+            if matches!(
+                route.as_str(),
+                "ready?fmt=json"
+                    | "show/demo:K29?fmt=json"
+                    | "show/demo:K30?fmt=json"
+                    | "show/demo:K31?fmt=json"
+                    | "show/demo:K32?fmt=json"
+            ) {
+                assert_eq!(actual.body, expected.body, "{route}");
+            }
+        }
+    }
+);
+
+case!(keeper_direct_read_deployment_projections, |f| {
+    f.sql(plangraph_cli::keeper_deployment_schema::INSTALL);
+    seed(f, KINDS * STATES);
+    f.sql(
+        "INSERT INTO keeper_deployment(key,epoch,close_seq,disposition)
+         VALUES ('demo:K29',1,1,'deployed'),('demo:K30',1,1,'deployed'),
+                ('demo:K30',1,2,'pending'),('demo:K30',0,3,'deployed');
+         INSERT INTO edges(src,dst) VALUES ('demo:K1','demo:K29'),('demo:K1','demo:K30');
+         INSERT INTO keeper_deployed_edges SELECT src,dst FROM edges WHERE src='demo:K1'",
+    );
+    f.configure("reap_interval", json!(120));
+    f.start(10.0);
+    let trace = observe();
+    for (route, expected) in [
+        ("show/demo:K29?fmt=json", "deployed"),
+        ("show/demo:K30?fmt=json", "pending"),
+    ] {
+        *trace.lock().unwrap() = Samples::default();
+        let reply = f.get(route, "reader");
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.json()["deployment"]["disposition"], expected);
+        let samples = trace.lock().unwrap();
+        assert!(samples
+            .queries
+            .iter()
+            .any(|sql| sql.contains("keeper_deployment")
+                && sql.contains("ORDER BY close_seq DESC LIMIT 1")
+                && sql.contains("i.key=?")));
+        assert!(!samples
+            .queries
+            .iter()
+            .any(|sql| sql.contains("FROM keeper_current_deployment")));
+    }
+    *trace.lock().unwrap() = Samples::default();
+    let ready = f.get("ready?fmt=json&project=demo&all=1", "reader");
+    assert_eq!(ready.status, 200);
+    assert_eq!(
+        ready.json()["effective_counts"],
+        json!({"done":6,"deployed":1,"completed":7})
+    );
+    assert!(!ready.json()["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["key"] == "demo:K1"));
+    let samples = trace.lock().unwrap();
+    assert_eq!(
+        samples
+            .queries
+            .iter()
+            .filter(|sql| sql.contains("keeper_current_deployment") && !sql.contains("to_regclass"))
+            .count(),
+        1,
+        "{:?}",
+        samples.queries
+    );
+    drop(samples);
+    for (route, who, expected) in [
+        (
+            "ready?fmt=json&owner=reader",
+            "workerA",
+            json!({"done":3,"deployed":0,"completed":3}),
+        ),
+        (
+            "ready?fmt=json",
+            "l1other",
+            json!({"done":0,"deployed":0,"completed":0}),
+        ),
+    ] {
+        let reply = f.get(route, who);
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.json()["effective_counts"], expected);
+    }
+});
+
+case!(keeper_read_phase_fixture, |f| {
+    super::read_profile::exercise(f);
+});

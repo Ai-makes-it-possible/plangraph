@@ -40,6 +40,7 @@ const TESTS: &[harness::Trial] = harness::trials!["";
     examples_inputs::a_given_dsn_is_used_and_no_local_server_is_started,
     migrated_keeper_installs_the_storage_contract,
     feeder_backoff_attempt_lookup_passes_an_escaped_nul,
+    keeper_snapshot_cache::read_origin::keeper_show_lists_lanes_in_a_large_checkout,
     deployment::candidate_native_migration_raises_landing_schema,
     deployment::deployment_backfill_and_restore_preserve_legacy_rows,
 ];

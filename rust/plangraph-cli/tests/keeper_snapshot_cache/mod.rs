@@ -24,6 +24,16 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     lifecycle::keeper_snapshot_cache_advances_on_committed_head,
     lifecycle::keeper_snapshot_cache_retries_failed_generations,
     lifecycle::keeper_snapshot_cache_keeps_file_lifecycle,
+    reads::keeper_reads_during_snapshot_publication,
+    reads::keeper_read_answers_are_independent_of_snapshot_publication,
+    reads::keeper_direct_read_deployment_projections,
+    reads::keeper_read_phase_fixture,
+    read_origin::keeper_live_reads_with_a_delayed_work_index_fetch,
+    read_origin::keeper_close_fetches_past_the_last_read_head,
+    read_origin::keeper_close_refuses_a_failed_fresh_fetch,
+    read_delivery::keeper_ready_withholds_rows_for_a_cold_second_repository,
+    read_delivery::keeper_claim_refuses_a_just_superseded_decision,
+    read_revision::keeper_reads_bypass_snapshot_revision_scans,
 ];
 
 /// Register exact selectors through the shared database-aware daemon runner.
@@ -43,6 +53,12 @@ mod compression;
 mod deployment;
 mod lifecycle;
 mod protocol;
+mod read_delivery;
+pub(super) mod read_origin;
+mod read_profile;
+mod read_revision;
+mod read_trace;
+mod reads;
 
 case!(
     /// Rehearse idle consumers and their next committed generation.

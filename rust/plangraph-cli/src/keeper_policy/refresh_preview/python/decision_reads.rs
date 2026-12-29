@@ -1,6 +1,8 @@
 //! One read of the decisions per request, taken before the request lock.
 pub(in crate::keeper_policy::refresh_preview) mod head;
 mod ledger;
+mod read_cache;
+pub(super) use read_cache::install as install_read_cache;
 #[cfg(test)]
 mod tests;
 
@@ -67,6 +69,7 @@ pub(in crate::keeper_policy::refresh_preview) fn install(
     config: &Object<'_>,
 ) -> Result<()> {
     ledger::install(py, config)?;
+    install_read_cache(py)?;
     let handler = py.module("plangraph.keeper.api")?.attr("KeeperHandler")?;
     wrap(py, &handler, "_handle", &HANDLE)?;
     wrap(py, &handler, "_write", &WRITE)?;

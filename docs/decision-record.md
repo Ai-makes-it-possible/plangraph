@@ -1,5 +1,9 @@
 # Decision rows
 
+Keeper ready and show report the pinned Git decision text's age in seconds.
+Their first read and reads at the 60-second limit check origin, while claims,
+closes, and other decision-backed writes always check the fresh authority.
+
 ## Decision record
 
 ```
@@ -61,6 +65,9 @@ Process settings override `plangraph.env`. Set both values for an explicit login
 use a credential with full decision visibility for a landing authority check.
 
 ## Switch the decision source
+
+Native migration 31 creates the append-only decision ledger. Its runtime grants
+allow reads and inserts, and the database rejects updates and deletes.
 
 1. Install the release on every host. Authorize `MIGRATION 31` and apply it with
    `plangraph keeper-restart --deployment-state`.

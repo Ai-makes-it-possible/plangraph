@@ -2,7 +2,7 @@
 use super::{
     batch::{invoke, keywords, method},
     delivery::refused,
-    deployment::{get, installed, put, select},
+    deployment::{get, installed, put, ready_requirements, select, DEPLOYED, LATEST_FOR_ITEM},
     Object, Python, Raw, Result,
 };
 use crate::keeper_policy::refresh_preview::deployment_graph::{unsatisfied, Requirements};
@@ -10,10 +10,10 @@ use serde_json::Value;
 mod alerts;
 mod client;
 mod write;
-use std::{cell::RefCell, collections::BTreeSet};
+use std::{cell::RefCell, collections::BTreeSet, sync::Arc};
 
 const FIELD: &str = "depends_on_deployed";
-const UNMET: &str = " AND NOT EXISTS (SELECT 1 FROM keeper_current_deployment d WHERE d.key=e.dst AND d.disposition='deployed')";
+pub(super) const REQUIREMENT_EDGES: &str = "keeper_deployed_edges r JOIN edges e USING (src,dst)";
 static CLAIM: super::MethodDef = method(c"native_deployed_claim", claim);
 static FACTS: super::MethodDef = method(c"native_deployed_claim_facts", claim_facts);
 static READY: super::MethodDef = keywords(c"native_deployed_ready", ready);
@@ -26,7 +26,7 @@ static APPEND: super::MethodDef = keywords(c"native_deployed_append", write::app
 static INSERT: super::MethodDef = method(c"native_deployed_insert", write::insert);
 
 thread_local! {
-    static READY_EDGES: RefCell<Requirements> = const { RefCell::new(Requirements::new()) };
+    static READY_EDGES: RefCell<Option<Arc<Requirements>>> = const { RefCell::new(None) };
 }
 
 pub(super) use client::install as install_client;
@@ -80,13 +80,33 @@ pub(super) fn requirements<'py>(
     if !installed(py, store)? {
         return Ok(Requirements::new());
     }
-    let unmet = if only_unmet { UNMET } else { "" };
-    let base = "SELECT COALESCE(jsonb_agg(jsonb_build_array(e.src,e.dst)), '[]'::jsonb)::text
-        FROM keeper_deployed_edges r JOIN edges e USING (src,dst) WHERE TRUE";
+    let base = format!(
+        "SELECT COALESCE(jsonb_agg(jsonb_build_array(e.src,e.dst)), '[]'::jsonb)::text
+         FROM {REQUIREMENT_EDGES} WHERE TRUE"
+    );
     let rows: Vec<(String, String)> = if let Some(key) = key {
+        let unmet = if only_unmet {
+            format!(
+                " AND NOT EXISTS (
+                    SELECT 1 FROM items i CROSS JOIN LATERAL ({LATEST_FOR_ITEM}) d
+                    WHERE i.key=e.dst AND i.state='done' AND d.disposition='deployed'
+                )"
+            )
+        } else {
+            String::new()
+        };
         select(py, store, &format!("{base} AND e.src=?{unmet}"), &[key])?
+    } else if only_unmet {
+        select(
+            py,
+            store,
+            &format!(
+                "{DEPLOYED} {base} AND NOT EXISTS (SELECT 1 FROM deployed d WHERE d.key=e.dst)"
+            ),
+            &[],
+        )?
     } else {
-        select(py, store, &format!("{base}{unmet}"), &[])?
+        select(py, store, &base, &[])?
     };
     let mut requirements = Requirements::new();
     for (src, dst) in rows {
@@ -156,8 +176,12 @@ unsafe extern "C" fn claim_facts(original: Raw, args: Raw) -> Raw {
 unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let store = args.tuple_at(0)?;
-        let edges = requirements(py, &store, true, None)?;
-        let previous = READY_EDGES.with(|scope| scope.replace(edges));
+        let edges = if let Some(edges) = ready_requirements(py, &store)? {
+            edges
+        } else {
+            Arc::new(requirements(py, &store, true, None)?)
+        };
+        let previous = READY_EDGES.with(|scope| scope.replace(Some(edges)));
         original.forward_keywords_then(&args, kwargs, || {
             READY_EDGES.with(|scope| scope.replace(previous));
             Ok(())
@@ -168,10 +192,20 @@ unsafe extern "C" fn ready(original: Raw, args: Raw, kwargs: Raw) -> Raw {
 /// Keep the existing claim-train exception for ordinary edges only.
 unsafe extern "C" fn train(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
-        if !READY_EDGES.with(|scope| scope.borrow().is_empty()) {
+        if READY_EDGES.with(|scope| {
+            scope
+                .borrow()
+                .as_ref()
+                .is_some_and(|edges| !edges.is_empty())
+        }) {
             let item = args.tuple_at(0)?;
             let key = py.decode(&get(py, &item, "key")?)?;
-            if READY_EDGES.with(|scope| unsatisfied(&scope.borrow(), &key).next().is_some()) {
+            if READY_EDGES.with(|scope| {
+                scope
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|edges| unsatisfied(edges, &key).next().is_some())
+            }) {
                 return Ok(Some(py.module("builtins")?.attr("False")?));
             }
         }

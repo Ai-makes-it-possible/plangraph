@@ -369,8 +369,10 @@ fn cstr(text: impl AsRef<[u8]>) -> Result<CString> {
 /// Bind an already initialized interpreter through the regular loader and installer.
 pub(super) fn bind_embedded_snapshot_cache() -> Result<()> {
     let py = Python(Api::load(libc::RTLD_DEFAULT)?, PhantomData);
+    py.bind_claim_landings()?;
     py.bind_deployment()?;
-    py.bind_snapshot_cache()
+    py.bind_snapshot_cache()?;
+    py.bind_store_rules()
 }
 
 impl Object<'_> {

@@ -17,6 +17,7 @@ use std::{
 };
 
 const CHILD: &str = "PG_SNAPSHOT_INTEGRATION_CHILD";
+const MAX_HTTP_BODY: u64 = 64 * 1024 * 1024;
 
 /// Run a real database case in an isolated interpreter, or print a named skip.
 pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
@@ -31,9 +32,18 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
             .args(["--exact", name, "--nocapture"])
             .env(CHILD, "1")
             .env_remove("PG_SCHEMA");
+        let timeout = if (name == "keeper_snapshot_cache::reads::keeper_read_phase_fixture"
+            && std::env::var_os("PG_KEEPER_READ_PROFILE").is_some())
+            || name
+                == "keeper_snapshot_cache::read_origin::keeper_live_reads_with_a_delayed_work_index_fetch"
+        {
+            Duration::from_secs(900)
+        } else {
+            Duration::from_secs(90)
+        };
         let result = pg_worker_core::test_process::execute(
             &child,
-            std::time::Instant::now() + Duration::from_secs(90),
+            std::time::Instant::now() + timeout,
             pg_worker_core::test_process::Streams::Capture,
         )
         .unwrap();
@@ -43,6 +53,12 @@ pub(super) fn run(name: &str, test: impl FnOnce(&mut Fixture)) {
             "{stdout}\n{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        for line in stdout
+            .lines()
+            .filter(|line| line.starts_with("KEEPER_READ_"))
+        {
+            println!("{line}");
+        }
         return;
     }
     let mut fixture = Fixture::new(&dsn);
@@ -226,16 +242,24 @@ impl Fixture {
             if question {
                 options.set_item("kind", "question")?;
                 options.set_item("operator", true)?;
+                options.set_item(
+                    "description",
+                    "Why: Check the idle question remains visible.\nHow: Ask which fixture view to keep.\n\nDecision parts:\nRef: decision:D-1\nLive: no",
+                )?;
+                let choices = json!({
+                    "options": [
+                        {"id":"keep","label":"Keep","consequence":"The current view stays visible."},
+                        {"id":"refresh","label":"Refresh","consequence":"The next committed view replaces it."}
+                    ],
+                    "default":"keep",
+                    "blocks":"demo:GOAL"
+                });
+                let choices = py.import("json")?.call_method1("loads", (choices.to_string(),))?;
+                options.set_item("choices", choices)?;
             }
             let key = if question { "Q-TASK" } else { "TASK" };
             let item = util.getattr("defn")?.call((key,), Some(&options))?;
-            let options = PyDict::new(py);
-            options.set_item("kind", "goal")?;
-            let goal = util
-                .getattr("defn")?
-                .call(("GOAL", [key]), Some(&options))?;
-            store.call_method1("create_items", (router, vec![item, goal]))?;
-            Ok(())
+            create_with_goal(store, router, key, item)
         });
     }
 
@@ -328,6 +352,24 @@ impl Fixture {
     }
 }
 
+/// Create a work item and its covering goal in one validated store batch.
+pub(super) fn create_with_goal<'py>(
+    store: &Bound<'py, PyAny>,
+    router: &Bound<'py, PyAny>,
+    key: &str,
+    item: Bound<'py, PyAny>,
+) -> PyResult<()> {
+    let py = store.py();
+    let options = PyDict::new(py);
+    options.set_item("kind", "goal")?;
+    let goal = py
+        .import("keeper_util")?
+        .getattr("defn")?
+        .call(("GOAL", [key]), Some(&options))?;
+    store.call_method1("create_items", (router, [item, goal]))?;
+    Ok(())
+}
+
 impl Drop for Fixture {
     /// Release the dedicated schema using a direct PostgreSQL session.
     fn drop(&mut self) {
@@ -359,6 +401,8 @@ pub(super) fn publish(server: &Py<PyAny>) -> PyResult<()> {
 pub(super) struct Reply {
     pub status: u16,
     pub mime: String,
+    pub decisions_commit: Option<String>,
+    pub decisions_status: Option<String>,
     pub body: Vec<u8>,
 }
 
@@ -379,13 +423,28 @@ pub(super) fn http(url: &str, route: &str, token: &str) -> Reply {
         .unwrap();
     Reply {
         status: response.status().as_u16(),
+        decisions_commit: response
+            .headers()
+            .get("Keeper-Decisions-Commit")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
+        decisions_status: response
+            .headers()
+            .get("Keeper-Decisions-Status")
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned),
         mime: response
             .headers()
             .get("Content-Type")
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default()
             .into(),
-        body: response.body_mut().read_to_vec().unwrap(),
+        body: response
+            .body_mut()
+            .with_config()
+            .limit(MAX_HTTP_BODY)
+            .read_to_vec()
+            .unwrap(),
     }
 }
 

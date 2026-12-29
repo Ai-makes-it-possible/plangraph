@@ -12,8 +12,8 @@ static COMMIT: MethodDef = keywords(c"native_decision_commit", fence::commit);
 static DOCUMENT: MethodDef = keywords(c"native_decision_document", document);
 static TAKEN: MethodDef = keywords(c"native_decision_taken", taken);
 
-const FETCH_FAILED: &str = "DecisionsFetchFailed";
-const UNREAD: &str = "DecisionsOriginUnreadable";
+pub(super) const FETCH_FAILED: &str = "DecisionsFetchFailed";
+pub(super) const UNREAD: &str = "DecisionsOriginUnreadable";
 const UNREADABLE: &str = "could not read the decisions file (DecisionsFetchFailed)";
 const UNCHECKED: &str = "the decisions could not be checked, send it again";
 const THREE_MOVES: &str = "the decisions changed three times while this request ran, send it again";
@@ -23,7 +23,7 @@ pub(in crate::keeper_policy::refresh_preview::python) const UNDER_LOCK_SECONDS: 
 /// The class of this code's own signal, kept where the commit hook finds it.
 const SIGNAL: &str = "_NativeDecisionsMoved";
 
-const fn keywords(
+pub(super) const fn keywords(
     name: &'static std::ffi::CStr,
     call: unsafe extern "C" fn(Raw, Raw, Raw) -> Raw,
 ) -> MethodDef {
@@ -115,7 +115,7 @@ unsafe extern "C" fn taken(original: Raw, args: Raw, keywords: Raw) -> Raw {
 }
 
 /// Raise one of the origin reader's errors, as its own failed read would.
-fn unreadable<'py>(py: &'py Python, class: &str) -> Result<Option<Object<'py>>> {
+pub(super) fn unreadable<'py>(py: &'py Python, class: &str) -> Result<Option<Object<'py>>> {
     let kind = py
         .module("plangraph.keeper.evidence_decisions")?
         .attr(class)?;
@@ -181,7 +181,7 @@ impl<'py> Beside<'py> {
 }
 
 /// Run `work` with all its git commands inside one limit of `seconds`.
-fn within<'py, T>(
+pub(super) fn within<'py, T>(
     py: &'py Python,
     seconds: &Object<'py>,
     work: impl FnOnce(&dyn Fn() -> Result<bool>) -> Result<T>,
@@ -247,13 +247,18 @@ pub(in crate::keeper_policy::refresh_preview::python) fn read_at_a_commit<'py>(
     read_origin(py, adapter)
 }
 
+/// Apply the configured adapter limit and any tighter request deadline.
+pub(super) fn read_budget<'py>(py: &'py Python, adapter: &Object<'py>) -> Result<Object<'py>> {
+    let timing = py.module("plangraph.keeper.timing")?;
+    timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])
+}
+
 /// Pin the Git log at the tip returned by the current fetch.
-fn read_origin<'py>(
+pub(super) fn read_origin<'py>(
     py: &'py Python,
     adapter: &Object<'py>,
 ) -> Result<std::result::Result<Document<'py>, &'static str>> {
-    let timing = py.module("plangraph.keeper.timing")?;
-    let limit = timing.method("io_timeout", &[&adapter.attr("_read_timeout_s")?])?;
+    let limit = read_budget(py, adapter)?;
     within(py, &limit, |over| {
         let at = Beside::new(py, adapter)?;
         if at.git(&["rev-parse", "--show-toplevel"], 30.0)?.is_none() {

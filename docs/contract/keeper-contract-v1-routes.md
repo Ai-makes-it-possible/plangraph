@@ -73,8 +73,8 @@ recent automatic close refusal or pending evaluation, and a suggested command.
 Any role. Query `key=K`, or the path form `GET /v1/show/K`. Default text. `fmt=json`: the item with `depends_on:[{key,state}]`,
 `unblocks[]`, `evidence[{kind,verified,at,detail,ref}]`, `reviews[{reviewer,
 family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
-`merged`, `waits_on_operator`, `note` when one is stored (the text view prints its
-first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
+`merged`, `waits_on_operator` and `note` (the text view prints the first line and
+length of a nonempty note) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). The native full item response includes
 `claim_run_id` when Keeper recorded a readable run binding for the displayed
@@ -83,6 +83,29 @@ the run at that epoch is reported as `null`. Legacy claims omit the field.
 A supplied epoch can hand off a legacy claim. A run-bound claim starts through
 its saved admission, which identifies the acquiring run and epoch. A different
 run or an unreadable binding stops the start. Errors: `404`.
+
+Keeper reads these verbs in a committed PostgreSQL view. Show resolves deployment
+history for the requested item. JSON ready shares the current deployment rows
+between eligibility and completion counts.
+
+Ready and show may serve Git-backed decision text up to 60 seconds old.
+`Keeper-Decisions-Commit` identifies the pinned commit, and
+`Keeper-Decisions-Status` gives `origin_age_seconds` from the start of the
+check that supplied the text. `current` means the request received a new origin
+check. Cached reads say `checked N seconds ago`. At 15 seconds, a read can
+start a background check. The first read after startup or once the text
+reaches 60 seconds waits for a shared origin check within its own read budget.
+If a joined check produces no text, the reader tries once within the time
+remaining. Ready reports unavailable decision facts on each row. JSON rows
+carry `decisions_status` with `status: unknown` and a typed `cause`. Text rows
+name that cause. Rows otherwise classified as ready move to `unknown`.
+Claims, closes, and other decision-backed writes always check the fresh authority.
+
+`Keeper-Work-Index` indicates a repository's first complete work index is pending.
+Ready marks potentially delivered rows `unknown` and names the pending
+sources and their refresh failures, including sources outside the item's own project. Finished-snapshot
+integration for show and the hourly figures remain open under
+`KEEPER-SHOW-READS-THE-FINISHED-SNAPSHOT`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open

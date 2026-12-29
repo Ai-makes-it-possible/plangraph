@@ -45,6 +45,7 @@ impl Python {
             &READ_STORE,
         )?;
         timing::install(self, &handler)?;
+        super::decision_reads::install_read_cache(self)?;
         let writer = self.scoped_callable(&WRITE, &api.attr("write_snapshot")?)?;
         api.set("write_snapshot", &writer)?;
         self.module("plangraph.keeper.snapshot_writer")?

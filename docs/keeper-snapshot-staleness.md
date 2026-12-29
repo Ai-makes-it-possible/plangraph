@@ -39,8 +39,9 @@ from the same test interpreter. The storage-schema runner marks both sets of
 acceptance cases ignored when the authorized test DSN is absent.
 
 The daemon captures fleet, delivery observations, decision text, activity and
-`generated` once per cache generation: a new committed head starts one, and so does
-a changed deployment row. Those values may age indefinitely on an idle
+`generated` once per cache generation. Snapshot requests and the snapshot writer
+start generations for new committed heads and changed deployment rows.
+Those values may age indefinitely on an idle
 Keeper. md-sync reads its decision document independently. Archive uses the
 committed items. Render displays the capture timestamp and its existing stale
 indication after 15 minutes. Before deploying, rehearse md-sync, archive and
@@ -55,6 +56,32 @@ later one. Filters are derived per head, and a request for a filter after
 a commit derives a fresh view. The signed file is published on the normal
 startup and writer schedule. A repeated file attempt repairs incomplete pairs
 from the prepared artifact.
+
+`ready` and `show` read their item and deployment data in a committed
+PostgreSQL view. Show looks up the latest close in the item's current epoch.
+JSON ready shares one deployment projection between eligibility and completion
+counts. The live-size PostgreSQL fixture reports phase timings and statement
+plans. A second case measures p95 while the cold work-index collector waits on
+the demo repository's origin fetch.
+
+Ready and show may serve Git-backed decision text up to 60 seconds old.
+Their headers identify the pinned commit and its age in seconds from the start
+of the check that supplied it. `current` identifies a successful check for that
+request. Reused text reports `checked N seconds ago`. From 15 seconds until
+the text reaches 60 seconds, a read can start a background check while serving
+the last good text. The first read after startup and a read at or beyond 60
+seconds wait for one origin check shared among concurrent readers, within
+the fresh reader's configured budget. Background checks have up to 20 seconds.
+If a joined check fails or yields no answer, the reader tries once while its
+budget lasts. Unavailable decision facts give ready rows a typed unknown cause.
+Snapshot builds use the regular decision adapter. Claims, closes, and other
+decision-backed writes always check the fresh authority.
+
+Ready reports rows with potentially delivered work as unknown while any
+scanned repository awaits its first complete work index. Ready names the source
+and its latest failure while the collector retries. Finished-snapshot
+integration for show and the hourly figures remain open under
+`KEEPER-SHOW-READS-THE-FINISHED-SNAPSHOT`.
 
 ## HTTP compression
 
