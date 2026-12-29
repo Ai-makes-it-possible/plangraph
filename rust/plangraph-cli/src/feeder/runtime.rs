@@ -27,6 +27,7 @@ pub(super) struct Options {
     pub(super) dry: bool,
     pub(super) readback: bool,
     pub(super) record_shadow: bool,
+    trial_pick: bool,
     started: Option<Instant>,
     live: bool,
     pub(super) policy: PathBuf,

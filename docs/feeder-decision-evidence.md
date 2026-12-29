@@ -8,6 +8,9 @@ publishes an atomic 30-minute observation, including a reason code for a failed
 evaluation. Readback makes no Keeper writes and publishes no scheduled
 observation.
 
+An unreadable or invalid [trial pick](writer-feeder.md#trial-picks) sets
+`pick_state_error` in the scheduled sample and retains the ordinary proposal.
+
 The [`feeder.shadow` check](operations/oversight-inbox.md#feeder-shadow) compares
 these observations with the writers that run. A feeder writer whose status file is
 on no start row of `feeder/starts.jsonl` raises an urgent finding, and a running

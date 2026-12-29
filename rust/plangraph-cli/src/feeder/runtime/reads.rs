@@ -70,5 +70,20 @@ pub(super) fn decision(home: &Path, env: &Env, o: &Options, state: &Path) -> Res
         all.extend(parked);
         row["parked"] = json!(all);
     }
+    if o.trial_pick && !o.readback {
+        picks::observe(
+            &mut row,
+            state,
+            (o.clock)(),
+            off || feeder_off(home),
+            &picks::Tick {
+                env,
+                repo: &o.repo,
+                rules: &o.rules,
+                ready: &admitted,
+                snapshot: &snapshot,
+            },
+        );
+    }
     Ok(row)
 }

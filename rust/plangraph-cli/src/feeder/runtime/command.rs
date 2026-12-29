@@ -9,6 +9,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
         dry: false,
         readback: false,
         record_shadow: false,
+        trial_pick: false,
         started: None,
         live: false,
         policy: "deploy/feeder/policy.toml".into(),
@@ -58,6 +59,7 @@ pub(in crate::feeder) fn options(home: &Path, args: &[String]) -> Result<Options
     if o.record_shadow && o.readback {
         return Err("--record-shadow cannot be used with --readback".into());
     }
+    o.trial_pick = (o.record_shadow && o.dry || o.readback) && picks::enabled(home);
     Ok(o)
 }
 
@@ -149,7 +151,7 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
         _ => decision(home, env, &o, &state),
     };
     let held_on_error = result.is_err() && feeder_off(home);
-    let (mut row, code) = match result {
+    let (mut row, mut code) = match result {
         Ok(row) => {
             let code = exit_code(&row);
             (row, code)
@@ -167,6 +169,18 @@ fn command(home: &Path, env: &Env, args: &[String], public: bool) -> i32 {
             )
         }
     };
+    if o.trial_pick && row.get("waiting_pick").is_none() {
+        match picks::waiting(&state, (o.clock)()) {
+            Ok(pick) if o.readback => row["waiting_pick"] = pick,
+            Err(reason) => {
+                row["pick_state_error"] = json!(reason);
+                if o.readback {
+                    code = 2;
+                }
+            }
+            _ => {}
+        }
+    }
     raise_no_progress(&mut row);
     // Registry lookup is best-effort here so it cannot replace the tick's original error.
     let mut names = Policy::default();

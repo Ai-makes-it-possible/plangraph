@@ -60,6 +60,7 @@ impl Source {
 
 pub(crate) struct Inventory {
     repo: gix::Repository,
+    root: gix::ObjectId,
     paths: BTreeMap<String, [Option<String>; 3]>,
     deadline: Instant,
 }
@@ -78,7 +79,7 @@ impl Inventory {
             return Err("spec tree inventory unavailable within read budget".into());
         }
         let id = object_id(rev)?;
-        let paths = {
+        let (root, paths) = {
             let root = repo
                 .find_commit(id)
                 .map_err(|_| "pinned spec commit is unavailable")?
@@ -113,13 +114,39 @@ impl Inventory {
                     }
                 }
             }
-            paths
+            (root.id, paths)
         };
         Ok(Self {
             repo,
+            root,
             paths,
             deadline,
         })
+    }
+
+    /// Read the spec and card as regular blobs from the same pinned tree.
+    pub(crate) fn spec_pair(&self, stem: &str) -> Result<(String, String), String> {
+        let slots = self.paths.get(stem).ok_or("absent_packet")?;
+        Ok((
+            self.blob(slots[0].as_deref().unwrap_or_default())?,
+            self.blob(slots[2].as_deref().unwrap_or_default())?,
+        ))
+    }
+
+    /// Read a regular launch input from the pinned tree.
+    pub(crate) fn file(&self, path: &Path) -> Result<String, String> {
+        if Instant::now() >= self.deadline {
+            return Err("inventory_budget_exhausted".into());
+        }
+        let entry = self
+            .repo
+            .find_tree(self.root)
+            .map_err(|_| "pinned spec tree is unavailable")?
+            .lookup_entry_by_path(path)
+            .map_err(|_| "pinned file is unavailable")?
+            .filter(|entry| entry.mode().is_blob())
+            .ok_or("pinned file is unavailable")?;
+        self.blob(&entry.object_id().to_string())
     }
 
     /// Enumerate every triplet stem including partial packets.

@@ -167,11 +167,37 @@ pub fn destination_before(
     remote: &str,
     deadline: Option<Instant>,
 ) -> Result<RepoId, String> {
+    checked_destination_before(repo, remote, deadline, |_| Ok(())).map(|(id, _)| id)
+}
+
+/// The effective addresses in Git's order, including every destination of a named push.
+#[derive(serde::Serialize)]
+pub struct RemoteUrls {
+    pub fetch: Vec<String>,
+    pub push: Vec<String>,
+}
+
+/// Validate each effective address before reducing the addresses to one repository identity.
+pub fn checked_destination_before(
+    repo: &Path,
+    remote: &str,
+    deadline: Option<Instant>,
+    check: impl Fn(&str) -> Result<(), &'static str>,
+) -> Result<(RepoId, RemoteUrls), String> {
+    let mut addresses = RemoteUrls {
+        fetch: Vec::new(),
+        push: Vec::new(),
+    };
     let mut ids = Vec::new();
-    for (what, extra) in [("fetch", &[][..]), ("push", &["--push"][..])] {
-        for url in urls(repo, remote, extra, deadline)? {
+    for (what, extra, addresses) in [
+        ("fetch", &[][..], &mut addresses.fetch),
+        ("push", &["--push"][..], &mut addresses.push),
+    ] {
+        *addresses = urls(repo, remote, extra, deadline)?;
+        for url in addresses {
+            check(url)?;
             ids.push(
-                parse(&url)
+                parse(url)
                     .ok_or_else(|| format!("{what} URL of {remote} is not a repository URL"))?,
             );
         }
@@ -182,7 +208,7 @@ pub fn destination_before(
             "fetch and push URLs of {remote} name different repositories"
         ));
     }
-    Ok(first)
+    Ok((first, addresses))
 }
 
 impl RepoId {

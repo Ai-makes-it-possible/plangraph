@@ -42,6 +42,30 @@ successful decision and its earlier launches.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
 
+## Trial picks
+
+On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
+enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
+The feeder takes the first item of the ordinary native proposal after checking
+its Keeper revision, prerequisites and landed spec packet. It seals the item key,
+epoch and revision, the spec path and a digest of its text and card, and the
+`origin/main` commit that supplies the packet and writer instructions. The record
+also seals the repository, effective fetch and push addresses, CI and landing
+commands, complete writer card and brief, writer cap, run kind and one-hour
+validity window.
+
+Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
+to absolute executable paths for the scheduled process. An unavailable command
+reports `pick_batch_provider_unavailable`. Login data in any effective origin
+address reports `touches_secrets`. The stop file holds publication.
+
+Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
+the verified ID, item, wish and validity window. The private record lives at
+`~/.local/state/plangraph/feeder/waiting-pick`. The trial records a pick for
+inspection and makes no launch or claim from that record. A torn, unreadable or
+modified record appears as `pick_state_error` alongside the ordinary proposal
+and marks the scheduled shadow sample unavailable.
+
 ## Activity boundaries
 
 The CLI crate exports `feeder::pick`, `admit`, `brief`, and `spawn`. The first
