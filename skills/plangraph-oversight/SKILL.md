@@ -18,10 +18,16 @@ Merged is not done. Defined is not done. A rule applied only by hand is not enfo
   priorities, edges, cancels, closes, rule text. Ask it for each; never set them yourself.
 - attended-impl: claims, writers, batches, session starts and restarts, landing, deploys,
   rollouts, sweeps. Send it the work; never do it.
-- The session of a project starts that project's writers, through the spawner. You start none by
-  hand, also when it would be faster: a hand start hides that the project has no working supply.
-  Only when a project stands still and its session does not answer do you start one batch; file
-  the missing supply as an item in the same turn and hand the batch to that session.
+- The project's session starts its writers through the spawner. Verify the start in the run record.
+  Manual starts hide broken writer supply. For a standstill, verify delivery of the start request
+  to the current coordinator and check its liveness. File the missing supply as an item in the
+  same turn. Route recovery to attended-impl if delivery, liveness or ownership is uncertain, or a
+  live coordinator still owns the work. Take over at most one batch, only after confirming the
+  coordinator cannot act on the request and checking run and claim records for an active run or
+  pending launch. Proceed only when neither exists. Record yourself as the sole batch owner in the
+  project handoff and confirm the transfer with attended-impl. Recheck for competing work just
+  before starting through the spawner. Retain ownership until a live coordinator acknowledges the
+  batch and accepts ownership in the handoff.
 - Routing: only where it still runs, for grants. A landing needs no GO row (D-7658).
 - Resolve the live session name of a role right before every message; sessions hand off
   often and an old counter name fails.
@@ -47,15 +53,21 @@ lapsing claims, quota runway, duplicate work, stale waits and changes on the sam
 4. **Merged but not closed.** The count of open items whose work is on main, and the keeper's
    refusal class for each group. A class that repeats is a defect in the close path, not a
    queue to work by hand.
-5. **Placement and drives.** Work goes where CPU, memory and free space on any work drive allow it.
-   Read all three per host, and the free space of every work drive, not only of the root drive.
-   For a virtual disk, the smaller number counts: free space inside it or on the drive that holds its file.
-   Findings, even when the placement items are done: all writers on one host while another host
-   admits; a run, build folder or cache on the root or home drive of a host that has a work drive;
-   a work drive that no run uses; a chooser that ranks by memory alone. A full root drive means
-   that work lies in the wrong place: have it moved and the drive setting repaired. It is never
-   reported to the operator as a lack of space while another drive has room. A hand start follows
-   the same rule: read the free space first and start on the work drive.
+5. **Placement and drives.** Count runs per host and role alongside effective CPU, available memory
+   and free space on every work drive. Read free space on every required volume and its backing drive,
+   including those for the worktree, Cargo target, caches and run state. Before a start, verify the
+   host meets CPU and memory requirements and the free-space floor on every required filesystem. For
+   a virtual disk, use the smaller free-space reading from inside it and from the drive that holds its file.
+   Flag concentration by role when another host admits that work, including all writers or all
+   build-capable review seats on one host. Flag an unused drive when there is runnable work eligible
+   for its configured purpose, and a chooser that ranks by memory alone. Keep these checks after
+   placement items are done.
+   Verify what filled root or home. When work lies in the wrong place there, flag the affected runs,
+   build folders or caches. With room on an eligible work drive, report this as a placement finding
+   and have the owning role move the work, handle cleanup and repair the drive setting.
+   Report verified failures of non-movable state, such as Keeper or merge-close cursor writes, even
+   with spare space elsewhere. Give the affected filesystem, measured cause, failed operation, risk
+   and required intervention. Escalate when recovery needs the operator.
 6. **Reviews.** Compare each head's seats with the [review policy](../batch-writer/SKILL.md#review-policy).
 7. **Telemetry alive.** The collectors and watchdogs that would catch a broken feeder,
    lander or close timer are installed, running and recent. A silent watchdog is a finding.
@@ -201,9 +213,12 @@ Act without being asked; the operator expects the overseer to see a bottleneck f
 ## Operator
 
 - Before a report, read the standing orders in your memory and the handoff for each brake you name.
-  A brake that he already ruled out is your own finding to repair, not news for him.
-- When he orders a pause, only his word ends it. A quota reset, a green run or a peer's message does
-  not. Write the pause, what it froze and the way back into the handoff at once.
+  Check current measurements against the scope and conditions of any earlier ruling. Handle a brake
+  already ruled out under those same conditions as your own finding to repair. Report a bottleneck
+  when fresh measurements establish it outside the ruling's scope, including under changed conditions.
+- Only the operator can lift the pause. A quota reset, a green run or a peer's message leaves it in
+  force. Check the pause before a start, wake or restart, including an exceptional batch takeover.
+  Write the pause, what it froze and the way back into the handoff at once.
 - Relay every operator answer or order to attended-feed verbatim, with its time, and ask for the
   decision id. Write the answer into the plan with that id, never before attended-feed has issued it.
 - Before you give the operator a command, run it yourself against made-up data in an empty home, or in a disposable environment or a supported dry run when it affects the host or external state (never rehearse a shutdown on a fleet host), and check on the target host that every
