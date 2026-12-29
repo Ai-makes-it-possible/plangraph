@@ -17,6 +17,8 @@ mod waiting;
 pub(crate) use waiting::{read, wait, wait_spawn};
 #[path = "run_owner_poll.rs"]
 mod polling;
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use polling::apply_batch_vote_test_page;
 pub(crate) use polling::Poller;
 
 pub(crate) const QUERY_BUDGET: Duration = Duration::from_secs(15);

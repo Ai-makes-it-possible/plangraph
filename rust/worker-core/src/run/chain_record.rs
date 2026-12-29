@@ -120,8 +120,12 @@ pub struct Write {
 pub struct Vote {
     pub head: String,
     pub basis: Value,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub writer_families: Vec<String>,
     pub seats: Vec<Seat>,
     pub waiting: Vec<WaitingSeat>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub witnesses: BTreeMap<String, Witness>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -129,6 +133,8 @@ pub struct Seat {
     pub computer: String,
     pub run_id: String,
     pub served_family: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub served_model: String,
     pub from: String,
     pub through: String,
     pub verdict: String,
@@ -209,7 +215,6 @@ macro_rules! step {
 
 step!(Pick, "pick.json", "picked");
 step!(Write, "write.json", "saved", "checked");
-step!(Vote, "vote.json", "accepted");
 impl Step for Landing {
     const FILE: &'static str = "landing.json";
     const GOOD: &'static [&'static str] = &["handed over"];
@@ -305,18 +310,37 @@ fn directory(state: &Path, run: &str) -> io::Result<PathBuf> {
 
 /// Read one bounded receipt. An invalid file never counts as a missing or complete step.
 pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> {
-    use std::io::Read;
     let path = directory(state, run)?.join(T::FILE);
-    let file = match record_file::open_record(&path) {
+    decode_receipt(record_file::open_record(&path), run, None)
+}
+
+fn decode_receipt<T: Step>(
+    file: io::Result<fs::File>,
+    run: &str,
+    owner: Option<Option<&str>>,
+) -> io::Result<Option<Receipt<T>>> {
+    use std::io::Read;
+    let file = match file {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     };
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
-    let row: Receipt<T> = (bytes.len() as u64 <= MAX_BYTES)
-        .then(|| serde_json::from_slice(&bytes))
-        .ok_or_else(|| io::Error::other("chain record exceeds size limit"))??;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(io::Error::other("chain record exceeds size limit"));
+    }
+    if let Some(owner) = owner {
+        let value: Value = serde_json::from_slice(&bytes)?;
+        let matches = match owner {
+            Some(host) => value["fetched_from"].as_str() == Some(host),
+            None => value.get("fetched_from").is_none(),
+        };
+        if !matches {
+            return Err(io::Error::other("chain receipt owner unverified"));
+        }
+    }
+    let row = serde_json::from_slice(&bytes)?;
     validate(&row, run)?;
     Ok(Some(row))
 }
@@ -395,6 +419,10 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
 #[path = "chain_record_transport.rs"]
 mod transport;
 pub use transport::{import, owned};
+
+#[path = "chain_record_vote.rs"]
+mod vote;
+pub use vote::{trusted_review_vote, vote_coverage, Witness};
 
 #[cfg(test)]
 #[path = "chain_record_tests.rs"]

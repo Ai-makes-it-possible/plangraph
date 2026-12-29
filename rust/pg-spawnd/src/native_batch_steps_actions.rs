@@ -1,6 +1,11 @@
 //! Adapt the native writer and review seat to the saved batch runner.
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_steps_vote.rs"]
+mod vote;
+#[cfg(test)]
+#[path = "native_batch_steps_vote_tests.rs"]
+mod vote_tests;
 
 use super::{
     batch_services::Services,
@@ -218,6 +223,32 @@ impl Actions {
         Ok((actual, head))
     }
 
+    fn review_output(run: &Value, head: &str) -> Result<Review, String> {
+        let id = run["run_id"]
+            .as_str()
+            .filter(|id| valid_run_id(id))
+            .ok_or("native review did not return a run receipt")?
+            .to_owned();
+        if run["head"] != head {
+            return Err("native review returned another head".into());
+        }
+        let verdict = match run["verdict"].as_str() {
+            Some("ACCEPT") => Verdict::Accept,
+            Some("REQUEST_CHANGES")
+                if run["text"]
+                    .as_str()
+                    .is_some_and(|text| !text.trim().is_empty()) =>
+            {
+                Verdict::RequestChanges
+            }
+            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
+        };
+        Ok(Review {
+            verdict,
+            review: id,
+        })
+    }
+
     fn load_review(&self, head: &str, id: &str, verdict: Verdict) -> Result<Value, String> {
         let receipt = &self.record["batch_review_receipts"][id];
         let expected = match verdict {
@@ -374,27 +405,54 @@ impl StepActions for Actions {
         self.renew()?;
         self.clean_head(Some(head))?;
         self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
-        let id = run["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-            .ok_or("native review did not return a run receipt")?
-            .to_owned();
-        if run["head"] != head {
-            return Err("native review returned another head".into());
-        }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
+        let admission = self.vote_admission()?;
+        let saved = admission
+            .as_ref()
+            .and_then(|_| self.saved_vote_result(head, stamp));
+        let replayed = saved.is_some();
+        let run = match saved
+            .map(Ok)
+            .unwrap_or_else(|| self.review_run(head, stamp))
+        {
+            Ok(run) => run,
+            Err(reason) => {
+                if let Some(common) = admission {
+                    let status = if reason.starts_with("base_stale:") {
+                        "base_stale"
+                    } else {
+                        "refused"
+                    };
+                    let vote = self.draft_vote(
+                        common,
+                        head,
+                        &json!({"head":head,"status":status,"reason":reason}),
+                    )?;
+                    self.publish_vote(vote)?;
+                }
+                return Err(reason);
             }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
         };
-        self.record["batch_review_receipts"][&id] = run.clone();
+        let decision = Self::review_output(&run, head);
+        if let Some(common) = admission {
+            let receipt = if replayed {
+                serde_json::from_value(self.record["batch_vote_review"]["vote"].clone())
+                    .map_err(|error| error.to_string())?
+            } else {
+                let receipt = self.draft_vote(common, head, &run)?;
+                if let Ok(output) = &decision {
+                    self.remember_vote(&output.review, stamp, &run, &receipt)?;
+                }
+                receipt
+            };
+            self.publish_vote(receipt)?;
+            if replayed && self.record["review"] == run {
+                return decision;
+            }
+        }
+        let output = decision?;
+        let id = &output.review;
+        let verdict = output.verdict;
+        self.record["batch_review_receipts"][id] = run.clone();
         if matches!(verdict, Verdict::RequestChanges) {
             let text = run["text"].as_str().ok_or("missing review findings")?;
             native_writer::rounds::observe(
@@ -409,10 +467,7 @@ impl StepActions for Actions {
         self.save_review(run, verdict);
         stage::reached(&mut self.record, stage::Reached::Reviewed, head);
         self.host.save(&self.record)?;
-        Ok(Review {
-            verdict,
-            review: id,
-        })
+        Ok(output)
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
@@ -641,6 +696,7 @@ pub(in crate::native_writer_host) mod tests {
             "cargo_build": Placement::legacy(root.join("cargo")),
         });
         let mut host = Host::from_request(&request(), &record, run.join("record.json")).unwrap();
+        host.python_src = Some(Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
         host.fast_checks_stand_in = crate::native_writer_host::review_tests::stand_in_argv();
         host
     }

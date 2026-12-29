@@ -233,16 +233,21 @@ pub(crate) fn local_bytes(state: &Path, observed: &Value) -> Result<Vec<u8>, Str
 
 /// Read the admitted owner's answer using the private channel for an origin record.
 pub(crate) fn review_answer(state: &Path, observed: &Value) -> Result<String, String> {
-    let value: Value = if pg_worker_core::run::review_signal::is_origin_copy(observed) {
-        remote_result(observed)?
-    } else {
-        serde_json::from_slice(&local_bytes(state, observed)?)
-            .map_err(|_| "checked review is unreadable")?
-    };
+    let value = review_result(state, observed)?;
     value["answer"]
         .as_str()
         .map(str::to_owned)
         .ok_or_else(|| "checked review answer missing".into())
+}
+
+/// Return the verified answer together with its admitted scope and serving witness.
+pub(crate) fn review_result(state: &Path, observed: &Value) -> Result<Value, String> {
+    if is_origin_copy(observed) {
+        remote_result(observed)
+    } else {
+        serde_json::from_slice(&local_bytes(state, observed)?)
+            .map_err(|_| "checked review is unreadable".into())
+    }
 }
 
 /// Match the remote owner reply to the exact attempt and scope observed by the gate.

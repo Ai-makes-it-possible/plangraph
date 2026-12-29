@@ -629,6 +629,17 @@ impl Host {
                 "expected_end":started + f64::from(max_min * 60),"changed_paths":paths});
             if let Some(group) = group {
                 let ids = review_group::run_ids(&group)?;
+                #[cfg(target_os = "linux")]
+                if writer["batch_steps_file"].is_string()
+                    && pg_worker_core::run::chain_record::read::<
+                        pg_worker_core::run::chain_record::Admission,
+                    >(&self.state, &self.run_id)
+                    .is_ok_and(|receipt| {
+                        receipt.is_some_and(|row| super::batch_services::launch_owned(&row.detail))
+                    })
+                {
+                    request["batch_vote_seat_run_ids"] = json!(ids);
+                }
                 // Keep only the original receipt identities. The finisher re-reads the
                 // authoritative seat records before it judges any member.
                 request["group"] = json!({"seat_group":group["seat_group"],

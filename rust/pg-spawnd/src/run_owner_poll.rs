@@ -383,6 +383,17 @@ fn apply(
     (more, changed)
 }
 
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) fn apply_batch_vote_test_page(state: &Path, host: &str, page: Value) {
+    apply(
+        state,
+        &mut Snapshot::default(),
+        &serde_json::Map::from_iter([(host.into(), page)]),
+        &mut BTreeSet::new(),
+        true,
+    );
+}
+
 /// Accept writer files from the receipt's bound owner and queue files from the configured controller.
 fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
     use pg_worker_core::run::{

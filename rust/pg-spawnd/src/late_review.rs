@@ -110,12 +110,16 @@ fn read_run(state: &Path, request: &Value) -> Result<Value, String> {
 }
 
 pub(crate) fn pending_result(request: &Value) -> Value {
-    json!({
+    let mut pending = json!({
         "status":"review_running","head":request["head"],"run_id":request["run_id"],
         "expected_end":request["expected_end"],
         "reason":format!("review_running: {} expected end {} (Unix time)",
             request["run_id"], request["expected_end"])
-    })
+    });
+    if let Some(seats) = request.get("batch_vote_seat_run_ids") {
+        pending["seat_run_ids"] = seats.clone();
+    }
+    pending
 }
 
 fn publish(

@@ -32,6 +32,8 @@ records the answer length and digest after the supervisor reads the artifact
 back. Retries clear the prior current reference. The installed queries continue
 to return run metadata.
 
+The batch vote producer reads the verified result with its scope and serving witness before publishing the receipt.
+
 ## Checked review owner wire
 
 `pg-spawnd result-owner --stdio` resolves and fetches exact review attempts on
