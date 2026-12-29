@@ -1,10 +1,11 @@
 use super::*;
 use crate::land::build_tests::{g, part, Fx};
 use serde_json::{json, Value};
+use std::{cell::Cell, rc::Rc};
 
 struct Forge {
     row: Value,
-    jobs_read: bool,
+    jobs_read: Rc<Cell<usize>>,
 }
 
 impl Github for Forge {
@@ -16,11 +17,15 @@ impl Github for Forge {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
         assert_eq!(endpoint, "actions/runs/7/attempts/2/jobs?per_page=100");
         assert_eq!(field, Some("jobs"));
-        self.jobs_read = true;
+        self.jobs_read.set(self.jobs_read.get() + 1);
         Ok(vec![
-            json!({"id": 40, "name": "pytest", "conclusion": "failure"}),
-            json!({"id": 41, "name": "ci-gate", "conclusion": "failure"}),
+            json!({"id":40,"name":"pytest","status":"completed","conclusion":"failure","run_id":7,"run_attempt":2}),
+            json!({"id":41,"name":"ci-gate","status":"completed","conclusion":"failure","run_id":7,"run_attempt":2}),
         ])
+    }
+
+    fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
+        self.pages(endpoint, Some(field))
     }
 
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
@@ -40,6 +45,8 @@ impl Github for Forge {
 #[test]
 fn reads_failed_jobs_only_for_the_red_attempt_on_the_frozen_head() {
     let repo = Fx::new();
+    let state = tempfile::tempdir().unwrap();
+    let answers = Store::new(state.path(), "example/repo");
     let head = repo.commit(&repo.base(), "test_case.py", "pass\n");
     let manifest = build::build(&repo.input(vec![part(1, &head, None)], "", None))
         .unwrap()
@@ -53,22 +60,66 @@ fn reads_failed_jobs_only_for_the_red_attempt_on_the_frozen_head() {
         ("run_attempt", json!(1)),
         ("head_sha", json!(head)),
         ("conclusion", json!("success")),
+        ("status", json!("in_progress")),
         ("path", json!(".github/workflows/unrelated.yml")),
     ] {
         let mut forge = Forge {
             row: row.clone(),
-            jobs_read: false,
+            jobs_read: Rc::default(),
         };
         forge.row[field] = value;
-        assert!(attempt_tests(&mut forge, &manifest, 7, 2).is_err());
-        assert!(!forge.jobs_read);
+        assert!(attempt_tests(&mut forge, &answers, &manifest, 7, 2).is_err());
+        assert_eq!(forge.jobs_read.get(), 0);
     }
     let mut forge = Forge {
         row,
-        jobs_read: false,
+        jobs_read: Rc::default(),
     };
-    let tests = attempt_tests(&mut forge, &manifest, 7, 2).unwrap();
+    let tests = attempt_tests(&mut forge, &answers, &manifest, 7, 2).unwrap();
     assert_eq!(tests, BTreeSet::from(["test_case.py::test_first".into()]));
+}
+
+/// Repeated operator requests for a frozen attempt reuse its complete job inventory.
+#[test]
+fn attribute_failure_command_reuses_attempt_jobs() {
+    let home = tempfile::tempdir().unwrap();
+    let fx = Fx::new();
+    g(
+        fx.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.com/example/repo",
+        ],
+    );
+    let head = fx.commit(&fx.base(), "test_case.py", "pass\n");
+    let manifest = build::build(&fx.input(vec![part(1, &head, None)], "", None))
+        .unwrap()
+        .manifest
+        .unwrap();
+    let path = home.path().join("manifest.json");
+    std::fs::write(&path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    let flags = BTreeMap::from([
+        ("repo".into(), fx.path().to_str().unwrap().into()),
+        ("manifest".into(), path.to_str().unwrap().into()),
+        ("run".into(), "7".into()),
+        ("attempt".into(), "2".into()),
+    ]);
+    let jobs_read = Rc::new(Cell::new(0));
+    for _ in 0..2 {
+        let result = run_with_forge(home.path(), &flags, |slug| {
+            assert_eq!(slug, "example/repo");
+            Forge {
+                row: json!({"id":7,"run_attempt":2,"head_sha":manifest.train_sha,
+                    "path":super::super::go_verify::WORKFLOW_PATH,"status":"completed","conclusion":"failure"}),
+                jobs_read: jobs_read.clone(),
+            }
+        })
+        .unwrap();
+        assert!(result[0].contains("evicted #1"), "{result:?}");
+    }
+    assert_eq!(jobs_read.get(), 1);
 }
 
 #[test]

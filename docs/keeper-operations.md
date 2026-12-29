@@ -621,6 +621,7 @@ before embedded startup and print
 `python_version_mismatch linked=<major.minor> keeper=<major.minor>` on stderr.
 The deploy smoke requires `keeper: native merge refresh installed` in the journal
 for the restarted invocation. Verify that record before comparing scan counts.
+For landing-train job list reuse, see the [GitHub answer store](land-queue.md#state).
 
 `pg-merge-close.service` calls `plangraph merge-close --keeper-scope` with the Keeper system credential.
 Its apply waits out a refresh of the merge index, see
