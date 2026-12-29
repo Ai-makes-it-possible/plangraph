@@ -68,6 +68,7 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
         if decision_ledger::log_text(text.as_bytes()).is_err() {
             return Ok(Err(UNREAD));
         }
+        decision_ledger::DecisionLog::parse(&text)?;
         if !cached {
             at.remember_tip(&origin, &head)?;
         }

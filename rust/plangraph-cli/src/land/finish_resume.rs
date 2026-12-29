@@ -2,7 +2,7 @@
 //! repository's main, a pushed row branch whose PR did not merge, or keys already closed. A rerun
 //! continues from there or resumes from the active GO in the Keeper.
 use super::{close, git, keeper, row, Finish, Host, Landed, BASE};
-use crate::decision_ledger;
+use crate::decision_ledger::{self, DecisionLog};
 use crate::land::finish_row::{Go, DECISIONS_LOG};
 use crate::land::go_statement;
 use regex::Regex;
@@ -45,17 +45,16 @@ pub(super) fn log_stage(
     log: &str,
     changelog: &str,
 ) -> Result<(u64, String, Stage), String> {
-    let retired = decision_ledger::retired_ids(log);
-    if let Some((decision, cell)) =
-        find_row(decision_ledger::active_lines(log, &retired), f.pr, landed)?
-    {
+    let log = DecisionLog::parse(log)?;
+    let retired = log.retired();
+    if let Some((decision, cell)) = find_row(log.active(&retired), f.pr, landed)? {
         return Ok((decision, cell, Stage::Merged));
     }
     let stale = if let Some((decision, cell, stage)) = pushed_row(host, &f.data_repo, f.pr, landed)?
     {
-        refuse_retired_cell(log, &retired, landed, &cell)?;
+        refuse_retired_cell(&log, &retired, landed, &cell)?;
         match stage {
-            Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
+            Stage::Pushed { branch, .. } if taken(&log, changelog, decision) => {
                 Some((decision, branch))
             }
             Stage::Pushed { .. } if retired.contains(&decision) => {
@@ -69,8 +68,8 @@ pub(super) fn log_stage(
     let time = host.time();
     let go = landed.go(f, &time);
     let cell = row::go_cell(&go);
-    refuse_retired_cell(log, &retired, landed, &cell)?;
-    let decision = row::next_decision(&[log, changelog]);
+    refuse_retired_cell(&log, &retired, landed, &cell)?;
+    let decision = row::next_decision(&[&log.prose(), changelog]);
     let stage = Stage::New {
         table_row: row::table_row(decision, &landed.project, &cell),
         line: row::changelog_line(decision, &landed.project, &go),
@@ -81,7 +80,7 @@ pub(super) fn log_stage(
 
 /// Refuse to publish approval for the same PR, head, merge and CI run as a retired GO.
 fn refuse_retired_cell(
-    text: &str,
+    log: &DecisionLog<'_>,
     retired: &BTreeSet<u64>,
     landed: &Landed,
     cell: &str,
@@ -92,7 +91,7 @@ fn refuse_retired_cell(
     let Some(approval) = go_statement::finished_approval(cell, &landed.slug) else {
         return Ok(());
     };
-    for line in text.lines() {
+    for line in log.lines() {
         let Some((id, scope)) = decision_ledger::row_cells(line) else {
             continue;
         };
@@ -177,20 +176,19 @@ pub(super) fn pushed_row(
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let retired = decision_ledger::retired_ids(&log);
-    let (decision, cell) = find_row(decision_ledger::active_lines(&log, &retired), pr, landed)?
-        .ok_or_else(|| {
-            format!(
-                "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
-                landed.head
-            )
-        })?;
+    let log = DecisionLog::parse(&log)?;
+    let (decision, cell) = find_row(log.active(&log.retired()), pr, landed)?.ok_or_else(|| {
+        format!(
+            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+            landed.head
+        )
+    })?;
     Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
 }
 
 /// Whether the decisions log or changelog on main already holds decision `id` (the pushed row
 /// itself is not on main, so any holder is another row).
-pub(super) fn taken(log: &str, changelog: &str, id: u64) -> bool {
+fn taken(log: &DecisionLog<'_>, changelog: &str, id: u64) -> bool {
     let row = format!("| D-{id} |");
     let line = format!("- D-{id}:");
     log.lines().any(|l| l.starts_with(&row)) || changelog.lines().any(|l| l.starts_with(&line))
@@ -215,19 +213,16 @@ pub(in super::super) fn finish_keeper(
 ) -> Result<Vec<String>, String> {
     let landed = super::read_landed(f, host, false)?;
     let text = document()?;
-    let retired = decision_ledger::retired_ids(&text);
-    let found = find_row(
-        decision_ledger::active_lines(&text, &retired),
-        f.pr,
-        &landed,
-    )?;
+    let log = DecisionLog::parse(&text)?;
+    let retired = log.retired();
+    let found = find_row(log.active(&retired), f.pr, &landed)?;
     let cell = found
         .as_ref()
         .map(|(_, cell)| cell.clone())
         .unwrap_or_else(|| row::go_cell(&landed.go(f, &host.time())));
     let id = found.as_ref().map(|(id, _)| *id);
     if id.is_none() {
-        refuse_retired_cell(&text, &retired, &landed, &cell)?;
+        refuse_retired_cell(&log, &retired, &landed, &cell)?;
     }
     let blocked = close::check_go(f, host, &landed, id, &cell)?;
     if !f.apply {

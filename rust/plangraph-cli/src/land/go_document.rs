@@ -1,5 +1,6 @@
 //! GO evidence indexed by decision id for keeper document snapshots.
 
+use crate::decision_ledger::DecisionLog;
 use regex::Regex;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashSet};
@@ -18,32 +19,15 @@ pub(super) struct GoRow {
 }
 
 /// Index unique GO rulings in prose decision rows. Duplicate ids cannot bind evidence.
-pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
-    static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^ {0,3}(`{3,}|~{3,})(.*)$").unwrap());
-    let mut fence: Option<(u8, usize)> = None;
+pub(super) fn rows(document: &str) -> Result<BTreeMap<String, GoRow>, String> {
+    let log = DecisionLog::parse(document)?;
     let mut seen = HashSet::new();
     let mut rows = BTreeMap::new();
-    for line in document.split([
-        '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-    ]) {
-        if let Some(marker) = FENCE.captures(line) {
-            let kind = marker[1].as_bytes()[0];
-            let width = marker[1].len();
-            match fence {
-                Some((open, min))
-                    if kind == open && width >= min && marker[2].trim().is_empty() =>
-                {
-                    fence = None;
-                }
-                None if kind != b'`' || !marker[2].contains('`') => fence = Some((kind, width)),
-                _ => {}
-            }
-            continue;
-        }
-        if fence.is_some() {
-            continue;
-        }
+    for line in log.lines().flat_map(|line| {
+        line.split([
+            '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
+        ])
+    }) {
         let Some((id, cells)) = line
             .strip_prefix("| D-")
             .and_then(|row| row.split_once(" |"))
@@ -69,7 +53,7 @@ pub(super) fn rows(document: &str) -> BTreeMap<String, GoRow> {
             rows.insert(id, row);
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// Extract the canonical ruling, its scope and its binding from a decision cell.
@@ -120,7 +104,7 @@ mod tests {
 
     #[test]
     fn round_two_indexes_compact_and_project_decision_rows() {
-        let result = rows("| D-42 | GO #12 |\n| D-43 | project | GO #13 | OPERATOR |\n");
+        let result = rows("| D-42 | GO #12 |\n| D-43 | project | GO #13 | OPERATOR |\n").unwrap();
         assert_eq!(result.get("D-42").and_then(|row| row.pr), Some(12));
         assert_eq!(result.get("D-43").and_then(|row| row.pr), Some(13));
     }
@@ -132,7 +116,21 @@ mod tests {
             "~~~\n| D-22 | project | GO #22 |\n",
             "```` trailing text\n| D-23 | project | GO #23 |\n",
             "````\n| D-24 | project | GO #24 |\n",
-        ));
+        ))
+        .unwrap();
         assert_eq!(result.keys().collect::<Vec<_>>(), ["D-24"]);
+    }
+
+    /// Broken source diagnostics win over a partial index, including for a GO above the fence.
+    #[test]
+    fn go_document_refuses_unclosed_fences() {
+        for (opening, log) in
+            crate::decision_ledger::open_fence_positions("| D-10 | demo | GO #10 |")
+        {
+            assert_eq!(
+                rows(&log).err().as_deref(),
+                Some(format!("unclosed code fence in decision log at line {opening}").as_str())
+            );
+        }
     }
 }

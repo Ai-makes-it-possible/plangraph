@@ -99,7 +99,7 @@ pub fn run_cli(args: &[String]) -> i32 {
         io::stdin().lock().read_to_string(&mut cell)?;
         let mut output = io::stdout().lock();
         if document {
-            serde_json::to_writer(&mut output, &super::go_document::rows(&cell))?;
+            serde_json::to_writer(&mut output, &super::go_document::rows(&cell)?)?;
         } else {
             serde_json::to_writer(&mut output, &statement(&cell))?;
         }

@@ -5,7 +5,7 @@ use super::go_verify::{
 };
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
-use crate::decision_ledger::{active_lines, retired_ids};
+use crate::decision_ledger::DecisionLog;
 use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{
@@ -32,8 +32,8 @@ fn approvals_with_router_gos(
 ) -> Result<Vec<Approval>, String> {
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
-    let retired = retired_ids(text);
-    for row in active_lines(text, &retired) {
+    let log = DecisionLog::parse(text)?;
+    for row in log.active(&log.retired()) {
         let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
@@ -126,7 +126,7 @@ fn decision_ledger_at(
         )
         .map_err(|error| format!("fetch decision ledger commit {tip}: {error}"))?;
     }
-    let text = git::out(
+    let bytes = git::bytes(
         data,
         &[
             "show",
@@ -137,7 +137,11 @@ fn decision_ledger_at(
         return Err("decision ledger ref drift while collecting GO evidence".into());
     }
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
-    approvals(&text, observed, &Aliases::configured(project)?)
+    approvals(
+        &String::from_utf8_lossy(&bytes),
+        observed,
+        &Aliases::configured(project)?,
+    )
 }
 
 /// Resolve the forge repository name from a local checkout.
@@ -356,5 +360,13 @@ mod tests {
         let approvals = decision_ledger_at(&data, &observed, || Ok(tip.clone())).unwrap();
         assert_eq!(approvals.len(), 1);
         assert_eq!(approvals[0].d_id, "D-100");
+
+        std::fs::write(&path, "\n\n~~~\n").unwrap();
+        g(&source, &["commit", "-qam", "broken decision source"]);
+        let tip = g(&source, &["rev-parse", "HEAD"]);
+        assert_eq!(
+            decision_ledger_at(&data, &observed, || Ok(tip.clone())).unwrap_err(),
+            "unclosed code fence in decision log at line 3"
+        );
     }
 }

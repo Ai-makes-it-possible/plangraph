@@ -150,16 +150,24 @@ pub(crate) fn migrate(
     let decisions = ctx.attr("decisions")?;
     let decision = py.text(decision)?;
     let check_go = |ledger: Option<&refresh::Object<'_>>| {
+        let raw = decisions
+            .attr("_document")?
+            .call(&[], &[("_strict", &py.int(1)?)])?;
+        let document = py.decode(&raw)?;
+        let log = crate::decision_ledger::DecisionLog::parse(&document)?;
+        decisions
+            .attr("_local")?
+            .attr("snapshot")?
+            .method("__setitem__", &[&py.text("text")?, &py.text(&log.prose())?])?;
         let rows = decisions.method("_rows_strict", &[])?;
         let canonical = decisions.method("_canonical", &[&decision])?;
         let id: Option<String> = canonical.decode_json()?;
         let id = id.ok_or("migration GO must identify one protected decision")?;
-        let document = py.decode(&decisions.method("_document", &[])?)?;
         let number = id
             .strip_prefix("D-")
             .and_then(|digits| digits.parse().ok())
             .ok_or("migration GO must identify one protected decision")?;
-        if crate::decision_ledger::retired_ids(&document).contains(&number) {
+        if log.retired().contains(&number) {
             return Err("migration GO has been superseded or withdrawn".into());
         }
         let cell = if let Some(conn) = ledger {

@@ -741,7 +741,7 @@ The keeper host sends `retirement.overdue` findings to
 `PG_ALPHA_REPO` selects the checkout whose committed `configuration/retired.toml`
 and source are inspected. The check reports remaining matches after seven UTC
 days and items with a verified operator decision and no recorded start after
-48 hours. If either source fails, the other source still contributes its findings.
+48 hours. Findings from the other source still appear if [decision reading](decision-record.md#read-decision-text) or source inspection fails.
 
 ### Keeper dumps on several hosts
 

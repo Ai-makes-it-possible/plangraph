@@ -1,6 +1,6 @@
 //! Read epoch-bound holds from the protected decisions adapter.
 use super::{seconds, Claim, Object, Python, Result};
-use crate::decision_ledger::{is_retired, retired_ids};
+use crate::decision_ledger::{is_retired, DecisionLog};
 use crate::keeper_policy::claim_activity::hold_fields;
 use crate::keeper_policy::refresh_preview::python::decision_reads::head::{self, Document};
 use std::collections::BTreeMap;
@@ -22,9 +22,11 @@ pub(super) fn read<'py>(
     }
     let document =
         head::read_at_a_commit(py, adapter)?.map_err(|_| "protected decision log is unreadable")?;
+    let text = py.decode(&document.text)?;
+    let log = DecisionLog::parse(&text)?;
     let module = py.module("plangraph.keeper.evidence_decisions")?;
-    let rows = module.method("parse_rows", &[&document.text])?;
-    let retired = retired_ids(&py.decode(&document.text)?);
+    let rows = module.method("parse_rows", &[&py.text(&log.prose())?])?;
+    let retired = log.retired();
     let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
     let mut latest = None;
     for (id, lines) in rows {

@@ -67,18 +67,19 @@ pub(in super::super) fn verify_decisions(
             let text = store::document(py, &conn, &store::Head {
                 import_id: Some(id), seq: receipt.highest_seq,
             })?;
+            crate::decision_ledger::DecisionLog::parse(&text)?;
             let matches = protected.log == text
                 && crate::decision_ledger::digest(text.as_bytes()) == receipt.blob_sha256;
             report(&format!("receipt {id}"), matches);
             if !matches {
-                let ids = store::missing(&protected.log, &text);
+                let ids = store::missing(&protected.log, &text)?;
                 let rows = if ids.is_empty() { String::new() } else { format!(" ({})", ids.join(", ")) };
                 return Err(format!("Keeper receipt {id} differs from the protected decision log bytes{rows}; {IMPORT}"));
             }
         } else {
             let rows: String = store::select(py,&conn,
                 "SELECT to_json(COALESCE(string_agg(line,E'\\n' ORDER BY seq),''))::text FROM decision_rows",&[])?;
-            let mismatches = store::missing(&rows,&protected.log);
+            let mismatches = store::missing(&rows,&protected.log)?;
             report("stored rows", mismatches.is_empty());
             if !mismatches.is_empty() {
                 return Err(format!("protected decisions log disagrees with Keeper rows for {}; commit the Keeper decision export before switching to log", mismatches.join(", ")));

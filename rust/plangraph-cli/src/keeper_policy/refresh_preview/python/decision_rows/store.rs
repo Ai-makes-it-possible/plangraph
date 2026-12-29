@@ -1,7 +1,7 @@
 //! Decision ledger storage and document assembly on the caller's transaction.
 use super::super::{Object, Python, Result};
 use super::keeper;
-use crate::decision_ledger::row_cells;
+use crate::decision_ledger::{row_cells, DecisionLog};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -260,6 +260,20 @@ pub(in crate::keeper_policy::refresh_preview) fn document(
     )
 }
 
+/// Require the physical insertion point to be in a visible decision table.
+pub(super) fn append_table_header<'a>(text: &str, log: &DecisionLog<'a>) -> Option<&'a str> {
+    let mut header = "";
+    for (raw, line) in text.split_inclusive('\n').zip(log.lines()) {
+        if raw.starts_with("|---") && raw.ends_with('\n') {
+            return line.starts_with("|---").then_some(header);
+        }
+        if !line.starts_with("    ") && !line.starts_with('\t') {
+            header = line;
+        }
+    }
+    None
+}
+
 /// Return the ordered append-only changes following a bookmark.
 pub(super) fn since(py: &Python, conn: &Object<'_>, first: i64, last: i64) -> Result<Vec<Entry>> {
     select(
@@ -272,16 +286,14 @@ pub(super) fn since(py: &Python, conn: &Object<'_>, first: i64, last: i64) -> Re
 }
 
 /// Index legacy row spellings by the id normalized by evidence readers.
-pub(super) fn indexed(log: &str) -> BTreeMap<String, Vec<&str>> {
+pub(super) fn indexed(log: &str) -> Result<BTreeMap<String, Vec<&str>>> {
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for line in log.split_inclusive('\n') {
+    for line in DecisionLog::parse(log)?.lines() {
         if let Some((id, _)) = row_cells(line) {
-            rows.entry(canonical(id))
-                .or_default()
-                .push(line.strip_suffix('\n').unwrap_or(line));
+            rows.entry(canonical(id)).or_default().push(line);
         }
     }
-    rows
+    Ok(rows)
 }
 
 /// Canonical spelling of a historical id, including ids with a letter suffix.
@@ -298,12 +310,12 @@ pub(super) fn canonical(id: &str) -> String {
 pub(in crate::keeper_policy::refresh_preview) fn missing(
     expected: &str,
     candidate: &str,
-) -> Vec<String> {
-    let candidate = indexed(candidate);
-    indexed(expected)
+) -> Result<Vec<String>> {
+    let candidate = indexed(candidate)?;
+    Ok(indexed(expected)?
         .into_iter()
         .filter_map(|(id, lines)| (candidate.get(&id) != Some(&lines)).then(|| format!("D-{id}")))
-        .collect()
+        .collect())
 }
 
 /// Validate every existing row and prepare new rows in bottom-to-top log order.
@@ -311,17 +323,17 @@ pub(super) fn carried_rows<'a>(
     before: &str,
     log: &'a str,
 ) -> std::result::Result<Vec<NewRow<'a>>, String> {
-    let missing = missing(before, log);
+    let missing = missing(before, log)?;
     if !missing.is_empty() {
         return Err(format!(
             "decision import conflicts with {}",
             missing.join(", ")
         ));
     }
-    let existing = indexed(before);
+    let existing = indexed(before)?;
     let mut carried = Vec::new();
     let mut carried_ids = BTreeSet::new();
-    for line in log.split_inclusive('\n') {
+    for line in DecisionLog::parse(log)?.lines() {
         let Some((id, project)) = row_cells(line) else {
             continue;
         };
@@ -343,7 +355,7 @@ pub(super) fn carried_rows<'a>(
         carried.push(NewRow {
             id,
             project,
-            line: line.strip_suffix('\n').unwrap_or(line),
+            line,
             kind: "carried",
             digest: None,
         });

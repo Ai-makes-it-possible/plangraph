@@ -196,7 +196,8 @@ read the GO for the exact PR and head. The Rust batch landing fixture puts the C
 on `PATH` so it exercises this parser with an isolated home and forge.
 
 `plangraph go-statement --document` reads an entire decisions log on standard input and
-writes a JSON object keyed by canonical decision ID. It omits duplicate IDs and rows
+writes a JSON object keyed by canonical decision ID. A [broken decision log](decision-record.md#read-decision-text)
+causes the command to exit with an error. It omits duplicate IDs and rows
 without an unambiguous GO. Each record includes the selected statement, optional timestamp
 prefix, GO-KEYS scope, optional PR number and repository qualifier, and the full GO-HEAD
 when exactly one is present. An absent GO-KEYS block yields a null scope. A malformed block

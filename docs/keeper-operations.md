@@ -398,6 +398,9 @@ its Traceback.
 
 ## Decisions reads of a write request
 
+See the [Rust decision reader rules](decision-record.md#read-decision-text)
+for source errors that prevent a decision-backed write.
+
 The native daemon reads the decisions document (`origin/main` of its repository) once per write
 request. It reads before it takes the request lock when the request names a D-id or holds a
 `close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,

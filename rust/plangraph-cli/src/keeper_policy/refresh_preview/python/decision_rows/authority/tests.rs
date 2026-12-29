@@ -83,3 +83,61 @@ fn the_append_header_keeps_authority_in_the_author_column() {
     assert!(!append_header("| Id | Project | Decision | Why | By |"));
     assert!(!append_header("| Id | Project | Decision | By | Date |"));
 }
+
+/// The append path refuses a broken source before reading receipts or allocating a second GO.
+#[test]
+fn keeper_append_duplicate_guard_refuses_unclosed_fences_without_writing() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "keeper_append_duplicate_guard_refuses_unclosed_fences_without_writing",
+    ) else {
+        return;
+    };
+    let mock = py.module("unittest.mock").unwrap().attr("Mock").unwrap();
+    let text = format!(
+        "GO #9 GO-HEAD {} merged as {} (CI 1 green) GO-KEYS [demo:ITEM] router.",
+        "a".repeat(40),
+        "b".repeat(40)
+    );
+    let existing = crate::land::finish_row::table_row(10, "demo", &format!("{text} | router |"));
+    for (line, log) in crate::decision_ledger::open_fence_positions(&existing) {
+        let cursor = mock.call(&[], &[]).unwrap();
+        let execute = mock.call(&[], &[("return_value", &cursor)]).unwrap();
+        let conn = py
+            .module("types")
+            .unwrap()
+            .attr("SimpleNamespace")
+            .unwrap()
+            .call(&[], &[("execute", &execute)])
+            .unwrap();
+        let values = [
+            [serde_json::json!({"import_id":1,"seq":0}).to_string()],
+            [serde_json::json!(log).to_string()],
+            ["null".into()],
+            ["11".into()],
+            ["10".into()],
+            ["1".into()],
+        ];
+        cursor
+            .attr("fetchone")
+            .unwrap()
+            .set("side_effect", &py.json(&values).unwrap())
+            .unwrap();
+        let row = Row {
+            project: "demo".into(),
+            by: "router".into(),
+            text: text.clone(),
+            why: String::new(),
+            kind: "go".into(),
+        };
+        assert!(super::append(&py, &conn, row, "router", true, &[])
+            .unwrap()
+            .is_none());
+        assert_eq!(
+            py.exception_summary().unwrap(),
+            format!("unavailable: unclosed code fence in decision log at line {line}")
+        );
+        let calls: usize = execute.attr("call_count").unwrap().decode_json().unwrap();
+        assert_eq!(calls, 2, "append got past reading the document: {log}");
+    }
+}

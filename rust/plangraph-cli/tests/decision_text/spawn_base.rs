@@ -30,6 +30,14 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
             format!("{row}{}", row.replace("D-42", "D-042")),
             Some("ambiguous"),
         ),
+        (
+            format!("~~~\n```\n{row}"),
+            Some("unclosed code fence in decision log at line 1"),
+        ),
+        (
+            format!("{row}~~~~\n~~~\n| D-43 | demo | Withdraws D-42 |\n"),
+            Some("unclosed code fence in decision log at line 2"),
+        ),
         (row.replace("D-42", "D-43"), Some("missing")),
         (row.replace("D-42", "D-42b"), Some("missing")),
         (format!("```text\n{row}```\n"), Some("missing")),

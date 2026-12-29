@@ -48,7 +48,7 @@ fn rollback_maps_keeper_bookmark_to_export_commit() {
     config.decision_base = git(&["rev-parse", "HEAD"]).trim().into();
     fs::write(
         &log,
-        "decisions\n| D-1 | GO routing demo:A |\n| D-2 | GO another-role |\n",
+        "decisions\n~~~\n| D-8 | GO routing demo:A |\n~~~\n| D-1 | GO routing demo:A |\n| D-2 | GO another-role |\n",
     )
     .unwrap();
     git(&["commit", "-qam", "two decisions"]);

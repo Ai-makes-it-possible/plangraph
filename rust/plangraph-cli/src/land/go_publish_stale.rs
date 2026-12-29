@@ -1,7 +1,6 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
-use crate::decision_ledger::retired_ids;
-use pg_worker_core::review_split::unquoted_lines;
+use crate::decision_ledger::DecisionLog;
 use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
@@ -52,9 +51,16 @@ pub(super) fn close(
         let Some(parent) = row_fork(git_repo, tip, head)?.filter(|parent| parent != tip) else {
             continue;
         };
-        let before = git::out(git_repo, &["show", &format!("{parent}:{DECISIONS_LOG}")])?;
-        let after = git::out(git_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
-        if owns_row(&before, &after, id, evidence) {
+        let before = git::bytes(git_repo, &["show", &format!("{parent}:{DECISIONS_LOG}")])?;
+        let before = String::from_utf8_lossy(&before);
+        let after = git::bytes(git_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
+        let after = String::from_utf8_lossy(&after);
+        if owns_row(
+            &DecisionLog::parse(&before)?,
+            &DecisionLog::parse(&after)?,
+            id,
+            evidence,
+        ) {
             finish::data::close_open_pr(host, slug, branch)?;
         }
     }
@@ -71,12 +77,14 @@ pub(super) fn publish_keeper(
     record: impl FnOnce() -> Result<u64, String>,
 ) -> Result<u64, String> {
     let text = read_document()?;
-    if let Some(decision) = readback(&text, project, cell, evidence)? {
+    let log = DecisionLog::parse(&text)?;
+    let retired = log.retired();
+    if let Some(decision) = find_go(&log, &retired, project, cell, evidence)? {
         return Ok(decision);
     }
     revalidate()?;
     let decision = record()?;
-    if retired_ids(&text).contains(&decision) {
+    if retired.contains(&decision) {
         return Err(format!("D-{decision} is withdrawn or superseded"));
     }
     Ok(decision)
@@ -177,7 +185,12 @@ pub(super) fn row_fork(repo: &Path, tip: &str, head: &str) -> Result<Option<Stri
 }
 
 /// Recognize a new decision from this repository and pull request on the stale branch.
-fn owns_row(before: &str, after: &str, id: u64, evidence: &Evidence) -> bool {
+fn owns_row(
+    before: &DecisionLog<'_>,
+    after: &DecisionLog<'_>,
+    id: u64,
+    evidence: &Evidence,
+) -> bool {
     let pr = evidence.pr;
     let prefix = format!("| D-{id} |");
     !before.lines().any(|line| line.starts_with(&prefix))
@@ -203,11 +216,13 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let mut e = crate::land::go_verify_tests::green();
     e.manifest = "a".repeat(64);
     let row = rows::table_row(42, "fixture", &cell(&e, &["fixture:READY".into()]));
-    assert!(owns_row("", &row, 42, &e));
+    let row = DecisionLog::parse(&row).unwrap();
+    let empty = DecisionLog::parse("").unwrap();
+    assert!(owns_row(&empty, &row, 42, &e));
     assert!(!owns_row(&row, &row, 42, &e));
     let mut foreign = e;
     foreign.repo = "elsewhere/repository".into();
-    assert!(!owns_row("", &row, 42, &foreign));
+    assert!(!owns_row(&empty, &row, 42, &foreign));
 }
 
 /// Reuse an unquoted active row and refuse to publish an identical retired GO.
@@ -217,14 +232,21 @@ pub(super) fn readback(
     cell: &str,
     e: &Evidence,
 ) -> Result<Option<u64>, String> {
+    let log = DecisionLog::parse(text)?;
+    find_go(&log, &log.retired(), project, cell, e)
+}
+
+/// Find a published GO and count its ID only in the validated document.
+fn find_go(
+    log: &DecisionLog<'_>,
+    retired: &BTreeSet<u64>,
+    project: &str,
+    cell: &str,
+    e: &Evidence,
+) -> Result<Option<u64>, String> {
     let mut found = None;
     let mut withdrawn = None;
-    let retired = retired_ids(text);
-    let mut prose = unquoted_lines(text).peekable();
-    for line in text.lines() {
-        let unquoted = prose
-            .next_if(|next| next.as_ptr() == line.as_ptr())
-            .is_some();
+    for line in log.lines() {
         let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
@@ -241,11 +263,8 @@ pub(super) fn readback(
             withdrawn.get_or_insert(number);
             continue;
         }
-        if !unquoted {
-            continue;
-        }
         if found.replace(number).is_some()
-            || text
+            || log
                 .lines()
                 .filter(|line| line.starts_with(&format!("| {id} |")))
                 .count()

@@ -4,7 +4,7 @@ use super::super::{
     visible, Object, Python, Result,
 };
 use super::{privileged_by, router_effect, Row};
-use crate::land::go_statement;
+use crate::{decision_ledger::DecisionLog, land::go_statement};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Require each named item to exist in a project this writer serves.
@@ -63,7 +63,7 @@ pub(super) fn local_retirements(
     adapter: &Object<'_>,
     row: &Row,
     projects: &[String],
-    log: &str,
+    log: &DecisionLog<'_>,
 ) -> Result<bool> {
     let python_targets: Vec<String> = adapter
         .attr("_SUPERSEDES_RE")?
@@ -77,7 +77,7 @@ pub(super) fn local_retirements(
         return Ok(true);
     }
     let builtins = py.module("builtins")?;
-    let log = py.text(log)?;
+    let log = py.text(&log.prose())?;
     let rows: BTreeMap<String, Vec<String>> =
         adapter.method("parse_rows", &[&log])?.decode_json()?;
     let reader = adapter.method("DecisionsAdapter", &[&builtins.attr("None")?])?;

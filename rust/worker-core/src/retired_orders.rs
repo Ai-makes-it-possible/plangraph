@@ -13,17 +13,13 @@ pub struct Order {
 }
 
 /// Extract unique entries with an OPERATOR authority token from a named By column.
-fn operator_decisions(text: &str) -> BTreeSet<String> {
+fn operator_decisions(text: &str) -> Result<BTreeSet<String>, String> {
     let mut author_column = None;
-    let mut code = false;
     let mut seen = BTreeSet::new();
     let mut operator = BTreeSet::new();
-    for line in text.lines() {
+    for line in crate::review_split::decision_lines(text)? {
         let line = line.trim();
-        if line.starts_with("```") || line.starts_with("~~~") {
-            code = !code;
-        }
-        if code || !line.starts_with('|') {
+        if !line.starts_with('|') {
             continue;
         }
         let cols: Vec<_> = line.trim_matches('|').split('|').map(str::trim).collect();
@@ -54,7 +50,7 @@ fn operator_decisions(text: &str) -> BTreeSet<String> {
             operator.insert((*id).to_owned());
         }
     }
-    operator
+    Ok(operator)
 }
 
 fn evidence_time(evidence: &Value, authorities: &BTreeSet<String>) -> Option<(i64, String)> {
@@ -73,7 +69,7 @@ fn evidence_time(evidence: &Value, authorities: &BTreeSet<String>) -> Option<(i6
 
 /// Find work with a verified operator order and no recorded start.
 pub fn unstarted(snapshot: &Value, decision_log: &str, now: i64) -> Result<Vec<Order>, String> {
-    let authorities = operator_decisions(decision_log);
+    let authorities = operator_decisions(decision_log)?;
     let items = snapshot["items"]
         .as_array()
         .ok_or("retirement snapshot has no items")?;

@@ -47,7 +47,7 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
     );
 }
 
-/// A malformed fence can record a withdrawal but cannot authorize a migration GO.
+/// A migration GO requires the whole decision source to be readable.
 #[test]
 fn keeper_migration_go_fails_closed_on_unclosed_fences() {
     let evidence = green();
@@ -63,8 +63,17 @@ fn keeper_migration_go_fails_closed_on_unclosed_fences() {
 
     for fence in ["~~~\n", "~~~\n```\n", "````\n```\n", "```\n``` text\n"] {
         let error = select(&format!("{approval}{fence}{withdrawal}")).unwrap_err();
-        assert!(error.contains("bound to the batch PR and head"), "{error}");
-        assert!(select(&format!("{fence}{approval}")).is_err());
+        assert_eq!(error, "unclosed code fence in decision log at line 2");
+        assert_eq!(
+            select(&format!("{fence}{approval}")).unwrap_err(),
+            "unclosed code fence in decision log at line 1"
+        );
+    }
+    for (line, log) in crate::decision_ledger::open_fence_positions(approval.trim_end()) {
+        assert_eq!(
+            select(&log).unwrap_err(),
+            format!("unclosed code fence in decision log at line {line}")
+        );
     }
     assert_eq!(
         select(&format!("{approval}~~~\n```\n{withdrawal}~~~\n")).unwrap(),

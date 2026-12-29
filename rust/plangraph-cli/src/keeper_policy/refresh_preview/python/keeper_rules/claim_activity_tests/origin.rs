@@ -250,6 +250,36 @@ fn claim_activity_watchdog_checks_a_protected_origin_at_the_release_boundary() {
     assert_eq!(fixture.show(KEY)["state"], "open");
 }
 
+/// Keep the claim when a stray fence hides a hold or exposes a fake retirement.
+#[test]
+fn claim_hold_rejects_unclosed_fences_and_fenced_retirement() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "claim_hold_rejects_unclosed_fences_and_fenced_retirement",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    watchdog_fixture(&py, &fixture, true);
+    let epoch = release_candidate(&py, &fixture);
+    let hold =
+        format!("| D-10 | demo | HOLD idle-claim {KEY} {epoch} 2027-03-01T00:00:00Z | router | |");
+    let upstream = fixture.root.path().join("decisions-origin");
+    let publish = |log: &str| {
+        fs::write(upstream.join("DECISIONS.md"), log).unwrap();
+        git(&upstream, &["commit", "-qam", "Update decisions"], START);
+        let report = watchdog(&py, &fixture, "router", false).unwrap();
+        assert_eq!(fixture.show(KEY)["state"], "claimed", "{log}");
+        report["idle_claims"][0]["action"].clone()
+    };
+    for (_, log) in crate::decision_ledger::open_fence_positions(&hold) {
+        let log = format!("{log}| D-11 | demo | Supersedes D-10 |\n");
+        assert_eq!(publish(&log), "hold_unreadable", "{log}");
+    }
+    let closed = format!("{hold}\n~~~~\n```\n| D-11 | demo | Supersedes D-10 |\n~~~~~\n");
+    assert_eq!(publish(&closed), "held");
+}
+
 /// Check delivery and pending response constraints with both Keeper contract validators.
 #[test]
 fn claim_activity_watchdog_delivery_contract_rejects_invalid_variants() {

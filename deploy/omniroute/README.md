@@ -201,6 +201,7 @@ asking it to verify a GO ref.
 
 The live apply scripts require the `plangraph` executable on PATH. The
 `omniroute-go verify-ref` command verifies decision and question IDs or looks
-up a judge run by its exact record name. The caller verifies the checkout SHA.
+up a judge run by its exact record name. Decision references require a readable
+[decision source](../../docs/decision-record.md#read-decision-text). The caller verifies the checkout SHA.
 An explicit offline run still validates the reference and prints its offline
 receipt before the GO line.

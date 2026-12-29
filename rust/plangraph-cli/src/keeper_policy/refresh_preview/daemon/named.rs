@@ -4,7 +4,7 @@ use super::{
     scope, Object, Python, Result, Session,
 };
 use crate::{
-    decision_ledger::{is_retired, retired_ids},
+    decision_ledger::{is_retired, DecisionLog},
     host_sync::release::hold_entry_exists,
     keeper_policy::refresh_preview::{
         python::{named_close::AUTHORITY, scheduled_close},
@@ -110,16 +110,18 @@ pub(super) fn authorize_at(
             let _ = py.exception_summary();
             return Err("merge_close_decisions_unavailable".into());
         };
+        let text = py.decode(&text)?;
+        let log = DecisionLog::parse(&text)?;
         let policy = py.module("plangraph.keeper.evidence_decisions")?;
         let canonical = adapter.method("_canonical", &[&decision])?;
         let lines: Option<Vec<String>> = policy
-            .method("parse_rows", &[&text])?
+            .method("parse_rows", &[&py.text(&log.prose())?])?
             .method("get", &[&canonical])?
             .decode_json()?;
         let Some(lines) = lines else {
             return Err("merge_close_decision_unrecorded".into());
         };
-        if is_retired(&retired_ids(&py.decode(&text)?), &py.decode(&canonical)?) {
+        if is_retired(&log.retired(), &py.decode(&canonical)?) {
             return Err("merge_close_decision_superseded".into());
         }
         let granted = close_scope(py, &policy, &lines)?;

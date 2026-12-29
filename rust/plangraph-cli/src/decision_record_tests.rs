@@ -281,18 +281,44 @@ fn two_calls_at_once_get_two_ids_and_both_rows_land() {
     assert_eq!(fixture.rows("old row").len(), 1);
 }
 
-/// A new decision must be outside quoted or ambiguously fenced text before reserving its ID.
+/// The record command checks that its row would be visible before reserving an ID.
 #[test]
 fn a_refused_row_is_not_published() {
-    for log in [
-        "# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n",
-        "# Decisions log\n\n~~~\n```\n| id | a |\n|---|---|\n",
+    for (log, diagnostic) in [
+        (
+            "# Decisions log\n\n```\n| id | a |\n|---|---|\n```\n",
+            "readers",
+        ),
+        (
+            "# Decisions log\n\n~~~\n```\n| id | a |\n|---|---|\n",
+            "unclosed code fence in decision log at line 3",
+        ),
     ] {
         let fixture = Fixture::new(log);
         let mut host = fixture.host();
         let (code, line) = record(&fixture.request("first"), &mut host);
         assert_eq!(code, 1, "{line}");
-        assert!(line.contains("readers"), "{line}");
+        assert!(line.contains(diagnostic), "{line}");
+        assert_eq!(fixture.refs("refs/decision-ids"), "");
+        assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
+        assert!(host.pulls.lock().unwrap().all.is_empty());
+    }
+}
+
+/// A broken source prevents reservation even when the new row would be outside the fence.
+#[test]
+fn decision_record_refuses_unclosed_fences_without_writing() {
+    for (opening, log) in crate::decision_ledger::open_fence_positions("| D-10 | demo | prior |") {
+        let fixture = Fixture::new(&log);
+        let mut host = fixture.host();
+        let (code, line) = record(&fixture.request("first"), &mut host);
+        assert_eq!(code, 1, "{line}");
+        assert!(
+            line.contains(&format!(
+                "unclosed code fence in decision log at line {opening}"
+            )),
+            "{line}"
+        );
         assert_eq!(fixture.refs("refs/decision-ids"), "");
         assert_eq!(fixture.refs("refs/heads"), "refs/heads/main");
         assert!(host.pulls.lock().unwrap().all.is_empty());

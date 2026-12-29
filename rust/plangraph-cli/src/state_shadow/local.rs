@@ -253,6 +253,8 @@ fn decisions_through(
     )?;
     let mut events = Vec::new();
     for commit in commits.lines().take(100) {
+        let text = git(config, &["show", &format!("{commit}:{path}")], deadline)?;
+        let log = crate::decision_ledger::DecisionLog::parse(&text)?;
         let patch = git(
             config,
             &[
@@ -267,13 +269,20 @@ fn decisions_through(
             ],
             deadline,
         )?;
-        for line in patch
-            .lines()
-            .filter_map(|line| line.strip_prefix('+'))
-            .filter(|line| !line.starts_with("++"))
-        {
-            if let Some(event) = decision_event(config, commit, line) {
-                events.push(event);
+        let mut line_no = None;
+        for line in patch.lines() {
+            if line.starts_with("@@ ") {
+                line_no = line
+                    .split_once(" +")
+                    .and_then(|(_, range)| range.split([',', ' ']).next())
+                    .and_then(|start| start.parse::<usize>().ok());
+            } else if let (Some(number), Some(added)) = (line_no.as_mut(), line.strip_prefix('+')) {
+                if log.lines().nth(number.saturating_sub(1)) == Some(added) {
+                    if let Some(event) = decision_event(config, commit, added) {
+                        events.push(event);
+                    }
+                }
+                *number += 1;
             }
         }
     }

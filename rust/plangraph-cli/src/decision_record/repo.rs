@@ -1,7 +1,7 @@
 //! The data repository of `decision record`: its log, the reserved ids and its own branches.
 use super::{holds, recorded, with_row, Request};
-use crate::land::finish::Host;
 use crate::land::finish_row::{self as rows, DECISIONS_LOG};
+use crate::{decision_ledger::DecisionLog, land::finish::Host};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::Command;
@@ -66,6 +66,7 @@ impl Repo<'_> {
         let own = request.digest();
         for _ in 0..50 {
             let log = self.main_log()?;
+            let parsed = DecisionLog::parse(&log)?;
             let reserved = self.reservations()?;
             let mine = || {
                 reserved
@@ -74,8 +75,8 @@ impl Repo<'_> {
                     .map(|(id, _)| *id)
             };
             let kept = mine()
-                .find(|id| holds(&log, *id, request))
-                .or_else(|| mine().rfind(|id| recorded(&log, *id).is_empty()));
+                .find(|id| holds(&parsed, *id, request))
+                .or_else(|| mine().rfind(|id| recorded(&parsed, *id).is_empty()));
             if let Some(id) = kept {
                 return Ok(id);
             }
@@ -83,7 +84,7 @@ impl Repo<'_> {
                 Some(id) => id.checked_add(1).ok_or("the reserved ids are exhausted")?,
                 None => 0,
             };
-            let id = rows::next_decision(&[&log]).max(highest);
+            let id = rows::next_decision(&[&parsed.prose()]).max(highest);
             with_row(&log, id, request)?;
             let tree = self.git(&["hash-object", "-w", "-t", "tree", "/dev/null"])?;
             let commit = self.git(&["commit-tree", tree.trim(), "-m", &own])?;

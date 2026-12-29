@@ -298,9 +298,12 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
         let result = with_connection(py, &config, |conn| {
             let position = store::head(py, &conn)?;
             let doc = cached_document(py, &config, &conn, &position)?;
+            let text = py.decode(&doc)?;
+            let log = crate::decision_ledger::DecisionLog::parse(&text)?;
             let module = py.module("plangraph.keeper.evidence_decisions")?;
-            let rows: std::collections::BTreeMap<String, Vec<String>> =
-                module.method("parse_rows", &[&doc])?.decode_json()?;
+            let rows: BTreeMap<String, Vec<String>> = module
+                .method("parse_rows", &[&py.text(&log.prose())?])?
+                .decode_json()?;
             let Some(id) = decision
                 .strip_prefix("D-")
                 .and_then(|n| n.parse::<i64>().ok())

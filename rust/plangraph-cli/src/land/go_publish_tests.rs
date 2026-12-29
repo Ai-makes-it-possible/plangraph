@@ -199,15 +199,36 @@ fn log_computed_go_refuses_withdrawal_list_receipt() {
     let correction = format!("{log}\n{}", rows::table_row(45, "name", &cell));
     assert_eq!(readback(&correction, "name", &cell, &e).unwrap(), Some(45));
 
-    let malformed = format!("{row}\n~~~\n```\n| D-44 | name | Withdraws D-42 |\n");
-    assert_eq!(
-        readback(&malformed, "name", &cell, &e).unwrap_err(),
-        "D-42 is withdrawn or superseded"
+    let example = format!(
+        "{row}\n~~~\n```\n| D-42 | name | example only |\n| D-44 | name | Withdraws D-42 |\n~~~"
     );
-    assert_eq!(
-        readback(&format!("~~~\n```\n{row}"), "name", &cell, &e).unwrap(),
-        None
-    );
+    assert_eq!(readback(&example, "name", &cell, &e).unwrap(), Some(42));
+}
+
+/// A broken log stops both GO duplicate checks and the publication callback.
+#[test]
+fn go_publish_duplicate_guard_refuses_unclosed_fences_without_writing() {
+    let e = crate::land::go_verify_tests::green();
+    let cell = cell(&e, &["name:READY".into()]);
+    let row = rows::table_row(42, "name", &cell);
+    for (line, log) in crate::decision_ledger::open_fence_positions(&row) {
+        let writes = std::cell::Cell::new(0);
+        let published = stale_rows::publish_keeper(
+            "name",
+            &cell,
+            &e,
+            || Ok(log.clone()),
+            || Ok(()),
+            || {
+                writes.set(writes.get() + 1);
+                Ok(43)
+            },
+        );
+        assert_eq!(writes.get(), 0, "{log}");
+        let expected = format!("unclosed code fence in decision log at line {line}");
+        assert_eq!(published.unwrap_err(), expected);
+        assert_eq!(readback(&log, "name", &cell, &e).unwrap_err(), expected);
+    }
 }
 
 /// A moved decisions tip gets a fresh branch even if it allocated no new decision ID.

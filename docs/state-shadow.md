@@ -34,7 +34,8 @@ Set `PLANGRAPH_LIFECYCLE_PUBLISHER` to the installed `pg-spawnd` binary. The ini
 positions should cover the shadow observation window. The source checkout
 synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
-for the new session ID across Claude project directories. Decision rows are included when they address the role or
+for the new session ID across Claude project directories. The decisions feed uses the
+[Rust decision reader rules](decision-record.md#read-decision-text). Decision rows are included when they address the role or
 reference one of its explicitly scoped item keys. A scoped Keeper profile receives
 only its visible rows and advances across hidden sequences. When switching to the
 Keeper, the collector reads Git through the import commit before processing ledger

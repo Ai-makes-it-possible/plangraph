@@ -1,7 +1,7 @@
 //! Select an authority for decisions and transfer the protected log through the Keeper.
-pub(crate) use crate::keeper_policy::deploy_hold::{retired_ids, retirement_targets, retirements};
+pub(crate) use crate::keeper_policy::deploy_hold::retirement_targets;
 use crate::{keeper_events::Client, land::finish_row};
-use pg_worker_core::review_split::unquoted_lines;
+use pg_worker_core::review_split::decision_lines;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -12,6 +12,17 @@ use std::{
 mod spawn_base;
 mod text;
 pub(crate) mod transfer;
+
+/// Put the same unclosed fence before, inside and after a decision table.
+#[cfg(test)]
+pub(crate) fn open_fence_positions(row: &str) -> [(usize, String); 3] {
+    let header = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
+    [
+        (1, format!("~~~\n{header}{row}\n")),
+        (3, format!("{header}~~~\n{row}\n")),
+        (4, format!("{header}{row}\n~~~\n")),
+    ]
+}
 
 const DOCUMENT_LIMIT: u64 = 64 * 1024 * 1024;
 const USAGE: &str = "usage: plangraph decision text [--data-repo DIR] [D-ID...] | decision record [options] | decision import --data-repo DIR --commit SHA [--next N] [--apply] | decision export [--out FILE] [--partial] | decision check-spawn-base D-ID BASE ORIGIN";
@@ -191,22 +202,53 @@ pub(crate) fn read_go_document(
 
 /// Require the text payload of a complete decision document response.
 fn document_text(response: &Value, profile: &str) -> Result<String, String> {
-    response["document"]
+    let text = response["document"]
         .as_str()
-        .map(str::to_owned)
-        .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))
+        .ok_or_else(|| format!("Keeper decision source, profile {profile}: document missing"))?;
+    DecisionLog::parse(text)?;
+    Ok(text.to_owned())
 }
 
-/// Preserve document order while skipping quoted and retired decision rows.
-pub(crate) fn active_lines<'a>(
-    text: &'a str,
-    retired: &'a BTreeSet<u64>,
-) -> impl Iterator<Item = &'a str> {
-    unquoted_lines(text).filter(|line| {
-        row_cells(line)
-            .and_then(|(id, _)| id.parse().ok())
-            .is_none_or(|id| !retired.contains(&id))
-    })
+/// A validated view shared by all row lookups and retirement checks.
+pub(crate) struct DecisionLog<'a>(Vec<&'a str>);
+
+impl<'a> DecisionLog<'a> {
+    /// Reject an unclosed fence before exposing any lines.
+    pub(crate) fn parse(text: &'a str) -> Result<Self, String> {
+        decision_lines(text).map(Self)
+    }
+
+    /// Quoted lines are blank so they still break tables and preserve physical line numbers.
+    pub(crate) fn lines(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.0.iter().copied()
+    }
+
+    /// Supply only validated prose to a legacy row or field parser.
+    pub(crate) fn prose(&self) -> String {
+        self.0.join("\n")
+    }
+
+    /// List each retired number and the decision that retired it.
+    fn retirements(&self) -> impl Iterator<Item = (u64, &'a str)> + '_ {
+        crate::keeper_policy::deploy_hold::retirements(self.lines())
+    }
+
+    /// The numeric decisions retired by rows outside fences.
+    pub(crate) fn retired(&self) -> BTreeSet<u64> {
+        self.retirements().map(|(target, _)| target).collect()
+    }
+
+    /// Omit retired rows from a previously validated document.
+    pub(crate) fn active<'b>(
+        &'b self,
+        retired: &'b BTreeSet<u64>,
+    ) -> impl Iterator<Item = &'a str> + 'b {
+        self.lines().filter(|line| {
+            row_cells(line)
+                .and_then(|(id, _)| id.parse().ok())
+                .is_none_or(|id| !retired.contains(&id))
+        })
+    }
 }
 
 /// Check a canonical grant identifier against the document's retirement set.

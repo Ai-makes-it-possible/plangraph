@@ -299,42 +299,40 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// Yield review lines outside Markdown fences and block quotes.
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
-    lines_outside_fences(text, false)
+    fence_lines(text).map_while(Result::ok).flatten()
 }
 
-/// Include the body of an unclosed fence when looking for withdrawals and holds.
-pub fn unquoted_lines_including_unclosed_fence(text: &str) -> impl Iterator<Item = &str> {
-    lines_outside_fences(text, true)
+/// Validate the entire decision log and blank out quoted lines while preserving line positions.
+pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
+    fence_lines(text)
+        .map(|line| {
+            line.map(Option::unwrap_or_default)
+                .map_err(|opening| format!("unclosed code fence in decision log at line {opening}"))
+        })
+        .collect()
 }
 
-/// A fence quotes its body for restrictions only if a matching delimiter closes it.
-fn lines_outside_fences(text: &str, include_unclosed: bool) -> impl Iterator<Item = &str> {
-    let mut lines = text.lines();
-    let mut unclosed = false;
+/// Use the same strict fence boundaries for decisions and review answers.
+fn fence_lines(text: &str) -> impl Iterator<Item = Result<Option<&str>, usize>> {
+    let mut lines = text.lines().enumerate();
+    let mut fence = None;
     std::iter::from_fn(move || {
-        while let Some(line) = lines.next() {
-            if let Some((ch, min_len)) = fence_marker(line) {
-                if !unclosed {
-                    let mut tail = lines.clone();
-                    let closed = tail.any(|candidate| {
-                        let trimmed = candidate.trim_end_matches([' ', '\t']);
-                        fence_marker(trimmed).is_some_and(|(marker, len)| {
-                            marker == ch
-                                && len >= min_len
-                                && trimmed.trim_start().chars().all(|c| c == ch)
-                        })
-                    });
-                    if closed || !include_unclosed {
-                        lines = tail;
-                    } else {
-                        unclosed = true;
-                    }
-                }
-            } else if !line.trim_start().starts_with('>') {
-                return Some(line);
+        let Some((index, raw)) = lines.next() else {
+            return fence.take().map(|(opening, _, _)| Err(opening));
+        };
+        if let Some((_, ch, min_len)) = fence {
+            let trimmed = raw.trim_end_matches([' ', '\t']);
+            if fence_marker(trimmed).is_some_and(|(marker, len)| {
+                marker == ch && len >= min_len && trimmed.trim_start().chars().all(|c| c == ch)
+            }) {
+                fence = None;
             }
+        } else if let Some((ch, len)) = fence_marker(raw) {
+            fence = Some((index + 1, ch, len));
+        } else if !raw.trim_start().starts_with('>') {
+            return Some(Ok(Some(raw)));
         }
-        None
+        Some(Ok(None))
     })
 }
 

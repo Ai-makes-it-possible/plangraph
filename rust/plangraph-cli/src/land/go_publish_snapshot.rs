@@ -51,5 +51,6 @@ pub(crate) fn decision_snapshot_at(
         .map_err(|reason| format!("cannot read protected decision log: {reason}"))?;
     let text =
         String::from_utf8(bytes).map_err(|error| format!("unreadable decision log: {error}"))?;
+    crate::decision_ledger::DecisionLog::parse(&text)?;
     Ok((tip, text))
 }

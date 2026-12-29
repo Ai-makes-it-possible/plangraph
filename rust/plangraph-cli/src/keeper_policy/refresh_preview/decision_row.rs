@@ -3,7 +3,7 @@
 
 use super::installation;
 use super::python::Result;
-use crate::decision_ledger::{is_retired, retired_ids};
+use crate::decision_ledger::{is_retired, DecisionLog};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -62,8 +62,10 @@ pub(in crate::keeper_policy::refresh_preview) fn check_row(
     text: &super::Object<'_>,
     id: &str,
 ) -> Result<std::result::Result<String, &'static str>> {
+    let text = py.decode(text)?;
+    let log = DecisionLog::parse(&text)?;
     let module = py.module("plangraph.keeper.evidence_decisions")?;
-    let rows = module.method("parse_rows", &[text])?;
+    let rows = module.method("parse_rows", &[&py.text(&log.prose())?])?;
     let id: Option<String> = module
         .attr("DecisionsAdapter")?
         .method("_canonical", &[&py.text(id)?])?
@@ -79,9 +81,7 @@ pub(in crate::keeper_policy::refresh_preview) fn check_row(
     let opening = cell
         .trim_start_matches(|c: char| !c.is_alphanumeric())
         .to_ascii_lowercase();
-    if is_retired(&retired_ids(&py.decode(text)?), &id)
-        || RETIRED.iter().any(|word| opening.starts_with(word))
-    {
+    if is_retired(&log.retired(), &id) || RETIRED.iter().any(|word| opening.starts_with(word)) {
         return Ok(Err("decision_withdrawn"));
     }
     Ok(Ok(cell))

@@ -3,10 +3,10 @@
 //! remote keeps two calls from taking the same number.
 mod repo;
 
+use crate::decision_ledger::DecisionLog;
 use crate::land::finish::data::{self, DataRow, Publication};
 use crate::land::finish::{Host, RealHost};
 use crate::land::finish_row::{self as rows, DECISIONS_LOG};
-use pg_worker_core::review_split::unquoted_lines;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -87,15 +87,15 @@ pub(crate) fn one_line(label: &str, value: &str, go: bool) -> Result<(), String>
 }
 
 /// The unquoted lines of the log that record D-`id`.
-fn recorded(log: &str, id: u64) -> Vec<&str> {
+fn recorded<'a>(log: &DecisionLog<'a>, id: u64) -> Vec<&'a str> {
     let start = format!("| D-{id} |");
-    unquoted_lines(log)
+    log.lines()
         .filter(|line| line.starts_with(&start))
         .collect()
 }
 
 /// Whether the log records D-`id` once, with exactly the cells of this request.
-fn holds(log: &str, id: u64, request: &Request) -> bool {
+fn holds(log: &DecisionLog<'_>, id: u64, request: &Request) -> bool {
     let [line] = recorded(log, id)[..] else {
         return false;
     };
@@ -106,7 +106,7 @@ fn holds(log: &str, id: u64, request: &Request) -> bool {
 /// The log with the row of D-`id`, when the readers would take it.
 fn with_row(log: &str, id: u64, request: &Request) -> Result<String, String> {
     let out = rows::insert_row(log, &request.row(id))?;
-    if !holds(&out, id, request) {
+    if !holds(&DecisionLog::parse(&out)?, id, request) {
         return Err(format!(
             "the readers of {DECISIONS_LOG} would refuse the row"
         ));
@@ -156,10 +156,11 @@ fn publish(
     id: u64,
 ) -> Result<Attempt, String> {
     let log = repo.main_log()?;
-    if holds(&log, id, request) {
+    let parsed = DecisionLog::parse(&log)?;
+    if holds(&parsed, id, request) {
         return Ok(Attempt::OnMain(repo.landed_in(id)?));
     }
-    if !recorded(&log, id).is_empty() {
+    if !recorded(&parsed, id).is_empty() {
         return Ok(Attempt::Again("main holds the id with another text".into()));
     }
     let expected = with_row(&log, id, request)?;
@@ -212,7 +213,7 @@ fn publish(
     };
     // Whatever the steps said, `main` decides whether the row is recorded.
     let now = repo.main_log()?;
-    if holds(&now, id, request) {
+    if holds(&DecisionLog::parse(&now)?, id, request) {
         return Ok(Attempt::OnMain(repo.landed_in(id)?));
     }
     let reason = match merged {

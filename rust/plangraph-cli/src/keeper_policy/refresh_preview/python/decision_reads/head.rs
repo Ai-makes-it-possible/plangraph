@@ -62,6 +62,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         if let Some(config) = ledger::config(&adapter)? {
             return match ledger::document(py, &config) {
                 Ok((head, text)) => {
+                    let text = decision_prose(py, &text)?;
                     scoped(|scope| {
                         scope.head.get_or_insert(head);
                         scope.used |= scope.armed;
@@ -88,6 +89,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         }
         match read_at_a_commit(py, &adapter)? {
             Ok(Document { head, text, .. }) => {
+                let text = decision_prose(py, &text)?;
                 // The first commit stays: a later read of a newer one counts as moved.
                 scoped(|scope| {
                     scope.head.get_or_insert(head);
@@ -100,6 +102,16 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
             }
         }
     })
+}
+
+/// Keep the pinned read's line breaks when supplying validated prose to the Python adapter.
+fn decision_prose<'py>(py: &'py Python, text: &Object<'py>) -> Result<Object<'py>> {
+    let text = py.decode(text)?;
+    let mut prose = crate::decision_ledger::DecisionLog::parse(&text)?.prose();
+    if text.ends_with('\n') {
+        prose.push('\n');
+    }
+    py.text(&prose)
 }
 
 /// Note that the running verb took the document: only then does its commit ask for the head.

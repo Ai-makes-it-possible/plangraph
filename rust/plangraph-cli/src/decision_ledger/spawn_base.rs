@@ -1,8 +1,8 @@
 //! Check whether one active decision waives a specific stale base.
 use super::transfer::capture_origin;
-use super::{home, id_key, read_document, retired_ids, row_cells, source, Source};
+use super::{home, id_key, read_document, row_cells, source, DecisionLog, Source};
 use crate::land::{git, go_publish_snapshot::decision_snapshot_at};
-use pg_worker_core::{host_command, remote_auth, review_split::unquoted_lines};
+use pg_worker_core::{host_command, remote_auth};
 use std::{
     collections::BTreeMap, env, fs, io::ErrorKind, path::Path, process::Command, time::Duration,
 };
@@ -122,13 +122,15 @@ fn authorize(
     if document.contains('\0') {
         return Err("decision document contains NUL".into());
     }
-    let mut rows = unquoted_lines(document)
+    let log = DecisionLog::parse(document)?;
+    let mut rows = log
+        .lines()
         .filter(|line| row_cells(line).is_some_and(|(id, _)| id_key(id) == key));
     let row = rows.next().ok_or("decision row is missing")?;
     if rows.next().is_some() {
         return Err("decision row is ambiguous".into());
     }
-    if retired_ids(document).contains(&number) {
+    if log.retired().contains(&number) {
         return Err("decision row is withdrawn or superseded".into());
     }
     // The old gate accepted only the numeric row syntax with a single space before the bar.

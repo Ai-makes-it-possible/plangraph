@@ -12,7 +12,7 @@ use super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::decision_ledger::row_cells;
+use crate::decision_ledger::{row_cells, DecisionLog};
 use serde_json::{json, Value};
 
 static IMPORT: MethodDef = method(c"native_decision_import", import::receive);
@@ -111,13 +111,15 @@ fn scoped_row(line: &str, projects: &[String]) -> bool {
     ]) && row_cells(line).is_some_and(|(_, project)| visible(project, projects))
 }
 
-/// Use the same prose boundaries as the Keeper's decision parser.
-fn prose(py: &Python, text: &str) -> Result<Vec<String>> {
-    let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let lines = adapter.method("_prose_lines", &[&py.text(text)?])?;
-    py.module("builtins")?
-        .method("list", &[&lines])?
-        .decode_json()
+/// Report a broken document through the Keeper refusal contract.
+fn checked_log<'a>(py: &Python, text: &'a str) -> Result<Option<DecisionLog<'a>>> {
+    match DecisionLog::parse(text) {
+        Ok(log) => Ok(Some(log)),
+        Err(reason) => {
+            refused(py, "unavailable", &reason)?;
+            Ok(None)
+        }
+    }
 }
 
 /// Call into the Keeper's own role gate without replacing its exception.
@@ -220,8 +222,15 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
             let router_ref = handler.method("_one", &[&query, &py.text("router_decision")?])?;
             if router_ref.truth()? {
                 let reference = py.decode(&router_ref)?;
-                result["router_decision"] =
-                    json!(full && protected_decision(py, &conn, &position, &reference)?);
+                let permitted = if full {
+                    let Some(found) = protected_decision(py, &conn, &position, &reference)? else {
+                        return Ok(None);
+                    };
+                    found
+                } else {
+                    false
+                };
+                result["router_decision"] = json!(permitted);
                 return Ok(Some(py.arguments(&[
                     &py.json(&result)?,
                     &py.module("builtins")?.attr("False")?,
@@ -265,11 +274,11 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 if full {
                     return true;
                 }
-                if is_prose && scoped_row(line, &projects) {
-                    return true;
+                if is_prose && !scoped_row(line, &projects) {
+                    withheld += usize::from(line.starts_with("| D-"));
+                    return false;
                 }
-                withheld += usize::from(line.starts_with("| D-"));
-                false
+                is_prose
             };
             if since_seq.truth()? {
                 let Ok(first) = py.decode(&since_seq)?.parse::<i64>() else {
@@ -291,26 +300,18 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 result["rows"] = json!(rows);
             } else if !full || !head_only.truth()? {
                 let whole = document(py, &conn, &position)?;
+                let Some(log) = checked_log(py, &whole)? else {
+                    return Ok(None);
+                };
                 let scoped = if full {
                     whole
                 } else {
-                    let mut counts = std::collections::BTreeMap::<String, usize>::new();
-                    for line in prose(py, &whole)?
-                        .into_iter()
-                        .filter(|line| line.starts_with("| D-"))
-                    {
-                        *counts.entry(line).or_default() += 1;
-                    }
                     whole
                         .split_inclusive('\n')
-                        .filter(|line| {
+                        .zip(log.lines())
+                        .filter_map(|(line, prose)| {
                             let bare = line.strip_suffix('\n').unwrap_or(line);
-                            let is_prose = counts.get_mut(bare).is_some_and(|count| {
-                                let found = *count > 0;
-                                *count = count.saturating_sub(1);
-                                found
-                            });
-                            allowed(bare, is_prose)
+                            allowed(bare, !prose.is_empty()).then_some(line)
                         })
                         .collect()
                 };
@@ -334,27 +335,32 @@ fn protected_decision(
     conn: &Object<'_>,
     at: &store::Head,
     reference: &str,
-) -> Result<bool> {
+) -> Result<Option<bool>> {
     let Some(id) = reference
         .strip_prefix("D-")
         .and_then(|digits| digits.parse::<i64>().ok())
     else {
-        return Ok(false);
+        return Ok(Some(false));
     };
-    let log = document(py, conn, at)?;
-    if crate::decision_ledger::is_retired(&crate::decision_ledger::retired_ids(&log), reference) {
-        return Ok(false);
+    let text = document(py, conn, at)?;
+    let Some(log) = checked_log(py, &text)? else {
+        return Ok(None);
+    };
+    if crate::decision_ledger::is_retired(&log.retired(), reference) {
+        return Ok(Some(false));
     }
     let adapter = py.module("plangraph.keeper.evidence_decisions")?;
     let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
-        .method("parse_rows", &[&py.text(&log)?])?
+        .method("parse_rows", &[&py.text(&log.prose())?])?
         .decode_json()?;
     let Some([line]) = rows.get(&format!("D-{id}")).map(Vec::as_slice) else {
-        return Ok(false);
+        return Ok(Some(false));
     };
     if line.split('|').nth(1).map(str::trim) != Some(reference) {
-        return Ok(false);
+        return Ok(Some(false));
     }
-    Ok(store::provenance(py, conn, id, line)?
-        .is_none_or(|(kind, router)| router || kind == "carried"))
+    Ok(Some(
+        store::provenance(py, conn, id, line)?
+            .is_none_or(|(kind, router)| router || kind == "carried"),
+    ))
 }

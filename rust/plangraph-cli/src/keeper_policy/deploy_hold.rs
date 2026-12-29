@@ -4,9 +4,9 @@
 //! end of the cell: `Deploy-Hold: host=<id or alias> unit=<unit file> [until=YYYY-MM-DD]`.
 //! Prose gives no hold, and a hold is not a deployment proof. The caller supplies the snapshot;
 //! this reader fetches and writes nothing and has no effect on merge-to-done.
-use crate::deploy_manifest::retired_unit;
+use crate::{decision_ledger::DecisionLog, deploy_manifest::retired_unit};
 use chrono::NaiveDate;
-use pg_worker_core::{hosts::HostRegistry, review_split::unquoted_lines_including_unclosed_fence};
+use pg_worker_core::hosts::HostRegistry;
 use regex::Regex;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -33,6 +33,8 @@ pub struct VerifiedHold {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Disposition {
     Held(VerifiedHold),
+    /// The source is broken, so deployment remains held without a verified decision.
+    HeldUnreadable(String),
     /// The snapshot is complete and holds nothing for this pair today.
     NotHeld,
     /// No decision snapshot could be read, so nothing is known.
@@ -49,32 +51,24 @@ fn regex(cell: &'static OnceLock<Regex>, form: &str) -> &'static Regex {
     cell.get_or_init(|| Regex::new(form).expect("a fixed expression"))
 }
 
-#[derive(Clone, Copy)]
-struct Row<'a> {
-    id: u64,
-    spelling: &'a str,
-    cell: &'a str,
-    /// Whether the row's own table has a decision header with this many columns.
-    tabled: bool,
+/// Read the numeric ID and decision cell using the hold reader's physical row syntax.
+fn row(line: &str) -> Option<(u64, &str, &str)> {
+    let (spelling, _) = line.strip_prefix("| D-")?.split_once(" |")?;
+    Some((
+        spelling.parse().ok()?,
+        spelling,
+        line.split('|').nth(3).map_or("", str::trim),
+    ))
 }
 
-/// Decision rows for holds and retirements, including rows in an unclosed fence.
-/// A table ends at the first line that is not a row of it, and its header ends with it.
-fn rows(text: &str) -> Vec<Row<'_>> {
-    let mut prose = unquoted_lines_including_unclosed_fence(text).peekable();
+/// A table ends at the first line that is not a row of it, including quoted lines.
+fn rows<'a>(log: &'a DecisionLog<'a>) -> impl Iterator<Item = (u64, &'a str, bool)> + 'a {
     let mut columns = None;
-    let mut rows = Vec::new();
-    for line in text.lines() {
+    log.lines().filter_map(move |line| {
         let body = line.trim_start_matches(' ');
-        // Each skipped physical line ends the table, even if its bytes match a later prose line.
-        if prose
-            .next_if(|next| next.as_ptr() == line.as_ptr())
-            .is_none()
-            || line.len() - body.len() >= 4
-            || !body.starts_with('|')
-        {
+        if line.len() - body.len() >= 4 || !body.starts_with('|') {
             columns = None;
-            continue;
+            return None;
         }
         let cells: Vec<_> = line.trim().trim_matches('|').split('|').collect();
         let names: Vec<_> = cells.iter().map(|c| c.trim().to_lowercase()).collect();
@@ -82,22 +76,8 @@ fn rows(text: &str) -> Vec<Row<'_>> {
             let unique = names.iter().collect::<BTreeSet<_>>().len() == names.len();
             columns = unique.then_some(names.len());
         }
-        let Some((spelling, _)) = line
-            .strip_prefix("| D-")
-            .and_then(|rest| rest.split_once(" |"))
-        else {
-            continue;
-        };
-        if let Ok(id) = spelling.parse() {
-            rows.push(Row {
-                id,
-                spelling,
-                cell: line.split('|').nth(3).map_or("", str::trim),
-                tabled: columns == Some(cells.len()),
-            });
-        }
-    }
-    rows
+        row(line).map(|(id, _, cell)| (id, cell, columns == Some(cells.len())))
+    })
 }
 
 /// Each target named by a retirement verb, including the rest of a coordinated list.
@@ -115,42 +95,28 @@ pub(crate) fn retirement_targets(cell: &str) -> impl Iterator<Item = &str> {
         .flat_map(move |ids| number.find_iter(ids.as_str()).map(|id| id.as_str()))
 }
 
-/// Resolve retirement against decision cells, including those in an unclosed fence.
-pub(crate) fn retired_ids(text: &str) -> BTreeSet<u64> {
-    retirements(text).map(|(target, _)| target).collect()
-}
-
-/// Yield each retired number with the later decision ID that retired it.
-pub(crate) fn retirements(text: &str) -> impl Iterator<Item = (u64, &str)> {
-    retirement_pairs(rows(text).into_iter())
-}
-
-/// Read retirement markers once for both list and self-retirement forms.
-fn retirement_pairs<'a>(
-    rows: impl Iterator<Item = Row<'a>>,
+/// Read retirement markers from validated rows in both list and self-retirement forms.
+pub(crate) fn retirements<'a>(
+    lines: impl Iterator<Item = &'a str>,
 ) -> impl Iterator<Item = (u64, &'a str)> {
     static OWN: OnceLock<Regex> = OnceLock::new();
     let own = regex(
         &OWN,
         r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-([0-9]+)\b",
     );
-    rows.flat_map(
-        move |Row {
-                  id, spelling, cell, ..
-              }| {
-            let named_by_target = own
-                .captures(cell)
-                .and_then(|found| found.get(1))
-                .map(|newer| newer.as_str())
-                .filter(|newer| newer.parse().is_ok_and(|number: u64| number > id))
-                .map(|newer| (id, newer));
-            let named_by_later = retirement_targets(cell)
-                .filter_map(|older| older.parse::<u64>().ok())
-                .filter(move |older| *older < id)
-                .map(move |older| (older, spelling));
-            named_by_target.into_iter().chain(named_by_later)
-        },
-    )
+    lines.filter_map(row).flat_map(move |(id, spelling, cell)| {
+        let named_by_target = own
+            .captures(cell)
+            .and_then(|found| found.get(1))
+            .map(|newer| newer.as_str())
+            .filter(|newer| newer.parse().is_ok_and(|number: u64| number > id))
+            .map(|newer| (id, newer));
+        let named_by_later = retirement_targets(cell)
+            .filter_map(|older| older.parse::<u64>().ok())
+            .filter(move |older| *older < id)
+            .map(move |older| (older, spelling));
+        named_by_target.into_iter().chain(named_by_later)
+    })
 }
 
 /// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
@@ -239,25 +205,23 @@ pub fn lookup(
     let Some(snapshot) = snapshot else {
         return Disposition::Unavailable;
     };
+    let log = match DecisionLog::parse(&snapshot.text) {
+        Ok(log) => log,
+        Err(reason) => return Disposition::HeldUnreadable(reason),
+    };
     let Some(host) = registry.resolve(host).filter(|_| !retired_unit(unit)) else {
         return Disposition::NotHeld;
     };
-    let rows = rows(&snapshot.text);
-    let retired: BTreeSet<_> = retirement_pairs(rows.iter().copied())
-        .map(|(target, _)| target)
-        .collect();
+    let retired = log.retired();
+    let rows: Vec<_> = rows(&log).collect();
     let mut count = BTreeMap::<u64, usize>::new();
-    for row in &rows {
-        *count.entry(row.id).or_default() += 1;
+    for &(id, _, _) in &rows {
+        *count.entry(id).or_default() += 1;
     }
-    rows.iter()
+    rows.into_iter()
         // A number that two rows carry is not one decision.
-        .filter(|row| row.tabled && !retired.contains(&row.id) && count[&row.id] == 1)
-        .flat_map(|row| {
-            fields(row.cell)
-                .into_iter()
-                .map(move |field| (row.id, field))
-        })
+        .filter(|(id, _, tabled)| *tabled && !retired.contains(id) && count[id] == 1)
+        .flat_map(|(id, cell, _)| fields(cell).into_iter().map(move |field| (id, field)))
         .filter(|(_, field)| {
             field.unit == unit
                 && field.until.is_none_or(|last| today <= last)

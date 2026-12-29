@@ -1,5 +1,5 @@
 //! Split, transfer and export immutable decision log bytes.
-use super::{digest, home, log_text, login, row_cells, Import, Part, DOCUMENT_LIMIT};
+use super::{digest, home, log_text, login, row_cells, DecisionLog, Import, Part, DOCUMENT_LIMIT};
 use crate::land::finish_row;
 use pg_worker_core::{host_command, remote_auth};
 use serde_json::{json, Value};
@@ -284,6 +284,7 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         ],
     )?;
     let log = log_text(&bytes)?;
+    let parsed = DecisionLog::parse(log)?;
     let next: u64 = options
         .get("--next")
         .map(|n| n.parse())
@@ -291,11 +292,14 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
         .map_err(|_| "invalid --next")?
         .unwrap_or(1);
     let next = next
-        .max(finish_row::next_decision(&[log]))
+        .max(finish_row::next_decision(&[&parsed.prose()]))
         .max(remote_floor(repo, Duration::from_secs(20))?);
     let blob_sha256 = digest(&bytes);
     let chunks = parts(log, &blob_sha256)?;
-    let rows = log.lines().filter(|line| row_cells(line).is_some()).count();
+    let rows = parsed
+        .lines()
+        .filter(|line| row_cells(line).is_some())
+        .count();
     let next_id =
         i64::try_from(next).map_err(|_| "next decision ID exceeds the supported range")?;
     if !options.contains_key("--apply") {
@@ -338,6 +342,7 @@ pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<
     if response["import_id"].is_null() {
         return Err("Keeper has no decision import to export".into());
     }
+    DecisionLog::parse(document)?;
     match options.get("--out") {
         Some(path) => {
             crate::atomic::write_keeping_permissions(Path::new(path), document.as_bytes())

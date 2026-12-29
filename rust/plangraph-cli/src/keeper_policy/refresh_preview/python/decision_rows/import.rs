@@ -2,7 +2,7 @@
 use super::super::decision_reads::head::{configured_origin, ProofMode};
 use super::store::{self, document, execute, head, select};
 use super::{all_projects, gate, invoke, refused, Object, Python, Raw, Result};
-use crate::decision_ledger::{digest, log_text, Import, Part};
+use crate::decision_ledger::{digest, log_text, DecisionLog, Import, Part};
 use crate::land::{
     chain::{full_sha, lowercase_hex},
     finish_row,
@@ -209,7 +209,7 @@ fn prepare(py: &Python, conn: &Object<'_>, input: Value) -> Result<Option<Prepar
     if digest(log.as_bytes()) != request.blob_sha256 {
         return refusal("decision import SHA-256 differs from the joined parts");
     }
-    if let Err(reason) = log_text(log.as_bytes()) {
+    if let Err(reason) = log_text(log.as_bytes()).and_then(DecisionLog::parse) {
         return refusal(&reason);
     }
     Ok(Some(Prepared {
@@ -232,7 +232,9 @@ fn publish<'py>(
         .import_id
         .map(|id| store::import_receipt(py, conn, id))
         .transpose()?;
-    let Ok(floor) = i64::try_from(finish_row::next_decision(&[log])) else {
+    let Ok(floor) = i64::try_from(finish_row::next_decision(&[
+        &DecisionLog::parse(log)?.prose()
+    ])) else {
         return refused(
             py,
             "validation",

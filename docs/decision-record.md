@@ -22,9 +22,9 @@ or an unavailable source fails with a diagnostic and empty stdout. A row can
 be inactive even when stderr is silent. Use the relevant GO or waiver gate to
 check whether a row still authorizes an action.
 
-Permissions require a row outside fences. Retirement still applies inside an
-unclosed fence, including one whose apparent closing marker has the wrong
-character, is too short or has trailing text.
+Rust decision readers use rows outside code fences and reject the whole log
+with the opening line number if a fence lacks a closing marker of the same
+character and at least the same length.
 
 ## Check a spawn-base waiver
 

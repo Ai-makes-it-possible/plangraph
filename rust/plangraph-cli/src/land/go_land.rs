@@ -256,7 +256,8 @@ pub(super) fn migration_row(
     use crate::decision_ledger::{self, Source};
     if decision_ledger::source(home, env)? == Source::Log {
         let path = land.go_row.as_ref().ok_or("missing migration GO row")?;
-        return std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"));
+        let text = std::fs::read_to_string(path).map_err(|e| format!("migration GO row: {e}"))?;
+        return Ok(crate::decision_ledger::DecisionLog::parse(&text)?.prose());
     }
     let (text, router_gos) = decision_ledger::read_go_document(home, env)?;
     ledger_migration_row(&text, &router_gos, evidence, batch_pr, batch_head)
@@ -270,8 +271,9 @@ pub(super) fn ledger_migration_row(
     batch_pr: u64,
     batch_head: &str,
 ) -> Result<String, String> {
-    let retired = crate::decision_ledger::retired_ids(text);
-    let mut matching = crate::decision_ledger::active_lines(text, &retired).filter(|line| {
+    let log = crate::decision_ledger::DecisionLog::parse(text)?;
+    let retired = log.retired();
+    let mut matching = log.active(&retired).filter(|line| {
         let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
         if !crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
             (scope == project || scope == evidence.repo) && router_gos.contains(&format!("D-{id}"))

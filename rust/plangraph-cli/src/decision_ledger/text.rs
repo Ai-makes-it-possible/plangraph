@@ -1,7 +1,6 @@
 //! Return the decision document or exact rows for shell and session readers.
-use super::{home, id_key, log_text, read_document, retirements, row_cells, source, Source};
+use super::{home, id_key, log_text, read_document, row_cells, source, DecisionLog, Source};
 use crate::{decision_record::DATA_REPO_ENV, land::go_publish_snapshot::decision_snapshot};
-use pg_worker_core::review_split::unquoted_lines;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::{self, Write},
@@ -26,11 +25,12 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
     if document.trim().is_empty() {
         return Err("decision document is empty".into());
     }
+    let log = DecisionLog::parse(document)?;
     let selected;
     let (text, selected_ids) = if ids.is_empty() {
         (document, Vec::new())
     } else {
-        let (rows, selected_ids) = select_rows(document, ids)?;
+        let (rows, selected_ids) = select_rows(document, &log, ids)?;
         selected = rows;
         (selected.as_str(), selected_ids)
     };
@@ -39,7 +39,7 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
         .write_all(text.as_bytes())
         .and_then(|()| output.flush())
         .map_err(|error| format!("cannot write decision text: {error}"))?;
-    for (id, retiring) in selected_retirements(document, &selected_ids) {
+    for (id, retiring) in selected_retirements(&log, &selected_ids) {
         eprintln!("decision: D-{id} is withdrawn or superseded by D-{retiring}");
     }
     Ok(())
@@ -72,12 +72,13 @@ fn arguments(args: &[String]) -> Result<(Option<&str>, BTreeMap<&str, &str>), St
 /// Return each requested physical row and its original ID in document order.
 fn select_rows<'a>(
     document: &'a str,
+    log: &DecisionLog<'a>,
     requested: BTreeMap<&str, &str>,
 ) -> Result<(String, Vec<&'a str>), String> {
     let mut remaining = requested.clone();
     let mut output = String::new();
     let mut selected = Vec::new();
-    for line in unquoted_lines(document) {
+    for line in log.lines() {
         let Some((id, _)) = row_cells(line) else {
             continue;
         };
@@ -107,7 +108,7 @@ fn select_rows<'a>(
 
 /// Find retiring decisions for requested numeric rows only.
 fn selected_retirements<'a>(
-    document: &'a str,
+    log: &DecisionLog<'a>,
     selected: &[&'a str],
 ) -> BTreeSet<(&'a str, &'a str)> {
     let ids: BTreeMap<_, _> = selected
@@ -117,7 +118,7 @@ fn selected_retirements<'a>(
     if ids.is_empty() {
         return BTreeSet::new();
     }
-    retirements(document)
+    log.retirements()
         .filter_map(|(number, retiring)| ids.get(&number).map(|&id| (id, retiring)))
         .collect()
 }
@@ -136,10 +137,11 @@ mod tests {
         validate_response(&reply, "fixture", false).unwrap();
         let text = document_text(&reply, "fixture").unwrap();
         assert_eq!(text.as_bytes(), whole.as_bytes());
-        let (rows, ids) = select_rows(&text, BTreeMap::from([("41", "D-41")])).unwrap();
+        let log = DecisionLog::parse(&text).unwrap();
+        let (rows, ids) = select_rows(&text, &log, BTreeMap::from([("41", "D-41")])).unwrap();
         assert_eq!(rows, "| D-41 | demo |  archived  |");
         assert_eq!(
-            selected_retirements(&text, &ids),
+            selected_retirements(&log, &ids),
             BTreeSet::from([("41", "042")])
         );
     }
