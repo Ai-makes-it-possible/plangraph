@@ -329,43 +329,112 @@ fn batch_claim_collision_identifies_the_holder_without_a_run_receipt() {
     );
 }
 
-#[test]
-fn refused_release_falls_back_to_the_keeper_show_verb_without_flags() {
+/// Isolate the live Keeper login in a child while using the production read boundary.
+fn live_keeper(test: &str) -> Option<Services> {
+    const ROOT: &str = "PG_BATCH_SERVICE_FIXTURE";
+    if let Some(path) = std::env::var_os(ROOT) {
+        return Some(fixture(Path::new(&path)));
+    }
     let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
-    let deadline = Instant::now() + Duration::from_secs(45);
-    write_private_executable(dir.path().join("pg"), format!(
-        "#!/bin/sh\n         case \"$1\" in\n         claim-batch) printf '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\",\"run_id\":\"%s\"}}]}}\\n' \"$PG_CLAIM_RUN_ID\"; exit 2;;\n         release) exit 1;;\n         show) test \"$3\" = demo:ONE || exit 98; test \"$4\" = --live && exit 97; printf '%s\\n' '{{\"key\":\"demo:ONE\",\"epoch\":18,\"state\":\"free\"}}';;\n         *) exit 99;;\n         esac\n",
-    ));
-    let items = vec!["demo:ONE".into()];
-    // The epoch already advanced, so `release` refuses; `show` must confirm the release
-    // without the `--live` flag the keeper CLI does not have.
-    let answer = services
-        .request_claim(&items, &Services::new_claim_request(true), Some(deadline))
+    let path = dir.path();
+    fs::write(path.join("token"), "fixture-token").unwrap();
+    write_private_executable(
+        path.join("curl"),
+        "#!/bin/sh\nfor arg do target=$arg; done\ncase \"$target\" in */v1/show) cat \"$PG_BATCH_SERVICE_FIXTURE/live-item\";; *) exit 99;; esac\n",
+    );
+    write_private_executable(
+        path.join("pg"),
+        r#"#!/bin/sh
+case "$1" in
+release) exit 2;;
+show) printf '%s' '{"key":"demo:ONE","epoch":17,"state":"open"}';;
+heartbeat-batch) printf '%s' '{"results":[{"key":"demo:ONE","error":"bad_state"}]}'; exit 2;;
+*) exit 99;;
+esac
+"#,
+    );
+    let module = module_path!().split_once("::").unwrap().1;
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("{module}::{test}"), "--nocapture"])
+        .env(ROOT, path)
+        .env("PG_URL", "http://127.0.0.1")
+        .env("PG_TOKEN_FILE", path.join("token"))
+        .output()
         .unwrap();
-    assert!(answer.refusal.is_some());
-    assert_eq!(answer.grants[0].epoch, 17);
-    services.release(&answer.grants[0], Some(deadline)).unwrap();
+    assert!(
+        output.status.success() && path.join("verified").exists(),
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    None
 }
 
-/// A run-bound lease may return to the same epoch after review.
+/// Use current Keeper evidence to settle a failed return.
 #[test]
-fn refused_run_bound_release_stays_open_during_review() {
-    let dir = tempfile::tempdir().unwrap();
-    let services = fixture(dir.path());
-    write_private_executable(
-        dir.path().join("pg"),
-        "#!/bin/sh\n         case \"$1\" in\n         release) exit 2;;\n         show) printf '%s\\n' '{\"key\":\"demo:ONE\",\"epoch\":17,\"state\":\"in_review\",\"claimed_by\":\"fixture-holder\"}';;\n         *) exit 99;;\n         esac\n",
-    );
+fn refused_release_requires_a_live_current_epoch() {
+    let Some(services) = live_keeper("refused_release_requires_a_live_current_epoch") else {
+        return;
+    };
     let grant = Grant {
         key: "demo:ONE".into(),
         epoch: 17,
         run_bound: true,
     };
-    assert_eq!(
-        services.release(&grant, None).unwrap_err(),
-        "claim release could not be confirmed"
-    );
+    let deadline = Instant::now() + Duration::from_secs(45);
+    assert!(services.release(&grant, Some(deadline)).is_err(), "offline");
+    for (epoch, state, run, settled) in [
+        (16, "open", None, false),
+        (17, "in_review", Some("run-fixture"), false),
+        (17, "open", None, true),
+        (18, "claimed", Some("run-other"), true),
+    ] {
+        fs::write(
+            services.repo_dir.join("live-item"),
+            json!({"key":grant.key,"epoch":epoch,"state":state,"claim_run_id":run}).to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            services.release(&grant, Some(deadline)).is_ok(),
+            settled,
+            "{epoch} {state}"
+        );
+    }
+    fs::write(services.repo_dir.join("verified"), "").unwrap();
+}
+
+/// A bad-state heartbeat retains the same run in review and ends a replaced binding.
+#[test]
+fn batch_renewal_checks_the_live_run_in_review() {
+    let Some(services) = live_keeper("batch_renewal_checks_the_live_run_in_review") else {
+        return;
+    };
+    let items = ["demo:ONE".to_owned()];
+    let grants = [Grant {
+        key: items[0].clone(),
+        epoch: 17,
+        run_bound: true,
+    }];
+    for (epoch, run, expected) in [
+        (17, Some("run-fixture"), Ok(1)),
+        (17, Some("run-other"), Ok(0)),
+        (18, Some("run-fixture"), Ok(0)),
+        (16, Some("run-fixture"), Err(())),
+        (17, None, Err(())),
+    ] {
+        fs::write(
+            services.repo_dir.join("live-item"),
+            json!({"key":items[0],"epoch":epoch,"state":"in_review","claim_run_id":run})
+                .to_string(),
+        )
+        .unwrap();
+        let result = services
+            .renewed_grants(&items, &grants)
+            .map(|live| live.len())
+            .map_err(|_| ());
+        assert_eq!(result, expected, "{epoch} {run:?}");
+    }
+    fs::write(services.repo_dir.join("verified"), "").unwrap();
 }
 
 #[test]

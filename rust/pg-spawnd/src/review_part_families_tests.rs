@@ -6,22 +6,6 @@ const SUBQ: &str = "opencode-go-subq-savant";
 const DEEPSEEK: &str = "opencode-go-deepseek-v4-flash";
 const SONNET: &str = "claude-sonnet-5-5-high";
 
-/// Persist the accepted status together with the exact-head PASS.
-#[test]
-fn fix_bhxe_passing_join_persists_a_completed_history() {
-    use pg_worker_core::review_split::{read_review_history, SeatVerdict};
-    let state = tempfile::tempdir().unwrap();
-    let head = "a".repeat(40);
-    let mut result = json!({"status":"failed","passed":false,"reason":"review_parts_incomplete"});
-    save_join_history(state.path(), &mut result, &head, SeatVerdict::Pass.as_str())
-        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
-    let history = read_review_history(state.path(), &head).unwrap().unwrap();
-    assert_eq!(history["status"], "completed");
-    assert_eq!(history["passed"], true);
-    assert_eq!(history["verdict"], "PASS");
-    assert!(history.get("reason").unwrap().is_null());
-}
-
 /// Supply one leg in the adapter's admitted route format.
 fn leg(id: &str, family: &str, tool_mode: &str) -> Value {
     json!({"id":id,"family":family,"tool_mode":tool_mode})

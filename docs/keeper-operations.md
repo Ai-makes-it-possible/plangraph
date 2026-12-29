@@ -917,15 +917,9 @@ or unreadable decision holds the writer. See [live starts](writer-feeder.md#live
 The Rust merge-refresh service accepts a `part_review_reconciliation` config
 object with `dispatcher` and `proof_root`. Use a project-scoped spawner
 principal and a private absolute proof directory owned by the service account.
-Where split reviews run, provision an independent dispatcher login before
-turning on `spawner_claims_enabled` and set its private credential file in the
-supervisor with `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`.
 The service registers the part-credit endpoints when this configuration is present.
 The split supervisor uses the configured `PG_PART_REVIEW_PROOF_ROOT`,
-`PG_URL` and the dispatcher credential to bind the round and deliver requests.
-When the dispatcher file setting is unset, both calls use `PG_TOKEN_FILE`.
-An unreadable, replaced or non-private dispatcher file stops admission before
-seats start. Delivery also checks the selected file before using it.
+`PG_URL` and `PG_TOKEN_FILE` to bind the round and send its immutable requests.
 Provision the same protected proof directory for the supervisor and the
 service before enabling delivery.
 
@@ -947,6 +941,7 @@ let the operating system allocate a fixture port without a handoff race.
 
 Batch claims and renewals accept l1 or worker logins. Keeper can also issue grants to a spawner for a run when issuance is enabled. The native batch watcher renews and returns its own grants using the acquiring run and epoch from the saved admission. The current claimant or a router may return the current epoch under the normal Keeper checks.
 Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner lease request](contract/keeper-contract-v1-routes.md). The native client and `plangraph keeper --as ROLE` forward it on lease writes.
+The native batch watcher keeps the admission while the saved run and epoch are in review.
 
 `plangraph claim-heartbeat --once` renews the claims that the Keeper shows under the principal of
 `PG_URL` and `PG_TOKEN_FILE` in the projects of its allowlist, and only those with proof of life: a running or queued spawner run

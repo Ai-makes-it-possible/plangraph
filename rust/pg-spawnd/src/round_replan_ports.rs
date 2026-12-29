@@ -82,7 +82,7 @@ impl Exec for SystemExec<'_> {
             Tool::Keeper => run_command(module("plangraph.keeper.cli"), COMMAND_TIMEOUT)?,
             Tool::KeeperLiveClaim => {
                 let tools = std::env::var_os("PATH").unwrap_or_default();
-                return pg_spawnd::lane_keeper::live_claim(&args[0], tools)
+                return pg_spawnd::lane_keeper::live_claim(&args[0], tools, None)
                     .map(|item| item.to_string())
                     .map_err(parameter);
             }
@@ -318,10 +318,15 @@ impl Ports for CommandPorts<'_> {
                         .strip_prefix(&format!("epoch_stale: epoch {epoch} != current "))
                         .and_then(|current| current.parse::<u64>().ok())
                         .is_some_and(|current| current > epoch)
-                        || detail == format!("bad_state: {item} is open, not claimed")
-                        || (run_id.is_some()
-                            && detail.starts_with("forbidden: ")
-                            && self.refused_return_settled(item, epoch, holder))
+                        || match run_id {
+                            None => detail == format!("bad_state: {item} is open, not claimed"),
+                            Some(_) => {
+                                matches!(
+                                    detail.split_once(": ").map(|(code, _)| code),
+                                    Some("forbidden" | "locked" | "bad_state")
+                                ) && self.refused_return_settled(item, epoch, holder)
+                            }
+                        }
                 }) =>
             {
                 Ok(())

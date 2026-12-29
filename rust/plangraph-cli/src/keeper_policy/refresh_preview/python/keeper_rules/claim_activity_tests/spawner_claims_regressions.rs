@@ -1,7 +1,5 @@
-use super::{
-    dispatch, ready_routes, spawner, spawner_named, with_postgres, Fixture, Object, FIRST, KEY,
-};
-use crate::keeper_outbox::part_credit::{digest, VERB};
+use super::{dispatch, spawner, spawner_named, with_postgres, Fixture, Object, FIRST, KEY};
+use crate::keeper_outbox::part_credit::digest;
 use pg_worker_core::review_split::part_delivery_id;
 use serde_json::{json, Value};
 
@@ -298,6 +296,27 @@ fn foreign_claims(fixture: &Fixture<'_>) {
     )
     .unwrap();
     assert_eq!(own["run_id"], FIRST);
+    let second_spawner = spawner_named(fixture, "fixture-second-spawner");
+    let before = snapshot(fixture);
+    for verb in ["heartbeat", "release"] {
+        let error = write(
+            fixture,
+            &second_spawner,
+            verb,
+            json!({"key":"demo:SPAWNER-RUN","epoch":own["epoch"],"run_id":FIRST}),
+        )
+        .unwrap_err();
+        assert!(error.starts_with("forbidden:"), "{verb}: {error}");
+    }
+    let reply = write(
+        fixture,
+        &second_spawner,
+        "heartbeat_batch",
+        json!({"claims":[{"key":"demo:SPAWNER-RUN","epoch":own["epoch"]}],"run_id":FIRST}),
+    )
+    .unwrap();
+    assert_eq!(reply["results"][0]["error"], "forbidden");
+    assert_eq!(snapshot(fixture), before);
 
     for ((name, role), elapsed) in [
         ("fixture-worker", "worker"),
@@ -347,6 +366,43 @@ fn claim(fixture: &Fixture<'_>, login: &Object<'_>) -> u64 {
     write(fixture, login, "claim", json!({"key":KEY,"run_id":FIRST})).unwrap()["epoch"]
         .as_u64()
         .unwrap()
+}
+
+/// The live item read exposes the acquiring run for the current epoch only.
+#[test]
+fn spawner_login_show_identifies_the_current_claim_run() {
+    let Some(py) = super::interpreter_for(
+        module_path!(),
+        "spawner_login_show_identifies_the_current_claim_run",
+    ) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_spawner_claims(&py);
+    let login = spawner(&fixture);
+    let show = || {
+        dispatch(
+            &fixture,
+            &login,
+            "_read",
+            &[
+                &py.text("show").unwrap(),
+                &py.text("").unwrap(),
+                &py.json(&json!({"key":[KEY],"fmt":["json"]})).unwrap(),
+            ],
+        )
+        .unwrap()
+    };
+    assert!(show()[0].get("claim_run_id").is_none());
+    let epoch = claim(&fixture, &login);
+    assert_eq!(show()[0]["claim_run_id"], FIRST);
+    fixture.sql("UPDATE items SET state='in_review', lease_until=NULL WHERE key='demo:LAMPS'");
+    let reply = show();
+    assert_eq!(reply[0]["state"], "in_review");
+    assert_eq!(reply[0]["epoch"], epoch);
+    assert_eq!(reply[0]["claim_run_id"], FIRST);
+    fixture.sql("UPDATE items SET epoch=epoch+1 WHERE key='demo:LAMPS'");
+    assert!(show()[0].get("claim_run_id").is_none());
 }
 
 /// Legacy spawner leases renew without returning a run that Keeper never bound.
@@ -569,154 +625,6 @@ pub(super) fn dissent(epoch: u64, head: &str) -> Value {
         }).collect();
     json!({"version":1,"key":KEY,"epoch":epoch,"round":1,"head":head,"families":families,
         "manifest_digest":"e".repeat(64),"roster_digest":"f".repeat(64),"membership_digest":"a".repeat(64)})
-}
-
-/// A separately authorized dispatcher can deliver protected review for a run-bound claim.
-#[test]
-fn postgres_spawner_login_configured_dispatcher_can_reconcile_run_bound_item() {
-    with_postgres(
-        module_path!(),
-        "postgres_spawner_login_configured_dispatcher_can_reconcile_run_bound_item",
-        |fixture| check_configured_dispatcher(fixture, true),
-    );
-}
-
-/// Disabling new claims preserves delivery of protected review for existing claims.
-#[test]
-fn spawner_login_disabled_dispatcher_can_reconcile_run_bound_item() {
-    with_postgres(
-        module_path!(),
-        "spawner_login_disabled_dispatcher_can_reconcile_run_bound_item",
-        |fixture| check_configured_dispatcher(fixture, false),
-    );
-}
-
-/// Even a configured dispatcher cannot deliver review on its own run-bound claim.
-#[test]
-fn postgres_spawner_login_cannot_reconcile_its_own_run_bound_item() {
-    with_postgres(
-        module_path!(),
-        "postgres_spawner_login_cannot_reconcile_its_own_run_bound_item",
-        |fixture| {
-            let py = fixture.py;
-            super::start_spawner_claims(py);
-            super::ready_routes_with_dispatcher(py, fixture, "fixture-spawner");
-            let claimant = spawner(fixture);
-            let epoch = claim(fixture, &claimant);
-            let request = protected_review(fixture, epoch);
-            let before = snapshot(fixture);
-            let error = write(fixture, &claimant, VERB, request).unwrap_err();
-            assert!(
-                error.contains("forbidden")
-                    && error.contains(pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER)
-                    && error.contains("separate dispatcher login"),
-                "{error}"
-            );
-            assert_eq!(snapshot(fixture), before);
-            assert_eq!(review_receipts(fixture), "0");
-            let context_error = write(
-                fixture,
-                &claimant,
-                "part_review_context",
-                json!({"key":KEY}),
-            )
-            .unwrap_err();
-            assert_eq!(context_error, error);
-            assert_eq!(snapshot(fixture), before);
-        },
-    );
-}
-
-/// Check dispatch authorization, transition, and durable replay for an independent dispatcher.
-fn check_configured_dispatcher(fixture: &Fixture<'_>, enabled: bool) {
-    let py = fixture.py;
-    super::start_daemon_with_rules_without_serving(py, &json!({"spawner_claims_enabled":enabled}));
-    ready_routes(py, fixture);
-    let claimant = spawner(fixture);
-    let dispatcher = spawner_named(fixture, "fixture-dispatcher");
-    if enabled {
-        claim(fixture, &claimant);
-    } else {
-        restore_claim(fixture, &claimant, Some(FIRST));
-    }
-    let epoch = fixture.show(KEY)["epoch"].as_u64().unwrap();
-    let request = protected_review(fixture, epoch);
-    assert_eq!(
-        write(
-            fixture,
-            &dispatcher,
-            "part_review_context",
-            json!({"key":KEY})
-        )
-        .unwrap(),
-        json!({ "key":KEY,"epoch":epoch,"round":1,"head":request["head"] })
-    );
-    let before = snapshot(fixture);
-    let error = write(fixture, &claimant, VERB, request.clone()).unwrap_err();
-    assert!(error.contains("forbidden"), "{error}");
-    assert_eq!(snapshot(fixture), before);
-    assert_eq!(review_receipts(fixture), "0");
-
-    let receipt = write(fixture, &dispatcher, VERB, request.clone()).unwrap();
-    assert_eq!(receipt["families"][0]["disposition"], "changes_requested");
-    let item = fixture.show(KEY);
-    assert_eq!(item["state"], "claimed");
-    assert_eq!(item["claimed_by"], "fixture-spawner");
-    assert_eq!(item["epoch"], epoch);
-    assert_eq!(write(fixture, &dispatcher, VERB, request).unwrap(), receipt);
-    assert_eq!(review_receipts(fixture), "1");
-}
-
-/// Stage protected proof backed by a commit whose writer the Keeper can resolve.
-fn protected_review(fixture: &Fixture<'_>, epoch: u64) -> Value {
-    let py = fixture.py;
-    let repo = fixture.root.path();
-    super::super::git(repo, &["init", "-qb", "main"], super::START);
-    super::super::git(
-        repo,
-        &[
-            "commit",
-            "-q",
-            "--allow-empty",
-            "-m",
-            "Fixture review\n\nPlan-Item: demo:LAMPS\nWriter: gpt-5",
-        ],
-        super::START,
-    );
-    let git = py
-        .module("plangraph.keeper.evidence_git")
-        .unwrap()
-        .method("GitAdapter", &[&py.json(&json!({"demo":repo})).unwrap()])
-        .unwrap();
-    fixture.store.attr("ctx").unwrap().set("git", &git).unwrap();
-    let head = git
-        .method(
-            "ref_commit",
-            &[&py.json(&repo).unwrap(), &py.text("main").unwrap()],
-        )
-        .unwrap();
-    let head = py.decode(&head).unwrap();
-    fixture.sql("UPDATE items SET state='in_review',round=1 WHERE key='demo:LAMPS'");
-    fixture.sql(&format!(
-        r#"INSERT INTO evidence (key,epoch,kind,ref,verified,at)
-        VALUES ('{KEY}',{epoch},'commit+ci','{{"commit":"{head}"}}',1,'2027-01-01T00:00:00Z')"#
-    ));
-    let request = dissent(epoch, &head);
-    let proof = fixture.root.path().join("proof");
-    let proof = proof.join(format!("{}-{}.json", "f".repeat(64), "a".repeat(64)));
-    pg_worker_core::run::record_io::atomic_write_private(
-        &proof,
-        json!([request]).to_string().as_bytes(),
-    )
-    .unwrap();
-    request
-}
-
-/// Count the persisted reconciliation deliveries.
-fn review_receipts(fixture: &Fixture<'_>) -> String {
-    fixture.text_of(
-        "SELECT CAST(COUNT(*) AS TEXT) FROM op_receipts WHERE verb='part_review_reconcile'",
-    )
 }
 
 /// Journal fixture accepted by the legacy completion endpoint.

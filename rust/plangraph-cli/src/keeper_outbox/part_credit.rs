@@ -322,7 +322,9 @@ pub(super) fn execute(args: &[String]) -> io::Result<Value> {
     if dry_run {
         return Ok(json!({"dry_run":true,"requests":requests.len()}));
     }
-    let token = dispatcher_credential()?;
+    let token_path = std::env::var_os("PG_TOKEN_FILE")
+        .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?;
+    let token = fs::read_to_string(token_path)?;
     let url = url.trim_end_matches('/');
     let fingerprint = digest(&serde_json::to_vec(&(VERB, url, token.trim()))?);
     let mut path = queue_path(&fingerprint)?.into_os_string();
@@ -347,7 +349,10 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
             "usage: keeper-outbox part-credit-context URL KEY",
         ));
     };
-    let token = dispatcher_credential()?;
+    let token = fs::read_to_string(
+        std::env::var_os("PG_TOKEN_FILE")
+            .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?,
+    )?;
     let binding = Transport::new(url, token.trim()).part_context(key)?;
     if binding["key"] != key.as_str()
         || binding["epoch"].as_u64().is_none()
@@ -359,25 +364,6 @@ pub(super) fn context(args: &[String]) -> io::Result<Value> {
         ));
     }
     Ok(binding)
-}
-
-/// Apply descriptor checks only to the supervisor's explicit dispatcher selection.
-fn dispatcher_credential() -> io::Result<String> {
-    let path = std::env::var_os("PG_TOKEN_FILE")
-        .ok_or_else(|| io::Error::other("PG_TOKEN_FILE is not set"))?;
-    #[cfg(unix)]
-    if let Some(selected) = std::env::var_os(pg_worker_core::review_split::DISPATCHER_FILE_ID_ENV) {
-        use pg_worker_core::{
-            review_split::DISPATCHER_CREDENTIAL_ERROR, run::private_credential::PrivateCredential,
-        };
-        return PrivateCredential::open(Path::new(&path))
-            .filter(|file| selected == file.identity())
-            .and_then(PrivateCredential::read_text)
-            .ok_or_else(|| {
-                io::Error::new(io::ErrorKind::PermissionDenied, DISPATCHER_CREDENTIAL_ERROR)
-            });
-    }
-    fs::read_to_string(path)
 }
 
 #[path = "part_credit_generation.rs"]

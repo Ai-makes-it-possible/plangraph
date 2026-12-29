@@ -283,20 +283,21 @@ fn show(
     )
 }
 
-/// Read a claim from Keeper itself, without the CLI's offline snapshot fallback.
-pub fn live_claim(key: &str, tools: impl AsRef<OsStr>) -> Result<Value, String> {
+/// Read a claim directly from Keeper within the caller's deadline.
+pub fn live_claim(
+    key: &str,
+    tools: impl AsRef<OsStr>,
+    deadline: Option<Instant>,
+) -> Result<Value, String> {
     let login = Login::from_env().ok_or("PG_URL is required to confirm a claim")?;
     let (url, token_file) = login.parts()?;
     let mut curl = Command::new("curl");
     curl.env("PATH", tools);
-    show_with(
-        curl,
-        url,
-        token_file,
-        key,
-        Duration::from_secs(15),
-        ShowMode::LiveClaim,
-    )
+    let limit = Duration::from_secs(15);
+    let timeout = deadline.map_or(limit, |end| {
+        end.saturating_duration_since(Instant::now()).min(limit)
+    });
+    show_with(curl, url, token_file, key, timeout, ShowMode::LiveClaim)
 }
 
 enum ShowMode {

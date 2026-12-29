@@ -1,11 +1,7 @@
 - Native Keeper can grant spawner logins a run-bound claim, renewal and release right. The new setting defaults to off.
 - Keeper records the acquiring run in the claim event, requires an integer epoch for spawner renewal and release, and audits invalid lease requests.
 - The Rust spawner sends the acquiring run ID on lease requests for its native batches and recovers it from saved admissions after restart. Issuance can be disabled while the same batches continue to renew and return existing claims. A spawner login without a saved admission takes a new epoch through a fresh batch start.
-- Worker and l1 batch claims use the configured `pg` client. A separately authorized dispatcher can deliver protected part review on a spawner-held claim.
-- Split-review admission stops seats on Keeper's run-bound holder refusal and records a credit gap for other context refusals. The supervisor can bind and deliver credit with an independent dispatcher's private token file. Separate authorized spawner logins can still journal completion.
-- Run-bound batch grants and renewals verify the run ID and epoch. A refused replan return stays pending while the saved holder's lease may still exist.
-- The two fixture scrub exemptions from D-7879 were removed. The single documentation mapping exemption from D-7880 remains.
-- Split review checks later items for holder refusals within the shared review deadline. It reports unchecked items and stops before launching seats when the deadline expires during admission.
-- The supervisor takes the optional dispatcher setting at startup and passes its selection to the outbox. The private-file setting requires Unix file modes. Ordinary part-credit commands keep their existing credential reader.
+- Worker and l1 batch claims use the configured `pg` client. Separate authorized spawner logins can still journal completion.
+- Run-bound batch grants and renewals verify the run ID and epoch. The batch watcher keeps the admission while the same run and epoch are in review. Failed returns stay pending until live Keeper evidence confirms that the saved claim ended.
 - Enabling spawner claims for standalone writers and fleet sessions still requires those callers to send a run ID.
 - Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.

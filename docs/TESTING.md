@@ -417,8 +417,6 @@ where none does, a test that needs one prints why and ends, and in a job that se
 
 An integration finding about an unchanged reader is scoped by its pinned reader edge, so
 `review_part_credit_attribution_tests` builds integration parts that list only changed files.
-The attribution fixture needs no Keeper credential. Dispatcher credential selection
-is exercised through both outbox commands in `review_part_dispatch_tests`.
 
 ## W22 measured evidence (local sandbox)
 

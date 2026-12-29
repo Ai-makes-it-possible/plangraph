@@ -6,6 +6,7 @@ A repeated batch ID replays its registration after any in-progress handoff or ro
 
 The `claim` step verifies `chain/admission.json` and the current epochs before work on a batch whose launcher took the claim. The serving daemon renews and releases the recorded epochs. The saved admission records whether Keeper bound its grants to the acquiring run. These grants carry that run ID on every lease write, including after a daemon restart. Worker and l1 logins use the configured `pg` client to claim, renew and return fresh grants. A confirmed loss retires the admission and returns any remaining live grants. An unreachable Keeper leaves the admission active. The daemon maintains these successful claims through landing for up to 48 hours without a landing receipt. Interrupted writers have six hours from the last saved step to resume. An expired wait raises a single alarm.
 A run-bound grant must echo the requested run and include a positive epoch. A renewal must echo the saved run and epoch. If a grant fails validation, registration returns its acknowledged epochs using the acquiring run.
+A refused renewal keeps the admission when live Keeper shows the saved run and epoch in review. A failed return requires live Keeper evidence that the saved claim has ended.
 
 The local adapter supplies a monotonic cutoff for registration, including replays.
 The batch launcher samples CPU before saving an immediate start. A deferred

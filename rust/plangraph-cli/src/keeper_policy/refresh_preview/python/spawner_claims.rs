@@ -7,7 +7,7 @@ use super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-pub(super) use items::{legacy_item, separate_dispatcher};
+use items::legacy_item;
 use pg_worker_core::run::record::{valid_item_key, valid_run_id};
 use std::cell::RefCell;
 
@@ -88,7 +88,7 @@ pub(super) fn install_lease_fences(py: &Python, store: &Object<'_>) -> Result<()
     for name in ["_renew_lease", "_release_claim"] {
         py.bind_method(store, name, &items::LEASE_WRITE)?;
     }
-    Ok(())
+    py.bind_method(store, "_show", &items::SHOW_CLAIM)
 }
 
 /// Add run checks at the existing write seams before opening the HTTP listener.

@@ -5,13 +5,35 @@ use super::{
     LEASE_ONLY, RUN_REQUIRED,
 };
 use crate::keeper_policy::claim_activity::Claim;
-use pg_worker_core::review_split::RUN_BOUND_REVIEW_HOLDER;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
+pub(super) static SHOW_CLAIM: MethodDef = method(c"native_spawner_claim_show", show_claim);
 
 enum LeaseWrite {
     OriginalReply,
     BoundRenewal(String),
+}
+
+/// Show the acquiring run only when its recorded grant matches the displayed claim epoch.
+unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
+            return Ok(None);
+        };
+        let claim: Claim = reply.decode_json()?;
+        if matches!(claim.state.as_str(), "claimed" | "in_review") {
+            let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
+                return Ok(None);
+            };
+            if let Some(binding) = binding.filter(|binding| binding.epoch == Some(claim.epoch)) {
+                reply.method(
+                    "__setitem__",
+                    &[&py.text("claim_run_id")?, &py.text(&binding.run_id)?],
+                )?;
+            }
+        }
+        Ok(Some(reply))
+    })
 }
 
 /// Refuse claimant writes on a run-bound spawner lease.
@@ -37,25 +59,6 @@ pub(super) fn legacy_journal(
         item,
         "conflict",
         "a run-bound claim bars completion journal entries",
-    )
-}
-
-/// Check split-review admission and delivery against the same run-bound holder restriction.
-pub(in super::super) fn separate_dispatcher(
-    py: &Python,
-    store: &Object<'_>,
-    principal: &Object<'_>,
-    item: &Object<'_>,
-) -> Result<bool> {
-    require_legacy_for_holder(
-        py,
-        store,
-        principal,
-        item,
-        "forbidden",
-        &format!(
-            "{RUN_BOUND_REVIEW_HOLDER}: use a separate dispatcher login to deliver split reviews of this item"
-        ),
     )
 }
 

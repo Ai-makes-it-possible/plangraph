@@ -1411,9 +1411,3 @@ path = "setup/proxy.Dockerfile"
 rule = "ipv4"
 value_sha256 = "ef1930c7065c8ac80b2cfae931b057d079e032dc9847731abb8155bcf2d8210c"
 why = "Reserved public address ranges that the runner proxy blocks; no host address"
-
-[[scrub.allow_value]]
-path = "docs-map.d/fc2a7c4883f72cb12e695c06918b2cfe15366b1dd0efbebd31890a97a33bef21.map"
-rule = "credential-shape"
-value_sha256 = "cc0d7f223c05960f0460bec5896f43f4921792dfb58bb58fd6f8f16b470f8078"
-why = "Path of a documentation page in a docs map line, no secret"

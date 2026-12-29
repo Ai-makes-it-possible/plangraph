@@ -49,6 +49,13 @@ enum ClaimRecord {
     Refused,
 }
 
+#[derive(PartialEq, Eq)]
+enum ClaimAfterRefusal {
+    Ended,
+    InReview,
+    Unconfirmed,
+}
+
 pub(super) struct Services {
     pub(super) repo: String,
     pub(super) batch: String,
@@ -411,26 +418,42 @@ impl Services {
         if invoke_keeper(command, 120, deadline, "release").is_ok_and(|(code, _)| code == 0) {
             return Ok(());
         }
-        if self.claim_gone(grant, deadline)? {
+        if self.claim_after_refusal(grant, deadline)? == ClaimAfterRefusal::Ended {
             Ok(())
         } else {
             Err("claim release could not be confirmed".into())
         }
     }
 
-    /// A run-bound claim can resume at the same epoch after review.
-    fn claim_gone(&self, grant: &Grant, deadline: Option<Instant>) -> Result<bool, String> {
-        let mut show = self.keeper("show");
-        show.arg(&grant.key);
-        let (code, item) = invoke_keeper(show, 120, deadline, "show live claim")?;
-        Ok(code == 0
-            && item["key"] == grant.key
-            && item["epoch"].as_u64().is_some_and(|epoch| {
-                epoch != grant.epoch
-                    || item["state"].as_str().is_some_and(|state| {
-                        state != "claimed" && (!grant.run_bound || state != "in_review")
-                    })
-            }))
+    /// Read current Keeper evidence after a refusal. A run can resume at the same epoch after review.
+    fn claim_after_refusal(
+        &self,
+        grant: &Grant,
+        deadline: Option<Instant>,
+    ) -> Result<ClaimAfterRefusal, String> {
+        let item = pg_spawnd::lane_keeper::live_claim(&grant.key, &self.tool_path, deadline)?;
+        let epoch = item["epoch"]
+            .as_u64()
+            .filter(|&epoch| item["key"] == grant.key && epoch >= grant.epoch)
+            .ok_or_else(|| format!("Keeper did not confirm the current epoch for {}", grant.key))?;
+        let state = item["state"].as_str().unwrap_or_default();
+        if epoch > grant.epoch
+            || matches!(state, "open" | "done" | "cancelled")
+            || (!grant.run_bound && state == "in_review")
+        {
+            return Ok(ClaimAfterRefusal::Ended);
+        }
+        if grant.run_bound && matches!(state, "claimed" | "in_review") {
+            let run = item["claim_run_id"]
+                .as_str()
+                .filter(|run| pg_worker_core::run::record::valid_run_id(run));
+            match run {
+                Some(run) if run != self.run_id => return Ok(ClaimAfterRefusal::Ended),
+                Some(_) if state == "in_review" => return Ok(ClaimAfterRefusal::InReview),
+                _ => {}
+            }
+        }
+        Ok(ClaimAfterRefusal::Unconfirmed)
     }
 
     /// Check an admitted lease or renew the epochs of a standalone batch claim.
@@ -490,6 +513,7 @@ impl Services {
             return Err("Keeper did not renew every saved epoch".into());
         }
         let mut live = Vec::new();
+        let mut renewed = 0;
         for (row, grant) in ordered_rows(&answer, items)?.iter().zip(grants) {
             match row["error"].as_str() {
                 None if row["epoch"] == grant.epoch
@@ -497,9 +521,26 @@ impl Services {
                     && current_lease(row) =>
                 {
                     live.push(grant);
+                    renewed += 1;
+                }
+                Some("bad_state" | "epoch_stale" | "locked" | "forbidden")
+                    if code == 2 && run_bound =>
+                {
+                    match self.claim_after_refusal(grant, None)? {
+                        ClaimAfterRefusal::Ended => {}
+                        ClaimAfterRefusal::InReview => live.push(grant),
+                        ClaimAfterRefusal::Unconfirmed => {
+                            return Err(format!(
+                                "Keeper did not renew saved epoch for {}",
+                                grant.key
+                            ));
+                        }
+                    }
                 }
                 Some("bad_state" | "epoch_stale" | "not_found" | "locked") if code == 2 => {}
-                Some("forbidden") if code == 2 && self.claim_gone(grant, None)? => {}
+                Some("forbidden")
+                    if code == 2
+                        && self.claim_after_refusal(grant, None)? == ClaimAfterRefusal::Ended => {}
                 _ => {
                     return Err(format!(
                         "Keeper did not renew saved epoch for {}",
@@ -508,7 +549,7 @@ impl Services {
                 }
             }
         }
-        if code == 2 && live.len() == grants.len() {
+        if code == 2 && renewed == grants.len() {
             return Err("Keeper did not renew every saved epoch".into());
         }
         Ok(live)

@@ -2,9 +2,9 @@
 use crate::{
     checked_run_result::{sha256, REFERENCE},
     placement::Args,
-    review_part_keeper::Dispatcher,
 };
 use pg_worker_core::{
+    host_command,
     lockfile::lock_private,
     review_split::{
         measure_review_patches_and_ownership, part_delivery_id, required_review_leg,
@@ -18,7 +18,8 @@ use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
-    time::{Duration, Instant},
+    process::Command,
+    time::Duration,
 };
 
 pub(crate) struct Admission {
@@ -29,13 +30,6 @@ pub(crate) struct Admission {
     integration: BTreeMap<usize, Vec<ReviewReaderEdge>>,
     proof_root: PathBuf,
     url: String,
-    dispatcher: Dispatcher,
-}
-
-pub(crate) enum AdmissionAttempt {
-    Disabled,
-    Bound(Admission),
-    Refused(String),
 }
 
 #[derive(Deserialize, Serialize, Clone)]
@@ -71,14 +65,9 @@ pub(crate) fn admit(
     args: &Args,
     cwd: &Path,
     plan: &ReviewPlan,
-    deadline: Instant,
-) -> Result<AdmissionAttempt, String> {
+) -> Result<Option<Admission>, String> {
     let Some(proof_root) = std::env::var_os("PG_PART_REVIEW_PROOF_ROOT").map(PathBuf::from) else {
-        return Ok(AdmissionAttempt::Disabled);
-    };
-    let dispatcher = match Dispatcher::configured() {
-        Ok(dispatcher) => dispatcher,
-        Err(error) => return Ok(AdmissionAttempt::Refused(error)),
+        return Ok(None);
     };
     if !proof_root.is_absolute() {
         return Err("invalid part review proof root".into());
@@ -121,38 +110,16 @@ pub(crate) fn admit(
         .map(|key| (*key).to_owned())
         .collect();
     let mut bindings = BTreeMap::new();
-    let mut gap = None;
-    for key in measured.iter().copied() {
-        let output = dispatcher.invoke(&["part-credit-context", &url, key], Some(deadline));
-        if Instant::now() >= deadline {
-            let unchecked = measured.range(key..).copied().collect::<Vec<_>>();
-            return Ok(AdmissionAttempt::Refused(format!(
-                "Keeper context deadline expired; not checked: {}",
-                unchecked.join(", "),
-            )));
+    for key in measured {
+        let binding: Binding =
+            serde_json::from_slice(&installed(&["part-credit-context", &url, key])?)
+                .map_err(|_| "Keeper part binding is malformed")?;
+        if binding.key != key || binding.head != manifest.head {
+            return Err("Keeper part binding differs from the measured range".into());
         }
-        let result = match output {
-            Ok(output) => {
-                if let Some(message) = dispatcher.admission_refusal(&output) {
-                    return Ok(AdmissionAttempt::Refused(message));
-                }
-                parse_binding(output, key, &manifest.head)
-            }
-            Err(error) => Err(error),
-        };
-        match result {
-            Ok(binding) => {
-                bindings.insert(key.to_owned(), binding);
-            }
-            Err(error) => {
-                gap.get_or_insert(error);
-            }
-        }
+        bindings.insert(key.to_owned(), binding);
     }
-    if let Some(error) = gap {
-        return Err(error);
-    }
-    Ok(AdmissionAttempt::Bound(Admission {
+    Ok(Some(Admission {
         repository,
         membership,
         bindings,
@@ -160,18 +127,7 @@ pub(crate) fn admit(
         integration: plan.integration.clone(),
         proof_root,
         url,
-        dispatcher,
     }))
-}
-
-/// Bind a context only to the item and head used to measure the review.
-fn parse_binding(output: std::process::Output, key: &str, head: &str) -> Result<Binding, String> {
-    let binding: Binding = serde_json::from_slice(&outbox_stdout(output)?)
-        .map_err(|_| "Keeper part binding is malformed")?;
-    if binding.key != key || binding.head != head {
-        return Err("Keeper part binding differs from the measured range".into());
-    }
-    Ok(binding)
 }
 
 /// Publish the full checked pair before enqueueing any Keeper delivery.
@@ -256,11 +212,9 @@ pub(crate) fn publish(
     let bundle = directory
         .to_str()
         .ok_or("part credit directory must be UTF-8")?;
-    let output = admission
-        .dispatcher
-        .invoke(&["part-credit", &admission.url, bundle], None)?;
-    let receipts: Vec<Value> = serde_json::from_slice(&outbox_stdout(output)?)
-        .map_err(|_| "Keeper returned invalid part receipts")?;
+    let receipts: Vec<Value> =
+        serde_json::from_slice(&installed(&["part-credit", &admission.url, bundle])?)
+            .map_err(|_| "Keeper returned invalid part receipts")?;
     let refused: Vec<_> = receipts
         .iter()
         .filter(|row| row["result"] != "ok")
@@ -379,8 +333,13 @@ fn immutable(path: &Path, bytes: &[u8]) -> Result<(), String> {
     }
 }
 
-/// Require a successful response before decoding a binding or delivery receipt.
-fn outbox_stdout(output: std::process::Output) -> Result<Vec<u8>, String> {
+/// Use the installed authenticated outbox boundary after slot and history locks have been released.
+fn installed(args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = host_command::capture_with_environment(
+        Command::new("plangraph").arg("keeper-outbox").args(args),
+        Duration::from_secs(60),
+    )
+    .map_err(|_| "Keeper part outbox unavailable")?;
     if !output.status.success() {
         return Err("Keeper part outbox refused reconciliation".into());
     }
@@ -408,7 +367,6 @@ mod tests {
             integration: Default::default(),
             proof_root: root.path().join("unavailable"),
             url: String::new(),
-            dispatcher: Dispatcher::default(),
         };
         assert_eq!(
             publish(root.path(), admission, &mut group, &BTreeMap::new()).unwrap_err(),

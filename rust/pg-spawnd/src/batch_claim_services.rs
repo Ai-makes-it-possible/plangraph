@@ -32,7 +32,7 @@ impl Services {
     pub(in super::super) fn confirm(&self, claimant: &str, grants: &[Grant]) -> Result<(), String> {
         grants.iter().try_for_each(|grant| {
             let key = &grant.key;
-            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path)?;
+            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, None)?;
             if row["error"] == "not_found" {
                 return Err(format!("Keeper claim on {key}: item missing"));
             }

@@ -148,12 +148,10 @@ fn decision<'py>(
     let Some(item) = call(store, "_get_or_refuse", &[&key])? else {
         return Ok(None);
     };
-    let item_model: Value = item.decode_json()?;
-    if !super::super::spawner_claims::separate_dispatcher(py, store, principal, &item)?
-        || !check_binding(py, store, &item, request)?
-    {
+    if !check_binding(py, store, &item, request)? {
         return Ok(None);
     }
+    let item_model: Value = item.decode_json()?;
     if request
         .families
         .iter()
@@ -213,8 +211,7 @@ fn decision<'py>(
     let reply = json!({"version":1,"key":request.key,"epoch":request.epoch,"round":request.round,
         "head":request.head,"head_acceptance":accepted,"families":families});
     let context = py.json(&json!([id, 0, VERB, fingerprint, request.key]))?;
-    let dispatcher = py.decode(&principal.attr("name")?)?;
-    let saved = py.json(&json!({"request":request,"receipt":reply,"dispatcher":dispatcher}))?;
+    let saved = py.json(&json!({"request":request,"receipt":reply,"dispatcher":py.decode(&principal.attr("name")?)?}))?;
     if call(store, "_insert_receipt", &[&context, &saved])?.is_none() {
         return Ok(None);
     }

@@ -997,4 +997,4 @@ and returns an identity mapping when the schema has no alias table. A removed
 commit or a conflicting or cyclic alias cannot prove a candidate's identity.
 The live closure and approval paths still require the literal candidate head.
 
-Part-credit delivery preserves each item's receipt across retries and reads the dispatcher credential from a validated owner-only file.
+Part-credit delivery preserves each item's independent receipt across retries.

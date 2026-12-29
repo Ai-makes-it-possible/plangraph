@@ -398,6 +398,9 @@ fn command_port_settles_a_return_after_reassignment() {
     }
     let holder_refusal = "forbidden: only the claimant or router may release";
     let run_refusal = "forbidden: p:I: run_id does not own this claim epoch";
+    let locked = "locked: fixture lock";
+    let review = "bad_state: p:I is in_review, not claimed";
+    let open = "bad_state: p:I is open, not claimed";
     let bound = Some("run-original");
     for (run, epoch, state, holder, refusal, settled) in [
         (bound, 8, "claimed", "fixture-other", holder_refusal, true),
@@ -414,6 +417,13 @@ fn command_port_settles_a_return_after_reassignment() {
         (bound, 7, "claimed", "fixture-spawner", run_refusal, false),
         (bound, 7, "in_review", "fixture-spawner", run_refusal, false),
         (bound, 7, "open", "", holder_refusal, true),
+        (bound, 8, "claimed", "fixture-other", locked, true),
+        (bound, 7, "in_review", "fixture-spawner", locked, false),
+        (None, 8, "claimed", "fixture-other", locked, false),
+        (bound, 8, "claimed", "fixture-other", review, true),
+        (bound, 7, "in_review", "fixture-spawner", review, false),
+        (bound, 6, "open", "", open, false),
+        (bound, 7, "open", "", open, true),
     ] {
         let current = json!({"key":"p:I","state":state,"epoch":epoch,"claimed_by":holder});
         let exec = Reassigned {

@@ -2,7 +2,6 @@
 use crate::{
     errors::ToolError,
     placement::{parameter, Args},
-    review_part_credit::AdmissionAttempt,
     review_part_scope::ScopePlan,
     review_split::SeatVerdict,
     runs::Runs,
@@ -20,39 +19,6 @@ pub(crate) fn dispatch(
     host: &str,
     runs: &Runs,
     route: &Value,
-) -> Result<Value, ToolError> {
-    let execute = |args: &Args, cwd: &Path, dry, route: &Value, scopes: &ScopePlan| {
-        crate::review_part_executor::run(
-            runs,
-            state,
-            args,
-            host,
-            &json!("review"),
-            route,
-            &route["first_leg"],
-            cwd,
-            dry,
-            scopes,
-            &mut |state, request| {
-                crate::launch::LaunchAdapter::from_env().request_for_launch(
-                    state,
-                    request,
-                    std::time::Duration::from_secs(30),
-                )
-            },
-        )
-    };
-    dispatch_with(state, args, host, runs, route, execute)
-}
-
-/// Coordinate the admission, family executors and durable Keeper delivery.
-fn dispatch_with(
-    state: &Path,
-    args: &Args,
-    host: &str,
-    runs: &Runs,
-    route: &Value,
-    execute: impl Fn(&Args, &Path, bool, &Value, &ScopePlan) -> Result<Value, ToolError> + Sync,
 ) -> Result<Value, ToolError> {
     use pg_worker_core::review_split as core;
     let deadline = std::time::Instant::now() + crate::runs::wait_duration(args.get("wait_seconds"));
@@ -87,13 +53,7 @@ fn dispatch_with(
     {
         return Err(parameter("split review checkout does not match its head"));
     }
-    let credit =
-        match (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan, deadline)) {
-            Some(Ok(AdmissionAttempt::Refused(message))) => {
-                return Err(parameter(format!("review prelaunch: {message}")));
-            }
-            credit => credit,
-        };
+    let credit = (!dry).then(|| crate::review_part_credit::admit(args, cwd, &scopes.plan));
     if let Some(previous) = args["card"]["review_previous_head"]
         .as_str()
         .filter(|head| pg_worker_core::lane_delete::valid_sha(head))
@@ -127,7 +87,25 @@ fn dispatch_with(
                 .saturating_duration_since(std::time::Instant::now())
                 .as_secs_f64()),
         );
-        execute(&args, cwd, dry, route, scopes)
+        crate::review_part_executor::run(
+            runs,
+            state,
+            &args,
+            host,
+            &json!("review"),
+            route,
+            &route["first_leg"],
+            cwd,
+            dry,
+            scopes,
+            &mut |state, request| {
+                crate::launch::LaunchAdapter::from_env().request_for_launch(
+                    state,
+                    request,
+                    std::time::Duration::from_secs(30),
+                )
+            },
+        )
     };
     let mut groups = std::thread::scope(|thread| {
         let scopes = &scopes;
@@ -240,7 +218,7 @@ fn dispatch_with(
     save_join_history(state, &mut result, &head, verdict)?;
     let credit = credit.filter(|_| ended.is_none());
     match credit {
-        Some(Ok(AdmissionAttempt::Bound(admission))) => {
+        Some(Ok(Some(admission))) => {
             if let Err(error) =
                 crate::review_part_credit::publish(state, admission, &mut result, &review.delivered)
             {
@@ -387,10 +365,21 @@ fn save_join_history(
     pg_worker_core::review_split::save_review_history(state, result, head).map_err(parameter)
 }
 
+#[test]
+fn fix_bhxe_passing_join_persists_a_completed_history() {
+    use pg_worker_core::review_split::{read_review_history, SeatVerdict};
+    let state = tempfile::tempdir().unwrap();
+    let head = "a".repeat(40);
+    let mut result = json!({"status":"failed","passed":false,"reason":"review_parts_incomplete"});
+    save_join_history(state.path(), &mut result, &head, SeatVerdict::Pass.as_str())
+        .unwrap_or_else(|error| panic!("{}", error.into_error_data().message));
+    let history = read_review_history(state.path(), &head).unwrap().unwrap();
+    assert_eq!(history["status"], "completed");
+    assert_eq!(history["passed"], true);
+    assert_eq!(history["verdict"], "PASS");
+    assert!(history.get("reason").unwrap().is_null());
+}
+
 #[cfg(test)]
 #[path = "review_part_families_tests.rs"]
 mod tests;
-
-#[cfg(all(test, unix))]
-#[path = "review_part_dispatch_tests.rs"]
-mod dispatch_tests;

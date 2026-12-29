@@ -76,7 +76,9 @@ family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
 `merged`, `waits_on_operator`, `note` when one is stored (the text view prints its
 first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
-description,done_criteria,note?`). Errors: `404`.
+description,done_criteria,note?`). The native full item response includes
+`claim_run_id` when Keeper recorded a run binding for the displayed claim epoch,
+including during review. Errors: `404`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open
@@ -243,8 +245,6 @@ Router. `{key, n}` (integer, `priority` accepted as an alias of `n`).
 The native Keeper reads `spawner_claims_enabled` from `keeper.json` at daemon
 startup. The boolean defaults to `false`. Turning it on requires the owner's
 approval. Restart Keeper to apply a change.
-Where split reviews run, first provision an independent dispatcher login and
-configure its token file through `PG_PART_REVIEW_DISPATCHER_TOKEN_FILE`.
 The setting controls new claims. After a restart with issuance disabled,
 the same login and run can still renew or return an existing claim by
 presenting its current epoch.
@@ -274,9 +274,7 @@ A spawner heartbeat or release with a missing or non-integer epoch returns
 `400 validation`.
 
 The stored claim grants only lease rights. Keeper refuses delegation,
-claimant evidence, submission, decision closes and part review credit on that basis.
-An independently authorized part review dispatcher can deliver protected review
-for the item.
+claimant evidence, submission and decision closes on that basis.
 Merge locks, landing stage telemetry and other established writes continue
 through their existing authorization checks.
 
@@ -521,11 +519,8 @@ their scoped projects. Returns `{items, pair_count, pairs, holds}`, with
 
 The configured split-review dispatcher submits `{key}` for its own project.
 The route returns `{key, epoch, round, head}` for the item's current review
-round and verified submitted head. Keeper returns `403 forbidden` if the
-dispatcher holds the run-bound claim, with the stable `run_bound_review_holder`
-reason at the start of `msg` followed by `: ` and a diagnostic. Capture the
-binding before assigning seats. A holder refusal stops dispatch before seats
-start. Other context refusals leave a credit gap.
+round and verified submitted head. Capture this binding before assigning the
+review seats.
 
 ### `POST /v1/part_review_reconcile`
 
