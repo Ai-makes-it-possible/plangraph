@@ -8,6 +8,8 @@ use serde_json::{json, Value};
 
 #[path = "spawner_claims_regressions.rs"]
 mod regressions;
+#[path = "scope_roster_tests.rs"]
+mod scope_roster_tests;
 
 const FIRST: &str = "run-first";
 const SECOND: &str = "run-second";

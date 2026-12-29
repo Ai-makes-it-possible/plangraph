@@ -234,7 +234,9 @@ separately, including when Keeper returns the current checkout's own lane.
 The built-in native steer and resume paths use the same Rust verifier and the
 host's existing Keeper login. The Rust verifier requires an explicit HTTP or
 HTTPS Keeper URL before reading credentials and refuses redirects. A process
-deadline includes credential reads and the entire roster. The unversioned operation checks that each item
+deadline includes credential reads and the entire roster. On Linux the daemon
+starts the verifier from its running executable even during a deferred restart.
+Existing lane Show and lease requests still support `host:port`. The unversioned operation checks that each item
 is claimed by the given parent and returns `{"ok":true}`. A refusal exits 2
 with an explanation on stderr. When `PG_SPAWND_ADAPTER` is configured, its
 legacy approval or refusal remains authoritative for native admission and can
@@ -245,8 +247,9 @@ reply has `ok`, `evidence_version` and `grants` in request order. Each grant
 contains the exact `key`, `claimed_by`, a positive `epoch`, and a `binding`
 with `kind` `bound` and a `run_id`, or `kind` `unbound`. The verifier requires
 a live lease and an acquisition proof for the same Keeper item and epoch. All
-lease deadlines must still be live when the complete roster is returned.
-An older Keeper without the acquisition proof can still serve the unversioned
+rows come from one committed Keeper claim projection and every lease deadline
+must still be live when the complete roster is returned.
+An older Keeper without the claim projection can still serve the unversioned
 operation. An adapter's boolean reply carries no grant evidence.
 
 During rollout the Python verb and holder verifier remain available, including

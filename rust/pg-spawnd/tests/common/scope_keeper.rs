@@ -2,12 +2,12 @@
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::TcpListener,
     path::Path,
     process::Command,
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub struct Keeper {
@@ -17,36 +17,50 @@ pub struct Keeper {
 
 impl Keeper {
     pub fn serve(replies: Vec<(String, Value)>) -> Self {
-        Self::delayed(
-            replies
-                .into_iter()
-                .map(|(status, body)| (status, body, Duration::ZERO))
-                .collect(),
-        )
+        let count = replies.len();
+        let mut replies = replies.into_iter();
+        Self::respond(count, move |_| replies.next().unwrap())
     }
 
-    pub fn delayed(replies: Vec<(String, Value, Duration)>) -> Self {
+    pub fn respond(
+        count: usize,
+        mut reply: impl FnMut(&str) -> (String, Value) + Send + 'static,
+    ) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = thread::spawn(move || {
-            replies
-                .into_iter()
-                .map(|(status, body, delay)| {
-                    let (mut stream, _) = listener.accept().unwrap();
+            (0..count)
+                .map(|_| {
+                    let deadline = Instant::now() + Duration::from_secs(12);
+                    let mut stream = loop {
+                        match listener.accept() {
+                            Ok((stream, _)) => break stream,
+                            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock && Instant::now() < deadline => thread::sleep(Duration::from_millis(10)),
+                            Err(error) => panic!("no Keeper request before fixture deadline: {error}"),
+                        }
+                    };
+                    stream.set_nonblocking(false).unwrap();
                     stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                    stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
                     let mut reader = BufReader::new(&stream);
                     let mut request = String::new();
                     reader.read_line(&mut request).unwrap();
                     let mut authorized = false;
+                    let mut length = 0;
                     loop {
                         let mut line = String::new();
                         if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
                             break;
                         }
                         authorized |= line.trim_end() == "Authorization: Bearer fixture-access";
+                        if let Some(raw) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                            length = raw.trim().parse::<u64>().unwrap();
+                        }
                     }
                     assert!(authorized);
-                    thread::sleep(delay);
+                    std::io::copy(&mut reader.take(length), &mut std::io::sink()).unwrap();
+                    let (status, body) = reply(&request);
                     let body = body.to_string();
                     write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
                     request

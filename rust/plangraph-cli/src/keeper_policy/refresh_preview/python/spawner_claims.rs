@@ -1,5 +1,6 @@
 //! Bind ordinary spawner lease requests to the run recorded at the claim epoch.
 mod items;
+pub(super) use items::project_claim;
 
 use super::super::CLAIM_RUN_ENV;
 use super::{

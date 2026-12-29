@@ -3,6 +3,7 @@
 
 #[path = "common/binary.rs"]
 mod binary;
+mod common;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
@@ -25,13 +26,17 @@ use std::{
 const RUN: &str = "run-fixture";
 
 fn send(command: &mut Command, input: Value) -> Output {
+    send_raw(command, format!("{input}\n").as_bytes())
+}
+
+fn send_raw(command: &mut Command, input: &[u8]) -> Output {
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    writeln!(child.stdin.take().unwrap(), "{input}").unwrap();
+    child.stdin.take().unwrap().write_all(input).unwrap();
     child.wait_with_output().unwrap()
 }
 
@@ -104,10 +109,12 @@ fn legacy_builtin_preserves_holder_check_and_command_contract() {
 #[test]
 fn version_one_returns_exact_roster_and_explicit_bindings() {
     let root = tempfile::tempdir().unwrap();
-    let keeper = Keeper::serve(vec![
-        ("200 OK".into(), claim("demo:ONE", 7, Some("run-parent"))),
-        ("200 OK".into(), claim("demo:TWO", 19, None)),
-    ]);
+    let keeper = Keeper::serve(vec![(
+        "200 OK".into(),
+        json!({"claims":[
+            claim("demo:ONE", 7, Some("run-parent")), claim("demo:TWO", 19, None)
+        ]}),
+    )]);
     let mut command = verifier(root.path());
     keeper.configure(&mut command, root.path());
     let output = send(
@@ -122,8 +129,16 @@ fn version_one_returns_exact_roster_and_explicit_bindings() {
         ]})
     );
     let requests = keeper.server.join().unwrap();
-    assert!(requests[0].to_ascii_lowercase().contains("demo%3aone"));
-    assert!(requests[1].to_ascii_lowercase().contains("demo%3atwo"));
+    let [request] = requests.as_slice() else {
+        panic!("one claim view: {requests:?}")
+    };
+    let request = request.to_ascii_lowercase();
+    assert!(
+        request.contains("claim_roster=1")
+            && request.contains("key=demo%3aone")
+            && request.contains("key=demo%3atwo"),
+        "{request}"
+    );
 }
 
 #[test]
@@ -146,7 +161,7 @@ fn version_one_refuses_ambiguous_or_malformed_grants() {
         } else {
             row.as_object_mut().unwrap().remove(field);
         }
-        let keeper = Keeper::serve(vec![("200 OK".into(), row)]);
+        let keeper = Keeper::serve(vec![("200 OK".into(), json!({"claims":[row]}))]);
         let mut command = verifier(root.path());
         keeper.configure(&mut command, root.path());
         let output = send(
@@ -174,7 +189,7 @@ fn a_redirect_cannot_supply_a_grant_or_reach_the_second_address() {
             "307 Temporary Redirect\r\nLocation: http://{}/redirected",
             target.local_addr().unwrap()
         ),
-        claim("demo:ONE", 7, None),
+        json!({"claims":[claim("demo:ONE", 7, None)]}),
     )]);
     let mut command = verifier(root.path());
     keeper.configure(&mut command, root.path());
@@ -192,7 +207,7 @@ fn a_redirect_cannot_supply_a_grant_or_reach_the_second_address() {
     );
 }
 
-fn steer(root: &Path) -> Command {
+fn seed_run(root: &Path) -> std::path::PathBuf {
     let state = root.join("state");
     let directory = state.join("runs").join(RUN);
     fs::create_dir_all(&directory).unwrap();
@@ -204,10 +219,14 @@ fn steer(root: &Path) -> Command {
         .to_string(),
     )
     .unwrap();
+    state
+}
+
+fn steer(root: &Path) -> Command {
     let mut command = spawnd(root);
     command
         .args(["steer-local", RUN, "--state"])
-        .arg(state)
+        .arg(seed_run(root))
         .arg("--scope-json");
     command
 }

@@ -1,4 +1,5 @@
 //! Use the lane Keeper's authenticated curl transport for claim reads and writes.
+use super::Login;
 use pg_worker_core::host_command;
 use serde_json::Value;
 use std::{
@@ -81,9 +82,10 @@ pub(super) fn request(
     timeout: Duration,
     response: Response,
 ) -> Result<Value, String> {
-    if !args
-        .last()
-        .is_some_and(|target| explicit_http_target(target))
+    if matches!(response, Response::Strict)
+        && !args
+            .last()
+            .is_some_and(|target| explicit_http_target(target))
     {
         return Err("invalid PG_URL: an explicit HTTP or HTTPS Keeper URL is required".into());
     }
@@ -180,4 +182,68 @@ pub(super) fn request(
         return Err(format!("keeper unreachable for {key}"));
     }
     answer.map_err(|_| "keeper returned invalid JSON".into())
+}
+
+fn scope_login() -> Result<Login, String> {
+    Login::from_env()
+        .filter(|login| {
+            !login.url.is_empty()
+                && login
+                    .token_file
+                    .as_ref()
+                    .is_some_and(|path| !path.is_empty())
+        })
+        .ok_or_else(|| "Keeper credentials are required to check the writer scope".into())
+}
+
+fn scope_timeout(deadline: Instant) -> Duration {
+    deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(10))
+}
+
+/// Keep a legacy scope read on the verifier's strict transport.
+pub(crate) fn scope_claim(key: &str, deadline: Instant) -> Result<Value, String> {
+    let login = scope_login()?;
+    let (url, token_file) = login.parts()?;
+    show_with(
+        Command::new("curl"),
+        url,
+        token_file,
+        key,
+        scope_timeout(deadline),
+        ShowMode::Scope,
+    )
+}
+
+/// Fetch the whole versioned roster from one committed Keeper view.
+pub(crate) fn scope_roster(keys: &[&str], deadline: Instant) -> Result<Vec<Value>, String> {
+    let login = scope_login()?;
+    let (url, token_file) = login.parts()?;
+    let target = format!("{}/v1/show", url.trim_end_matches('/'));
+    let fields: Vec<_> = keys.iter().map(|key| format!("key={key}")).collect();
+    let mut args = vec![
+        "--fail",
+        "--get",
+        "--data-urlencode",
+        "claim_roster=1",
+        "--data-urlencode",
+        "fmt=json",
+    ];
+    for field in &fields {
+        args.extend(["--data-urlencode", field.as_str()]);
+    }
+    args.extend(["--", &target]);
+    let mut reply = request(
+        Command::new("curl"),
+        token_file,
+        &args,
+        "the claim roster",
+        scope_timeout(deadline),
+        Response::Strict,
+    )?;
+    match reply.get_mut("claims").map(Value::take) {
+        Some(Value::Array(rows)) if rows.len() == keys.len() => Ok(rows),
+        _ => Err("Keeper did not confirm the committed claim roster".into()),
+    }
 }

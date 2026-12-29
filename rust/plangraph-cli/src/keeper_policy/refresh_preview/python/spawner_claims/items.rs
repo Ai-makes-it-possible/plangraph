@@ -34,31 +34,40 @@ unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
             return Ok(None);
         };
-        let claim: Claim = reply.decode_json()?;
-        if matches!(claim.state.as_str(), "claimed" | "in_review") {
-            let Some(binding) = last_acquisition(py, &args.tuple_at(0)?, &claim)? else {
-                return Ok(None);
-            };
-            if let Some(binding) = binding {
-                if binding.has_run_field() {
-                    reply.method(
-                        "__setitem__",
-                        &[
-                            &py.text("claim_run_id")?,
-                            &py.json(&binding.run_at(claim.epoch))?,
-                        ],
-                    )?;
-                }
-                if binding.verifies_epoch(claim.epoch) {
-                    reply.method(
-                        "__setitem__",
-                        &[&py.text("claim_binding_epoch")?, &py.json(&claim.epoch)?],
-                    )?;
-                }
+        project_claim(py, &args.tuple_at(0)?, reply)
+    })
+}
+
+/// Add the same acquisition evidence to a full or compact item read.
+pub(in super::super) fn project_claim<'py>(
+    py: &'py Python,
+    store: &Object<'py>,
+    reply: Object<'py>,
+) -> Result<Option<Object<'py>>> {
+    let claim: Claim = reply.decode_json()?;
+    if matches!(claim.state.as_str(), "claimed" | "in_review") {
+        let Some(binding) = last_acquisition(py, store, &claim)? else {
+            return Ok(None);
+        };
+        if let Some(binding) = binding {
+            if binding.has_run_field() {
+                reply.method(
+                    "__setitem__",
+                    &[
+                        &py.text("claim_run_id")?,
+                        &py.json(&binding.run_at(claim.epoch))?,
+                    ],
+                )?;
+            }
+            if binding.verifies_epoch(claim.epoch) {
+                reply.method(
+                    "__setitem__",
+                    &[&py.text("claim_binding_epoch")?, &py.json(&claim.epoch)?],
+                )?;
             }
         }
-        Ok(Some(reply))
-    })
+    }
+    Ok(Some(reply))
 }
 
 /// Carry the journal caller through the existing audited store operation.

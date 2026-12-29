@@ -84,6 +84,10 @@ The full item also includes `claim_binding_epoch` when the acquisition event
 confirms the displayed holder and epoch and has a readable binding or records
 an unbound acquisition. An omitted `claim_run_id` proves unbound ownership only
 when this evidence matches the positive item `epoch`.
+`claim_roster=1` with one to 50 repeated `key` values returns `claims` in request
+order from one committed read. It applies the existing Show authorization to
+each item and returns only key, state, holder, epoch, lease deadline and
+available binding proof. It refuses a request without the committed Store view.
 A supplied epoch can hand off a legacy claim. A run-bound claim starts through
 its saved admission, which identifies the acquiring run and epoch. A different
 run or an unreadable binding stops the start. Errors: `404`.

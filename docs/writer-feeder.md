@@ -53,6 +53,9 @@ landed spec packet. It seals the item key, epoch and revision, a digest of the t
 also seals the repository, effective fetch and push addresses, CI and landing
 commands, complete writer card and brief, writer cap, run kind and one-hour
 validity window.
+The feeder reads card risk tags through the `pick_card` Show projection. The
+[scope verifier's claim roster](contract/keeper-contract-v1-routes.md#get-v1show)
+uses a separate projection for current lease evidence.
 
 Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
 to absolute executable paths for the scheduled process. An unavailable command

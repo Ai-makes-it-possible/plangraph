@@ -10,6 +10,7 @@ use pg_worker_core::host_command;
 #[path = "lane_keeper_http.rs"]
 mod http;
 use http::{request, show_with, Response, ShowMode};
+pub(crate) use http::{scope_claim, scope_roster};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -307,31 +308,6 @@ pub fn live_claim(
         end.saturating_duration_since(Instant::now()).min(limit)
     });
     show_with(curl, url, token_file, key, timeout, ShowMode::LiveClaim)
-}
-
-/// Read the evidence on the built-in verifier's existing Keeper connection.
-pub(crate) fn scope_claim(key: &str, deadline: Instant) -> Result<Value, String> {
-    let login = Login::from_env()
-        .filter(|login| {
-            !login.url.is_empty()
-                && login
-                    .token_file
-                    .as_ref()
-                    .is_some_and(|path| !path.is_empty())
-        })
-        .ok_or("Keeper credentials are required to check the writer scope")?;
-    let (url, token_file) = login.parts()?;
-    let timeout = deadline
-        .saturating_duration_since(Instant::now())
-        .min(Duration::from_secs(10));
-    show_with(
-        Command::new("curl"),
-        url,
-        token_file,
-        key,
-        timeout,
-        ShowMode::Scope,
-    )
 }
 
 /// Send one claim write. A refusal is a JSON answer too (`error`, `msg`), so the HTTP status

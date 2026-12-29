@@ -95,7 +95,10 @@ fn typed_reply(mut command: Command, body: Value, cap: Duration) -> Value {
 }
 
 #[test]
+#[ignore = "requires SCOPE_FIXTURE_OLD_SPAWND built from 250eabfa2"]
 fn checkout_first_rollout_preserves_old_binary_steer_and_resume() {
+    let old = std::env::var_os("SCOPE_FIXTURE_OLD_SPAWND")
+        .expect("provide the pinned 250eabfa2 spawnd fixture binary");
     for verb in ["steer-local", "resume-local"] {
         let fixture = Fixture::new();
         let root = fixture.root.path();
@@ -107,23 +110,9 @@ fn checkout_first_rollout_preserves_old_binary_steer_and_resume() {
             "200 OK".into(),
             json!({"state":"claimed","claimed_by":"fixture-parent"}),
         )]);
-        let mut command = if let Some(old) = std::env::var_os("SCOPE_FIXTURE_OLD_SPAWND") {
-            fs::remove_file(bin.join("pg-spawnd")).unwrap();
-            std::os::unix::fs::symlink(&old, bin.join("pg-spawnd")).unwrap();
-            fixture.command_using(old)
-        } else {
-            // CI without a built baseline still exercises the old adapter argv and checkout.
-            fs::remove_file(bin.join("pg-spawnd")).unwrap();
-            write_ready_script(&bin, "pg-spawnd", &format!("#!/bin/sh\ncase \"$1\" in verify-writer-scope) exit 72;; esac\nexec '{}' \"$@\"\n", super::binary::spawnd()));
-            write_ready_script(
-                &bin,
-                "old-scope-adapter",
-                "#!/bin/sh\nexec \"$PG_SPAWND_PYTHON\" -m plangraph.spawner.cli \"$@\"\n",
-            );
-            let mut command = fixture.command();
-            command.env("PG_SPAWND_ADAPTER", bin.join("old-scope-adapter"));
-            command
-        };
+        fs::remove_file(bin.join("pg-spawnd")).unwrap();
+        std::os::unix::fs::symlink(&old, bin.join("pg-spawnd")).unwrap();
+        let mut command = fixture.command_using(&old);
         keeper.configure(&mut command, root);
         command
             .env(

@@ -947,7 +947,8 @@ Batch claims and renewals accept l1 or worker logins. Keeper can also issue gran
 Set `PG_CLAIM_RUN_ID` to the acquiring run ID for an explicit [run-bound spawner lease request](contract/keeper-contract-v1-routes.md). The native client and `plangraph keeper --as ROLE` forward it on lease writes.
 The full item read exposes `claim_binding_epoch` when Keeper can verify the
 displayed acquisition, including an unbound one. The scope verifier's versioned
-read requires this proof. The lease issuance switch leaves the read available.
+read uses the claim-only Show projection on a single committed view and
+requires this proof. The lease issuance switch leaves the read available.
 Lease writes carrying the run ID require the native client. Reads can still use the compatibility client when the configured Python lacks a compatible shared library.
 The native batch watcher keeps the admission while the saved run and epoch are in review.
 

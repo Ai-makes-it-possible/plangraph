@@ -19,11 +19,20 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
         let handler = args.tuple_at(0)?;
         let query = args.tuple_at(3)?;
         let one = |name| handler.method("_one", &[&query, &py.text(name)?]);
-        if py.decode(&args.tuple_at(1)?)? != "show"
-            || one("pick_card")?
-                .decode_json::<Option<String>>()?
-                .as_deref()
-                != Some("1")
+        if py.decode(&args.tuple_at(1)?)? != "show" {
+            return original.forward_keywords(&args, kwargs);
+        }
+        if one("claim_roster")?
+            .decode_json::<Option<String>>()?
+            .as_deref()
+            == Some("1")
+        {
+            return super::claim_roster::read(py, &args, &query, kwargs);
+        }
+        if one("pick_card")?
+            .decode_json::<Option<String>>()?
+            .as_deref()
+            != Some("1")
         {
             return original.forward_keywords(&args, kwargs);
         }

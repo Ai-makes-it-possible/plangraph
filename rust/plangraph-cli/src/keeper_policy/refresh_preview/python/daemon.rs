@@ -1,4 +1,5 @@
 //! Bind the native merge endpoint after the original Keeper server is ready.
+mod claim_roster;
 mod pick_card;
 use super::{
     batch::{invoke, keywords, method},

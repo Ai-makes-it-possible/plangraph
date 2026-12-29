@@ -1,5 +1,5 @@
 //! Verify writer scope on the built-in adapter's Keeper connection.
-use crate::lane_keeper::scope_claim;
+use crate::lane_keeper::{scope_claim, scope_roster};
 use chrono::{DateTime, FixedOffset, Utc};
 use pg_worker_core::host_command;
 use pg_worker_core::run::record::valid_run_id;
@@ -32,25 +32,20 @@ pub fn verify_legacy(parent: &str, items: &[String]) -> Result<(), String> {
     Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
-fn verify<'a>(
-    parent: &str,
-    items: impl IntoIterator<Item = &'a str>,
-    evidence: bool,
-) -> Result<Value, String> {
+fn verify(parent: &str, items: &[&str], evidence: bool) -> Result<Value, String> {
     let deadline = Instant::now() + BUDGET;
-    let mut grants = Vec::new();
-    for key in items {
-        let row = scope_claim(key, deadline)?;
-        if row["state"] != "claimed" || row["claimed_by"] != parent {
-            return Err(format!("{key} is not claimed by the native writer parent"));
-        }
-        if evidence {
-            grants.push(grant(key, parent, &row)?);
-        }
-    }
     if !evidence {
+        for key in items {
+            check_holder(key, parent, &scope_claim(key, deadline)?)?;
+        }
         return Ok(json!({"ok":true}));
     }
+    let rows = scope_roster(items, deadline)?;
+    let grants = items
+        .iter()
+        .zip(rows)
+        .map(|(key, row)| grant(key, parent, &row))
+        .collect::<Result<Vec<_>, _>>()?;
     let accepted = Utc::now();
     let grants = grants
         .into_iter()
@@ -67,7 +62,15 @@ fn verify<'a>(
     Ok(json!({"ok":true,"evidence_version":1,"grants":grants}))
 }
 
+fn check_holder(key: &str, parent: &str, row: &Value) -> Result<(), String> {
+    if row["state"] != "claimed" || row["claimed_by"] != parent {
+        return Err(format!("{key} is not claimed by the native writer parent"));
+    }
+    Ok(())
+}
+
 fn grant(key: &str, parent: &str, row: &Value) -> Result<(Value, DateTime<FixedOffset>), String> {
+    check_holder(key, parent, row)?;
     let epoch = row["epoch"].as_u64().unwrap_or_default();
     let error = || format!("{key} has no verified current claim binding");
     if row["key"] != key || epoch == 0 || row["claim_binding_epoch"].as_u64() != Some(epoch) {
@@ -95,15 +98,21 @@ fn grant(key: &str, parent: &str, row: &Value) -> Result<(Value, DateTime<FixedO
 }
 
 fn request(input: impl Read) -> Result<Value, String> {
-    let mut text = String::new();
+    let mut bytes = Vec::new();
+    let limit = 4 * INPUT_CHARS;
     input
-        .take((4 * INPUT_CHARS) as u64)
-        .read_to_string(&mut text)
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if let Some((end, _)) = text.char_indices().nth(INPUT_CHARS) {
-        text.truncate(end);
+    let too_large = "scope verification input is too large";
+    if bytes.len() > limit {
+        return Err(too_large.into());
     }
-    let request: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let text = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    if text.chars().nth(INPUT_CHARS).is_some() {
+        return Err(too_large.into());
+    }
+    let request: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let parent = request["parent"]
         .as_str()
         .filter(|value| !value.is_empty())
@@ -125,11 +134,16 @@ fn request(input: impl Read) -> Result<Value, String> {
         Some(version) if version.as_u64() == Some(1) => true,
         Some(_) => return Err("unsupported scope evidence version".into()),
     };
-    verify(parent, items, evidence)
+    verify(parent, &items, evidence)
 }
 
 fn supervise(input: Stdio, deadline: Instant) -> io::Result<Output> {
-    let mut worker = Command::new(std::env::current_exe()?);
+    // Linux keeps this executable reference valid across an atomic install replacement.
+    #[cfg(target_os = "linux")]
+    let executable = "/proc/self/exe";
+    #[cfg(not(target_os = "linux"))]
+    let executable = std::env::current_exe()?;
+    let mut worker = Command::new(executable);
     worker.args([VERB, WORKER]).stdin(input);
     host_command::capture_with_stdin(&mut worker, deadline)
 }
