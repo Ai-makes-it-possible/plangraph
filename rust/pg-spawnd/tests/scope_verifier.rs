@@ -6,64 +6,23 @@ mod binary;
 #[path = "../../test_support/python.rs"]
 mod test_python;
 
+#[path = "scope_verifier/guards.rs"]
+mod guards;
+#[path = "common/scope_keeper.rs"]
+mod scope_keeper;
+
 use pg_worker_core::executable_test_support::write_ready_script;
+use scope_keeper::Keeper;
 use serde_json::{json, Value};
 use std::{
     fs,
-    io::{BufRead, BufReader, Write},
+    io::Write,
     net::TcpListener,
     path::Path,
     process::{Command, Output, Stdio},
-    thread::{self, JoinHandle},
-    time::Duration,
 };
 
 const RUN: &str = "run-fixture";
-
-struct Keeper {
-    url: String,
-    server: JoinHandle<Vec<String>>,
-}
-
-impl Keeper {
-    fn serve(replies: Vec<(String, Value)>) -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        let server = thread::spawn(move || {
-            replies
-                .into_iter()
-                .map(|(status, body)| {
-                    let (mut stream, _) = listener.accept().unwrap();
-                    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-                    let mut reader = BufReader::new(&stream);
-                    let mut request = String::new();
-                    reader.read_line(&mut request).unwrap();
-                    let mut authorized = false;
-                    loop {
-                        let mut line = String::new();
-                        if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
-                            break;
-                        }
-                        authorized |= line.trim_end() == "Authorization: Bearer fixture-access";
-                    }
-                    assert!(authorized);
-                    let body = body.to_string();
-                    write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-                    request
-                })
-                .collect()
-        });
-        Self { url, server }
-    }
-
-    fn configure(&self, command: &mut Command, root: &Path) {
-        let credential = root.join("synthetic-access");
-        fs::write(&credential, "fixture-access").unwrap();
-        command
-            .env("PG_URL", &self.url)
-            .env("PG_TOKEN_FILE", credential);
-    }
-}
 
 fn send(command: &mut Command, input: Value) -> Output {
     let mut child = command
@@ -328,13 +287,17 @@ fn configured_legacy_approval_and_veto_are_authoritative() {
 }
 
 #[test]
-fn python_compatibility_entry_forwards_to_the_rust_verifier() {
+fn python_compatibility_entry_keeps_working_before_the_new_binary_install() {
     let root = tempfile::tempdir().unwrap();
     let keeper = Keeper::serve(vec![(
         "200 OK".into(),
         json!({"state":"claimed","claimed_by":"fixture-parent"}),
     )]);
-    std::os::unix::fs::symlink(binary::spawnd(), root.path().join("pg-spawnd")).unwrap();
+    if let Some(old) = std::env::var_os("SCOPE_FIXTURE_OLD_SPAWND") {
+        std::os::unix::fs::symlink(old, root.path().join("pg-spawnd")).unwrap();
+    } else {
+        write_ready_script(root.path(), "pg-spawnd", "#!/bin/sh\nexit 72\n");
+    }
     let mut command = test_python::command();
     command
         .env("HOME", root.path())

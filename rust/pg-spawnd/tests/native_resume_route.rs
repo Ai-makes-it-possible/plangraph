@@ -135,7 +135,11 @@ print(json.dumps(dict(run_id='run-review', status='completed', head_sha=head, ho
     }
 
     fn command(&self) -> Command {
-        let mut cmd = Command::new(binary::spawnd());
+        self.command_using(binary::spawnd())
+    }
+
+    fn command_using(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
+        let mut cmd = Command::new(program);
         writer_proc::idle(cmd.env_clear())
             .env("PATH", self.tool_path())
             .env("HOME", self.root.path())

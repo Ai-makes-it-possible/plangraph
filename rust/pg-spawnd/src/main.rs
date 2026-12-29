@@ -170,14 +170,22 @@ fn main() {
     pg_worker_core::review_split::take_result_handle();
     let mut native_args = std::env::args_os().skip(1);
     let command = native_args.next();
-    if command.as_deref() == Some(std::ffi::OsStr::new(pg_spawnd::scope_verifier::VERB))
-        && native_args.next().is_none()
-    {
-        std::process::exit(pg_spawnd::scope_verifier::run(
-            std::io::stdin().lock(),
-            std::io::stdout().lock(),
-            std::io::stderr().lock(),
-        ));
+    if command.as_deref() == Some(std::ffi::OsStr::new(pg_spawnd::scope_verifier::VERB)) {
+        let output = std::io::stdout().lock();
+        let errors = std::io::stderr().lock();
+        match native_args.next() {
+            Some(flag)
+                if flag == pg_spawnd::scope_verifier::WORKER && native_args.next().is_none() =>
+            {
+                std::process::exit(pg_spawnd::scope_verifier::run_worker(
+                    std::io::stdin().lock(),
+                    output,
+                    errors,
+                ));
+            }
+            None => std::process::exit(pg_spawnd::scope_verifier::run(output, errors)),
+            _ => {}
+        }
     }
     if command.as_deref() == Some(std::ffi::OsStr::new("genconfig")) {
         std::process::exit(pg_worker_core::host_projection_cli::run(native_args));

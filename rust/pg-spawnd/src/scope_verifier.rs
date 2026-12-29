@@ -1,19 +1,35 @@
 //! Verify writer scope on the built-in adapter's Keeper connection.
-use crate::{lane_claim::leased, lane_keeper::scope_claim};
+use crate::lane_keeper::scope_claim;
+use chrono::{DateTime, FixedOffset, Utc};
+use pg_worker_core::host_command;
 use pg_worker_core::run::record::valid_run_id;
 use serde_json::{json, Value};
 use std::{
-    io::{Read, Write},
+    io::{self, Read, Seek, Write},
+    process::{Command, Output, Stdio},
     time::{Duration, Instant},
 };
 
 pub const VERB: &str = "verify-writer-scope";
+pub const WORKER: &str = "--worker";
+const BUDGET: Duration = Duration::from_secs(30);
 const INPUT_CHARS: usize = 131_073;
 const INPUT_ERROR: &str = "scope verification needs the writer parent and item keys";
 
 /// Keep the legacy admission decision for native callers.
 pub fn verify_legacy(parent: &str, items: &[String]) -> Result<(), String> {
-    verify(parent, items.iter().map(String::as_str), false).map(|_| ())
+    let deadline = Instant::now() + BUDGET;
+    let output = (|| {
+        let mut input = tempfile::tempfile()?;
+        serde_json::to_writer(&mut input, &json!({"parent":parent,"items":items}))?;
+        input.rewind()?;
+        supervise(input.into(), deadline)
+    })()
+    .map_err(|error: io::Error| error.to_string())?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
 }
 
 fn verify<'a>(
@@ -21,7 +37,7 @@ fn verify<'a>(
     items: impl IntoIterator<Item = &'a str>,
     evidence: bool,
 ) -> Result<Value, String> {
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + BUDGET;
     let mut grants = Vec::new();
     for key in items {
         let row = scope_claim(key, deadline)?;
@@ -32,23 +48,36 @@ fn verify<'a>(
             grants.push(grant(key, parent, &row)?);
         }
     }
-    Ok(if evidence {
-        json!({"ok":true,"evidence_version":1,"grants":grants})
-    } else {
-        json!({"ok":true})
-    })
+    if !evidence {
+        return Ok(json!({"ok":true}));
+    }
+    let accepted = Utc::now();
+    let grants = grants
+        .into_iter()
+        .map(|(row, until)| {
+            if until <= accepted {
+                return Err(format!(
+                    "{} claim expired during scope verification",
+                    row["key"]
+                ));
+            }
+            Ok(row)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(json!({"ok":true,"evidence_version":1,"grants":grants}))
 }
 
-fn grant(key: &str, parent: &str, row: &Value) -> Result<Value, String> {
+fn grant(key: &str, parent: &str, row: &Value) -> Result<(Value, DateTime<FixedOffset>), String> {
     let epoch = row["epoch"].as_u64().unwrap_or_default();
     let error = || format!("{key} has no verified current claim binding");
-    if row["key"] != key
-        || epoch == 0
-        || row["claim_binding_epoch"].as_u64() != Some(epoch)
-        || !leased(row)
-    {
+    if row["key"] != key || epoch == 0 || row["claim_binding_epoch"].as_u64() != Some(epoch) {
         return Err(error());
     }
+    let until = row["lease_until"]
+        .as_str()
+        .and_then(|raw| DateTime::parse_from_rfc3339(raw).ok())
+        .filter(|until| *until > Utc::now())
+        .ok_or_else(error)?;
     let binding = match row.get("claim_run_id") {
         Some(run) => {
             let run_id = run
@@ -59,7 +88,10 @@ fn grant(key: &str, parent: &str, row: &Value) -> Result<Value, String> {
         }
         None => json!({"kind":"unbound"}),
     };
-    Ok(json!({"key":key,"claimed_by":parent,"epoch":epoch,"binding":binding}))
+    Ok((
+        json!({"key":key,"claimed_by":parent,"epoch":epoch,"binding":binding}),
+        until,
+    ))
 }
 
 fn request(input: impl Read) -> Result<Value, String> {
@@ -96,8 +128,30 @@ fn request(input: impl Read) -> Result<Value, String> {
     verify(parent, items, evidence)
 }
 
-/// Serve the legacy stdin/stdout protocol, with explicit opt-in for claim evidence.
-pub fn run(input: impl Read, mut output: impl Write, mut errors: impl Write) -> i32 {
+fn supervise(input: Stdio, deadline: Instant) -> io::Result<Output> {
+    let mut worker = Command::new(std::env::current_exe()?);
+    worker.args([VERB, WORKER]).stdin(input);
+    host_command::capture_with_stdin(&mut worker, deadline)
+}
+
+/// Serve the public stdin/stdout protocol under a deadline covering the full worker.
+pub fn run(mut output: impl Write, mut errors: impl Write) -> i32 {
+    let result = supervise(Stdio::inherit(), Instant::now() + BUDGET).and_then(|reply| {
+        output.write_all(&reply.stdout)?;
+        errors.write_all(&reply.stderr)?;
+        Ok(reply.status.code().unwrap_or(2))
+    });
+    match result {
+        Ok(code) => code,
+        Err(error) => {
+            let _ = writeln!(errors, "{error}");
+            2
+        }
+    }
+}
+
+/// Handle one request in the isolated verifier process.
+pub fn run_worker(input: impl Read, mut output: impl Write, mut errors: impl Write) -> i32 {
     match request(input).and_then(|reply| writeln!(output, "{reply}").map_err(|e| e.to_string())) {
         Ok(()) => 0,
         Err(error) => {

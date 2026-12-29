@@ -8,6 +8,23 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use url::Url;
+
+fn explicit_http_target(target: &str) -> bool {
+    let Some((scheme, rest)) = target.split_once("://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
+        && !authority.is_empty()
+        && !authority.contains('@')
+        && !target.contains('\\')
+        && !target
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control())
+        && Url::parse(target)
+            .is_ok_and(|url| url.has_host() && url.port() != Some(0) && url.fragment().is_none())
+}
 
 pub(super) enum ShowMode {
     Legacy,
@@ -64,7 +81,16 @@ pub(super) fn request(
     timeout: Duration,
     response: Response,
 ) -> Result<Value, String> {
+    if !args
+        .last()
+        .is_some_and(|target| explicit_http_target(target))
+    {
+        return Err("invalid PG_URL: an explicit HTTP or HTTPS Keeper URL is required".into());
+    }
     let bounded = !matches!(response, Response::Legacy);
+    if bounded && timeout < Duration::from_millis(1) {
+        return Err(format!("keeper request timed out for {key}"));
+    }
     let token = fs::read_to_string(token_file).map_err(|_| "keeper token file unreadable")?;
     let token = token.trim();
     if token.is_empty()
@@ -74,12 +100,9 @@ pub(super) fn request(
     {
         return Err("invalid keeper token".into());
     }
-    if bounded && timeout < Duration::from_millis(1) {
-        return Err(format!("keeper request timed out for {key}"));
-    }
     command.arg("-q");
     if matches!(response, Response::Strict) {
-        command.args(["--write-out", "%{http_code}"]);
+        command.args(["--write-out", "%{http_code}", "--max-filesize", "1048576"]);
     }
     command
         .args([
@@ -123,13 +146,18 @@ pub(super) fn request(
         .and_then(|()| stdin.rewind())
         .map_err(|_| "keeper request failed")?;
     command.stdin(stdin);
-    let out = host_command::capture_until(
-        &mut command,
-        Some((deadline, deadline)),
-        &mut false,
-        false,
-        Ok,
-    )
+    let out = if matches!(response, Response::Strict) {
+        // Keep curl in the supervised scope verifier's group, including while it reads stdin.
+        command.stderr(Stdio::null()).output()
+    } else {
+        host_command::capture_until(
+            &mut command,
+            Some((deadline, deadline)),
+            &mut false,
+            false,
+            Ok,
+        )
+    }
     .map_err(|error| format!("keeper request for {key}: {error}"))?;
     if out.status.code() == Some(28) {
         return Err(format!("keeper request timed out for {key}"));
