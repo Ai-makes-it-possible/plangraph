@@ -11,6 +11,9 @@ On every class a `plangraph.env` line written by hand wins over the host profile
 
 The class does not select setup work. The [fleet setup components](setup-components.md)
 select hosts by platform, registry id and deployment role.
+The keeper role runs the fleet sweep (`host-ready.timer`) and delivers each readiness
+report to its host. After a keeper sweep, check the new host's report for the original
+`checked_at` from that sweep before opening writer placement.
 
 The class does not say what a computer serves either. The optional `serves` on its registry
 entry limits what its spawner's [readiness](../deploy/systemd/README.md) requires.

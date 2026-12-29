@@ -2,16 +2,22 @@
 use pg_worker_core::{fleet_collect, host_projection::config_dir, hosts::HostRegistry};
 use std::{env, io, path::PathBuf, process::ExitCode};
 
-/// Report the version before resolving any host state, or collect a sample for the local identity.
+/// Report the version, sample the fleet, or hand off the keeper's readiness evidence.
 fn run() -> io::Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args == ["--version"] {
         println!("pg-fleet-series {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    if args != ["sample"] {
-        return Err(io::Error::other("usage: pg-fleet-series sample"));
-    }
+    let delivery = match args.as_slice() {
+        [verb] if verb == "sample" => None,
+        [verb, input] if verb == "deliver-readiness" => Some(input),
+        _ => {
+            return Err(io::Error::other(
+                "usage: pg-fleet-series sample | deliver-readiness SWEEP.json",
+            ))
+        }
+    };
     let home = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|home| !home.is_empty())
         .map(PathBuf::from)
@@ -29,6 +35,12 @@ fn run() -> io::Result<()> {
         {
             return Err(io::Error::other("collector registry identity mismatch"));
         }
+    }
+    if let Some(input) = delivery {
+        if input == "--receive" {
+            return fleet_collect::receive_readiness(&home, local, io::stdin().lock());
+        }
+        return fleet_collect::deliver_readiness(&home, &registry, input.as_ref());
     }
     let state = fleet_collect::state_path(&home, |key| env::var_os(key));
     let sample = fleet_collect::collect_local(&registry, &state);
@@ -55,7 +67,7 @@ fn run() -> io::Result<()> {
     local_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 
-/// Report sampler failures to the unit journal and give systemd a failing exit status.
+/// Report command failures to the unit journal and give systemd a failing exit status.
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,

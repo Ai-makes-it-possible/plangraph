@@ -13,6 +13,7 @@ mod start_cpu;
 pub use decide::{decide, Choice, Policy, Refusal, Request, Reservation};
 pub use demand::{Demand, RunClass};
 pub use hysteresis::Watermarks;
+pub(crate) use readiness::host_ready_time;
 pub use readiness::{check_host_ready, host_ready_age, Capabilities, HostReadyError};
 pub use reading::HostReading;
 pub use start_cpu::{StartCpuLimits, StartCpuRefusal, CPU_LOAD, CPU_SHORT};

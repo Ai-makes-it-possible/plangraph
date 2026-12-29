@@ -1,7 +1,9 @@
 //! One observation of each writer host supplies both durable fleet projections.
+mod delivery;
 mod local;
 mod route;
 
+pub use delivery::{deliver_readiness, receive_readiness};
 pub use local::collect_local;
 pub use route::{peer, readiness};
 

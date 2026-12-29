@@ -7,6 +7,10 @@ use pg_worker_core::{
 };
 use serde_json::json;
 
+#[cfg(target_os = "linux")]
+#[path = "fleet_collect/readiness_delivery.rs"]
+mod readiness_delivery;
+
 /// A Linux writer host entry for a local command or a simulated peer.
 fn writer_host(state: &std::path::Path, id: &str, transport: &str) -> serde_json::Value {
     json!({"id":id,"aliases":[],"os":"linux","transport":transport,"roles":["implement"],
@@ -364,11 +368,8 @@ esac
         .unwrap();
     assert_eq!(row.ts, at);
     assert_eq!(row.cpu_load, Some(2.0));
-    let down = fleet_series::read(&state.join("fleet/juniper.ndjson"))
-        .unwrap()
-        .pop()
-        .unwrap();
-    assert!(!down.reachable);
+    let down = fleet_series::read(&state.join("fleet/juniper.ndjson")).unwrap();
+    assert!(!down.last().unwrap().reachable);
 
     let mut registry: serde_json::Value =
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();

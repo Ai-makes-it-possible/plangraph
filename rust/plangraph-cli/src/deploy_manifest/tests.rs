@@ -61,6 +61,7 @@ pub(super) fn bins(items: &[(&str, &str)]) -> BTreeSet<(String, String)> {
         .collect()
 }
 
+/// The keeper runs one fleet probe and hands that sweep's reports to delivery.
 #[test]
 fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -75,9 +76,19 @@ fn readiness_followup_unit_runs_readiness_for_registry_hosts() {
     assert_eq!(unit.enable_unit().unwrap(), "host-ready.timer");
     assert_eq!(unit.service_unit().as_deref(), Some("host-ready.service"));
     let service = read("deploy/host-ready/host-ready.service");
-    assert!(service
+    let commands: Vec<_> = service
         .lines()
-        .any(|line| line == "ExecStart=/usr/bin/python3 -m plangraph.spawner.host_ready"));
+        .filter_map(|line| line.strip_prefix("ExecStart="))
+        .collect();
+    let [sweep, deliver] = commands.as_slice() else {
+        panic!("expected a sweep followed by delivery");
+    };
+    assert!(sweep.contains("/usr/bin/python3 -m plangraph.spawner.host_ready --json"));
+    assert!(sweep.ends_with(" %t/host-ready/sweep.json"));
+    assert_eq!(
+        *deliver,
+        "%h/.local/bin/pg-fleet-series deliver-readiness %t/host-ready/sweep.json"
+    );
     let timer = read("deploy/host-ready/host-ready.timer");
     let seconds = |text: &str, prefix: &str, suffix: &str| -> u32 {
         text.lines()

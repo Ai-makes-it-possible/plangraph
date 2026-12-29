@@ -1,0 +1,1 @@
+- The keeper delivers each fleet sweep's readiness reports to their workers for placement, preserving the original probe times and keeping newer reports in place.

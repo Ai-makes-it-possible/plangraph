@@ -197,8 +197,8 @@ and only when it built `install -m 0755 "$CARGO_TARGET_DIR/release/pg-host-readi
 On the controller:
 
 ```sh
-cd ~/code/plangraph
-PYTHONPATH=src python3 -m plangraph.spawner.host_ready --host <id> --json
+systemctl --user start host-ready.service
+journalctl --user -u host-ready.service -n 40
 ```
 
 Also on the controller: `pg-spawnd worker-liveness` (the new id with `"ssh": true`) and
@@ -213,7 +213,9 @@ Also before opening placement, on the new host the build-target probe must retur
 `.mount` = `<work-root>` and `.primary` = `<work-root>/plangraph/cargo-target`:
 `(set -a; . ~/.config/plangraph/host-profile.env; set +a; pg-spawnd host build-target)`.
 
-`"ok": true` passes; each failure prints `HOST-NOT-READY <id> <check> <reason>`. The check
+On the new host, verify `~/.local/state/plangraph/host-ready/<id>.json` has the
+sweep's `checked_at` and `"ok": true`. The journal reports each probe failure as
+`HOST-NOT-READY <id> <check> <reason>` and names hosts that missed delivery. The check
 covers checkout, main SHA, tools, logins, memory and disk. Then set `remote_placement: true` in
 both `hosts.json` files, the controller's and the new host's own, and run `genconfig write` and
 `check` again on each. The `host-ready.timer` on the controller refreshes the record; a record older
