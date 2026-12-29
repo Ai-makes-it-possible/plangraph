@@ -415,7 +415,9 @@ impl Services {
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
-        if invoke_keeper(command, 120, deadline, "release").is_ok_and(|(code, _)| code == 0) {
+        if invoke_keeper(command, 120, deadline, "release")
+            .is_ok_and(|(code, row)| code == 0 && row["key"] == grant.key)
+        {
             return Ok(());
         }
         if self.claim_after_refusal(grant, deadline)? == ClaimAfterRefusal::Ended {

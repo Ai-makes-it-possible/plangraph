@@ -77,6 +77,15 @@ fn a_claimed_key_is_refused_naming_its_holder_unless_the_launch_presents_that_cl
     let adopted = keeper_admit(answer, json!({"claim_epochs":{"demo:FREE":3}})).unwrap();
     assert_eq!(adopted["claim_epochs"]["demo:FREE"], 3);
     assert_eq!(adopted["lane_override"], Value::Null);
+    for binding in [r#""run-first""#, "null"] {
+        let bound = answer.replacen('{', &format!("{{\"claim_run_id\":{binding},"), 1);
+        let error = keeper_admit(
+            &bound,
+            json!({"claim_epochs":{"demo:FREE":3},"lane_override_reason":"fixture override"}),
+        )
+        .unwrap_err();
+        assert!(error.contains("claim run binding"), "{error}");
+    }
     let overridden = keeper_admit(
         answer,
         json!({"lane_override_reason":"deliberate second lane"}),
@@ -140,7 +149,7 @@ case "$1" in
   release)
     test "$PG_EPOCH" = 3 || exit 91
     printf '%s\n' "$3" >> "$FIXTURE_STATE/releases"
-    printf '{}'
+    printf '{"key":"%s"}' "$3"
     ;;
   *) exit 99 ;;
 esac

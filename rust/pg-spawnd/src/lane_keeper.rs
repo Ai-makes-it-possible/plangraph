@@ -3,7 +3,7 @@
 //! claim that holds it, and the claim requests of `lane_claim`.
 
 use crate::{
-    lane_claim::{holder, leased, Call, Verb},
+    lane_claim::{check_claim_binding, holder, leased, Call, Verb},
     lane_guard::{refuse_held, Lane, Refusal},
 };
 use pg_worker_core::host_command;
@@ -46,14 +46,22 @@ fn lanes_of(key: &str, show: &Value) -> Result<Vec<Lane>, String> {
 
 /// The claim on `show`'s item as a lane, unless the launcher presents that very claim and its
 /// lease still runs.
-fn claim_lane(key: &str, show: &Value, presented: &BTreeMap<String, u64>) -> Option<Lane> {
+fn claim_lane(
+    key: &str,
+    show: &Value,
+    presented: &BTreeMap<String, u64>,
+) -> Result<Option<Lane>, String> {
+    if presented.contains_key(key) {
+        // Admission has no launch record yet. Run-bound epochs require a known run.
+        check_claim_binding(show, None)?;
+    }
     let epoch = show["epoch"].as_u64();
     let own = epoch.is_some() && presented.get(key).copied() == epoch && leased(show);
-    (show["state"] == "claimed" && !own).then(|| Lane {
+    Ok((show["state"] == "claimed" && !own).then(|| Lane {
         name: holder(show),
         keys: vec![key.to_owned()],
         source: "keeper",
-    })
+    }))
 }
 
 /// Confirm every key against Keeper and return whether an override was needed. `presented` are
@@ -121,7 +129,7 @@ fn lanes(
     let mut held = Vec::new();
     for key in keys {
         let answer = fetch(key).and_then(|show| {
-            let claim = claim_lane(key, &show, presented);
+            let claim = claim_lane(key, &show, presented)?;
             lanes_of(key, &show).map(|remote| (remote, claim))
         });
         let (remote, claim) = match answer {

@@ -865,7 +865,7 @@ pub(super) mod pending {
         touch release-request
         if [ ! -f ready ]; then sleep 20; fi
         rm held
-        printf '{}';;
+        printf '{"key":"%s"}' "$3";;
     *) exit 99;;
     esac
     "#,

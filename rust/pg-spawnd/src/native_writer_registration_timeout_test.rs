@@ -490,7 +490,7 @@ release)
         exec sleep 120
     fi
     rm held
-    printf '{}';;
+    printf '{"key":"%s"}' "$3";;
 *) exit 99;;
 esac
 "#,

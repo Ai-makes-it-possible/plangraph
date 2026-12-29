@@ -41,7 +41,7 @@ fn batch_claim_refuses_a_missing_or_wrong_run_echo() {
             format!(
                 "#!/bin/sh\ntest \"$PG_CLAIM_RUN_ID\" = run-fixture || exit 91\n\
                  case \"$1\" in\nclaim-batch) printf '%s\\n' '{answer}';;\n\
-                 release) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" > released; printf '{{}}';;\n\
+                 release) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" > released; printf '{{\"key\":\"%s\"}}' \"$3\";;\n\
                  *) exit 92;;\nesac\n"
             ),
         );
@@ -234,7 +234,7 @@ heartbeat-batch)
     exit 2
   fi
   printf '%s\n' "$live";;
-release) printf '%s %s\n' "$3" "$PG_EPOCH" >> released; printf '{{}}';;
+release) printf '%s %s\n' "$3" "$PG_EPOCH" >> released; printf '{{"key":"%s"}}' "$3";;
 *) exit 99;;
 esac
 "#,
@@ -272,7 +272,7 @@ fn native_batch_claim_replays_and_releases_only_acknowledged_epochs() {
         let services = fixture(dir.path());
         let deadline = Instant::now() + Duration::from_secs(45);
         write_private_executable(dir.path().join("pg"), format!(
-            "#!/bin/sh\ntest \"${{PG_CLAIM_RUN_ID:-}}\" = \"{expected_run}\" || exit 98\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"{run_echo}}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{}}\\n';;\n*) exit 99;;\nesac\n",
+            "#!/bin/sh\ntest \"${{PG_CLAIM_RUN_ID:-}}\" = \"{expected_run}\" || exit 98\ncase \"$1\" in\nclaim-batch)\n  printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" >> claim-keys\n  if [ ! -e delivered ]; then printf '%s\\n' \"$PG_IDEMPOTENCY_KEY\" > delivered; exit 1; fi\n  if [ \"$PG_IDEMPOTENCY_KEY\" = \"$(cat delivered)\" ]; then\n    printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"error\":\"denied\"}}]}}'; exit 2\n  fi\n  printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":18,\"lease_until\":\"{LEASE}\"{run_echo}}},{{\"key\":\"demo:TWO\",\"epoch\":19,\"lease_until\":\"{LEASE}\"{run_echo}}}]}}';;\nrelease) printf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released; printf '{{\"key\":\"%s\"}}\\n' \"$3\";;\n*) exit 99;;\nesac\n",
         ));
         let items = vec!["demo:ONE".into(), "demo:TWO".into()];
         let request = Services::new_claim_request(run_bound);
@@ -353,14 +353,22 @@ fn live_keeper(test: &str) -> Option<Services> {
     fs::write(path.join("token"), "fixture-token").unwrap();
     write_private_executable(
         path.join("curl"),
-        "#!/bin/sh\nfor arg do target=$arg; done\ncase \"$target\" in */v1/show) cat \"$PG_BATCH_SERVICE_FIXTURE/live-item\";; *) exit 99;; esac\n",
+        r#"#!/bin/sh
+item=
+for arg do
+  case "$arg" in key=*) item=${arg#key=};; esac
+  target=$arg
+done
+test "$item" = demo:ONE || exit 98
+case "$target" in */v1/show) cat "$PG_BATCH_SERVICE_FIXTURE/live-item";; *) exit 99;; esac
+"#,
     );
     write_private_executable(
         path.join("pg"),
         r#"#!/bin/sh
 case "$1" in
 claim-batch) cat claim-reply; exit 2;;
-release) exit 2;;
+release) test -e release-reply || exit 2; cat release-reply;;
 show) printf '%s' '{"key":"demo:ONE","epoch":17,"state":"open"}';;
 heartbeat-batch) printf '%s' '{"results":[{"key":"demo:ONE","error":"bad_state"}]}'; exit 2;;
 *) exit 99;;
@@ -423,6 +431,16 @@ fn refused_legacy_release_checks_the_live_epoch() {
         release(17).unwrap_err(),
         "claim release could not be confirmed"
     );
+    release(18).unwrap();
+    for (reply, confirmed) in [
+        (json!({}), false),
+        (json!({"key":"demo:TWO"}), false),
+        (json!({"key":"demo:ONE"}), true),
+    ] {
+        fs::write(services.repo_dir.join("release-reply"), reply.to_string()).unwrap();
+        assert_eq!(release(17).is_ok(), confirmed, "{reply}");
+    }
+    fs::write(services.repo_dir.join("release-reply"), "{}").unwrap();
     release(18).unwrap();
     fs::write(services.repo_dir.join("verified"), "").unwrap();
 }

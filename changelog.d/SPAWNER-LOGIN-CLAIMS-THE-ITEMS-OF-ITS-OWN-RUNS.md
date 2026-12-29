@@ -5,3 +5,4 @@
 - Run-bound batch grants and renewals verify the run ID and epoch. The batch watcher keeps the admission while the same run and epoch are in review. Failed returns stay pending until live Keeper evidence confirms that the saved claim ended.
 - Enabling spawner claims for standalone writers and fleet sessions still requires those callers to send a run ID.
 - Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.
+- Keeper accepts completion from a spawner claim holder only for the run bound at the current epoch. Launches check supplied epochs against the live run binding and batch returns require an acknowledgment for the item or live Keeper confirmation.

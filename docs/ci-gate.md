@@ -59,6 +59,8 @@ or the storage-schema integration tests (`tests/keeper_storage_schema.rs`,
 Changes to the Keeper claim hooks (`spawner_claims.rs` and `spawner_claims/` in
 `plangraph-cli`) or the Spawner lease client (`rust/pg-spawnd/src/lane_keeper.rs`)
 also select the PostgreSQL suite.
+The claim binding reader (`claim_activity/bindings.rs`) and native batch services
+(`rust/pg-spawnd/src/native_batch_services.rs`) also select that suite.
 
 The run summary lists suite jobs left outside the pull request selection.
 

@@ -100,6 +100,8 @@ pub(super) fn install(py: &Python, store: &Object<'_>, enabled: bool) -> Result<
         ("_commit_claim", &COMMIT),
         ("_append", &APPEND),
         ("_actor_or_delegate", &ACTOR),
+        ("_record_run", &items::JOURNAL_RUN),
+        ("_assert_unlocked", &items::JOURNAL_ITEM),
     ] {
         py.bind_method(store, name, hook)?;
     }

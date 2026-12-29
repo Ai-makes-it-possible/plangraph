@@ -77,8 +77,12 @@ family}]`, `fixed_by[]`, `run_ids[]`, `created_at`, `done_at`, `reviewed`,
 first line and length in characters) [Show]. `brief=1`: the short brief [Brief]
 (`key,title,state,kind,owner,review_tier,evidence_kinds,priority,depends_on,
 description,done_criteria,note?`). The native full item response includes
-`claim_run_id` when Keeper recorded a run binding for the displayed claim epoch,
-including during review. Errors: `404`.
+`claim_run_id` when Keeper recorded a readable run binding for the displayed
+claim epoch, including during review. A stored binding that cannot establish
+the run at that epoch is reported as `null`. Legacy claims omit the field.
+For launch admission, a supplied epoch can stand for a legacy claim or for a
+claim bound to the run being started. A different run or an unreadable
+binding stops the start. Errors: `404`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open
@@ -406,10 +410,14 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. A new entry from the holder of a run-bound claim returns an audited
-`409 conflict`, which the completion sink treats as final. A separate authorized
-spawner can still journal the run. `200 {key, run_id, phase, writer_model, seat_models, run_ids}`
-[RecordRun]; repeating the same `(run_id, phase)` returns `{..., duplicate:
+item. The spawner holding the claim can journal only the run bound to the
+current claim epoch. A different run or a claim held by that spawner without
+a binding at the current epoch returns an audited `409 conflict`, which the
+completion sink treats as final. For callers who do not hold the item, existing
+authorization and journal behavior apply, including for items with legacy
+claims. Legacy claims retain their lease behavior.
+`200 {key, run_id, phase, writer_model, seat_models, run_ids}` [RecordRun].
+An authorized repeat of the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.
 
 ### `POST /v1/answer`

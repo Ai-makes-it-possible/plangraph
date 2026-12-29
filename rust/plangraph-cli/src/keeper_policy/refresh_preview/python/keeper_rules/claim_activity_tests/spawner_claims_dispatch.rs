@@ -9,6 +9,7 @@ const ROLE: &str = "forbidden: role 'spawner' may not do this";
 const RUN: &str = "forbidden: spawner lease requests require a valid run_id";
 const ITEM_RUN: &str = "forbidden: demo:LAMPS: spawner lease requests require a valid run_id";
 const LEASE_ONLY: &str = "forbidden: spawner leases authorize claim, renewal and release only";
+const JOURNAL_CONFLICT: &str = "conflict: demo:LAMPS: run_id does not own this claim epoch";
 
 /// Compare actual reads and exercise every registered write on PostgreSQL.
 #[test]
@@ -88,8 +89,16 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
     let grant = send("claim", &json!({"key":KEY,"run_id":FIRST})).unwrap();
     let epoch = &grant[0]["epoch"];
     assert!(epoch.as_u64().unwrap() > old["epoch"].as_u64().unwrap());
-    let (journal, _) = write_case("record_run", epoch, "").unwrap();
-    assert_eq!(send("record_run", &journal).unwrap()[0]["run_id"], SECOND);
+    let mut journal = json!({"key":KEY,"run":{"run_id":SECOND,"phase":"finished","rc":0}});
+    let before = snapshot(fixture);
+    assert_eq!(send("record_run", &journal).unwrap_err(), JOURNAL_CONFLICT);
+    assert_eq!(snapshot(fixture), before);
+    assert_eq!(
+        fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
+        "1"
+    );
+    journal["run"]["run_id"] = json!(FIRST);
+    assert_eq!(send("record_run", &journal).unwrap()[0]["run_id"], FIRST);
     clock
         .set("return_value", &py.json(&(START + 1)).unwrap())
         .unwrap();
@@ -303,8 +312,8 @@ fn write_case(
         "reconfirm" => (json!({"key":KEY,"decision":"D-1"}), ROLE),
         "record_run" => {
             return Some((
-                json!({"key":KEY,"run":{"run_id":SECOND,"phase":"finished","rc":0}}),
-                Ok(json!([{"key":KEY,"run_id":SECOND,"phase":"finished","duplicate":true}, false])),
+                json!({"key":KEY,"run":{"run_id":FIRST,"phase":"finished","rc":0}}),
+                Ok(json!([{"key":KEY,"run_id":FIRST,"phase":"finished","duplicate":true}, false])),
             ))
         }
         "record_spawn_attempt" => (

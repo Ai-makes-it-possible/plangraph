@@ -113,7 +113,7 @@ if [ "$1" = release ]; then
     test -e fixture-keeper-held || exit 96
     rm fixture-keeper-held
     touch fixture-keeper-released
-    printf '{}'
+    printf '{"key":"%s"}' "$3"
     exit 0
 fi
 test "$1" = claim-batch || exit 99
@@ -345,7 +345,7 @@ fn closing_round_refuses_old_supplied_batch_epochs_and_preserves_the_saved_grant
     chain_record::write(root, &receipt).unwrap();
     write_private_executable(
         root.join("bin/pg"),
-        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{}'",
+        "#!/bin/sh\ntest \"$1\" = release || exit 99\nprintf '%s %s\\n' \"$3\" \"$PG_EPOCH\" >> released\nprintf '{\"key\":\"%s\"}' \"$3\"",
     );
     let output = command.output().unwrap();
     assert_eq!(output.status.code(), Some(2), "{output:?}");
@@ -468,7 +468,7 @@ case "$1" in
     release)
         case "$3:$PG_EPOCH" in demo:ONE:7|demo:TWO:8) ;; *) exit 97;; esac
         printf '%s\n' "$3:$PG_EPOCH" >> "$PG_TOKEN_FILE.released"
-        printf '{}';;
+        printf '{"key":"%s"}' "$3";;
     *) exit 99;;
 esac
 "#,
@@ -890,7 +890,7 @@ esac
 case "$1" in
     whoami) printf '%s' '{"name":"fixture-claimant"}';;
     claim-batch) printf '%s' '{"results":[{"key":"demo:ONE","epoch":7,"lease_until":"2099-01-01T00:00:00Z"}]}';;
-    release) test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 94; printf '{}';;
+    release) test "$PG_EPOCH" = 7 && test "$3" = demo:ONE || exit 94; printf '{"key":"%s"}' "$3";;
     *) exit 92;;
 esac
 "#,

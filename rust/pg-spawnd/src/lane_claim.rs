@@ -12,7 +12,7 @@ use crate::{
     record_file::read_json,
 };
 use chrono::{DateTime, Utc};
-use pg_worker_core::run::record_io::atomic_write_private;
+use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -37,6 +37,8 @@ pub type Call = Arc<dyn Fn(Verb<'_>) -> Result<Value, String> + Send + Sync>;
 /// Claims a launch already holds, by key.
 #[derive(Default)]
 pub struct Held {
+    /// The run being started, from its launch record.
+    pub run_id: Option<String>,
     /// The launcher's own claims: used, never released here.
     pub presented: BTreeMap<String, u64>,
     /// Claims an earlier attempt of this run took: used and released at its end.
@@ -53,6 +55,20 @@ pub(crate) fn leased(show: &Value) -> bool {
             .as_str()
             .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
             .is_some_and(|until| until > Utc::now())
+}
+
+/// An epoch alone proves ownership only for a claim with no run binding.
+pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<(), String> {
+    let Some(binding) = show
+        .get("claim_run_id")
+        .filter(|_| matches!(show["state"].as_str(), Some("claimed" | "in_review")))
+    else {
+        return Ok(());
+    };
+    match binding.as_str().filter(|run| valid_run_id(run)) {
+        Some(bound) if Some(bound) == run_id => Ok(()),
+        _ => Err("claim run binding is unreadable or names another run".into()),
+    }
 }
 
 /// The claims one start releases when it is dropped.
@@ -210,8 +226,12 @@ pub fn take(
             message: format!("keeper_claim_unknown: {key}: {error}"),
         };
         let own = held.own.get(key);
-        if let Some(epoch) = own.or_else(|| held.presented.get(key)) {
+        let presented = held.presented.get(key);
+        if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
+            if presented.is_some() {
+                check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
+            }
             if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
                 if leased(&show) {
                     if own.is_some() {
@@ -291,6 +311,7 @@ pub fn for_run(
         .collect();
     let file = directory.join(FILE);
     let held = Held {
+        run_id: record["run_id"].as_str().map(str::to_owned),
         presented: supplied(card)
             .map_err(|refusal| refusal.message)?
             .unwrap_or_default(),

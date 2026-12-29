@@ -152,6 +152,7 @@ impl CommandPorts<'_> {
             return false;
         }
         current > epoch
+            || matches!(state, "done" | "cancelled")
             || match item.get("claimed_by") {
                 Some(Value::String(current)) if !current.is_empty() => {
                     holder.is_some_and(|saved| current != saved)

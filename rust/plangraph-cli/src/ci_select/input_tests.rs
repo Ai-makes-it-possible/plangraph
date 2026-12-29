@@ -33,7 +33,10 @@ fn ci_select_pull_requests_run_postgres_for_keeper_batch_inputs() {
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs".to_owned(),
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs".to_owned(),
         "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs".to_owned(),
+        "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity/bindings.rs"
+            .to_owned(),
         "rust/pg-spawnd/src/lane_keeper.rs".to_owned(),
+        "rust/pg-spawnd/src/native_batch_services.rs".to_owned(),
         "rust/plangraph-cli/tests/keeper_storage_schema.rs".to_owned(),
     ];
     for dir in [

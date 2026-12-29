@@ -419,6 +419,8 @@ fn command_port_settles_a_return_after_reassignment() {
         (bound, 7, "open", "", holder_refusal, true),
         (bound, 8, "claimed", "fixture-other", locked, true),
         (bound, 7, "in_review", "fixture-spawner", locked, false),
+        (bound, 7, "done", "fixture-spawner", locked, true),
+        (bound, 7, "cancelled", "fixture-spawner", locked, true),
         (None, 8, "claimed", "fixture-other", locked, false),
         (bound, 8, "claimed", "fixture-other", review, true),
         (bound, 7, "in_review", "fixture-spawner", review, false),

@@ -789,10 +789,10 @@ printf '%s\n' "$1" >> calls
 case "$1" in
 release)
     case "$3:$PG_EPOCH" in
-        demo:ONE:7) printf '%s\n' '{{}}';;
+        demo:ONE:7) printf '%s\n' '{{"key":"demo:ONE"}}';;
         demo:TWO:8)
             grep -q '"state":"admitted"' runs/run-fixture/chain/admission.json || exit 98
-            printf '%s\n' '{{}}';;
+            printf '%s\n' '{{"key":"demo:TWO"}}';;
         *) exit 97;;
     esac;;
 heartbeat-batch) {heartbeat};;

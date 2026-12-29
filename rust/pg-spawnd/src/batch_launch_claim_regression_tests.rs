@@ -93,7 +93,7 @@ case "$1" in
         fi;;
     release)
         printf '%s %s\n' "$1" "$PG_CLAIM_RUN_ID" >> lease-calls
-        printf '{}';;
+        printf '{"key":"%s"}' "$3";;
     *) exit 99;;
 esac
 "#,

@@ -34,7 +34,7 @@ claim-batch)
 release)
     printf '%s\n' "$3" >> "$PG_TOKEN_FILE.released"
     test -z "$FIXTURE_FAIL_RELEASE" || exit 91
-    printf '{}';;
+    printf '{"key":"%s"}' "$3";;
 *) exit 99;;
 esac
 "#,

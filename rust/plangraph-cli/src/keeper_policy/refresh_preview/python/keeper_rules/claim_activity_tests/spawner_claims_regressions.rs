@@ -1,4 +1,4 @@
-use super::{dispatch, spawner, spawner_named, with_postgres, Fixture, Object, FIRST, KEY};
+use super::{dispatch, spawner, spawner_named, with_postgres, Fixture, Object, FIRST, KEY, SECOND};
 use crate::keeper_outbox::part_credit::digest;
 use pg_worker_core::review_split::part_delivery_id;
 use serde_json::{json, Value};
@@ -136,7 +136,7 @@ fn disabled_fences(fixture: &Fixture<'_>) {
         assert_eq!(snapshot(fixture), before, "{verb}");
     }
     assert_eq!(
-        send("record_run", journal_body()).unwrap()["phase"],
+        send("record_run", journal_body(FIRST)).unwrap()["phase"],
         "finished"
     );
     let renewed = send("heartbeat", json!({"key":KEY,"epoch":1,"run_id":FIRST})).unwrap();
@@ -405,7 +405,7 @@ fn spawner_login_show_identifies_the_current_claim_run() {
     assert_eq!(reply[0]["epoch"], epoch);
     assert_eq!(reply[0]["claim_run_id"], FIRST);
     fixture.sql("UPDATE items SET epoch=epoch+1 WHERE key='demo:LAMPS'");
-    assert!(show()[0].get("claim_run_id").is_none());
+    assert_eq!(show()[0].get("claim_run_id"), Some(&Value::Null));
 }
 
 /// Legacy spawner leases renew without returning a run that Keeper never bound.
@@ -557,10 +557,9 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
             assert_eq!(epoch, original + 1);
             assert_eq!(reopened["claimed_by"], "fixture-spawner");
             let send = |verb, body| write(fixture, &login, verb, body);
-            assert_eq!(
-                send("record_run", journal_body()).unwrap()["phase"],
-                "finished"
-            );
+            assert!(send("record_run", journal_body(FIRST))
+                .unwrap_err()
+                .starts_with("conflict:"));
             let before = snapshot(fixture);
 
             for (verb, body) in [
@@ -616,9 +615,11 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
                 "UPDATE items SET state='claimed',epoch=1,claimed_by='fixture-spawner'
             WHERE key='demo:ORPHAN'",
             );
-            let mut body = journal_body();
+            let mut body = journal_body(FIRST);
             body["key"] = json!("demo:ORPHAN");
-            assert_eq!(send("record_run", body).unwrap()["key"], "demo:ORPHAN");
+            assert!(send("record_run", body)
+                .unwrap_err()
+                .starts_with("conflict:"));
         },
     );
 }
@@ -644,8 +645,8 @@ pub(super) fn dissent(epoch: u64, head: &str) -> Value {
 }
 
 /// Journal fixture accepted by the legacy completion endpoint.
-fn journal_body() -> Value {
-    json!({"key":KEY,"run":{"run_id":"run-finished","phase":"finished","rc":0}})
+fn journal_body(run: &str) -> Value {
+    json!({"key":KEY,"run":{"run_id":run,"phase":"finished","rc":0}})
 }
 
 /// The spawner holding a run-bound lease can record its completion through Keeper's route.
@@ -661,13 +662,15 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     super::start_spawner_claims(&py);
     let login = spawner(&fixture);
     let epoch = claim(&fixture, &login);
-    let receipt = write(
-        &fixture,
-        &login,
-        "record_run",
-        json!({"key":KEY,"run":{"run_id":FIRST,"phase":"finished","rc":0}}),
-    )
-    .unwrap();
+    let send = |principal, run| write(&fixture, principal, "record_run", journal_body(run));
+    let before = snapshot(&fixture);
+    assert!(send(&login, SECOND).unwrap_err().starts_with("conflict:"));
+    assert_eq!(snapshot(&fixture), before);
+    assert_eq!(
+        fixture.text_of("SELECT CAST(COUNT(*) AS TEXT) FROM audit_log WHERE action='record_run' AND key='demo:LAMPS' AND actor='fixture-spawner' AND ok=0 AND code='conflict'"),
+        "1"
+    );
+    let receipt = send(&login, FIRST).unwrap();
     assert_eq!(receipt["run_id"], FIRST);
     assert_eq!(receipt["phase"], "finished");
     assert_eq!(
@@ -678,4 +681,7 @@ fn spawner_login_records_completion_of_a_run_bound_claim() {
     assert_eq!(item["claimed_by"], "fixture-spawner");
     assert_eq!(item["epoch"], epoch);
     assert_eq!(item["state"], "claimed");
+    let other = spawner_named(&fixture, "fixture-other-spawner");
+    assert_eq!(send(&other, SECOND).unwrap()["run_id"], SECOND);
+    assert!(send(&login, SECOND).unwrap_err().starts_with("conflict:"));
 }

@@ -1,9 +1,16 @@
 //! Resolve run ownership from acquisition events inside the caller's write transaction.
 use super::{events, next_event, Claim, Object, Python, Result, Selection};
+use pg_worker_core::run::record::valid_run_id;
 
 pub(in super::super) struct RunBinding {
-    pub run_id: String,
-    pub epoch: Option<i64>,
+    run_id: Option<String>,
+    epoch: Option<i64>,
+}
+
+impl RunBinding {
+    pub(in super::super) fn run_at(&self, epoch: i64) -> Option<&str> {
+        self.run_id.as_deref().filter(|_| self.epoch == Some(epoch))
+    }
 }
 
 /// Read the claimant's last actual acquisition, including one preceding a reopen.
@@ -24,8 +31,11 @@ pub(in super::super) fn last_claim_binding(
     let binding = event
         .filter(|event| event.kind == "claimed" && event.payload["claimed_by"] == holder)
         .and_then(|event| {
-            Some(RunBinding {
-                run_id: event.payload["run_id"].as_str()?.to_owned(),
+            event.payload.get("run_id").map(|run| RunBinding {
+                run_id: run
+                    .as_str()
+                    .filter(|id| valid_run_id(id))
+                    .map(str::to_owned),
                 epoch: event.payload["epoch"].as_i64(),
             })
         });

@@ -123,7 +123,9 @@ fn keeper_batch_input(path: &str) -> bool {
             "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/batch_graph.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/daemon.rs"
                 | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs"
+                | "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim_activity/bindings.rs"
                 | "rust/pg-spawnd/src/lane_keeper.rs"
+                | "rust/pg-spawnd/src/native_batch_services.rs"
                 | "rust/plangraph-cli/tests/keeper_storage_schema.rs"
         )
 }

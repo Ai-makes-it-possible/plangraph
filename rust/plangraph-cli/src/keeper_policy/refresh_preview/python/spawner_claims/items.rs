@@ -1,21 +1,33 @@
 //! Keep run-bound ownership intact across changes to an item's lease epoch.
 use super::super::claim_activity::last_claim_binding;
 use super::{
-    invoke, is_spawner, lease, method, refused, MethodDef, Object, Python, Raw, Result, Verb,
-    LEASE, LEASE_ONLY, RUN_REQUIRED,
+    invoke, is_dict, is_spawner, is_string, lease, method, refused, MethodDef, Object, Python, Raw,
+    Result, Verb, LEASE, LEASE_ONLY, RUN_REQUIRED,
 };
 use crate::keeper_policy::claim_activity::Claim;
+use std::cell::RefCell;
 
 pub(super) static LEASE_WRITE: MethodDef = method(c"native_spawner_lease_write", lease_write);
 pub(super) static LEASE_EPOCH: MethodDef = method(c"native_spawner_lease_epoch", lease_epoch);
 pub(super) static SHOW_CLAIM: MethodDef = method(c"native_spawner_claim_show", show_claim);
+pub(super) static JOURNAL_RUN: MethodDef = method(c"native_spawner_record_run", record_run);
+pub(super) static JOURNAL_ITEM: MethodDef = method(c"native_spawner_journal_item", journal_item);
+
+struct Journal {
+    principal: String,
+    run_id: Option<String>,
+}
+
+thread_local! {
+    static JOURNAL: RefCell<Option<Journal>> = const { RefCell::new(None) };
+}
 
 enum LeaseWrite {
     OriginalReply,
     BoundRenewal(String),
 }
 
-/// Show the acquiring run only when its recorded grant matches the displayed claim epoch.
+/// Show the current run, or mark a stored binding that cannot authorize this epoch.
 unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let Some(reply) = original.forward_preserving_error(&args, || Ok(()))? else {
@@ -26,14 +38,72 @@ unsafe extern "C" fn show_claim(original: Raw, args: Raw) -> Raw {
             let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
                 return Ok(None);
             };
-            if let Some(binding) = binding.filter(|binding| binding.epoch == Some(claim.epoch)) {
+            if let Some(binding) = binding {
                 reply.method(
                     "__setitem__",
-                    &[&py.text("claim_run_id")?, &py.text(&binding.run_id)?],
+                    &[
+                        &py.text("claim_run_id")?,
+                        &py.json(&binding.run_at(claim.epoch))?,
+                    ],
                 )?;
             }
         }
         Ok(Some(reply))
+    })
+}
+
+/// Carry the journal caller through the existing audited store operation.
+unsafe extern "C" fn record_run(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        let principal = args.tuple_at(1)?;
+        if !is_spawner(py, &principal)? {
+            return original.forward_preserving_error(&args, || Ok(()));
+        }
+        let builtins = py.module("builtins")?;
+        let run = args.tuple_at(3)?;
+        let mut run_id = None;
+        if is_dict(&builtins, &run)? {
+            let id = run.method("get", &[&py.text("run_id")?])?;
+            if is_string(&builtins, &id)? && id.method("isascii", &[])?.truth()? {
+                run_id = Some(py.decode(&id)?);
+            }
+        }
+        let previous = JOURNAL.replace(Some(Journal {
+            principal: py.decode(&principal.attr("name")?)?,
+            run_id,
+        }));
+        let reply = original.forward_preserving_error(&args, || Ok(()));
+        JOURNAL.replace(previous);
+        reply
+    })
+}
+
+/// Check the holder before duplicate detection and again on the item read in the write transaction.
+unsafe extern "C" fn journal_item(original: Raw, args: Raw) -> Raw {
+    invoke(original, args, |py, original, args| {
+        JOURNAL.with_borrow(|journal| {
+            if let Some(journal) = journal {
+                let claim: Claim = args.tuple_at(1)?.decode_json()?;
+                if matches!(claim.state.as_str(), "claimed" | "in_review")
+                    && claim.claimed_by.as_deref() == Some(journal.principal.as_str())
+                {
+                    let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
+                        return Ok(None);
+                    };
+                    let run = binding
+                        .as_ref()
+                        .and_then(|binding| binding.run_at(claim.epoch));
+                    if run.is_none() || run != journal.run_id.as_deref() {
+                        return refused(
+                            py,
+                            "conflict",
+                            &format!("{}: run_id does not own this claim epoch", claim.key),
+                        );
+                    }
+                }
+            }
+            original.forward_preserving_error(&args, || Ok(()))
+        })
     })
 }
 
@@ -132,11 +202,10 @@ fn check(
         }
         (Some(binding), Some(request))
             if claim.claimed_by.as_deref() == Some(name.as_str())
-                && binding.epoch == Some(claim.epoch)
-                && binding.run_id == request.run_id =>
+                && binding.run_at(claim.epoch) == Some(request.run_id.as_str()) =>
         {
             return Ok(Some(match request.verb {
-                Verb::Heartbeat | Verb::HeartbeatBatch => LeaseWrite::BoundRenewal(binding.run_id),
+                Verb::Heartbeat | Verb::HeartbeatBatch => LeaseWrite::BoundRenewal(request.run_id),
                 _ => LeaseWrite::OriginalReply,
             }));
         }
