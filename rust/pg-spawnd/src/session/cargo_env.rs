@@ -18,10 +18,15 @@ pub(super) fn writer_checkout(cwd: &Path) -> bool {
     })
 }
 
-pub(super) fn writer_slot(cwd: &Path) -> Result<WriterSlot, String> {
+pub(super) fn writer_slot(cwd: &Path, predecessor: Option<&str>) -> Result<WriterSlot, String> {
     let state = super::external_run::spawner_state().map_err(|error| error.to_string())?;
-    WriterSlot::acquire(cwd, &state, std::env::var_os("CARGO_TARGET_DIR").as_deref())
-        .map_err(|error| error.to_string())
+    WriterSlot::acquire_session(
+        cwd,
+        &state,
+        std::env::var_os("CARGO_TARGET_DIR").as_deref(),
+        predecessor,
+    )
+    .map_err(|error| error.to_string())
 }
 
 /// The background launcher returns as soon as the session exists. Its supervisor keeps the

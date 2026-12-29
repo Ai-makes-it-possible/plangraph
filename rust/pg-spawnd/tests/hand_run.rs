@@ -68,7 +68,6 @@ impl Fixture {
 #[test]
 fn hand_started_writer_clone_reuses_its_leased_cargo_target() {
     let fixture = detached_fixture();
-    let marker = fixture.root.path().join("spawned");
     let writer = fixture.executable(
         "codex",
         r#"
@@ -81,20 +80,9 @@ else
     printf warm > "$CARGO_TARGET_DIR/warm"
 fi"#,
     );
-    let local = fixture.checkout.join("rust/target");
-    for value in [Some(Path::new("")), Some(local.as_path())] {
-        let output = fixture
-            .command(value)
-            .arg("--")
-            .arg(&writer)
-            .output()
-            .unwrap();
-        assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("CARGO_TARGET_DIR"));
-        assert!(!marker.exists());
-    }
     let output = fixture
-        .command(None)
+        .command(Some(&fixture.target))
+        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
         .arg("--")
         .arg(&writer)
         .output()
@@ -115,7 +103,7 @@ fi"#,
         .unwrap()
         .exists());
     let output = fixture
-        .command(None)
+        .command(Some(&fixture.target))
         .args(["--unit", "writer-fixture", "--result", "result", "--"])
         .arg(&writer)
         .arg("resume")
@@ -123,18 +111,41 @@ fi"#,
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(fs::read_to_string(path).unwrap(), first);
-    assert!(!local.exists());
-    let output = fixture
-        .command(None)
-        .env("PLANGRAPH_CARGO_TARGET_CAP_GB", "0")
-        .args(["--unit", "writer-fixture", "--result", "result", "--"])
-        .arg(&writer)
-        .output()
-        .unwrap();
-    assert_eq!(output.status.code(), Some(2));
     assert!(fs::read_to_string(fixture.checkout.join("result"))
         .unwrap()
-        .contains("0 bytes allowed"));
+        .contains("rc=0"));
+}
+
+#[test]
+fn foreground_writer_refuses_an_unset_target() {
+    let fixture = detached_fixture();
+    let writer = fixture.executable("codex", "exit 0");
+    let output = fixture
+        .command(None)
+        .arg("--")
+        .arg(writer)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stderr).contains("requires an explicit shared target"));
+}
+
+#[test]
+fn detached_writer_refuses_bad_targets_before_systemd_starts() {
+    let fixture = detached_fixture();
+    let writer = fixture.executable("codex", "exit 0");
+    let local = fixture.checkout.join("rust/target");
+    for value in [Some(Path::new("")), Some(local.as_path()), None] {
+        let output = fixture
+            .command(value)
+            .args(["--unit", "writer-fixture", "--result", "result", "--"])
+            .arg(&writer)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(String::from_utf8_lossy(&output.stderr).contains("CARGO_TARGET_DIR"));
+        assert!(!fixture.root.path().join("spawned").exists());
+    }
 }
 
 fn detached_fixture() -> Fixture {
@@ -154,7 +165,9 @@ fn detached_fixture() -> Fixture {
             shift
         done
         shift
-        exec "$@"
+        # Type=exec acknowledges the executable start, independently of its exit status.
+        "$@"
+        exit 0
     "#,
     );
     fixture

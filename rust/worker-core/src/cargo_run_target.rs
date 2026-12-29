@@ -45,8 +45,10 @@ pub fn is_managed_run_target(dir: &Path) -> bool {
 
 const SEED_PREFIX: &str = ".seed-";
 const SEED_SUFFIX: &str = ".tmp";
-/// Keep an idle target for a next round within this window.
-const IDLE_GRACE: Duration = Duration::from_secs(3600);
+/// A target whose run record is gone is swept after this idle time.
+const MISSING_GRACE: Duration = Duration::from_secs(3600);
+/// A target of a terminal run (failed, stopped: resumable) is swept after this idle time.
+const TERMINAL_GRACE: Duration = Duration::from_secs(24 * 3600);
 /// Limit the logical artifact bytes replicated by any single seed.
 const MAX_SEED_BYTES: u64 = 4 << 30;
 
@@ -147,21 +149,9 @@ pub fn touch_run_target(dir: &Path) {
     }
 }
 
-pub(crate) fn last_used(dir: &Path) -> io::Result<SystemTime> {
-    fs::metadata(dir.join(STAMP))
-        .or_else(|error| {
-            if error.kind() == io::ErrorKind::NotFound {
-                fs::metadata(dir)
-            } else {
-                Err(error)
-            }
-        })?
-        .modified()
-}
-
 /// Cargo's own build locks of `target`, all taken without waiting; `None` when one is held.
 #[cfg(unix)]
-pub(crate) fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
+fn hold_cargo_locks(target: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
     use crate::cargo_cache::CacheLease;
     let mut held = Vec::new();
     for profile in ["debug", "release"] {
@@ -188,7 +178,7 @@ pub(crate) fn is_cargo_build_lock(name: &std::ffi::OsStr) -> bool {
 
 /// Refuse operations requiring Cargo's locks where the target pool has no lease support.
 #[cfg(not(unix))]
-pub(crate) fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
+fn hold_cargo_locks(_: &Path) -> Option<Vec<crate::cargo_cache::ExclusiveLease>> {
     None
 }
 
@@ -206,6 +196,11 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
     let mut sources: Vec<(SystemTime, PathBuf)> = cargo_pool::existing_pool_slots(primary)
         .into_iter()
         .filter(|slot| !cargo_pool::is_review_slot(slot))
+        .chain(
+            run_targets(primary)
+                .into_iter()
+                .filter(|slot| is_managed_run_target(slot)),
+        )
         .filter_map(|slot| {
             let modified = fs::metadata(slot.join("debug")).ok()?.modified().ok()?;
             Some((modified, slot))
@@ -216,7 +211,16 @@ fn seed(primary: &Path, dir: &Path, budget: u64) -> bool {
         return false;
     };
     for (_, source) in sources {
-        let lease = if source == primary {
+        let shared = source == primary;
+        let source = if shared && source.is_symlink() {
+            let Ok(path) = crate::cargo_build_target::native_directory(&source) else {
+                continue;
+            };
+            path
+        } else {
+            source
+        };
+        let lease = if shared {
             try_shared_lease(&source)
         } else {
             try_exclusive_lease(&source)
@@ -364,32 +368,6 @@ fn remove_idle_target(
         cargo_locks = hold_cargo_locks(target);
         cargo_locks.is_some()
     })
-}
-
-/// A cap reclamation holds the target lease and observes the normal owner and reference guards.
-#[cfg(target_os = "linux")]
-pub(crate) fn evict_idle(path: &Path, state: &Path) -> io::Result<bool> {
-    let name = path
-        .file_name()
-        .and_then(OsStr::to_str)
-        .ok_or_else(|| io::Error::other("invalid Cargo run target"))?;
-    let policy = crate::cleanup_policy::Policy::load()?;
-    let bound = bound_owner(path)?;
-    let owner = crate::sweep_runs::target_run_ownership(
-        state,
-        bound.as_deref().unwrap_or(name),
-        None,
-        &policy,
-    )?;
-    if owner.active || owner.protected {
-        return Ok(false);
-    }
-    remove_idle_target(
-        path.parent().expect("run target has a parent"),
-        path,
-        true,
-        (owner.repo.as_deref(), Some(state), "cargo-host-cap"),
-    )
 }
 
 #[path = "cargo_run_target_sweep.rs"]

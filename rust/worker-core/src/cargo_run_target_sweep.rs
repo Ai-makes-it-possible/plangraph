@@ -87,10 +87,17 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
     }
     let mut freed = 0u64;
     for dir in targets {
-        let Some(name) = dir.file_name().and_then(|name| name.to_str()) else {
+        let Some(target_name) = dir.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        let idle = match scope {
+        let owner_id = || -> io::Result<String> {
+            #[cfg(target_os = "linux")]
+            if let Some(bound) = bound_owner(&dir)? {
+                return Ok(bound);
+            }
+            Ok(target_name.to_owned())
+        };
+        let (name, idle) = match scope {
             Sweep::Idle { state, now, .. } => {
                 let Some(lock) = try_exclusive_lease(&dir)? else {
                     report.skipped.push(format!("{} (busy)", dir.display()));
@@ -101,27 +108,24 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                     .and_then(|meta| meta.modified())
                     .unwrap_or(now);
                 let age = now.duration_since(stamp).unwrap_or_default();
-                if age < IDLE_GRACE && !sweep_runs::cancelled_target(state, name) {
+                let name = owner_id()?;
+                let cancelled = age < TERMINAL_GRACE && sweep_runs::cancelled_target(state, &name);
+                if age < MISSING_GRACE && !cancelled {
                     report
                         .skipped
                         .push(format!("{} (idle grace)", dir.display()));
                     continue;
                 }
-                Some(lock)
+                (name, Some((lock, age, cancelled)))
             }
             #[cfg(target_os = "linux")]
             Sweep::Pressure(cleanup) => {
                 cleanup.check_time()?;
-                None
+                (owner_id()?, None)
             }
         };
         let policy = Policy::load()?;
-        #[cfg(target_os = "linux")]
-        let bound = bound_owner(&dir)?;
-        #[cfg(not(target_os = "linux"))]
-        let bound: Option<String> = None;
-        let name = bound.as_deref().unwrap_or(name);
-        let owner = match scope.owner(name, &policy) {
+        let owner = match scope.owner(&name, &policy) {
             Ok(owner) => owner,
             Err(error) => {
                 #[cfg(target_os = "linux")]
@@ -138,7 +142,18 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
         }
         match scope {
             Sweep::Idle { state, apply, .. } => {
-                let _lease = idle.expect("idle lease held");
+                let (_lease, age, cancelled) = idle.expect("idle lease held");
+                let grace = if owner.known {
+                    TERMINAL_GRACE
+                } else {
+                    MISSING_GRACE
+                };
+                if age < grace && !cancelled {
+                    report
+                        .skipped
+                        .push(format!("{} (idle grace)", dir.display()));
+                    continue;
+                }
                 freed = freed.saturating_add(remove_idle(
                     &root,
                     &dir,
@@ -158,8 +173,9 @@ fn sweep(primary: &Path, scope: Sweep<'_>, report: &mut Report) -> io::Result<u6
                         &repo,
                         Some(&receipt),
                         || {
-                            let fresh = pressure_owner(scope.owner(name, &policy)?)?;
-                            if fresh == repo {
+                            let current = owner_id()?;
+                            let fresh = pressure_owner(scope.owner(&current, &policy)?)?;
+                            if current == name && fresh == repo {
                                 Ok(())
                             } else {
                                 Err(io::Error::other("run target owner changed"))

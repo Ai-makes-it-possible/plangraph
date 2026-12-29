@@ -88,21 +88,12 @@ pub(crate) fn mount_guard(boundary: &Path, path: &Path) -> io::Result<()> {
 /// lie on the way or inside it. Without `apply` it only runs those checks, so a dry run names the
 /// same refusals as the real run. The resolved path is the one removed, never the one asked for.
 pub(crate) fn remove_guarded(boundary: &Path, path: &Path, apply: bool) -> io::Result<()> {
-    remove_guarded_in(boundary, path, apply, None)
-}
-
-fn remove_guarded_in(
-    boundary: &Path,
-    path: &Path,
-    apply: bool,
-    state: Option<&Path>,
-) -> io::Result<()> {
     let repo = cleanup_policy::enclosing_repo(boundary)?;
     remove_guarded_if(
         boundary,
         path,
         apply,
-        (repo, state, "cargo-cache-trim"),
+        (repo, None, "cargo-cache-trim"),
         |_| true,
     )
     .map(drop)
@@ -513,10 +504,10 @@ fn evict(
     path: &Path,
     bytes: u64,
     verb: &str,
-    (apply, state): (bool, Option<&Path>),
+    apply: bool,
     report: &mut Report,
 ) -> Option<u64> {
-    if let Err(e) = remove_guarded_in(slot, path, apply, state) {
+    if let Err(e) = remove_guarded(slot, path, apply) {
         report.skipped.push(format!("{} ({e})", path.display()));
         return None;
     }
@@ -539,7 +530,6 @@ fn trim_slot_to(
     slot: &Path,
     target_bytes: u64,
     apply: bool,
-    state: Option<&Path>,
     report: &mut Report,
 ) -> io::Result<u64> {
     let Some(mut size) = retained(slot, report) else {
@@ -562,14 +552,7 @@ fn trim_slot_to(
         if report.projected.covers(&candidate) {
             continue;
         }
-        if let Some(credit) = evict(
-            slot,
-            &candidate,
-            bytes,
-            "pool_evict",
-            (apply, state),
-            report,
-        ) {
+        if let Some(credit) = evict(slot, &candidate, bytes, "pool_evict", apply, report) {
             size = size.saturating_sub(credit);
         }
     }
@@ -607,7 +590,7 @@ fn trim_slot_to(
         if size <= target_bytes {
             break;
         }
-        if let Some(credit) = evict(slot, &path, bytes, "pool_trim", (apply, state), report) {
+        if let Some(credit) = evict(slot, &path, bytes, "pool_trim", apply, report) {
             size = size.saturating_sub(credit);
         }
     }
@@ -646,107 +629,6 @@ pub fn enforce_review_slots(
     enforce_total(primary, slots, slot_cap_bytes, total_cap, apply, report)
 }
 
-/// Admit a writer against the host cap and hold the admission lock through its seed copy.
-#[cfg(target_os = "linux")]
-pub fn admit_writer(
-    pin: &crate::cargo_build_target::Placement,
-    state: &Path,
-    cap: u64,
-) -> io::Result<(crate::cargo_cache::ExclusiveLease, u64)> {
-    crate::run::record_io::ensure_private_dir(state)?;
-    let guard = try_exclusive_lease(&state.join("cargo-admission"))?.ok_or_else(|| {
-        io::Error::new(
-            io::ErrorKind::WouldBlock,
-            "another Cargo writer is taking a pool target",
-        )
-    })?;
-    pin.revalidate()?;
-    let mut primaries = std::collections::BTreeSet::from([pin.primary.clone()]);
-    if pin.mount.is_some() {
-        primaries.extend(
-            crate::cargo_build_target::inventory()
-                .0
-                .into_iter()
-                .map(|root| root.primary),
-        );
-    }
-    let mut targets = Vec::new();
-    for primary in &primaries {
-        let slots = crate::cargo_pool::try_pool_slots(primary)?;
-        let runs = crate::cargo_run_target::run_targets(primary);
-        for (path, private) in slots
-            .into_iter()
-            .map(|p| (p, false))
-            .chain(runs.into_iter().map(|p| (p, true)))
-        {
-            let Some(path) = (if private {
-                Some(path)
-            } else {
-                trusted_slot(primary, &path)?
-            }) else {
-                continue;
-            };
-            let (bytes, modified) = if private {
-                (
-                    slot_size(&path)?,
-                    crate::cargo_run_target::last_used(&path)?,
-                )
-            } else {
-                crate::disk_hygiene::scan_children_until(&path, &mut |_| true, slot_entry)?
-            };
-            targets.push((modified, path, private, bytes));
-        }
-    }
-    let mut total = targets
-        .iter()
-        .map(|(_, _, _, bytes)| *bytes)
-        .fold(0u64, u64::saturating_add);
-    targets.sort_by_key(|(modified, _, _, _)| *modified);
-    let mut report = Report::default();
-    for (_, path, private, bytes) in targets {
-        if total < cap {
-            break;
-        }
-        if bytes == 0 {
-            continue;
-        }
-        let Some(_lease) = try_exclusive_lease(&path)? else {
-            continue;
-        };
-        let result = if private {
-            crate::cargo_run_target::evict_idle(&path, state)
-                .map(|removed| if removed { 0 } else { bytes })
-        } else if target_has_no_references(&path) {
-            if let Some(_cargo_locks) = crate::cargo_run_target::hold_cargo_locks(&path) {
-                trim_slot_to(&path, 0, true, Some(state), &mut report)
-            } else {
-                Ok(bytes)
-            }
-        } else {
-            Ok(bytes)
-        };
-        match result {
-            Ok(after) if after < bytes => {
-                total -= bytes - after;
-                eprintln!(
-                    "Cargo pool: reclaimed {} bytes under the host cap from {}",
-                    bytes - after,
-                    path.display()
-                );
-            }
-            Ok(_) => {}
-            Err(error) => eprintln!("Cargo pool: kept {}: {error}", path.display()),
-        }
-    }
-    let headroom = cap.checked_sub(total).filter(|&free| free != 0).ok_or_else(|| {
-        io::Error::new(io::ErrorKind::StorageFull, format!(
-            "Cargo pool capacity: {total} bytes used, {cap} bytes allowed; no eligible idle target can make room{}",
-            report.skipped.first().map_or(String::new(), |skip| format!(" ({skip})"))
-        ))
-    })?;
-    Ok((guard, headroom))
-}
-
 fn enforce_total(
     primary: &Path,
     slots: &[PathBuf],
@@ -777,7 +659,7 @@ fn enforce_total(
             continue;
         };
         idle_flags[idx] = true;
-        sizes[idx] = trim_slot_to(&canonical[idx], slot_cap_bytes, apply, None, report)?;
+        sizes[idx] = trim_slot_to(&canonical[idx], slot_cap_bytes, apply, report)?;
     }
 
     let mut total: u64 = sizes.iter().sum();
@@ -795,7 +677,7 @@ fn enforce_total(
             };
             let excess = total - total_cap;
             let desired = sizes[idx].saturating_sub(excess);
-            let after = trim_slot_to(&canonical[idx], desired, apply, None, report)?;
+            let after = trim_slot_to(&canonical[idx], desired, apply, report)?;
             total = total.saturating_sub(sizes[idx].saturating_sub(after));
             sizes[idx] = after;
         }

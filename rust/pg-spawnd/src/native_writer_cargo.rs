@@ -51,12 +51,19 @@ impl Host {
         })?;
         // The pool trim below must find this run's target freshly used, not idle since its last turn.
         cargo_run_target::touch_run_target(&target);
-        #[cfg(target_os = "linux")]
-        let (_admission, headroom) =
-            cargo_pool::admit_writer(pin, &self.state, cargo_pool::configured_cap_bytes())
-                .map_err(|error| error.to_string())?;
-        #[cfg(not(target_os = "linux"))]
-        let headroom = u64::MAX;
+        let mut hygiene = pg_worker_core::disk_hygiene::Report::default();
+        if let Err(error) = cargo_pool::enforce_pool(
+            &pin.primary,
+            cargo_pool::configured_cap_bytes(),
+            Some(&self.state),
+            true,
+            &mut hygiene,
+        ) {
+            eprintln!(
+                "native writer {} could not trim idle Cargo targets: {error}",
+                self.run_id
+            );
+        }
         pin.revalidate().map_err(|error| error.to_string())?;
         // A seed copy may use what is free beyond the start floor.
         let budget = self
@@ -66,8 +73,7 @@ impl Host {
                     .bytes
                     .saturating_sub(super::native_writer::DISK_FLOOR_GB << 30)
             })
-            .unwrap_or(0)
-            .min(headroom);
+            .unwrap_or(0);
         let lease = self
             .wait_for_cargo_lease(&target, || {
                 cargo_run_target::acquire_run_target(&pin.primary, &self.run_id, budget)
@@ -443,15 +449,14 @@ mod tests {
         assert!(a.ends_with("run-sandbox") && b.ends_with("run-second"));
         assert_eq!(target_of(&first, Some("session")), a);
         let checks = first.fast_checks_command().unwrap();
-        for name in [
-            "CARGO_TARGET_DIR",
-            "CARGO_BUILD_BUILD_DIR",
-            cargo_pool::WRITER_SLOT_ENV,
-        ] {
+        for name in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
             assert!(checks
                 .get_envs()
                 .any(|(key, value)| key == name && value == Some(a.as_os_str())));
         }
+        assert!(checks
+            .get_envs()
+            .any(|(key, value)| key == cargo_pool::WRITER_SLOT_ENV && value.is_some()));
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_none());
         drop(first);
         assert!(cargo_cache::try_exclusive_lease(&a).unwrap().is_some());

@@ -1,4 +1,4 @@
-//! Keep the same exclusive Cargo target across invocations from one writer checkout.
+//! Keep an exclusive Cargo target across invocations from one writer checkout.
 use super::*;
 use crate::{
     cargo_build_target::{self, Placement},
@@ -7,7 +7,7 @@ use crate::{
 use sha2::{Digest, Sha256};
 use std::{
     ffi::{OsStr, OsString},
-    os::unix::ffi::OsStrExt,
+    os::unix::ffi::{OsStrExt, OsStringExt},
 };
 
 const CHECKOUT: &str = ".pg-writer-checkout";
@@ -15,13 +15,27 @@ const OWNER: &str = ".pg-writer-owner";
 
 pub struct WriterSlot {
     pub pin: Placement,
+    checkout: PathBuf,
     lease: SlotLease,
     _mount: Option<BuildMount>,
 }
 
-impl WriterSlot {
-    /// Admit the checkout on its saved mount and acquire the target for the whole launch.
-    pub fn acquire(cwd: &Path, state: &Path, requested: Option<&OsStr>) -> io::Result<Self> {
+#[derive(serde::Deserialize, serde::Serialize)]
+struct Binding {
+    #[serde(flatten)]
+    pin: Placement,
+    #[serde(default)]
+    alternate: bool,
+}
+
+struct Checkout {
+    path: PathBuf,
+    id: String,
+    binding: PathBuf,
+}
+
+impl Checkout {
+    fn new(cwd: &Path, state: &Path) -> io::Result<Self> {
         let cwd = cwd.canonicalize()?;
         let checkout = cwd
             .ancestors()
@@ -33,70 +47,176 @@ impl WriterSlot {
         identity.update(inode.to_le_bytes());
         identity.update(checkout.as_os_str().as_bytes());
         let id = format!("run-hand-{:x}", identity.finalize());
-        let bindings = state.join("writer-cargo-bindings");
-        crate::run::record_io::ensure_private_dir(&bindings)?;
-        let binding = bindings.join(&id);
-        let _binding = try_exclusive_lease(&binding)?.ok_or_else(|| {
-            io::Error::new(io::ErrorKind::WouldBlock, "writer Cargo binding is in use")
-        })?;
-        let saved = match fs::read(&binding) {
+        let binding = state.join("writer-cargo-bindings").join(&id);
+        Ok(Self {
+            path: checkout.to_owned(),
+            id,
+            binding,
+        })
+    }
+
+    fn placement(
+        &self,
+        requested: Option<&OsStr>,
+        session: bool,
+        predecessor: Option<&str>,
+    ) -> io::Result<Binding> {
+        let binding: Binding = match fs::read(&self.binding) {
             Ok(bytes) => {
-                Some(serde_json::from_slice::<Placement>(&bytes).map_err(io::Error::other)?)
+                let mut saved: Binding =
+                    serde_json::from_slice(&bytes).map_err(io::Error::other)?;
+                saved.pin = cargo_build_target::resolve(Some(&saved.pin))?;
+                saved
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Binding {
+                pin: cargo_build_target::resolve_child()?,
+                alternate: false,
+            },
             Err(error) => return Err(error),
         };
-        let pin = match saved {
-            Some(saved) => cargo_build_target::resolve(Some(&saved))?,
-            None => cargo_build_target::resolve_child()?,
-        };
-        if requested.is_some() {
-            cargo_cache::require_writer_target(checkout, requested, &pin.primary)?;
+        let primary = &binding.pin.primary;
+        if primary.is_symlink() {
+            if binding.pin.mount.is_some() {
+                return Err(io::Error::other("writer Cargo path is a symlink"));
+            }
+            cargo_build_target::native_directory(primary)?;
         }
-        let target = run_target_path(&pin.primary, &id)?;
+        let requested = requested.or_else(|| session.then_some(binding.pin.primary.as_os_str()));
+        let inherited = if let (Some(predecessor), Some(requested)) = (predecessor, requested) {
+            let path = Path::new(requested);
+            (path == self.target_path(&binding.pin, false)?
+                || path == self.target_path(&binding.pin, true)?)
+                && !path.is_symlink()
+                && bound_owner(path)?.as_deref() == Some(predecessor)
+        } else {
+            false
+        };
+        if !inherited {
+            cargo_cache::require_writer_target(&self.path, requested, &binding.pin.primary)?;
+        }
+        Ok(binding)
+    }
+
+    fn target(&self, binding: &Binding) -> io::Result<PathBuf> {
+        let target = self.target_path(&binding.pin, binding.alternate)?;
         let pool = target.parent().expect("run target has a parent");
-        for path in [&pin.primary, pool, &target] {
-            cargo_cache::require_writer_target(checkout, Some(path.as_os_str()), path)?;
+        for path in [pool, &target] {
+            cargo_cache::require_writer_target(&self.path, Some(path.as_os_str()), path)?;
             if path.is_symlink() {
                 return Err(io::Error::other("writer Cargo path is a symlink"));
             }
         }
-        let mount = BuildMount::open(&pin)?;
+        Ok(target)
+    }
+
+    fn target_path(&self, pin: &Placement, alternate: bool) -> io::Result<PathBuf> {
+        let id = if alternate {
+            format!("{}-next", self.id)
+        } else {
+            self.id.clone()
+        };
+        run_target_path(&pin.primary, &id)
+    }
+}
+
+impl WriterSlot {
+    /// Check hand-writer placement before submitting a transient unit.
+    pub fn validate(cwd: &Path, state: &Path, requested: Option<&OsStr>) -> io::Result<Placement> {
+        let checkout = Checkout::new(cwd, state)?;
+        let binding = checkout.placement(requested, false, None)?;
+        checkout.target(&binding)?;
+        Ok(binding.pin)
+    }
+
+    /// Admit the checkout on its saved mount and take the slot for a foreground or unit writer.
+    pub fn acquire(cwd: &Path, state: &Path, requested: Option<&OsStr>) -> io::Result<Self> {
+        Self::acquire_for(cwd, state, requested, false, None)
+    }
+
+    /// A managed restart can overlap its recorded predecessor on a separate exclusive slot.
+    pub fn acquire_session(
+        cwd: &Path,
+        state: &Path,
+        requested: Option<&OsStr>,
+        predecessor: Option<&str>,
+    ) -> io::Result<Self> {
+        Self::acquire_for(cwd, state, requested, true, predecessor)
+    }
+
+    fn acquire_for(
+        cwd: &Path,
+        state: &Path,
+        requested: Option<&OsStr>,
+        session: bool,
+        predecessor: Option<&str>,
+    ) -> io::Result<Self> {
+        let checkout = Checkout::new(cwd, state)?;
+        let parent = checkout.binding.parent().expect("binding directory");
+        crate::run::record_io::ensure_private_dir(parent)?;
+        let _binding = try_exclusive_lease(&checkout.binding)?.ok_or_else(|| {
+            io::Error::new(io::ErrorKind::WouldBlock, "writer Cargo binding is in use")
+        })?;
+        let mut binding = checkout.placement(requested, session, predecessor)?;
+        let target = checkout.target(&binding)?;
+        let pool = target.parent().expect("run target has a parent");
+        let mount = BuildMount::open(&binding.pin)?;
         if let Some(mount) = &mount {
             mount.directory(pool)?;
         } else {
             fs::create_dir_all(pool)?;
         }
-        let (_admission, headroom) =
-            cargo_pool::admit_writer(&pin, state, cargo_pool::configured_cap_bytes())?;
         let budget = crate::disk_runtime::disk_space(pool)?
             .free
-            .saturating_sub(crate::work_disks::MIN_FREE_BYTES)
-            .min(headroom);
-        pin.revalidate()?;
-        let lease = acquire_at(&pin.primary, pool, &target, &id, budget)?;
-        if let Some(owner) = bound_owner(&target)? {
-            let policy = crate::cleanup_policy::Policy::load()?;
-            if crate::sweep_runs::target_run_ownership(state, &owner, None, &policy)?.active {
+            .saturating_sub(crate::work_disks::MIN_FREE_BYTES);
+        binding.pin.revalidate()?;
+        let acquire = |target: &Path| {
+            let id = target
+                .file_name()
+                .and_then(OsStr::to_str)
+                .expect("writer target name");
+            let lease = acquire_at(&binding.pin.primary, pool, target, id, budget)?;
+            let Some(owner) = bound_owner(target)? else {
+                return Ok(lease);
+            };
+            if !owner_finished(&owner_record(state, &owner)?)? {
                 return Err(io::Error::new(
                     io::ErrorKind::WouldBlock,
                     "writer Cargo target has a live session",
                 ));
             }
-        }
+            Ok(lease)
+        };
+        let lease = match acquire(&target) {
+            Err(error)
+                if error.kind() == io::ErrorKind::WouldBlock
+                    && predecessor.is_some()
+                    && bound_owner(&target)?.as_deref() == predecessor =>
+            {
+                // Ready must prove the successor before stopping the old session.
+                binding.alternate = !binding.alternate;
+                acquire(&checkout.target(&binding)?)?
+            }
+            result => result?,
+        };
         crate::run::record_io::atomic_write_private(
-            &target.join(CHECKOUT),
-            checkout.as_os_str().as_bytes(),
+            &lease.path.join(CHECKOUT),
+            checkout.path.as_os_str().as_bytes(),
         )?;
         crate::run::record_io::atomic_write_private(
-            &binding,
-            &serde_json::to_vec(&pin).map_err(io::Error::other)?,
+            &checkout.binding,
+            &serde_json::to_vec(&binding).map_err(io::Error::other)?,
         )?;
         Ok(Self {
-            pin,
+            pin: binding.pin,
+            checkout: checkout.path,
             lease,
             _mount: mount,
         })
+    }
+
+    /// Canonical repository checkout recorded for the target's cleanup guards.
+    pub fn checkout(&self) -> &Path {
+        &self.checkout
     }
 
     /// Keep the primary placement available to child tools while both Cargo paths use the lease.
@@ -145,39 +265,46 @@ impl WriterSlot {
         if unsafe { libc::flock(0, libc::LOCK_EX | libc::LOCK_NB) } != 0 {
             return Err(io::Error::last_os_error());
         }
-        let record = crate::run::record::run_dir(state, run)
-            .map_err(io::Error::other)?
-            .join("record.json");
+        let record = owner_record(state, run)?;
         loop {
-            match fs::read(&record) {
-                Ok(bytes)
-                    if serde_json::from_slice(&bytes)
-                        .ok()
-                        .is_some_and(|row| crate::sweep_runs::finished(&row).unwrap_or(false)) =>
-                {
-                    break
-                }
-                Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-                _ => std::thread::sleep(Duration::from_secs(1)),
+            if owner_finished(&record).unwrap_or(false) {
+                break;
             }
+            std::thread::sleep(Duration::from_secs(1));
         }
         touch_run_target(target);
         fs::remove_file(cargo_pool::lease_file_path(target)?)
     }
 }
 
-impl Drop for WriterSlot {
-    fn drop(&mut self) {
-        touch_run_target(&self.lease.path);
+fn owner_record(state: &Path, run: &str) -> io::Result<PathBuf> {
+    crate::run::record::run_dir(state, run)
+        .map(|dir| dir.join("record.json"))
+        .map_err(io::Error::other)
+}
+
+fn owner_finished(record: &Path) -> io::Result<bool> {
+    match fs::read(record) {
+        Ok(bytes) => {
+            crate::sweep_runs::finished(&serde_json::from_slice(&bytes).map_err(io::Error::other)?)
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(error),
     }
 }
 
+/// Keep the checkout available to idle cleanup after the owner record has aged out.
 pub(super) fn bound_checkout(dir: &Path) -> io::Result<Option<PathBuf>> {
-    use std::os::unix::ffi::OsStringExt;
     match fs::read(dir.join(CHECKOUT)) {
         Ok(bytes) => Ok(Some(PathBuf::from(OsString::from_vec(bytes)))),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+impl Drop for WriterSlot {
+    fn drop(&mut self) {
+        touch_run_target(&self.lease.path);
     }
 }
 

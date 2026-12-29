@@ -1,7 +1,7 @@
 //! Explicit foreground and user-unit launch for hand-started train jobs.
 use pg_spawnd::external_run::Registered;
 use pg_worker_core::{
-    cargo_build_target::PIN_ENV,
+    cargo_build_target,
     cargo_run_target::WriterSlot,
     priority::{self, Class},
     writer_publish::{self, WRITER_MODEL, WRITER_RUN_ID},
@@ -112,9 +112,16 @@ fn start_unit(
     command: &[String],
     model: Option<&str>,
 ) -> Result<i32, String> {
-    if review.is_none() {
+    let pin = if review.is_none() {
         verify_writer_launch(cwd, model)?;
-    }
+        let state = crate::state::resolve_state(None, |key| env::var_os(key))?;
+        Some(
+            WriterSlot::validate(cwd, &state, env::var_os("CARGO_TARGET_DIR").as_deref())
+                .map_err(|error| error.to_string())?,
+        )
+    } else {
+        None
+    };
     let tools = crate::native_writer_tools::snapshot(false)?;
     let path = tools["tool_path"]
         .as_str()
@@ -148,18 +155,20 @@ fn start_unit(
             unit_command.arg(format!("--setenv={key}={value}"));
         }
     }
-    if review.is_none() {
+    if let Some(pin) = &pin {
+        pin.revalidate().map_err(|error| error.to_string())?;
         for key in [
-            "CARGO_TARGET_DIR",
-            "PLANGRAPH_CARGO_TARGET_DIR",
-            "PLANGRAPH_BUILD_MOUNTS",
+            cargo_build_target::BUILD_MOUNTS,
             "PLANGRAPH_BUILD_DRIVE_POLICY",
-            "PLANGRAPH_CARGO_TARGET_CAP_GB",
-            PIN_ENV,
         ] {
             if let Ok(value) = env::var(key) {
                 unit_command.arg(format!("--setenv={key}={value}"));
             }
+        }
+        for (key, value) in
+            cargo_build_target::pinned_environment(pin).map_err(|error| error.to_string())?
+        {
+            unit_command.arg(format!("--setenv={key}={value}"));
         }
     }
     unit_command.arg("--").arg(launcher).arg("hand-run");
@@ -283,6 +292,7 @@ fn run_registered(
         json!({
             "run_kind":"external-harness", "host":host, "role":role, "harness":harness,
             "item_key":env::var("PLANGRAPH_SPAWN_ITEM").ok(), "model":model,
+            "repo":lease.map(WriterSlot::checkout),
         }),
     )?;
     if let Some(lease) = lease {

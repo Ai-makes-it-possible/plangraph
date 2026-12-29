@@ -453,11 +453,7 @@ fn execute(args: &[String]) -> Result<()> {
             );
         }
         let named = std::env::var_os(LEASED_SLOT_ENV);
-        let writer = Held::from_writer(&pin.primary)?.filter(|slot| {
-            named
-                .as_deref()
-                .is_none_or(|path| slot.path == Path::new(path))
-        });
+        let writer = Held::from_writer(&pin.primary, named.as_deref().map(Path::new))?;
         let target = match writer {
             Some(writer) => writer,
             None => match named {

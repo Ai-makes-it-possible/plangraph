@@ -243,7 +243,12 @@ pub(super) fn local(
             Some("writer" | "implement" | "fix")
         ) && cargo_env::writer_checkout(Path::new(&args.cwd))
         {
-            cargo_env::writer_slot(Path::new(&args.cwd)).map(|slot| (vec![], None, Some(slot)))
+            let predecessor = args
+                .respawn
+                .then(|| request.spec["run_id"].as_str())
+                .flatten();
+            cargo_env::writer_slot(Path::new(&args.cwd), predecessor)
+                .map(|slot| (vec![], None, Some(slot)))
         } else {
             cargo_env::launch_env(
                 &paths.home,
@@ -288,7 +293,8 @@ pub(super) fn local(
         eprintln!("fleet-launch: fallback ledger unavailable; not starting");
         return Ok(2);
     }
-    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted)?;
+    let repo = writer_slot.as_ref().map(|slot| slot.checkout());
+    let mut lifecycle = external_run::register(args, admission, &name, host, &admitted, repo)?;
     let launched_ms = storage::epoch_millis();
     if let Some(pin) = &pin {
         pin.revalidate()?;

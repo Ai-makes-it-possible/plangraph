@@ -123,7 +123,7 @@ fn rust_build_env_refuses_unreadable_hand_writer_settings() {
     );
 }
 
-/// A writer shell needs a live lease before it can export a target.
+/// A writer shell can export the shared target or the slot from its launcher.
 #[cfg(target_os = "linux")]
 #[test]
 fn rust_build_env_exports_the_hand_writer_pool() {
@@ -143,10 +143,10 @@ fn rust_build_env_exports_the_hand_writer_pool() {
                 })
             })
         };
-        let error = run(80 << 30).unwrap_err();
+        let env = run(80 << 30).unwrap();
         assert!(
-            error.to_string().contains("requires a live lease"),
-            "{error:?}"
+            env.contains(&format!("CARGO_TARGET_DIR={}", target.display())),
+            "{env:?}"
         );
         let error = run(0).unwrap_err();
         assert!(
@@ -213,8 +213,10 @@ fn rust_build_env_exports_the_hand_writer_pool() {
             serde_json::to_string(&pin).unwrap(),
         );
     let output = cli.output().unwrap();
-    assert_eq!(output.status.code(), Some(2), "{output:?}");
-    assert!(String::from_utf8_lossy(&output.stderr).contains("requires a live lease"));
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == format!("CARGO_TARGET_DIR={}", target.display())));
 
     pg_worker_core::cargo_pool::configure_writer_slot(&mut cli, &slot.path);
     let output = cli.output().unwrap();
@@ -227,6 +229,14 @@ fn rust_build_env_exports_the_hand_writer_pool() {
             "{env}"
         );
     }
+    drop(slot);
+    let _replacement =
+        pg_worker_core::cargo_run_target::acquire_run_target(&target, "run-shell", 0).unwrap();
+    let output = cli.output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .any(|line| line == format!("CARGO_TARGET_DIR={}", target.display())));
 
     // The CLI entry point must also recognize the writer root and propagate admission refusal.
     use pg_worker_core::disk_pressure::{record, Limits};

@@ -16,6 +16,8 @@ use std::{
 
 #[path = "cargo_run_target/idle_sweep.rs"]
 mod idle_sweep;
+#[path = "cargo_run_target/registry_seed.rs"]
+mod registry_seed;
 
 const DEP: &str = "debug/build/dep/01234567/out/libdep.rlib";
 
@@ -37,52 +39,6 @@ fn warm(slot: &Path) {
         ),
     )
     .unwrap();
-}
-
-#[test]
-fn seeding_two_clones_never_transfers_workspace_artifacts() {
-    use std::process::Command;
-
-    let tmp = tempfile::tempdir().unwrap();
-    let primary = tmp.path().join("pool-source");
-    let checkout = |name: &str| {
-        let path = tmp.path().join(name);
-        fs::create_dir_all(path.join("src")).unwrap();
-        fs::write(
-            path.join("Cargo.toml"),
-            "[package]\nname = 'seed-fixture'\nversion = '0.0.0'\nedition = '2021'\n[dependencies]\nmemchr = '=2.8.3'\n",
-        )
-        .unwrap();
-        fs::write(
-            path.join("src/main.rs"),
-            format!("fn main() {{ assert_eq!(memchr::memchr(b'x', b\"x\"), Some(0)); println!({name:?}); }}"),
-        )
-        .unwrap();
-        path
-    };
-    let build = |checkout: &Path, target: &Path| {
-        let output = Command::new(env!("CARGO"))
-            .args(["run", "--offline", "--quiet"])
-            .env("CARGO_TARGET_DIR", target)
-            .env("CARGO_BUILD_BUILD_DIR", target)
-            .current_dir(checkout)
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    };
-    let first = checkout("first");
-    let second = checkout("second");
-    assert_eq!(build(&first, &primary), "first\n");
-    let a = acquire_run_target(&primary, "run-first", u64::MAX).unwrap();
-    let b = acquire_run_target(&primary, "run-second", u64::MAX).unwrap();
-    for slot in [&a, &b] {
-        assert!(!slot.path.join("debug/seed-fixture").exists());
-        assert!(!slot.path.join("debug/build/seed-fixture").exists());
-        assert!(slot.path.join("debug/build/memchr").exists());
-    }
-    assert_eq!(build(&first, &a.path), "first\n");
-    assert_eq!(build(&second, &b.path), "second\n");
 }
 
 #[test]
@@ -239,6 +195,19 @@ fn seed_is_compatible_with_a_shared_primary_lease() {
 
     let run = acquire_run_target(&primary, "run-shared", u64::MAX).unwrap();
     assert!(run.path.join(DEP).is_file());
+}
+
+#[test]
+fn a_finished_private_writer_target_can_seed_a_new_run() {
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("target");
+    let old = acquire_run_target(&primary, "run-old", 0).unwrap();
+    warm(&old.path);
+    let busy_seed = acquire_run_target(&primary, "run-busy", u64::MAX).unwrap();
+    assert!(!busy_seed.path.join(DEP).exists());
+    drop(old);
+    let new = acquire_run_target(&primary, "run-new", u64::MAX).unwrap();
+    assert!(new.path.join(DEP).exists());
 }
 
 /// A large warm target is skipped even when a single run can afford to copy it.

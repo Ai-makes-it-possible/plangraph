@@ -21,8 +21,6 @@ pub use crate::cargo_pool_telemetry::{
 
 #[path = "cargo_pool_command.rs"]
 mod command;
-#[cfg(target_os = "linux")]
-pub use crate::cargo_pool_trim::admit_writer;
 pub use command::{busy_slots, configure_build_command, configure_build_command_at, host_cores};
 
 pub use crate::cargo_pool_trim::{enforce_pool_cap, enforce_review_slots};
@@ -526,7 +524,7 @@ pub fn slot_lease(primary: &Path, slot: &Path) -> io::Result<Option<(usize, Slot
         .map(|record| (index, record)))
 }
 
-/// The target explicitly handed off by a writer launcher.
+/// The identity of the lease receipt handed off by a writer launcher.
 pub const WRITER_SLOT_ENV: &str = "PG_WRITER_CARGO_LEASE";
 
 /// Pass the writer's reserved target to Cargo and child tools.
@@ -534,7 +532,29 @@ pub fn configure_writer_slot(command: &mut std::process::Command, target: &Path)
     command
         .env("CARGO_TARGET_DIR", target)
         .env("CARGO_BUILD_BUILD_DIR", target)
-        .env(WRITER_SLOT_ENV, target);
+        .env_remove(WRITER_SLOT_ENV);
+    #[cfg(target_os = "linux")]
+    if let Ok(Some(identity)) = writer_receipt_identity(target) {
+        command.env(WRITER_SLOT_ENV, identity);
+    }
+}
+
+/// The receipt is atomically replaced on each acquisition, even at the same target path.
+#[cfg(target_os = "linux")]
+fn writer_receipt_identity(target: &Path) -> io::Result<Option<String>> {
+    use std::os::unix::fs::MetadataExt;
+    match fs::symlink_metadata(lease_file_path(target)?) {
+        Ok(meta) if meta.is_file() => Ok(Some(format!(
+            "{}:{}:{}:{}",
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec()
+        ))),
+        Ok(_) => Ok(None),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
 }
 
 /// Locate the live writer lease explicitly inherited from a launcher.
@@ -543,16 +563,23 @@ pub fn inherited_writer_slot(primary: &Path) -> io::Result<Option<(PathBuf, Slot
     let Some(path) = std::env::var_os("CARGO_TARGET_DIR").map(PathBuf::from) else {
         return Ok(None);
     };
-    if std::env::var_os(WRITER_SLOT_ENV).as_deref() != Some(path.as_os_str())
-        || !path.is_absolute()
-        || !crate::cargo_run_target::is_managed_run_target(&path)
-    {
+    let Ok(identity) = std::env::var(WRITER_SLOT_ENV) else {
+        return Ok(None);
+    };
+    if !path.is_absolute() || !crate::cargo_run_target::is_managed_run_target(&path) {
+        return Ok(None);
+    }
+    if writer_receipt_identity(&path)?.as_deref() != Some(identity.as_str()) {
         return Ok(None);
     }
     let Some((_, record)) = slot_lease(primary, &path)? else {
         return Ok(None);
     };
-    if path.is_symlink() || crate::cargo_cache::try_shared_lease(&path)?.is_some() {
+    if record.foreign()
+        || path.is_symlink()
+        || crate::cargo_cache::try_shared_lease(&path)?.is_some()
+        || writer_receipt_identity(&path)?.as_deref() != Some(identity.as_str())
+    {
         return Ok(None);
     }
     Ok(Some((path, record)))

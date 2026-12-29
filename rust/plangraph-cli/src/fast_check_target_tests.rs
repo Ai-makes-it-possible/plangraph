@@ -50,6 +50,49 @@ fn a_child_of_the_slot_holder_borrows_the_slot_without_a_lock_of_its_own() {
     assert!(released.contains("names no leased slot"), "{released}");
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn writer_check_only_borrows_from_its_holder() {
+    const PRIMARY: &str = "PG_TEST_WRITER_SLOT_PRIMARY";
+    const EXPECT: &str = "PG_TEST_WRITER_SLOT_EXPECT";
+    if let Some(primary) = std::env::var_os(PRIMARY) {
+        let slot = Held::from_writer(Path::new(&primary), None).unwrap();
+        assert_eq!(slot.is_some(), std::env::var_os(EXPECT).is_some());
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let primary = tmp.path().join("cargo-target");
+    let lease =
+        pg_worker_core::cargo_run_target::acquire_run_target(&primary, "run-owner", 0).unwrap();
+    let command = |command: &mut std::process::Command| {
+        cargo_pool::configure_writer_slot(command, &lease.path);
+        command.env(PRIMARY, &primary).env_remove(EXPECT);
+    };
+    let executable = std::env::current_exe().unwrap();
+    let name = "fast_checks::target::tests::writer_check_only_borrows_from_its_holder";
+    let mut child = std::process::Command::new(&executable);
+    command(&mut child);
+    let output = child
+        .args(["--exact", name])
+        .env(EXPECT, "1")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+
+    let mut unrelated = std::process::Command::new("sh");
+    command(&mut unrelated);
+    let output = unrelated
+        .env_remove(super::super::owned::RESULTS_ENV)
+        .args(["-c", "\"$1\" --exact \"$2\"; exit $?", "sh"])
+        .arg(executable)
+        .arg(name)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+}
+
 #[test]
 fn slot_wait_for_a_busy_pool_defaults_to_900_seconds() {
     for (value, seconds) in [
