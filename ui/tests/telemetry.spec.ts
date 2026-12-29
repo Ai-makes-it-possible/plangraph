@@ -372,8 +372,8 @@ test("disk plots separate computers and capacity scales and retain ordinal style
   }] }
   await app.open("#/telemetry")
   const card = page.getByRole("region", { name: "Disk used", exact: true })
-  await expect(card.getByRole("img", { name: "Disk used Alder", exact: true })).toHaveCount(2)
-  await expect(card.getByRole("img", { name: "Disk used Birch", exact: true })).toHaveCount(1)
+  await expect(card.getByRole("img", { name: "Disk used · Alder", exact: true })).toHaveCount(2)
+  await expect(card.getByRole("img", { name: "Disk used · Birch", exact: true })).toHaveCount(1)
   for (const [name, axis, kind] of [["Shelf", "30 GiB", "disk-1"], ["Bench", "100 %", "disk-0"], ["Tray", "100 %", "disk-0"]]) {
     const legend = card.getByRole("group", { name: "Series" }).filter({ has: page.getByRole("button", { name: new RegExp(`^${name} `) }) })
     await expect(legend.getByRole("button")).toHaveCount(1)
