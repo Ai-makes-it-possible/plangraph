@@ -57,12 +57,19 @@ fn write_keeper_fixtures(path: &Path) {
     write_private_executable(
         path.join("curl"),
         r#"#!/bin/sh
-for arg do target=$arg; done
+for arg do
+    target=$arg
+    if [ "$arg" = --fail-with-body ]; then live=yes; fi
+done
 case "$target" in
     */snapshot) cat "$PG_LAUNCH_CLAIM_FIXTURE/snapshot";;
     */show)
         printf '%s\n' show >> "$PG_LAUNCH_CLAIM_FIXTURE/calls"
-        cat "$PG_LAUNCH_CLAIM_FIXTURE/item";;
+        if [ "$live" = yes ] && [ -f "$PG_LAUNCH_CLAIM_FIXTURE/live-item" ]; then
+            cat "$PG_LAUNCH_CLAIM_FIXTURE/live-item"
+        else
+            cat "$PG_LAUNCH_CLAIM_FIXTURE/item"
+        fi;;
     *) exit 99;;
 esac
 "#,

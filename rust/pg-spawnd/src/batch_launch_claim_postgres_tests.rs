@@ -59,7 +59,10 @@ fn batch_lease_commands_keep_the_run_after_restart() {
     fs::create_dir(&tools).unwrap();
     write_keeper_fixtures(&tools);
     item(&tools, "fixture-holder", 7, LEASE);
-    fs::write(tools.join("item"), r#"{"work_exists":{"lanes":[]}}"#).unwrap();
+    let item_path = tools.join("item");
+    let mut live: Value = serde_json::from_slice(&fs::read(&item_path).unwrap()).unwrap();
+    fs::write(item_path, r#"{"work_exists":{"lanes":[]}}"#).unwrap();
+    let live_path = tools.join("live-item");
     let mut environment = crate::test_python::command();
     configure_client(path, &mut environment);
     environment
@@ -67,7 +70,21 @@ fn batch_lease_commands_keep_the_run_after_restart() {
         .env("PG_LAUNCH_CLAIM_RUN_BOUND", "1")
         .env("PG_LAUNCH_CLAIM_ROLE", "spawner")
         .env("PG_TOKEN_FILE", tools.join("token"));
-    run_batch(path, &environment, "http://127.0.0.1");
+    let _repo = seed_batch(path);
+    let url = "http://127.0.0.1";
+    live["claim_run_id"] = json!(OTHER_RUN);
+    fs::write(&live_path, live.to_string()).unwrap();
+    run_phase(path, &environment, url, "refused-claim");
+    assert_eq!(
+        fs::read_to_string(tools.join("lease-calls")).unwrap(),
+        format!("claim-batch {RUN}\nrelease {RUN}\n")
+    );
+    live["claim_run_id"] = json!(RUN);
+    fs::write(&live_path, live.to_string()).unwrap();
+    fs::remove_file(tools.join("lease-calls")).unwrap();
+    for phase in ["claim", "renew", "release"] {
+        run_phase(path, &environment, url, phase);
+    }
     assert_eq!(
         fs::read_to_string(tools.join("lease-calls")).unwrap(),
         format!("claim-batch {RUN}\nheartbeat-batch {RUN}\nrelease {RUN}\n")
@@ -314,6 +331,16 @@ fn lease_fixture_child() {
     match phase.as_str() {
         "claim" => {
             register(&state, &saved_card, PROMPT, RUN).unwrap();
+        }
+        "refused-claim" => {
+            let error = register(&state, &saved_card, PROMPT, RUN).unwrap_err();
+            assert!(
+                error.contains("run differs from the recorded grant"),
+                "{error}"
+            );
+            assert!(chain_record::read::<Admission>(&state, RUN)
+                .unwrap()
+                .is_none());
         }
         "competing" => {
             let receipt = chain_record::read::<Admission>(&state, RUN)
@@ -606,7 +633,7 @@ fn execute(command: &mut Command) -> std::process::Output {
 fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
     let until = Instant::now() + Duration::from_secs(35);
     let mut writes = Vec::new();
-    let grant = json!({"key":ITEM,"epoch":7,"state":"claimed","claimed_by":"fixture-holder",
+    let grant = json!({"key":ITEM,"epoch":7,"state":"claimed","claimed_by":"fixture-holder","claim_run_id":RUN,
         "lease_until":LEASE,"updated_at":"r1","work_exists":{"lanes":[]}});
     while writes.len() < 3 {
         let stream = match listener.accept() {
@@ -628,7 +655,8 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             .unwrap();
         let response = match verb {
             "health" => json!({"claim_preflight_s":5}),
-            "show" => json!({"work_exists":{"lanes":[]}}),
+            "show" if writes.is_empty() => json!({"work_exists":{"lanes":[]}}),
+            "show" => grant.clone(),
             "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
             "snapshot" => json!({"items":[grant]}),
             "claim_batch" | "heartbeat_batch" => {

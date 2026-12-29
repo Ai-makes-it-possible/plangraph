@@ -28,23 +28,40 @@ impl Services {
             .ok_or_else(|| "Keeper claimant has no authenticated name".into())
     }
 
-    /// Verify the live holder and epoch for every admitted item without renewing the lease.
+    /// Verify the live grants of an admitted batch without renewing its leases.
     pub(in super::super) fn confirm(&self, claimant: &str, grants: &[Grant]) -> Result<(), String> {
-        grants.iter().try_for_each(|grant| {
-            let key = &grant.key;
-            let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, None)?;
-            if row["error"] == "not_found" {
-                return Err(format!("Keeper claim on {key}: item missing"));
-            }
-            if row["key"] != *key || !row["state"].is_string() {
-                return Err(format!("Keeper did not return the live claim on {key}"));
-            }
-            live_grant(Some(&row), key, claimant, grant).map(|_| ())
-        })
+        grants
+            .iter()
+            .try_for_each(|grant| self.confirm_grant(claimant, grant, None))
     }
 
-    /// Read each item's revision and validate its grant in the same live Keeper snapshot.
+    /// Confirm the holder, epoch, lease and any required run binding in the live item response.
+    fn confirm_grant(
+        &self,
+        claimant: &str,
+        grant: &Grant,
+        deadline: Option<Instant>,
+    ) -> Result<(), String> {
+        let key = &grant.key;
+        let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, deadline)?;
+        if row["error"] == "not_found" {
+            return Err(format!("Keeper claim on {key}: item missing"));
+        }
+        if row["key"] != *key || !row["state"].is_string() {
+            return Err(format!("Keeper did not return the live claim on {key}"));
+        }
+        live_grant(Some(&row), key, claimant, grant)?;
+        if grant.run_bound && row["claim_run_id"] != self.run_id {
+            return Err(format!(
+                "Keeper claim on {key}: run differs from the recorded grant"
+            ));
+        }
+        Ok(())
+    }
+
+    /// Read the revisions from a live snapshot and confirm bound runs through the item endpoint.
     pub(in super::super) fn admission_revisions(
+        &self,
         items: &[String],
         claimant: &str,
         grants: &[Grant],
@@ -62,7 +79,11 @@ impl Services {
             .zip(grants)
             .map(|(key, grant)| {
                 let row = rows.iter().find(|row| row["key"] == *key);
-                live_grant(row, key, claimant, grant)?["updated_at"]
+                let row = live_grant(row, key, claimant, grant)?;
+                if grant.run_bound {
+                    self.confirm_grant(claimant, grant, Some(deadline))?;
+                }
+                row["updated_at"]
                     .as_str()
                     .filter(|text| !text.trim().is_empty())
                     .map(str::to_owned)

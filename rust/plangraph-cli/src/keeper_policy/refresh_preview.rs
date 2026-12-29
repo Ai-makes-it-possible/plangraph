@@ -21,6 +21,7 @@ mod seed;
 mod writer_tests;
 
 use super::merge_scope::cursor::Ledger;
+use crate::site::keeper_as::{self, CLAIM_RUN_ENV};
 use installation::{interpreter, shared_library, validate_prefix};
 use options::{Options, USAGE};
 use python::named_close::NamedPage;
@@ -34,8 +35,6 @@ use std::{
 };
 
 pub(super) use daemon::serve;
-
-const CLAIM_RUN_ENV: &str = "PG_CLAIM_RUN_ID";
 
 /// Run the Keeper preview with local access to its configured PostgreSQL store.
 pub(super) fn run(args: &[String]) -> i32 {
@@ -167,8 +166,8 @@ pub(super) fn client(args: &[String]) -> Result<i32> {
     let py = match installation::load(&executable) {
         Ok(py) => py,
         Err(reason)
-            if std::env::var_os(CLAIM_RUN_ENV).is_none()
-                && crate::site::keeper_as::compatibility_client_verb(rest) =>
+            if keeper_as::compatibility_client_verb(rest)
+                && !keeper_as::run_bound_lease_write(rest) =>
         {
             use std::os::unix::process::CommandExt;
             eprintln!(

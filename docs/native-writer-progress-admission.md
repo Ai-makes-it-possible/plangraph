@@ -13,9 +13,12 @@ brief. If both lack an item, it refuses the launch even when the spawning proces
 has `PLANGRAPH_SPAWN_ITEM` set.
 A local batch that takes its own claim records its revision from the live Keeper snapshot's
 `updated_at` after verifying the claimant, epoch and lease in that snapshot.
+For a run-bound grant, the launcher also verifies the acquiring run against
+Keeper before saving the admission.
 The admission records the epochs the launcher acquired and reserves time to return
-them before its caller's deadline. A foreign placement refuses before acquiring a claim. Cards with a nonempty map of positive `claim_epochs`
-use the existing lane guard and retain responsibility for their leases.
+them before its caller's deadline. A foreign placement refuses before acquiring a claim.
+Cards that supply a legacy claim with a positive `claim_epochs` entry use the
+existing lane guard and retain responsibility for their leases.
 When a queued writer reaches the destination and CPU admission refuses it, the
 child receipt carries the feeder launch's status path. The feeder follows the
 queue's child run ID and can return the reserved start to the item.
@@ -200,7 +203,7 @@ any grants the launcher already took. Any other refusal or an unreadable answer
 refuses, override or not. A request that curl ends before it reads the header
 counts as unanswered as well.
 
-- A launcher that claimed an item itself passes `claim_epochs` (key to epoch) on the
+- A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
   the parent holds it; that claim is never released here.

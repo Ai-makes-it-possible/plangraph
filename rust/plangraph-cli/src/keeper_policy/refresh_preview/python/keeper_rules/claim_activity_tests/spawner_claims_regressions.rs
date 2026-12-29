@@ -617,9 +617,8 @@ fn postgres_spawner_login_reopen_keeps_run_bound_writes_fenced() {
             );
             let mut body = journal_body(FIRST);
             body["key"] = json!("demo:ORPHAN");
-            assert!(send("record_run", body)
-                .unwrap_err()
-                .starts_with("conflict:"));
+            assert_eq!(send("record_run", body).unwrap()["run_id"], FIRST);
+            assert_eq!(fixture.show("demo:ORPHAN")["run_ids"], json!([FIRST]));
         },
     );
 }
@@ -647,6 +646,45 @@ pub(super) fn dissent(epoch: u64, head: &str) -> Value {
 /// Journal fixture accepted by the legacy completion endpoint.
 fn journal_body(run: &str) -> Value {
     json!({"key":KEY,"run":{"run_id":run,"phase":"finished","rc":0}})
+}
+
+/// The holder of a legacy lease can journal with spawner claim issuance disabled.
+#[test]
+fn spawner_login_records_completion_of_a_legacy_claim() {
+    legacy_completion("spawner_login_records_completion_of_a_legacy_claim", false);
+}
+
+/// A legacy lease in review still allows its holder to journal with issuance enabled.
+#[test]
+fn spawner_login_records_completion_of_a_legacy_claim_in_review() {
+    legacy_completion(
+        "spawner_login_records_completion_of_a_legacy_claim_in_review",
+        true,
+    );
+}
+
+/// Restore a claim from before run IDs were stored, then journal through the live route.
+fn legacy_completion(test: &str, issuance: bool) {
+    let Some(py) = super::interpreter_for(module_path!(), test) else {
+        return;
+    };
+    let fixture = Fixture::unbound(&py);
+    super::start_daemon_with_rules_without_serving(
+        &py,
+        &json!({"spawner_claims_enabled":issuance}),
+    );
+    let login = spawner(&fixture);
+    restore_claim(&fixture, &login, None);
+    if issuance {
+        fixture.sql("UPDATE items SET state='in_review' WHERE key='demo:LAMPS'");
+    }
+    let send = |run| write(&fixture, &login, "record_run", journal_body(run));
+    assert_eq!(send(FIRST).unwrap()["phase"], "finished");
+    assert_eq!(fixture.show(KEY)["run_ids"], json!([FIRST]));
+
+    restore_claim(&fixture, &login, Some("unreadable"));
+    assert!(send(SECOND).unwrap_err().starts_with("conflict:"));
+    assert_eq!(fixture.show(KEY)["run_ids"], json!([FIRST]));
 }
 
 /// The spawner holding a run-bound lease can record its completion through Keeper's route.

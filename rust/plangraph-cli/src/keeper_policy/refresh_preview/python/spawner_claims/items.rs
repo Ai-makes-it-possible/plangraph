@@ -78,7 +78,7 @@ unsafe extern "C" fn record_run(original: Raw, args: Raw) -> Raw {
     })
 }
 
-/// Check the holder before duplicate detection and again on the item read in the write transaction.
+/// Check a holder's stored binding before duplicate detection and inside the write transaction.
 unsafe extern "C" fn journal_item(original: Raw, args: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         JOURNAL.with_borrow(|journal| {
@@ -90,10 +90,10 @@ unsafe extern "C" fn journal_item(original: Raw, args: Raw) -> Raw {
                     let Some(binding) = last_claim_binding(py, &args.tuple_at(0)?, &claim)? else {
                         return Ok(None);
                     };
-                    let run = binding
-                        .as_ref()
-                        .and_then(|binding| binding.run_at(claim.epoch));
-                    if run.is_none() || run != journal.run_id.as_deref() {
+                    if binding.is_some_and(|binding| {
+                        let run = binding.run_at(claim.epoch);
+                        run.is_none() || run != journal.run_id.as_deref()
+                    }) {
                         return refused(
                             py,
                             "conflict",

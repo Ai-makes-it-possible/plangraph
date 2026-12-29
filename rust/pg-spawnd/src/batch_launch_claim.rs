@@ -319,7 +319,7 @@ fn start(
     crate::lane_admit::check_starter(starter)?;
     let (claimant, run_bound) = service.keeper_identity(Some(deadline.work))?;
     let finish = |grants: &[Grant]| {
-        let revisions = Services::admission_revisions(items, &claimant, grants, deadline.work)?;
+        let revisions = service.admission_revisions(items, &claimant, grants, deadline.work)?;
         if Instant::now() >= deadline.work {
             return Err("writer admission timed out before saving the Keeper revisions".into());
         }

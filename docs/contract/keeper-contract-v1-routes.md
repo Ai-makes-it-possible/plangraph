@@ -80,9 +80,9 @@ description,done_criteria,note?`). The native full item response includes
 `claim_run_id` when Keeper recorded a readable run binding for the displayed
 claim epoch, including during review. A stored binding that cannot establish
 the run at that epoch is reported as `null`. Legacy claims omit the field.
-For launch admission, a supplied epoch can stand for a legacy claim or for a
-claim bound to the run being started. A different run or an unreadable
-binding stops the start. Errors: `404`.
+A supplied epoch can hand off a legacy claim. A run-bound claim starts through
+its saved admission, which identifies the acquiring run and epoch. A different
+run or an unreadable binding stops the start. Errors: `404`.
 
 ### `GET /v1/blocked`
 Any role. Default text. `fmt=json`: `{key: [unmet dependency keys]}` for open
@@ -410,12 +410,12 @@ unlocked dependents are re-pointed. `400 validation|bad_state`, `409 conflict`.
 ### `POST /v1/record_run`
 Spawner. `{key, run:{run_id, phase:"started"|"finished"[, rc, writer:{model,
 family,source}, seats:[{model,verdict,run_id}]]}}` on a `claimed`/`in_review`
-item. The spawner holding the claim can journal only the run bound to the
-current claim epoch. A different run or a claim held by that spawner without
-a binding at the current epoch returns an audited `409 conflict`, which the
-completion sink treats as final. For callers who do not hold the item, existing
-authorization and journal behavior apply, including for items with legacy
-claims. Legacy claims retain their lease behavior.
+item. When a spawner holds the item and Keeper has a stored run binding, the
+journal must name the bound run at the current epoch. A different run or a
+binding that cannot establish ownership at that epoch returns an audited
+`409 conflict`, which the completion sink treats as final. Existing journal
+authorization applies to legacy claims and to callers who do not hold the item,
+regardless of the issuance setting.
 `200 {key, run_id, phase, writer_model, seat_models, run_ids}` [RecordRun].
 An authorized repeat of the same `(run_id, phase)` returns `{..., duplicate:
 true}` and appends nothing.

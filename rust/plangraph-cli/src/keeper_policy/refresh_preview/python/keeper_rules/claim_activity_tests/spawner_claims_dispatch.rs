@@ -104,6 +104,7 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
         .unwrap();
     let lift_hash = active_lift_hash(fixture);
     let mut before = snapshot(fixture);
+    let edges = read("show")[0]["depends_on"].clone();
 
     let routes = py.module("plangraph.keeper.api_routes").unwrap();
     let writes = routes.attr("WRITE_VERBS").unwrap();
@@ -136,6 +137,9 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
         if stored != before {
             deviations.push(format!("{verb}: item rows or events changed"));
         }
+        if verb == "edit_definition" && read("show")[0]["depends_on"] != edges {
+            deviations.push(format!("{verb}: dependency edges changed"));
+        }
         before = stored;
     }
     assert!(deviations.is_empty(), "{}", deviations.join("\n"));
@@ -145,6 +149,7 @@ fn exercise_dispatch(fixture: &Fixture<'_>) {
 fn active_lift_hash(fixture: &Fixture<'_>) -> String {
     fixture.call("create_items", "router", &[json!([{
         "project":"demo","id":"QUESTION","kind":"question","title":"Fixture question",
+        "operator":true,"wait":"answer",
         "done_criteria":"Answered.","description":"Decision parts:\nLive: no",
         "choices":{"options":[{"id":"yes","label":"Yes","consequence":"The lamps are lifted."},
             {"id":"no","label":"No","consequence":"The lamps stay in place."}],
@@ -239,8 +244,8 @@ fn write_case(
         ),
         "delegate" => (json!({"key":KEY,"worker":"fixture-worker"}), LEASE_ONLY),
         "edit_definition" => (
-            json!({"key":KEY,"fields":{"title":"Fixture edit"}}),
-            "forbidden: not allowed to manage project 'demo'",
+            json!({"key":KEY,"fields":{"depends_on":["demo:QUESTION"]}}),
+            LEASE_ONLY,
         ),
         "fixture_future_write" => (json!({}), "not_found: no write verb 'fixture_future_write'"),
         "feeder_backoff" => (
