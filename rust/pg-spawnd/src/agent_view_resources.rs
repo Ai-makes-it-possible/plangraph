@@ -6,7 +6,7 @@ use pg_worker_core::{
     disk_runtime::{disk_space, DiskSpace},
     host_probe::HostProbe,
     host_profile::HostProfile,
-    settings_receipt::{Reading, Receipt, REGISTRY},
+    settings_receipt::Receipt,
     work_disks,
 };
 use serde_json::{json, Value};
@@ -140,13 +140,12 @@ fn memory(from: &Sources, _: &Early) -> Value {
     let gib = |mb: u64| tenth(mb as f64 / 1024.0);
     let probe = from.probe.as_ref();
     let total = probe.map(|probe| probe.mem_total_mb);
-    let load = from.host.id().zip(floor).map(|(host, floor)| {
-        Receipt::new(
-            REGISTRY,
-            host,
-            chrono::Utc::now().timestamp(),
-            vec![Reading::new(["hosts", host, "caps", "mem_floor_mb"], floor)],
-        )
+    let load = from.host.row.as_ref().and_then(|row| {
+        let registry = &from.host.registry;
+        let own = policy::host_row(registry, registry["self"].as_str()?)?;
+        (own["id"] == row["id"])
+            .then(|| Receipt::registry(row, chrono::Utc::now().timestamp()))
+            .flatten()
     });
     json!({
         "used":probe.map(|p| gib(p.mem_total_mb.saturating_sub(p.mem_available_mb))),

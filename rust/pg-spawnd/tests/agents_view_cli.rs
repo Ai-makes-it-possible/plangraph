@@ -174,7 +174,7 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     put(path, "admission/plangraph/hosts.json", registry(1024));
     put(path, "routing/hosts.json", registry(2048));
     fs::create_dir(path.join("state")).unwrap();
-    fs::write(path.join("words"), "").unwrap();
+    fs::write(path.join("words"), "re:^near$\n").unwrap();
     let run = |flags: &[&str]| {
         let result = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
             .arg("agents-view")
@@ -197,19 +197,46 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
         serde_json::from_slice::<Value>(&result.stdout).unwrap()
     };
     let first = run(&["--local", "--json", "--write"]);
-    assert_eq!(
-        first["hosts"][0]["settings_loads"][0]["values"],
-        json!([{"key":["hosts","near","caps","mem_floor_mb"],"value":"1024"}])
+    assert_eq!(first["hosts"][0]["host"], "[redacted]");
+    let memory = |data: &Value| {
+        data["settings_loads"]["near"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|load| {
+                load["values"][0]["key"] == json!(["hosts", "near", "caps", "mem_floor_mb"])
+            })
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(memory(&first)["values"][0]["value"], 1024);
+    assert!(first["settings_loads"]["near"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|load| {
+            load["values"][0]["key"] == json!(["hosts", "near", "caps", "max_runs"])
+                && load["values"][0]["value"] == 99
+        }));
+    let previous = memory(&first)["at"].clone();
+    put(
+        path,
+        "admission/plangraph/hosts.json",
+        json!({"self":"near","hosts":[{
+            "id":"near","caps":{"max_runs":12}
+        }]}),
     );
-    let previous = &first["hosts"][0]["settings_loads"][0]["at"];
+    let changed = run(&["--local", "--json", "--write"]);
+    assert_eq!(memory(&changed)["at"], previous);
+    assert_eq!(memory(&changed)["stale"], true);
     fs::remove_file(path.join("admission/plangraph/hosts.json")).unwrap();
     let later = run(&["--local", "--json", "--write"]);
     assert_eq!(later["hosts"][0]["readable"], true);
-    assert_eq!(later["hosts"][0]["settings_loads"][0]["at"], *previous);
-    assert_eq!(later["hosts"][0]["settings_loads"][0]["stale"], true);
-    assert!(run(&["--publish"])["hosts"][0]
-        .get("settings_loads")
-        .is_none());
+    assert_eq!(memory(&later)["at"], previous);
+    assert_eq!(memory(&later)["stale"], true);
+    let published = run(&["--publish"]);
+    assert!(!published.to_string().contains("settings_loads"));
+    assert!(!published.to_string().contains("near"));
 }
 
 #[test]

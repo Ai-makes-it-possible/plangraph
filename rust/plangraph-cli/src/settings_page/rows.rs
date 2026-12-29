@@ -4,9 +4,9 @@ use super::{
     list::{Entry, Source},
     read,
     running::{self, Report, Services},
-    UNREPORTED,
+    Registry, UNREPORTED,
 };
-use pg_worker_core::private_words::PrivateWords;
+use pg_worker_core::{private_words::PrivateWords, settings_receipt::registry_host};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -29,6 +29,8 @@ pub(super) struct Row {
     pub(super) answered_at: Option<String>,
     /// The computer whose service said `running`: `in_force` holds for that one.
     pub(super) seen_on: Option<String>,
+    #[serde(skip)]
+    pub(super) registry: bool,
 }
 
 impl Row {
@@ -65,6 +67,7 @@ impl Row {
             reason,
             answered_at: _,
             seen_on,
+            registry: _,
         } = self;
         for text in [id, subject, name, file, hosts, projects] {
             *text = words.mask(text);
@@ -129,12 +132,13 @@ fn filled(template: &str, captured: &[&str]) -> String {
 pub(super) fn row(
     source: &Source,
     entry: &Entry,
-    key: &[String],
-    captured: &[&str],
+    (key, captured): (&[String], &[&str]),
     leaf: Option<&read::Leaf>,
     services: &Services,
     words: &PrivateWords,
+    registry: Option<&Registry>,
 ) -> Row {
+    let from_registry = registry_host(&source.file, key).is_some();
     // Masked before they are put into a text, where an anchored word would not find them.
     let shown: Vec<String> = captured.iter().map(|part| public(words, part)).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
@@ -168,6 +172,7 @@ pub(super) fn row(
         reason: None,
         answered_at: None,
         seen_on: None,
+        registry: from_registry,
     };
     let running = entry.running.clone().unwrap_or_default();
     // Looked up under the name itself; what is shown of it is masked.
@@ -184,9 +189,8 @@ pub(super) fn row(
         row.report(services.env(name, default.as_deref(), entry.presence_only));
     } else if running.places {
         row.report(services.places(host.as_deref().unwrap_or_default()));
-    } else if let Some((mut report, host)) = (!entry.hidden)
-        .then(|| services.loaded(source, key))
-        .flatten()
+    } else if let Some((mut report, host)) =
+        registry.and_then(|registry| registry.answer(&source.file, key))
     {
         if let Ok((value, _)) = &mut report {
             *value = shown_value(value);
@@ -206,7 +210,18 @@ pub(super) fn row(
         };
         row.seen_on = seen.map(|seen| public(words, seen));
     }
-    compare::judge(&mut row, running.systemd.as_deref(), services);
+    if loaded_on.is_some() && !entry.presence_only {
+        if let Some(running) = &row.running {
+            let configured = row.value.as_ref().or(row.default.as_ref());
+            row.in_force = if configured == Some(running) {
+                "yes"
+            } else {
+                "no"
+            };
+        }
+    } else {
+        compare::judge(&mut row, running.systemd.as_deref(), services);
+    }
     row.hide(entry.hidden);
     row
 }
@@ -241,6 +256,7 @@ pub(super) fn unlisted(
         reason: Some(UNREPORTED.into()),
         answered_at: None,
         seen_on: None,
+        registry: false,
     }
 }
 
@@ -262,7 +278,15 @@ pub(super) fn computers(
                 "places" => services.places_of(entry),
                 _ => models(entry, kind == "reviewer_model"),
             };
-            let mut row = row(source, setting, &key, &[host], None, services, words);
+            let mut row = row(
+                source,
+                setting,
+                (&key, &[host]),
+                None,
+                services,
+                words,
+                None,
+            );
             row.reason = None;
             row.report(report);
             row.seen_on = row.running.as_ref().map(|_| public(words, host));
@@ -290,7 +314,7 @@ const RECORD_SOURCES: [&str; 5] = [
 /// The models of the computer's writing or reviewing agents. What the list cannot tell of them
 /// is said beside the models it names, and nothing named with such a gap is no "none".
 fn models(host: &Value, reviewing: bool) -> Report {
-    let at = reached(host)?;
+    let at = running::reached(host)?;
     let Some(agents) = host["agents"].as_array() else {
         return Err(("the computer did not report its agents".into(), Some(at)));
     };
@@ -344,19 +368,5 @@ fn models(host: &Value, reviewing: bool) -> Report {
         (true, false) => Err((gaps.join("; "), Some(at))),
         (false, true) => Ok((named, at)),
         (false, false) => Ok((format!("{named}; {}", gaps.join("; ")), at)),
-    }
-}
-
-/// When the list last heard of a computer, or why it does not reach it.
-fn reached(host: &Value) -> Result<String, (String, Option<String>)> {
-    let collected = host["collected_at"].as_str();
-    match collected {
-        Some(at) if host["readable"] == true && host["stale"] != true => Ok(at.into()),
-        _ => Err((
-            "the spawner's agent list does not reach this computer".into(),
-            collected
-                .or(host["last_contact_at"].as_str())
-                .map(str::to_owned),
-        )),
     }
 }

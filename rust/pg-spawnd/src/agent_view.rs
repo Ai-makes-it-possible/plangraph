@@ -3,12 +3,11 @@ use super::agent_view_journal::summary;
 #[cfg(test)]
 use super::agent_view_liveness::{Roster, Source};
 use super::agent_view_projection::{complete, mark_stale, project_view};
-use super::agent_view_remote::{
-    carry, configured_hosts, keep_hosts, local_run_hosts, registry_loads, Computer,
-};
+use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 #[cfg(test)]
 use inventory::Inventory;
 use pg_worker_core::resource_history::{self, Frame};
+use pg_worker_core::settings_receipt::{self, Receipt, FIELD};
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -170,6 +169,18 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let words = scrub_words(&home);
     let stored = home.join(".local/state/plangraph/agents-view.json");
     let mut data = json!({"generated_at":started,"hosts":hosts});
+    let current: Vec<_> = data["hosts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|host| {
+            host[FIELD]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|load| Receipt::decode(load, load["host"].as_str()?))
+        })
+        .collect();
     super::agent_view_projection::mask_words(&mut data, &words);
     let frame = seen
         .contains("--write")
@@ -185,18 +196,16 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let mut projected = project_view(&data);
     super::agent_view_projection::mask_words(&mut projected, &words);
     complete(&mut projected);
-    registry_loads(&mut data, &previous);
-    for (host, private) in projected["hosts"]
-        .as_array_mut()
+    let old = seen
+        .contains("--write")
+        .then_some(&previous)
         .into_iter()
-        .flatten()
-        .zip(data["hosts"].as_array().into_iter().flatten())
-    {
-        if host["host"] == private["host"] && private["settings_loads"].is_array() {
-            host["settings_loads"] = private["settings_loads"].clone();
-        }
+        .flat_map(settings_receipt::inventory);
+    let loads = settings_receipt::history(old, current);
+    if !loads.is_empty() {
+        projected[FIELD] = json!(loads);
     }
-    let data = projected;
+    let mut data = projected;
     if seen.contains("--write") {
         fs::create_dir_all(home.join(".local/state/plangraph")).map_err(|e| e.to_string())?;
         pg_worker_core::run::record_io::atomic_write_private(&stored, data.to_string().as_bytes())
@@ -211,6 +220,11 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                 );
             }
         }
+    }
+    if !(seen.contains("--local") && seen.contains("--json")) {
+        data.as_object_mut()
+            .expect("projected inventory")
+            .remove(FIELD);
     }
     writeln!(
         out,

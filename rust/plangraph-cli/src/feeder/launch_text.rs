@@ -12,9 +12,7 @@ pub(super) fn writer_model() -> &'static str {
             "/../../catalog/ai-registry.json"
         )))
         .expect("shipped route catalog is valid JSON");
-        pg_worker_core::settings_receipt::MODEL_KEY
-            .into_iter()
-            .fold(&catalog, |value, key| &value[key])
+        catalog["providers"]["cx"]["model_policy"]["current"]
             .as_str()
             .expect("shipped catalog names the current Codex model")
             .to_owned()

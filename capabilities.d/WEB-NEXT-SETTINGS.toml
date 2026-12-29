@@ -1,5 +1,5 @@
 ["plangraph settings-export"]
 documentation = "docs/settings-page.md#settingsjson"
 
-["plangraph settings-export configuration load reports"]
-documentation = "docs/settings-page.md#load-reports"
+["plangraph settings-export computer registry load reports"]
+documentation = "docs/settings-page.md#registry-load-reports"

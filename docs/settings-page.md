@@ -45,8 +45,8 @@ plangraph settings-export --tree DIR --out FILE [--agents FILE]
 ```
 
 `DIR` is a checkout and `FILE` is the output document. Pass the private
-`agents-view.json` to `--agents` to include registry receipts, or the output of
-`pg-spawnd agents-view --publish` to include only the public agent data.
+`agents-view.json` to `--agents` to include registry readings, or pass the output of
+`pg-spawnd agents-view --publish` to include only public agent data.
 
 ## Private words
 
@@ -93,7 +93,7 @@ A running value comes only from a report of a running service:
 
 | Report | Settings |
 | --- | --- |
-| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick | batch size, writer limits, start gates, the computer's feeder setting |
+| the feeder's newest tick with `limits`, from its event log or the shadow record of the scheduled dry tick, no older than `feeder_stale_seconds` | batch size, writer limits, start gates, the computer's feeder setting |
 | the published agent list | writer places per computer, models writing and reviewing now |
 | `systemctl --user show` | timer spans and service time limits |
 | the publisher's environment | the publication's own settings |
@@ -123,25 +123,14 @@ The reader login table in `owner-web.toml` is private. The sign-out address is h
 Telemetry reads its source configuration from the collector's `throughput.env` and
 reports source availability on its charts.
 
-## Load reports
+## Registry load reports
 
-The publisher reads registry receipts from the private agent inventory. It removes from the
-public inventory any receipt field returned by the collector. The verified export's
-`configuration/settings-page.toml` controls which settings values appear in the new
-`settings.json`, including hidden keys and keys shown only as set or unset. Publication
-leaves agent inventories of earlier releases in place.
+The resource collector reads each computer's numeric limits from its own admission registry.
+It reports unsigned whole numbers for the caps, session memory, and warm-up limits the
+registry contains. The publisher takes those readings from the private agent inventory and
+uses the verified export's catalogue to determine which rows and values to show. It masks
+computer names before writing Settings. The public agent inventory omits the private readings.
 
-The resource collector reports the memory floor from the admission registry it used to
-calculate the computer's memory allowance. Its routing registry cannot answer for that floor.
-Each host answers for its own registered row. When it stops reporting its registry,
-Settings shows Unknown and keeps the last answer time, even if the host still lists agents.
-
-The feeder records its loaded policy, the model it reads from its compiled catalogue,
-and the writer ceiling and pool limit from its local profile when present. The freshness
-bound is at least `feeder_stale_seconds` and includes the effective active or inactive
-interval of the installed timer when the user service manager reports one. A missing
-setting on a newer load keeps the time of the last reading of that key.
-
-An applied lane cleanup sweep records its branch protection list and per-run delete
-limit from the site configuration it uses. The branch list is hidden by the catalogue.
-The receipt is current for two days, allowing the daily sweep time to run again.
+A receipt can give Settings a row even when the publisher's copy of the registry omits that
+key or computer. When a computer stops reporting a key, Settings shows Unknown and keeps the
+time that computer last reported that key.

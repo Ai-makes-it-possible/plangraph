@@ -1,0 +1,215 @@
+//! Computer registry readings from the private inventory.
+use super::running::{stamp, Report};
+use chrono::{DateTime, Utc};
+use pg_worker_core::settings_receipt::{inventory, registry_host, FIELD};
+use serde_json::Value;
+use std::collections::BTreeMap;
+
+pub(super) struct Registry {
+    answers: BTreeMap<Vec<String>, (u64, i64, bool)>,
+    now: i64,
+    stale_after: i64,
+}
+
+impl Registry {
+    pub(super) fn read(bytes: Option<&[u8]>, now: DateTime<Utc>, stale_after: i64) -> Self {
+        let now = now.timestamp();
+        let mut answers = BTreeMap::new();
+        if let Some(data) = bytes.and_then(|bytes| serde_json::from_slice(bytes).ok()) {
+            for load in inventory(&data).filter(|load| load.at <= now) {
+                for reading in load.values {
+                    let answer = answers.entry(reading.key).or_insert((0, 0, true));
+                    if (load.at, !load.stale) >= (answer.1, !answer.2) {
+                        *answer = (reading.value, load.at, load.stale);
+                    }
+                }
+            }
+        }
+        Self {
+            answers,
+            now,
+            stale_after,
+        }
+    }
+
+    pub(super) fn keys(&self) -> impl Iterator<Item = &[String]> {
+        self.answers.keys().map(Vec::as_slice)
+    }
+
+    pub(super) fn answer<'a>(&self, file: &str, key: &'a [String]) -> Option<(Report, &'a str)> {
+        let host = registry_host(file, key)?;
+        let &(value, at, stale) = self.answers.get(key)?;
+        let time = stamp(DateTime::from_timestamp(at, 0)?);
+        let report = if stale || self.now - at > self.stale_after {
+            Err((
+                "the computer's last registry answer is stale".into(),
+                Some(time),
+            ))
+        } else {
+            Ok((value.to_string(), time))
+        };
+        Some((report, host))
+    }
+}
+
+/// Keep receipt fields out of the public payload even if an installed collector returns them.
+pub(crate) fn strip_inventory(data: &mut Value) -> bool {
+    match data {
+        Value::Object(fields) => {
+            let mut changed = fields.remove(FIELD).is_some();
+            for value in fields.values_mut() {
+                changed |= strip_inventory(value);
+            }
+            changed
+        }
+        Value::Array(rows) => {
+            let mut changed = false;
+            for row in rows {
+                changed |= strip_inventory(row);
+            }
+            changed
+        }
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings_page::tests::{now, row, Fixture};
+    use pg_worker_core::settings_receipt::{history, Receipt};
+    use serde_json::json;
+
+    const LIST: &str = r#"
+schema = 1
+[[source]]
+file = "hosts.json"
+format = "json"
+installed = ".config/plangraph/hosts.json"
+hosts = "{1}"
+projects = "all"
+setting = [
+    { key = "hosts.*.caps.mem_floor_mb", subject = "Limits", name = "Memory on {1}" },
+    { key = "hosts.*.caps.max_runs", subject = "Limits", name = "Runs on {1}" },
+]
+"#;
+
+    fn load(host: &str, caps: Value, seconds_ago: i64) -> Receipt {
+        Receipt::registry(
+            &json!({"id":host,"caps":caps}),
+            now().timestamp() - seconds_ago,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_peer_cannot_answer_and_an_omitted_key_keeps_its_own_time() {
+        let mut fixture = Fixture::new(LIST);
+        let path = ".config/plangraph/hosts.json";
+        fixture.home(
+            path,
+            r#"{"hosts":[{"id":"near","caps":{"mem_floor_mb":800}}]}"#,
+        );
+        let before = load("near", json!({"mem_floor_mb":800}), 30);
+        let id = "hosts.json#hosts.near.caps.mem_floor_mb";
+        fixture.agents = Some(
+            json!({FIELD:history([], [before.clone()])})
+                .to_string()
+                .into_bytes(),
+        );
+        let first = fixture.document();
+        assert_eq!(row(&first, id)["in_force"], "yes");
+
+        fixture.home(path, r#"{"hosts":[]}"#);
+        let current = [
+            load("near", json!({"max_runs":8}), 10),
+            load("far", json!({"mem_floor_mb":900}), 5),
+        ];
+        fixture.agents = Some(
+            json!({FIELD:history([before], current)})
+                .to_string()
+                .into_bytes(),
+        );
+        let document = fixture.document();
+        let silent = row(&document, id);
+        assert_eq!(silent["in_force"], "unknown");
+        assert!(silent["value"].is_null() && silent["running"].is_null());
+        assert_eq!(silent["answered_at"], row(&first, id)["answered_at"]);
+        assert_eq!(
+            row(&document, "hosts.json#hosts.far.caps.mem_floor_mb")["running"],
+            "900"
+        );
+        assert_eq!(
+            row(&document, "hosts.json#hosts.near.caps.max_runs")["running"],
+            "8"
+        );
+
+        fixture.home(path, "{");
+        let unreadable = fixture.document();
+        assert_eq!(row(&unreadable, id), silent);
+        assert_eq!(unreadable["faults"].as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn masked_rows_keep_their_own_time_after_the_file_order_changes() {
+        let mut fixture = Fixture::new(LIST);
+        fixture.home(".config/plangraph/scrub-words.txt", "near\nfar\n");
+        let path = ".config/plangraph/hosts.json";
+        let write_registry = |fixture: &Fixture, hosts: [&str; 2]| {
+            fixture.home(
+                path,
+                &json!({"hosts":hosts.map(|id| json!({"id":id,"caps":{"mem_floor_mb":700}}))})
+                    .to_string(),
+            );
+        };
+        write_registry(&fixture, ["near", "far"]);
+        let first = [
+            load("near", json!({"mem_floor_mb":701}), 12),
+            load("far", json!({"mem_floor_mb":702}), 34),
+        ];
+        fixture.agents = Some(
+            json!({FIELD:history([], first.clone())})
+                .to_string()
+                .into_bytes(),
+        );
+        let before = fixture.document();
+        fixture.previous = Some(before.to_string().into_bytes());
+
+        write_registry(&fixture, ["far", "near"]);
+        fixture.agents = Some(json!({FIELD:history(first, [])}).to_string().into_bytes());
+        let after = fixture.document();
+        let id = "hosts.json#hosts.[redacted].caps.mem_floor_mb";
+        let second = format!("{id} (2)");
+        assert_eq!(row(&before, id)["running"], "701");
+        assert_eq!(
+            row(&after, id)["answered_at"],
+            row(&before, &second)["answered_at"]
+        );
+        assert_eq!(
+            row(&after, &second)["answered_at"],
+            row(&before, id)["answered_at"]
+        );
+        assert!(row(&after, id)["running"].is_null());
+        assert!(!after.to_string().contains("near") && !after.to_string().contains("far"));
+
+        fixture.agents = None;
+        assert!(row(&fixture.document(), id)["answered_at"].is_null());
+    }
+
+    #[test]
+    fn private_inventory_takes_only_its_own_registry_readings() {
+        let near = load("near", json!({"mem_floor_mb":800}), 30);
+        let far = load("far", json!({"mem_floor_mb":900}), 20);
+        let mut wrong = json!(near);
+        wrong["file"] = "deploy/feeder/policy.toml".into();
+        let mut invalid = json!(near);
+        invalid["values"][0]["value"] = json!("private text");
+        let mut data = json!({FIELD:{"near":[far, wrong, invalid, near]},
+            "extra":{FIELD:{"far":[far]}}});
+        let receipts: Vec<_> = inventory(&data).collect();
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].host, "near");
+        assert!(strip_inventory(&mut data));
+        assert!(!data.to_string().contains(FIELD));
+    }
+}

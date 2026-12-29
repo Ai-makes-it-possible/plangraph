@@ -19,12 +19,11 @@ setting = [{{ key = "hosts.*.caps.mem_floor_mb", subject = "Memory", name = "Flo
         )
     };
     let list = "private/render-tree/configuration/settings-page.toml";
-    let receipt = serde_json::json!({"hosts":[{
-        "host":"near","settings_loads":[{
+    let receipt = serde_json::json!({"hosts":[{"host":"near"}],"settings_loads":{"near":[{
             "file":"hosts.json","host":"near","at":chrono::Utc::now().timestamp(),
-            "values":[{"key":["hosts","near","caps","mem_floor_mb"],"value":"7259"}]
+            "values":[{"key":["hosts","near","caps","mem_floor_mb"],"value":7259}]
         }]
-    }]});
+    }});
     let private = "home/.local/state/plangraph/agents-view.json";
     site.write(private, &receipt.to_string());
     site.write(
@@ -36,6 +35,10 @@ setting = [{{ key = "hosts.*.caps.mem_floor_mb", subject = "Memory", name = "Flo
     assert_eq!(site.publish("one"), 0);
     let earlier = fs::canonicalize(site.cfg.out.join("site/current")).unwrap();
     let agents = site.served("agents.json").unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&agents).unwrap(),
+        serde_json::json!({"hosts":[{"host":"near"}]})
+    );
     assert!(!agents.contains("settings_loads"));
     assert!(!agents.contains("7259"));
     assert!(site

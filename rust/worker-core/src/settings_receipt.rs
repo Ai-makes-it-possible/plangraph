@@ -1,15 +1,11 @@
-//! Private evidence from the setting's actual reader.
+//! Private evidence from the computer registry reader.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const REGISTRY: &str = "hosts.json";
-pub const POLICY: &str = "deploy/feeder/policy.toml";
-pub const MODEL: &str = "catalog/ai-registry.json";
-pub const PROFILE: &str = "configuration/hosts/example-host.toml";
-pub const SITE: &str = "examples/site.toml.example";
-pub const MODEL_KEY: [&str; 4] = ["providers", "cx", "model_policy", "current"];
-pub const CLEANUP_RECEIPT: &str = ".local/state/plangraph/lane-cleanup-settings.json";
+pub const FIELD: &str = "settings_loads";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -26,91 +22,155 @@ pub struct Receipt {
 #[serde(deny_unknown_fields)]
 pub struct Reading {
     pub key: Vec<String>,
-    pub value: String,
+    pub value: u64,
 }
 
-impl Reading {
-    pub fn new<const N: usize>(key: [&str; N], value: impl ToString) -> Self {
-        Self {
-            key: key.map(str::to_owned).into(),
-            value: value.to_string(),
-        }
-    }
+/// The relative paths of numeric limits read from a host's registry row.
+const LIMITS: &[&[&str]] = &[
+    &["caps", "max_runs"],
+    &["caps", "max_writers"],
+    &["caps", "max_seats"],
+    &["caps", "max_sessions"],
+    &["caps", "mem_floor_mb"],
+    &["session_mb"],
+    &["warmup", "warmup_s"],
+    &["warmup", "ramp_mb", "implement"],
+    &["warmup", "ramp_mb", "review"],
+    &["warmup", "ramp_mb", "research"],
+    &["warmup", "ramp_mb", "orchestrate"],
+    &["warmup", "ramp_mb", "session"],
+];
+
+pub fn registry_host<'a>(file: &str, key: &'a [String]) -> Option<&'a str> {
+    let [table, host, limit @ ..] = key else {
+        return None;
+    };
+    (file == REGISTRY && table == "hosts" && LIMITS.iter().any(|parts| limit == *parts))
+        .then_some(host.as_str())
 }
 
 impl Receipt {
-    pub fn new(file: &str, host: &str, at: i64, values: Vec<Reading>) -> Self {
-        Self {
-            file: file.into(),
+    pub fn registry(row: &Value, at: i64) -> Option<Self> {
+        let host = row["id"].as_str()?;
+        let values: Vec<_> = LIMITS
+            .iter()
+            .filter_map(|path| {
+                let value = path
+                    .iter()
+                    .try_fold(row, |node, part| node.get(*part))?
+                    .as_u64()?;
+                let key = ["hosts", host]
+                    .iter()
+                    .chain(path.iter())
+                    .map(|part| (*part).into())
+                    .collect();
+                Some(Reading { key, value })
+            })
+            .collect();
+        (!values.is_empty()).then(|| Self {
+            file: REGISTRY.into(),
             host: host.into(),
             at,
             stale: false,
             values,
-        }
+        })
     }
 
-    /// A receipt is evidence only when the transport names the same computer and reader.
-    pub fn from_row(row: &Value, files: &[&str]) -> Vec<Self> {
-        let Some(host) = row["host"]
-            .as_str()
-            .filter(|host| crate::fleet_series::valid_host(host))
-        else {
-            return Vec::new();
-        };
-        row["settings_loads"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|value| Self::decode(value, host, files))
-            .collect()
-    }
-
-    pub fn decode(value: &Value, host: &str, files: &[&str]) -> Option<Self> {
+    /// A receipt is evidence only when its private envelope names the same computer.
+    pub fn decode(value: &Value, host: &str) -> Option<Self> {
         let mut receipt: Self = serde_json::from_value(value.clone()).ok()?;
         if !crate::fleet_series::valid_host(host)
             || receipt.host != host
             || receipt.at <= 0
-            || !files.contains(&receipt.file.as_str())
+            || receipt.file != REGISTRY
         {
             return None;
         }
-        // These checks describe what the producers apply. Export privacy is evaluated separately.
-        let current_places = receipt
+        receipt
             .values
-            .iter()
-            .any(|reading| reading.key == ["writer_places"]);
-        receipt.values.retain(|reading| match receipt.file.as_str() {
-            REGISTRY => reading.key == ["hosts", host, "caps", "mem_floor_mb"],
-            MODEL => reading.key == MODEL_KEY,
-            PROFILE => reading.key == ["pool_slots"]
-                || reading.key == [if current_places { "writer_places" } else { "max_writers" }],
-            SITE => reading.key == ["lane_cleanup", "max_deletes"]
-                || reading.key == ["lane_cleanup", "protected_branches"],
-            POLICY => !matches!(reading.key.as_slice(), [table, id] if table == "max_writers" && id != host),
-            _ => false,
-        });
-        Some(receipt)
+            .retain(|reading| registry_host(&receipt.file, &reading.key) == Some(host));
+        (!receipt.values.is_empty()).then_some(receipt)
     }
 }
 
+/// Read the private envelope independently of the masked agent rows.
+pub fn inventory(data: &Value) -> impl Iterator<Item = Receipt> + '_ {
+    data[FIELD]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .flat_map(|(host, loads)| {
+            loads
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|value| Receipt::decode(value, host))
+        })
+}
+
+/// Retain one answer per source, computer and key, and mark unanswered keys stale.
+pub fn history(
+    previous: impl IntoIterator<Item = Receipt>,
+    current: impl IntoIterator<Item = Receipt>,
+) -> BTreeMap<String, Vec<Receipt>> {
+    let old = previous.into_iter().map(|mut load| {
+        load.stale = true;
+        load
+    });
+    let mut readings = BTreeMap::new();
+    for mut load in old.chain(current) {
+        for reading in std::mem::take(&mut load.values) {
+            let key = (load.file.clone(), load.host.clone(), reading.key.clone());
+            let answer = readings.entry(key).or_insert_with(|| load.clone());
+            if answer.values.is_empty() || load.at >= answer.at {
+                *answer = Receipt {
+                    values: vec![reading],
+                    ..load.clone()
+                };
+            }
+        }
+    }
+    let mut hosts = BTreeMap::<String, Vec<Receipt>>::new();
+    for answer in readings.into_values() {
+        hosts.entry(answer.host.clone()).or_default().push(answer);
+    }
+    hosts
+}
+
 #[cfg(test)]
-#[test]
-fn settings_receipt_registry_scope_rejects_peers_and_unused_caps() {
-    let registry = Receipt::new(
-        REGISTRY,
-        "near",
-        20,
-        vec![
-            Reading::new(["hosts", "near", "caps", "mem_floor_mb"], 512),
-            Reading::new(["hosts", "far", "caps", "mem_floor_mb"], 1024),
-            Reading::new(["hosts", "near", "caps", "max_writers"], 4),
-        ],
-    );
-    let mut encoded = serde_json::to_value(registry).unwrap();
-    let own = Receipt::decode(&encoded, "near", &[REGISTRY]).unwrap();
-    assert_eq!(own.values.len(), 1);
-    assert_eq!(own.values[0].value, "512");
-    assert!(Receipt::decode(&encoded, "far", &[REGISTRY]).is_none());
-    encoded["interval_seconds"] = 300.into();
-    assert!(Receipt::decode(&encoded, "near", &[REGISTRY]).is_none());
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn settings_receipt_registry_scope_rejects_peers_and_unused_caps() {
+        let mut encoded = json!({"file":"hosts.json","host":"near","at":20,"values":[
+            {"key":["hosts","near","caps","mem_floor_mb"],"value":512},
+            {"key":["hosts","far","caps","mem_floor_mb"],"value":1024},
+            {"key":["hosts","near","caps","arbitrary"],"value":4}
+        ]});
+        let own = Receipt::decode(&encoded, "near").unwrap();
+        assert_eq!(own.values.len(), 1);
+        assert_eq!(own.values[0].value, 512);
+        assert!(Receipt::decode(&encoded, "far").is_none());
+        encoded["interval_seconds"] = 300.into();
+        assert!(Receipt::decode(&encoded, "near").is_none());
+    }
+
+    #[test]
+    fn settings_receipt_only_decodes_unsigned_integer_values() {
+        for invalid in [
+            json!("private text"),
+            json!("512"),
+            json!(-1),
+            json!(1.0),
+            json!(true),
+            Value::Null,
+        ] {
+            let encoded = json!({"file":"hosts.json","host":"near","at":20,"values":[
+                {"key":["hosts","near","caps","mem_floor_mb"],"value":invalid}
+            ]});
+            assert!(Receipt::decode(&encoded, "near").is_none(), "{encoded}");
+        }
+    }
 }

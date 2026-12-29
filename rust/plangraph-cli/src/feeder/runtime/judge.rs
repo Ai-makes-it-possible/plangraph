@@ -131,7 +131,6 @@ pub(in crate::feeder) struct Judged {
     /// The free CPU, memory and disk a start is decided on.
     pub(in crate::feeder) resources: Value,
     pub(super) measurement: Option<Value>,
-    pub(super) profile: Option<pg_worker_core::settings_receipt::Receipt>,
     pub(super) open_pulls: Option<Value>,
     pub(super) backlog: backlog::Backlog,
     pub(super) best_fresh: Option<f64>,
@@ -252,17 +251,20 @@ pub(in crate::feeder) fn judge(
         setting.cap_writers(policy, &facts.host, runs);
     }
     let resources = live::resources(&facts, observed.measured.map(|measured| measured.cpu));
-    let (measurement, profile) = if let Some(measured) = observed.measured {
+    let measurement = if let Some(measured) = observed.measured {
         let free_ram_bytes = facts.free_ram_bytes;
-        let (limits, profile) = capacity::live_limits(&o.repo, &facts.host, policy, runs)?;
+        let limits = capacity::live_limits(&o.repo, &facts.host, policy, runs)?;
         let budget = capacity::apply(&mut facts, policy, measured.cpu, limits)?;
-        let measurement = capacity_line(&facts, free_ram_bytes, policy, measured, &budget, limits);
-        let profile = profile
-            .filter(|_| !o.dry || o.record_shadow)
-            .map(|profile| super::reads::profile_load(&profile, now));
-        (Some(measurement), profile)
+        Some(capacity_line(
+            &facts,
+            free_ram_bytes,
+            policy,
+            measured,
+            &budget,
+            limits,
+        ))
     } else {
-        (None, None)
+        None
     };
     let mut reasons = refusals(&facts, policy, None);
     // A computer without a recent success runs one writer, a parked one counted too.
@@ -350,7 +352,6 @@ pub(in crate::feeder) fn judge(
         configured_cap,
         resources,
         measurement,
-        profile,
         open_pulls,
         backlog,
         best_fresh,

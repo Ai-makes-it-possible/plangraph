@@ -2,8 +2,9 @@
 //! of running it.
 use super::agent_view_journal::keep;
 use super::agent_view_projection::unavailable;
-use super::agent_view_remote::{dated, quote, response};
+use super::agent_view_remote::{dated, quote, response_with_registry};
 use pg_worker_core::host_command::{self, wsl_exec};
+use pg_worker_core::hosts::HostRegistry;
 use serde_json::{json, Value};
 use std::{
     io::{self, Read, Write},
@@ -75,6 +76,7 @@ pub(super) fn ask(
     ssh: &str,
     config: &Value,
     timeout: Duration,
+    registry: Option<&HostRegistry>,
 ) -> (Value, Note, Duration) {
     let start = Instant::now();
     let failed = |reason, event: &str, text: String| {
@@ -129,7 +131,7 @@ pub(super) fn ask(
                     return (unavailable(host, reason), note, ran);
                 }
                 let answer = match rx.recv_timeout(timeout.saturating_sub(start.elapsed())) {
-                    Ok((Ok(_), bytes)) => dated(response(host, &bytes)),
+                    Ok((Ok(_), bytes)) => dated(response_with_registry(host, &bytes, registry)),
                     _ => unavailable(host, "timeout"),
                 };
                 return (answer, None, ran);

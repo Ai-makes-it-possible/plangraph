@@ -101,7 +101,7 @@ state_files = ["~/work/*/STATE.md"]                   # `*` matches any run of c
 | `plangraph keeper --as ROLE ARGS...` | `paths.checkout`, `keeper.*` | one `pgk-<role>.sh` wrapper per principal |
 | `plangraph resume-digest --role ROLE [--card F] [--tree D]... [--since T] [--job D]` | `paths.keeper_snapshot`, `resume.*` | Keeper, Git and open oversight findings |
 | `plangraph doctor site [--limit N]` | `paths.checkout`, `site_check.*` | nothing: the gate that keeps site directories script-free |
-| `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches. A sweep with `--apply` records the settings it uses for [Settings](settings-page.md#load-reports). |
+| `plangraph lane-cleanup` ([branch lifetime](lane-lifetime.md)) | `lane_cleanup.*`, `land_app.*` | hand deletion of finished branches |
 | `plangraph runner waiting` ([CI jobs no runner takes](ci-waiting.md)) | `ci_waiting.owners` | reading the queued runs of each repository by hand |
 | `plangraph oversight run --check sessions.waiting` ([sessions waiting](operations/oversight-inbox.md#sessions-waiting)) | `projects.*`, `sessions_waiting.state_files` | looking by hand for a project that stands still |
 

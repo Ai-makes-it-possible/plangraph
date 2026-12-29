@@ -35,11 +35,12 @@ The batch brief. Decisions taken by the writer:
 
 `pg-spawnd agents-view` owns `~/.local/state/plangraph/agents-view.json`. The previous file is the only store of last good rows. `age_s` of a kept row is its age at `collected_at`. `stale` is true when `collected_at` is older than 900 seconds or the host configuration is broken, recomputed at publication.
 
-The private inventory can also carry a host's admission registry receipt for the memory
-floor used by resource measurement. It keeps the last receipt when that registry cannot be
-read again, independently of the agent rows. Only the host named in the receipt can supply
-it. `agents-view --publish` projects the public schema, leaving receipt fields for the
-[Settings publisher](../settings-page.md#load-reports).
+The resource collector sends admission registry readings with its agent inventory. For SSH
+collection, the trusted host registry resolves the configured and reported names to one
+computer before the publisher accepts its readings. The private inventory keeps the last
+answer for each computer and numeric registry key, independently of the agent rows.
+`agents-view --publish` projects the public agent schema. The
+[Settings publisher](../settings-page.md#registry-load-reports) uses the private readings.
 
 ## Call paths
 

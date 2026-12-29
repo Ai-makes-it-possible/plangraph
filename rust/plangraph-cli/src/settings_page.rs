@@ -4,7 +4,10 @@ use chrono::{DateTime, Utc};
 use computer::Computer;
 use list::{Format, List, Source};
 use pg_worker_core::private_words::PrivateWords;
-use pg_worker_core::settings_receipt::Receipt;
+use pg_worker_core::settings_receipt::REGISTRY;
+use previous::{lost, previous_rows, remember};
+use registry::Registry;
+use rows::{computers, public, row, unlisted, Row};
 use running::Services;
 use serde_json::{json, Value};
 use std::{
@@ -20,15 +23,13 @@ mod computer;
 mod defaults;
 mod hide;
 pub(crate) mod list;
-mod loaded;
 mod previous;
 mod read;
+mod registry;
 mod rows;
 mod running;
 pub use command::run;
-pub(crate) use loaded::strip_inventory;
-use previous::{lost, previous_rows, remember};
-use rows::{computers, public, row, unlisted, Row};
+pub(crate) use registry::strip_inventory;
 
 const UNREPORTED: &str = "no running service reports this value";
 const UNMASKED: &str = "the private word list cannot be read";
@@ -57,39 +58,12 @@ pub fn words(env: &BTreeMap<String, String>) -> Option<PrivateWords> {
     PrivateWords::read(&PrivateWords::path(named, home, get("XDG_CONFIG_HOME"))?)
 }
 
-pub(crate) fn receipt_host(env: &BTreeMap<String, String>) -> Option<String> {
-    let computer = Computer::read(env);
-    let host = computer.shown();
-    pg_worker_core::fleet_series::valid_host(host).then(|| host.to_owned())
-}
-
-/// Keep the settings of the policy file the tick loaded, scoped to the tick's own host.
-pub(crate) fn feeder_policy_values(
-    text: &str,
-    host: &str,
-) -> Vec<pg_worker_core::settings_receipt::Reading> {
-    read::toml_leaves(text)
-        .into_iter()
-        .flatten()
-        .filter(|leaf| !matches!(leaf.key.as_slice(), [table, id] if table == "max_writers" && id != host))
-        .map(|leaf| pg_worker_core::settings_receipt::Reading { key: leaf.key, value: leaf.value })
-        .collect()
-}
-
 /// The document, or `None` where the tree has no list.
 pub fn document(inputs: &Inputs) -> Option<Value> {
-    let loads = inventory_loads(inputs.agents);
-    document_with_loads(inputs, loads)
+    document_with_inventory(inputs, inputs.agents)
 }
 
-fn inventory_loads(bytes: Option<&[u8]>) -> Vec<Receipt> {
-    bytes
-        .and_then(|bytes| serde_json::from_slice(bytes).ok())
-        .map(|mut data| loaded::take_inventory(&mut data))
-        .unwrap_or_default()
-}
-
-fn document_with_loads(inputs: &Inputs, loads: Vec<Receipt>) -> Option<Value> {
+fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) -> Option<Value> {
     let list = match List::load(inputs.tree) {
         Ok(list) => list?,
         Err(fault) => {
@@ -106,10 +80,11 @@ fn document_with_loads(inputs: &Inputs, loads: Vec<Receipt>) -> Option<Value> {
         computer.shown().to_owned(),
         inputs.agents,
         inputs.now,
-        &list,
+        list.feeder_stale_seconds,
+        list.agents_stale_seconds,
         names,
-        loads,
     );
+    let registry = Registry::read(private_inventory, inputs.now, list.agents_stale_seconds);
     let previous = previous_rows(inputs.previous);
     let mut rows = Vec::new();
     let mut faults = BTreeSet::new();
@@ -122,8 +97,9 @@ fn document_with_loads(inputs: &Inputs, loads: Vec<Receipt>) -> Option<Value> {
                 let reason = "no agent list was published";
                 lost(&previous, source, reason, inputs.words, &mut rows);
             }
-        } else if file_rows(source, inputs, &computer, &services, &mut rows).is_none() {
+        } else if file_rows(source, inputs, &computer, &services, &registry, &mut rows).is_none() {
             faults.insert(format!("{}: could not be read", source.shown()));
+            report_only_rows(source, inputs, &services, &registry, None, &mut rows);
             let reason = "the file could not be read";
             lost(&previous, source, reason, inputs.words, &mut rows);
         }
@@ -174,6 +150,7 @@ fn file_rows(
     inputs: &Inputs,
     computer: &Computer,
     services: &Services,
+    registry: &Registry,
     rows: &mut Vec<Row>,
 ) -> Option<()> {
     let leaves = match location(source, inputs, computer).map(fs::read_to_string) {
@@ -200,11 +177,11 @@ fn file_rows(
             rows.push(row(
                 source,
                 entry,
-                key,
-                &captured,
+                (key, &captured),
                 Some(leaf),
                 services,
                 words,
+                Some(registry),
             ));
         }
     }
@@ -213,9 +190,18 @@ fn file_rows(
         let key: Vec<String> = entry.key.split('.').map(str::to_owned).collect();
         let named = entry.not_a_setting.is_none() && !entry.key.contains('*');
         if named && !leaves.iter().any(|leaf| leaf.key == key) {
-            rows.push(row(source, entry, &key, &[], None, services, inputs.words));
+            rows.push(row(
+                source,
+                entry,
+                (&key, &[]),
+                None,
+                services,
+                inputs.words,
+                Some(registry),
+            ));
         }
     }
+    report_only_rows(source, inputs, services, registry, Some(&leaves), rows);
     Some(())
 }
 
@@ -237,7 +223,7 @@ pub(crate) fn published(
         };
     };
     let previous = fs::read(out.join("site/current").join(NAME)).ok();
-    let document = document_with_loads(
+    let document = document_with_inventory(
         &Inputs {
             tree,
             env,
@@ -246,7 +232,7 @@ pub(crate) fn published(
             now: Utc::now(),
             words: &words,
         },
-        inventory_loads(private_inventory),
+        private_inventory,
     );
     Ok(document.map(|document| document.to_string().into_bytes()))
 }
@@ -287,3 +273,43 @@ fn withdraw(out: &Path) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests;
+
+/// Include catalogued registry answers even when the publisher's file has lost their keys.
+fn report_only_rows(
+    source: &Source,
+    inputs: &Inputs,
+    services: &Services,
+    registry: &Registry,
+    leaves: Option<&[read::Leaf]>,
+    rows: &mut Vec<Row>,
+) {
+    if source.file != REGISTRY {
+        return;
+    }
+    let present: BTreeSet<_> = leaves
+        .into_iter()
+        .flatten()
+        .map(|leaf| leaf.key.as_slice())
+        .collect();
+    for key in registry.keys().filter(|key| !present.contains(key)) {
+        if let Some(entry) = source
+            .entry(key)
+            .filter(|entry| entry.not_a_setting.is_none())
+        {
+            if leaves.is_some() && !entry.key.contains('*') {
+                continue;
+            }
+            if let Some(captured) = entry.matches(key) {
+                rows.push(row(
+                    source,
+                    entry,
+                    (key, &captured),
+                    None,
+                    services,
+                    inputs.words,
+                    Some(registry),
+                ));
+            }
+        }
+    }
+}

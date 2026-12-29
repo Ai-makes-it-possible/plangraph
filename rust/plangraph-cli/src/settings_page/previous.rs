@@ -1,6 +1,9 @@
 //! Keep the last time a service answered even when it is silent now.
 use super::{list::Source, Row};
-use pg_worker_core::private_words::{PrivateWords, MASK};
+use pg_worker_core::{
+    private_words::{PrivateWords, MASK},
+    settings_receipt::registry_host,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -32,6 +35,13 @@ pub(super) fn lost(
             .split('.')
             .map(str::to_owned)
             .collect();
+        let unsuffixed: Vec<_> = key
+            .iter()
+            .map(|part| part.split(" (").next().unwrap_or(part).to_owned())
+            .collect();
+        if registry_host(&source.file, &unsuffixed).is_some() {
+            return None;
+        }
         if source
             .entry(&key)
             .is_some_and(|entry| entry.not_a_setting.is_some())
@@ -54,6 +64,7 @@ pub(super) fn lost(
             reason: Some(reason.into()),
             answered_at: None,
             seen_on: None,
+            registry: false,
         })
     });
     rows.extend(kept.map(|mut row| {
@@ -92,7 +103,10 @@ pub(super) fn remember(rows: &mut [Row], previous: &[Value]) {
         .iter()
         .filter_map(|row| Some((row["id"].as_str()?, row["answered_at"].as_str()?)))
         .collect();
-    for row in rows.iter_mut().filter(|row| row.answered_at.is_none()) {
+    for row in rows
+        .iter_mut()
+        .filter(|row| row.answered_at.is_none() && !row.registry)
+    {
         row.answered_at = answered.get(row.id.as_str()).map(|&at| at.to_owned());
     }
 }

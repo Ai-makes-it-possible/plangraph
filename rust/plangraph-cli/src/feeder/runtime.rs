@@ -52,12 +52,7 @@ pub(super) struct Options {
 }
 /// Load the configured feeder policy for both launches and manual proposals.
 pub(super) fn load_policy(path: &Path) -> Result<Policy, String> {
-    policy_with_text(path).map(|(policy, _)| policy)
-}
-
-fn policy_with_text(path: &Path) -> Result<(Policy, String), String> {
-    let text = fs::read_to_string(path).map_err(|_| "policy unreadable")?;
-    Ok((Policy::parse(&text)?, text))
+    Policy::parse(&fs::read_to_string(path).map_err(|_| "policy unreadable")?)
 }
 
 /// Everything after the keeper and run reads. `--live-facts` derives the writer limit from the
@@ -145,7 +140,6 @@ fn decide(
         configured_cap,
         mut resources,
         measurement,
-        profile,
         open_pulls,
         backlog,
         best_fresh,
@@ -253,9 +247,6 @@ fn decide(
         }
         if let Some(measurement) = measurement {
             row["capacity"] = measurement;
-        }
-        if let Some(profile) = profile {
-            row["settings_loads"] = json!([profile]);
         }
         // Every tick row names its host so the decision log line stands alone.
         row["host"] = json!(facts.host);

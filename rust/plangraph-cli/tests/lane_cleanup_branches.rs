@@ -201,13 +201,7 @@ fn no_answer_keeps_and_the_limit_leaves_the_rest_for_the_next_run() {
     f.set("history-doubt.json", "gateway timeout");
     f.site_config("[lane_cleanup]\nmax_deletes = 1\n");
     f.hook_on(true);
-    let run = f
-        .cleanup_command(&["--apply"])
-        .env("PLANGRAPH_HOST_NAME", "near")
-        .output()
-        .unwrap();
-    let code = run.status.code().unwrap();
-    let text = String::from_utf8_lossy(&run.stdout);
+    let (code, text) = f.cleanup(&["--apply"]);
     assert_eq!(code, 0, "{text}");
     assert!(!has(&f, "a") && has(&f, "b") && has(&f, "doubt"), "{text}");
     assert!(
@@ -216,23 +210,6 @@ fn no_answer_keeps_and_the_limit_leaves_the_rest_for_the_next_run() {
     );
     assert!(line(&text, "b").contains("per-run delete limit"), "{text}");
     assert!(text.contains("deferred=1"), "{text}");
-    let receipt: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(
-            f.root
-                .path()
-                .join(pg_worker_core::settings_receipt::CLEANUP_RECEIPT),
-        )
-        .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(receipt["host"], "near");
-    assert_eq!(receipt["file"], "examples/site.toml.example");
-    assert_eq!(
-        receipt["values"][0],
-        serde_json::json!({
-            "key":["lane_cleanup","max_deletes"],"value":"1"
-        })
-    );
     let (code, text) = f.cleanup(&["--apply"]);
     assert_eq!(code, 0, "{text}");
     assert!(!has(&f, "b") && has(&f, "doubt"), "{text}");

@@ -30,7 +30,7 @@ fn line_at(text: &str, at: usize) -> usize {
 }
 
 /// The keys of a TOML file.
-pub(super) fn toml_leaves(text: &str) -> Option<Vec<Leaf>> {
+fn toml_leaves(text: &str) -> Option<Vec<Leaf>> {
     let document = toml_edit::ImDocument::parse(text).ok()?;
     let mut found = Vec::new();
     table(document.as_table(), &mut Vec::new(), text, &mut found);
