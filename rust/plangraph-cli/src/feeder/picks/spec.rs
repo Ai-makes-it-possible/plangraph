@@ -108,20 +108,23 @@ fn question_blocks(spec: &str) -> String {
     static BREAK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$").unwrap()
     });
-    // CommonMark URI and email autolinks occupying the entire line.
+    static BLOCK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:>|#{1,6}(?:[ \t]|$)|~{3,}|`{3,}[^`]*$)").unwrap()
+    });
+    // A URI or email autolink can start a paragraph and have text after it.
     static AUTOLINK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
             r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\x00-\x20\x7f]*|",
             r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@",
             r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
-            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>$"
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>"
         ))
         .unwrap()
     });
     let mut output = String::with_capacity(spec.len());
-    let mut paragraph = None;
+    let mut paragraph: Option<(usize, bool)> = None;
     let mut fence = None;
-    let mut lists = Vec::new();
+    let mut lists: Vec<(usize, char)> = Vec::new();
     let mut trust_fences = true;
     for raw in spec.lines() {
         let (mut column, mut line) = block_indent(raw, 0);
@@ -135,22 +138,38 @@ fn question_blocks(spec: &str) -> String {
             }
             fence = None; // A nonblank outdent ends the list's fence before this line.
         }
-        if !line.is_empty() && column < lists.last().copied().unwrap_or(0) {
-            lists.retain(|&indent| column >= indent);
+        let remaining = lists.partition_point(|&(indent, _)| column >= indent);
+        if !line.is_empty() && remaining < lists.len() {
+            let parent = lists[..remaining].last().map_or(0, |&(indent, _)| indent);
+            let item_interrupts = ITEM.find(line).is_some_and(|item| {
+                let marker = item.as_str().trim_end();
+                marker.ends_with(lists[remaining].1)
+                    || list_interrupts_paragraph(marker, &line[item.end()..])
+            });
+            let block_interrupts = BLOCK.is_match(line)
+                || BREAK.is_match(line)
+                || (line.starts_with('<') && !AUTOLINK.is_match(line))
+                || item_interrupts;
+            // A paragraph can continue past a list outdent without ending the item.
+            if paragraph.is_some_and(|(_, table)| !table)
+                && (column >= parent + 4 || !block_interrupts)
+            {
+                output.push(' ');
+                output.push_str(line);
+                output.push('\n');
+                continue;
+            }
+            lists.truncate(remaining);
             paragraph = None;
         }
-        let mut container = lists.last().copied().unwrap_or(0);
+        let mut container = lists.last().map_or(0, |&(indent, _)| indent);
         while column < container + 4 && !BREAK.is_match(line) {
             let Some(item) = ITEM.find(line) else { break };
             let marker = item.as_str().trim_end();
             let marker_end = column + marker.len();
             let (next, content) = block_indent(&line[marker.len()..], marker_end);
             // Empty items and ordered starts other than 1 cannot interrupt a paragraph.
-            if paragraph.is_some()
-                && (content.is_empty()
-                    || (marker.starts_with(|c: char| c.is_ascii_digit())
-                        && !matches!(marker, "1." | "1)")))
-            {
+            if paragraph.is_some() && !list_interrupts_paragraph(marker, content) {
                 break;
             }
             container = if content.is_empty() || next > marker_end + 4 {
@@ -158,7 +177,7 @@ fn question_blocks(spec: &str) -> String {
             } else {
                 next
             };
-            lists.push(container);
+            lists.push((container, marker.chars().last().unwrap()));
             paragraph = None;
             column = next;
             line = content;
@@ -180,14 +199,15 @@ fn question_blocks(spec: &str) -> String {
             paragraph = None;
             output.push_str("code block\n");
             fence = opening.map(|delimiter| (delimiter, width, container));
-        } else if let Some(start) = paragraph.filter(|&start| {
-            !indented
-                && matches!(marker, Some('=' | '-'))
-                && rest.is_empty()
-                && !output[start..].lines().any(pipe_table_delimiter)
+        } else if let Some((start, _)) = paragraph.filter(|&(_, table)| {
+            !indented && matches!(marker, Some('=' | '-')) && rest.is_empty() && !table
         }) {
             let title = output.split_off(start);
             paragraph = None;
+            if !lists.is_empty() {
+                // Keep a list title in the surrounding section's answer.
+                output.push_str(&title);
+            }
             output.push_str(&"######".repeat(lists.len()));
             output.push_str(if marker == Some('=') { "# " } else { "## " });
             output.push_str(&title.split_whitespace().collect::<Vec<_>>().join(" "));
@@ -196,18 +216,30 @@ fn question_blocks(spec: &str) -> String {
             // Raw HTML can change block boundaries. Keep scanning heading-shaped lines
             // conservatively after a possible HTML block.
             trust_fences &= !line.starts_with('<') || AUTOLINK.is_match(line);
-            if atx {
-                // A heading inside a list cannot close a surrounding document section.
+            if atx && !lists.is_empty() {
+                // Keep the title as answer text before marking the deeper heading.
+                output.push_str("- ");
+                output.push_str(line);
+                output.push('\n');
                 output.push_str(&"######".repeat(lists.len()));
             }
             paragraph =
                 (!line.is_empty() && !line.starts_with(['#', '>', '<']) && !BREAK.is_match(line))
-                    .then(|| paragraph.unwrap_or(output.len()));
+                    .then(|| {
+                        let (start, table) = paragraph.unwrap_or((output.len(), false));
+                        (start, table || pipe_table_delimiter(line))
+                    });
             output.push_str(line);
             output.push('\n');
         }
     }
     output
+}
+
+/// Whether a list marker can start a new list inside an open paragraph.
+fn list_interrupts_paragraph(marker: &str, content: &str) -> bool {
+    !content.trim_matches([' ', '\t']).is_empty()
+        && (!marker.starts_with(|c: char| c.is_ascii_digit()) || matches!(marker, "1." | "1)"))
 }
 
 /// Recognize the pipe-separated alignment row of a GFM table.

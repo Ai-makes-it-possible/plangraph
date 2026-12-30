@@ -101,21 +101,30 @@ fn trial_with_landed_body(body: &str) -> Value {
     tick
 }
 
+/// Hold questions in tables and lists through the timer's landed-packet gate.
 #[test]
-fn trial_holds_for_a_question_table_before_a_divider() {
-    for table in [
-        "| Question | Answer |\n| --- | --- |\n| Which host? | Pending |",
-        "Question | Answer\n:--- | ---:\nWhich host? | Pending",
+fn trial_holds_questions_in_tables_and_lists() {
+    for body in [
+        "## Open questions\n\n| Question | Answer |\n| --- | --- |\n| Which host? | Pending |\n---",
+        "## Open questions\n\nQuestion | Answer\n:--- | ---:\nWhich host? | Pending\n---",
+        "## Examples\n\n- Example\ncontinued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?",
+        "## Open questions\n\n- ### Which host?",
+        "## Open questions\n\n- Which host?\n  -----------",
     ] {
-        let tick = trial_with_landed_body(&format!("## Open questions\n\n{table}\n---"));
-        assert_eq!(tick["trial_reason"], "waits_for_owner", "{table}: {tick}");
-        assert!(tick["waiting_pick"].is_null(), "{table}: {tick}");
+        let tick = trial_with_landed_body(body);
+        assert_eq!(tick["trial_reason"], "waits_for_owner", "{body}: {tick}");
+        assert!(tick["waiting_pick"].is_null(), "{body}: {tick}");
     }
 }
 
+/// Keep an eligible pick when an autolink precedes a fenced Markdown example.
 #[test]
-fn trial_preserves_a_fenced_example_after_a_standalone_autolink() {
-    for link in ["<https://example.invalid>", "<fixture@example.invalid>"] {
+fn trial_preserves_a_fenced_example_after_an_autolink() {
+    for link in [
+        "<https://example.invalid>",
+        "<fixture@example.invalid>",
+        "<https://example.invalid> is the fixture URL.",
+    ] {
         let tick = trial_with_landed_body(&format!(
             "## Examples\n\n{link}\n\n```markdown\n\nOpen questions\n--------------\nWhich host?\n```"
         ));

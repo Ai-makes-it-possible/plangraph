@@ -57,9 +57,11 @@ validity window.
 The landed-packet check reports `waits_for_owner` for unanswered questions,
 open card approvals, and a write scope that overlaps `.github/workflows`,
 including a parent directory. It recognizes ATX and multiline Setext headings
-outside code blocks and keeps list headings within their enclosing section.
-A divider after a pipe table leaves the table in its section. Standalone URI
-and email autolinks preserve later fence handling. After possible raw HTML,
+outside code blocks and includes list heading text in the enclosing question
+section. A continuation line can stay in a list paragraph after an outdent.
+A fenced example in that list ends when a later line leaves the list. A divider
+after a pipe table leaves the table in its section. URI and email autolinks at
+the start of a paragraph preserve later fence handling. After possible raw HTML,
 the check scans later fence-shaped content conservatively.
 The existing card risk and sensitive filename checks still apply. Ordinary
 high-tier admission runs its own question scan before proposing work.
