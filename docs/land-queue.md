@@ -69,19 +69,17 @@ does not vote by itself.
 
 ## Batch handovers
 
-For an identified batch, the writer's current head, accepted vote and handover must bind
-the same run, repository, item roster, pull request and head. Each claimed seat must have
-a local completed review for that writer and head. The tick checks the voters against the
-actual writer families and rechecks the handover at the send hook. The existing CI and
-deployment rules still apply. Imported evidence waits for trusted origin import.
+For an identified batch, the accepted vote and handover bind the current writer run,
+repository, admitted item revisions, pull request and head. The tick checks each local
+review's range and outside family, and rechecks the binding at the send hook.
 
 A batch counts as queued when GitHub returns its exact head and queue entry. A send can
 be ambiguous, so the tick saves `sent` before sending and reads the queue again on the
-next tick. While that receipt remains, disappearance from the queue leaves the head
-waiting. In act mode an exact queue read stores the observed merge-group commit when
-GitHub has built one. A merged batch requires the same commit on the merged pull request
-and a successful completed tests workflow for that exact merge group. The controller
-publishes those observations in `landing-queue.json` for the writer run.
+next tick. With a controller receipt, retrying the same head requires an explicit
+`reset` state on that PR and head's row in `queued.json`. A new head keeps the old row.
+In act mode an exact queue read stores the generated merge-group commit. The merged PR
+must name that commit and a successful workflow attempt with `ci-gate` completed
+before the merge. The controller records observations in `landing-queue.json`.
 
 ## Joined pull requests
 
@@ -138,7 +136,8 @@ All files are in `~/.local/state/plangraph/land-queue/`.
   shadow: would queue) and `in_queue`.
 - `queued.json`: a receipt per head the program tried. `checking`: nothing was sent, the next tick
   starts again. `sent`: the mutation may have reached GitHub; a head that left the queue is sent
-  again only with a new head or after a person removes its entry.
+  again with a new head or after an operator resets the specific batch head. For an ordinary
+  head, an operator can remove its entry.
 - `checks.json`: the young answers of the local checks. The landing gate reads GitHub check-runs in the current tick.
 - `github-answers-v1/`: complete job lists for finished train attempts, keyed by
   repository, run and attempt. Readers share a fill while the lock is available

@@ -38,6 +38,7 @@ pub(in crate::land_queue) struct Forge {
     pub queue: Vec<u64>,
     pub exact_pull: Option<Value>,
     pub exact_runs: Vec<Value>,
+    pub exact_jobs: Vec<Value>,
     /// The conclusion of the required check per head; a missing head has none.
     pub checks: BTreeMap<String, String>,
     /// The merge run per queued pull request; an entry without one is not built yet.
@@ -100,6 +101,12 @@ impl Github for Forge {
             })
             .into_iter()
             .collect())
+    }
+    fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
+        if endpoint == "actions/runs/3/attempts/2/jobs?per_page=100" && field == "jobs" {
+            return Ok(self.exact_jobs.clone());
+        }
+        Err("unexpected attempt inventory".into())
     }
     fn page(&mut self, _: &str, _: Option<&str>) -> Result<Vec<Value>, String> {
         Err("not used".into())

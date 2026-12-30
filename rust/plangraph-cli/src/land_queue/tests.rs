@@ -140,7 +140,7 @@ fn an_unreadable_source_queues_nothing() {
         ("run-records", |f| {
             fs::remove_dir_all(f.home().join(".local/state/plangraph/runs")).unwrap()
         }),
-        ("main-state", |f| f.unknown_main = true),
+        ("main-state", Fixture::unknown_main),
         ("queued-json", |f| {
             fs::create_dir_all(f.state("")).unwrap();
             fs::write(f.state("queued.json"), "[{").unwrap();
@@ -355,7 +355,7 @@ fn a_receipt_that_was_not_written_is_not_remembered() {
     let mut held = super::state::Receipts::read(root.path()).unwrap();
     fs::create_dir(root.path().join("queued.json")).unwrap();
     assert!(held.set(1, "head", 1, super::state::Sent::Sent).is_err());
-    assert!(!held.sent(1, "head"));
+    assert!(!held.sent(1, "head", false));
 }
 
 #[test]
@@ -398,6 +398,3 @@ fn a_range_with_long_messages_is_still_read() {
     let record = fixture.run(true).unwrap();
     assert!(refusals(&record, 1).is_empty(), "{record}");
 }
-
-#[path = "handover_tests.rs"]
-mod handover_tests;

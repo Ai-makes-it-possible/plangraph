@@ -1,4 +1,5 @@
 //! The tick's files: the receipts of heads it tried, the last tick and the shadow log.
+pub(crate) use self::EnqueueState as Sent;
 use pg_worker_core::run::record_file;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,11 +21,13 @@ pub(super) fn run_state(home: &Path) -> PathBuf {
 /// How far the enqueue of one head got.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub(crate) enum Sent {
+pub(crate) enum EnqueueState {
     /// Nothing was sent: the next tick starts again.
     Checking,
     /// The mutation may have reached GitHub.
     Sent,
+    /// Explicit operator reset for the PR and head on this row.
+    Reset,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,18 +65,21 @@ impl Receipts {
         Ok(Self { path, rows })
     }
 
-    /// Whether an enqueue of this head may have reached GitHub.
-    pub(crate) fn sent(&self, pr: u64, head: &str) -> bool {
+    /// Treat a missing row conservatively when a controller receipt survives.
+    pub(crate) fn sent(&self, pr: u64, head: &str, prior: bool) -> bool {
         self.rows
             .iter()
-            .any(|row| row.pr == pr && row.head == head && row.state == Sent::Sent)
+            .filter(|row| row.pr == pr && row.head == head)
+            .map(|row| row.state == Sent::Sent)
+            .reduce(|a, b| a || b)
+            .unwrap_or(prior)
     }
 
     /// Record a head's state and publish the file before the caller goes on.
     pub(crate) fn set(&mut self, pr: u64, head: &str, at: i64, state: Sent) -> Result<(), String> {
         self.save(Receipt {
             pr,
-            head: head.into(),
+            head: head.to_owned(),
             at,
             state,
             group: None,

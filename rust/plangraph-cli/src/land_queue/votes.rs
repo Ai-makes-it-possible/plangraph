@@ -124,31 +124,32 @@ pub(crate) fn read(home: &Path) -> Result<Records, String> {
 
 /// A batch seat must be a clean whole review recorded for this writer and reviewed head.
 pub(super) fn bound(state: &Path, vote: &Receipt<Vote>) -> Option<Vec<Review>> {
-    let mut runs = BTreeSet::new();
-    vote.detail
-        .seats
-        .iter()
-        .map(|seat| {
-            if !runs.insert(&seat.run_id)
-                || seat.through != vote.detail.head
-                || seat.verdict != "ACCEPT"
-                || seat.high != 0
-            {
-                return None;
-            }
-            let dir = record::run_dir(state, &seat.run_id).ok()?;
-            let record = handover::local_record(&dir, &seat.run_id)?;
-            if record["native_writer_run"] != vote.common.writer_run_id
-                || record["host"] != seat.computer
-                || seat.computer.trim().is_empty()
-                || record["head_sha"] != seat.through
-                || record["served_family"] != seat.served_family
-            {
-                return None;
-            }
-            review(&record).filter(|seat| seat.passed && !seat.high && !seat.part)
-        })
-        .collect()
+    let (mut runs, mut reviews) = (BTreeSet::new(), Vec::new());
+    for seat in &vote.detail.seats {
+        if !runs.insert(&seat.run_id)
+            || seat.through != vote.detail.head
+            || seat.verdict != "ACCEPT"
+            || seat.high != 0
+        {
+            return None;
+        }
+        let dir = record::run_dir(state, &seat.run_id).ok()?;
+        let record = handover::local_record(&dir, &seat.run_id)?;
+        if record["native_writer_run"] != vote.common.writer_run_id
+            || record["host"] != seat.computer
+            || seat.computer.trim().is_empty()
+            || record["head_sha"] != seat.through
+            || record["review_base"] != seat.from
+                && (record["review_base"] != vote.detail.basis
+                    || vote.detail.basis["base"] != seat.from
+                    || vote.detail.basis["diff_base"] != seat.from)
+            || record["served_family"] != seat.served_family
+        {
+            return None;
+        }
+        reviews.push(review(&record).filter(|seat| seat.passed && !seat.high && !seat.part)?);
+    }
+    Some(reviews)
 }
 
 /// The votes of the families outside `writers`. `approval` holds the families of the stored

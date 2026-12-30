@@ -9,6 +9,8 @@ mod collect;
 mod git;
 mod handover;
 #[cfg(all(test, unix))]
+mod handover_tests;
+#[cfg(all(test, unix))]
 mod joined_tests;
 pub(crate) mod judge;
 mod pace;
@@ -162,8 +164,11 @@ fn judge_all(
             (Ok(facts), Ok(named)) => {
                 let place = judge::Place {
                     in_queue: listed_in_queue,
-                    sent_before: sources.receipts.sent(candidate.number, &candidate.head)
-                        || named.as_ref().is_some_and(handover::Named::sent),
+                    sent_before: sources.receipts.sent(
+                        candidate.number,
+                        &candidate.head,
+                        named.as_ref().is_some_and(handover::Named::sent),
+                    ),
                     queued_code: queued_code.len()
                         - usize::from(queued_code.contains(&candidate.number)),
                 };
@@ -174,10 +179,10 @@ fn judge_all(
                     detail: None,
                 };
                 if let Some(named) = named.as_ref().filter(|_| {
-                    entry
-                        .refusals
-                        .iter()
-                        .all(|reason| *reason == "queued-before")
+                    entry.refusals.iter().all(|reason| {
+                        *reason == "queued-before"
+                            || listed_in_queue && matches!(*reason, "ci" | "main-red")
+                    })
                 }) {
                     match named.observe(ctx, world.gh, &mut sources.receipts, true) {
                         Ok(handover::Readback::Open) if !listed_in_queue => (),
@@ -185,14 +190,14 @@ fn judge_all(
                         Ok(handover::Readback::Queued) => {
                             in_queue = true;
                             entry.queued = ctx.act;
-                            entry.refusals.clear();
+                            entry.refusals.retain(|reason| *reason != "queued-before");
                             if !facts.spec_only {
                                 queued_code.insert(candidate.number);
                             }
                         }
                         Ok(handover::Readback::Merged(landing)) => {
                             merge = Some(landing);
-                            entry.refusals.clear();
+                            entry.refusals.retain(|reason| *reason != "queued-before");
                         }
                         Err(reason) => entry.refusals.push(reason),
                     }

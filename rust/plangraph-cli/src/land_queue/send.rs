@@ -1,8 +1,9 @@
 //! Pass one fit head to queue admission, with the receipt around the mutation.
 use super::{
     collect,
+    handover::Named,
     state::{Receipts, Sent},
-    Ctx, Entry, World,
+    votes, Ctx, Entry, World,
 };
 use crate::pull_requests::public;
 
@@ -60,7 +61,11 @@ pub(super) fn send(
         if !ctx.act {
             return Err("shadow admission cannot send".into());
         }
-        if named.is_some_and(|named| !named.current(ctx)) {
+        let unchanged = votes::read(ctx.home)
+            .ok()
+            .and_then(|records| Named::find(ctx, &records.claims, number, head).ok())
+            .is_some_and(|current| current.as_ref() == named);
+        if !unchanged {
             changed = true;
             return Err(super::handover::REFUSAL.into());
         }

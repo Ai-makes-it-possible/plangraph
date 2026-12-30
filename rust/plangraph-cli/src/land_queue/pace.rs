@@ -40,28 +40,23 @@ fn placed(gh: &mut dyn Github, commit: &str) -> Result<bool, String> {
 pub(super) fn merge_run(gh: &mut dyn Github, commit: &str) -> Result<Option<Value>, String> {
     let endpoint = format!("actions/runs?head_sha={commit}&event=merge_group&per_page=100");
     let runs = gh.pages(&endpoint, Some("workflow_runs"))?;
-    let exact = |run: &Value| {
-        run["path"] == WORKFLOW && run["event"] == "merge_group" && run["head_sha"] == commit
-    };
     let mut seen = BTreeSet::new();
-    runs.into_iter()
-        .filter(exact)
-        .try_fold(None, |winner: Option<Value>, run| {
-            let id = run["id"]
-                .as_u64()
-                .filter(|id| *id > 0 && seen.insert(*id))
-                .ok_or("invalid or repeated merge run id")?;
-            Ok(
-                if winner
-                    .as_ref()
-                    .is_some_and(|old| old["id"].as_u64() > Some(id))
-                {
-                    winner
-                } else {
-                    Some(run)
-                },
-            )
-        })
+    let mut newest = None;
+    let mut last = 0;
+    for run in runs {
+        if run["path"] != WORKFLOW || run["event"] != "merge_group" || run["head_sha"] != commit {
+            continue;
+        }
+        let id = run["id"]
+            .as_u64()
+            .filter(|id| *id > 0 && seen.insert(*id))
+            .ok_or("invalid or repeated merge run id")?;
+        if id > last {
+            last = id;
+            newest = Some(run);
+        }
+    }
+    Ok(newest)
 }
 
 /// Every unfinished job runs, none of them feeds another, and fewer than ten are left.

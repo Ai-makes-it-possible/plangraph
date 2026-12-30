@@ -1,4 +1,7 @@
-use super::fixture::{refusals, Admission, Fixture, ITEM, SLUG};
+use super::tests::fixture::{refusals, Admission, Fixture, ITEM, SLUG};
+
+#[path = "handover_repair_tests.rs"]
+mod repair;
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
@@ -12,6 +15,11 @@ fn run_dir(fixture: &Fixture, run: &str) -> PathBuf {
 
 fn batch(fixture: &mut Fixture, number: u64) -> (String, PathBuf) {
     let head = fixture.pull(number, &[("src/batch.txt", "batch\n")]);
+    let chain = bind(fixture, number, &head);
+    (head, chain)
+}
+
+fn bind(fixture: &Fixture, number: u64, head: &str) -> PathBuf {
     let writer = run_dir(fixture, WRITER);
     let chain = writer.join("chain");
     let seat = run_dir(fixture, SEAT);
@@ -29,6 +37,7 @@ fn batch(fixture: &mut Fixture, number: u64) -> (String, PathBuf) {
         json!({
             "run_id": SEAT, "role": "review", "host": "fixture", "native_writer_run": WRITER,
             "status": "completed", "exit_code": 0, "head_sha": head, "served_family": "openai",
+            "review_base": fixture.tip,
             "stdout_tail": format!("Reviewed head {head}\nVERDICT: PASS\n")
         }),
     );
@@ -39,6 +48,13 @@ fn batch(fixture: &mut Fixture, number: u64) -> (String, PathBuf) {
             "attempt": 1, "state": state
         })
     };
+    let mut admitted = common("admitted");
+    admitted["claimant"] = json!("fixture");
+    admitted["computer"] = json!("fixture");
+    admitted["epochs"] = json!({(ITEM): 1});
+    admitted["branch"] = json!("refs/heads/topic");
+    admitted["base_commit"] = json!(fixture.tip);
+    save(&chain.join("admission.json"), admitted);
     let mut landing = common("handed over");
     landing["number"] = json!(number);
     landing["reviewed_head"] = json!(head);
@@ -54,7 +70,7 @@ fn batch(fixture: &mut Fixture, number: u64) -> (String, PathBuf) {
         "med": 0, "low": 0, "guarded_paths": ""
     }]);
     save(&chain.join("vote.json"), vote);
-    (head, chain)
+    chain
 }
 
 fn save(path: &std::path::Path, row: Value) {
@@ -89,6 +105,8 @@ fn incomplete_or_untrusted_batch_evidence_waits() {
         "origin",
         "other-run",
         "other-pr",
+        "other-review-base",
+        "other-admission-revision",
         "new-head",
     ] {
         let mut fixture = Fixture::new();
@@ -109,6 +127,16 @@ fn incomplete_or_untrusted_batch_evidence_waits() {
                 json!("run-other"),
             ),
             "other-pr" => change(chain.join("landing.json"), "number", json!(2)),
+            "other-review-base" => change(
+                run_dir(&fixture, SEAT).join("record.json"),
+                "review_base",
+                json!(&head),
+            ),
+            "other-admission-revision" => change(
+                chain.join("admission.json"),
+                "items",
+                json!([{"key": ITEM, "revision": "2"}]),
+            ),
             "new-head" => {
                 fixture.forge.pulls.clear();
                 let head = fixture.pull(1, &[("changed.txt", "changed\n")]);
@@ -177,7 +205,7 @@ fn an_exact_handover_still_needs_an_outside_family_and_green_ci() {
 
 fn run(id: u64, sha: &str, conclusion: &str) -> Value {
     json!({"id": id, "head_sha": sha, "event": "merge_group", "status": "completed",
-        "path": ".github/workflows/tests.yml", "conclusion": conclusion})
+        "path": ".github/workflows/tests.yml", "conclusion": conclusion, "run_attempt": 1})
 }
 
 #[test]
@@ -232,13 +260,23 @@ fn lost_send_is_reconciled_and_only_the_exact_green_merge_is_published() {
     fixture.forge.exact_runs = vec![run(1, GROUP, "success"), run(2, GROUP, "failure")];
     assert_eq!(refusals(&fixture.run(true).unwrap(), 1), ["merge-run-red"]);
 
-    fixture.forge.exact_runs.push(run(3, GROUP, "success"));
+    let mut rerun = run(3, GROUP, "success");
+    rerun["run_attempt"] = json!(2);
+    fixture.forge.exact_runs.push(rerun);
+    fixture.forge.exact_jobs = vec![json!({"id": 31, "name": "ci-gate", "run_id": 3,
+        "run_attempt": 1, "head_sha": GROUP, "status": "completed", "conclusion": "success",
+        "completed_at": "2026-01-01T00:04:00Z"})];
+    assert_eq!(refusals(&fixture.run(true).unwrap(), 1), ["merge-readback"]);
+    fixture.forge.exact_jobs[0]["run_attempt"] = json!(2);
+    fixture.forge.exact_jobs[0]["completed_at"] = json!("2026-01-01T00:06:00Z");
+    assert_eq!(refusals(&fixture.run(true).unwrap(), 1), ["merge-readback"]);
+    fixture.forge.exact_jobs[0]["completed_at"] = json!("2026-01-01T00:04:00Z");
     let landed = fixture.run(true).unwrap();
     assert_eq!(landed["pulls"][0]["merge_commit"], GROUP, "{landed}");
     let bytes = fs::read_to_string(&output).unwrap();
     let receipt = bytes.parse::<Value>().unwrap();
     assert_eq!(receipt["state"], "merged");
-    assert_eq!(receipt["merge_run_id"], "run-3");
+    assert_eq!(receipt["merge_run_id"], "run-ci3a2");
     let pending = chain.join("landing-queue.json.notify-pending");
     fs::write(&pending, "").unwrap();
     fixture.now += 60;

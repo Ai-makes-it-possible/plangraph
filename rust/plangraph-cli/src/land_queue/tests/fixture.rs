@@ -44,7 +44,7 @@ pub(in crate::land_queue) struct Fixture {
     pub forge: Forge,
     /// The tip of main GitHub names.
     pub tip: String,
-    pub unknown_main: bool,
+    pub main_state: State,
     pub keeper_away: bool,
     /// The keeper's family table cannot be asked.
     pub python_broken: bool,
@@ -96,7 +96,7 @@ impl Fixture {
             root,
             forge: Forge::default(),
             tip,
-            unknown_main: false,
+            main_state: State::Green,
             keeper_away: false,
             python_broken: false,
             admission: Admission::Queues,
@@ -247,6 +247,11 @@ impl Fixture {
         fs::write(dir.join("record.json"), record.to_string()).unwrap();
     }
 
+    pub fn unknown_main(&mut self) {
+        self.main_state = State::StateUnknown {
+            failing_read: "read ref".into(),
+        };
+    }
     /// Run one tick; the record is `None` when another tick holds the lock.
     pub(in crate::land_queue) fn run(&mut self, act: bool) -> Option<Value> {
         let (home, checkout, tip) = (self.home(), self.checkout(), self.tip.clone());
@@ -270,19 +275,13 @@ impl Fixture {
             unread: Vec::new(),
         };
         let mut forge = self.forge.clone();
-        let (unknown, away, mut admission) = (self.unknown_main, self.keeper_away, self.admission);
+        let (away, mut admission) = (self.keeper_away, self.admission);
         let mut before_admit = self.before_admit.take();
         let calls = RefCell::new(Vec::new());
-        let created = self.item_created;
+        let unknown = matches!(self.main_state, State::StateUnknown { .. });
         let mut main = || Answer {
             tip: if unknown { String::new() } else { tip.clone() },
-            state: if unknown {
-                State::StateUnknown {
-                    failing_read: "read ref".into(),
-                }
-            } else {
-                State::Green
-            },
+            state: self.main_state.clone(),
             runs: Vec::new(),
             bound_t: 0,
             at: 0,
@@ -291,7 +290,7 @@ impl Fixture {
             if away {
                 Err("keeper is away".to_owned())
             } else {
-                Ok(BTreeMap::from([(ITEM.to_owned(), created)]))
+                Ok(BTreeMap::from([(ITEM.to_owned(), self.item_created)]))
             }
         };
         let mut admit = |args: &[String], hook: &mut dyn FnMut() -> Result<(), String>| {
