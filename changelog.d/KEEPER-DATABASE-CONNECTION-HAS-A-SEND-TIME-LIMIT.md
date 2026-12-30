@@ -1,0 +1,1 @@
+- Embedded Keeper now defaults PostgreSQL connections to a 60-second TCP send timeout and honors explicit DSN overrides, including zero.

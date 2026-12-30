@@ -28,6 +28,7 @@ pub(super) mod merged_open;
 mod moved;
 pub(super) mod named_close;
 mod part_reconcile;
+mod pg_send_timeout;
 pub(super) mod pr_list;
 mod project_access;
 mod reconcile;
