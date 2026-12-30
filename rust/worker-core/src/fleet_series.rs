@@ -154,7 +154,7 @@ pub(crate) fn append_minute(dir: &Path, sample: &mut Sample) -> io::Result<()> {
     append_inner(dir, sample, true)
 }
 
-/// Lock and update one history using the same observation as the placement request.
+/// Lock and update one history, replacing a same-minute row only when its reachability changes.
 fn append_inner(dir: &Path, sample: &mut Sample, minute: bool) -> io::Result<()> {
     if !valid_host(&sample.host) {
         return Err(io::Error::other("invalid host id"));
@@ -170,10 +170,13 @@ fn append_inner(dir: &Path, sample: &mut Sample, minute: bool) -> io::Result<()>
         Err(e) => return Err(e),
     };
     if let Some(last) = rows.last().filter(|row| minute && row.host == sample.host) {
-        if last.ts / 60 > sample.ts / 60 {
+        if last.ts > sample.ts {
             return Ok(());
         }
         if last.ts / 60 == sample.ts / 60 {
+            if last.reachable == sample.reachable {
+                return Ok(());
+            }
             rows.pop();
         }
     }

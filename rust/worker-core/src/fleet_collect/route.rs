@@ -1,5 +1,7 @@
-//! Collect observations and read published readiness over the registry's SSH and WSL routes.
-use super::{has_deploy_role, snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot};
+//! Read published snapshots and readiness over the registry's SSH and WSL routes.
+use super::{
+    has_deploy_role, local::snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot,
+};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
@@ -16,47 +18,18 @@ use std::{
     io,
     net::{Ipv4Addr, Ipv6Addr},
     path::Path,
+    process::Command,
     time::{Duration, Instant},
 };
 
-const READ_LIMIT: Duration = Duration::from_secs(5);
+const SNAPSHOT_LIMIT: Duration = Duration::from_secs(6);
+const CONTROLLER_LIMIT: Duration = Duration::from_secs(5);
 const REMOTE_TIMEOUT: &str = "exec /usr/bin/timeout --signal=KILL 4s";
 const CONTROLLER: &str = "PG_FLEET_READY_CONTROLLER";
 
-/// Validate the canonical name that can be passed to the observe subcommand.
-pub fn valid_observer_id(id: &str) -> bool {
-    valid_id(id)
-}
-
-/// Request a current local observation through the peer's existing route.
-pub fn peer(registry: &HostRegistry, host: &HostEntry) -> io::Result<Snapshot> {
-    if !valid_observer_id(&host.id) {
-        return Err(io::Error::other("invalid peer identity"));
-    }
-    let path = snapshot_path(host);
-    let fallback = path
-        .to_str()
-        .filter(|path| path.starts_with('/'))
-        .filter(|path| host.wsl_distro.is_none() || host_command::valid_wsl_path(path))
-        .map_or_else(
-            || "exit 1".into(),
-            |path| format!("exec cat -- {}", shell_word(path)),
-        );
-    // Keep the observation's stdout and test the old usage message on stderr.
-    let script = format!(
-        "exec 3>&1; diagnostic=$(~/.local/bin/pg-fleet-series observe {} 2>&1 >&3); \
-         case $?/$diagnostic in 0/*) exit 0;; \
-         127/*|1/*'pg-fleet-series: usage: pg-fleet-series sample') {fallback};; \
-         *) exit 1;; esac",
-        host.id
-    );
-    let request = format!("sh -c {}", shell_word(&script));
-    parse_snapshot(&read_ssh(registry, host, &request)?)
-}
-
-/// Quote one POSIX shell word, including paths containing apostrophes.
-fn shell_word(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "'\\''"))
+/// Read one peer's timer-published snapshot through the existing transport.
+pub fn peer(host: &HostEntry) -> io::Result<Snapshot> {
+    parse_snapshot(&remote_file(host, &snapshot_path(host))?)
 }
 
 /// Decode typed fields separately so an out-of-range number has a schema location.
@@ -113,9 +86,7 @@ pub fn readiness(
     registry: &HostRegistry,
     host: &HostEntry,
 ) -> Result<CheckedReadiness, String> {
-    readiness_with(home, registry, host, Utc::now, |controller, relative| {
-        read_ssh(registry, controller, &format!("cat -- ~/{relative}"))
-    })
+    readiness_with(home, registry, host, Utc::now, read_controller)
 }
 
 /// Resolve and validate existing evidence at the time each report finishes reading.
@@ -167,12 +138,12 @@ fn controller(registry: &HostRegistry) -> Result<&HostEntry, String> {
     if candidates.next().is_some() {
         return Err("ambiguous readiness controller".into());
     }
-    ssh_command(registry, selected).map_err(|error| error.to_string())?;
+    validate_controller_route(registry, selected).map_err(|error| error.to_string())?;
     Ok(selected)
 }
 
 /// Compare authorized endpoint spellings and refuse known local or loopback routes.
-fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::process::Command> {
+fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::Result<()> {
     let local = registry.self_host();
     if host.id == local.id {
         return Err(io::Error::other("refusing self SSH"));
@@ -188,8 +159,14 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
     let names = registry_names(registry);
     let same_endpoint = same_host(endpoint, &local.id, &names)
         || local_target.is_some_and(|target| same_host(endpoint, target, &names));
-    let different_guest = same_endpoint
-        && matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b));
+    let different_account = local
+        .ssh_target
+        .as_deref()
+        .and_then(ssh_login)
+        .zip(ssh_login(&route))
+        .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
+    let different_guest = matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b))
+            if !a.eq_ignore_ascii_case(b) || different_account);
     let loopback = endpoint
         .split('.')
         .next()
@@ -207,11 +184,12 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
     if loopback || (same_endpoint && !different_guest) {
         return Err(io::Error::other("refusing self SSH"));
     }
-    let mut command = host_command::ssh(&route)?;
-    if let Some(distro) = host.wsl_distro.as_deref() {
-        command.args(host_command::wsl_exec(distro, None)?);
-    }
-    Ok(command)
+    ssh_command(&route, host.wsl_distro.as_deref()).map(drop)
+}
+
+/// Extract an explicit Windows SSH account without guessing an implicit login.
+fn ssh_login(route: &str) -> Option<&str> {
+    route.split_once('@').map(|(login, _)| login)
 }
 
 /// Extract the endpoint spelling from a configured user-qualified SSH destination.
@@ -224,25 +202,59 @@ fn ssh_endpoint(route: &str) -> &str {
         .trim_end_matches('.')
 }
 
-/// Bound the SSH call and the far-side command, including inside the WSL guest.
-fn read_ssh(registry: &HostRegistry, host: &HostEntry, request: &str) -> io::Result<Vec<u8>> {
-    let deadline = Instant::now() + READ_LIMIT;
-    let mut command = bounded_ssh_command(registry, host, request)?;
-    host_command::output_before(&mut command, READ_LIMIT, Some(deadline))
+/// Read only the canonical report in the controller's home, with a destination process cap.
+fn read_controller(host: &HostEntry, relative: &str) -> io::Result<Vec<u8>> {
+    // The canonical ID is validated before interpolation. The guest command contains
+    // no Windows-shell substitutions, including when PowerShell is the default shell.
+    let request = format!("{REMOTE_TIMEOUT} cat -- ~/{relative}");
+    if host.wsl_distro.is_some() {
+        read_ssh(
+            host,
+            &["sh", "-c", &format!("\"{request}\"")],
+            CONTROLLER_LIMIT,
+        )
+    } else {
+        read_ssh(host, &[&request], CONTROLLER_LIMIT)
+    }
 }
 
-/// Build the same remotely bounded command for native SSH and WSL routes.
-fn bounded_ssh_command(
-    registry: &HostRegistry,
-    host: &HostEntry,
-    request: &str,
-) -> io::Result<std::process::Command> {
-    let mut command = ssh_command(registry, host)?;
-    let script = format!("{REMOTE_TIMEOUT} {request}");
+/// Read an absolute footprint path through either a POSIX shell or the WSL launcher.
+fn remote_file(host: &HostEntry, path: &Path) -> io::Result<Vec<u8>> {
+    let word = path
+        .to_str()
+        .filter(|word| word.starts_with('/'))
+        .ok_or_else(|| io::Error::other("invalid peer snapshot path"))?;
     if host.wsl_distro.is_some() {
-        command.args(["sh", "-c", &format!("\"{script}\"")]);
+        if !word
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"/._+-".contains(&byte))
+        {
+            return Err(io::Error::other("invalid WSL snapshot path"));
+        }
+        read_ssh(host, &["cat", "--", word], SNAPSHOT_LIMIT)
     } else {
-        command.arg(script);
+        read_ssh(
+            host,
+            &[&format!("cat -- '{}'", word.replace('\'', "'\\''"))],
+            SNAPSHOT_LIMIT,
+        )
+    }
+}
+
+/// Apply one hard cap including command startup, and accept only the bounded stdout.
+fn read_ssh(host: &HostEntry, args: &[&str], limit: Duration) -> io::Result<Vec<u8>> {
+    let route = host
+        .ssh_route()
+        .ok_or_else(|| io::Error::other("no SSH route"))?;
+    let mut command = ssh_command(&route, host.wsl_distro.as_deref())?;
+    host_command::output_before(command.args(args), limit, Some(Instant::now() + limit))
+}
+
+/// Assemble the registry's existing POSIX or WSL SSH transport.
+fn ssh_command(route: &str, distro: Option<&str>) -> io::Result<Command> {
+    let mut command = host_command::ssh(route)?;
+    if let Some(distro) = distro {
+        command.args(host_command::wsl_exec(distro, None)?);
     }
     Ok(command)
 }

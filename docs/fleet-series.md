@@ -2,10 +2,8 @@
 
 `pg-fleet-series sample` runs once a minute on each worker and publishes its
 single local probe at `fleet/local.json` in its registry state directory.
-Peers request `pg-fleet-series observe HOST-ID` over the registry's SSH or WSL
-route. The SSH request has five seconds and the remote command has four.
-Older receivers can serve a current timer snapshot within the same SSH budget.
-An unavailable or stale observation gets an outage row.
+Peers read that file through the registry's existing SSH route and WSL hop,
+with a six-second bound per remote read. An unreadable host gets an outage row.
 
 The collector atomically replaces private `<state>/fleet/<host>.ndjson` under
 the host lock. It retains up to 1,440 minute rows and 4 MiB per host. Readers
@@ -27,26 +25,22 @@ to the local inventory. The writer count uses the native admission cap's record
 rule. Unreadable records close writer placement and identify the affected record
 while the physical probe and counts from readable records remain available.
 
-## Live receiver observations
+## Published observation evidence
 
 The minute snapshot records `state_disk_free_bytes` when the filesystem probe for
-`fleet/local.json` succeeds. Before the fleet directory exists, the observer
-probes the registered state directory. The same probe supplies the history row's disk-used
+`fleet/local.json` succeeds. The same probe supplies the history row's disk-used
 percentage. The placement request carries these measured bytes when the host
 observation is current and readiness succeeds. Its work and Cargo headroom
 still comes from the host-ready report for those roles. Older snapshots and
 unavailable disk measurements carry no state filesystem size.
 
 A readiness refusal retains its original reason and leaves disk headroom absent.
-The collector rechecks readiness after writing history and immediately before
-replacing the placement request. A failed filesystem probe leaves the byte and
-percentage readings absent while the physical CPU and memory observations remain available.
+The collector rechecks [readiness freshness](fleet-readiness-return-route.md#placement-request-freshness)
+after the history writes and before replacing the placement request. A failed
+filesystem probe leaves the byte and percentage readings absent while the
+physical CPU and memory observations remain available.
 When the collector receives an unavailable or stale observation, it records an
 `observation_error` and publishes no resource measurements for that host.
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected
 schema and report a structural location without including payload values.
-Observations retain their measurement times. A same-minute retry replaces the
-history row with the observation used in its placement request.
-
-See [Fleet readiness return route](fleet-readiness-return-route.md) for controller
-selection, peer observations and the final readiness check before publication.
+Observations retain their measurement times through same-minute reuse and peer collection.

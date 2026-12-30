@@ -80,6 +80,7 @@ fn controller_return_uses_canonical_path_and_original_evidence() {
 
     for (field, value, reason) in [
         ("host", json!("fern-alias"), "host-ready identity mismatch"),
+        ("ok", json!("true"), "invalid host-ready verdict"),
         (
             "checked_at",
             json!("invalid time"),
@@ -178,7 +179,7 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     assert!(HostRegistry::from_json_str(&ambiguous.to_string()).is_err());
 }
 
-/// Compare the distribution as well as the Windows SSH endpoint for both routes.
+/// Compare the endpoint, distribution and explicit Windows account for controller SSH.
 #[test]
 fn distinct_wsl_guests_can_share_a_windows_endpoint() {
     let state = tempfile::tempdir().unwrap();
@@ -190,16 +191,23 @@ fn distinct_wsl_guests_can_share_a_windows_endpoint() {
     peer["ssh_target"] = json!("fixture@WINDOWS-BOX.example.invalid.");
     peer["wsl_distro"] = json!("FixtureB");
     let distinct = registry(&[local.clone(), peer.clone()]);
-    assert!(ssh_command(&distinct, &distinct.hosts[1]).is_ok());
     assert_eq!(controller(&distinct).unwrap().id, "cedar");
 
     peer["wsl_distro"] = json!("fixturea");
+    peer["ssh_target"] = json!("FIXTURE@WINDOWS-BOX.example.invalid.");
     let same = registry(&[local.clone(), peer.clone()]);
+    assert_eq!(controller(&same).unwrap_err(), "refusing self SSH");
+
+    peer["ssh_target"] = json!("other-fixture@WINDOWS-BOX.example.invalid.");
+    let distinct_account = registry(&[local.clone(), peer.clone()]);
+    assert_eq!(controller(&distinct_account).unwrap().id, "cedar");
+
+    peer["ssh_target"] = json!("WINDOWS-BOX.example.invalid.");
+    let implicit_account = registry(&[local.clone(), peer.clone()]);
     assert_eq!(
-        ssh_command(&same, &same.hosts[1]).unwrap_err().to_string(),
+        controller(&implicit_account).unwrap_err(),
         "refusing self SSH"
     );
-    assert_eq!(controller(&same).unwrap_err(), "refusing self SSH");
 
     local["ssh_target"] = json!("127.0.0.1");
     peer["ssh_target"] = json!("127.0.0.1");

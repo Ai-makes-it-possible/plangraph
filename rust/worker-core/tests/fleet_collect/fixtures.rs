@@ -1,120 +1,34 @@
 use pg_worker_core::{fleet_collect::Observation, host_probe::HostProbe};
 
-/// Configure an isolated real receiver and its timer's compatibility snapshot.
+/// Require the selected transport and run the controller's actual shell command in a fixture home.
 #[cfg(target_os = "linux")]
-pub(super) fn setup_peer_receiver(
-    home: &std::path::Path,
-    receiver: &serde_json::Value,
-) -> std::path::PathBuf {
-    use serde_json::json;
-    use std::fs;
-    let config = home.join("peer/.config/plangraph");
-    let snapshot = home.join("peer-state/fleet/local.json");
-    fs::create_dir_all(&config).unwrap();
-    fs::create_dir_all(home.join("peer-state")).unwrap();
-    for generation in ["peer", "legacy", "slow"] {
-        fs::create_dir_all(home.join(generation).join(".local/bin")).unwrap();
-    }
-    std::os::unix::fs::symlink(
-        env!("CARGO_BIN_EXE_pg-fleet-series"),
-        home.join("peer/.local/bin/pg-fleet-series"),
-    )
-    .unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        home.join("legacy/.local/bin/pg-fleet-series"),
-        "#!/bin/sh\nprintf '%s\\n' 'pg-fleet-series: usage: pg-fleet-series sample' >&2\nexit 1\n",
-    );
-    pg_worker_core::executable_test_support::write_executable(
-        home.join("slow/.local/bin/pg-fleet-series"),
-        "#!/bin/sh\nexec /bin/sleep 30\n",
-    );
-    let ready = home.join("peer/.local/state/plangraph/host-ready");
-    fs::create_dir_all(&ready).unwrap();
-    std::os::unix::fs::symlink(home.join("keeper.json"), ready.join("heather.json")).unwrap();
-    let state_home = home.join("peer-inventory");
-    let inventory = state_home.join("plangraph");
-    let run = inventory.join("runs/run-fixture");
-    fs::create_dir_all(&run).unwrap();
-    fs::write(
-        run.join("record.json"),
-        json!({
-            "run_id":"run-fixture","host":"heather","role":"implement","status":"running"
-        })
-        .to_string(),
-    )
-    .unwrap();
-    fs::write(
-        config.join("plangraph.env"),
-        format!("XDG_STATE_HOME=\"{}\"\n", state_home.display()),
-    )
-    .unwrap();
-    fs::write(
-        config.join("hosts.json"),
-        json!({
-            "version": 1, "self": "heather", "hosts": [receiver],
-        })
-        .to_string(),
-    )
-    .unwrap();
-    snapshot
-}
-
-/// Refuse an SSH-only spawn root that would hide the occupied inventory in the shared XDG root.
-#[cfg(target_os = "linux")]
-#[test]
-fn observer_refuses_a_process_spawn_override_of_the_shared_xdg_root() {
-    let home = tempfile::tempdir().unwrap();
-    let receiver = super::writer_host(&home.path().join("peer-state"), "heather", "local");
-    setup_peer_receiver(home.path(), &receiver);
-    let idle = home.path().join("idle");
-    std::fs::create_dir_all(idle.join("runs")).unwrap();
-    let reply = std::process::Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
-        .env_clear()
-        .env("HOME", home.path().join("peer"))
-        .env("PLANGRAPH_SPAWN_STATE", idle)
-        .args(["observe", "heather"])
-        .output()
-        .unwrap();
-    assert_eq!(reply.status.code(), Some(1), "{reply:?}");
-    assert_eq!(
-        reply.stderr,
-        b"pg-fleet-series: ambiguous plangraph.env inventory\n"
-    );
-    assert!(reply.stdout.is_empty(), "{reply:?}");
-}
-
-/// Assert the chosen transport and exercise the current receiver or the old command contract.
-#[cfg(target_os = "linux")]
-pub(super) fn fake_peer_ssh(bin: &std::path::Path) {
+pub(super) fn fake_fleet_ssh(bin: &std::path::Path) {
     pg_worker_core::executable_test_support::write_executable(
         bin.join("ssh"),
         r#"#!/bin/sh
 case "$6" in
     heather)
+        report='exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json'
+        snapshot="$HOME/peer-state/fleet/local.json"
         case "$FIXTURE_TRANSPORT" in
             wsl)
                 [ "$#" = 13 ] || exit 9
-                [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec sh -c" ] || exit 9
-                case "${13}" in
-                    \"*\") request=${13#\"}; request=${request%\"} ;;
-                    *) exit 9 ;;
-                esac
+                [ "$7 $8 $9 ${10}" = "wsl.exe --distribution Fixture --exec" ] || exit 9
+                if [ "${11} ${12}" = 'cat --' ] && [ "${13}" = "$snapshot" ]; then
+                    exec /bin/cat -- "$snapshot"
+                fi
+                [ "${11} ${12}" = 'sh -c' ] && [ "${13}" = "\"$report\"" ] || exit 9
+                request=${13#\"}; request=${request%\"}
                 ;;
-            posix) [ "$#" = 7 ] || exit 9; request=$7 ;;
+            posix)
+                [ "$#" = 7 ] || exit 9
+                if [ "$7" = "cat -- '$snapshot'" ]; then exec /bin/cat -- "$snapshot"; fi
+                [ "$7" = "$report" ] || exit 9
+                request=$7
+                ;;
             *) exit 9 ;;
         esac
-        case "$request" in
-            *host-ready/heather.json*) guest=peer ;;
-            *)
-                printf '%s\n' connect >> "$HOME/peer-reads"
-                case "$FIXTURE_GENERATION" in
-                    current) guest=peer ;;
-                    legacy|slow) guest=$FIXTURE_GENERATION ;;
-                    *) exit 9 ;;
-                esac
-                ;;
-        esac
-        exec /usr/bin/env -i HOME="$HOME/$guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
+        exec /usr/bin/env -i HOME="$HOME/guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
         ;;
     juniper) exec /bin/sleep 30 ;;
     *) exit 9 ;;
@@ -123,43 +37,81 @@ esac
     );
 }
 
-/// Exercise one-connection WSL fallback and the far-side timeout, independently of SSH expiry.
+/// Block a real guest cat and distinguish its destination timeout from the SSH caller deadline.
 #[cfg(target_os = "linux")]
-pub(super) fn assert_wsl_rollout(
-    home: &std::path::Path,
-    snapshot: &std::path::Path,
-    row: &serde_json::Value,
-    sample: impl Fn(&str, &str) -> std::process::Output,
+pub(super) fn assert_controller_destination_timeout(
+    report: &std::path::Path,
+    sample: &impl Fn(&str) -> std::process::Output,
 ) {
-    use std::fs;
-    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
-    fs::write(snapshot, row.to_string()).unwrap();
-    let reads = || {
-        fs::read_to_string(home.join("peer-reads"))
-            .unwrap()
-            .lines()
-            .count()
-    };
-    let before = reads();
-    let peer_summary = |generation| {
-        let result = sample("wsl", generation);
-        assert!(result.status.success(), "{result:?}");
-        let output = String::from_utf8(result.stdout).unwrap();
-        serde_json::from_str::<serde_json::Value>(output.lines().nth(1).unwrap()).unwrap()
-    };
-    let legacy = peer_summary("legacy");
-    assert_eq!(legacy["collected"], true, "{legacy}");
-    assert_eq!(
-        legacy["reading_at"],
-        row["probe"]["ts_ms"].as_u64().unwrap() / 1000
+    use std::{ffi::CString, fs, os::unix::ffi::OsStrExt};
+    fs::remove_file(report).unwrap();
+    let path = CString::new(report.as_os_str().as_bytes()).unwrap();
+    // SAFETY: the C string lives through mkfifo and names a disposable fixture path.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let start = std::time::Instant::now();
+    let reply = sample("wsl");
+    assert!(
+        start.elapsed() >= std::time::Duration::from_secs(4),
+        "{reply:?}"
     );
-    assert_eq!(reads(), before + 1);
+    assert!(reply.status.success(), "{reply:?}");
+    let output = String::from_utf8(reply.stdout).unwrap();
+    let peer: serde_json::Value = serde_json::from_str(output.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], true, "{peer}");
+    assert_eq!(
+        peer["readiness_refusal"],
+        "local: host-ready identity mismatch; controller: command failed"
+    );
+    fs::remove_file(report).unwrap();
+}
 
-    // A caller-side cutoff has the distinct reason "command timed out".
-    let slow = peer_summary("slow");
-    assert_eq!(slow["reason"], "command failed", "{slow}");
-    assert_eq!(reads(), before + 2);
-    fs::remove_file(snapshot).unwrap();
+/// Keep the original sweep time and the timer's physical readings in placement evidence.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_controller_projection(
+    healthy: &serde_json::Value,
+    checked_at: chrono::DateTime<chrono::Utc>,
+) {
+    assert_eq!(healthy["host"], "heather");
+    assert_eq!(
+        healthy["capabilities"]["checked_at"],
+        checked_at.timestamp()
+    );
+    assert_eq!(
+        healthy["capabilities"]["checked_at_subsec_nanos"],
+        123_000_000
+    );
+    assert_eq!(healthy["state_disk_free_bytes"], 125_u64 << 30);
+    assert_eq!(healthy["work_free_bytes"], 300_u64 << 30);
+    assert_eq!(healthy["cargo_free_bytes"], 200_u64 << 30);
+    assert_eq!(healthy["mem_available_mb"], 16000);
+    assert_eq!(healthy["load1"], 2.0);
+    assert_eq!(healthy["running_writers"], 1);
+}
+
+/// A fresh controller report cannot qualify a stale timer snapshot or renew its timestamp.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_stale_snapshot(
+    path: &std::path::Path,
+    at: u64,
+    read_peer: &impl Fn() -> serde_json::Value,
+) {
+    let snapshot = serde_json::to_string(&observed("heather", at - 121)).unwrap();
+    std::fs::write(path, snapshot).unwrap();
+    let row = read_peer();
+    assert_eq!(row["ts"], at - 121);
+    let reason = row["observation_error"].as_str().unwrap();
+    assert!(
+        reason.starts_with("unknown: reading ") && reason.ends_with(" s old"),
+        "{row}"
+    );
+    for field in [
+        "running_writers",
+        "mem_available_mb",
+        "capabilities",
+        "work_free_bytes",
+    ] {
+        assert!(row[field].is_null(), "{field}: {row}");
+    }
 }
 
 /// Publish at the readiness boundary and after a peer advances the round past it.

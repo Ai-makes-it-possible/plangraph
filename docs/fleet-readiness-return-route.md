@@ -21,29 +21,11 @@ ID. The report must name that exact ID, carry the sweep's original timestamp,
 and contain a valid readiness verdict. Registry aliases select routes. The
 collector keeps both the observation identity and the report identity intact.
 
-## Peer observation command
-
-`pg-fleet-series observe HOST-ID` serves an observation for the registry's own
-canonical ID. Both commands read the state overrides in the same
-`~/.config/plangraph/plangraph.env` used by the timer and feeder.
-`PLANGRAPH_SPAWN_STATE` takes precedence over `XDG_STATE_HOME` and the default.
-For direct invocations, pass the same process overrides to both commands.
-Conflicting roots, duplicate file overrides and relative roots are refused.
-The timer publishes histories and placement under the feeder's state root.
-
-The receiver gives the timer up to 1.5 seconds to share its current-minute
-snapshot and returns a completed reading with its original timestamp. If the
-timer has yet to publish, the receiver measures in memory. The timer owns the
-snapshot and can wait up to three seconds for another timer to finish writing.
-
-Both peer observation and controller reads use a five-second limit for the SSH
-call and a four-second process limit on the destination, including inside a WSL
-guest. The destination must have `/usr/bin/timeout` and, for an observation,
-`~/.local/bin/pg-fleet-series` with the `observe` command. If the executable is
-absent or reports the older sample-only usage, the collector reads the timer
-snapshot on the same connection within both deadlines. The ordinary identity and freshness
-checks still apply to that snapshot. A failed, malformed or timed-out observation
-from a supported receiver produces a refusal.
+The controller SSH call has a five-second limit. The Linux destination runs
+the report read under a four-second timeout, including inside a WSL guest.
+Two WSL routes on a shared Windows endpoint can name distinct distributions
+or explicit Windows accounts. A same-distribution route with an implicit
+account is ambiguous. Loopback destinations are refused.
 
 ## Placement request freshness
 

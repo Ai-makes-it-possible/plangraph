@@ -29,6 +29,7 @@ fn version_works_without_host_configuration() {
         &["--version", "extra"],
         &["sample", "extra"],
         &["observe"],
+        &["observe", "fern"],
         &["observe", "fern", "extra"],
         &["observe", ""],
         &["observe", "--version"],
@@ -38,144 +39,11 @@ fn version_works_without_host_configuration() {
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(
             output.stderr,
-            b"pg-fleet-series: usage: pg-fleet-series sample | observe HOST-ID\n"
+            b"pg-fleet-series: usage: pg-fleet-series sample\n"
         );
         assert!(output.stdout.is_empty(), "{output:?}");
         assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
     }
-}
-
-/// Run the observer with only the timer's file and no inherited state override.
-#[cfg(target_os = "linux")]
-#[test]
-fn observer_uses_effective_inventory_without_blocking_the_timer() {
-    use std::{
-        fs,
-        process::{Command, Stdio},
-        time::Duration,
-    };
-    let home = tempfile::tempdir().unwrap();
-    let state = home.path().join("registry-state");
-    let effective = home.path().join("state-override");
-    let config = home.path().join(".config/plangraph");
-    let run = effective.join("runs/run-occupied");
-    let snapshot = state.join("fleet/local.json");
-    for dir in [config.as_path(), run.as_path(), snapshot.parent().unwrap()] {
-        fs::create_dir_all(dir).unwrap();
-    }
-    fs::write(
-        run.join("record.json"),
-        json!({
-            "run_id":"run-occupied","host":"fern","role":"implement","status":"running"
-        })
-        .to_string(),
-    )
-    .unwrap();
-    fs::write(config.join("hosts.json"), json!({
-        "version":1,"self":"fern","hosts":[{
-            "id":"fern","aliases":[],"os":"linux","transport":"local","roles":["implement"],
-            "state_dir":state,"warmup":{"warmup_s":1,"ramp_mb":{}},
-            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
-            "session_mb":1,"repos":{}
-        }]
-    }).to_string()).unwrap();
-    fs::write(
-        config.join("plangraph.env"),
-        format!("PLANGRAPH_SPAWN_STATE=\"{}\"\n", effective.display()),
-    )
-    .unwrap();
-    let command = || {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"));
-        command.env_clear().env("HOME", home.path());
-        command
-    };
-    let lock = pg_worker_core::lockfile::try_lock(&snapshot.with_extension("lock"))
-        .unwrap()
-        .unwrap();
-    let observe = || command().args(["observe", "fern"]).output().unwrap();
-    std::thread::scope(|scope| {
-        let first = scope.spawn(observe);
-        let second = observe();
-        for reply in [first.join().unwrap(), second] {
-            assert!(reply.status.success(), "{reply:?}");
-            let row: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
-            assert_eq!(row["probe"]["host_id"], "fern");
-            assert_eq!(row["running_writers"], 1);
-            assert!(row["state_disk_free_bytes"].as_u64().is_some());
-        }
-    });
-    assert!(!snapshot.exists());
-    assert_eq!(fs::read_dir(state.join("fleet")).unwrap().count(), 1);
-
-    let mut timer = command()
-        .arg("sample")
-        .env("PLANGRAPH_SPAWN_STATE", &effective)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap();
-    std::thread::sleep(Duration::from_millis(100));
-    let early = timer.try_wait().unwrap();
-    drop(lock);
-    let reply = timer.wait_with_output().unwrap();
-    assert!(early.is_none(), "{reply:?}");
-    assert!(reply.status.success(), "{reply:?}");
-    let row: serde_json::Value = serde_json::from_slice(&fs::read(&snapshot).unwrap()).unwrap();
-    assert_eq!(row["running_writers"], 1);
-    let request = effective.join("placement-shadow/implement.json");
-
-    let mut expected = row;
-    loop {
-        let now = pg_worker_core::fleet_collect::now();
-        expected["probe"]["ts_ms"] = json!(now / 60 * 60_000 + 123);
-        expected["probe"]["mem_available_mb"] = json!(17);
-        expected["state_disk_free_bytes"] = json!(31);
-        fs::write(&snapshot, expected.to_string()).unwrap();
-        let reply = observe();
-        assert!(reply.status.success(), "{reply:?}");
-        if pg_worker_core::fleet_collect::now() / 60 == now / 60 {
-            let observed: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
-            assert_eq!(observed["probe"]["ts_ms"], expected["probe"]["ts_ms"]);
-            assert_eq!(observed["probe"]["mem_available_mb"], 17);
-            assert_eq!(observed["state_disk_free_bytes"], 31);
-            break;
-        }
-    }
-
-    fs::remove_file(config.join("plangraph.env")).unwrap();
-    let mut registry: serde_json::Value =
-        serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
-    registry["hosts"][0]["env"] = json!({"PLANGRAPH_SPAWN_STATE": effective});
-    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    fs::remove_file(&snapshot).unwrap();
-    fs::remove_file(&request).unwrap();
-    let default = home.path().join(".local/state/plangraph");
-    fs::create_dir_all(default.join("runs")).unwrap();
-    let reply = command().arg("sample").output().unwrap();
-    assert!(reply.status.success(), "{reply:?}");
-    assert!(default.join("placement-shadow/implement.json").is_file() && !request.exists());
-    let reply = observe();
-    assert!(reply.status.success(), "{reply:?}");
-    let observed: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
-    assert_eq!(observed["running_writers"], 0);
-
-    fs::remove_file(&snapshot).unwrap();
-    fs::remove_file(snapshot.with_extension("lock")).unwrap();
-    fs::remove_dir(state.join("fleet")).unwrap();
-    fs::remove_dir(default.join("runs")).unwrap();
-    let reply = observe();
-    assert!(reply.status.success(), "{reply:?}");
-    let observed: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
-    assert!(observed["state_disk_free_bytes"].as_u64().is_some());
-    assert!(observed["running_writers"].is_null() && !state.join("fleet").exists());
-    fs::write(
-        config.join("plangraph.env"),
-        "PLANGRAPH_SPAWN_STATE=/fixture-a\nPLANGRAPH_SPAWN_STATE=/fixture-b\n",
-    )
-    .unwrap();
-    let reply = observe();
-    assert!(!reply.status.success(), "{reply:?}");
-    assert!(reply.stdout.is_empty(), "{reply:?}");
 }
 
 fn sample(t: u64, oom: u64, sessions: &[&str]) -> Sample {

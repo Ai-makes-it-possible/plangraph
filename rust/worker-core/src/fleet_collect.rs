@@ -3,8 +3,8 @@ mod local;
 mod publication;
 mod route;
 
-pub use local::{collect_local, observe_local};
-pub use route::{peer, readiness, valid_observer_id};
+pub use local::collect_local;
+pub use route::{peer, readiness};
 
 use self::publication::CollectedHost;
 use crate::{
@@ -86,17 +86,6 @@ pub fn state_path(home: &Path, lookup: impl Fn(&str) -> Option<OsString>) -> Pat
     env("PLANGRAPH_SPAWN_STATE")
         .or_else(|| env("XDG_STATE_HOME").map(|path| path.join("plangraph")))
         .unwrap_or_else(|| home.join(".local/state/plangraph"))
-}
-
-/// Locate the timer snapshot separately from the replicated per-host histories.
-fn snapshot_path(host: &HostEntry) -> PathBuf {
-    Path::new(&host.state_dir).join("fleet/local.json")
-}
-
-/// Reuse a completed snapshot from the current minute with its original timestamp.
-fn current_minute(row: &Snapshot) -> bool {
-    let now = now();
-    row.observation.probe.ts_ms / 1000 <= now && row.observation.probe.ts_ms / 60_000 == now / 60
 }
 
 /// Current timestamp for file freshness and observation reporting.

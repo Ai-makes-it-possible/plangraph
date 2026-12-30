@@ -1,5 +1,5 @@
-//! Measure the local host for the minute timer and read-only SSH observations.
-use super::{current_minute, snapshot_path, Observation, Rss, Snapshot};
+//! Take the local minute reading once and publish it for bounded SSH reads from peers.
+use super::{Observation, Rss, Snapshot};
 use crate::{
     admission::source::swap_in_rate,
     disk_runtime::{disk_space, DiskSpace},
@@ -14,30 +14,20 @@ use crate::{
         record_io::{atomic_write_private, ensure_private_dir},
     },
 };
-use std::{collections::BTreeSet, fs, io, path::Path, time::Duration};
+use std::{
+    collections::BTreeSet,
+    fs, io,
+    path::{Path, PathBuf},
+};
+
+/// Name the peer file separately from the replicated per-host histories.
+pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
+    Path::new(&host.state_dir).join("fleet/local.json")
+}
 
 /// Measure the local host once and publish the reading without waiting for any peer.
 pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
     collect_local_with(registry, state, disk_space)
-}
-
-/// Give the timer a bounded window to share one reading before measuring in memory.
-pub fn observe_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
-    let host = registry.self_host();
-    let path = snapshot_path(host);
-    let mut prior = prior_snapshot(host, &path);
-    if !prior.as_ref().is_some_and(current_minute) {
-        std::thread::sleep(Duration::from_millis(1500));
-        prior = prior_snapshot(host, &path);
-    }
-    let prior = match prior {
-        Some(row) if current_minute(&row) => return Ok(row),
-        prior => prior,
-    };
-    let measured = measure(registry, state, &path, prior, disk_space);
-    prior_snapshot(host, &path)
-        .filter(current_minute)
-        .map_or(measured, Ok)
 }
 
 /// Store the probe and both disk readings from a single measurement of the snapshot directory.
@@ -50,46 +40,33 @@ fn collect_local_with(
     let path = snapshot_path(host);
     let dir = path.parent().expect("snapshot parent");
     ensure_private_dir(dir)?;
-    let _guard = crate::lockfile::lock_for(&path.with_extension("lock"), Duration::from_secs(3))
-        .map_err(io::Error::other)?;
-    let prior = match prior_snapshot(host, &path) {
-        Some(row) if current_minute(&row) => return Ok(row),
+    let _guard = crate::lockfile::try_lock(&path.with_extension("lock"))
+        .map_err(io::Error::other)?
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "local observation already running",
+            )
+        })?;
+    let proc = Path::new("/proc");
+    let prior: Option<Snapshot> = read_json(&path)
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok());
+    let now = super::now();
+    let prior = match prior.filter(|prior| prior.observation.probe.host_id == host.id) {
+        Some(row)
+            if row.observation.probe.ts_ms / 1000 <= now
+                && row.observation.probe.ts_ms / 60_000 == now / 60 =>
+        {
+            return Ok(row);
+        }
         prior => prior,
     };
-    let row = measure(registry, state, &path, prior, measure_disk)?;
-    atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
-    Ok(row)
-}
-
-/// Read a complete snapshot for this receiver's exact identity.
-fn prior_snapshot(host: &HostEntry, path: &Path) -> Option<Snapshot> {
-    read_json(path)
-        .ok()
-        .and_then(|v| serde_json::from_value::<Snapshot>(v).ok())
-        .filter(|row| row.observation.probe.host_id == host.id)
-}
-
-/// Sample physical resources and occupancy without modifying the receiver's state.
-fn measure(
-    registry: &HostRegistry,
-    state: &Path,
-    path: &Path,
-    prior: Option<Snapshot>,
-    measure_disk: impl FnOnce(&Path) -> io::Result<DiskSpace>,
-) -> io::Result<Snapshot> {
-    let proc = Path::new("/proc");
-    let probe = host_probe::probe(&registry.self_host().id).map_err(io::Error::other)?;
+    let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
     let swap_in_pages_per_s = prior
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let dir = path.parent().expect("snapshot parent");
-    let dir = match fs::metadata(dir) {
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Path::new(&registry.self_host().state_dir)
-        }
-        _ => dir,
-    };
     let disk = measure_disk(dir).and_then(DiskSpace::validate).ok();
     let observation = Observation {
         probe,
@@ -108,10 +85,12 @@ fn measure(
             }),
         top_rss: top_rss(proc),
     };
-    Ok(Snapshot {
+    let row = Snapshot {
         observation,
         state_disk_free_bytes: disk.map(|s| s.free),
-    })
+    };
+    atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
+    Ok(row)
 }
 
 /// Read the configured filesystem once and retain its exact values in both fleet projections.
@@ -188,6 +167,10 @@ fn assert_disk_projection(disk: Option<DiskSpace>, refusal: Option<&str>) {
     assert_eq!(host["load1"], local["probe"]["load1"]);
     assert_eq!(host["mem_available_mb"], local["probe"]["mem_available_mb"]);
     assert!(host["observation_error"].is_null());
+    assert!(!state.join("runs").exists());
+    assert_eq!(local["running_writers"], 0);
+    assert_eq!(host["running_writers"], 0);
+    assert_eq!(host["placement_open"], true);
     assert_eq!(host["readiness_refusal"].as_str(), refusal);
     assert_eq!(
         host["work_free_bytes"].as_u64(),
@@ -215,10 +198,7 @@ fn run_counts(state: &Path, registry: &HostRegistry) -> io::Result<RunCounts> {
     let mut counts = RunCounts::default();
     let entries = match fs::read_dir(state.join("runs")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            counts.inventory_error = Some("runs directory missing".into());
-            return Ok(counts);
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(counts),
         Err(error) => return Err(error),
     };
     for entry in entries {
