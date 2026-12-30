@@ -4,7 +4,7 @@ use super::super::specs;
 use crate::spec::prerequisite_git::Inventory;
 use pg_worker_core::run::chain_record_pick::{content_digest, Spec};
 use serde_json::{json, Value};
-use std::{path::Path, sync::LazyLock};
+use std::path::Path;
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ pub(super) fn pin(
         }
     }
     let parsed = pg_worker_core::test_postgres::parse_card(&card).map_err(|_| "item_changed")?;
-    if specs::has_open_question(&question_blocks(&spec)) || specs::open_approvals(&parsed) {
+    if has_landed_open_question(&spec) || specs::open_approvals(&parsed) {
         return Err("waits_for_owner");
     }
     if specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")? != files {
@@ -101,209 +101,152 @@ pub(super) fn pin(
     })
 }
 
-struct QuestionListItem {
-    indent: usize,
-    marker: char,
-    shallowest_heading: Option<usize>,
-}
-
-/// Normalize the landed packet's headings for the shared open-question policy.
-fn question_blocks(spec: &str) -> String {
-    static ITEM: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)").unwrap());
-    static BREAK: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$").unwrap()
-    });
-    static BLOCK: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^(?:>|#{1,6}(?:[ \t]|$)|~{3,}|`{3,}[^`]*$)").unwrap());
-    // A URI or email autolink can start a paragraph and have text after it.
-    static AUTOLINK: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(concat!(
-            r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\x00-\x20\x7f]*|",
-            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@",
-            r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
-            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>"
-        ))
-        .unwrap()
-    });
-    let mut output = String::with_capacity(spec.len());
-    let mut paragraph: Option<(usize, bool)> = None;
-    let mut fence = None;
-    let mut lists: Vec<QuestionListItem> = Vec::new();
-    let mut trust_fences = true;
-    let mut previous_blank = false;
-    for raw in spec.lines() {
-        let (mut column, mut line) = block_indent(raw, 0);
-        let after_blank = std::mem::replace(&mut previous_blank, line.is_empty());
-        if let Some((delimiter, minimum, container)) = fence {
-            if line.is_empty() || column >= container {
-                let rest = line.trim_start_matches(delimiter);
-                if column < container + 4 && line.len() - rest.len() >= minimum && rest.is_empty() {
-                    fence = None;
-                }
-                continue;
-            }
-            fence = None; // A nonblank outdent ends the list's fence before this line.
-        }
-        let remaining = lists.partition_point(|item| column >= item.indent);
-        if !line.is_empty() && remaining < lists.len() {
-            let parent = lists[..remaining].last().map_or(0, |item| item.indent);
-            let item_interrupts = ITEM.find(line).is_some_and(|item| {
-                let marker = item.as_str().trim_end();
-                marker.ends_with(lists[remaining].marker)
-                    || list_interrupts_paragraph(marker, &line[item.end()..])
-            });
-            let block_interrupts = BLOCK.is_match(line)
-                || BREAK.is_match(line)
-                || (line.starts_with('<') && !AUTOLINK.is_match(line))
-                || item_interrupts;
-            // A paragraph can continue past a list outdent without ending the item.
-            if paragraph.is_some_and(|(_, table)| !table)
-                && (column >= parent + 4 || !block_interrupts)
-            {
-                output.push(' ');
-                output.push_str(line);
-                output.push('\n');
-                continue;
-            }
-            // Close only headings in the departing items, at a depth that
-            // leaves an enclosing question section open.
-            if let Some(depth) = lists[remaining..]
-                .iter()
-                .filter_map(|item| item.shallowest_heading)
-                .min()
-                .filter(|_| after_blank && trust_fences)
-            {
-                output.push_str(&"#".repeat(depth));
-                output.push('\n');
-            }
-            lists.truncate(remaining);
-            paragraph = None;
-        }
-        let mut container = lists.last().map_or(0, |item| item.indent);
-        while column < container + 4 && !BREAK.is_match(line) {
-            let Some(item) = ITEM.find(line) else { break };
-            let marker = item.as_str().trim_end();
-            let marker_end = column + marker.len();
-            let (next, content) = block_indent(&line[marker.len()..], marker_end);
-            // Empty items and ordered starts other than 1 cannot interrupt a paragraph.
-            if paragraph.is_some() && !list_interrupts_paragraph(marker, content) {
-                break;
-            }
-            container = if content.is_empty() || next > marker_end + 4 {
-                marker_end + 1
-            } else {
-                next
-            };
-            lists.push(QuestionListItem {
-                indent: container,
-                marker: marker.chars().last().unwrap(),
-                shallowest_heading: None,
-            });
-            paragraph = None;
-            column = next;
-            line = content;
-        }
-
-        let indented = column >= container + 4;
-        let marker = line.chars().next();
-        let rest = marker.map_or(line, |c| line.trim_start_matches(c));
-        let width = line.len() - rest.len();
-        let opening = marker.filter(|&c| {
-            trust_fences
-                && !indented
-                && width >= 3
-                && matches!(c, '`' | '~')
-                && (c == '~' || !rest.contains('`'))
-        });
-        let atx = marker == Some('#') && (rest.is_empty() || rest.starts_with([' ', '\t']));
-        if opening.is_some() || (indented && !line.is_empty()) {
-            paragraph = None;
-            output.push_str("code block\n");
-            fence = opening.map(|delimiter| (delimiter, width, container));
-        } else if let Some((start, _)) = paragraph.filter(|&(_, table)| {
-            !indented && matches!(marker, Some('=' | '-')) && rest.is_empty() && !table
-        }) {
-            let title = output.split_off(start);
-            paragraph = None;
-            if !lists.is_empty() {
-                // Keep a list title in the surrounding section's answer.
-                output.push_str(&title);
-            }
-            let level = if marker == Some('=') { 1 } else { 2 };
-            output.push_str(&list_heading_prefix(&mut lists, level));
-            output.push_str(if level == 1 { "# " } else { "## " });
-            output.push_str(&title.split_whitespace().collect::<Vec<_>>().join(" "));
-            output.push('\n');
-        } else {
-            // Raw HTML can change block boundaries. Keep scanning heading-shaped lines
-            // conservatively after a possible HTML block.
-            let starts_with_angle = line.starts_with('<');
-            let autolink = starts_with_angle && AUTOLINK.is_match(line);
-            trust_fences &= !starts_with_angle || autolink;
-            if atx && !lists.is_empty() {
-                // Keep the title as answer text before marking the deeper heading.
-                output.push_str("- ");
-                output.push_str(line);
-                output.push('\n');
-                output.push_str(&list_heading_prefix(&mut lists, width));
-            }
-            paragraph = (!line.is_empty()
-                && !line.starts_with(['#', '>'])
-                && (!starts_with_angle || autolink && !lists.is_empty())
-                && !BREAK.is_match(line))
-            .then(|| {
-                let (start, table) = paragraph.unwrap_or((output.len(), false));
-                (start, table || pipe_table_delimiter(line))
-            });
-            output.push_str(line);
-            output.push('\n');
-        }
+/// Scan the Markdown block tree for unresolved questions in the landed packet.
+fn has_landed_open_question(spec: &str) -> bool {
+    let mut parser = tree_sitter::Parser::new();
+    if parser
+        .set_language(&tree_sitter_md::LANGUAGE.into())
+        .is_err()
+    {
+        return true;
     }
-    output
-}
-
-/// Project a list heading and remember the shallowest depth its item can open.
-fn list_heading_prefix(lists: &mut [QuestionListItem], level: usize) -> String {
-    let offset = 6 * lists.len();
-    if let Some(item) = lists.last_mut() {
-        let depth = offset + level;
-        item.shallowest_heading = Some(item.shallowest_heading.map_or(depth, |old| old.min(depth)));
+    let Some(tree) = parser.parse(spec, None) else {
+        return true;
+    };
+    let mut marks = Vec::new();
+    if scan_landed_questions(tree.root_node(), spec, Some(&mut marks)) {
+        return true;
     }
-    "#".repeat(offset)
-}
-
-/// Whether a list marker can start a new list inside an open paragraph.
-fn list_interrupts_paragraph(marker: &str, content: &str) -> bool {
-    !content.trim_matches([' ', '\t']).is_empty()
-        && (!marker.starts_with(|c: char| c.is_ascii_digit()) || matches!(marker, "1." | "1)"))
-}
-
-/// Recognize the pipe-separated alignment row of a GFM table.
-fn pipe_table_delimiter(line: &str) -> bool {
-    let line = line.trim_matches([' ', '\t']);
-    if !line.contains('|') {
+    if marks.is_empty() {
         return false;
     }
-    let cells = line.strip_prefix('|').unwrap_or(line);
-    let cells = cells.strip_suffix('|').unwrap_or(cells);
-    cells.split('|').all(|cell| {
-        let cell = cell.trim_matches([' ', '\t']);
-        let dashes = cell.strip_prefix(':').unwrap_or(cell);
-        let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
-        !dashes.is_empty() && dashes.bytes().all(|byte| byte == b'-')
-    })
+
+    // The grammar can split a bullet paragraph at a non-interrupting ordinal.
+    // Mask the period for block parsing only. Keep the landed text and any hold
+    // from the first tree.
+    let mut block_input = spec.to_owned();
+    for mark in marks {
+        block_input.replace_range(mark..mark + 1, ":");
+    }
+    parser
+        .parse(&block_input, None)
+        .is_none_or(|tree| scan_landed_questions(tree.root_node(), spec, None))
 }
 
-/// Count indentation in columns, including Markdown's four-column tab stops.
-fn block_indent(line: &str, column: usize) -> (usize, &str) {
-    let text = line.trim_start_matches([' ', '\t']);
-    let width = line.len() - text.len();
-    let column = line[..width]
-        .bytes()
-        .fold(column, |column, byte| match byte {
-            b'\t' => (column + 4) & !3,
-            _ => column + 1,
-        });
-    (column, text.trim_end_matches([' ', '\t']))
+/// Apply the landed question policy to one block tree.
+fn scan_landed_questions(
+    root: tree_sitter::Node<'_>,
+    spec: &str,
+    mut continuation_marks: Option<&mut Vec<usize>>,
+) -> bool {
+    if root.has_error() {
+        return true;
+    }
+
+    let mut scan = specs::OpenQuestions::default();
+    let mut item_headings = Vec::<Option<usize>>::new();
+    let mut cursor = root.walk();
+    loop {
+        let node = cursor.node();
+        let descend = match node.kind() {
+            "document" | "section" | "list" => true,
+            "list_item" => {
+                item_headings.push(None);
+                true
+            }
+            "atx_heading" | "setext_heading" => {
+                let (level, title) = heading(node, spec);
+                // Each item's headings sit below every heading in its parent.
+                let depth = 6 * item_headings.len() + level;
+                if let Some(shallowest) = item_headings.last_mut() {
+                    *shallowest = Some(shallowest.map_or(depth, |old| old.min(depth)));
+                }
+                if scan.heading(depth, &title, !item_headings.is_empty()) {
+                    break;
+                }
+                false
+            }
+            "paragraph" => {
+                if let Some(marks) = continuation_marks.as_deref_mut() {
+                    marks.extend(ordered_continuation_mark(node, spec));
+                }
+                for line in spec[node.byte_range()].lines() {
+                    scan.text(line);
+                }
+                false
+            }
+            "block_continuation" | "link_reference_definition" | "thematic_break" => false,
+            kind if !node.is_named() || kind.starts_with("list_marker_") => false,
+            _ => {
+                // Opaque blocks count as substantive text inside a question section.
+                if !spec[node.byte_range()].trim().is_empty() {
+                    scan.text("Markdown block");
+                }
+                false
+            }
+        };
+        if descend && cursor.goto_first_child() {
+            continue;
+        }
+
+        loop {
+            // Close a heading scoped to a list item before visiting its sibling.
+            if cursor.node().kind() == "list_item"
+                && item_headings
+                    .pop()
+                    .flatten()
+                    .is_some_and(|depth| scan.heading(depth, "", false))
+            {
+                return true;
+            }
+            if cursor.goto_next_sibling() {
+                break;
+            }
+            if !cursor.goto_parent() {
+                return scan.held();
+            }
+        }
+    }
+    true
+}
+
+/// Find a column-zero `2.`–`9.` marker directly after a top-level bullet paragraph.
+fn ordered_continuation_mark(paragraph: tree_sitter::Node<'_>, spec: &str) -> Option<usize> {
+    let item = paragraph.parent()?;
+    if item.kind() != "list_item"
+        || item.start_position().column != 0
+        || !matches!(spec.as_bytes()[item.start_byte()], b'-' | b'+' | b'*')
+    {
+        return None;
+    }
+    let end = paragraph.start_byte() + spec[paragraph.byte_range()].trim_end().len();
+    let (line_tail, next) = spec[end..].split_once('\n')?;
+    matches!(next.as_bytes(), [b'2'..=b'9', b'.', b' ' | b'\t', ..])
+        .then_some(end + line_tail.len() + 2)
+}
+
+/// Read the level and title of a block already classified as a heading.
+fn heading(node: tree_sitter::Node<'_>, spec: &str) -> (usize, String) {
+    let block = &spec[node.byte_range()];
+    let level = if node.kind() == "atx_heading" {
+        block
+            .trim_start()
+            .bytes()
+            .take_while(|b| *b == b'#')
+            .count()
+    } else {
+        let underline = block.trim_end().lines().last().unwrap_or_default();
+        if underline.trim_start().starts_with('=') {
+            1
+        } else {
+            2
+        }
+    };
+    let title = node
+        .child_by_field_name("heading_content")
+        .map_or("", |content| &spec[content.byte_range()]);
+    (
+        level,
+        title.split_whitespace().collect::<Vec<_>>().join(" "),
+    )
 }

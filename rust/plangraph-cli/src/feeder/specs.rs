@@ -76,35 +76,62 @@ fn says_none(answer: &str) -> bool {
 /// Whether an `Open questions`, `Open points` or `Questions` section holds anything but `none`,
 /// under its own heading or under one of its subsections.
 pub(super) fn has_open_question(spec: &str) -> bool {
-    // The heading depth of the open section being read.
-    let mut section = None;
-    // The text under the last heading of that section.
-    let mut answer = Vec::new();
-    // The added heading closes the last answer.
-    for line in spec.lines().chain(["#"]) {
+    let mut scan = OpenQuestions::default();
+    for line in spec.lines() {
         let title = line.trim_start_matches('#');
         let depth = line.len() - title.len();
         if depth == 0 || !(title.is_empty() || title.starts_with(char::is_whitespace)) {
-            let text = line.trim_start_matches(['-', '*', ' ']).trim();
-            if section.is_some() && !text.is_empty() {
-                answer.push(text);
-            }
-            continue;
-        }
-        if !answer.is_empty() && !says_none(&answer.join(" ")) {
+            scan.text(line);
+        } else if scan.heading(depth, title, false) {
             return true;
         }
-        answer.clear();
-        // A deeper heading belongs to the open section, whatever its title says.
-        if section.is_none_or(|open| depth <= open) {
+    }
+    scan.held()
+}
+
+/// Evaluate question sections using headings and answer text supplied by the caller.
+#[derive(Default)]
+pub(super) struct OpenQuestions<'a> {
+    section: Option<usize>,
+    answer: Vec<&'a str>,
+    bare_list_title: bool,
+}
+
+impl<'a> OpenQuestions<'a> {
+    /// Collect a nonblank answer line while an open-question section is active.
+    pub(super) fn text(&mut self, line: &'a str) {
+        let text = line.trim_start_matches(['-', '*', ' ']).trim();
+        if self.section.is_some() && !text.is_empty() {
+            self.answer.push(text);
+        }
+    }
+
+    /// Check the preceding answer before advancing to the next heading.
+    pub(super) fn heading(&mut self, depth: usize, title: &str, list: bool) -> bool {
+        if self.held() {
+            return true;
+        }
+        self.answer.clear();
+        let subsection = self.section.is_some_and(|open| depth > open);
+        self.bare_list_title = subsection && list && !title.trim().is_empty() && !says_none(title);
+        if !subsection {
             let title = title.trim_start().to_ascii_lowercase();
-            section = ["open question", "open point", "question"]
+            self.section = ["open question", "open point", "question"]
                 .iter()
                 .any(|heading| title.starts_with(heading))
                 .then_some(depth);
         }
+        false
     }
-    false
+
+    /// A list subsection title can supply the question when its body is empty.
+    pub(super) fn held(&self) -> bool {
+        if self.answer.is_empty() {
+            self.bare_list_title
+        } else {
+            !says_none(&self.answer.join(" "))
+        }
+    }
 }
 
 /// Whether the typed spec card still lists an approval: `spec_facts.open_approvals` renders as

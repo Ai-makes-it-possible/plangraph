@@ -56,13 +56,17 @@ validity window.
 
 The landed-packet check reports `waits_for_owner` for unanswered questions,
 open card approvals, and a write scope that overlaps `.github/workflows`,
-including a parent directory. It recognizes ATX and multiline Setext headings
-outside code blocks and includes list heading text in the enclosing question
-section. An autolink can begin a continued list paragraph. A fenced example
-in a list ends when a later line leaves the list. A blank-separated outdent
-ends a heading scoped to that list item. A divider after a pipe table leaves
-the table in its section. After possible raw HTML, the check scans later
-fence-shaped content conservatively.
+including a parent directory. The check reads ATX and multiline Setext headings
+from the same Markdown block grammar used by `pg-ctx`. A column-zero marker
+from `2.` through `9.` directly after a bullet paragraph can continue that
+paragraph. The check reparses that boundary so an outdent can end the item's
+fence and expose a later question heading. A question heading in a list item ends
+with that item, including at an adjacent sibling. A list subsection title with
+no answer can itself be an open question. An explicit `None.` resolves that
+subsection. Tables stay in their section across a divider. Link reference
+definitions and thematic breaks leave the question section open. Code and HTML
+blocks outside a question section can contain examples. The check holds the
+packet if the Markdown tree reports a parse error.
 The existing card risk and sensitive filename checks still apply. Ordinary
 high-tier admission runs its own question scan before proposing work.
 

@@ -82,7 +82,9 @@ fn landed_questions_respect_lists_and_code_blocks() {
         ("## Examples\n\n- ```\n  Open questions\n  ---------\n  Which host?\n  ```", false),
         ("## Examples\n\n- Example\ncontinued\n\n  ~~~\n  ## Open questions\n  Which fixture?\n  ~~~", false),
         ("## Examples\n\n- Example\n2. continued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?", true),
+        ("## Examples\n\n- Example\n9. continued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?", true),
         ("## Examples\n\n10. Example\n9. Another\n\n   ~~~\n   sample\n## Open questions\n\nWhich host?", true),
+        ("## Examples\n\n- Example\n\n9. Another\n\n~~~\n## Open questions\nWhich fixture?\n~~~", false),
         ("## Examples\n\n1. Example\n   - ```\n     ## Open questions\n     Which host?\n\n## Result\n\nNone.", false),
         ("<!--\n```\n-->\n## Open questions\nWhich host?", true),
     ] {
