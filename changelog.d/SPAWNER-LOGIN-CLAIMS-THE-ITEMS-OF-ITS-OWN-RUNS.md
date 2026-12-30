@@ -6,3 +6,4 @@
 - Enabling spawner claims for standalone writers and fleet sessions still requires those callers to send a run ID.
 - Keeper renewals return a run ID only for the stored and matched binding, and the single-claim contract lists the phase-worker role.
 - Keeper preserves legacy completion journaling. A run-bound holder can journal bare completions and review facts for other runs. Writer facts and reports with unknown fields require the bound run at the current epoch. Run-bound batch admissions verify the live run before publication, and batch returns require an acknowledgment for the item or live Keeper confirmation. Keeper reads retain compatibility fallback with a run ID in the environment.
+- The launch-owned batch watcher reconciles parked grants at the original epoch, attempts every verified return after a confirmed loss, and retains the admission until all original grants are accounted for.
