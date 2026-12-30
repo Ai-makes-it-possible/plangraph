@@ -56,6 +56,12 @@ enum ClaimAfterRefusal {
     Unconfirmed,
 }
 
+enum Renewal {
+    Renewed,
+    Ended,
+    InReview,
+}
+
 pub(super) struct Services {
     pub(super) repo: String,
     pub(super) batch: String,
@@ -283,13 +289,13 @@ impl Services {
     }
 
     /// Return every acknowledged grant even when one release fails.
-    pub(super) fn release_claims(
+    pub(super) fn release_claims<'a>(
         &self,
-        grants: &[Grant],
+        grants: impl IntoIterator<Item = &'a Grant>,
         deadline: Option<Instant>,
     ) -> Result<(), String> {
         let failures: Vec<_> = grants
-            .iter()
+            .into_iter()
             .filter_map(|grant| {
                 self.release(grant, deadline)
                     .err()
@@ -420,7 +426,7 @@ impl Services {
         {
             return Ok(());
         }
-        if self.claim_after_refusal(grant, deadline)? == ClaimAfterRefusal::Ended {
+        if self.claim_after_refusal(grant, deadline, None)? == ClaimAfterRefusal::Ended {
             Ok(())
         } else {
             Err("claim release could not be confirmed".into())
@@ -432,6 +438,7 @@ impl Services {
         &self,
         grant: &Grant,
         deadline: Option<Instant>,
+        claimant: Option<&str>,
     ) -> Result<ClaimAfterRefusal, String> {
         let item = pg_spawnd::lane_keeper::live_claim(&grant.key, &self.tool_path, deadline)?;
         let epoch = item["epoch"]
@@ -441,18 +448,35 @@ impl Services {
         let state = item["state"].as_str().unwrap_or_default();
         if epoch > grant.epoch
             || matches!(state, "open" | "done" | "cancelled")
+            || (state == "parked"
+                && item.get("claimed_by") == Some(&Value::Null)
+                && item.get("lease_until") == Some(&Value::Null))
             || (!grant.run_bound && state == "in_review")
         {
             return Ok(ClaimAfterRefusal::Ended);
         }
-        if grant.run_bound && matches!(state, "claimed" | "in_review") {
-            let run = item["claim_run_id"]
-                .as_str()
-                .filter(|run| pg_worker_core::run::record::valid_run_id(run));
-            match run {
-                Some(run) if run != self.run_id => return Ok(ClaimAfterRefusal::Ended),
-                Some(_) if state == "in_review" => return Ok(ClaimAfterRefusal::InReview),
-                _ => {}
+        if matches!(state, "claimed" | "in_review") {
+            let holder = item["claimed_by"].as_str().filter(|name| !name.is_empty());
+            if claimant
+                .zip(holder)
+                .is_some_and(|(saved, current)| saved != current)
+            {
+                return Ok(ClaimAfterRefusal::Ended);
+            }
+            if grant.run_bound {
+                let run = item["claim_run_id"]
+                    .as_str()
+                    .filter(|run| pg_worker_core::run::record::valid_run_id(run));
+                match run {
+                    Some(run) if run != self.run_id => return Ok(ClaimAfterRefusal::Ended),
+                    Some(_)
+                        if state == "in_review"
+                            && claimant.is_none_or(|name| holder == Some(name)) =>
+                    {
+                        return Ok(ClaimAfterRefusal::InReview);
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(ClaimAfterRefusal::Unconfirmed)
@@ -479,6 +503,7 @@ impl Services {
         self.verify(items, &grants)
     }
 
+    /// Require every recorded grant for a batch step to proceed.
     pub(super) fn verify(&self, items: &[String], grants: &[Grant]) -> Result<(), String> {
         if self.renewed_grants(items, grants)?.len() == grants.len() {
             Ok(())
@@ -487,12 +512,62 @@ impl Services {
         }
     }
 
-    /// Return the live members of a batch. Only a definitive Keeper reply ends an epoch.
-    pub(super) fn renewed_grants<'a>(
+    /// Return the live members, including a bound grant still in review.
+    fn renewed_grants<'a>(
         &self,
         items: &[String],
         grants: &'a [Grant],
     ) -> Result<Vec<&'a Grant>, String> {
+        self.heartbeat_grants(items, grants, None)?
+            .into_iter()
+            .zip(grants)
+            .filter_map(|(result, grant)| match result {
+                Ok(Renewal::Ended) => None,
+                other => Some(other.map(|_| grant)),
+            })
+            .collect()
+    }
+
+    /// After a confirmed loss, return verified grants and resolve the whole original roster.
+    pub(super) fn reconcile_launch_grants(
+        &self,
+        items: &[String],
+        grants: &[Grant],
+        claimant: &str,
+    ) -> Result<bool, String> {
+        let mut renewed = Vec::new();
+        let mut failures = Vec::new();
+        let mut ended = false;
+        let mut in_review = false;
+        for (status, grant) in self
+            .heartbeat_grants(items, grants, Some(claimant))?
+            .into_iter()
+            .zip(grants)
+        {
+            match status {
+                Ok(Renewal::Renewed) => renewed.push(grant),
+                Ok(Renewal::Ended) => ended = true,
+                Ok(Renewal::InReview) => in_review = true,
+                Err(error) => failures.push(error),
+            }
+        }
+        if ended {
+            failures.extend(self.release_claims(renewed, None).err());
+        }
+        if failures.is_empty() {
+            Ok(ended && !in_review)
+        } else {
+            Err(failures.join(", "))
+        }
+    }
+
+    /// Validate the ordered response before classifying each original grant.
+    fn heartbeat_grants(
+        &self,
+        items: &[String],
+        grants: &[Grant],
+        claimant: Option<&str>,
+    ) -> Result<Vec<Result<Renewal, String>>, String> {
         if grants.len() != items.len()
             || grants
                 .iter()
@@ -514,47 +589,51 @@ impl Services {
         if !matches!(code, 0 | 2) {
             return Err("Keeper did not renew every saved epoch".into());
         }
-        let mut live = Vec::new();
-        let mut renewed = 0;
-        for (row, grant) in ordered_rows(&answer, items)?.iter().zip(grants) {
-            match row["error"].as_str() {
-                None if row["epoch"] == grant.epoch
-                    && (!run_bound || row["run_id"] == self.run_id)
-                    && current_lease(row) =>
-                {
-                    live.push(grant);
-                    renewed += 1;
-                }
-                Some("bad_state" | "epoch_stale" | "locked" | "forbidden")
-                    if code == 2 && run_bound =>
-                {
-                    match self.claim_after_refusal(grant, None)? {
-                        ClaimAfterRefusal::Ended => {}
-                        ClaimAfterRefusal::InReview => live.push(grant),
-                        ClaimAfterRefusal::Unconfirmed => {
-                            return Err(format!(
-                                "Keeper did not renew saved epoch for {}",
-                                grant.key
-                            ));
-                        }
-                    }
-                }
-                Some("bad_state" | "epoch_stale" | "not_found" | "locked") if code == 2 => {}
-                Some("forbidden")
-                    if code == 2
-                        && self.claim_after_refusal(grant, None)? == ClaimAfterRefusal::Ended => {}
-                _ => {
-                    return Err(format!(
-                        "Keeper did not renew saved epoch for {}",
-                        grant.key
-                    ))
-                }
-            }
-        }
-        if code == 2 && renewed == grants.len() {
+        let outcomes: Vec<_> = ordered_rows(&answer, items)?
+            .iter()
+            .zip(grants)
+            .map(|(row, grant)| self.heartbeat_grant(row, code == 2, grant, claimant))
+            .collect();
+        if code == 2
+            && outcomes
+                .iter()
+                .all(|status| matches!(status, Ok(Renewal::Renewed)))
+        {
             return Err("Keeper did not renew every saved epoch".into());
         }
-        Ok(live)
+        Ok(outcomes)
+    }
+
+    /// Accept a renewed epoch or resolve a Keeper refusal using the saved transport's evidence.
+    fn heartbeat_grant(
+        &self,
+        row: &Value,
+        partial: bool,
+        grant: &Grant,
+        claimant: Option<&str>,
+    ) -> Result<Renewal, String> {
+        let unconfirmed = || format!("Keeper did not renew saved epoch for {}", grant.key);
+        match (partial, row["error"].as_str()) {
+            (_, None)
+                if row["epoch"] == grant.epoch
+                    && (!grant.run_bound || row["run_id"] == self.run_id)
+                    && current_lease(row) =>
+            {
+                Ok(Renewal::Renewed)
+            }
+            (true, Some("not_found")) => Ok(Renewal::Ended),
+            (true, Some("bad_state" | "epoch_stale" | "locked")) if !grant.run_bound => {
+                Ok(Renewal::Ended)
+            }
+            (true, Some("bad_state" | "epoch_stale" | "locked" | "forbidden")) => {
+                match self.claim_after_refusal(grant, None, claimant)? {
+                    ClaimAfterRefusal::Ended => Ok(Renewal::Ended),
+                    ClaimAfterRefusal::InReview => Ok(Renewal::InReview),
+                    ClaimAfterRefusal::Unconfirmed => Err(unconfirmed()),
+                }
+            }
+            _ => Err(unconfirmed()),
+        }
     }
 
     pub(super) fn ci_class(&self, head: &str, pr: u64) -> Result<CiClass, String> {
