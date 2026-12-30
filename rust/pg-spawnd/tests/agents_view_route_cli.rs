@@ -90,7 +90,7 @@ fn a_host_behind_windows_is_asked_through_the_step_runner_of_its_wsl_distributio
         plan,
         json!({"cwd":"/srv/tree of it/src","env_file":"/srv/worker/plangraph.env",
             "host_env_defaults":true,"steps":[{
-                "argv":["/proc/self/exe","agents-view","--json","--local","--settings-receipts","--state","/srv/worker state"],
+                "argv":["/proc/self/exe","agents-view","--json","--local","--state","/srv/worker state"],
                 "env":{"PLANGRAPH_AGENTS_TIMEOUT_S":"7",
                     "PATH":"/srv/worker/.local/bin:/usr/bin:/bin"}}]})
     );
@@ -220,7 +220,7 @@ fn a_host_without_a_wsl_distribution_gets_one_shell_line() {
     let (view, _) = collect(home.path(), &recording(home.path()), &entry, &[]);
     assert_eq!(view["hosts"][1]["readable"], true, "{view}");
     let line = "cd '/srv/tree' && set -a && . '/srv/far.env' && set +a && \
-                PLANGRAPH_AGENTS_TIMEOUT_S=7 pg-spawnd agents-view --json --local --settings-receipts \
+                PLANGRAPH_AGENTS_TIMEOUT_S=7 pg-spawnd agents-view --json --local \
                 --state '/srv/state'";
     let expected = [&SSH_OPTIONS[..], &["far.invalid", line][..]].concat();
     assert_eq!(argv(home.path()), expected);
@@ -233,19 +233,31 @@ fn old_peers_still_answer_without_the_private_option() {
     let script = format!(
         r#"case "$*" in *wsl.exe*) request=$(cat);; *) request=$*;; esac
 case "$request" in
-  *--settings-receipts*) printf 'unknown or duplicate flag\n' >&2; exit 2;;
+  *--settings-receipts*) touch "$HOME/asked-for-receipts"; printf 'unknown or duplicate flag\n' >&2; exit 2;;
 esac
 printf '%s' '{answer}'"#
     );
     for distro in [Value::Null, json!("Ubuntu")] {
         let home = tempfile::tempdir().unwrap();
         let entry = json!({"ssh":"far.invalid","spawner_src":"/srv/tree","wsl_distro":distro});
+        let near = json!({"id":"near","aliases":[],"transport":"local","os":"linux",
+            "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
+                "max_seats":1,"max_sessions":1,"mem_floor_mb":512},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,"roles":["implement"],"repos":{}});
+        let mut far = near.clone();
+        far["id"] = "far".into();
+        put(
+            home.path(),
+            ".config/plangraph/hosts.json",
+            json!({"version":1,"self":"near","hosts":[near,far]}),
+        );
         let (view, _) = collect(home.path(), &script, &entry, &["--write"]);
         assert_eq!(view["hosts"][1]["readable"], true, "{view}");
-        let stored =
-            fs::read_to_string(home.path().join(".local/state/plangraph/agents-view.json"))
-                .unwrap();
-        assert!(!stored.contains("settings_loads"));
+        assert!(home.path().join("asked-for-receipts").exists());
+        let bytes = fs::read(home.path().join(".local/state/plangraph/agents-view.json")).unwrap();
+        let stored: Value = serde_json::from_slice(&bytes).unwrap();
+        let loads = stored["settings_loads"].as_object();
+        assert!(loads.into_iter().flatten().all(|(host, _)| host == "near"));
     }
 }
 

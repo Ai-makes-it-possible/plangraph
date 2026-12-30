@@ -16,10 +16,10 @@ Batch ui-16 item B and docs/throughput-telemetry.md. Installed collector schedul
 | --- | --- | --- |
 | Merged pull requests | Throughput merge ledger, throughput/landings.rs::report, distinct proved forge PR numbers | Hourly collector, last captured hour. Legacy landing parts are not PR observations. |
 | Items done | throughput_hourly.items_closed, throughput/page.rs::read | Hourly collector, last captured hour. Source counts Keeper closures for the configured project. |
-| Start to merge | Proved merge ledger joined to Inputs::load native writer accepted final heads and started timestamp | Hourly merge cohort with retained run records, exact matches only. |
-| Review rounds | Inputs::load native writer review_rounds for the same proved merged heads | As of matched runs in the merge cohort. A review seat or Keeper review-passed event is not a round. |
+| Start to merge | Verified merge membership joined to an accepted native writer start or an unambiguous stored harness writer | The native start takes precedence when it yields a measurement. A session joins by verified branch when both sides report one, or by unique item membership when branch evidence is missing. |
+| Review rounds | Distinct whole-head review results per verified landed pull request | Historical results require the same GitHub repository and PR number. A scoped seat contributes through validated evidence for the whole head. Witness-only results use the verified landing project when it is unique. |
 | CI minutes | weekly_five_numbers, written by throughput/weekly.rs::publish, reads completed GitHub job attempts with weekly_ci::collect | Weekly UTC cohort. No daily CI minute total is persisted. Report the covered intervals without distributing a weekly total across days. |
-| Tokens | Throughput accept parts from run attempt ledgers, using the same accepted part source as Db::report | Hourly cohort, only complete recorded usage. |
+| Tokens | Measured accepted parts and admitted closed harness sessions | Daily sums use the UTC landing day for accepted parts and each settled harness increment's original UTC day and attribution. Older sessions without increments use the UTC last activity day. A surviving accepted transcript charge or native measurement replaces writer increments while non-writer increments remain. Unknown usage and unresolved coverage are shown beside the totals. |
 | Computer load | worker-core resource_history from agents-view --write | Five minutes, new history starts on deployment. Seven days of full readings with hourly thinning afterward. |
 | Time to merge | The legacy `landing` table matches the repository key without regard to case and measures build start to landing. Queue lookups in `throughput_pr_time` measure ready for review to merge. | Hourly collector. One value per pull request in the window, with the legacy measurement taking precedence. |
 | Writers at work | writer counts in resource_history frames, live_page/web_telemetry_load.rs | Hourly means per computer for the last seven days, from five-minute samples. Only agents with a recorded writer role. Tokens of these sessions are not measured. |
@@ -42,12 +42,14 @@ Telemetry orders computer, project, model and label identities from the full pub
 
 The throughput charts use `PLANGRAPH_THROUGHPUT_REPO` from the collector environment file. If the override is absent or blank, they use the publisher's repository.
 
+The publisher reads stored sessions and landing membership in one snapshot. Only chart aggregates, approved dimensions, and aggregate coverage notes reach the projection. It preserves immutable landing receipts and stores newly verified branch evidence alongside them. Review counts are a lower bound when records are unavailable. A repository move rebuilds session totals from surviving rows and checks linked replacement markers against surviving accepted usage.
+
 ## Reuse
 The throughput ledger and native writer records own measurements. The CI week stays a week. The resource history store is shared with Now. Partial observations are labeled and missing values remain gaps.
 The [H8 batch proof projection](ONE-PIPELINE-BATCH-PAGE.md#internal-proof-projection) reads typed batch receipts and is exercised through Rust fixtures.
 
 ## Tests
-`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, disk scales by computer, legend strokes and markers, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
+`throughput/page_tests.rs` checks a hand-counted daily fixture, sparse and empty observations, repository-specific empty text, weekly CI intervals and masking at projection. `throughput/page_evidence_tests.rs` exercises the read path with stored sessions, unusable native starts, overlapping usage, malformed input and independent pull request review history. `live_page/web_telemetry_release_tests.rs` checks collector repository selection and the publisher fallback. `ui/tests/telemetry.spec.ts` exercises range and grouping, disk scales by computer, legend strokes and markers, gaps, empty data, chart previews, keyboard dismissal and downloaded files. UI-FLOW-SCALE bounds the lazy visit.
 
 ## Non-goals
 Polling GitHub or a database from the browser, per-day estimates from weekly values, and publication of raw source records.

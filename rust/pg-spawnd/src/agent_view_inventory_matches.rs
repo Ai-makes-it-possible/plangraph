@@ -1,10 +1,10 @@
 //! Resolve record and process ownership before projecting inventory rows.
-use super::folder;
 use crate::agent_view_liveness::{identities, Claim, Found, Life, Roster, Source};
 use crate::agent_view_processes::Running;
+pub(super) use pg_worker_core::resource_history::harness::session_tag as tag;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 type Identity = (u32, u64);
@@ -40,6 +40,37 @@ pub(super) struct Attachment {
 pub(super) struct Matches {
     pub(super) rows: Vec<Row>,
     pub(super) attachments: Vec<Attachment>,
+}
+
+/// The name of the folder that holds `path`: for a job, its id.
+pub(super) fn folder(path: &Path) -> Option<&str> {
+    path.parent()?.file_name()?.to_str()
+}
+
+/// Keep record identities independently of process visibility.
+pub(super) fn record_ids(records: &[Found]) -> Vec<Option<String>> {
+    let mut ids = HashSet::new();
+    records
+        .iter()
+        .map(|found| row_id(found, &mut ids))
+        .collect()
+}
+
+/// Use the job directory or record identity to distinguish rows.
+fn row_id<'a>(found: &'a Found, ids: &mut HashSet<&'a str>) -> Option<String> {
+    if found.kind == Source::ClaudeJob {
+        return folder(&found.path).map(|job| tag(&format!("claude-job:{job}")));
+    }
+    let id = found.record["run_id"]
+        .as_str()
+        .or_else(|| found.session())?;
+    if ids.insert(id) {
+        return Some(tag(id));
+    }
+    // If two records of one session name different workers, both can get rows.
+    let file = found.path.file_name()?.to_string_lossy();
+    let dir = folder(&found.path).unwrap_or_default();
+    Some(tag(&format!("spawner-record:{id}:{dir}:{file}")))
 }
 
 /// Index process identities. A wrapper can name its agent, but a launcher above it cannot
@@ -157,11 +188,19 @@ fn shared(rows: &HashMap<Key, usize>, keys: &[Key]) -> Option<usize> {
 impl Matches {
     /// Assign one row and one relationship owner to each agent before any row is rendered.
     pub(super) fn of(
-        records: &[Found],
-        running: &[Running],
+        records: &mut [Found],
+        running: &mut Vec<Running>,
         roster: &Roster,
         mut claims: Vec<Claim>,
     ) -> Self {
+        records.sort_by(|a, b| (a.life, a.kind, &a.path).cmp(&(b.life, b.kind, &b.path)));
+        running.retain(|process| {
+            !process
+                .worker_identities()
+                .iter()
+                .any(|id| roster.confirmed_dead(*id))
+        });
+        running.sort_by(|a, b| a.identities.cmp(&b.identities));
         let workers = workers(running);
         let (by_job, by_worker) = pair_jobs(records, running, roster, &workers);
         let aliases = Aliases::of(records);

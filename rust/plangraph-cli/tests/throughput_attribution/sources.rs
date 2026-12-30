@@ -166,7 +166,14 @@ fn empty_old_and_broken_record_and_quota_sources_never_fail_the_tick() {
     fs::write(queue.path("quota.json"), "{").unwrap();
     assert_eq!(
         state("writer_records"),
-        json!({"state":"unreadable","last":"2026-11-18"})
+        json!({"state":"stale","last":"2026-11-18"})
+    );
+    assert_eq!(
+        sum(
+            &queue,
+            "SELECT run_errors FROM throughput_harness_diagnostics"
+        ),
+        1
     );
     assert_eq!(state("quota"), json!({"state":"unreadable"}));
     let missing = [("PLANGRAPH_THROUGHPUT_RUNS", "quota.json")];
@@ -284,3 +291,6 @@ fn an_empty_run_root_setting_is_unset_and_an_empty_place_in_the_list_is_skipped(
     assert_eq!(state("runs:"), json!({"state":"empty"}));
     assert_eq!(state("::runs"), json!({"state":"empty"}));
 }
+
+#[path = "sources/sessions.rs"]
+mod sessions;

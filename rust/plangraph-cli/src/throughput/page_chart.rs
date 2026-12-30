@@ -68,6 +68,18 @@ impl Chart {
         }
     }
 
+    /// Add a fixed or aggregate coverage note without overwriting independent source diagnostics.
+    pub(super) fn explain(&mut self, reason: &str) {
+        if let Some(text) = &mut self.reason {
+            if !text.contains(reason) {
+                text.push(' ');
+                text.push_str(reason);
+            }
+        } else {
+            self.reason = Some(reason.to_owned());
+        }
+    }
+
     /// Keep one daily aggregate per set of dimensions, with its observation count.
     pub(crate) fn add(&mut self, dimensions: Dimensions, point: Point) {
         let index = self
@@ -83,16 +95,19 @@ impl Chart {
             });
             self.series.last_mut().unwrap()
         };
-        if let Some(old) = series.values.iter_mut().find(|old| old.at == point.at) {
-            let count = old.samples + point.samples;
-            old.value = if self.average {
-                (old.value * old.samples as f64 + point.value * point.samples as f64) / count as f64
-            } else {
-                old.value + point.value
-            };
-            old.samples = count;
-        } else {
-            series.values.push(point);
+        match series.values.binary_search_by_key(&point.at, |old| old.at) {
+            Ok(index) => {
+                let old = &mut series.values[index];
+                let count = old.samples + point.samples;
+                old.value = if self.average {
+                    (old.value * old.samples as f64 + point.value * point.samples as f64)
+                        / count as f64
+                } else {
+                    old.value + point.value
+                };
+                old.samples = count;
+            }
+            Err(index) => series.values.insert(index, point),
         }
     }
 }

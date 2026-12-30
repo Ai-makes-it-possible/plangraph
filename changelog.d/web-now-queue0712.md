@@ -1,0 +1,1 @@
+- Now keeps confirmed waits for a free place in the counts, run rows and agent tree when process liveness is unknown. The freshness tooltip describes run age.

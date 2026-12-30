@@ -63,3 +63,21 @@ setting = [{{ key = "hosts.*.caps.mem_floor_mb", subject = "Memory", name = "Flo
         receipt.to_string()
     );
 }
+
+#[test]
+fn malformed_inventory_output_has_its_own_publication_alert() {
+    let mut site = Fixture::new();
+    site.env.insert("PLANGRAPH_WEB_MAIN".into(), "old".into());
+    site.write("home/.local/state/plangraph/agents-view.json", "{");
+    assert_eq!(site.publish("one"), 0);
+    assert!(site
+        .alerts()
+        .iter()
+        .any(|line| line.contains("agents.json: left out, it is no JSON object")));
+    site.write("home/spawnd-broken", "");
+    assert_eq!(site.publish("two"), 0);
+    assert!(site
+        .alerts()
+        .iter()
+        .any(|line| line.contains("pg-spawnd agents-view --publish failed")));
+}

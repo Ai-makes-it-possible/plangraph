@@ -3,20 +3,27 @@ use super::{list::Source, Inputs};
 use pg_worker_core::{
     host_profile::HostProfile,
     hosts::{host_row, trusted_checkout, HostRegistry},
+    settings_receipt::REGISTRY,
 };
 use serde_json::Value;
 use std::{
     borrow::Cow,
     collections::BTreeMap,
     ffi::OsStr,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
+
+struct RegistryFile {
+    path: PathBuf,
+    text: Result<String, io::ErrorKind>,
+}
 
 pub(super) struct Computer {
     /// Its registry id, else the name it is given.
     id: Option<String>,
     checkout: Option<PathBuf>,
+    registry_file: Option<RegistryFile>,
     pub(super) admission: Option<HostRegistry>,
 }
 
@@ -25,15 +32,19 @@ impl Computer {
     pub fn read(env: &BTreeMap<String, String>) -> Self {
         let get = |name: &str| env.get(name).filter(|value| !value.is_empty());
         let home = get("HOME").map(Path::new);
-        let text = home
-            .map(|home| {
-                let xdg = get("XDG_CONFIG_HOME").map(OsStr::new);
-                pg_worker_core::host_projection::config_dir_with_xdg(home, xdg).join("hosts.json")
-            })
-            .and_then(|path| fs::read_to_string(path).ok())
+        let registry_file = home.map(|home| {
+            let xdg = get("XDG_CONFIG_HOME").map(OsStr::new);
+            let path =
+                pg_worker_core::host_projection::config_dir_with_xdg(home, xdg).join(REGISTRY);
+            let text = fs::read_to_string(&path).map_err(|error| error.kind());
+            RegistryFile { path, text }
+        });
+        let text = registry_file
+            .as_ref()
+            .and_then(|file| file.text.as_deref().ok())
             .unwrap_or_default();
-        let registry: Value = serde_json::from_str(&text).unwrap_or_default();
-        let admission = HostRegistry::from_json_str(&text).ok();
+        let registry: Value = serde_json::from_str(text).unwrap_or_default();
+        let admission = HostRegistry::from_json_str(text).ok();
         let name = get("PLANGRAPH_HOST_NAME")
             .map(String::as_str)
             .or_else(|| registry["self"].as_str());
@@ -47,6 +58,7 @@ impl Computer {
         Self {
             id,
             checkout,
+            registry_file,
             admission,
         }
     }
@@ -54,6 +66,30 @@ impl Computer {
     /// The name a value read here is given.
     pub fn shown(&self) -> &str {
         self.id.as_deref().unwrap_or("the publishing computer")
+    }
+
+    /// Use the captured admission snapshot when the catalogue displays that file.
+    pub(super) fn read_text(&self, path: &Path) -> Result<Cow<'_, str>, io::ErrorKind> {
+        if let Some(file) = self.registry_file.as_ref().filter(|file| file.path == path) {
+            return file
+                .text
+                .as_deref()
+                .map(Cow::Borrowed)
+                .map_err(|kind| *kind);
+        }
+        fs::read_to_string(path)
+            .map(Cow::Owned)
+            .map_err(|error| error.kind())
+    }
+
+    /// A registry can support comparison only with the bytes that passed admission validation.
+    pub(super) fn admitted_text(&self, text: &str) -> bool {
+        self.admission.is_some()
+            && self
+                .registry_file
+                .as_ref()
+                .and_then(|file| file.text.as_deref().ok())
+                == Some(text)
     }
 
     /// This computer's profile: in the trusted checkout, else in the tree that is published.

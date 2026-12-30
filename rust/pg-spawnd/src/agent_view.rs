@@ -6,7 +6,7 @@ use super::agent_view_projection::{complete, mark_stale, project_view};
 use super::agent_view_remote::{carry, configured_hosts, keep_hosts, local_run_hosts, Computer};
 #[cfg(test)]
 use inventory::Inventory;
-use pg_worker_core::resource_history::{self, Frame};
+use pg_worker_core::resource_history::{self, harness, Frame};
 use pg_worker_core::settings_receipt::{self, Receipt, FIELD, REGISTRY, SSH_OPTION};
 use pg_worker_core::{host_projection::config_dir, hosts::HostRegistry, lockfile};
 use serde_json::{json, Value};
@@ -19,6 +19,9 @@ use std::{
 };
 #[path = "agent_view_inventory.rs"]
 pub(super) mod inventory;
+
+/// The newest collection start, even if that collection had no registry answers.
+const LATEST_SETTINGS_COLLECTION: &str = "$latest_collection";
 
 pub(super) fn read(path: &Path) -> io::Result<Value> {
     let value: Value = serde_json::from_slice(&fs::read(path)?)?;
@@ -51,10 +54,15 @@ fn scrub_words(home: &Path) -> PathBuf {
         .or_else(|| pg_worker_core::writer_publish::default_scrub_words(Some(home)))
         .expect("an explicit home determines the default word list")
 }
+/// Wall time for the public inventory and resource measurements.
 pub(super) fn clock() -> Result<f64, String> {
+    since_epoch().map(|elapsed| elapsed.as_secs_f64())
+}
+
+/// Preserve the clock's precision for ordering overlapping collectors.
+fn since_epoch() -> Result<Duration, String> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs_f64())
         .map_err(|e| e.to_string())
 }
 /// `seconds` since the epoch in the collector's timestamp shape, to the whole second.
@@ -66,8 +74,7 @@ pub(super) fn stamp(seconds: f64) -> Result<String, String> {
 /// Publication step: the stored inventory is projected and masked again with the *current*
 /// private-word list and the secret redactor, so an older file never bypasses either.
 fn publish(home: &Path, words: &Path, out: &mut dyn Write) -> Result<(), String> {
-    let stored =
-        read(&home.join(".local/state/plangraph/agents-view.json")).map_err(|e| e.to_string())?;
+    let stored = read(&home.join(harness::INVENTORY)).map_err(|e| e.to_string())?;
     if !stored["hosts"].is_array() {
         return Err("stored inventory has no hosts array".into());
     }
@@ -138,25 +145,22 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         .or_else(|_| fs::read_to_string("/etc/hostname").map(|s| s.trim().to_owned()))
         .or_else(|_| std::env::var("COMPUTERNAME"))
         .unwrap_or_else(|_| "unknown".into());
-    let now = clock()?;
+    let started_at = since_epoch()?;
+    let now = started_at.as_secs_f64();
     let config = std::env::var_os("PLANGRAPH_OVERFLOW_HOSTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/overflow-hosts.json"));
     let admission = config_dir(&home).join(REGISTRY);
-    let remote_registry = (!local)
+    let remote_registry = (!local && writing)
         .then(|| HostRegistry::load(&admission).ok())
         .flatten();
     let me = Computer::read(&config, host, remote_registry);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state, private || writing);
+    let sessions = super::agent_view_harness::start(&home, now as i64);
     let running = super::agent_view_processes::running(&home);
-    let mut hosts = vec![inventory::local(
-        &home,
-        &state,
-        &me.name,
-        now,
-        Some(running),
-    )];
+    let (own, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
+    let mut hosts = vec![own];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
         let others = scope.spawn(|| {
@@ -166,6 +170,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                 writing.then(|| local_run_hosts(&config, &me))
             }
         });
+        hosts[0][harness::SOURCE] = json!(sessions(roles));
         let (numbers, drive, late) = measurement.finish();
         super::agent_view_resources::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);
@@ -180,7 +185,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         entry["collected_at"] = json!(started);
     }
     let words = scrub_words(&home);
-    let stored = home.join(".local/state/plangraph/agents-view.json");
+    let stored = home.join(harness::INVENTORY);
     let mut data = json!({"generated_at":started,"hosts":hosts});
     let received = chrono::Utc::now().timestamp();
     let current: Vec<_> = data["hosts"]
@@ -196,6 +201,7 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         })
         .collect();
     super::agent_view_projection::mask_words(&mut data, &words);
+    let local_page = data["hosts"][0][harness::SOURCE].clone();
     let frame = writing.then(|| Frame::capture(now as i64, &data));
     // All collectors coordinate on the sibling lock, which survives atomic replacement.
     let lock = if writing {
@@ -209,6 +215,15 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     };
     let previous = read(&stored).unwrap_or_default();
     let broken_config = keep_hosts(&mut data, &previous, missing, &me);
+    if writing {
+        let hosts = data["hosts"].as_array().expect("collected hosts");
+        if let Err(error) = harness::Inbox::record(&home.join(harness::INBOX), hosts, now as i64) {
+            eprintln!(
+                "agents-view: harness inbox could not be recorded ({})",
+                error.kind()
+            );
+        }
+    }
     if broken_config || !local {
         carry(&mut data, &previous);
     }
@@ -216,23 +231,32 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     mark_stale(&mut data, now);
     // Whatever is derived from a row or a host is derived first; the mask comes last.
     let mut projected = project_view(&data);
+    if !local_page.is_null() && private {
+        projected["hosts"][0][harness::SOURCE] = local_page;
+    }
     super::agent_view_projection::mask_words(&mut projected, &words);
     complete(&mut projected);
-    if let Some(registry) = (private || writing)
-        .then(|| HostRegistry::load(&admission).ok())
-        .flatten()
-    {
-        // Another writer may have answered while this collector waited to read the file.
-        let merged_at = chrono::Utc::now().timestamp();
-        let resolve = |load: Receipt| load.resolved(&registry);
-        let old = writing
-            .then_some(&previous)
-            .into_iter()
-            .flat_map(|data| settings_receipt::inventory(data, merged_at))
-            .filter_map(resolve);
-        let loads = settings_receipt::history(old, current.into_iter().filter_map(resolve));
-        if !loads.is_empty() {
-            projected[FIELD] = json!(loads);
+    if private || writing {
+        let registry = HostRegistry::load(&admission).ok();
+        let loads = if writing {
+            let started =
+                i64::try_from(started_at.as_nanos()).map_err(|_| "system clock out of range")?;
+            merge_settings_loads(
+                &previous,
+                current,
+                registry.as_ref(),
+                started,
+                chrono::Utc::now().timestamp(),
+            )
+        } else {
+            json!(settings_receipt::latest_by_host(
+                current
+                    .into_iter()
+                    .filter_map(|load| load.resolved(registry.as_ref()?))
+            ))
+        };
+        if loads.as_object().is_some_and(|loads| !loads.is_empty()) {
+            projected[FIELD] = loads;
         }
     }
     let mut data = projected;
@@ -269,6 +293,82 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
         }
     )
     .map_err(|e| e.to_string())
+}
+
+/// Merge answers under the lock and advance freshness even during a registry outage.
+fn merge_settings_loads(
+    previous: &Value,
+    current: Vec<Receipt>,
+    registry: Option<&HostRegistry>,
+    started: i64,
+    received: i64,
+) -> Value {
+    // With no admission registry, keep earlier keys and decline to accept new answers.
+    let old = settings_receipt::inventory(previous, received).filter_map(|load| match registry {
+        Some(registry) => load.resolved(registry),
+        None => Some(load),
+    });
+    let current = current
+        .into_iter()
+        .filter_map(|load| load.resolved(registry?));
+    let latest = previous[FIELD][LATEST_SETTINGS_COLLECTION]
+        .as_i64()
+        .map_or(started, |previous| previous.max(started));
+    let mut loads = json!(settings_receipt::history(old, current, started, latest));
+    loads[LATEST_SETTINGS_COLLECTION] = json!(latest);
+    loads
+}
+
+#[cfg(test)]
+/// A recovered registry must never make an unanswered receipt look fresh.
+#[test]
+fn settings_receipt_outage_keeps_the_time_but_expires_the_unanswered_limit() {
+    let report = Receipt::registry(&json!({"id":"near","caps":{"max_runs":2}}), 20).unwrap();
+    let saved = json!({FIELD:{"near":[report]}});
+    let unverified = Receipt::registry(&json!({"id":"near","caps":{"max_runs":4}}), 22).unwrap();
+    let loads = merge_settings_loads(&saved, vec![unverified], None, 21, 22);
+    let recovered = json!({FIELD:loads});
+    let mut answers = settings_receipt::inventory(&recovered, 22);
+    let first = answers.next().unwrap();
+    assert!(first.stale);
+    assert_eq!(first.at, 20);
+    assert_eq!(first.values[0].value, 2);
+    assert!(answers.next().is_none());
+}
+
+#[cfg(test)]
+/// A late first answer cannot become fresh after a newer collection missed it.
+#[test]
+fn settings_receipt_outage_orders_even_an_empty_collection() {
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"near","hosts":[{"id":"near","aliases":[],
+            "transport":"local","os":"linux","state_dir":"/var/empty","roles":["implement"],
+            "caps":{"max_runs":2,"max_writers":1,"max_seats":1,"max_sessions":1,"mem_floor_mb":128},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,"repos":{}}]})
+        .to_string(),
+    )
+    .unwrap();
+    let missed = merge_settings_loads(&json!({FIELD:{}}), vec![], None, 24, 24);
+    let report = Receipt::registry(&json!({"id":"near","caps":{"max_runs":2}}), 23).unwrap();
+    let older = merge_settings_loads(
+        &json!({FIELD:missed}),
+        vec![report.clone()],
+        Some(&registry),
+        23,
+        24,
+    );
+    let saved = json!({FIELD:older});
+    let late = settings_receipt::inventory(&saved, 24).next().unwrap();
+    assert!(late.stale);
+    assert_eq!(late.at, 23);
+    let refreshed = merge_settings_loads(&saved, vec![report], Some(&registry), 25, 25);
+    let recovered = json!({FIELD:refreshed});
+    assert!(
+        !settings_receipt::inventory(&recovered, 25)
+            .next()
+            .unwrap()
+            .stale
+    );
 }
 #[cfg(test)]
 #[path = "agent_view_tests.rs"]

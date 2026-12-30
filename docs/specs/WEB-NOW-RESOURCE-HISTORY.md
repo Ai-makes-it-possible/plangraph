@@ -15,8 +15,18 @@ Batch ui-16 item A. The current projection is described in WEB-NEXT-NOW.
 ## State and ownership
 The controller's agents-view --write owns one private resource-history.json beside agents-view.json. Keep every reading from seven days, then the latest frame per UTC hour through day 30. Retain explicit empty frames. A four MiB hard cap drops oldest frames first. A private lock serializes writers and atomic replacement leaves the previous store readable if interrupted.
 
+Writer counts include verified hand-started batch writers. If process discovery fails, a positive count from the recorded agents remains available and the frame marks it with `writers_partial`. When no writer is verified, a missing process scan or run directory leaves a gap.
+
 ## Writer counts
-Each frame also holds, per computer, the listed agents with the role `implement` or `fix` in the state `running`, `waiting` or `blocked`. A computer that is not readable, has no agent list or could not read its run records gets no count, which is a gap and not a zero. Telemetry shows the hourly means; `resource-history.json` as published does not change.
+Each frame also holds, per computer, the listed agents with the role `implement`, `fix` or `writer` in the state `running`, `waiting` or `blocked`. A computer that is unreadable, has no agent list or could not read its run records has a gap in the count. Telemetry shows the hourly means.
+
+## Harness observations
+
+The host scanner collects bounded Codex and Claude transcript summaries while the inventory reads runs and processes. The role join gets a fresh reply budget when the inventory hands over its recorded evidence. Recorded roles take precedence over a batch branch, and a timestamped role change preserves earlier writer evidence. Sessions from an identified checkout can also carry an ordinary or unknown role. The wire includes digests, allowlisted attribution, timestamps and counts.
+
+A completed Codex turn does not close a session. Once a transcript has been read through its complete lines and has been idle for an hour, the inbox records its last sign as the inferred end. The inbox chooses the freshest transcript across hosts and applies newer recorded role evidence independently. It retains the largest cumulative token packet and its model across partial observations. Claude child messages contribute to the parent's usage, and inherited message IDs count once. A total that spans distinct models uses the label `mixed`.
+
+The collector rotates offers and tracks backlog by changed or previously unoffered revisions. Each page reserves space for open sessions and replays unchanged rows. The host keeps offers available for up to seven days after their transcripts age out of discovery. A coverage reason identifies a rebuilt checkpoint, a checkpoint limit or an interrupted sweep. When the private inbox has invalid JSON, incoming host pages rebuild it and the affected poll reports the recovery.
 
 ## Call paths
 The existing five-minute read in deploy/systemd/plangraph-agents-view.service records the numbers before agent carry-forward. Once per release live_page/web_history.rs projects them into resource-history.json, which Now opens on its own route and Telemetry opens when a short resource range can use it. The projection uses computer names from the same published agents.json and disk indices within those computers. Now accepts the host index from older releases of the file.

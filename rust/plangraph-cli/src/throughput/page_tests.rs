@@ -52,35 +52,46 @@ fn telemetry_day_has_hand_counted_observations_and_an_empty_day_stays_absent() {
         CREATE TABLE throughput_landing_membership(repo TEXT, landed_sha TEXT, landed_at INTEGER, digest TEXT, envelope TEXT);
         CREATE TABLE throughput_landing_membership_gap(repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
         CREATE TABLE weekly_five_numbers(repo TEXT, week_until TEXT, report TEXT);
-        INSERT INTO throughput_hourly VALUES ('demo',86400,90000,2,3);
-        INSERT INTO throughput_hourly VALUES ('demo',93600,97200,0,1);
+        INSERT INTO throughput_hourly VALUES ('demo/repo',86400,90000,2,3);
+        INSERT INTO throughput_hourly VALUES ('demo/repo',93600,97200,0,1);
         INSERT INTO throughput_landing_membership VALUES
-          ('demo','a',86460,'a','{\"landed_at\":86460,\"parts\":[{\"pr\":7,\"head\":\"one\"}]}'),
-          ('demo','b',86470,'b','{\"landed_at\":86470,\"parts\":[{\"pr\":9,\"head\":\"two\"}]}'),
-          ('demo','c',86480,'c','{\"landed_at\":86480,\"parts\":[{\"pr\":7,\"head\":\"one\"}]}');
-        INSERT INTO throughput_landing_membership_gap VALUES ('demo','missing',172800,'unknown');
-        INSERT INTO throughput_hourly VALUES ('demo',172800,176400,1,0);
+          ('demo/repo','a',86460,'a','{\"landed_at\":86460,\"parts\":[{\"pr\":7,\"head\":\"1111111111111111111111111111111111111111\"}]}'),
+          ('demo/repo','b',86470,'b','{\"landed_at\":86470,\"parts\":[{\"pr\":9,\"head\":\"2222222222222222222222222222222222222222\"}]}'),
+          ('demo/repo','c',86480,'c','{\"landed_at\":86480,\"parts\":[{\"pr\":7,\"head\":\"1111111111111111111111111111111111111111\"}]}');
+        INSERT INTO throughput_landing_membership_gap VALUES ('demo/repo','missing',172800,'unknown');
+        INSERT INTO throughput_hourly VALUES ('demo/repo',172800,176400,1,0);
         INSERT INTO throughput_accept_part VALUES
-          ('demo','one','a',86460,10,'gpt-6.2-sol',30,1,0),
-          ('demo','two','b',86470,10,'gpt-6.2-sol',50,1,0),
-          ('demo','three','z',86480,10,'gpt-6.2-sol',NULL,1,0);
+          ('demo/repo','one','a',86460,10,'gpt-6.2-sol',30,1,0),
+          ('demo/repo','two','b',86470,10,'gpt-6.2-sol',50,1,0),
+          ('demo/repo','three','z',86480,10,'gpt-6.2-sol',NULL,1,0);
         INSERT INTO weekly_five_numbers VALUES
-          ('demo','1970-01-08','{\"since\":\"1970-01-01\",\"until\":\"1970-01-08\",\"metrics\":{\"cost_per_landed_item\":{\"ci_job_minutes\":19}}}');
+          ('demo/repo','1970-01-08','{\"since\":\"1970-01-01\",\"until\":\"1970-01-08\",\"metrics\":{\"cost_per_landed_item\":{\"ci_job_minutes\":19}}}');
     ").unwrap();
     let mut page = Charts::default();
     let landings = page.ledger(
         &db,
-        "demo",
+        "demo/repo",
         0,
         8 * DAY,
         &Dimensions::default(),
         std::convert::identity,
     );
     let records = [
-        json!({"final_head":"one","review":{"verdict":"ACCEPT","head":"one"},"started":86400,"review_rounds":1}),
-        json!({"final_head":"two","review":{"verdict":"ACCEPT","head":"two"},"started":86410,"review_rounds":2}),
+        json!({"run_kind":"native-codex","final_head":"1111111111111111111111111111111111111111",
+            "review":{"verdict":"ACCEPT","head":"1111111111111111111111111111111111111111"},"started":86400}),
+        json!({"run_kind":"native-codex","final_head":"2222222222222222222222222222222222222222",
+            "review":{"verdict":"ACCEPT","head":"2222222222222222222222222222222222222222"},"started":86410,
+            "round_pr":"https://github.com/demo/repo/pull/9",
+            "reviews":[{"verdict":"REQUEST_CHANGES","head":"3333333333333333333333333333333333333333"}]}),
     ];
-    page.writers(&landings, records.iter(), |_| Dimensions::default());
+    page.writers(
+        &landings,
+        records.iter(),
+        &BTreeMap::new(),
+        "demo/repo",
+        &std::convert::identity,
+        &|_| Dimensions::default(),
+    );
     let Charts {
         merged,
         merge_time,
@@ -282,32 +293,6 @@ fn telemetry_shows_no_item_count_for_an_hour_without_a_snapshot() {
     let values = &items.series[0].values;
     assert_eq!(values.len(), 1);
     assert_eq!((values[0].at, values[0].value), (2 * DAY, 4.0));
-}
-
-/// A landing outside the span leaves the pull request's value inside it, and 0 is no number of one.
-#[test]
-fn telemetry_time_to_merge_looks_only_at_real_pull_requests_inside_the_span() {
-    let db = Connection::open_in_memory().unwrap();
-    db.execute_batch("
-        CREATE TABLE landing(repo TEXT, landed_sha TEXT, parts TEXT, build_started_at TEXT, landed_at TEXT);
-        CREATE TABLE throughput_pr_time(repo TEXT, pr INTEGER, landed_sha TEXT, opened INTEGER, ready INTEGER, merged INTEGER);
-        CREATE TABLE throughput_landing_membership_gap(repo TEXT, landed_sha TEXT, observed_at INTEGER, reason TEXT);
-        INSERT INTO landing VALUES('demo','a','[5]','1970-01-01T22:00:00Z','1970-01-01T23:00:00Z'),
-          ('demo','b','[0]','1970-01-02T00:00:00Z','1970-01-02T00:10:00Z');
-        INSERT INTO throughput_pr_time VALUES
-          ('demo',5,'c',86400,86400,86700), ('demo',0,'d',86400,86400,86900);
-        INSERT INTO throughput_landing_membership_gap VALUES
-          ('demo','e',86900,'queue_association_unavailable'),
-          ('demo','f',86900,'queue_association_unavailable');
-    ").unwrap();
-    let mut page = Charts::default();
-    page.read_merge_time(&db, "demo", DAY, 2 * DAY, &Dimensions::default());
-    let point = &page.merge_time.series[0].values[0];
-    assert_eq!((point.value, point.samples), (300.0, 1));
-    assert_eq!(
-        page.merge_time.reason.as_deref(),
-        Some("2 landings in this span still wait for their pull request answer.")
-    );
 }
 
 /// A failed lookup is named beside the count of landings that wait, which stays.

@@ -103,6 +103,7 @@ but missing, or that is no database, as unreadable.
 
 | Source | Out of date when |
 | --- | --- |
+| `harness_sessions` | the inventory inbox is more than 15 minutes old at collection time or is dated in the future |
 | `writer_records` | the newest record is older than 24 hours |
 | `quota` | the newest observation is older than 3 hours |
 | `keeper_snapshot` | it was generated before the tick's cutoff |
@@ -114,6 +115,58 @@ leaves them out and a later tick with a snapshot fills them, with the releases
 observed in them. `throughput report`
 counts such an hour as zero items until then. Writer records that are out of date
 still give their rows.
+
+## Collecting harness sessions
+
+`pg-spawnd agents-view` reads Codex rollouts and Claude project transcripts
+within its inventory budget. A private host checkpoint records offsets and the
+directory frontier so the next poll can continue a partial sweep. The scan
+normally looks back seven days and finishes an in-progress sweep against its
+original cutoff. Linux resumes at a directory cookie. The portable reader
+checkpoints entry counts and replays the prefix when it reopens a directory.
+Malformed or oversized complete lines are counted as skipped
+and later lines can still supply usage. A partial sweep, read error, or invalid
+wire row is recorded as incomplete coverage.
+
+Each host offers up to 256 summaries per poll, prioritizing settled sessions
+and rotating through the least recently offered ones. Checkout branch and
+brief item are bound when first seen. A recorded role and item take precedence,
+and resolution of a missing repository can be retried. The repository is the
+`origin` address in the checkout's own Git configuration file; no Git process
+starts, and an address that needs a rewrite rule stays unresolved. The private reply
+carries a session digest, repository digest, times, attribution and token
+counters. Codex supplies cumulative usage and turn boundaries. Claude supplies
+per-message counters and is settled after an hour without activity.
+
+The controller accumulates pages in its private `agents-harness-inbox.json`
+for seven days across inventory polls. Throughput reads it from the same home
+as the inventory, including on hosts that set only `USERPROFILE`. A missing
+inbox or a fresh inbox with no eligible sessions reports empty. An inbox that
+cannot be decoded reports unreadable. Host delivery gaps, skipped lines,
+unattributed repositories and unverified former names are stored as coverage
+diagnostics. A fresh inbox can have partial coverage. Former repository names
+are matched only after the forge verifies the redirect. Opaque digests from
+other origins are counted separately.
+
+Throughput stores one private observation per attributable session, including
+review, coordination and research sessions. Cumulative usage increases become
+increments at the latest reported event, with that observation's host, model,
+role and project. An explicit timestamp correction can amend the last
+increment. Daily totals include settled sessions. A reopen retracts those
+totals until the session settles again, when each increment returns to its UTC
+day. When the inbox already combined multiple events, the collector has only
+the cumulative reading and its timestamp.
+
+Hourly harness time uses the latest recorded writer role and the observed session
+span, with gaps between a recorded close and a later observed resume taken out.
+Native time and native token measurements are reconciled independently, so a
+late native run can replace time while retaining transcript usage. A
+measured native token ledger supersedes the daily writer increments for
+that session. When the ledger lacks token measurements, the first eligible
+accepted part to persist may use that session's settled transcript usage once.
+Readable run records still supply the witnesses when other roots or ledgers
+fail. The collector stores a count of those failures with its coverage diagnostics.
+Source coverage and public totals omit session identifiers.
 
 ## Time to merge
 

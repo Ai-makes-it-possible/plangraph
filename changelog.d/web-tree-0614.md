@@ -1,0 +1,1 @@
+- The Now agent tree omits leftover wait reasons when a run explicitly reports unknown activity.

@@ -3,8 +3,12 @@ use super::database::{database_error, Db};
 use crate::ci_watch::github::same_repository;
 use rusqlite::{Connection, OpenFlags, TransactionBehavior};
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
+
+#[path = "page_session_move.rs"]
+mod session_move;
+#[cfg(unix)]
+pub(in crate::throughput) use session_move::{keyed_replacements, session_replacements};
 
 pub(crate) const FORMER: &str = "PLANGRAPH_THROUGHPUT_FORMER_REPO";
 
@@ -180,53 +184,7 @@ pub(super) fn run(db: &Db, old: &str, new: &str) -> Result<Value, String> {
     std::fs::File::open(parent)
         .and_then(|dir| dir.sync_all())
         .map_err(|error| format!("cannot sync telemetry backup directory: {error}"))?;
-    let mut counts = Map::new();
-    let lower = new.to_ascii_lowercase();
-    for (table, quoted, keys) in pending {
-        let new = if table == "landing" { &lower } else { new };
-        let equal = keys
-            .iter()
-            .map(|key| {
-                let key = identifier(key);
-                format!(" AND target.{key} IS source.{key}")
-            })
-            .collect::<String>();
-        let remove_collisions = format!(
-            "DELETE FROM {quoted} AS source WHERE repo COLLATE NOCASE=?1 AND EXISTS(
-                SELECT 1 FROM {quoted} AS target WHERE target.repo COLLATE NOCASE=?2{equal})"
-        );
-        let mut collisions = transaction
-            .execute(&remove_collisions, [old, new])
-            .map_err(database_error)?;
-        if let Some(order) = preservation_order(&table) {
-            collisions += consolidate(&transaction, &table, &key_suffix(&keys), order, Some(old))
-                .map_err(database_error)?;
-        }
-        if table == "throughput_landing_membership" {
-            move_envelopes(&transaction, old, new)?;
-        }
-        let moved = transaction
-            .execute(
-                &format!("UPDATE OR IGNORE {quoted} SET repo=?2 WHERE repo COLLATE NOCASE=?1"),
-                [old, new],
-            )
-            .map_err(database_error)?;
-        // Case variants may collide with one another when they acquire the new spelling.
-        collisions += transaction
-            .execute(&remove_collisions, [old, new])
-            .map_err(database_error)?;
-        if transaction
-            .query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM {quoted} WHERE repo COLLATE NOCASE=?1)"),
-                [old],
-                |row| row.get::<_, bool>(0),
-            )
-            .map_err(database_error)?
-        {
-            return Err(format!("could not move former repository rows in {table}"));
-        }
-        counts.insert(table, json!({"moved":moved,"collisions":collisions}));
-    }
+    let counts = move_rows(&transaction, pending, old, new)?;
     transaction.commit().map_err(database_error)?;
     let (_, backup_path) = backup
         .keep()
@@ -260,140 +218,93 @@ pub(crate) fn published_repo<'a>(
     Ok(repo)
 }
 
-/// Keep envelope identity and digest consistent with the new key; the backup retains the originals.
-fn move_envelopes(db: &Connection, old: &str, new: &str) -> Result<(), String> {
-    let mut read = db
-        .prepare("SELECT repo,landed_sha,envelope FROM throughput_landing_membership WHERE repo COLLATE NOCASE=?1")
-        .map_err(database_error)?;
-    let rows = read
-        .query_map([old], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-            ))
-        })
-        .map_err(database_error)?
-        .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(database_error)?;
-    let mut update = db.prepare(
-        "UPDATE throughput_landing_membership SET envelope=?3,digest=?4 WHERE repo COLLATE NOCASE=?1 AND landed_sha=?2 AND envelope=?5",
-    ).map_err(database_error)?;
-    for (stored_repo, sha, before) in rows {
-        let mut envelope: Value = serde_json::from_str(&before)
-            .map_err(|_| "cannot migrate an invalid landing membership envelope")?;
-        if !envelope["repo"]
-            .as_str()
-            .is_some_and(|name| same_repository(name, &stored_repo))
-        {
-            return Err("cannot migrate landing membership with an inconsistent repository".into());
-        }
-        envelope["repo"] = json!(new);
-        let bytes = super::landings::canonical(&envelope);
-        let digest = format!("{:x}", Sha256::digest(bytes.as_bytes()));
-        update
-            .execute(rusqlite::params![stored_repo, sha, bytes, digest, before])
-            .map_err(database_error)?;
-    }
-    Ok(())
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    /// The previous release's uncollated conflict target still matches the new unique index.
-    #[test]
-    fn telemetry_index_accepts_the_previous_hourly_upsert() {
-        let mut db = Connection::open_in_memory().unwrap();
-        db.execute_batch(super::super::database::SCHEMA).unwrap();
-        db.execute_batch("INSERT INTO throughput_hourly VALUES('Fixture/Repo',0,1800,1,1)")
-            .unwrap();
-        let tx = db.transaction().unwrap();
-        assert!(index_keys(&tx, "throughput_hourly").unwrap());
-        tx.execute(
-            "INSERT INTO throughput_hourly VALUES(?1,?2,?3,?4,?5)
-             ON CONFLICT(repo,bucket) DO UPDATE SET through=excluded.through, commits=excluded.commits,
-             items_closed=CASE WHEN ?6 THEN excluded.items_closed ELSE throughput_hourly.items_closed END
-             WHERE excluded.through >= throughput_hourly.through",
-            rusqlite::params!["fixture/repo", 0, 3600, 2, 2, true],
-        )
-        .unwrap();
-        let rows = super::super::database::query(
-            &tx,
-            "SELECT * FROM throughput_hourly WHERE repo COLLATE NOCASE=?1",
-            "fixture/repo",
-        )
-        .unwrap();
-        assert_eq!(
-            rows,
-            [json!({"repo":"Fixture/Repo","bucket":0,"through":3600,"commits":2,"items_closed":2})]
-        );
+type MoveTable = (String, String, Vec<String>);
+
+/// Rewrite keys inside the caller's transaction and rebuild derived harness totals.
+fn move_rows(
+    db: &Connection,
+    mut pending: Vec<MoveTable>,
+    old: &str,
+    new: &str,
+) -> Result<Map<String, Value>, String> {
+    let mut counts = Map::new();
+    let lower = new.to_ascii_lowercase();
+    let sessions = pending
+        .iter()
+        .any(|(table, _, _)| table.starts_with("throughput_harness_"));
+    let producer_rollup = sessions && session_move::producer_rollup(db).map_err(database_error)?;
+    if sessions {
+        session_move::prune_part_collisions(db, old, new).map_err(database_error)?;
     }
-
-    /// Retain higher-priority legacy evidence even when it predates a case-variant row.
-    #[test]
-    fn telemetry_index_keeps_the_authoritative_legacy_row() {
-        let mut db = Connection::open_in_memory().unwrap();
-        let tx = db.transaction().unwrap();
-        for (table, fields, first, second, winner) in [
-            ("throughput_source", "checked", "20", "10", "Fixture/Repo"),
-            (
-                "throughput_item_landing",
-                "landed",
-                "20",
-                "10",
-                "fixture/repo",
-            ),
-            (
-                "throughput_landing_lookup_attempt",
-                "attempted",
-                "20",
-                "10",
-                "Fixture/Repo",
-            ),
-            (
-                "throughput_landing_membership_gap",
-                "reason, observed_at",
-                "'membership_conflict',10",
-                "'no_merged_pr',20",
-                "Fixture/Repo",
-            ),
-            (
-                "throughput_landing_membership_gap",
-                "reason, observed_at",
-                "'no_merged_pr',10",
-                "'no_merged_pr',20",
-                "fixture/repo",
-            ),
-            (
-                "throughput_landing_membership",
-                "payload",
-                "'first'",
-                "'second'",
-                "Fixture/Repo",
-            ),
-            (
-                "throughput_pr_time",
-                "payload",
-                "'first'",
-                "'second'",
-                "Fixture/Repo",
-            ),
-        ] {
-            tx.execute_batch(&format!(
-                "CREATE TABLE {table}(repo TEXT, entry TEXT, {fields}, PRIMARY KEY(repo,entry));
-                 INSERT INTO {table} VALUES ('Fixture/Repo','same',{first}), ('fixture/repo','same',{second});"
-            ))
-            .unwrap();
-            assert!(index_keys(&tx, table).unwrap());
-            let kept = tx
-                .query_row(&format!("SELECT repo FROM {table}"), [], |row| {
-                    row.get::<_, String>(0)
-                })
-                .unwrap();
-            assert_eq!(kept, winner, "{table}");
-            tx.execute_batch(&format!("DROP TABLE {table}")).unwrap();
+    pending.sort_by_key(|(table, _, _)| {
+        matches!(table.as_str(), session_move::ACCEPT | session_move::LEGACY)
+    });
+    for (table, quoted, keys) in pending {
+        if producer_rollup && table == "throughput_harness_daily" {
+            continue;
         }
+        let new = if table == "landing" { &lower } else { new };
+        let mut collisions = match table.as_str() {
+            "throughput_harness_session" => session_move::merge_sessions(db, old, new),
+            session_move::ACCEPT => session_move::reconcile_charges(db, old, new).map(|()| 0),
+            session_move::LEGACY => session_move::reconcile_legacy(db, old, new).map(|()| 0),
+            _ => Ok(0),
+        }
+        .map_err(database_error)?;
+        let equal = keys
+            .iter()
+            .map(|key| {
+                let key = identifier(key);
+                format!(" AND target.{key} IS source.{key}")
+            })
+            .collect::<String>();
+        let remove_collisions = format!(
+            "DELETE FROM {quoted} AS source WHERE repo COLLATE NOCASE=?1 AND EXISTS(
+                SELECT 1 FROM {quoted} AS target WHERE target.repo COLLATE NOCASE=?2{equal})"
+        );
+        collisions += db
+            .execute(&remove_collisions, [old, new])
+            .map_err(database_error)?;
+        if let Some(order) = preservation_order(&table) {
+            collisions += consolidate(db, &table, &key_suffix(&keys), order, Some(old))
+                .map_err(database_error)?;
+        }
+        if table == "throughput_landing_membership" {
+            super::landings::move_envelopes(db, old, new)?;
+        }
+        let moved = db
+            .execute(
+                &format!("UPDATE OR IGNORE {quoted} SET repo=?2 WHERE repo COLLATE NOCASE=?1"),
+                [old, new],
+            )
+            .map_err(database_error)?;
+        // Case variants may collide with one another when they acquire the new spelling.
+        collisions += db
+            .execute(&remove_collisions, [old, new])
+            .map_err(database_error)?;
+        if db
+            .query_row(
+                &format!("SELECT EXISTS(SELECT 1 FROM {quoted} WHERE repo COLLATE NOCASE=?1)"),
+                [old],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(database_error)?
+        {
+            return Err(format!("could not move former repository rows in {table}"));
+        }
+        counts.insert(table, json!({"moved":moved,"collisions":collisions}));
     }
+    if producer_rollup {
+        db.execute(
+            "DELETE FROM throughput_harness_daily WHERE repo COLLATE NOCASE=?1",
+            [old],
+        )
+        .map_err(database_error)?;
+    } else if sessions {
+        session_move::rebuild_legacy_totals(db, new).map_err(database_error)?;
+    }
+    Ok(counts)
 }

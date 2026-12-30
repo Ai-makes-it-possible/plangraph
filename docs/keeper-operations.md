@@ -100,6 +100,7 @@ The [Settings page](settings-page.md) lists Keeper-related settings and shows wh
 where a running value is available. The publisher reads the repository and local configuration
 files named in `configuration/settings-page.toml` and uses reports from running services, hiding
 secret values before publication.
+The owner service and its setup check locate their settings through the merged plangraph environment.
 
 ## Plan metadata audit (PG-AUDIT-META, D-1012/D-1013)
 

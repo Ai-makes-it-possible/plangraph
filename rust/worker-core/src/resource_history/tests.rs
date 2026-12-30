@@ -86,7 +86,11 @@ fn resource_history_counts_writers_only_where_the_agents_were_read() {
             agent("implement", "queued"), agent("implement", "unknown"),
             agent("review", "running"), {"state":"running","role":null}
         ])),
-        host("idle", true, json!([{"source":"processes","reason":"denied"}]), json!([])),
+        host("idle", true, json!([]), json!([])),
+        host("processes_denied", true, json!([{"source":"processes","reason":"denied"}]), json!([])),
+        host("recorded", true, json!([{"source":"processes","reason":"timeout"}]), json!([
+            agent("implement", "running"), agent("review", "running")
+        ])),
         host("unread", false, json!([]), json!([])),
         host("blind", true, json!([{"source":"runs","reason":"denied"}]), json!([])),
     ]});
@@ -94,6 +98,10 @@ fn resource_history_counts_writers_only_where_the_agents_were_read() {
     let writers = |name: &str| frame.hosts[name].writers;
     assert_eq!(writers("busy"), Some(3));
     assert_eq!(writers("idle"), Some(0));
+    assert_eq!(writers("processes_denied"), None);
+    assert_eq!(writers("recorded"), Some(1));
+    assert!(frame.hosts["recorded"].writers_partial);
+    assert!(!frame.hosts["busy"].writers_partial);
     assert_eq!(writers("unread"), None);
     assert_eq!(writers("blind"), None);
     // Frames stored before the count existed stay readable, with no count.

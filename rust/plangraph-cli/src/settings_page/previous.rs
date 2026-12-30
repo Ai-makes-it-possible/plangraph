@@ -47,6 +47,7 @@ pub(super) fn registry_rows<'a>(
     let mut repeated = BTreeSet::new();
     for (id, row) in previous
         .iter()
+        .filter(|row| row["registry"] == true)
         .filter_map(|row| Some((row["id"].as_str()?, row)))
     {
         if let Some((base, _)) = id.rsplit_once(" (") {
@@ -74,7 +75,10 @@ pub(super) fn registry_rows<'a>(
         if repeated.contains(id) {
             continue;
         }
-        if let Some(host) = registry.and_then(|registry| registry.resolve(&row.key[1])) {
+        if let Some(registry) = registry {
+            let Some(host) = registry.resolve(&row.key[1]) else {
+                continue;
+            };
             row.key[1].clone_from(&host.id);
         }
         let id = format!("{REGISTRY}#{}", row.key.join("."));
@@ -96,23 +100,50 @@ pub(super) fn lost(
     rows: &mut Vec<Row>,
 ) {
     let own = format!("{}#", source.file);
+    let mut replacements = BTreeMap::<String, usize>::new();
+    for row in rows
+        .iter()
+        .filter(|row| row.registry && row.id.starts_with(&own))
+    {
+        *replacements.entry(row.id.clone()).or_default() += 1;
+    }
     let kept = previous.iter().filter_map(|row| {
         let text = |name: &str| row[name].as_str().map(str::to_owned);
         let id = text("id")?;
-        let key: Vec<_> = id
+        let base = id.split(" (").next()?;
+        let key: Vec<_> = base
             .strip_prefix(&own)?
             .split('.')
             .map(str::to_owned)
             .collect();
-        if registry_key(id.split(" (").next()?).is_some() {
+        let limit_key = registry_key(base);
+        let key = limit_key.as_ref().unwrap_or(&key);
+        let entry = source.entry(key);
+        if entry.is_some_and(|entry| entry.not_a_setting.is_some()) {
             return None;
         }
-        if source
-            .entry(&key)
-            .is_some_and(|entry| entry.not_a_setting.is_some())
+        let mut anonymous_at = None;
+        let registry = if let Some(key) = limit_key
+            .filter(|key| entry.is_none_or(|entry| entry.uses_registry_receipt(&source.file, key)))
         {
-            return None;
-        }
+            // Report-only rows handle named limits. A masked row can only be kept anonymously.
+            let host = &key[1];
+            if entry.is_none() || (valid_host(host) && host != hide::HIDDEN) {
+                return None;
+            }
+            if let Some(count) = replacements.get_mut(base) {
+                if *count > 0 {
+                    *count -= 1;
+                    return None;
+                }
+                // A replacement might be any of the former masked rows.
+            } else if row["registry"] == true {
+                anonymous_at = text("answered_at");
+            }
+            true
+        } else {
+            false
+        };
         Some(Row {
             id,
             subject: text("subject")?,
@@ -127,9 +158,9 @@ pub(super) fn lost(
             in_force: "unknown",
             running: None,
             reason: Some(reason.into()),
-            answered_at: None,
+            answered_at: anonymous_at,
             seen_on: None,
-            registry: false,
+            registry,
         })
     });
     rows.extend(kept.map(|mut row| {
@@ -162,7 +193,7 @@ fn mask_names(row: &mut Row, own: &str, words: &PrivateWords) {
     }
 }
 
-/// A service that is silent now keeps the time of its last answer.
+/// A silent reader keeps the time of its own last answer for the same setting.
 pub(super) fn remember(
     rows: &mut [Row],
     previous: &[Value],
@@ -170,6 +201,7 @@ pub(super) fn remember(
 ) {
     let answered: BTreeMap<&str, &str> = previous
         .iter()
+        .filter(|row| row["registry"] != true)
         .filter_map(|row| Some((row["id"].as_str()?, row["answered_at"].as_str()?)))
         .collect();
     for row in rows.iter_mut().filter(|row| row.answered_at.is_none()) {

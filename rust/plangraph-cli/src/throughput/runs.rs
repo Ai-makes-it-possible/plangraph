@@ -1,4 +1,4 @@
-use super::{read_input, timestamp, Arrival, Env, HOUR};
+use super::{read_input, timestamp, Arrival, Env};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -10,6 +10,32 @@ use std::{
 pub(super) struct Inputs {
     records: BTreeMap<String, Value>,
     pub(super) quota: Option<Value>,
+    pub(super) sessions: Option<super::run_sessions::Sessions>,
+    pub(super) native_sessions: NativeSessions,
+    pub(super) record_errors: usize,
+}
+
+/// Native duration and token measurements can cover different parts of the same session.
+#[derive(Clone, Copy, Default)]
+pub(super) struct NativeEvidence {
+    pub time: bool,
+    pub usage: bool,
+}
+
+pub(super) type NativeSessions = BTreeMap<String, NativeEvidence>;
+
+/// A native record with no recorded role uses the original writer-record convention.
+pub(super) fn writer_record(run: &Value) -> bool {
+    run["role"]
+        .as_str()
+        .is_none_or(pg_worker_core::resource_history::harness::writer_role)
+}
+
+/// Recognize measured token counts, including zero.
+fn native_usage(run: &Value) -> bool {
+    run["throughput_attempts"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|row| row["tokens"].as_u64().is_some()))
 }
 
 #[derive(Default)]
@@ -24,8 +50,90 @@ pub(super) struct Accepted<'a> {
     pub commits: u64,
     pub model: Option<&'a str>,
     pub tokens: Option<u64>,
+    sessions: Vec<String>,
+    allow_fallback: bool,
 }
 
+impl Accepted<'_> {
+    /// Persist one part and claim its private transcript fallback only after its upsert succeeds.
+    pub(super) fn write(
+        &self,
+        db: &rusqlite::Connection,
+        statement: &mut rusqlite::Statement<'_>,
+        repo: &str,
+        head: &str,
+        arrival: &Arrival,
+        train: bool,
+    ) -> rusqlite::Result<()> {
+        use rusqlite::params;
+        let fallback = if self.allow_fallback && !has_native_acceptance(db, repo, head)? {
+            super::session_store::accepted_usage(db, repo, head, &self.sessions)?
+        } else {
+            None
+        };
+        let (model, tokens) = fallback
+            .as_ref()
+            .map_or((self.model, self.tokens), |(_, model, tokens)| {
+                (Some(model.as_str()), Some(*tokens))
+            });
+        if statement.execute(params![
+            repo,
+            head,
+            arrival.sha,
+            arrival.at,
+            self.seconds,
+            model,
+            tokens,
+            self.commits,
+            train
+        ])? == 0
+        {
+            return Ok(());
+        }
+        if let Some((id, _, _)) = fallback {
+            db.execute(
+                "INSERT INTO throughput_harness_accept VALUES(?1,?2,?3)
+                 ON CONFLICT DO UPDATE SET session_id=excluded.session_id",
+                params![repo, id, head],
+            )?;
+        } else if self.tokens.is_some() {
+            db.execute(
+                "DELETE FROM throughput_harness_accept WHERE repo=?1 AND head=?2",
+                params![repo, head],
+            )?;
+            for id in &self.sessions {
+                db.execute(
+                    "UPDATE throughput_accept_part SET tokens=NULL,model=NULL
+                     WHERE repo COLLATE NOCASE=?1 AND head!=?3 AND head=(
+                       SELECT head FROM throughput_harness_accept WHERE repo=?1 AND session_id=?2)",
+                    params![repo, id, head],
+                )?;
+                db.execute(
+                    "DELETE FROM throughput_harness_accept WHERE repo=?1 AND session_id=?2",
+                    params![repo, id],
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Preserve a measured acceptance if a replay can only supply a transcript estimate.
+fn has_native_acceptance(
+    db: &rusqlite::Connection,
+    repo: &str,
+    head: &str,
+) -> rusqlite::Result<bool> {
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM throughput_accept_part p WHERE p.repo COLLATE NOCASE=?1
+            AND p.head=?2 AND p.tokens IS NOT NULL AND p.legacy=0)
+         AND NOT EXISTS(SELECT 1 FROM throughput_harness_accept WHERE repo=?1 AND head=?2)",
+        rusqlite::params![repo, head],
+        |row| row.get(0),
+    )
+}
+
+/// Read integer epoch seconds or an RFC3339 timestamp from a run record.
 pub(super) fn seconds(value: &Value) -> Option<i64> {
     value
         .as_f64()
@@ -42,53 +150,25 @@ pub(super) fn roots(env: &Env) -> impl Iterator<Item = PathBuf> + '_ {
         .filter(|path| !path.as_os_str().is_empty())
 }
 
-/// Read one run folder's record, with its usage ledger when the collector asks for it.
-fn read_record(
-    entry: &fs::DirEntry,
-    include: &impl Fn(&Value) -> bool,
-    with_usage: bool,
-) -> Result<Option<(String, Value)>, String> {
-    if !entry.file_type().map_err(|e| e.to_string())?.is_dir() {
-        return Ok(None);
-    }
-    let path = entry.path().join("record.json");
-    if !path.is_file() {
-        return Ok(None);
-    }
-    let mut record = read_input(&path)?;
-    let Some(id) = record["run_id"].as_str().map(str::to_owned) else {
-        return Ok(None);
-    };
-    if !include(&record) {
-        return Ok(None);
-    }
-    if record["run_kind"] == "native-codex" {
-        if record["origin_receipt"] == true || record["overflow_remote"] == true {
-            return Ok(None);
-        }
-        if with_usage {
-            match fs::read_to_string(entry.path().join("ledger.jsonl")) {
-                Ok(log) => {
-                    let attempts: Vec<Value> = log
-                        .lines()
-                        .map(serde_json::from_str)
-                        .collect::<Result<_, _>>()
-                        .map_err(|e| format!("invalid writer ledger: {e}"))?;
-                    record["throughput_attempts"] = Value::Array(attempts);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.to_string()),
+impl Inputs {
+    /// Join native run evidence on each known binding, keeping its independent coverage bits.
+    pub(super) fn index_native_sessions(&mut self, now: i64) {
+        let mut native = NativeSessions::new();
+        for run in self.writers().filter(|run| writer_record(run)) {
+            let time = run["host"].is_string()
+                && super::database_hours::writer_intervals(run, now)
+                    .iter()
+                    .any(|(start, stop)| start < stop);
+            let usage = native_usage(run);
+            for id in super::run_sessions::session_tags(run) {
+                let evidence = native.entry(id).or_default();
+                evidence.time |= time;
+                evidence.usage |= usage;
             }
         }
+        self.native_sessions = native;
     }
-    Ok(Some((id, record)))
-}
 
-fn overlap(start: i64, end: i64, hour: i64, cutoff: i64) -> i64 {
-    (end.min(cutoff).min(hour + HOUR) - start.max(hour)).max(0)
-}
-
-impl Inputs {
     /// Count started review and implement runs for the Keeper project, excluding mirrored receipts.
     pub fn weekly_seats(&self, project: &str, window: &std::ops::Range<i64>) -> (u64, u64) {
         let mut review = 0;
@@ -145,7 +225,8 @@ impl Inputs {
         if roots(env).next().is_none() {
             return Err("Spawner run roots are not configured.".into());
         }
-        Self::load_records(
+        let mut first_error = None;
+        let inputs = Self::load_records(
             env,
             |record| {
                 record["final_head"]
@@ -153,8 +234,15 @@ impl Inputs {
                     .is_some_and(|head| heads.contains(head))
             },
             false,
-            Err,
-        )
+            |error| {
+                first_error.get_or_insert(error);
+                Ok(())
+            },
+        )?;
+        match first_error.filter(|_| inputs.records.is_empty()) {
+            Some(error) => Err(error),
+            None => Ok(inputs),
+        }
     }
 
     /// Read and deduplicate run records, with usage details when the throughput collector requests them.
@@ -169,20 +257,34 @@ impl Inputs {
             let entries = match fs::read_dir(path) {
                 Ok(entries) => entries,
                 Err(e) => {
+                    inputs.record_errors += 1;
                     failed(format!("cannot read throughput runs: {e}"))?;
                     continue;
                 }
             };
             for entry in entries {
-                let read = entry
-                    .map_err(|e| e.to_string())
-                    .and_then(|entry| read_record(&entry, &include, with_usage));
+                let read = entry.map_err(|e| e.to_string()).and_then(|entry| {
+                    super::run_sources::read_record(&entry, &include, with_usage, |error| {
+                        inputs.record_errors += 1;
+                        failed(error)
+                    })
+                });
                 match read {
-                    Ok(Some((id, record))) => {
+                    Ok(Some((id, mut record))) => {
+                        if let Some(prior) = inputs
+                            .records
+                            .get(&id)
+                            .filter(|prior| native_usage(prior) && !native_usage(&record))
+                        {
+                            record["throughput_attempts"] = prior["throughput_attempts"].clone();
+                        }
                         inputs.records.insert(id, record);
                     }
                     Ok(None) => {}
-                    Err(error) => failed(error)?,
+                    Err(error) => {
+                        inputs.record_errors += 1;
+                        failed(error)?;
+                    }
                 }
             }
         }
@@ -197,60 +299,11 @@ impl Inputs {
         })
     }
 
-    pub fn writer_time(&self, hour: i64, cutoff: i64) -> BTreeMap<&str, WriterTime> {
-        let mut hosts: BTreeMap<&str, WriterTime> = BTreeMap::new();
-        for run in self.writers() {
-            let Some(host) = run["host"].as_str() else {
-                continue;
-            };
-            let time = hosts.entry(host).or_default();
-            let mut attempts = BTreeMap::new();
-            for attempt in run["throughput_attempts"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .chain(std::iter::once(run))
-            {
-                if let Some(start) = seconds(&attempt["started"]) {
-                    let end = seconds(&attempt["ended"])
-                        .or_else(|| (attempt["status"] == "running").then_some(cutoff));
-                    if let Some(end) = end {
-                        attempts.insert(start, end);
-                    }
-                }
-            }
-            for (start, end) in attempts {
-                let duration = overlap(start, end, hour, cutoff);
-                time.running += duration;
-                if let Some(turns) = run["writer_turns"].as_array() {
-                    let mut observed = false;
-                    let active = turns
-                        .iter()
-                        .filter_map(|turn| {
-                            let begin = seconds(&turn["started"])?;
-                            if !(start..end).contains(&begin) {
-                                return None;
-                            }
-                            observed = true;
-                            let finish = seconds(&turn["ended"]).unwrap_or(cutoff).min(end);
-                            Some(overlap(begin, finish, hour, cutoff))
-                        })
-                        .sum::<i64>();
-                    if observed {
-                        time.measured += duration;
-                        time.active += active.min(duration);
-                    }
-                }
-            }
-        }
-        hosts
-    }
-
     /// One acceptance per verified included part: every ACCEPT of a writer's final head that is a commit the
     /// arrival made reachable, joined to that head, with the commits only that part brought.
     pub fn accepted_parts(&self, arrival: &Arrival) -> Vec<(String, Accepted<'_>)> {
         let mut found: BTreeMap<&str, Accepted<'_>> = BTreeMap::new();
-        for run in self.writers() {
+        for run in self.writers().filter(|run| writer_record(run)) {
             let review = &run["review"];
             let Some(head) = review["head"].as_str() else {
                 continue;
@@ -289,6 +342,8 @@ impl Inputs {
                 commits: 0,
                 model,
                 tokens,
+                sessions: super::run_sessions::session_tags(run).collect(),
+                allow_fallback: !native_usage(run),
             };
             match found.get(head) {
                 Some(best) if best.seconds <= wait => {}

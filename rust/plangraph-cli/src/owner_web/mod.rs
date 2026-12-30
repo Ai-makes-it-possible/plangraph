@@ -4,6 +4,7 @@ mod config;
 mod deliver;
 mod history;
 mod lists;
+mod notice;
 mod profile;
 pub(crate) mod progress;
 mod requests;
@@ -14,6 +15,7 @@ mod store;
 
 pub use config::Config;
 pub use deliver::Delivery;
+pub(crate) use notice::{check as check_notices, COMPONENT};
 pub(crate) use rights::check_readers;
 pub use serve::{bind, serve};
 #[doc(hidden)]
@@ -59,7 +61,7 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
     match name.as_str() {
         "serve" => {
             let file = match flags {
-                [] => crate::paths::config_from_env(home, env).join("owner-web.toml"),
+                [] => Config::settings_path(home, env),
                 [flag, file] if flag == "--config" => PathBuf::from(file),
                 _ => return Err(usage()),
             };
@@ -98,9 +100,7 @@ fn command(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> Resu
 /// The binary admits the proxy's user only, and that may not be its own user.
 fn start(home: &Path, file: &Path) -> Result<(), String> {
     let mut config = Config::load(file, home)?;
-    config
-        .pass_dir
-        .get_or_insert_with(|| crate::pass::default_folder(home));
+    config.pass_dir = Some(config.notice_folder(home));
     // SAFETY: getuid cannot fail and has no preconditions.
     if config.proxy_uid == unsafe { libc::getuid() } {
         return Err("proxy_uid is the user of this service; name the user of the proxy".into());
@@ -375,27 +375,4 @@ fn order_text(order: &serde_json::Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::question_digest;
-    use serde_json::json;
-    use sha2::{Digest, Sha256};
-
-    /// The example the page tests too.
-    #[test]
-    fn a_question_has_the_digest_the_page_computes() {
-        let item = json!({"title": "Which colour?", "description": "Two signs.\nÄ",
-            "choices": {"default": "blue", "deadline": null, "blocks": null, "options": [
-                {"id": "blue", "label": "Blue", "consequence": "Reads well"},
-                {"id": "green", "label": "Green"}]}});
-        assert_eq!(
-            question_digest(&item),
-            "c70c882c7d7f8d417f0973b40afd25cd20df3357e258d059acc35c87eedd75be"
-        );
-        // Without choices the list ends after the default.
-        let bare = json!({"title": "t", "choices": null});
-        assert_eq!(
-            question_digest(&bare),
-            format!("{:x}", Sha256::digest("t\u{1f}\u{1f}"))
-        );
-    }
-}
+mod tests;

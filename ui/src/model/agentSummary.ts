@@ -22,7 +22,7 @@ const ROLES = {
 export const GROUPS = ["provider", "project", "type", "all"] as const
 export type AgentGroup = typeof GROUPS[number]
 export const TYPES = ["writer", "reviewer", "tester", "builder", "coordinator", "not known"] as const
-const STATES = ["running", "waiting", "silent", "old"] as const
+export const STATES = ["running", "waiting", "silent", "old", "unknown activity"] as const
 export type AgentCount = typeof TYPES[number] | typeof STATES[number]
 
 interface AgentRow {
@@ -34,8 +34,16 @@ interface AgentRow {
 /** The producer's role is authoritative. Unrecognised roles stay unknown. */
 const typeOf = (run: Run) => (Object.hasOwn(ROLES, run.role ?? "") ? ROLES[run.role as keyof typeof ROLES] : "not known")
 
-/** Assign each run to a single state, giving stale and silent records precedence over waits. */
-const stateOf = (run: Run) => run.old ? "old" : run.quiet ? "silent" : run.wait ? "waiting" : "running"
+/** Resolve activity from the reported state and wait reason. */
+export function reportedActivity(run: Run) {
+  const reported = run.state?.toLowerCase()
+  // The collector reports a wait for a free place independently of process liveness.
+  if (reported === "unknown" && run.wait !== "a free place") return "unknown activity"
+  return reported === "waiting" || run.wait ? "waiting" : "running"
+}
+
+/** Count old and silent records before using reported activity. */
+const stateOf = (run: Run) => run.old ? "old" : run.quiet ? "silent" : reportedActivity(run)
 
 /** Resolve the projected spawner runtime using its published model name. */
 function providerOf(run: Run) {

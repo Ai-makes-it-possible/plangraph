@@ -1,4 +1,5 @@
 //! `configuration/settings-page.toml`: the one list that names each setting once.
+use pg_worker_core::settings_receipt::registry_host;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
@@ -67,6 +68,11 @@ pub struct Edit {
 }
 
 impl Entry {
+    /// A registry receipt is the reader where the catalogue names no explicit service.
+    pub(super) fn uses_registry_receipt(&self, file: &str, key: &[String]) -> bool {
+        self.running.is_none() && registry_host(file, key).is_some()
+    }
+
     /// The segments the `*` of the pattern stand for, or `None` where it does not match.
     pub fn matches<'a>(&self, key: &'a [String]) -> Option<Vec<&'a str>> {
         let mut captured = Vec::new();

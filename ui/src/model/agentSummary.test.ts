@@ -1,5 +1,5 @@
 import { expect, test } from "vitest"
-import { agentSummary, type AgentGroup } from "./agentSummary"
+import { agentSummary, type AgentCount, type AgentGroup } from "./agentSummary"
 import { readAgents } from "@/data/agents"
 import { indexItems } from "./details"
 import { hostCards } from "./now"
@@ -36,6 +36,46 @@ test("four provider rows persist and every grouping counts each agent once", () 
   expect(rows[0]?.counts[0]?.label).toBe("not known")
   expect(rows[1]?.counts.map(({ label }) => label)).toEqual(["writer", "waiting"])
   expect(rows[4]?.counts.map(({ label }) => label)).toEqual(["silent"])
+})
+
+test("keeps unknown and waiting coordinator activity separate in every grouping", () => {
+  const work = { role: "coordinator", project: "paper", item: "paper:BUILD-1" }
+  const file = readAgents({ hosts: [{ host: "Sample", readable: true, agents: [
+    { ...work, name: "Sample planning coordinator", runtime: "claude", state: "running" },
+    { ...work, name: "Sample web coordinator", runtime: "codex", state: "unknown", wait: "owner" },
+    { ...work, name: "Sample intake coordinator", runtime: "codex", state: "waiting", wait: "next_event" },
+    { ...work, name: "Sample queued coordinator", runtime: "spawner-run", model: "gpt-6.2-sol", state: "unknown", wait: "place" },
+  ] }] })
+  const runs = hostCards(file, [], indexItems([]))[0]!.runs
+  const groups: [AgentGroup, string, AgentCount][] = [
+    ["type", "coordinator", "running"], ["project", "paper", "coordinator"], ["all", "All", "coordinator"],
+  ]
+  for (const [group, name, active] of groups) {
+    expect(agentSummary(runs, group)).toEqual([{
+      name, runs, counts: [{ label: active, count: 1 }, { label: "waiting", count: 2 }, { label: "unknown activity", count: 1 }],
+    }])
+  }
+  const [claude, codex] = agentSummary(runs, "provider")
+  expect(claude).toEqual({ name: "claude", runs: runs.slice(0, 1), counts: [{ label: "coordinator", count: 1 }] })
+  expect(codex).toEqual({ name: "codex", runs: runs.slice(1), counts: [{ label: "waiting", count: 2 }, { label: "unknown activity", count: 1 }] })
+})
+
+test("keeps old and silent precedence, reasonless waits, and legacy activity defaults", () => {
+  const file = readAgents({ hosts: [
+    { host: "Sample", readable: true, agents: [
+      {}, { wait: "build" }, { state: "waiting" }, { state: "unknown" },
+      { quiet: true, state: "unknown" }, { quiet: true, state: "waiting", wait: "build" },
+      { quiet: true, state: "unknown", wait: "place" },
+    ] },
+    { host: "Retained", readable: false, agents: [
+      { quiet: true, state: "waiting", wait: "build" }, { state: "unknown", wait: "place" },
+    ] },
+  ] })
+  const runs = hostCards(file, [], indexItems([])).flatMap(({ runs }) => runs)
+  expect(agentSummary(runs, "all")[0]?.counts).toEqual([
+    { label: "not known", count: 1 }, { label: "waiting", count: 2 },
+    { label: "silent", count: 3 }, { label: "old", count: 2 }, { label: "unknown activity", count: 1 },
+  ])
 })
 
 test.each([

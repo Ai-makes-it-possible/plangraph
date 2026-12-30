@@ -41,7 +41,7 @@ export function NowPage({ plan, agents, groups }: { plan: PlanFile | null; agent
   }))
   return (
     <div className="mx-auto flex max-w-7xl flex-col gap-3 p-3 sm:p-4">
-      <PageTitle controls={file && <p className="text-xs text-muted-foreground" title="Running times are as of this reading.">
+      <PageTitle controls={file && <p className="text-xs text-muted-foreground" title="Run ages are as of this reading.">
         {age === null ? "Data time unknown" : `${duration(age)} ago`}
       </p>}>Now</PageTitle>
       <ProjectProgress groups={groups} now={now} />

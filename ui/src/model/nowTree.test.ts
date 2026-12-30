@@ -17,6 +17,27 @@ describe("who started whom", () => {
     expect(shape(found)).toEqual([["lead", "one", false, "its agents", [["writer", "two", false, "tests", [["seat", "one", false, "an answer of the owner", []]]]]]])
   })
 
+  test("an explicitly unknown coordinator keeps its parent and loses the leftover wait", () => {
+    const parent = "Sample planning coordinator"
+    const queued = "Sample queued coordinator"
+    const retained = "Sample retained writer"
+    const child = "Sample web coordinator"
+    const found = forest(
+      host("one", [{ name: parent, runtime: "claude", role: "coordinator", state: "waiting", wait: "next_event" }]),
+      host("two", [
+        { name: child, runtime: "codex", role: "coordinator", parent, state: "unknown", wait: "owner" },
+        { name: queued, runtime: "spawner-run", model: "gpt-6.2-sol", parent, state: "unknown", wait: "place" },
+      ]),
+      { host: "three", readable: false, agents: [{ name: retained, parent, state: "waiting", wait: "build" }] },
+    )
+    expect(shape(found)).toEqual([[parent, "one", false, "next event", [
+      [queued, "two", false, "a free place", []],
+      [retained, "three", false, "a build", []],
+      [child, "two", false, null, []],
+    ]]])
+    expect(found[0]?.children.map(({ old }) => old)).toEqual([false, true, false])
+  })
+
   test("an agent without a parent and without agents of its own is in no tree", () => {
     expect(forest(host("one", [{ name: "alone" }, { name: "other" }]))).toEqual([])
   })

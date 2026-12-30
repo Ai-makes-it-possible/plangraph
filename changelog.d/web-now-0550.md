@@ -1,0 +1,1 @@
+- Now counts unknown activity separately and includes agents reported as waiting even when the reason is missing. Run rows show age, including time spent waiting.

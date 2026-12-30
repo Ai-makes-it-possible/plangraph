@@ -19,6 +19,9 @@ use std::{
 #[path = "landing_attempts.rs"]
 mod attempts;
 pub(super) use attempts::pending;
+#[path = "page_landing_branch.rs"]
+mod branch;
+pub(super) use branch::{branches, move_envelopes};
 
 pub(super) struct Observation {
     sha: String,
@@ -204,6 +207,7 @@ fn equivalent(old: &str, current: &Value) -> bool {
         return false;
     };
     let mut current = current.clone();
+    branch::omit(&mut old);
     if let (Some(old_name), Some(current_name)) = (old["repo"].as_str(), current["repo"].as_str()) {
         if same_repository(old_name, current_name) {
             current["repo"] = old["repo"].clone();
@@ -243,6 +247,7 @@ pub(super) fn store(
     selected: &[String],
 ) -> rusqlite::Result<()> {
     db.execute_batch(SCHEMA)?;
+    db.execute_batch(branch::SCHEMA)?;
     attempts::ensure_schema(db)?;
     for table in [
         "throughput_landing_membership",
@@ -282,9 +287,11 @@ pub(super) fn store(
             continue;
         }
         match &observation.membership {
-            Ok(envelope) => {
+            Ok(verified) => {
                 use rusqlite::OptionalExtension;
-                let bytes = canonical(envelope);
+                let mut envelope = verified.clone();
+                branch::omit(&mut envelope);
+                let bytes = canonical(&envelope);
                 let digest = format!("{:x}", Sha256::digest(bytes.as_bytes()));
                 let stored: Option<(String, String)> = prior
                     .query_row(params![repo, sha], |row| Ok((row.get(0)?, row.get(1)?)))
@@ -297,10 +304,12 @@ pub(super) fn store(
                         digest,
                         bytes
                     ])?;
+                    branch::enrich(db, repo, sha, verified)?;
                     clear.execute(params![repo, sha])?;
                     continue;
                 };
-                if stored_digest == digest || equivalent(&stored, envelope) {
+                if stored_digest == digest || equivalent(&stored, &envelope) {
+                    branch::enrich(db, repo, sha, verified)?;
                     clear.execute(params![repo, sha])?;
                 } else {
                     gap.execute(params![repo, sha, observation.at, "membership_conflict"])?;
@@ -386,7 +395,6 @@ pub(super) fn within(
         .collect::<Result<Vec<_>, String>>()?;
     Ok((rows, gaps))
 }
-
 #[cfg(test)]
 #[path = "landing_retry_tests.rs"]
 mod retry_tests;

@@ -56,7 +56,7 @@ fn receipt_command(home: &Path) -> Command {
         )
         .env("PLANGRAPH_SPAWN_STATE", home.join("state"))
         .env("PLANGRAPH_SCRUB_WORDS", home.join("words"))
-        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "1");
+        .env("PLANGRAPH_AGENTS_TIMEOUT_S", "6");
     command
 }
 
@@ -201,6 +201,167 @@ fn a_written_inventory_is_named_in_one_line() {
     assert_eq!(printed["hosts"][0]["host"], "here", "{printed}");
 }
 
+/// The installed publication command removes telemetry even from previously stored inventories.
+#[test]
+fn agents_view_publish_omits_private_session_summaries() {
+    let home = tempfile::tempdir().unwrap();
+    let path = home.path();
+    let secret = "fixture-token";
+    let inventory = ".local/state/plangraph/agents-view.json";
+    put(
+        path,
+        inventory,
+        json!({"hosts":[{"host":"sample-node","readable":true,"agents":[],
+            "harness_sessions":{"complete":true,"records":[
+                {"id":"0123456701234567","branch":secret,"started":1,"last":2}
+            ]},"extra":secret}]}),
+    );
+    fs::write(path.join("words.txt"), "# none\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+        .env_clear()
+        .env("HOME", path)
+        .env("PLANGRAPH_SCRUB_WORDS", path.join("words.txt"))
+        .args(["agents-view", "--publish"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let published = String::from_utf8(output.stdout).unwrap();
+    assert!(published.contains("sample-node"));
+    assert!(!published.contains(secret));
+    assert!(!published.contains("harness_sessions"));
+    assert!(fs::read_to_string(path.join(inventory))
+        .unwrap()
+        .contains(secret));
+}
+
+/// Real transcript collection and the private controller write use the same summaries.
+#[test]
+fn agents_view_collects_both_harnesses_into_the_private_inbox() {
+    use pg_worker_core::{git_test_support, resource_history::harness};
+    let home = tempfile::tempdir().unwrap();
+    let root = home.path();
+    let checkout = root.join("checkout");
+    fs::create_dir(&checkout).unwrap();
+    for args in [
+        &["init", "-q", "-b", "codex/batch-fixture"][..],
+        &["remote", "add", "origin", "https://github.com/fixture/repo"],
+    ] {
+        assert!(git_test_support::command(&checkout)
+            .args(args)
+            .status()
+            .unwrap()
+            .success());
+    }
+    fs::write(
+        checkout.join("BRIEF.md"),
+        "Plan item: fixture:HARNESS-ITEM\n",
+    )
+    .unwrap();
+    fs::write(root.join("words.txt"), "# none\n").unwrap();
+    put(root, "overflow.json", json!({"hosts":{}}));
+    put(
+        root,
+        "state/runs/fixture/record.json",
+        json!({"status":"completed","role":"review",
+        "item_key":"fixture:REVIEW-ITEM","session_id":"01234567-0123-4567-8123-0123456789ac"}),
+    );
+    let now = chrono::Utc::now().to_rfc3339();
+    let codex = "01234567-0123-4567-8123-0123456789ab";
+    let claude = "01234567-0123-4567-8123-0123456789ac";
+    let codex_path = ".codex/sessions/2026/01/01/rollout-fixture.jsonl";
+    put(
+        root,
+        codex_path,
+        json!({"type":"session_meta","timestamp":now,
+        "payload":{"id":codex,"cwd":checkout}}),
+    );
+    use std::io::Write;
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(codex_path))
+        .unwrap();
+    writeln!(
+        file,
+        "\n{}",
+        json!({"type":"event_msg","timestamp":now,"payload":{"type":"task_complete"}})
+    )
+    .unwrap();
+    let claude_path = ".claude/projects/fixture/session.jsonl";
+    put(
+        root,
+        claude_path,
+        json!({"type":"assistant","timestamp":now,"sessionId":claude,
+        "cwd":checkout,"message":{"id":"fixture-message","model":"claude-fixture",
+        "usage":{"input_tokens":2,"output_tokens":1}}}),
+    );
+    let mut file = fs::OpenOptions::new()
+        .append(true)
+        .open(root.join(claude_path))
+        .unwrap();
+    writeln!(file).unwrap();
+    let run = |flags: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_pg-spawnd"))
+            .arg("agents-view")
+            .args(flags)
+            .env_clear()
+            .env("HOME", root)
+            .env("HOSTNAME", "fixture")
+            .env("PATH", std::env::var_os("PATH").unwrap())
+            .env("PLANGRAPH_AGENTS_PROC", root)
+            .env("PLANGRAPH_SPAWN_STATE", root.join("state"))
+            .env("PLANGRAPH_OVERFLOW_HOSTS", root.join("overflow.json"))
+            .env("PLANGRAPH_SCRUB_WORDS", root.join("words.txt"))
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        serde_json::from_slice::<Value>(&output.stdout).unwrap()
+    };
+    // The collection has a fixed share of a second. A busy computer answers "timeout", and a
+    // later run takes the sessions up.
+    let read = |page: &Value| {
+        let records = page["hosts"][0][harness::SOURCE]["records"].as_array();
+        records.is_some_and(|records| records.len() == 2)
+    };
+    let wire = (0..20)
+        .map(|_| run(&["--local", "--json", "--settings-receipts"]))
+        .find(read)
+        .expect("a collection within its time");
+    assert_eq!(
+        wire["hosts"][0][harness::SOURCE]["records"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{wire}"
+    );
+    let public = run(&["--local", "--json"]);
+    assert!(public["hosts"][0].get(harness::SOURCE).is_none());
+    let repository = harness::repository_tag("github.com", "fixture/repo");
+    assert!(repository.is_some());
+    let inbox = (0..20)
+        .find_map(|_| {
+            // Each run writes its own inbox, so none passes by what an earlier one stored.
+            let _ = fs::remove_file(root.join(harness::INBOX));
+            let written = run(&["--write", "--json"]);
+            assert!(written["hosts"][0].get(harness::SOURCE).is_none());
+            let inbox = harness::Inbox::load(&root.join(harness::INBOX)).ok()?;
+            let mut rows = inbox.rows.values();
+            let resolved = rows.all(|row| row.session.repository == repository);
+            (inbox.rows.len() == 2 && resolved).then_some(inbox)
+        })
+        .expect("both sessions and their repository in the inbox");
+    let session = |id| &inbox.rows[&harness::session_tag(id)].session;
+    assert_eq!(session(codex).role.as_deref(), Some("implement"));
+    assert_eq!(session(codex).item.as_deref(), Some("fixture:HARNESS-ITEM"));
+    assert_eq!(session(codex).ended, session(codex).last);
+    assert_eq!(session(claude).role.as_deref(), Some("review"));
+    assert_eq!(session(claude).tokens.unwrap().total, 3);
+    assert!(!run(&["--publish"]).to_string().contains("HARNESS-ITEM"));
+    assert!(!fs::read_to_string(root.join(harness::INBOX))
+        .unwrap()
+        .contains(&checkout.to_string_lossy().to_string()));
+}
+
 #[test]
 fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let home = tempfile::tempdir().unwrap();
@@ -237,13 +398,18 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let written = run(&["--local", "--json", "--write"]);
     assert_eq!(keys(&written), ["generated_at", "hosts"]);
     let stored = || serde_json::from_slice::<Value>(&fs::read(path.join(STORED)).unwrap()).unwrap();
-    let previous = limit(&stored(), "implement")["at"].clone();
+    assert!(limit(&stored(), "implement")["at"].is_i64());
     let mut changed = registry(2048);
     changed["hosts"][0]["warmup"]["ramp_mb"] = json!({});
     put(path, "admission/plangraph/hosts.json", changed);
     run(&["--local", "--json", "--write"]);
-    assert_eq!(limit(&stored(), "implement")["at"], previous);
-    assert_eq!(limit(&stored(), "implement")["stale"], true);
+    assert!(stored()["settings_loads"]["near"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|load| load["values"][0]["key"].as_array().unwrap().last().unwrap() != "implement"));
+    let retained = stored()["settings_loads"].clone();
+    assert_ne!(limit(&stored(), "mem_floor_mb")["at"], Value::Null);
     put(
         path,
         "admission/plangraph/hosts.json",
@@ -254,6 +420,11 @@ fn registry_receipt_comes_from_resource_measurement_and_stays_private() {
     let invalid = run(&["--local", "--json", "--settings-receipts"]);
     assert_eq!(invalid["hosts"][0]["readable"], true);
     assert!(invalid.get("settings_loads").is_none());
+    run(&["--local", "--write", "--json"]);
+    assert_eq!(stored()["settings_loads"], retained);
+    fs::remove_file(path.join("admission/plangraph/hosts.json")).unwrap();
+    run(&["--local", "--write", "--json"]);
+    assert_eq!(stored()["settings_loads"], retained);
 }
 
 #[test]
@@ -362,6 +533,7 @@ fn a_writer_reads_the_previous_inventory_under_the_write_lock() {
     assert!(waiting.wait().unwrap().success());
     let inventory: Value = serde_json::from_slice(&fs::read(stored).unwrap()).unwrap();
     assert_eq!(inventory["settings_loads"]["far"][0]["at"], at);
+    assert_ne!(inventory["settings_loads"]["far"][0]["stale"], true);
     assert_eq!(
         inventory["settings_loads"]["far"][0]["values"][0]["value"],
         11

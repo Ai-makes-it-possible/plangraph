@@ -11,6 +11,7 @@ use rows::{computers, public, row, unlisted, Row};
 use running::Services;
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsStr,
     fs, io,
@@ -63,6 +64,7 @@ pub fn document(inputs: &Inputs) -> Option<Value> {
     document_with_inventory(inputs, inputs.agents)
 }
 
+/// Build a masked document from the catalogue and the publisher's private readings.
 fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) -> Option<Value> {
     let list = match List::load(inputs.tree) {
         Ok(list) => list?,
@@ -84,7 +86,12 @@ fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) ->
         list.agents_stale_seconds,
         names,
     );
-    let registry = Registry::read(private_inventory, inputs.now, list.agents_stale_seconds);
+    let registry = Registry::read(
+        private_inventory,
+        inputs.now,
+        list.agents_stale_seconds,
+        computer.admission.as_ref(),
+    );
     let previous = previous_rows(inputs.previous);
     let prior_limits = registry_rows(&previous, computer.admission.as_ref());
     let mut rows = Vec::new();
@@ -99,12 +106,29 @@ fn document_with_inventory(inputs: &Inputs, private_inventory: Option<&[u8]>) ->
                 lost(&previous, source, reason, inputs.words, &mut rows);
             }
         } else {
-            let leaves = file_rows(source, inputs, &computer, &services, &registry, &mut rows);
+            let contents =
+                location(source, inputs, &computer).map(|path| computer.read_text(&path));
+            let other_registry = (source.file == REGISTRY
+                && registry.validated
+                && !contents
+                    .as_ref()
+                    .and_then(|text| text.as_deref().ok())
+                    .is_some_and(|text| computer.admitted_text(text)))
+            .then(|| {
+                Registry::read(
+                    private_inventory,
+                    inputs.now,
+                    list.agents_stale_seconds,
+                    None,
+                )
+            });
+            let registry = other_registry.as_ref().unwrap_or(&registry);
+            let leaves = file_rows(source, inputs, &services, registry, contents, &mut rows);
             report_only_rows(
                 source,
                 inputs,
                 &services,
-                &registry,
+                registry,
                 leaves.as_deref(),
                 &prior_limits,
                 &mut rows,
@@ -160,20 +184,21 @@ fn location(source: &Source, inputs: &Inputs, computer: &Computer) -> Option<Pat
 fn file_rows(
     source: &Source,
     inputs: &Inputs,
-    computer: &Computer,
     services: &Services,
     registry: &Registry,
+    contents: Option<Result<Cow<'_, str>, io::ErrorKind>>,
     rows: &mut Vec<Row>,
 ) -> Option<Vec<read::Leaf>> {
-    let leaves = match location(source, inputs, computer).map(fs::read_to_string) {
+    let leaves = match contents {
         Some(Ok(text)) => read::leaves(source, &text, false)?,
-        Some(Err(error)) if error.kind() == std::io::ErrorKind::NotFound => {
-            if source.installed.is_none() && !source.profile {
+        Some(Err(io::ErrorKind::NotFound)) => {
+            if source.file == REGISTRY || (source.installed.is_none() && !source.profile) {
                 return None;
             }
             Vec::new()
         }
         Some(Err(_)) => return None,
+        None if source.file == REGISTRY => return None,
         None => Vec::new(),
     };
     let mut unnamed = 0;
@@ -201,7 +226,10 @@ fn file_rows(
     for entry in &source.setting {
         let key: Vec<String> = entry.key.split('.').map(str::to_owned).collect();
         let named = entry.not_a_setting.is_none() && !entry.key.contains('*');
-        if named && !leaves.iter().any(|leaf| leaf.key == key) {
+        let retired = registry.validated
+            && entry.default.is_none()
+            && entry.uses_registry_receipt(&source.file, &key);
+        if named && !retired && !leaves.iter().any(|leaf| leaf.key == key) {
             rows.push(row(
                 source,
                 entry,
@@ -303,15 +331,17 @@ fn report_only_rows(
         .flatten()
         .map(|leaf| leaf.key.as_slice())
         .collect();
+    let prior = prior_limits
+        .values()
+        .filter(|_| !registry.validated || leaves.is_none());
     let known: BTreeSet<_> = registry
         .keys()
-        .chain(prior_limits.values().map(|limit| limit.key.as_slice()))
+        .chain(prior.map(|limit| limit.key.as_slice()))
         .collect();
     for key in known.difference(&present).copied() {
-        if let Some(entry) = source
-            .entry(key)
-            .filter(|entry| entry.not_a_setting.is_none())
-        {
+        if let Some(entry) = source.entry(key).filter(|entry| {
+            entry.not_a_setting.is_none() && entry.uses_registry_receipt(&source.file, key)
+        }) {
             if leaves.is_some() && !entry.key.contains('*') {
                 continue;
             }
@@ -325,8 +355,8 @@ fn report_only_rows(
                     inputs.words,
                     Some(registry),
                 );
-                if leaves.is_none() && limit.running.is_some() {
-                    limit.reason = Some("the file could not be read".into());
+                if leaves.is_none() {
+                    limit.registry_unknown("the file could not be read");
                 }
                 rows.push(limit);
             }

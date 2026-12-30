@@ -69,6 +69,24 @@ pub fn run_selected(
     mode: Mode,
     component: Option<&str>,
 ) -> (i32, Vec<String>) {
+    run_selected_with_env(home, manifest, mode, component, &std::env::vars().collect())
+}
+
+/// Dispatch setup using the same merged settings as the CLI's other commands.
+pub fn run_selected_with_env(
+    home: &Path,
+    manifest: &str,
+    mode: Mode,
+    component: Option<&str>,
+    #[cfg_attr(not(unix), allow(unused_variables))] env: &std::collections::BTreeMap<
+        String,
+        String,
+    >,
+) -> (i32, Vec<String>) {
+    #[cfg(unix)]
+    if mode == Mode::Check && component == Some(crate::owner_web::COMPONENT) {
+        return crate::owner_web::check_notices(home, env);
+    }
     #[cfg(target_os = "linux")]
     if component == Some(work_places::COMPONENT) {
         return work_places::run(home, mode, true);

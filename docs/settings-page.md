@@ -17,8 +17,8 @@ cannot use it.
 
 The page says **Saved** when the Keeper has the request and **Waiting** with a link when the publisher
 finds its pull request. **In force** requires the source to hold the requested value and a fresh
-running-service report to confirm it. A registry edit says **Read by this computer** when a
-fresh registry reading matches the requested number in the file. A refusal names its reason. Undo closes an open pull request
+running-service report to confirm it. The host registry limits are read-only on this page.
+A refusal names its reason. Undo closes an open pull request
 and removes its verified event branch. When an undo or a newer save retires a proposal, the publisher
 keeps a branch with outside changes and finishes processing the request. If the pull request merged,
 undo proposes the previous value.
@@ -134,9 +134,19 @@ computer names before writing Settings. Registry rows use **Read by this compute
 what the collector read. Admission would need to report its own effective limits to confirm
 what it applies. The public agent inventory omits the private readings.
 
-A receipt can give Settings a row even when the publisher's copy of the registry omits that
-key or computer. A match or difference requires a fresh reading and an unsigned integer in
-the publisher's readable file for that key. Otherwise the comparison is **Not known**.
-When a computer stops reporting a key, Settings keeps the row and its last answer time.
-If the private inventory is unavailable, the last published document can supply this history
-for rows that still identify a single computer.
+A match or difference requires a fresh reading and an unsigned integer from the registry
+snapshot the publisher validated. When validation succeeds, Settings removes receipt-only
+limits that the snapshot omits. Explicitly named settings with a service reader or default
+still appear when the registry omits their value.
+
+The collector orders overlapping collections by its own start times. It keeps the computer's
+answer time for display and marks unanswered limits stale, including when the admission
+registry is unavailable during collection. Once the registry returns, those limits stay stale
+until a collection refreshes them. The collector checks which keys still exist in the registry
+when it merges the inventory, so a ramp added during collection can keep its answer.
+
+Settings uses the current computer name for receipts and prior rows when the registry keeps
+a former name as an alias. When the registry or private inventory is unavailable, Settings
+shows **Not known** with the last answer time from the same reader where available. If both
+sources are unavailable, previously published masked rows can remain as anonymous rows.
+A catalogue entry with an explicit service reader uses that report for its comparison and status.

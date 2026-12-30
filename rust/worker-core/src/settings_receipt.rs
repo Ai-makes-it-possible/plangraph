@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub const REGISTRY: &str = "hosts.json";
 pub const FIELD: &str = "settings_loads";
 pub const SSH_OPTION: &str = "--settings-receipts";
+const CLOCK_SKEW_SECONDS: i64 = 5;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -15,6 +16,9 @@ pub struct Receipt {
     pub file: String,
     pub host: String,
     pub at: i64,
+    /// Start of the collection that accepted the answer, in collector Unix nanoseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    collection_started_at: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stale: bool,
     pub values: Vec<Reading>,
@@ -26,6 +30,9 @@ pub struct Reading {
     pub key: Vec<String>,
     pub value: u64,
 }
+
+/// The collector's order, followed by the answer time and freshness as tie-breakers.
+pub type AnswerOrder = (Option<i64>, i64, bool);
 
 /// The relative paths of numeric limits read from a host's registry row.
 const LIMITS: &[&[&str]] = &[
@@ -52,6 +59,7 @@ pub fn registry_host<'a>(file: &str, key: &'a [String]) -> Option<&'a str> {
 }
 
 impl Receipt {
+    /// Read the computer's allowlisted limits from its registry row.
     pub fn registry(row: &Value, at: i64) -> Option<Self> {
         let host = row["id"].as_str()?;
         let values: Vec<_> = LIMITS
@@ -73,18 +81,19 @@ impl Receipt {
             file: REGISTRY.into(),
             host: host.into(),
             at,
+            collection_started_at: None,
             stale: false,
             values,
         })
     }
 
-    /// Accept only readings from the named computer, dated no later than this collection.
+    /// Accept only readings from the named computer, allowing five seconds of clock skew.
     pub fn decode(value: &Value, host: &str, now: i64) -> Option<Self> {
         let mut receipt: Self = serde_json::from_value(value.clone()).ok()?;
         if !crate::fleet_series::valid_host(host)
             || receipt.host != host
             || receipt.at <= 0
-            || receipt.at > now
+            || receipt.at > now.saturating_add(CLOCK_SKEW_SECONDS)
             || receipt.file != REGISTRY
         {
             return None;
@@ -95,14 +104,40 @@ impl Receipt {
         (!receipt.values.is_empty()).then_some(receipt)
     }
 
-    /// Move a decoded receipt and all of its keys to the registry's current computer id.
+    /// Order answers by the collector's clock while retaining the peer's answer time.
+    pub fn answer_order(&self) -> AnswerOrder {
+        (self.collection_started_at, self.at, !self.stale)
+    }
+
+    /// Bind the reporting computer to its SSH route without filtering the current keys.
+    pub fn bound_to(mut self, expected: &str, registry: &HostRegistry) -> Option<Self> {
+        let host = registry.resolve(&self.host)?;
+        self.collection_started_at = None;
+        (host.id == registry.resolve(expected)?.id).then(|| self.with_host(&host.id))
+    }
+
+    /// Keep keys still in the registry under the computer's current id.
     pub fn resolved(mut self, registry: &HostRegistry) -> Option<Self> {
-        let id = &registry.resolve(&self.host)?.id;
-        self.host.clone_from(id);
+        let host = registry.resolve(&self.host)?;
+        self.values.retain(|reading| match reading.key.as_slice() {
+            [_, _, section, key, role] if section == "warmup" && key == "ramp_mb" => {
+                host.warmup.ramp_mb.contains_key(role)
+            }
+            [_, _, ..] => true,
+            _ => false,
+        });
+        (!self.values.is_empty()).then(|| self.with_host(&host.id))
+    }
+
+    /// Keep the receipt and its keys under the same canonical computer id.
+    fn with_host(mut self, host: &str) -> Self {
+        host.clone_into(&mut self.host);
         for reading in &mut self.values {
-            reading.key.get_mut(1)?.clone_from(id);
+            if let Some(id) = reading.key.get_mut(1) {
+                host.clone_into(id);
+            }
         }
-        Some(self)
+        self
     }
 }
 
@@ -121,21 +156,33 @@ pub fn inventory(data: &Value, now: i64) -> impl Iterator<Item = Receipt> + '_ {
         })
 }
 
-/// Retain one answer per source, computer and key, and mark unanswered keys stale.
+/// Keep the latest answer per key and make only answers to the newest collection fresh.
 pub fn history(
     previous: impl IntoIterator<Item = Receipt>,
     current: impl IntoIterator<Item = Receipt>,
+    started: i64,
+    latest: i64,
 ) -> BTreeMap<String, Vec<Receipt>> {
     let old = previous.into_iter().map(|mut load| {
-        load.stale = true;
+        load.stale |= load.collection_started_at != Some(latest);
         load
     });
+    let current = current.into_iter().map(|mut load| {
+        load.collection_started_at = Some(started);
+        load.stale |= started < latest;
+        load
+    });
+    latest_by_host(old.chain(current))
+}
+
+/// Put the latest answer for each key in its computer's private envelope.
+pub fn latest_by_host(loads: impl IntoIterator<Item = Receipt>) -> BTreeMap<String, Vec<Receipt>> {
     let mut readings = BTreeMap::new();
-    for mut load in old.chain(current) {
+    for mut load in loads {
         for reading in std::mem::take(&mut load.values) {
             let key = (load.file.clone(), load.host.clone(), reading.key.clone());
             let answer = readings.entry(key).or_insert_with(|| load.clone());
-            if answer.values.is_empty() || load.at >= answer.at {
+            if answer.values.is_empty() || load.answer_order() >= answer.answer_order() {
                 *answer = Receipt {
                     values: vec![reading],
                     ..load.clone()
@@ -166,9 +213,53 @@ mod tests {
         assert_eq!(own.values.len(), 1);
         assert_eq!(own.values[0].value, 512);
         assert!(Receipt::decode(&encoded, "far", 20).is_none());
-        assert!(Receipt::decode(&encoded, "near", 19).is_none());
+        assert_eq!(Receipt::decode(&encoded, "near", 15).unwrap().at, 20);
+        assert!(Receipt::decode(&encoded, "near", 14).is_none());
         encoded["interval_seconds"] = 300.into();
         assert!(Receipt::decode(&encoded, "near", 20).is_none());
+    }
+
+    /// An older completion keeps the later collection's value and answer time.
+    #[test]
+    fn settings_receipt_older_collection_keeps_newer_answers_fresh() {
+        let load = |at, value| {
+            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
+        };
+        let previous = history([], [load(21, 4)], 21, 21);
+        let older = history(previous["near"].clone(), [load(19, 2)], 20, 21);
+        let latest = &older["near"][0];
+        assert_eq!(latest.at, 21);
+        assert_eq!(latest.values[0].value, 4);
+        assert!(!latest.stale);
+        let unanswered = history(previous["near"].clone(), [], 22, 22);
+        assert!(unanswered["near"][0].stale);
+    }
+
+    /// A fast answer must still expire if the next collection gets no answer.
+    #[test]
+    fn settings_receipt_clock_skew_does_not_order_collections() {
+        let load = |at, value| {
+            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
+        };
+        let fast = history([], [load(24, 4)], 20, 20);
+        let silent = history(fast["near"].clone(), [], 21, 21);
+        assert!(silent["near"][0].stale);
+        assert_eq!(silent["near"][0].at, 24);
+    }
+
+    /// A slow peer's answer stays fresh when an earlier collection finishes later.
+    #[test]
+    fn settings_receipt_slow_peer_does_not_lose_its_later_answer() {
+        let load = |at, value| {
+            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
+        };
+        let slow = history([], [load(18, 4)], 22, 22);
+        for answers in [vec![], vec![load(20, 2)]] {
+            let older = history(slow["near"].clone(), answers, 21, 22);
+            assert!(!older["near"][0].stale);
+            assert_eq!(older["near"][0].at, 18);
+            assert_eq!(older["near"][0].values[0].value, 4);
+        }
     }
 
     #[test]

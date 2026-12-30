@@ -141,10 +141,6 @@ impl Db {
         Ok(connection)
     }
 
-    pub fn check_landing(&self) -> Result<(), String> {
-        check_landing_schema(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?)
-    }
-
     /// Return the latest collected cutoff, including when the collector has yet to write.
     pub fn through(&self, repo: &str) -> Result<Option<i64>, String> {
         Self::observed_through(&self.open(OpenFlags::SQLITE_OPEN_READ_ONLY)?, repo)
@@ -239,12 +235,21 @@ impl Db {
             super::repository_move::index_keys(&transaction, table).map_err(database_error)?;
         }
         Self::migrate_legacy(&transaction).map_err(database_error)?;
-        Self::write_hours(&transaction, repo, end, hours, inputs, items.known)
-            .map_err(database_error)?;
+        let now = chrono::Utc::now().timestamp();
+        let writer_hours =
+            super::session_store::store(&transaction, repo, now, inputs).map_err(database_error)?;
+        Self::write_hours(
+            &transaction,
+            repo,
+            end,
+            hours,
+            inputs,
+            (items.known, writer_hours),
+        )
+        .map_err(database_error)?;
         Self::fill_items(&transaction, repo, &items.older).map_err(database_error)?;
         sources.push(sources::weekly_ci(&transaction, repo, end)?);
-        sources::store(&transaction, repo, chrono::Utc::now().timestamp(), sources)
-            .map_err(database_error)?;
+        sources::store(&transaction, repo, now, sources).map_err(database_error)?;
         super::subscriptions::store(&transaction, repo, *first..end, inputs.quota_rows())
             .map_err(database_error)?;
         super::landings::store(&transaction, repo, queue, selected).map_err(database_error)?;
@@ -326,19 +331,15 @@ impl Db {
             ON CONFLICT DO UPDATE SET landed=MIN(throughput_item_landing.landed,excluded.landed)",
         )?;
         // A commit that arrives on its own never replaces the row of the train that carried its part.
-        let mut arrival_row = connection.prepare(
+        let mut part_row = connection.prepare(
             "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
             ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
-            seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0
-            WHERE throughput_accept_part.legacy=1 OR
+            seconds=excluded.seconds,model=CASE WHEN excluded.tokens IS NULL THEN
+                coalesce(throughput_accept_part.model,excluded.model) ELSE excluded.model END,
+            tokens=coalesce(excluded.tokens,throughput_accept_part.tokens),commits=excluded.commits,legacy=0
+            WHERE ?9 OR throughput_accept_part.legacy=1 OR
               (throughput_accept_part.sha=excluded.sha AND throughput_accept_part.landed=excluded.landed)",
-        )?;
-        let mut train_row = connection.prepare(
-            "INSERT INTO throughput_accept_part(repo,head,sha,landed,seconds,model,tokens,commits)
-            VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
-            ON CONFLICT DO UPDATE SET sha=excluded.sha,landed=excluded.landed,
-            seconds=excluded.seconds,model=excluded.model,tokens=excluded.tokens,commits=excluded.commits,legacy=0",
         )?;
         // Verified part rows replace the legacy sample of the same landing: it counted that landing once.
         let mut joined =
@@ -350,7 +351,7 @@ impl Db {
                 landing.execute(params![repo, item, arrival.at])?;
             }
         }
-        for (set, row) in [(arrivals, &mut arrival_row), (trains, &mut train_row)] {
+        for (set, train) in [(arrivals, false), (trains, true)] {
             for arrival in set {
                 let parts = inputs.accepted_parts(arrival);
                 if let Some(heads) = &arrival.part_heads {
@@ -364,16 +365,7 @@ impl Db {
                     }
                 }
                 for (head, accepted) in &parts {
-                    row.execute(params![
-                        repo,
-                        head,
-                        arrival.sha,
-                        arrival.at,
-                        accepted.seconds,
-                        accepted.model,
-                        accepted.tokens,
-                        accepted.commits
-                    ])?;
+                    accepted.write(connection, &mut part_row, repo, head, arrival, train)?;
                 }
                 if !parts.is_empty() {
                     for (member, _) in &arrival.members {

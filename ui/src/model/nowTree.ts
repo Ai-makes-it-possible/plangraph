@@ -1,3 +1,4 @@
+import { reportedActivity } from "./agentSummary"
 import type { HostCard, Run } from "./now"
 
 export interface TreeNode {
@@ -22,7 +23,8 @@ export function trees(cards: HostCard[]): TreeNode[] {
   for (const card of cards) {
     for (const run of card.runs) {
       if (run.name === null) continue
-      const node: TreeNode = { name: run.name, host: card.host, kind: run.kind, wait: run.wait, ended: false, unsure: false, old: run.old, children: [] }
+      const wait = reportedActivity(run) === "waiting" ? run.wait : null
+      const node: TreeNode = { name: run.name, host: card.host, kind: run.kind, wait, ended: false, unsure: false, old: run.old, children: [] }
       listed.push({ node, run })
     }
   }

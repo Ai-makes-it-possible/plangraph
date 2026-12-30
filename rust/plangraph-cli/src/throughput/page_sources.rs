@@ -65,5 +65,15 @@ impl Charts {
                 });
             }
         }
+        if let Some(reason) = sources::reason(
+            db,
+            repo,
+            pg_worker_core::resource_history::harness::SOURCE,
+            "Harness sessions",
+            now,
+        ) {
+            self.tokens.explain(&reason);
+            self.duration.explain(&reason);
+        }
     }
 }

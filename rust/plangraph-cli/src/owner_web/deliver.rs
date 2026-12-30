@@ -1,6 +1,7 @@
 //! A saved answer reaches the session that asked: one line in its pass folder. The Keeper
 //! holds the answers and `owner-web.sent.json` what was sent. No words of an answer leave
 //! the Keeper.
+use super::notice::Findings;
 use super::store::{self, Action, AnswerBody, Row};
 use super::Config;
 use crate::atomic;
@@ -12,6 +13,8 @@ use pg_worker_core::turn_budget::{role, safe_name};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -47,6 +50,7 @@ struct Sent {
 /// The delivery of one service.
 pub struct Delivery {
     folder: Folder,
+    cutoff: PathBuf,
     overseer: String,
     keeper: Keeper,
     /// What failed last and was logged.
@@ -58,10 +62,20 @@ impl Delivery {
     pub fn new(config: &Config) -> Option<Self> {
         Some(Self {
             folder: Folder(config.pass_dir.clone()?),
+            cutoff: config.notice_cutoff.clone(),
             overseer: config.overseer_role.clone(),
             keeper: Keeper::direct(&config.keeper_url, &config.token),
             failed: Mutex::default(),
         })
+    }
+
+    /// Log changes in notice readiness without affecting delivery or saves.
+    pub(super) fn report_notices(&self, previous: &mut Findings) {
+        let current = Findings::read(&self.folder, &self.overseer, &self.cutoff);
+        for change in current.changes_since(*previous) {
+            eprintln!("owner-web: {change}");
+        }
+        *previous = current;
     }
 
     /// One round at `now`. What fails is logged once and tried again in the next round.
@@ -89,6 +103,9 @@ impl Delivery {
 
     /// Under the lock of the record, so two services of one folder send nothing twice.
     fn round(&self, now: DateTime<Utc>) -> Result<(), String> {
+        let since = self
+            .cutoff(now)
+            .map_err(|error| format!("cannot keep the notice cutoff: {error}"))?;
         let file = self.folder.0.join(RECORD);
         let failed = |error: std::io::Error| format!("cannot keep what was sent: {error}");
         self.folder.create().map_err(failed)?;
@@ -101,7 +118,7 @@ impl Delivery {
             Some(record) => record,
             None => {
                 let record = Record {
-                    since: now,
+                    since,
                     sent: BTreeMap::new(),
                 };
                 write(&record)?;
@@ -122,14 +139,31 @@ impl Delivery {
         Ok(())
     }
 
+    /// Read the current folder's delivery ledger.
     fn record(&self) -> Result<Option<Record>, String> {
-        match std::fs::read(self.folder.0.join(RECORD)) {
-            Ok(text) => serde_json::from_slice(&text)
-                .map(Some)
-                .map_err(|error| format!("{RECORD} cannot be read: {error}")),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(format!("{RECORD} cannot be read: {error}")),
+        read_local(&self.folder.0.join(RECORD))
+            .map_err(|error| format!("{RECORD} cannot be read: {error}"))
+    }
+
+    /// Remember when the service began, even when the first pass folder cannot be written.
+    fn cutoff(&self, now: DateTime<Utc>) -> io::Result<DateTime<Utc>> {
+        if let Some(since) = read_local(&self.cutoff)? {
+            return Ok(since);
         }
+        let parent = self.cutoff.parent().ok_or(io::ErrorKind::InvalidInput)?;
+        pg_worker_core::run::record_io::ensure_private_dir(parent)?;
+        let _lock = atomic::lock_for(&self.cutoff, KEEPER_LIMIT)?;
+        if let Some(since) = read_local(&self.cutoff)? {
+            return Ok(since);
+        }
+        // An installed service can already have a cutoff in its original pass ledger.
+        let since = self
+            .record()
+            .ok()
+            .flatten()
+            .map_or(now, |record| record.since);
+        atomic::write(&self.cutoff, &serde_json::to_vec(&since)?)?;
+        Ok(since)
     }
 
     /// Send an answer whose time has come, or follow what was sent of it; true where the
@@ -160,17 +194,20 @@ impl Delivery {
             .get("show", &query, Some(KEEPER_LIMIT))
             .map_err(said)?;
         let asker = asker(&item);
-        let to = asker.filter(|role| self.folder.knows(role));
+        let to = asker.filter(|role| self.folder.can_queue(role));
         let why = match (asker, to) {
             (None, _) => Some("not delivered, the item names no asking session".to_owned()),
             (Some(role), None) => Some(format!(
-                "not delivered, {role} has no pass folder on this computer"
+                "no registered pass listener for {role} in this folder"
             )),
             _ => None,
         };
         let role = to.unwrap_or(&self.overseer);
         let rest = line(key, seq, why.as_deref());
-        let number = self.append(role, &rest, now)?;
+        let number = match to {
+            Some(role) => self.append(role, &rest, now)?,
+            None => self.append_overseer(&rest, now)?,
+        };
         if blocked(&item) {
             self.folder
                 .urgent_once(role, number, &folder::clock(now), &rest)
@@ -203,7 +240,7 @@ impl Delivery {
                 UNTAKEN.num_minutes()
             );
             let rest = line(key, sent.seq, Some(&why));
-            self.append(&self.overseer, &rest, now)?;
+            self.append_overseer(&rest, now)?;
             sent.told = true;
         } else {
             return Ok(false);
@@ -211,7 +248,15 @@ impl Delivery {
         Ok(true)
     }
 
-    /// Add the line to the role's events once; its number there.
+    /// Deliver fallback or escalation only where the overseer has registered a wait.
+    fn append_overseer(&self, rest: &str, now: DateTime<Utc>) -> Result<usize, String> {
+        if !self.folder.knows(&self.overseer) {
+            return Err(format!("no registered pass listener for {}", self.overseer));
+        }
+        self.append(&self.overseer, rest, now)
+    }
+
+    /// Add the line to the selected role's events once; its number there.
     fn append(&self, role: &str, rest: &str, now: DateTime<Utc>) -> Result<usize, String> {
         folder::append_once(&self.folder.file(role, "events"), &folder::clock(now), rest)
             .map_err(|error| format!("cannot write the events of {role}: {error}"))
@@ -268,6 +313,29 @@ impl Delivery {
     }
 }
 
+/// Check the per-folder ledger and the service cutoff using the same readers as delivery.
+pub(super) fn storage_ready(folder: &Folder, cutoff: &Path) -> bool {
+    let record = folder.0.join(RECORD);
+    folder::can_replace(&record)
+        && read_local::<Record>(&record).is_ok()
+        && match read_local::<DateTime<Utc>>(cutoff) {
+            Ok(Some(_)) => true,
+            Ok(None) => folder::can_replace(cutoff),
+            Err(_) => false,
+        }
+}
+
+/// Read local delivery state, treating an absent file as uninitialized state.
+fn read_local<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
+    match folder::read(path) {
+        Ok(text) => serde_json::from_slice(&text)
+            .map(Some)
+            .map_err(io::Error::other),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// When what was saved at this time is sent.
 fn due(saved: &str) -> Option<DateTime<Utc>> {
     Some(DateTime::parse_from_rfc3339(saved).ok()?.to_utc() + GRACE)
@@ -304,3 +372,7 @@ fn line(key: &str, seq: i64, why: Option<&str>) -> String {
     let why = why.map(|why| format!("{why}; ")).unwrap_or_default();
     format!("owner answer {key} #{seq}: {why}read it with: plangraph owner answers --key {key}")
 }
+
+#[cfg(test)]
+#[path = "deliver_tests.rs"]
+mod tests;

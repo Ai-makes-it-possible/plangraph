@@ -1,0 +1,2 @@
+- Keep harness session attribution tied to fresh transcript and recorded role evidence. Recover interrupted collection, replay bounded pages, and include Claude subagent usage under the parent session.
+- Preserve verified live writer counts when process discovery is unavailable and mark the observation as partial.

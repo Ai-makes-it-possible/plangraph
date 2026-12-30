@@ -2,7 +2,9 @@
 use super::store;
 use crate::site::config::expand;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
+use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -35,6 +37,26 @@ pub struct Config {
     pub overseer_role: String,
     #[serde(skip)]
     pub(super) token: String,
+    /// First delivery cutoff, kept independently of the configured pass folder.
+    #[serde(skip)]
+    pub(super) notice_cutoff: PathBuf,
+}
+
+/// Missing input and settings that could not be read or accepted.
+#[derive(Debug)]
+pub(super) enum SettingsError {
+    Missing,
+    Refused(String),
+}
+
+impl SettingsError {
+    /// Report the refusal without exposing configured values.
+    pub(super) fn message(self) -> String {
+        match self {
+            Self::Missing => "owner-web.toml is missing".into(),
+            Self::Refused(message) => message,
+        }
+    }
 }
 
 /// The overseer's role where the file names none.
@@ -43,47 +65,17 @@ fn overseer() -> String {
 }
 
 impl Config {
+    /// Resolve the settings override or installed settings from the merged environment.
+    pub(super) fn settings_path(home: &Path, env: &BTreeMap<String, String>) -> PathBuf {
+        env.get("PLANGRAPH_OWNER_WEB_CONFIG")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| crate::paths::config_from_env(home, env).join("owner-web.toml"))
+    }
+
     /// Read and check the file and the token file it names. No refusal shows the token.
     pub fn load(path: &Path, home: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|_| "cannot read owner-web.toml")?;
-        let mut config: Self = toml::from_str(&text)
-            .map_err(|error| format!("owner-web.toml: {}", error.message()))?;
-        let invalid = |field: &str| Err(format!("owner-web.toml: {field} is not usable"));
-        if let Err(field) = config.check_rights() {
-            return invalid(field);
-        }
-        let authority = config.authority();
-        if authority.is_empty()
-            || !authority
-                .bytes()
-                .all(|b| b.is_ascii_graphic() && !b"/?#@".contains(&b))
-        {
-            return invalid("origin");
-        }
-        if !config.keeper_url.starts_with("http://") && !config.keeper_url.starts_with("https://") {
-            return invalid("keeper_url");
-        }
-        config.socket = expand(home, &config.socket.to_string_lossy());
-        if !config.socket.is_absolute() {
-            return invalid("socket");
-        }
-        if store::check_order(&config.start_order).is_err() {
-            return invalid("start_order");
-        }
-        let default = std::iter::once(&config.default_receiver);
-        if !(config.receivers.values().chain(default)).all(|name| is_principal(name)) {
-            return invalid("receivers");
-        }
-        if let Some(folder) = &mut config.pass_dir {
-            *folder = expand(home, &folder.to_string_lossy());
-            if !folder.is_absolute() {
-                return invalid("pass_dir");
-            }
-        }
-        if !pg_worker_core::turn_budget::safe_name(&config.overseer_role) {
-            return invalid("overseer_role");
-        }
-        config.token_file = expand(home, &config.token_file.to_string_lossy());
+        let mut config = Self::read_settings(path, home).map_err(SettingsError::message)?;
         let unread = "cannot read the token file of owner-web.toml";
         let file = std::fs::metadata(&config.token_file).map_err(|_| unread)?;
         // SAFETY: getuid cannot fail and has no preconditions.
@@ -97,9 +89,76 @@ impl Config {
             .map(|token| token.trim().to_owned())
             .map_err(|_| unread)?;
         if config.token.is_empty() {
-            return invalid("token_file");
+            return Err(invalid("token_file"));
         }
         Ok(config)
+    }
+
+    /// Parse and validate the settings without opening the service token.
+    pub(super) fn read_settings(path: &Path, home: &Path) -> Result<Self, SettingsError> {
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                SettingsError::Missing
+            } else {
+                SettingsError::Refused("cannot read owner-web.toml".into())
+            }
+        })?;
+        let mut config = Self::parse(&text, home).map_err(SettingsError::Refused)?;
+        let path = std::path::absolute(path)
+            .map_err(|_| SettingsError::Refused("cannot resolve owner-web.toml".into()))?;
+        let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
+        config.notice_cutoff =
+            crate::paths::state(home).join(format!("owner-web-since-{key:x}.json"));
+        Ok(config)
+    }
+
+    /// Validate the fields shared by the owner service and its setup check.
+    fn parse(text: &str, home: &Path) -> Result<Self, String> {
+        let mut config: Self =
+            toml::from_str(text).map_err(|_| "owner-web.toml cannot be parsed")?;
+        if let Err(field) = config.check_rights() {
+            return Err(invalid(field));
+        }
+        let authority = config.authority();
+        if authority.is_empty()
+            || !authority
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !b"/?#@".contains(&b))
+        {
+            return Err(invalid("origin"));
+        }
+        if !config.keeper_url.starts_with("http://") && !config.keeper_url.starts_with("https://") {
+            return Err(invalid("keeper_url"));
+        }
+        config.socket = expand(home, &config.socket.to_string_lossy());
+        if !config.socket.is_absolute() {
+            return Err(invalid("socket"));
+        }
+        if store::check_order(&config.start_order).is_err() {
+            return Err(invalid("start_order"));
+        }
+        let default = std::iter::once(&config.default_receiver);
+        if !(config.receivers.values().chain(default)).all(|name| is_principal(name)) {
+            return Err(invalid("receivers"));
+        }
+        if let Some(folder) = &mut config.pass_dir {
+            *folder = expand(home, &folder.to_string_lossy());
+            if !folder.is_absolute() {
+                return Err(invalid("pass_dir"));
+            }
+        }
+        if !pg_worker_core::turn_budget::safe_name(&config.overseer_role) {
+            return Err(invalid("overseer_role"));
+        }
+        config.token_file = expand(home, &config.token_file.to_string_lossy());
+        Ok(config)
+    }
+
+    /// Use the same default folder for the service and for setup check.
+    pub(super) fn notice_folder(&self, home: &Path) -> PathBuf {
+        self.pass_dir
+            .clone()
+            .unwrap_or_else(|| crate::pass::default_folder(home))
     }
 
     /// The `Host` header of the page: the origin without its scheme.
@@ -116,6 +175,11 @@ impl Config {
             .and_then(|(project, _)| self.receivers.get(project))
             .unwrap_or(&self.default_receiver)
     }
+}
+
+/// An invalid setting is named without printing any of its contents.
+fn invalid(field: &str) -> String {
+    format!("owner-web.toml: {field} is not usable")
 }
 
 /// A secret file belongs to this user and is closed to all others.

@@ -64,10 +64,10 @@ export function wishState(setting: Setting, wish: SettingWish, change: SettingCh
   if (change?.state === "refused") return `Refused: ${change.reason ?? "the proposal was refused"}`
   if (change?.state === "undone") return "Undone"
   const value = change?.target ?? wish.value
-  if ((!setting.registry || setting.inForce === "yes")
+  if (!setting.registry
       && value !== null && setting.value === String(value) && setting.running === String(value)
       && instant(setting.answeredAt) >= instant(wish.at)) {
-    return setting.registry ? READ_BY_COMPUTER : "In force"
+    return "In force"
   }
   return change?.state === "waiting" ? "Waiting" : "Saved"
 }

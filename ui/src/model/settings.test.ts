@@ -90,7 +90,7 @@ describe("the page Settings", () => {
     expect(stateOf(setting({ in_force: "no", running: "2" }), NOW)).toBe("Differs on alpha: this computer read 2")
     expect(stateOf(setting({ in_force: "unknown", running: null }), NOW)).toContain("Not known")
     const wish = { seq: 17, value: 3, at: "2030-01-02T11:58:00Z", unreadable: false }
-    expect(wishState(setting(), wish, undefined)).toBe("Read by this computer")
+    expect(wishState(setting(), wish, undefined)).toBe("Saved")
     expect(wishState(setting({ in_force: "unknown" }), wish, undefined)).toBe("Saved")
   })
 

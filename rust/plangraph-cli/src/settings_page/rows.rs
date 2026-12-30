@@ -6,7 +6,7 @@ use super::{
     running::{self, Report, Services},
     Registry, UNREPORTED,
 };
-use pg_worker_core::{private_words::PrivateWords, settings_receipt::registry_host};
+use pg_worker_core::private_words::PrivateWords;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -34,6 +34,14 @@ pub(super) struct Row {
 }
 
 impl Row {
+    /// Keep the time of the registry answer when its value cannot be used.
+    pub(super) fn registry_unknown(&mut self, reason: &str) {
+        self.in_force = "unknown";
+        self.running = None;
+        self.seen_on = None;
+        self.reason = Some(reason.into());
+    }
+
     /// Take what the service said.
     fn report(&mut self, report: Report) {
         match report {
@@ -138,7 +146,7 @@ pub(super) fn row(
     words: &PrivateWords,
     registry: Option<&Registry>,
 ) -> Row {
-    let from_registry = registry_host(&source.file, key).is_some();
+    let from_registry = entry.uses_registry_receipt(&source.file, key);
     // Masked before they are put into a text, where an anchored word would not find them.
     let shown: Vec<String> = captured.iter().map(|part| public(words, part)).collect();
     let shown: Vec<&str> = shown.iter().map(String::as_str).collect();
@@ -189,14 +197,17 @@ pub(super) fn row(
         row.report(services.env(name, default.as_deref(), entry.presence_only));
     } else if running.places {
         row.report(services.places(host.as_deref().unwrap_or_default()));
-    } else if let Some((host, at, value)) =
-        registry.and_then(|registry| registry.answer(&source.file, key))
+    } else if let Some((host, at, value)) = registry
+        .filter(|_| from_registry)
+        .and_then(|registry| registry.answer(&source.file, key))
     {
         row.answered_at = Some(at);
         if let Some(value) = value {
             row.running = Some(shown_value(&value.to_string()));
             loaded_on = Some(host);
-            if let Some(configured) = leaf.and_then(|leaf| leaf.unsigned) {
+            if registry.is_some_and(|registry| !registry.validated) {
+                row.reason = Some("the admission registry could not be validated".into());
+            } else if let Some(configured) = leaf.and_then(|leaf| leaf.unsigned) {
                 row.in_force = if configured == value { "yes" } else { "no" };
             } else {
                 row.reason = Some("the file has no unsigned integer for this limit".into());

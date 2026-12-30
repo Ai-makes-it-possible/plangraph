@@ -72,14 +72,30 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
     )
     .unwrap();
     let landed = start + 1800;
-    let envelope = json!({"landed_at":landed,"parts":[{"pr":7,"head":"one"}]});
+    let heads = [
+        "1111111111111111111111111111111111111111",
+        "2222222222222222222222222222222222222222",
+        "3333333333333333333333333333333333333333",
+    ];
+    let landed_head = heads[2];
+    let pr = 7;
+    let round_pr = format!("https://github.com/fixture/collector/pull/{pr}");
+    let envelope = json!({"landed_at":landed,"parts":[{"pr":pr,"head":landed_head}]});
     db.execute(
         "INSERT INTO throughput_landing_membership VALUES ('fixture/collector','a',?1,'a',?2)",
         rusqlite::params![landed, envelope.to_string()],
     )
     .unwrap();
-    site.write("run records/one/record.json", &json!({"run_id":"one","run_kind":"native-codex","role":"implement","final_head":"one",
-        "review":{"verdict":"ACCEPT","head":"one"},"started":start,"review_rounds":3,"host":"fixture-node"}).to_string());
+    // An incomplete split result can anchor writer attribution, but supplies no whole-head witness.
+    site.write(
+        "run records/writer/record.json",
+        &json!({
+            "run_id":"writer","run_kind":"native-codex","role":"implement","final_head":landed_head,
+            "review":{"verdict":"ACCEPT","head":landed_head,"seat_group":"fixture-incomplete"},
+            "started":start,"review_rounds":3,"round_pr":round_pr,"host":"fixture-node",
+        })
+        .to_string(),
+    );
     site.write("home/.config/plangraph/throughput.env", &format!(
         "PLANGRAPH_LANDING_DB=\"{}\"\nPLANGRAPH_THROUGHPUT_REPO=fixture/collector\nPLANGRAPH_THROUGHPUT_PROJECT=fixture\nPLANGRAPH_THROUGHPUT_RUNS=\"{}\"\n",
         site.path("collector db").display(), site.path("run records").display()));
@@ -88,6 +104,26 @@ fn telemetry_reads_the_database_project_and_runs_from_the_collector_environment(
         r#"{"hosts":[{"host":"fixture-node"}]}"#,
     );
     let html = format!(r#"{SNAPSHOT}{{"items":[{{"project":"fixture"}}]}}</script>"#);
+    let mut scalar_only = Files::new();
+    assert!(data(&site.cfg, &site.web(), &html, &mut scalar_only)
+        .unwrap()
+        .is_empty());
+    let telemetry: Value = serde_json::from_slice(&scalar_only["telemetry.json"]).unwrap();
+    assert_eq!(telemetry["charts"][4]["series"], json!([]));
+
+    for (index, head) in heads.into_iter().enumerate() {
+        let id = format!("review-{index}");
+        site.write(
+            &format!("run records/{id}/record.json"),
+            &json!({
+                "run_id":id,"role":"review","status":"completed","exit_code":0,
+                "served_family":"claude","head_sha":head,"round_pr":round_pr,
+                "ended":start + 300 * (index as i64 + 1),
+                "rendered_review_answer":format!("HEAD: {head}\nVERDICT: PASS"),
+            })
+            .to_string(),
+        );
+    }
     let mut files = Files::new();
     assert!(data(&site.cfg, &site.web(), &html, &mut files)
         .unwrap()

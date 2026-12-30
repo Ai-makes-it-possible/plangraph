@@ -26,9 +26,70 @@ The collector reads all records before assigning rows. It pairs Claude workers w
 
 A run or session record that identifies a paired worker uses that worker's job, even without a shared session ID. Otherwise records can share a row by session. Two jobs with distinct workers get separate rows even when they share a session. The row keeps the run's name and item, and the owning job and worker supply its state, wait, parent, folder and model. The scan supplies running time when the merged row has no record timestamp. A standalone job uses its job ID for the row digest on every scan.
 
+A hand-started agent on a batch writer branch is counted as a writer. If its arguments and stdin supply no item, the collector reads the checkout's structured `BRIEF.md` assignment before falling back to the branch name.
+
 ## Reuse
 
 `agent_view_liveness.rs` for the identities a record holds, `agent_view_projection.rs::project` and `mask_words` for publication, `agent_view_measure.rs` time limits untouched.
+
+## Registered fleet roles
+
+The producer can add a `fleet_role` object to a host-local session record in the
+spawner state's `sessions/` directory. It must publish there explicitly when
+its numbered launch spec lives under the routing state's `launch/sessions/`.
+The optional object leaves existing session records compatible. Any record
+with that field enters the role path, including a record with malformed role
+data.
+
+```json
+{
+  "name": "fixture-role",
+  "seq": 7,
+  "ts": 1000,
+  "fleet_role": {
+    "version": 1,
+    "provider": "codex",
+    "public_label": "Fleet coordinator",
+    "lease_expires_ts": 1060,
+    "activity": "event_wait",
+    "holder": {"pid": 123, "start_time": 456, "boot_id": "fixture-boot"}
+  }
+}
+```
+
+The existing `name` is the private role key, `seq` is the positive launch
+generation, and `ts` is the role's start in positive Unix seconds. The producer
+must advance the generation on each takeover, publish atomically and renew the
+exclusive expiry in Unix seconds only for the current holder. The holder uses
+a positive Linux PID, its `/proc` start tick and the current boot ID. The
+producer attests role ownership with the lease and the collector verifies the
+exact process identity and live state from the process table. A common daemon
+can hold multiple roles when it has separate registrations for them.
+For a handoff between hosts, the producer retires the old host's lease before
+publishing the new one. Each collector verifies only its own host.
+
+The collector considers the greatest observed generation for each role.
+Equivalent copies of that generation yield one row. A conflict, invalid or
+ended record, expired lease or unverified holder at that generation suppresses
+the row, even if an older lease would still qualify. An invalid generation
+also suppresses the role when the record names its key. If a session file
+cannot be read, the collector reports the sessions failure and withholds role
+rows for the sample because the missing file could hold a newer generation.
+
+The role row uses a digest of its host, private role key and generation as its ID.
+The public provider is `codex` or `claude`, the public role is `coordinator`
+and the age comes from `ts`. The producer supplies a curated public label of
+up to 48 ASCII letters, digits, spaces or hyphens, with at least one letter or
+digit. It passes through the existing projection and private-word mask. The
+producer reports
+`activity: "turn"` for running or `activity: "event_wait"` for waiting with
+`wait: "next_event"`. Absent or unrecognized activity gives unknown state and
+an empty wait. The row has `writer: false` and is independent of worker
+matching, parent inference and place accounting. Only the explicit contract
+supplies role data.
+
+The offline inventory tests use made session and process tables. Launcher
+publication and a deployed Now comparison depend on the producer integration.
 
 ## Privacy
 

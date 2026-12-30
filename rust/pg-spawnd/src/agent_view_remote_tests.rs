@@ -1,17 +1,21 @@
 use super::*;
 
+/// A valid synthetic registry row with no optional ramps.
+fn registry_host_row(id: &str, aliases: &[&str]) -> Value {
+    json!({"id":id,"aliases":aliases,"transport":"local","os":"linux",
+        "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
+            "max_seats":1,"max_sessions":1,"mem_floor_mb":128},
+        "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,
+        "roles":["implement"],"repos":{}})
+}
+
+/// The SSH route binds registry answers even when the agent rows cannot be read.
 #[test]
 fn remote_registry_evidence_is_independent_of_agent_rows() {
-    let host = |id, aliases: &[&str]| {
-        json!({"id":id,"aliases":aliases,"transport":"local","os":"linux",
-            "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
-                "max_seats":1,"max_sessions":1,"mem_floor_mb":128},
-            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,
-            "roles":["implement"],"repos":{}})
-    };
     let registry = HostRegistry::from_json_str(
         &json!({"version":1,"self":"near",
-        "hosts":[host("near", &["route-near", "reported-near"]), host("far", &[])]})
+        "hosts":[registry_host_row("near", &["route-near", "reported-near"]),
+            registry_host_row("far", &[])]})
         .to_string(),
     )
     .unwrap();
@@ -37,4 +41,31 @@ fn remote_registry_evidence_is_independent_of_agent_rows() {
     let unbound = response_with_registry("reported-near", bytes(true).as_bytes(), None);
     assert_eq!(unbound["readable"], true);
     assert!(unbound.get(FIELD).is_none());
+}
+
+/// A ramp can become eligible after the SSH route binds its answer.
+#[test]
+fn settings_receipt_remote_keeps_ramps_added_during_collection() {
+    let mut host = registry_host_row("near", &["route-near", "reported-near"]);
+    let registry = |host: &Value| {
+        HostRegistry::from_json_str(&json!({"version":1,"self":"near","hosts":[host]}).to_string())
+            .unwrap()
+    };
+    let before = registry(&host);
+    let reply = json!({"hosts":[{"readable":true,"agents":[]}],
+        FIELD:{"reported-near":[{"file":"hosts.json","host":"reported-near","at":20,
+            "values":[{"key":["hosts","reported-near","warmup","ramp_mb","implement"],"value":512},
+                      {"key":["hosts","reported-near","warmup","ramp_mb","review"],"value":640}]}]}});
+    let routed = response_with_registry("route-near", reply.to_string().as_bytes(), Some(&before));
+    assert_eq!(routed[FIELD][0]["host"], "near");
+    let received = Receipt::decode(&routed[FIELD][0], "near", 21).unwrap();
+    assert!(received.clone().resolved(&before).is_none());
+    host["warmup"]["ramp_mb"]["implement"] = 512.into();
+    let resolved = received.resolved(&registry(&host)).unwrap();
+    assert_eq!(resolved.values.len(), 1);
+    assert_eq!(
+        resolved.values[0].key,
+        ["hosts", "near", "warmup", "ramp_mb", "implement"]
+    );
+    assert_eq!(resolved.values[0].value, 512);
 }

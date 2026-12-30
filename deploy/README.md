@@ -43,7 +43,7 @@ A release is written into a temporary folder below `releases/`, checked, synced,
 | --- | --- |
 | `plan.json` | the plan snapshot inside the rendered page, with `keeper_read_at` after the publisher confirms the snapshot head directly with Keeper, and [deployment progress](../docs/specs/WEB-NEXT-PROJECT-LIST.md#state-and-ownership) from that snapshot, including zero totals for projects and tracks that have items but none done |
 | `groups.json` | the private file named by `PLANGRAPH_WEB_GROUPS` |
-| `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor |
+| `agents.json` | `pg-spawnd agents-view --publish`: the list `--write` stored, masked again with the current private-word list and secret redactor. Per-session telemetry is stored separately in the controller's private inbox. |
 | `resource-history.json` | the last 24 hours of existing agent-view readings, loaded when Now opens ([resource history](../docs/specs/WEB-NOW-RESOURCE-HISTORY.md)) |
 | `telemetry.json` | read-only aggregates from the [telemetry stores](../docs/specs/WEB-TELEMETRY-PAGE.md), loaded when Telemetry opens |
 | `pull-requests.json` | `$PLANGRAPH_OUT/pull-requests.json`, written by its own timer |
@@ -61,7 +61,7 @@ The publisher tries `$HOME/.local/bin/pg-spawnd` after a PATH lookup miss only w
 
 The Settings publisher reads computer registry limits from the private agent inventory.
 
-A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
+A missing input file is left out where its consumer supports omission. Telemetry retains its chart definitions and names missing sources. A file that is no JSON object is left out and alerted, as is `agents.json` when that publication step fails. The alert distinguishes invalid JSON from a failed publication command. Without a readable `plan.json` with its items the interface is not switched. A source that is a link or no regular file refuses the release. Nothing else from `$PLANGRAPH_OUT` or from the build reaches a release.
 
 The publisher checks for the private word list before publication and again after a failed publication. If it cannot read the list, it removes `settings.json` from the kept releases.
 

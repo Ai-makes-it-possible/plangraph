@@ -2,7 +2,7 @@ import { Activity, Clock, ClockAlert, Hand, Info } from "lucide-react"
 import { projectName, type GroupsFile } from "@/data/groups"
 import { useFormats } from "@/lib/locale"
 import { hrefOf } from "@/lib/route"
-import { agentSummary, GROUPS, TYPES, type AgentCount, type AgentGroup } from "@/model/agentSummary"
+import { agentSummary, GROUPS, reportedActivity, STATES, TYPES, type AgentCount, type AgentGroup } from "@/model/agentSummary"
 import { waitsForOwner } from "@/model/counts"
 import { jumpTo } from "@/model/jump"
 import type { Run } from "@/model/now"
@@ -20,6 +20,7 @@ const MARKS: Record<AgentCount, { letter: string; tint: string; one: string; man
   waiting: { letter: "", tint: "border border-current text-muted-foreground", one: "wait", many: "waits" },
   silent: { letter: "", tint: "text-warn bg-warn/10", one: "silent", many: "silent" },
   old: { letter: "", tint: "text-warn bg-warn/10", one: "old", many: "old" },
+  "unknown activity": { letter: "U", tint: "text-muted-foreground bg-muted", one: "with unknown activity", many: "with unknown activity" },
 }
 const DISPLAY = { provider: "Provider", project: "Project", type: "Type", all: "All" }
 
@@ -44,7 +45,7 @@ function Mark({ label, count }: { label: AgentCount; count?: number }) {
 
 /** Give the shared grouping switch and a single key for its count marks. */
 export function AgentGrouping({ grouping, select }: { grouping: AgentGroup; select: (group: AgentGroup) => void }) {
-  const labels: AgentCount[] = grouping === "type" ? ["running", "waiting", "silent", "old"] : [...TYPES, "waiting", "silent", "old"]
+  const labels = grouping === "type" ? STATES : [...TYPES, ...STATES.filter((state) => state !== "running")]
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
       <label className="flex flex-wrap items-center gap-2 text-xs font-medium">
@@ -94,13 +95,14 @@ function RunList({ runs, groups }: { runs: Run[]; groups: GroupsFile }) {
 function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
   const { duration } = useFormats()
   const firstLine = [run.name, run.kind, run.model].filter(Boolean).join(" · ")
-  const time = run.ageS === null ? "running time unknown" : `running ${duration(run.ageS)}`
-  const state = run.wait ? `Waits for ${run.wait}` : run.state
+  const age = run.ageS === null ? "age unknown" : `age ${duration(run.ageS)}`
+  const wait = reportedActivity(run) === "waiting" ? run.wait : null
+  const state = wait ? `Waits for ${wait}` : run.state
   const quiet = run.quiet ? run.signS === null ? "Silent" : `No sign of life for ${duration(run.signS)}` : null
   const old = run.old ? "Old: last known before the computer stopped answering" : null
-  const secondLine = [state, time, quiet, old].filter(Boolean).join(" · ")
+  const secondLine = [state, age, quiet, old].filter(Boolean).join(" · ")
   const facts = [
-    run.wait && run.state, run.signS !== null && !run.quiet && `sign of life ${duration(run.signS)} before this data`,
+    wait && run.state, run.signS !== null && !run.quiet && `sign of life ${duration(run.signS)} before this data`,
     run.byHand && "Started by hand", run.parent && `Parent: ${run.parent}`, run.folder && `Folder ${run.folder}`,
   ].filter(Boolean)
   const hasItem = run.item || run.itemText
@@ -114,7 +116,7 @@ function RunRow({ run, groups }: { run: Run; groups: GroupsFile }) {
             {quiet && <span data-testid="quiet" className="font-medium text-warn">{quiet}</span>}
             {quiet && old && " · "}
             {old && <span data-testid="old" className="text-warn">{old}</span>}
-            {(quiet || old) && " · "}{state && `${state} · `}{time}
+            {(quiet || old) && " · "}{state && `${state} · `}{age}
           </p>
         </div>
         {hasItem && <div className="flex min-w-0 items-center">

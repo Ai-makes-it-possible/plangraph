@@ -4,8 +4,7 @@ use super::{
     database::{query, table_exists, Db},
     database_path, landings,
     report::accept_source,
-    runs::{self, Inputs},
-    Env,
+    runs, Env,
 };
 use pg_worker_core::resource_history::DAY;
 use rusqlite::{Connection, OpenFlags};
@@ -30,6 +29,11 @@ pub(crate) use chart::{Chart, Dimensions, Point};
 mod merge_time;
 #[path = "page_sources.rs"]
 mod page_sources;
+#[path = "page_sessions.rs"]
+mod sessions;
+#[path = "page_writers.rs"]
+mod writers;
+use writers::Cohort;
 
 pub(crate) const COLLECTOR_INACTIVE: &str = "The collector is not running on the controller.";
 
@@ -50,10 +54,10 @@ impl Default for Charts {
             merge_time: Chart::new("merge_time", "Time to merge", "seconds", "Pull request lookup of queue landings · rows of the old landing program", true, "One value per pull request: ready for review to merged for queue landings, build start to landing for rows of the old landing program."),
             merged: Chart::new("merged", "Merged pull requests", "PRs", "Throughput merge ledger · proved forge associations", false, "Days without a proved merge have no observation. Incomplete memberships can leave additional PRs uncounted."),
             items: Chart::new("items", "Items done", "items", "Throughput hourly · Keeper item closures", false, "Totals cover captured hours only. Uncaptured hours and days are missing."),
-            duration: Chart::new("duration", "Start to merge", "seconds", "Throughput merge ledger and spawner native writer records", true, "Mean of matched native writers in the merge cohort. Unmatched or ambiguous writers are missing."),
-            rounds: Chart::new("rounds", "Review rounds", "rounds", "Spawner native writer review rounds, with proved merge heads", false, "Totals include recorded rounds for matched writers. Unmatched or ambiguous writers are missing."),
+            duration: Chart::new("duration", "Start to merge", "seconds", "Verified landings · native runs and stored harness writers", true, "Mean elapsed time for verified merges with a usable writer start. Unmatched or ambiguous starts leave gaps."),
+            rounds: Chart::new("rounds", "Review rounds", "rounds", "Verified landings · recorded whole-head reviews", false, "Lower bound of distinct reviewed heads per landed pull request. Missing review records leave gaps."),
             ci: Chart::new("ci", "CI minutes", "minutes", "Weekly landing metrics · completed tests workflow job attempts", false, "Published UTC weeks are shown as complete intervals, including weeks that overlap the selected span. Daily CI minutes are unavailable."),
-            tokens: Chart::new("tokens", "Tokens", "tokens", "Throughput accepted parts · writer attempt ledgers", false, "Totals include measured tokens on accepted parts. Missing usage and unjoined runs leave coverage gaps. Tokens of lasting sessions without a writer record are not measured."),
+            tokens: Chart::new("tokens", "Tokens", "tokens", "Accepted writer parts · admitted closed harness sessions", false, "Accepted-part usage on the landing day and settled harness increments on their observed UTC days. Missing usage and incomplete sources leave gaps."),
         }
     }
 }
@@ -97,7 +101,7 @@ impl Charts {
         until: i64,
         scope: &Dimensions,
         scrub: impl Fn(Dimensions) -> Dimensions,
-    ) -> BTreeMap<String, i64> {
+    ) -> Cohort {
         // An hour collected without the Keeper snapshot has no item count, not zero.
         let measured = match table_exists(db, "throughput_items_gap") {
             Ok(true) => {
@@ -129,92 +133,17 @@ impl Charts {
             }
             Err(_) => self.items.missing = "The Keeper closure totals could not be read.",
         }
-        let mut heads = BTreeMap::new();
+        let mut cohort = Cohort::default();
         match landings::within(db, repo, start, until) {
-            Ok((rows, _gaps)) => {
-                let mut prs = BTreeSet::new();
-                for row in rows {
-                    let Some(at) = row["landed_at"].as_i64() else {
-                        continue;
-                    };
-                    for part in row["parts"].as_array().into_iter().flatten() {
-                        if let Some(pr) = part["pr"].as_u64().filter(|pr| *pr > 0) {
-                            if prs.insert(pr) {
-                                let projects: BTreeSet<_> = part["items"]
-                                    .as_array()
-                                    .into_iter()
-                                    .flatten()
-                                    .filter_map(Value::as_str)
-                                    .filter_map(|key| key.split_once(':'))
-                                    .map(|(project, _)| project)
-                                    .collect();
-                                let project = match projects.len() {
-                                    1 => projects.first().map(|project| (*project).to_owned()),
-                                    _ => None,
-                                };
-                                self.merged.add(
-                                    scrub(Dimensions {
-                                        project,
-                                        ..Dimensions::default()
-                                    }),
-                                    point(at, 1.0),
-                                );
-                                note(&mut self.merged.through, at);
-                            }
-                            if let Some(head) = part["head"].as_str() {
-                                heads.entry(head.to_owned()).or_insert(at);
-                            }
-                        }
-                    }
-                }
+            Ok((rows, gaps)) => {
+                cohort = self.read_merges(db, repo, rows, gaps, &scrub);
             }
             Err(_) => self.merged.missing = "The merge membership ledger could not be read.",
         }
         self.read_merge_time(db, repo, start, until, scope);
-        self.read_usage(db, repo, start, until, scrub);
+        cohort.measured_usage = self.read_usage(db, repo, start, until, scrub);
         self.read_ci(db, repo, start, until);
-        heads
-    }
-
-    /// Join verified final heads to one unambiguous writer with the same accepted review head.
-    fn writers<'a>(
-        &mut self,
-        heads: &BTreeMap<String, i64>,
-        records: impl Iterator<Item = &'a Value>,
-        dimensions: impl Fn(&Value) -> Dimensions,
-    ) {
-        let mut matched = BTreeMap::new();
-        for record in records {
-            let Some(head) = record["final_head"]
-                .as_str()
-                .filter(|head| heads.contains_key(*head))
-            else {
-                continue;
-            };
-            if record["review"]["verdict"] == "ACCEPT" && record["review"]["head"] == head {
-                matched
-                    .entry(head)
-                    .and_modify(|row| *row = None)
-                    .or_insert(Some(record));
-            }
-        }
-        for (head, record) in matched {
-            let Some(record) = record else { continue };
-            let at = heads[head];
-            let dimensions = dimensions(record);
-            if let Some(seconds) = runs::seconds(&record["started"])
-                .and_then(|start| at.checked_sub(start))
-                .filter(|n| *n >= 0)
-            {
-                self.duration
-                    .add(dimensions.clone(), point(at, seconds as f64));
-                note(&mut self.duration.through, at);
-            }
-            if let Some(rounds) = record["review_rounds"].as_u64() {
-                self.rounds.add(dimensions, point(at, rounds as f64));
-                note(&mut self.rounds.through, at);
-            }
-        }
+        cohort
     }
 
     /// Keep only the cohort covered by a captured hour and sum measured usage by recorded model.
@@ -225,10 +154,12 @@ impl Charts {
         start: i64,
         until: i64,
         scrub: impl Fn(Dimensions) -> Dimensions,
-    ) {
+    ) -> BTreeSet<String> {
+        let mut missing = 0;
+        let mut measured = BTreeSet::new();
         let rows = accept_source(db).map_err(|error| error.to_string()).and_then(|source| query(db, &format!(
-            "SELECT a.landed,a.model,a.tokens FROM {source} a WHERE a.repo COLLATE NOCASE=?1 AND a.landed>={start}
-            AND a.landed<{until} AND a.tokens IS NOT NULL AND EXISTS(
+            "SELECT a.landed,a.model,a.tokens,a.head FROM {source} a WHERE a.repo COLLATE NOCASE=?1 AND a.landed>={start}
+            AND a.landed<{until} AND EXISTS(
                 SELECT 1 FROM throughput_hourly h WHERE h.repo COLLATE NOCASE=a.repo AND h.bucket=(a.landed/3600)*3600 AND a.landed<h.through
             ) ORDER BY a.landed"), repo));
         match rows {
@@ -236,8 +167,15 @@ impl Charts {
                 for row in rows {
                     let Some((at, tokens)) = row["landed"].as_i64().zip(row["tokens"].as_u64())
                     else {
+                        missing += 1;
                         continue;
                     };
+                    if row["head"]
+                        .as_str()
+                        .is_some_and(|head| !measured.insert(head.to_owned()))
+                    {
+                        continue;
+                    }
                     self.tokens.add(
                         scrub(Dimensions {
                             model: row["model"].as_str().map(str::to_owned),
@@ -250,6 +188,12 @@ impl Charts {
             }
             Err(_) => self.tokens.missing = "The accepted-part usage store could not be read.",
         }
+        if missing > 0 {
+            self.tokens.explain(&format!(
+                "Accepted writer parts without recorded tokens: {missing}."
+            ));
+        }
+        measured
     }
 
     /// Preserve the actual weekly measurement at its interval with no daily allocation.
@@ -358,47 +302,44 @@ pub(crate) fn read(
                 .map_err(|error| error.to_string())?;
             Ok(connection)
         });
-    let heads = match result.and_then(|mut db| {
+    let (repo, cohort, sessions) = match result.and_then(|mut db| {
         let tx = db.transaction().map_err(|error| error.to_string())?;
         let repo = super::repository_move::published_repo(&tx, env, repo)
             .map_err(super::database::database_error)?;
-        let heads = charts.ledger(
+        let cohort = charts.ledger(
             &tx,
             repo,
             *window.start(),
-            *window.end() + 1,
+            window.end().saturating_add(1),
             &scrub(Dimensions {
                 project: env.get("PLANGRAPH_THROUGHPUT_PROJECT").cloned(),
                 ..Dimensions::default()
             }),
-            scrub,
+            &scrub,
         );
+        let sessions = charts.read_sessions(&tx, repo, &window);
         if let Some(reason) = page_sources::hourly_empty_reason(&tx, repo) {
             charts.explain_empty(reason);
         }
         charts.read_sources(&tx, repo, chrono::Utc::now().timestamp());
-        Ok(heads)
+        Ok((repo, cohort, sessions))
     }) {
-        Ok(heads) => heads,
+        Ok(snapshot) => snapshot,
         Err(_) => {
             let mut charts = Charts::unavailable("The landing telemetry database is unavailable.");
             charts.name_source("Landing database: unreadable.");
             return charts;
         }
     };
-    if !heads.is_empty() {
-        match Inputs::for_heads(env, &heads.keys().map(String::as_str).collect()) {
-            Ok(inputs) => charts.writers(&heads, inputs.writers(), dimensions),
-            Err(_) => {
-                charts.duration.missing =
-                    "Spawner run records are unavailable or their roots are not configured.";
-                charts.rounds.missing = charts.duration.missing;
-            }
-        }
-    }
+    let native = charts.read_writers(home, env, repo, &cohort, &scrub, &dimensions);
+    charts.add_sessions(&cohort, sessions, &native, &window, &scrub, &dimensions);
     charts
 }
 
 #[cfg(test)]
 #[path = "page_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "page_evidence_tests.rs"]
+mod evidence_tests;

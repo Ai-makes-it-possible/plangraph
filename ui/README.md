@@ -127,6 +127,15 @@ form without a history entry.
 
 Select the last breadcrumb to read its full text when the path shortens it.
 
+## Now
+
+Provider, Project, Type and All each count every reported agent once on readable hosts. Old and
+silent entries take precedence. Explicitly unknown activity has its own count, separate from
+unknown agent roles. A confirmed wait for a free place counts as waiting even when process
+liveness is unknown. An agent reported as waiting counts as a wait even when its reason is
+missing. Older records can still indicate a wait by its reason alone. An agent row shows its age,
+including time spent waiting. The hand mark identifies linked work awaiting the owner.
+
 ## Telemetry
 
 Project, computer and model filters saved in a telemetry address remain visible if their source

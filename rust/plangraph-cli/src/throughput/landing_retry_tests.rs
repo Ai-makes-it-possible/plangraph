@@ -164,3 +164,52 @@ fn telemetry_retry_order_rotates_missing_objects() {
     let second = pending(&db, REPO).unwrap();
     assert_eq!(second[0], format!("{:040x}", 100));
 }
+
+/// Branch enrichment on a verified replay preserves the legacy receipt and its digest.
+#[test]
+fn telemetry_enriches_an_equivalent_landing_without_rewriting_its_receipt() {
+    let db = Connection::open_in_memory().unwrap();
+    db.execute_batch("CREATE TABLE landing(repo,landed_sha,parts,PRIMARY KEY(repo,landed_sha))")
+        .unwrap();
+    let receipt = json!({
+        "source":"protected_queue","landed_at":100,"repo":REPO,
+        "parts":[{"pr":17,"head":"1111111111111111111111111111111111111111",
+                  "source_receipt":{"number":17,"commit_count":1}}]
+    });
+    let observation = |membership| Observation {
+        sha: "landed".into(),
+        at: 100,
+        membership: Ok(membership),
+        times: None,
+    };
+    store(&db, REPO, &[observation(receipt.clone())], &[]).unwrap();
+    let stored = || {
+        db.query_row(
+            "SELECT envelope,digest FROM throughput_landing_membership",
+            [],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+        )
+        .unwrap()
+    };
+    let before = stored();
+    let mut replay = receipt;
+    replay["parts"][0]["source_receipt"]["head_branch"] = json!("fixture-branch");
+    store(&db, REPO, &[observation(replay)], &[]).unwrap();
+    assert_eq!(stored(), before);
+    let gaps: u64 = db
+        .query_row(
+            "SELECT count(*) FROM throughput_landing_membership_gap",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(gaps, 0);
+    let branch: String = db
+        .query_row(
+            "SELECT branch FROM throughput_landing_branch WHERE pr=17",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(branch, "fixture-branch");
+}

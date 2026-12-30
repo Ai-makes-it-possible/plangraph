@@ -2,6 +2,7 @@
 //! checks the caller again.
 use super::deliver::{Delivery, TICK};
 use super::history::History;
+use super::notice::Findings;
 use super::requests::Memory;
 use super::rights::Who;
 use super::store::{self, Action, Reply};
@@ -31,8 +32,8 @@ const LOGIN_HEADER: &str = "plangraph-login";
 const PROFILE_NOT_READY: &str = "profile not set up yet";
 /// The part of the request limit kept back to send the answer after the last keeper call.
 const SEND_TIME: Duration = Duration::from_secs(1);
-/// Every path that is answered, and what it asks for. The login proxy has to pass exactly
-/// these: `deploy/keeper-proxy/README.md` asks its owner for them.
+/// Every path the service answers. The login proxy forwards the owner routes listed in
+/// `deploy/keeper-proxy/README.md` and holds the settings route for owner approval.
 const ROUTES: [(&str, Action); 9] = [
     ("/next/api/state", Action::State),
     ("/next/api/history", Action::History),
@@ -99,10 +100,14 @@ pub fn serve(
     let writes = Arc::default();
     let delivery = Delivery::new(&config).map(Arc::new);
     if let Some(delivery) = delivery.clone() {
-        // A thread of its own: a round waits for the Keeper and the files, and no request does.
-        std::thread::spawn(move || loop {
-            delivery.tick(chrono::Utc::now());
-            std::thread::sleep(TICK);
+        // The readiness probe and delivery round can wait for the files without delaying saves.
+        std::thread::spawn(move || {
+            let mut findings = Findings::default();
+            loop {
+                delivery.report_notices(&mut findings);
+                delivery.tick(chrono::Utc::now());
+                std::thread::sleep(TICK);
+            }
         });
     }
     let service = Arc::new(Service {

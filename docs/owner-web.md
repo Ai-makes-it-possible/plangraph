@@ -188,8 +188,9 @@ narrow them as they narrow answers.
 
 ## How a session learns of a row
 
-The service adds one line to the [pass folder](pass-command.md) of the session that asked, five minutes after
-an answer or a finished task was saved: the owner can change it until then, and only the last state is sent.
+The service sends pass notices only for answers and finished tasks. Five minutes after a save, it adds
+one line to the asking session’s [pass folder](pass-command.md). The owner can change the save during
+that window, and the service sends the last saved state.
 Nothing types into a session, and no words of the answer or of the owner leave the keeper:
 
 ```
@@ -199,23 +200,38 @@ Nothing types into a session, and no words of the answer or of the owner leave t
 It looks every 30 seconds.
 
 - **Who is told.** The item's `owner`, the session that asked, without its counter (`writer-3` is `writer`),
-  so a successor gets the line.
+  so a successor gets the line. A regular `ROLE.events` file can queue the notice before the first wait.
+  A nonnegative count in `ROLE.seen` records a completed wait. On Linux, a currently held exclusive
+  `ROLE.lock` also registers a listener. The service observes that lock without acquiring it.
 - **Urgent.** `ROLE.urgent` gets the line too when the asker is blocked: the item's `choices.blocks` is there
   and does not begin with `nothing`, or, without that field, its `unblocks` names an item. It gets no second
   one for a line that the role has taken or has read.
 - **Taken.** Once the role's seen mark has passed the line. A line not taken 35 minutes after it was sent goes
   to the overseer's role too, once.
-- **Cannot be reached.** A role has a pass folder here when its `events`, `seen` or `lock` file is in it. For
-  any other role, and for an item that names no asking session (`owner` empty, `owner`, `operator` or no role
-  name), the overseer gets the line at once, with the reason.
-- **Settings.** `pass_dir`, by default `pass` below the state folder of plangraph, and `overseer_role`, by
-  default `overseer`.
+- **Fallback.** When the asker has neither a queue nor a registered wait, or the item names no
+  asking session, the registered overseer gets the line with the reason. Delivery stays pending
+  while the overseer lacks a registered wait or a selected destination has a write failure.
+- **Settings.** Set `pass_dir` to the folder on which this computer’s sessions wait. Set
+  `overseer_role` to the overseeing session’s role in that folder. Defaults are `pass` below
+  the plangraph state folder and the role `overseer`. The service checks at startup and on
+  each delivery round and logs changes in listener and overseer readiness.
+  `plangraph setup check --component pg-owner-web` checks the same listener, destination, lock and
+  delivery state requirements without opening the token. The default settings come from the service’s
+  merged command environment. To check the file passed to
+  `owner serve --config FILE`, run `PLANGRAPH_OWNER_WEB_CONFIG=FILE plangraph setup check --component pg-owner-web`.
+  The check returns 1 for missing settings or unusable notice requirements and 2 if configured
+  settings fail to read or validate.
 
-What was sent is recorded in `owner-web.sent.json` in the pass folder, so a restart loses nothing and sends
-nothing twice. A line is also not added twice where the record is lost. Answers saved before the service first
-delivered are not sent. A delivery that fails never fails a save: the journal names it once and the service
-tries again. Requests for more information, reminders and the order are not delivered; `plangraph owner
-answers` lists the open requests, and `--take <seq>` takes an answer or a request.
+The service keeps its first delivery cutoff in the Plangraph state directory for the settings file.
+Answers whose five-minute grace period expired at or before that cutoff stay out of delivery. Keep
+the same settings file when correcting `pass_dir` so answers that became due while the service used
+the old folder remain eligible. On upgrade, start the service with the original `pass_dir` first so
+it can carry forward the cutoff from that folder’s delivery record. Then correct `pass_dir` and restart.
+
+`owner-web.sent.json` tracks progress in each pass folder. A retry to the same destination reuses
+the existing event line. A delivery failure leaves the answer saved in the Keeper and pending for a
+later round. The journal reports the failure once until delivery succeeds. Use `plangraph owner answers`
+to list open requests and `--take <seq>` to take an answer or request.
 
 The page says at an answer `Saved`, `Delivered to <role> at <time>`, `Taken at <time>` or `Nobody has taken it
 yet, the overseer was told`. A take that the named session has recorded (`--take`) is said instead, until
@@ -273,6 +289,8 @@ Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_r
 Questions history and decision details use the same page title as their lists. The Questions tabs and the All decisions link provide the way back.
 
 Projects, Questions, Decisions, Now, Pull requests, Telemetry and Settings start with one visible title. Page controls share the title row and can wrap below it on a phone. Project and plan item addresses place the title at the end of the breadcrumb. Escape dismisses an open full breadcrumb title before closing wishes, an item or a phase. Project wishes load on opening. The project graph keeps its frame under the desktop panel. On a phone the wishes view replaces the graph controls and includes a way back.
+
+On Now, the time next to the title shows how old the latest reading is. Run ages include time spent waiting and reflect that reading. A confirmed wait for a free place remains visible even when the host cannot verify the process.
 
 ## Project standstills on Now
 
