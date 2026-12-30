@@ -39,6 +39,7 @@ to adopt a unique admission that names the status file reserved for that attempt
 empty, unavailable or ambiguous, the result is unknown and the claims are kept; see
 [one decision](#one-decision-and-what-is-read-before-each-start). A later refusal preserves the
 successful decision and its earlier launches.
+The [Pick receipt fixture](spawner/PICK-RECEIPT-A2.md) shows how a sealed roster binds to the revisions granted at admission.
 Set `PLANGRAPH_PYTHON` to choose the adapter interpreter. The default is `python3`.
 There is no LLM in scheduling. Claims never update priority.
 
