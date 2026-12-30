@@ -8,6 +8,7 @@ use std::{
 
 const PROBE_DIRECTORY: &str = "plangraph-denial-probe";
 const SITE_UNAVAILABLE: &str = "credential denial site settings unavailable";
+const UNRESOLVED_PATH: &str = "unresolved credential denial path";
 
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -71,16 +72,7 @@ impl Policy {
         let selected = ["PG_CONFIG", "PG_TOKEN_FILE"]
             .into_iter()
             .filter_map(env_path);
-        let principals = site
-            .keeper
-            .profiles
-            .into_values()
-            .map(|profile| profile.token_file);
-        paths.extend(
-            selected
-                .chain(principals)
-                .map(|path| expand(&home, project, path)),
-        );
+        paths.extend(selected.map(|path| expand(&home, project, path)));
         let mut marker_dirs = BTreeSet::new();
         for path in site.sandbox.additional_read_bans {
             let path = expand(&home, project, path);
@@ -110,6 +102,22 @@ impl Policy {
         let mut resolved = BTreeSet::new();
         for path in paths {
             resolved.extend([canonical_candidate(&path)?, path]);
+        }
+        for principal in site.keeper.profiles.into_values() {
+            resolved.extend(principal_paths(
+                &home,
+                project,
+                principal.token_file,
+                canonical_candidate,
+            )?);
+        }
+        // The config marker must exercise the config boundary itself.
+        if resolved.iter().any(|path| {
+            path != &config_dir && path.starts_with(&config_dir) && config_marker.starts_with(path)
+        }) {
+            return Err(io::Error::other(
+                "credential probe config marker has a narrower read ban",
+            ));
         }
         Ok(Self {
             paths: resolved,
@@ -169,6 +177,27 @@ fn expand(home: &Path, project: &Path, path: PathBuf) -> PathBuf {
     }
 }
 
+/// Keep the declared deny path when a private account blocks metadata lookup.
+fn principal_paths(
+    home: &Path,
+    project: &Path,
+    token_file: PathBuf,
+    resolve: impl FnOnce(&Path) -> io::Result<PathBuf>,
+) -> io::Result<[PathBuf; 2]> {
+    let allow_opaque = token_file.is_absolute()
+        && !token_file
+            .components()
+            .any(|part| matches!(part, Component::ParentDir));
+    let path = expand(home, project, token_file);
+    let canonical = match resolve(&path) {
+        Err(error) if allow_opaque && error.kind() == io::ErrorKind::PermissionDenied => {
+            path.clone()
+        }
+        result => result?,
+    };
+    Ok([canonical, path])
+}
+
 /// Read the selected public site policy, distinguishing an absent default from a broken link.
 fn read_site(default: &Path) -> io::Result<Site> {
     use crate::run::record_file::{read_bytes, ReadError};
@@ -189,13 +218,16 @@ fn read_site(default: &Path) -> io::Result<Site> {
 
 /// Resolve existing links even when the credential file itself has yet to be created.
 fn canonical_candidate(path: &Path) -> io::Result<PathBuf> {
-    let unresolved = || io::Error::other("unresolved credential denial path");
+    let unresolved = || io::Error::other(UNRESOLVED_PATH);
     if !path.is_absolute() {
         return Err(unresolved());
     }
     for parent in path.ancestors() {
         match fs::symlink_metadata(parent) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                return Err(io::Error::new(error.kind(), UNRESOLVED_PATH));
+            }
             Err(_) => return Err(unresolved()),
             Ok(_) => {
                 let tail = path.strip_prefix(parent).expect("path ancestor");
@@ -219,4 +251,47 @@ fn quote_path(path: &Path) -> io::Result<String> {
     serde_json::to_string(path)
         .map(|text| text.replace('\u{7f}', "\\u007f"))
         .map_err(|_| io::Error::other("sandbox path is not UTF-8"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only an absolute principal path without parent traversal can survive metadata denial.
+    #[test]
+    fn private_principal_uses_declared_path_on_metadata_denial() {
+        let root = Path::new(if cfg!(windows) {
+            r"C:\fixture"
+        } else {
+            "/fixture"
+        });
+        let absolute = root.join("private/principal-stand-in");
+        let denied = |_: &Path| Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(
+            principal_paths(root, root, absolute.clone(), denied).unwrap(),
+            [absolute.clone(), absolute.clone()]
+        );
+        for path in [
+            PathBuf::from("private/principal-stand-in"),
+            root.join("private/../principal-stand-in"),
+        ] {
+            assert_eq!(
+                principal_paths(root, root, path, denied)
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        let canonical = root.join("canonical-principal");
+        assert_eq!(
+            principal_paths(root, root, absolute.clone(), |_| Ok(canonical.clone())).unwrap(),
+            [canonical, absolute.clone()]
+        );
+        for kind in [io::ErrorKind::NotFound, io::ErrorKind::Other] {
+            let error =
+                principal_paths(root, root, absolute.clone(), |_| Err(io::Error::from(kind)))
+                    .unwrap_err();
+            assert_eq!(error.kind(), kind);
+        }
+    }
 }

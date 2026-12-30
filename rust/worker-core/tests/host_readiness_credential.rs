@@ -203,6 +203,42 @@ fn supplemental_marker_cannot_replace_config_marker() {
     );
 }
 
+/// A narrower rule cannot serve as evidence for the config boundary.
+#[test]
+fn refuses_narrow_bans_covering_the_config_marker() {
+    let fixture = Fixture::new();
+    fs::write(&fixture.marker, MARKER).unwrap();
+    fixture.behavior("unsupported");
+    let policy = fixture.config.join("site.toml");
+    let site = fs::read_to_string(&policy).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(
+        fixture.marker.parent().unwrap(),
+        fixture.root.path().join("probe-alias"),
+    )
+    .unwrap();
+    for ban in [
+        "~/.config/plangraph/plangraph-denial-probe",
+        "~/.config/plangraph/plangraph-denial-probe/marker",
+        #[cfg(unix)]
+        "~/probe-alias",
+    ] {
+        fs::write(
+            &policy,
+            format!("{site}\n[sandbox]\nadditional_read_bans = ['{ban}']\n"),
+        )
+        .unwrap();
+        let output = fixture.explicit().output().unwrap();
+        assert!(!output.status.success(), "{ban}: {output:?}");
+        assert!(output.stdout.is_empty(), "{ban}: {output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr)
+                .contains("credential probe config marker has a narrower read ban"),
+            "{ban}: {output:?}"
+        );
+    }
+}
+
 /// Exercise real kernel denial using the same Landlock binary that Linux CI supplies to worker-core.
 #[cfg(target_os = "linux")]
 #[test]

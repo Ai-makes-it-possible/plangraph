@@ -34,14 +34,22 @@ a supplemental marker with the same contents. The config marker is required
 for every invocation. Keep this probe policy in a separate public file selected
 only for the command until the shared site parser accepts the sandbox section.
 
+The probe refuses a deny rule below the config directory if it covers the
+required marker, including through an alias. The marker must exercise the
+config-directory boundary.
+
 The profile covers the whole default and XDG Plangraph config directories,
 known Keeper paths, the files named by `PG_CONFIG` and `PG_TOKEN_FILE`, Keeper
 principal file paths from the selected policy, and the default and effective
-Codex authentication paths. It includes the original and canonical forms of
-configured paths. Relative launch paths, including `CODEX_HOME`, resolve from
-the selected checkout. The launcher uses the worker check environment allowlist
-and supplies the selected home and Codex home. The child receives paths to the
-markers and a separate readable control.
+Codex authentication paths. It includes the original and resolved canonical
+forms. For a Keeper principal declared by an absolute path without `..`, a
+permission-denied metadata lookup retains the declared path. Use the direct path
+for principals under private account directories.
+
+Relative launch paths, including `CODEX_HOME`, resolve from the selected
+checkout. The launcher uses the worker check environment allowlist and supplies
+the selected home and Codex home. The child receives paths to the markers and a
+separate readable control.
 
 `CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED` records an explicit
 permission denial inside the config boundary. A configured supplemental
