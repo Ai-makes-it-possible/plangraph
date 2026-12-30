@@ -8,7 +8,7 @@ pub(super) use hooks::install_packages;
 use fixture::{run, Fixture};
 use pyo3::prelude::*;
 
-pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_snapshot_cache::";
+const SNAPSHOT_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_snapshot_cache::";
     deployment::keeper_snapshot_cache_follows_updates_with_equal_id_sums,
     deployment::keeper_snapshot_cache_reports_a_lost_deployment_read,
     deployment::keeper_snapshot_cache_retries_a_file_write_after_a_lost_reader,
@@ -25,6 +25,27 @@ pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keep
     lifecycle::keeper_snapshot_cache_retries_failed_generations,
     lifecycle::keeper_snapshot_cache_keeps_file_lifecycle,
 ];
+
+#[cfg(target_os = "linux")]
+mod pg_send_timeout;
+
+// The moved Linux trial keeps its original, unprefixed selector.
+#[cfg(target_os = "linux")]
+pub(super) const TESTS: &[crate::harness::Trial] = &{
+    let timeout: crate::harness::Trial = (
+        pg_send_timeout::NAME,
+        pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout,
+    );
+    let mut tests = [timeout; SNAPSHOT_TESTS.len() + 1];
+    tests
+        .split_at_mut(SNAPSHOT_TESTS.len())
+        .0
+        .copy_from_slice(SNAPSHOT_TESTS);
+    tests
+};
+
+#[cfg(not(target_os = "linux"))]
+pub(super) const TESTS: &[crate::harness::Trial] = SNAPSHOT_TESTS;
 
 /// Register exact selectors through the shared database-aware daemon runner.
 macro_rules! case {
