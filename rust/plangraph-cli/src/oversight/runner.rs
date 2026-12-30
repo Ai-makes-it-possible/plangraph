@@ -23,10 +23,15 @@ use std::time::{Duration, Instant};
 mod coverage_tests;
 
 const DELETION_COVERAGE_SECONDS: i64 = 86_400;
-const INCIDENT_OWNERS: &str = "v1/snapshot?fmt=json&open=1&fields=state&blocks=items";
+const INCIDENT_OWNERS: &str = "v1/snapshot?fmt=json&open=1&fields=state,incidents&blocks=items";
 
-/// Verify historical incident keys against one bounded view of open Keeper items.
-fn refresh_incident_ownership(probe: &dyn Probe, check: &str, observation: &mut Observation) {
+/// Verify historical incident keys against the group's opening and end notes on a live item.
+fn refresh_incident_ownership(
+    probe: &dyn Probe,
+    check: &str,
+    host: &str,
+    observation: &mut Observation,
+) {
     if observation.blind.is_some()
         || !observation
             .signals
@@ -39,6 +44,11 @@ fn refresh_incident_ownership(probe: &dyn Probe, check: &str, observation: &mut 
     struct Item {
         key: String,
         state: String,
+        incidents: Option<Vec<Incident>>,
+    }
+    #[derive(Deserialize)]
+    struct Incident {
+        text: String,
     }
     #[derive(Deserialize)]
     struct Snapshot {
@@ -52,15 +62,31 @@ fn refresh_incident_ownership(probe: &dyn Probe, check: &str, observation: &mut 
         observation.blind = Some("current incident ownership unavailable".into());
         return;
     };
-    let open: BTreeSet<_> = items
+    let open: BTreeMap<_, _> = items
         .items
         .iter()
         .filter(|item| !matches!(item.state.as_str(), "done" | "cancelled"))
-        .map(|item| item.key.as_str())
+        .map(|item| {
+            (
+                item.key.as_str(),
+                item.incidents.as_deref().unwrap_or_default(),
+            )
+        })
         .collect();
     for signal in &mut observation.signals {
         if let Some(key) = incident_history(check, &signal.evidence) {
-            signal.evidence["current_item"] = if open.contains(key) {
+            // The detector uses the signal subject in the first line of both lifecycle notes.
+            let opened = format!("Always failing {} on {host}:", signal.subject);
+            let ended = format!("Always failing ended {} on {host}:", signal.subject);
+            let owns_incident = open.get(key).is_some_and(|notes| {
+                notes
+                    .iter()
+                    .rev()
+                    .filter_map(|note| note.text.lines().next())
+                    .find(|line| *line == opened || *line == ended)
+                    == Some(opened.as_str())
+            });
+            signal.evidence["current_item"] = if owns_incident {
                 json!(key)
             } else {
                 Value::Null
@@ -193,12 +219,25 @@ struct Heartbeat {
     host: String,
     runner_version: String,
     checks: BTreeMap<String, Evaluation>,
+    /// The previous scheduled pass's eligible checks, including checks that were not due.
+    #[serde(default)]
+    scheduled_checks: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize, Serialize)]
 struct Evaluation {
     at: DateTime<Utc>,
     ok: bool,
+}
+
+/// Clear stopped coverage without discarding the evaluator's last observation or aborting other checks.
+fn clear_inactive_coverage(path: &std::path::Path) -> Result<(), String> {
+    if let Some(mut state) = read_json::<CheckState>(path)? {
+        if state.red_coverage.take().is_some() {
+            write_json(path, &state)?;
+        }
+    }
+    Ok(())
 }
 
 pub(super) struct Runtime {
@@ -256,28 +295,59 @@ pub(super) fn run_checks(
     let heartbeat_path = store.root.join("heartbeat.json");
     let mut heartbeat: Heartbeat = read_json(&heartbeat_path)?.unwrap_or_default();
     let heartbeat_age = heartbeat.at.map(|at| now.saturating_sub(at.timestamp()));
+    let state_dir = store.root.join("state");
+    let eligible: BTreeSet<_> = runtime
+        .config
+        .check
+        .iter()
+        .filter(|check| check.period > 0 && check.applies(&runtime.roles))
+        .map(|check| check.id.clone())
+        .collect();
+    let mut cleanup_errors = BTreeMap::new();
+    let previous = if forced.is_none() {
+        let previous = heartbeat.scheduled_checks.replace(eligible.clone());
+        let inactive: BTreeSet<_> = runtime
+            .config
+            .check
+            .iter()
+            .map(|check| &check.id)
+            .chain(heartbeat.checks.keys())
+            .chain(previous.iter().flatten())
+            .filter(|id| super::config::valid_id(id) && !eligible.contains(*id))
+            .collect();
+        for id in inactive {
+            let path = state_dir.join(format!("{id}.json"));
+            if let Err(error) = clear_inactive_coverage(&path) {
+                let safe = one_line(&pg_worker_core::redact::redact(&error), 100);
+                cleanup_errors.insert(
+                    id.clone(),
+                    format!("inactive checkpoint cleanup failed: {safe}"),
+                );
+            }
+        }
+        previous
+    } else {
+        None
+    };
     let (sender, receiver) = mpsc::channel();
     for check in &runtime.config.check {
-        let path = store.root.join("state").join(format!("{}.json", check.id));
-        if check.period == 0 {
-            if forced.is_none() {
-                if let Some(mut state) = read_json::<CheckState>(&path)? {
-                    if state.red_coverage.take().is_some() {
-                        write_json(&path, &state)?;
-                    }
-                }
-            }
+        if check.period == 0
+            || !forced.map_or_else(|| eligible.contains(&check.id), |id| id == check.id)
+        {
             continue;
         }
-        if !forced.map_or_else(|| check.applies(&runtime.roles), |id| id == check.id) {
-            continue;
-        }
+        let path = state_dir.join(format!("{}.json", check.id));
         let mut state: CheckState = read_json(&path)?.unwrap_or_default();
+        let interrupted = previous
+            .as_ref()
+            .is_some_and(|ids| !ids.contains(&check.id));
+        let reset = interrupted && state.red_coverage.take().is_some();
         if forced.is_none() && !is_due(clock, check, state.last_run) {
-            if state
-                .red_coverage
-                .as_ref()
-                .is_some_and(|prior| prior.period != check.period)
+            if reset
+                || state
+                    .red_coverage
+                    .as_ref()
+                    .is_some_and(|prior| prior.period != check.period)
             {
                 state.red_coverage = None;
                 write_json(&path, &state)?;
@@ -304,7 +374,12 @@ pub(super) fn run_checks(
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut observation = checks::evaluate(&context)?;
-                refresh_incident_ownership(context.probe, &owns_check.id, &mut observation);
+                refresh_incident_ownership(
+                    context.probe,
+                    &owns_check.id,
+                    context.host,
+                    &mut observation,
+                );
                 Ok(observation)
             }))
             .unwrap_or_else(|_| Err("evaluator panicked".into()));
@@ -325,7 +400,7 @@ pub(super) fn run_checks(
         dropped: 0,
         deletion_candidates,
         elapsed_ms: 0,
-        errors: BTreeMap::new(),
+        errors: cleanup_errors,
         not_checked: BTreeMap::new(),
         shadow: None,
         diagnostic: None,

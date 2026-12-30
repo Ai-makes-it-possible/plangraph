@@ -27,38 +27,28 @@ pub struct GhEffects<
 impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bool>> Effects
     for GhEffects<'_, G, F, C>
 {
+    /// Read the attempt number and workflow status from the same response.
     fn attempts(&mut self, run: u64) -> Result<(u32, bool)> {
-        let latest = self.gh.value(&format!("actions/runs/{run}"))?["run_attempt"]
+        let workflow = self.gh.value(&format!("actions/runs/{run}"))?;
+        let latest = workflow["run_attempt"]
             .as_u64()
-            .ok_or("run without attempt")? as u32;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))?;
-        Ok((latest, info["status"] == "completed"))
+            .and_then(|number| u32::try_from(number).ok())
+            .ok_or("run without valid attempt")?;
+        let status = workflow["status"].as_str().ok_or("run without status")?;
+        Ok((latest, status == "completed"))
     }
-    /// Recheck run identity between progress samples and finish with a fresh job inventory.
+    /// Bracket progress samples with workflow identity and check again after the final job read.
     fn still_stalled(&mut self, run: u64, number: u32, bound_t: i64) -> Result<bool> {
         let attempt = GhSource::attempt(self.gh, run, number)?;
-        let latest = self.gh.value(&format!("actions/runs/{run}"))?;
-        let latest_number = latest["run_attempt"]
-            .as_u64()
-            .ok_or("run without attempt")?;
-        let status = latest["status"].as_str().ok_or("run without status")?;
-        if latest_number != u64::from(number)
-            || status == "completed"
-            || !stalled(&attempt, system_now(), bound_t)
-        {
+        if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
             return Ok(false);
         }
         let attempt = GhSource::attempt(self.gh, run, number)?;
-        Ok(stalled(&attempt, system_now(), bound_t))
+        Ok(self.attempts(run)? == (number, false) && stalled(&attempt, system_now(), bound_t))
     }
+    /// Use the workflow's latest conclusion without consulting a separately pinned attempt.
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {
-        let latest = self.attempts(run).ok()?.0;
-        let info = self
-            .gh
-            .value(&format!("actions/runs/{run}/attempts/{latest}"))
-            .ok()?;
+        let info = self.gh.value(&format!("actions/runs/{run}")).ok()?;
         info["conclusion"].as_str().map(str::to_owned)
     }
     fn diagnose(&mut self, run: u64, attempt: u32) -> Diagnosis {

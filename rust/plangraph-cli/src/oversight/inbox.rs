@@ -31,9 +31,9 @@ pub(super) struct Changes {
 }
 
 impl Inbox {
-    /// Check whether this host owns the finding ID.
-    pub fn contains(&self, id: &str) -> bool {
-        self.findings.contains_key(id)
+    /// Look up the stored copy of a finding by ID.
+    pub fn finding(&self, id: &str) -> Option<&Finding> {
+        self.findings.get(id)
     }
 
     pub fn observe(&mut self, reading: &Reading<'_>, signals: Vec<Signal>) -> Changes {
@@ -241,6 +241,11 @@ pub(super) fn visible(row: &Finding, open_only: bool, actionable: bool) -> bool 
     (!open_only || row.is_open()) && (!actionable || row.ack.is_none())
 }
 
+/// Compare the source revisions used for rollup selection and acknowledgement routing.
+pub(super) fn newer_copy(row: &Finding, prior: &Finding) -> bool {
+    (row.revision, row.last_seen) > (prior.revision, prior.last_seen)
+}
+
 /// Coalesce source copies and group open causes before applying the actionable filter.
 pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Finding>> {
     fn cause(row: &Finding) -> (&str, &str, &str) {
@@ -256,7 +261,7 @@ pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Fin
                 distinct.len() - 1
             });
         let prior = distinct[index];
-        if (row.revision, row.last_seen) > (prior.revision, prior.last_seen) {
+        if newer_copy(row, prior) {
             distinct[index] = row;
         }
     }

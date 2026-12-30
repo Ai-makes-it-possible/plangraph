@@ -28,7 +28,9 @@ enum Progress {
     Step,
     StepAfterWorkflowRead,
     Finished,
+    FinishedDuringFinalJobs,
     Rerun,
+    RerunDuringFinalJobs,
     Unreadable,
 }
 
@@ -44,6 +46,11 @@ impl ProgressRun {
             match self.refreshed {
                 Progress::StepAfterWorkflowRead if self.latest_read => Progress::Step,
                 Progress::StepAfterWorkflowRead => Progress::Idle,
+                Progress::FinishedDuringFinalJobs if self.job_reads >= 4 => Progress::Finished,
+                Progress::RerunDuringFinalJobs if self.job_reads >= 4 => Progress::Rerun,
+                Progress::FinishedDuringFinalJobs | Progress::RerunDuringFinalJobs => {
+                    Progress::Idle
+                }
                 refreshed => refreshed,
             }
         } else {
@@ -152,7 +159,9 @@ fn a_full_main_attempt_is_cancelled_only_after_progress_stops() {
         (Idle, Step, "red", false),
         (Idle, StepAfterWorkflowRead, "red", false),
         (Idle, Finished, "red", false),
+        (Idle, FinishedDuringFinalJobs, "red", false),
         (Idle, Rerun, "red", false),
+        (Idle, RerunDuringFinalJobs, "red", false),
         (Idle, Unreadable, "red", false),
         (Unreadable, Unreadable, "unknown", false),
     ] {
@@ -219,9 +228,11 @@ fn a_full_main_attempt_is_cancelled_only_after_progress_stops() {
 }
 
 /// Recorded GitHub replies for run 5: attempt 1 failed in job 11 whose log names a known flake.
+#[derive(Default)]
 struct Recorded {
     verbs: Vec<(u64, String)>,
     latest: u64,
+    busy: bool,
 }
 
 const LOG: &str = "running 1 test\ntest flaky::test ... FAILED\n";
@@ -250,7 +261,11 @@ impl Github for Recorded {
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
         if endpoint == "actions/runs/5" {
-            return Ok(json!({"run_attempt": self.latest}));
+            return Ok(if self.busy {
+                json!({"run_attempt": self.latest, "status": "in_progress"})
+            } else {
+                json!({"run_attempt": self.latest, "status": "completed", "conclusion": "failure"})
+            });
         }
         Ok(json!({"status": "completed", "conclusion": "failure"}))
     }
@@ -258,6 +273,30 @@ impl Github for Recorded {
 
 fn flakes() -> BTreeMap<String, String> {
     BTreeMap::from([("flaky::test".to_owned(), "plangraph:FLAKE-X".to_owned())])
+}
+
+/// A completed pinned attempt cannot override a busy workflow at the rerun boundary.
+#[test]
+fn a_busy_workflow_does_not_reserve_a_rerun_from_an_old_completed_status() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut gh = Recorded {
+        latest: 1,
+        busy: true,
+        ..Recorded::default()
+    };
+    let mut fx = GhEffects {
+        gh: &mut gh,
+        repo: "o/r".into(),
+        dir: dir.path(),
+        define: |_: &mut Task| panic!("unexpected fix task"),
+        close: |_: &str| panic!("unexpected task close"),
+    };
+    pass(dir.path(), &red(100), &flakes(), &mut fx, 100).unwrap();
+    assert!(gh.verbs.is_empty());
+    let saved: FreezeState =
+        serde_json::from_slice(&std::fs::read(dir.path().join("main-freeze.json")).unwrap())
+            .unwrap();
+    assert!(saved.pending.is_none() && saved.budgets.is_empty());
 }
 
 fn red(at: i64) -> Answer {
@@ -286,8 +325,8 @@ fn red(at: i64) -> Answer {
 fn the_effects_read_the_recorded_attempt_and_request_one_failed_job_rerun() {
     let dir = tempfile::tempdir().unwrap();
     let mut gh = Recorded {
-        verbs: vec![],
         latest: 1,
+        ..Recorded::default()
     };
     let mut fx = GhEffects {
         gh: &mut gh,
@@ -308,8 +347,8 @@ fn the_effects_read_the_recorded_attempt_and_request_one_failed_job_rerun() {
 fn a_pass_reruns_the_flake_once_records_the_budget_and_survives_a_restart() {
     let dir = tempfile::tempdir().unwrap();
     let mut gh = Recorded {
-        verbs: vec![],
         latest: 1,
+        ..Recorded::default()
     };
     {
         let mut fx = GhEffects {
@@ -338,8 +377,8 @@ fn a_pass_reruns_the_flake_once_records_the_budget_and_survives_a_restart() {
 fn a_spent_budget_is_published_for_routing() {
     let dir = tempfile::tempdir().unwrap();
     let mut gh = Recorded {
-        verbs: vec![],
         latest: 1,
+        ..Recorded::default()
     };
     let mut fx = GhEffects {
         gh: &mut gh,
@@ -445,8 +484,8 @@ fn a_train_failure_reaches_its_recorded_writer_and_defines_no_fix_lane() {
 fn two_blocking_runs_with_the_same_diagnosis_share_one_fix_task_key() {
     let dir = tempfile::tempdir().unwrap();
     let mut gh = Recorded {
-        verbs: vec![],
         latest: 1,
+        ..Recorded::default()
     };
     let fx = GhEffects {
         gh: &mut gh,
@@ -544,8 +583,8 @@ fn green_then_red_of_the_same_run_creates_a_new_keeper_item() {
 
     let dir = tempfile::tempdir().unwrap();
     let mut gh = Recorded {
-        verbs: vec![],
         latest: 1,
+        ..Recorded::default()
     };
     let items = Rc::new(RefCell::new(BTreeMap::<String, (bool, String)>::new()));
     let created: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));

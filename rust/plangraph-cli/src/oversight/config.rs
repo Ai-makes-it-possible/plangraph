@@ -10,6 +10,31 @@ pub(super) const BUILTIN: &str = concat!(
 );
 pub(super) const RUNNER_PERIOD: i64 = 60;
 
+#[cfg(test)]
+pub(super) const OWNER: &str = r#"
+owner_role = "routing"
+owner_item = "fixture:FIX-CHECK"
+"#;
+
+/// Construct an isolated registry with one check.
+#[cfg(test)]
+pub(super) fn fixture_config(check: &str, period: i64, ownership: &str) -> Result<Config, String> {
+    Config::parse(&format!(
+        r#"
+[[check]]
+id = "{check}"
+signal = "fixture"
+algorithm = "threshold"
+period = {period}
+hosts = ["all"]
+dedup = "{check}:<host>:<subject>"
+to = ["overseer", "orchestrator"]
+limit = 2
+{ownership}
+"#
+    ))
+}
+
 #[derive(Clone, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum RegistryOwner {

@@ -1,8 +1,11 @@
 use super::clock::{timestamp, Clock, FakeClock};
 use super::collect::{collect, Target};
-use super::config::Config;
+use super::config::{fixture_config, OWNER};
 use super::finding::{Finding, Severity, Signal, State};
 use super::inbox::{write_json, Inbox, Reading, Store, FLOOD_LIMIT};
+use super::inbox_view::{
+    acknowledge, inbox_rows, inbox_text, record_registry_owner, InboxOwnership,
+};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -201,28 +204,6 @@ fn store_finding(root: &Path, row: &Finding) {
     }
 }
 
-pub(super) const OWNER: &str = r#"
-owner_role = "routing"
-owner_item = "fixture:FIX-CHECK"
-"#;
-
-pub(super) fn fixture_config(check: &str, period: i64, ownership: &str) -> Result<Config, String> {
-    Config::parse(&format!(
-        r#"
-[[check]]
-id = "{check}"
-signal = "fixture"
-algorithm = "threshold"
-period = {period}
-hosts = ["all"]
-dedup = "{check}:<host>:<subject>"
-to = ["overseer", "orchestrator"]
-limit = 2
-{ownership}
-"#
-    ))
-}
-
 #[test]
 fn open_inbox_groups_cause_copies_and_reports_ownership() {
     let home = tempfile::tempdir().unwrap();
@@ -231,6 +212,8 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     let mut newest = cause_finding("fixture-a", "shared", 200, 3, &["overseer"]);
     old.last_seen = newest.last_seen;
     newest.evidence = json!({"item": "fixture:FIX-CAUSE", "current_item": "fixture:FIX-CAUSE"});
+    let older_copy = newest.clone();
+    newest.touch();
     let other_key = cause_finding("fixture-a", "other", 200, 10, &["overseer"]);
     let other_host = cause_finding("fixture-b", "shared", 300, 11, &["overseer"]);
     let mut cleared = cause_finding("fixture-a", "shared", 250, 7, &["overseer"]);
@@ -240,7 +223,8 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         store_finding(&root, row);
     }
 
-    let lines = super::open_inbox(home.path(), 400).unwrap();
+    let lines = super::open_inbox_with_env(home.path(), 400, &home.path().join("absent.env"), None)
+        .unwrap();
     assert_eq!(lines.len(), 4, "{lines:#?}");
     let line = lines.iter().find(|line| line.contains(&newest.id)).unwrap();
     assert_eq!(line.split_whitespace().nth(2), Some(newest.id.as_str()));
@@ -262,14 +246,14 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         );
     }
 
-    // The freshest constituent comes only from the remote host, which also returns a copy
-    // of the older constituent. Preserve both raw IDs for acknowledgement routing.
+    // The emitter has a newer revision of the displayed ID than the collector.
     let local = Store::new(&home.path().join("local"));
-    for row in [&old, &other_key, &other_host] {
+    for row in [&old, &older_copy, &other_key, &other_host] {
         store_finding(&local.root, row);
     }
     let remote = Store::new(&home.path().join("remote"));
-    for row in [&old, &newest] {
+    let retired = cause_finding("fixture-retired", "retired", 320, 7, &["overseer"]);
+    for row in [&old, &newest, &retired] {
         store_finding(&remote.root, row);
     }
     let targets = || {
@@ -295,7 +279,7 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
             .into_iter()
             .cloned()
             .map(|mut row| {
-                super::record_registry_owner(&mut row, Some(&remote_config));
+                record_registry_owner(&mut row, Some(&remote_config));
                 row
             })
             .collect();
@@ -304,15 +288,18 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     };
     let reports = collect(&local, "overseer", 400, &targets(), fetch).unwrap();
     let inbox = local.read().unwrap();
-    let rows = super::inbox_rows(&inbox, &reports, "overseer", 400);
+    let rows = inbox_rows(&inbox, &reports, "overseer", 400);
     let raw: Vec<Finding> = serde_json::from_str(&serde_json::to_string(&rows).unwrap()).unwrap();
-    assert_eq!(raw.len(), 5);
-    let ownership = super::InboxOwnership::new(Some(&config), &targets(), &reports);
-    let lines = super::inbox_text(rows, &ownership, 400, true, false);
-    assert_eq!(lines.len(), 3, "{lines:#?}");
+    assert_eq!(raw.len(), 7);
+    let ownership = InboxOwnership::new(Some(&config), &targets(), &reports);
+    let lines = inbox_text(rows, &ownership, 400, true, false);
+    assert_eq!(lines.len(), 4, "{lines:#?}");
+    assert!(lines.iter().any(|line| {
+        line.contains(&retired.id) && line.contains("owner=unavailable item=unavailable")
+    }));
     let line = lines.iter().find(|line| line.contains(&newest.id)).unwrap();
     assert!(
-        line.contains("count=5") && line.contains("owner=orchestrator item=fixture:FIX-CAUSE"),
+        line.contains("count=5") && line.contains("owner=unavailable item=fixture:FIX-CAUSE"),
         "{line}"
     );
     let id = line.split_whitespace().nth(2).unwrap();
@@ -326,9 +313,9 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         "{other}"
     );
 
-    super::acknowledge(
+    acknowledge(
         &local,
-        400,
+        ("fixture-collector", 400),
         id,
         &[("--item", "fixture:ACK")].into(),
         || Ok(Vec::from(targets())),
@@ -351,9 +338,9 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         .all(|row| row.ack.is_none()));
     let reports = collect(&local, "overseer", 400, &targets(), fetch).unwrap();
     let inbox = local.read().unwrap();
-    let ownership = super::InboxOwnership::new(Some(&config), &targets(), &reports);
-    let rows = super::inbox_rows(&inbox, &reports, "overseer", 400);
-    let actionable = super::inbox_text(rows, &ownership, 400, true, true);
+    let ownership = InboxOwnership::new(Some(&config), &targets(), &reports);
+    let rows = inbox_rows(&inbox, &reports, "overseer", 400);
+    let actionable = inbox_text(rows, &ownership, 400, true, true);
     let line = actionable
         .iter()
         .find(|line| line.contains(&old.id))
@@ -361,8 +348,8 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     assert!(line.contains("count=2") && !line.contains(id), "{line}");
     assert!(line.contains("item=fixture:FIX-CAUSE"), "{line}");
 
-    let rows = super::inbox_rows(&inbox, &reports, "orchestrator", 400);
-    let lines = super::inbox_text(rows, &ownership, 400, true, false);
+    let rows = inbox_rows(&inbox, &reports, "orchestrator", 400);
+    let lines = inbox_text(rows, &ownership, 400, true, false);
     assert_eq!(lines.len(), 1, "{lines:#?}");
     assert!(lines[0].contains("owner=orchestrator item=fixture:REMOTE-CHECK"));
 }
@@ -389,8 +376,8 @@ fn inbox_and_digest_keep_findings_when_ownership_registry_is_unreadable() {
             .iter()
             .any(|line| line.contains(&row.id) && line.contains("owner=unavailable")));
         let config = super::load_config(&[process].into()).ok();
-        let ownership = super::InboxOwnership::new(config.as_ref(), &[], &[]);
-        let text = super::inbox_text(vec![&row], &ownership, 400, true, false);
+        let ownership = InboxOwnership::new(config.as_ref(), &[], &[]);
+        let text = inbox_text(vec![&row], &ownership, 400, true, false);
         assert!(text
             .iter()
             .any(|line| line.contains(&row.id) && line.contains("owner=unavailable")));

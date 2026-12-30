@@ -676,6 +676,40 @@ fn a_fast_only_tip_is_green_when_the_latest_full_attempt_and_the_fast_run_are_gr
     assert_eq!(state(&runs, 200), State::Green);
 }
 
+/// Admission on a fast-forwarded tip waits for a progressing scheduled rerun on main.
+#[test]
+fn a_fast_forwarded_tip_waits_for_its_progressing_scheduled_rerun() {
+    let mut schedule = green_run(7, "schedule");
+    let mut rerun = attempt(
+        2,
+        "in_progress",
+        None,
+        150,
+        "hosted",
+        vec![job("rust", "failure")],
+    );
+    rerun.completion_times = vec![150 + T];
+    schedule.attempts.push(rerun);
+    let mut runs = [
+        fast_run(10, "success", 100),
+        full_attempt(5, 1, Some("success"), 50),
+        schedule,
+    ];
+    let now = 151 + T;
+    let pending = state(&runs, now);
+    assert_eq!(pending, State::Pending);
+    assert_eq!(admit(&pending, None), Err("main_pending"));
+    assert_eq!(
+        admit(&pending, Some("EXCEPTION:main-red-fix")),
+        Err("main_pending")
+    );
+    assert!(
+        matches!(state(&runs, 150 + 2 * T), State::Red { blocking } if blocking[0].run == 7 && blocking[0].stalled)
+    );
+    runs[2].refname = "fixture-other-ref".into();
+    assert_eq!(state(&runs, now), State::Green);
+}
+
 #[test]
 fn a_fast_only_tip_is_red_when_either_generation_is_red() {
     let red_full = [
