@@ -1,4 +1,5 @@
 //! Offline homes and commands for the work-place integration tests.
+use pg_worker_core::executable_test_support::write_private_executable;
 use std::{fs, path::Path, process::Command};
 #[path = "setup_work_places_release_tests.rs"]
 mod release_tests;
@@ -148,7 +149,6 @@ fn operator_checkout_root_is_not_scanned_when_cleaner_is_disabled() {
 /// A fixture package probe changes the release target after the initial work-place check.
 #[test]
 fn full_apply_revalidates_release_override() {
-    use std::{io::Write, os::unix::fs::OpenOptionsExt};
     let fixture = Fixture::new();
     fixture.registry(serde_json::json!({}));
     let service = fixture.settings.with_file_name("host-sync.env");
@@ -163,14 +163,10 @@ fn full_apply_revalidates_release_override() {
     .unwrap();
     let operator = fixture.home.path().join("operator");
     fs::create_dir(&operator).unwrap();
-    let mut probe = fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o700)
-        .open(fixture.home.path().join("dpkg-query"))
-        .unwrap();
-    probe.write_all(b"#!/bin/sh\nprintf 'CARGO_TARGET_DIR=%s\\nPLANGRAPH_CARGO_TARGET_DIR=%s\\n' \"$RELEASE_OVERRIDE\" \"$RELEASE_OVERRIDE\" > \"$HOME/.config/plangraph/host-sync.env\"\nexit 2\n").unwrap();
-    drop(probe);
+    write_private_executable(
+        fixture.home.path().join("dpkg-query"),
+        b"#!/bin/sh\nprintf 'CARGO_TARGET_DIR=%s\\nPLANGRAPH_CARGO_TARGET_DIR=%s\\n' \"$RELEASE_OVERRIDE\" \"$RELEASE_OVERRIDE\" > \"$HOME/.config/plangraph/host-sync.env\"\nexit 2\n",
+    );
     let (_, rows) = result(
         fixture
             .cli(&["setup", "apply"])

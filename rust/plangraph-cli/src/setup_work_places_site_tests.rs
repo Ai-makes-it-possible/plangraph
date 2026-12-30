@@ -1,4 +1,5 @@
 use super::fixture::{check_rows, result, Fixture};
+use pg_worker_core::executable_test_support::write_private_executable;
 use std::fs;
 
 /// Validate recognizable work-place declarations before full setup proposes repairs.
@@ -32,6 +33,46 @@ fn general_setup_refuses_unreadable_site_and_broken_header() {
     ] {
         fs::write(&site, broken).unwrap();
         assert_invalid();
+    }
+}
+
+#[test]
+fn malformed_multiline_values_do_not_hide_root_work_places() {
+    let fixture = Fixture::new();
+    let site = fixture.home.path().join("site.toml");
+    for body in [
+        "values = [\n  [\"a\" \"b\"],\n]\n",
+        "notes = '''\n[unrelated]\n''' stray\n",
+    ] {
+        fs::write(&site, format!("{body}work_places.build_root = {{\n")).unwrap();
+        let (code, rows) = result(&mut fixture.cli(&["setup", "apply"]));
+        assert_eq!(code, 1, "{body:?}: {rows}");
+        check_rows(&rows, "invalid-site-config");
+        assert!(!fixture.home.path().join(".config").exists());
+    }
+}
+
+#[test]
+fn unrelated_malformed_multiline_values_leave_general_repairs_available() {
+    let fixture = Fixture::new();
+    fixture.registry(serde_json::json!({}));
+    write_private_executable(
+        fixture.home.path().join("dpkg-query"),
+        b"#!/bin/sh\nexit 1\n",
+    );
+    let site = fixture.home.path().join("site.toml");
+    fs::remove_file(&site).unwrap();
+    let run = || result(&mut fixture.cli(&["setup", "apply", "--dry-run"]));
+    let absent = run();
+    check_rows(&absent.1, "rust-build");
+    for body in [
+        "values = [\n  [\"work_places\" \"b\"],\n]\n",
+        "notes = '''\n[work_places]\n''' stray\n",
+    ] {
+        fs::write(&site, body).unwrap();
+        assert_eq!(run(), absent, "{body:?}");
+        assert!(!fixture.settings.exists());
+        assert!(!fixture.settings.with_file_name("rust-build.env").exists());
     }
 }
 

@@ -108,10 +108,12 @@ impl ReleasePolicy {
         }
         receipt.verify(&ReleaseStamp::from_revision(&self.repo, &head)?)?;
         verify_installed(&source.bin_dir, &receipt)?;
-        if committed_blob(&self.repo, &head, "rust/plangraph-cli/Cargo.toml")?.is_some()
-            && !receipt.binaries.contains_key(&executable("plangraph"))
-        {
-            return Err(io::Error::other("candidate receipt is missing plangraph"));
+        for program in ["plangraph", "pg-spawnd"] {
+            if !receipt.binaries.contains_key(&executable(program)) {
+                return Err(io::Error::other(format!(
+                    "candidate receipt is missing controller {program}"
+                )));
+            }
         }
         self.hooks_covered(&head, &receipt)
     }

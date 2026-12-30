@@ -148,7 +148,10 @@ fn static_selection(
     let selection =
         serde_json::from_value(serde_json::Value::String(name.into())).map_err(|_| invalid())?;
     let count = mounts.map_or(0, |mounts| {
-        env::split_paths(mounts).collect::<BTreeSet<_>>().len()
+        env::split_paths(mounts)
+            .map(PathBuf::into_os_string)
+            .collect::<BTreeSet<_>>()
+            .len()
     });
     let floors = fields
         .map(|value| {

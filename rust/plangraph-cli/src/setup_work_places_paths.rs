@@ -1,12 +1,13 @@
 //! Work-place checks using the Cargo, cleanup and worktree placement readers.
 use super::consumers::{check_release_target, Consumer, HostPlaces, NATIVE, RELEASE};
+#[path = "setup_work_places_mounted.rs"]
+mod mounted;
+use mounted::{check_build, check_mounted_primary};
 use pg_worker_core::{
     automatic_reap::{overlaps_hand_writer_root, validate_hand_writer_root},
     cargo_build_target::{self, MountProbe},
     cargo_cache::{shared_target_from, under_roots},
-    cargo_pool,
-    host_profile::Selection,
-    work_disks, writer_start,
+    cargo_pool, writer_start,
 };
 use std::{
     env,
@@ -127,16 +128,23 @@ pub(super) fn check_consumer(
     layout: &BuildLayout<'_>,
     probe: &impl MountProbe,
 ) -> Result<(), &'static str> {
-    let validate = |primary: &Path| match consumer.name {
-        NATIVE => check_native_pool(primary),
-        RELEASE => check_release_target(consumer, primary),
-        _ => Ok(()),
+    let mounted = host.build_mounts.is_some() || host.requires_mounts;
+    let validate = |primary: &Path| {
+        if mounted && matches!(consumer.name, NATIVE | RELEASE) {
+            check_mounted_primary(primary)?;
+        }
+        match consumer.name {
+            NATIVE => check_native_pool(primary),
+            RELEASE => check_release_target(consumer, primary),
+            _ => Ok(()),
+        }
     };
-    if host.build_mounts.is_some() || host.requires_mounts {
+    if mounted {
         check_build(
             layout,
             host.build_mounts.as_deref(),
             host.selection,
+            consumer.name != RELEASE,
             probe,
             validate,
         )
@@ -160,45 +168,6 @@ fn check_native_pool(primary: &Path) -> Result<(), &'static str> {
     cargo_pool::try_pool_slots(primary)
         .map(drop)
         .map_err(|_| "invalid-native-cargo-pool")
-}
-
-/// Verify every possible build candidate without sampling capacity or admitting a run.
-fn check_build(
-    layout: &BuildLayout<'_>,
-    mounts: Option<&OsStr>,
-    selection: Selection,
-    probe: &impl MountProbe,
-    validate: impl Fn(&Path) -> Result<(), &'static str>,
-) -> Result<(), &'static str> {
-    let pinned = if selection == Selection::Pinned {
-        Some(
-            mounts
-                .and_then(|value| env::split_paths(value).next())
-                .ok_or("build-placement-unavailable")?,
-        )
-    } else {
-        None
-    };
-    let (roots, _) = work_disks::build_inventory_with(mounts, probe);
-    let mut matches_site = false;
-    let mut usable = false;
-    for root in roots
-        .into_iter()
-        .filter(|root| root.writable && pinned.as_ref().is_none_or(|mount| mount == &root.mount))
-    {
-        usable = true;
-        check_boundary(&root.mount, layout.blocked, false)?;
-        check_output(&root.primary, layout.blocked, layout.cleaners, probe)?;
-        validate(&root.primary)?;
-        matches_site |= same_directory(&root.primary, layout.site);
-    }
-    if !usable {
-        return Err("build-placement-unavailable");
-    }
-    if !matches_site {
-        return Err("effective-build-root-differs");
-    }
-    Ok(())
 }
 
 /// Verify the existing directory and lock prerequisites without creating either one.
@@ -237,29 +206,47 @@ pub(super) fn check_write_target(path: &Path, probe: &impl MountProbe) -> Result
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io;
+    use mounted::FixtureProbe;
+    use pg_worker_core::host_profile::Selection;
 
-    struct FixtureProbe {
-        mounts: Vec<PathBuf>,
-        writable: bool,
-    }
-
-    impl MountProbe for FixtureProbe {
-        fn mount_points(&self) -> io::Result<Vec<PathBuf>> {
-            Ok(self.mounts.clone())
+    #[test]
+    fn mounted_primary_refuses_relocation_on_a_second_verified_disk() {
+        let home = tempfile::tempdir().unwrap();
+        let native = home.path().join("native");
+        let alternate = home.path().join("alternate");
+        let primary = native.join("plangraph/cargo-target");
+        let pool = cargo_pool::pool_root(&primary).unwrap();
+        let relocated = alternate.join("relocated");
+        for directory in [&pool, &relocated] {
+            fs::create_dir_all(directory).unwrap();
         }
-
-        fn identity(&self, path: &Path) -> io::Result<(u64, u64)> {
-            Ok((u64::from(self.mounts.iter().any(|mount| mount == path)), 0))
-        }
-
-        fn writable(&self, _: &Path, _: bool) -> bool {
-            self.writable
-        }
-
-        fn sample(&self, _: &Path) -> io::Result<pg_worker_core::disk_runtime::DiskSpace> {
-            panic!("configuration verification must not measure admission headroom")
-        }
+        std::os::unix::fs::symlink(&relocated, &primary).unwrap();
+        let probe = FixtureProbe {
+            mounts: vec![native.clone(), alternate],
+            writable: true,
+        };
+        let mounts = env::join_paths([native]).unwrap();
+        let layout = BuildLayout {
+            site: &relocated,
+            default: None,
+            blocked: &[],
+            cleaners: &[],
+        };
+        let check = |validate: fn(&Path) -> Result<(), &'static str>| {
+            check_build(
+                &layout,
+                Some(&mounts),
+                Selection::Pinned,
+                true,
+                &probe,
+                validate,
+            )
+        };
+        assert_eq!(check(|_| Ok(())), Ok(()));
+        assert_eq!(
+            check(check_mounted_primary),
+            Err("invalid-mounted-cargo-primary")
+        );
     }
 
     /// A second valid mount can become the active destination and must be checked too.
@@ -284,9 +271,14 @@ mod tests {
             cleaners: &[],
         };
         let check = |layout| {
-            check_build(layout, Some(&mounts), Selection::MostFree, &probe, |_| {
-                Ok(())
-            })
+            check_build(
+                layout,
+                Some(&mounts),
+                Selection::MostFree,
+                true,
+                &probe,
+                |_| Ok(()),
+            )
         };
         assert_eq!(check(&layout), Ok(()));
         let blocked = [alternate];
@@ -319,7 +311,8 @@ mod tests {
             blocked: &[],
             cleaners: &[],
         };
-        let check = |selection| check_build(&layout, Some(&mounts), selection, &probe, |_| Ok(()));
+        let check =
+            |selection| check_build(&layout, Some(&mounts), selection, true, &probe, |_| Ok(()));
         assert_eq!(check(Selection::Ordered), Ok(()));
         assert_eq!(check(Selection::Pinned), Err("build-placement-unavailable"));
     }

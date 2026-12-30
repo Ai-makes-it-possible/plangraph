@@ -81,8 +81,10 @@ component.
 
 Full setup rechecks work places after completing the other repairs.
 A host-sync service that builds releases locally must set `CARGO_TARGET_DIR`.
-When setup verifies a complete release from `build_host`, host-sync can
-install it without a local Cargo target. Setup checks pinned mount order
+This target follows the release service's mount selection and can differ
+from the writer target. To install a release from `build_host` without a
+local target, setup must verify both `plangraph` and `pg-spawnd` as well as
+the required hooks. Setup checks pinned mount order
 and native pool paths without measuring free space for a build.
 Setup reports new overrides when it rechecks the settings under the lock.
 Setup compares the settings file with its locked snapshot just before

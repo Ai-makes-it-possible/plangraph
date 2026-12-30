@@ -1,12 +1,8 @@
 use super::{check_rows, refused, result, Fixture};
+use pg_worker_core::executable_test_support::write_private_executable;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{
-    fs,
-    io::Write,
-    os::unix::fs::{symlink, OpenOptionsExt},
-    path::Path,
-};
+use std::{fs, os::unix::fs::symlink, path::Path};
 
 const TIP: &str = "1111111111111111111111111111111111111111";
 const RUST_TREE: &str = "2222222222222222222222222222222222222222";
@@ -20,17 +16,6 @@ first_run = "fixture runs"
 "#;
 const HOOKS: &str = r#"{"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"~/.local/bin/fixture-hook"}]}]}}"#;
 const BINARY: &[u8] = b"synthetic release binary\n";
-
-fn executable(path: &Path, contents: &[u8]) {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o700)
-        .open(path)
-        .unwrap()
-        .write_all(contents)
-        .unwrap();
-}
 
 /// Supply committed blobs without initializing, changing, or fetching a Git repository.
 fn fixture_git(home: &Path) {
@@ -59,7 +44,7 @@ case "$1:$2:$5" in
 esac
 "#
     );
-    executable(&home.join("git"), script.as_bytes());
+    write_private_executable(home.join("git"), script.as_bytes());
 }
 
 fn verified_release(fixture: &Fixture) -> (Value, Value) {
@@ -72,8 +57,8 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
     }
     fixture_git(home);
     fs::write(state.join("release-install.lock"), "").unwrap();
-    for name in ["plangraph", "fixture-worker", "fixture-hook"] {
-        executable(&bin.join(name), BINARY);
+    for name in ["plangraph", "pg-spawnd", "fixture-worker", "fixture-hook"] {
+        write_private_executable(bin.join(name), BINARY);
     }
     let manifest = format!("{:x}", Sha256::digest(MANIFEST.as_bytes()));
     let stamp = format!(
@@ -95,7 +80,10 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
         }),
         json!({
             "schema": 2, "build_head": TIP, "rust_tree": RUST_TREE,
-            "binaries": {"plangraph": artifact, "fixture-worker": artifact, "fixture-hook": artifact},
+            "binaries": {
+                "plangraph": artifact, "pg-spawnd": artifact,
+                "fixture-worker": artifact, "fixture-hook": artifact,
+            },
         }),
     )
 }
@@ -104,8 +92,8 @@ fn verified_release(fixture: &Fixture) -> (Value, Value) {
 fn general_setup_accepts_verified_build_host_without_local_cargo() {
     let fixture = Fixture::new();
     fixture.registry(json!({}));
-    executable(
-        &fixture.home.path().join("dpkg-query"),
+    write_private_executable(
+        fixture.home.path().join("dpkg-query"),
         b"#!/bin/sh\nexit 1\n",
     );
     let policy = fixture.settings.with_file_name("host-sync.json");
@@ -162,6 +150,36 @@ fn general_setup_accepts_verified_build_host_without_local_cargo() {
     config.as_object_mut().unwrap().remove("build_host");
     fs::write(policy, config.to_string()).unwrap();
     refused(&mut run(), "release-cargo-target-missing");
+}
+
+#[test]
+fn general_apply_refuses_a_verified_receipt_missing_a_controller() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let (config, mut receipt) = verified_release(&fixture);
+    receipt["binaries"]
+        .as_object_mut()
+        .unwrap()
+        .remove("pg-spawnd");
+    fs::write(fixture.settings.with_file_name("host-sync.env"), "").unwrap();
+    fs::write(
+        fixture.settings.with_file_name("host-sync.json"),
+        config.to_string(),
+    )
+    .unwrap();
+    fs::write(
+        fixture
+            .home
+            .path()
+            .join("build-state/release-built-tree.json"),
+        receipt.to_string(),
+    )
+    .unwrap();
+    let (code, rows) = result(&mut fixture.cli(&["setup", "apply"]));
+    assert_eq!(code, 2, "{rows}");
+    check_rows(&rows, "plangraph-host-sync invalid-build-host-release");
+    assert!(!fixture.settings.exists());
+    assert!(!fixture.settings.with_file_name("rust-build.env").exists());
 }
 
 #[test]

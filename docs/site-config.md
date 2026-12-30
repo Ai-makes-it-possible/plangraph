@@ -123,12 +123,14 @@ local host registry, and worktree mount roots from the local profile. For
 interactive builds, the spawner, and the shipped host-sync service, setup
 checks candidate build mounts against the exclusion boundaries. The site
 build root must be among the usable targets
-when mounts are configured. A pinned list uses its first mount. The native
-spawner needs a real Cargo pool directory. For local release builds,
-`CARGO_TARGET_DIR` in `host-sync.env` must match a possible placement for
-the release service. Setup can skip this check if the `build_host` in
-`host-sync.json` supplies verified binaries and required hooks for the
-cached `origin/main` revision.
+when mounts are configured. A pinned list uses its first mount. Use one
+spelling per mount, including any trailing slash. The native spawner needs
+a real Cargo pool directory. A mounted primary cannot be a symbolic link.
+For local release builds, `CARGO_TARGET_DIR` in `host-sync.env` must match
+a possible placement for the release service, which can differ from the
+site's writer target. Setup can skip this check if the `build_host` in
+`host-sync.json` supplies verified `plangraph`, `pg-spawnd` and required
+hooks for the cached `origin/main` revision.
 Explicit `PLANGRAPH_CARGO_TARGET_DIR` overrides must already be directories.
 Current disk pressure and free space are evaluated when a build runs.
 

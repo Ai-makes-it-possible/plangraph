@@ -2,6 +2,8 @@
 
 #[path = "../src/setup_work_places_test_fixture.rs"]
 mod fixture;
+#[path = "../src/setup_work_places_mount_tests.rs"]
+mod mount_tests;
 #[path = "../src/setup_work_places_site_tests.rs"]
 mod site_tests;
 use fixture::{check_rows, refused, result, Fixture};
