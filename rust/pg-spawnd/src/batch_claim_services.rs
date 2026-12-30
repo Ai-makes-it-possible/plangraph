@@ -1,5 +1,6 @@
 //! Read and verify launcher claim receipts through the Keeper boundary.
 use super::*;
+use pg_spawnd::lane_keeper::{confirm_live_grant, live_grant};
 
 /// Only a complete launch-owned roster participates in the new claim lifecycle.
 pub(in super::super) fn launch_owned(admission: &Admission) -> bool {
@@ -42,21 +43,14 @@ impl Services {
         grant: &Grant,
         deadline: Option<Instant>,
     ) -> Result<(), String> {
-        let key = &grant.key;
-        let row = pg_spawnd::lane_keeper::live_claim(key, &self.tool_path, deadline)?;
-        if row["error"] == "not_found" {
-            return Err(format!("Keeper claim on {key}: item missing"));
-        }
-        if row["key"] != *key || !row["state"].is_string() {
-            return Err(format!("Keeper did not return the live claim on {key}"));
-        }
-        live_grant(Some(&row), key, claimant, grant)?;
-        if grant.run_bound && row["claim_run_id"] != self.run_id {
-            return Err(format!(
-                "Keeper claim on {key}: run differs from the recorded grant"
-            ));
-        }
-        Ok(())
+        confirm_live_grant(
+            &grant.key,
+            Some(claimant),
+            grant.epoch,
+            grant.run_bound.then_some(self.run_id.as_str()),
+            &self.tool_path,
+            deadline,
+        )
     }
 
     /// Read the revisions from a live snapshot and confirm bound runs through the item endpoint.
@@ -79,7 +73,10 @@ impl Services {
             .zip(grants)
             .map(|(key, grant)| {
                 let row = rows.iter().find(|row| row["key"] == *key);
-                let row = live_grant(row, key, claimant, grant)?;
+                if grant.key != *key {
+                    return Err(format!("Keeper claim roster differs at {key}"));
+                }
+                let row = live_grant(row, key, Some(claimant), grant.epoch)?;
                 if grant.run_bound {
                     self.confirm_grant(claimant, grant, Some(deadline))?;
                 }
@@ -154,24 +151,4 @@ impl Services {
             claim: key(&encoded),
         })
     }
-}
-
-/// Require the item identity, claimant and epoch to match a currently held lease.
-fn live_grant<'a>(
-    row: Option<&'a Value>,
-    key: &str,
-    claimant: &str,
-    grant: &Grant,
-) -> Result<&'a Value, String> {
-    let reason = match row {
-        None => "item missing",
-        Some(row) if row["state"] != "claimed" => "item is no longer claimed",
-        Some(row) if row["claimed_by"] != claimant => "holder differs from the recorded claimant",
-        Some(row) if grant.key != key || row["epoch"] != grant.epoch => {
-            "epoch differs from the recorded grant"
-        }
-        Some(row) if !current_lease(row) => "lease is missing or expired",
-        Some(row) => return Ok(row),
-    };
-    Err(format!("Keeper claim on {key}: {reason}"))
 }

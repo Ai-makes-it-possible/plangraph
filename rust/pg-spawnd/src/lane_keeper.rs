@@ -8,6 +8,9 @@ use crate::{
 };
 use pg_worker_core::host_command;
 use serde_json::{json, Value};
+#[path = "lane_keeper_live.rs"]
+mod live;
+pub use live::{confirm_live_grant, confirm_single_publication, live_grant, single_epochs};
 use std::{
     collections::BTreeMap,
     ffi::{OsStr, OsString},
@@ -15,7 +18,7 @@ use std::{
     io::{Seek, Write},
     path::Path,
     process::{Command, Stdio},
-    sync::Arc,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant},
 };
 
@@ -203,32 +206,94 @@ fn from_env(deadline: Option<Instant>) -> Option<Fetch> {
     }))
 }
 
-/// The claim requests of this process's login; `None` is local-only (PG_URL unset).
-pub fn login() -> Option<Call> {
+/// Use the configured login and route a writer's spawner leases through the batch client.
+pub fn login(run_id: Option<&str>) -> Option<Call> {
     let login = Login::from_env()?;
+    let run_id = run_id.map(str::to_owned);
+    let spawner = OnceLock::new();
     Some(Arc::new(move |verb| {
         let (url, token_file) = login.parts()?;
         let timeout = Duration::from_secs(15);
-        match verb {
-            Verb::Show(key) => show(url, token_file, key, timeout, false),
-            Verb::Claim(key) => post(url, token_file, "claim", &json!({"key":key}), timeout),
-            Verb::Release(key, epoch) => post(
-                url,
+        let (name, key, epoch) = match verb {
+            Verb::Show(key) => return show(url, token_file, key, timeout, false),
+            Verb::Claim(key) => ("claim", key, None),
+            Verb::Release(key, epoch) => ("release", key, Some(epoch)),
+        };
+        let is_spawner = || {
+            let target = format!("{}/v1/whoami?fmt=json", url.trim_end_matches('/'));
+            let curl = Command::new("curl");
+            let row = request(
+                curl,
                 token_file,
-                "release",
-                &json!({"key":key,"epoch":epoch}),
+                &["--fail", "--", &target],
+                "whoami",
                 timeout,
-            ),
+                false,
+            )?;
+            if row["name"].as_str().is_none_or(str::is_empty) {
+                return Err("Keeper identity has no authenticated name".to_owned());
+            }
+            row["role"]
+                .as_str()
+                .filter(|role| !role.is_empty())
+                .map(|role| role == "spawner")
+                .ok_or_else(|| "Keeper identity has no authenticated role".to_owned())
+        };
+        if let Some(run) = run_id.as_deref() {
+            let bound = match spawner.get() {
+                Some(bound) => *bound,
+                None => {
+                    let bound = is_spawner().or_else(|_| is_spawner())?;
+                    *spawner.get_or_init(|| bound)
+                }
+            };
+            if bound {
+                let answer = lease_write(run, name, key, epoch)?;
+                if name == "claim" && answer.get("error").is_none() && answer["run_id"] != run {
+                    return Err("Keeper claim did not confirm the requested run".into());
+                }
+                return Ok(answer);
+            }
         }
+        let body = match epoch {
+            Some(epoch) => json!({"key":key,"epoch":epoch}),
+            None => json!({"key":key}),
+        };
+        post(url, token_file, name, &body, timeout)
     }))
 }
 
-/// Start the native Keeper client with the original login environment and a run ID.
-pub fn lease_cli(run_id: &str) -> Command {
-    let mut command = Command::new("plangraph");
+/// Send one run-bound lease write and preserve in-band Keeper refusals.
+pub fn lease_write(run: &str, verb: &str, key: &str, epoch: Option<u64>) -> Result<Value, String> {
+    let epoch = epoch.map(|value| value.to_string()).unwrap_or_default();
+    let mut command = lease_cli(Some(run));
     command
-        .args(["keeper-policy", "client", "--"])
-        .env("PG_CLAIM_RUN_ID", run_id);
+        .args([verb, "--json", key])
+        .env_remove("PG_IDEMPOTENCY_KEY")
+        .env("PG_EPOCH", epoch);
+    let output = host_command::capture(&mut command, Duration::from_secs(15))
+        .map_err(|error| format!("Keeper {verb} for {key}: {error}"))?;
+    if output.status.success() {
+        return serde_json::from_slice(&output.stdout)
+            .map_err(|_| "Keeper returned invalid JSON".into());
+    }
+    let diagnostic = pg_worker_core::redact::redact(String::from_utf8_lossy(&output.stderr).trim());
+    if output.status.code() == Some(2) {
+        let (code, msg) = diagnostic.split_once(": ").unwrap_or((&diagnostic, ""));
+        return Ok(json!({"error":code,"msg":msg}));
+    }
+    Err(format!("Keeper {verb} for {key}: {diagnostic}"))
+}
+
+/// Start the redirect-safe Keeper client with the original login and any explicit run ID.
+pub fn lease_cli(run_id: Option<&str>) -> Command {
+    let mut command = Command::new("plangraph");
+    command.args(["keeper-policy", "client", "--"]);
+    if let Some(run_id) = run_id {
+        command.env("PG_CLAIM_RUN_ID", run_id);
+    } else {
+        command.env_remove("PG_CLAIM_RUN_ID");
+    }
     if let Some(python) =
         std::env::var_os("PG_KEEPER_PYTHON").or_else(|| std::env::var_os("PG_SPAWND_PYTHON"))
     {

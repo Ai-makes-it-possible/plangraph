@@ -36,7 +36,7 @@ pub(crate) struct Guard {
     // On: released after watcher joins. Off/shadow deliberately have no owner lock.
     _owner: Option<LockGuard>,
     _owner_projection: Option<crate::run_owner_client::Poller>,
-    #[cfg(target_os = "linux")]
+    #[cfg(unix)]
     _claim_watch: Option<crate::native_writer_host::ClaimWatch>,
 }
 impl Guard {
@@ -49,7 +49,7 @@ impl Guard {
             thread: None,
             _owner: None,
             _owner_projection: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(unix)]
             _claim_watch: None,
         }
     }
@@ -69,7 +69,7 @@ impl Guard {
     pub(crate) fn start_watchers(&mut self, root: &Path) {
         self.start_watcher();
         self._owner_projection = crate::run_owner_client::Poller::start(root);
-        #[cfg(target_os = "linux")]
+        #[cfg(unix)]
         {
             self._claim_watch = crate::native_writer_host::ClaimWatch::start(root);
         }

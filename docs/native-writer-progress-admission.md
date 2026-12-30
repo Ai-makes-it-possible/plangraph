@@ -206,9 +206,12 @@ counts as unanswered as well.
 - A launcher that acquired a legacy claim passes `claim_epochs` (key to epoch) on the
   card, or releases the claim first. Its claim is used and never released here.
 - A key added to a run by a scope addition starts on the launch parent's claim while
-  the parent holds it; that claim is never released here.
-- A claim is used again only while its lease runs. A resume gives its own lapsed claim
-  back and claims anew; a lapsed claim of a launcher or parent refuses like any other.
+  the parent holds it. A run-bound claim must name the recorded parent run. The
+  child leaves that claim with the parent. A forwarded launch without verified local
+  parent ancestry is refused when it tries to add an item on a run-bound parent claim.
+- An ordinary writer reuses a claim only while its lease runs. It gives its own
+  lapsed claim back and claims anew on resume. A lapsed launcher or parent claim
+  refuses the launch.
 - A failed launch or a run that ends releases the claims the guard took. A stopped
   native writer keeps them for its resume (`lane-claim.json` beside the run record).
   A crashed launch leaves them to the lease, and so does a fleet launch whose command
@@ -217,11 +220,18 @@ counts as unanswered as well.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
+- Ordinary writers using the spawner login send their own run ID with claim,
+  heartbeat, and release. Fleet launches use the same run ID for their claim and
+  their lifecycle record. The lease client refuses redirects. A run ID protects
+  against mistakes between runs of one login. A hostile run using the same login
+  can present another run's ID.
+- Before pushing, a native ordinary writer checks its saved run-bound epochs in
+  live Keeper. The watcher reports any missing, expired, or replaced lease.
 - Batch claims that the launcher takes itself require an l1 or worker login, or the
   spawner login when the Keeper setting `spawner_claims_enabled` is on. The batch
   watcher renews and returns spawner claims using the acquiring run ID from the
-  admission. A resumed batch can acquire a fresh epoch after the previous lease
-  was returned or reaped.
+  admission. A resumed batch verifies its saved admission. After a lease ends,
+  acquiring a new epoch requires a fresh launch.
 Local admission and round-progress fixtures use an explicit local-only policy.
 The lane-admission CLI and MCP fixtures use isolated checkouts with a pinned
 `origin/main`, as does the return-plan test that checks admission before and

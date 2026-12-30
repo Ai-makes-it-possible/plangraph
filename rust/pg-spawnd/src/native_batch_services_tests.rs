@@ -516,7 +516,6 @@ fn batch_renewal_checks_the_live_run_in_review() {
 fn a_saved_held_claim_is_renewed_through_the_keeper_heartbeat() {
     let dir = tempfile::tempdir().unwrap();
     let services = fixture(dir.path());
-    fs::remove_file(dir.path().join("plangraph")).unwrap();
     write_private_executable(dir.path().join("pg"), format!(
         "#!/bin/sh\n         test -z \"$PG_CLAIM_RUN_ID\" || exit 91\n         case \"$1\" in\n         heartbeat-batch) printf '%s\\n' '{{\"results\":[{{\"key\":\"demo:ONE\",\"epoch\":17,\"lease_until\":\"{LEASE}\"}}]}}';;\n         release) printf '%s\\n' '{{\"key\":\"demo:ONE\"}}';;\n         *) exit 99;;\n         esac\n",
     ));

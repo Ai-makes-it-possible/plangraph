@@ -15,14 +15,14 @@ use chrono::{DateTime, Utc};
 use pg_worker_core::run::{record::valid_run_id, record_io::atomic_write_private};
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
     sync::Arc,
 };
 
 /// The claims a run took, beside its record: its resume uses them again.
-const FILE: &str = "lane-claim.json";
+pub const FILE: &str = "lane-claim.json";
 
 /// The Keeper requests of the guard.
 pub enum Verb<'a> {
@@ -46,10 +46,12 @@ pub struct Held {
     /// Keys a scope addition admitted on the claim of the launch parent, by that principal:
     /// used while it holds them, never released here.
     pub parent: BTreeMap<String, String>,
+    /// The recorded launch parent's run, independent of the run being started.
+    pub parent_run_id: Option<String>,
 }
 
 /// Whether `show` is a claim whose lease still runs. A lease that cannot be read has lapsed.
-pub(crate) fn leased(show: &Value) -> bool {
+pub fn leased(show: &Value) -> bool {
     show["state"] == "claimed"
         && show["lease_until"]
             .as_str()
@@ -71,11 +73,21 @@ pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<
     }
 }
 
+/// Check the current holder and any persisted run binding for a scope grant.
+pub fn parent_holds(show: &Value, principal: &str, run_id: Option<&str>) -> Result<bool, String> {
+    if show["state"] != "claimed" || show["claimed_by"] != principal {
+        return Ok(false);
+    }
+    check_claim_binding(show, run_id)?;
+    Ok(true)
+}
+
 /// The claims one start releases when it is dropped.
 #[derive(Default)]
 pub struct Claims {
     call: Option<Call>,
     held: BTreeMap<String, u64>,
+    bound: BTreeSet<String>,
     file: Option<PathBuf>,
     /// A writer may be running: a drop leaves the claims to their lease.
     started: bool,
@@ -229,13 +241,17 @@ pub fn take(
         let presented = held.presented.get(key);
         if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if presented.is_some() {
+            let same_epoch = show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch);
+            if presented.is_some() || same_epoch {
                 check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
             }
-            if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
+            if same_epoch {
                 if leased(&show) {
                     if own.is_some() {
                         claims.held.insert(key.clone(), *epoch);
+                        if show.get("claim_run_id").is_some() {
+                            claims.bound.insert(key.clone());
+                        }
                     }
                     continue;
                 }
@@ -248,7 +264,9 @@ pub fn take(
         }
         if let Some(parent) = held.parent.get(key) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if leased(&show) && show["claimed_by"] == parent.as_str() {
+            if leased(&show)
+                && parent_holds(&show, parent, held.parent_run_id.as_deref()).map_err(unknown)?
+            {
                 continue;
             }
         }
@@ -257,6 +275,9 @@ pub fn take(
             let epoch = answer["epoch"].as_u64().filter(|epoch| *epoch > 0);
             let epoch = epoch.ok_or_else(|| unknown("claim answer has no epoch".into()))?;
             claims.held.insert(key.clone(), epoch);
+            if answer["run_id"].is_string() {
+                claims.bound.insert(key.clone());
+            }
             continue;
         };
         let message = answer["msg"].as_str().unwrap_or_default();
@@ -321,6 +342,7 @@ pub fn for_run(
             .and_then(|value| presented(&value).ok())
             .unwrap_or_default(),
         parent,
+        parent_run_id: record["keeper_parent_run_id"].as_str().map(str::to_owned),
     };
     let reason = card["lane_override_reason"]
         .as_str()
@@ -335,6 +357,10 @@ pub fn for_run(
         atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
             .map_err(|error| format!("lane claim could not be saved: {error}"))?;
         claims.file = Some(file);
+    }
+    if !claims.bound.is_empty() || record.get("keeper_run_claims").is_some() {
+        record["keeper_run_claims"] = json!(!claims.bound.is_empty());
+        record["keeper_run_claim_keys"] = json!(claims.bound);
     }
     Ok(claims)
 }

@@ -4,6 +4,11 @@ Freshness admission checks every worker checkout HEAD, including review/judge an
 
 Only completed implement parents can start fixer continuations; review and judge findings never create implement children. Implement continuations retain both freshness checks.
 
+A native launch records the local parent run when it can verify the caller's
+supervisor. Typed scope additions use that launch identity for run-bound claims.
+Ordinary native writers using the spawner login send their run ID when claiming,
+renewing, and returning their own Keeper epochs.
+
 Detached split-writer admission waits for every local child and preserves each refusal in the writers envelope; the CLI prints per-writer reasons and exits nonzero if any writer is refused.
 
 An admission timeout cancels every worker started by that request, including already-admitted split siblings, and persists failure; runs that existed before the request keep running.

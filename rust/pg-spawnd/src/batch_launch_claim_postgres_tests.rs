@@ -17,9 +17,12 @@ const EXE: &str = "PG_LEASE_FIXTURE_EXE";
 const OTHER_RUN: &str = "run-second";
 const ITEM: &str = "demo:ONE";
 
-/// A fresh l1 registration can use its working pg client in either Keeper mode.
+#[path = "batch_lease_http_regression_tests.rs"]
+mod http_regressions;
+
+/// A fresh l1 registration keeps its legacy request body in either Keeper mode.
 #[test]
-fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
+fn l1_batch_claim_uses_legacy_body_with_either_keeper_setting() {
     for enabled in [false, true] {
         let root = tempfile::tempdir().unwrap();
         let path = root.path();
@@ -28,7 +31,6 @@ fn l1_batch_claim_uses_legacy_client_with_either_keeper_setting() {
         write_keeper_fixtures(&tools);
         item(&tools, "fixture-holder", 7, LEASE);
         fs::write(tools.join("item"), r#"{"work_exists":{"lanes":[]}}"#).unwrap();
-        write_private_executable(tools.join("plangraph"), "#!/bin/sh\nexit 91\n");
         let mut environment = crate::test_python::command();
         configure_client(path, &mut environment);
         environment
@@ -91,22 +93,32 @@ fn batch_lease_commands_keep_the_run_after_restart() {
     );
 }
 
-/// Capture the actual HTTP bodies across independent registration and maintenance processes.
-#[test]
-fn batch_lease_requests_keep_the_run_after_restart() {
+/// Capture the Keeper writes from a single lifecycle or independent batch phases.
+fn recorded_lease_requests(
+    fail_first_identity: bool,
+    redirect: Option<(u16, String)>,
+    run: impl FnOnce(&Path, &Command, &str),
+) -> Vec<(String, Value)> {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind batch lease HTTP fixture");
     let url = format!("http://{}", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
-    let keeper = std::thread::spawn(move || capture_requests(listener));
+    let keeper =
+        std::thread::spawn(move || capture_requests(listener, fail_first_identity, redirect));
     let fixture = tempfile::tempdir().unwrap();
     let runtime = seed_client(
         fixture.path(),
         "fixture-token",
         &crate::test_python::command(),
     );
-    run_batch(fixture.path(), &runtime, &url);
+    run(fixture.path(), &runtime, &url);
+    keeper.join().unwrap()
+}
+
+/// Capture the actual HTTP bodies across independent registration and maintenance processes.
+#[test]
+fn batch_lease_requests_keep_the_run_after_restart() {
     assert_eq!(
-        keeper.join().unwrap(),
+        recorded_lease_requests(false, None, run_batch),
         [
             ("claim_batch".into(), json!({"keys":[ITEM],"run_id":RUN})),
             (
@@ -116,6 +128,23 @@ fn batch_lease_requests_keep_the_run_after_restart() {
             ("release".into(), json!({"key":ITEM,"epoch":7,"run_id":RUN})),
         ]
     );
+}
+
+/// The single writer uses the same Keeper client and keeps its ID through renewal and return.
+#[test]
+fn scope_claim_single_lease_requests_keep_the_run() {
+    let claim = json!({"key":ITEM,"run_id":RUN});
+    let epoch = json!({"key":ITEM,"epoch":7,"run_id":RUN});
+    let expected = [
+        ("claim", claim),
+        ("heartbeat", epoch.clone()),
+        ("release", epoch),
+    ];
+    let actual = recorded_lease_requests(false, None, |root, runtime, url| {
+        let _repo = seed_batch(root);
+        run_phase(root, runtime, url, "single");
+    });
+    assert_eq!(actual, expected.map(|(verb, body)| (verb.into(), body)));
 }
 
 /// Verify the same spawner's client against the enabled native PostgreSQL Keeper.
@@ -329,6 +358,22 @@ fn lease_fixture_child() {
     let saved_card: Value =
         serde_json::from_slice(&fs::read(root.join("card.json")).unwrap()).unwrap();
     match phase.as_str() {
+        "retry-identity" => {
+            use pg_spawnd::lane_claim::Verb;
+            let call = pg_spawnd::lane_keeper::login(Some(RUN)).unwrap();
+            assert_eq!(call(Verb::Release(ITEM, 7)).unwrap()["key"], ITEM);
+        }
+        "single" => {
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            let mut record = json!({"run_id":RUN,"run_kind":"native-codex","status":"running"});
+            crate::native_writer_host::commands::mark_process(&mut record);
+            let card = json!({"lane_admitted":true,"item_keys":[ITEM]});
+            let claims =
+                crate::native_writer_host::commands::claim_run(&path, &card, &mut record).unwrap();
+            fs::write(&path, record.to_string()).unwrap();
+            crate::native_writer_host::claim_watch::maintain_single_claim(RUN, &path).unwrap();
+            claims.release();
+        }
         "claim" => {
             register(&state, &saved_card, PROMPT, RUN).unwrap();
         }
@@ -630,12 +675,18 @@ fn execute(command: &mut Command) -> std::process::Output {
 }
 
 /// Record lease writes and answer the production client's registration and watcher requests.
-fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
+fn capture_requests(
+    listener: TcpListener,
+    mut fail_first_identity: bool,
+    redirect: Option<(u16, String)>,
+) -> Vec<(String, Value)> {
     let until = Instant::now() + Duration::from_secs(35);
     let mut writes = Vec::new();
     let grant = json!({"key":ITEM,"epoch":7,"state":"claimed","claimed_by":"fixture-holder","claim_run_id":RUN,
         "lease_until":LEASE,"updated_at":"r1","work_exists":{"lanes":[]}});
-    while writes.len() < 3 {
+    let mut lease = grant.clone();
+    lease["run_id"] = json!(RUN);
+    loop {
         let stream = match listener.accept() {
             Ok((stream, _)) => stream,
             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -653,17 +704,23 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             .unwrap()
             .strip_prefix("/v1/")
             .unwrap();
+        if let Some((status, location)) = redirect.as_ref().filter(|_| request.method == "POST") {
+            writes.push((verb.into(), serde_json::from_slice(&request.body).unwrap()));
+            write!(stream, "HTTP/1.1 {status} Redirect\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            break;
+        }
         let response = match verb {
+            "whoami" if std::mem::take(&mut fail_first_identity) => {
+                stream.write_all(b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+                continue;
+            }
             "health" => json!({"claim_preflight_s":5}),
             "show" if writes.is_empty() => json!({"work_exists":{"lanes":[]}}),
             "show" => grant.clone(),
             "whoami" => json!({"name":"fixture-holder","role":"spawner"}),
             "snapshot" => json!({"items":[grant]}),
-            "claim_batch" | "heartbeat_batch" => {
-                let mut claim = grant.clone();
-                claim["run_id"] = json!(RUN);
-                json!({"results":[claim]})
-            }
+            "claim" | "heartbeat" => lease.clone(),
+            "claim_batch" | "heartbeat_batch" => json!({"results":[lease]}),
             "release" => json!({"key":ITEM,"state":"open"}),
             _ => panic!("unexpected fixture request {verb}"),
         }
@@ -672,6 +729,9 @@ fn capture_requests(listener: TcpListener) -> Vec<(String, Value)> {
             writes.push((verb.into(), serde_json::from_slice(&request.body).unwrap()));
         }
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}", response.len()).unwrap();
+        if verb == "release" {
+            break;
+        }
     }
     writes
 }

@@ -189,21 +189,13 @@ impl Services {
         provider_command(path, &self.repo_dir, &self.tool_path)
     }
 
-    /// Keep the configured login and select the native client for run-bound writes.
-    fn keeper_command(&self, verb: &str, run_bound: bool) -> Command {
-        let mut command = if run_bound {
-            let mut command = pg_spawnd::lane_keeper::lease_cli(&self.run_id);
-            command
-                .current_dir(&self.repo_dir)
-                .env("PATH", &self.tool_path)
-                .env_remove("GH_REPO");
-            command
-        } else {
-            let mut command = self.command(Path::new("pg"));
-            command.env_remove("PG_CLAIM_RUN_ID");
-            command
-        };
+    /// Use the redirect-safe native client for every batch lease write.
+    fn keeper_write(&self, verb: &str, run_bound: bool) -> Command {
+        let mut command = pg_spawnd::lane_keeper::lease_cli(run_bound.then_some(&self.run_id));
         command
+            .current_dir(&self.repo_dir)
+            .env("PATH", &self.tool_path)
+            .env_remove("GH_REPO")
             .args([verb, "--json"])
             .env_remove("PG_IDEMPOTENCY_KEY")
             .env_remove("PG_EPOCH");
@@ -212,7 +204,13 @@ impl Services {
 
     /// Use the existing Keeper CLI for reads and identity checks.
     fn keeper(&self, verb: &str) -> Command {
-        self.keeper_command(verb, false)
+        let mut command = self.command(Path::new("pg"));
+        command
+            .args([verb, "--json"])
+            .env_remove("PG_CLAIM_RUN_ID")
+            .env_remove("PG_IDEMPOTENCY_KEY")
+            .env_remove("PG_EPOCH");
+        command
     }
 
     /// Read an ordinary standalone checkpoint without reviving an unwatched spawner lease.
@@ -318,7 +316,7 @@ impl Services {
     ) -> Result<ClaimAnswer, String> {
         // Keeper fingerprints the full body. Replay a pending pre-upgrade request as saved.
         let run_bound = request.starts_with(RUN_BOUND_REQUEST);
-        let mut command = self.keeper_command("claim-batch", run_bound);
+        let mut command = self.keeper_write("claim-batch", run_bound);
         command.args(items).env("PG_IDEMPOTENCY_KEY", request);
         let timeout = if deadline.is_some() { 45 } else { 120 };
         let (code, answer) = invoke_keeper(command, timeout, deadline, "claim-batch")
@@ -411,7 +409,7 @@ impl Services {
 
     /// Return one fenced epoch and confirm a release that did not report success.
     pub(super) fn release(&self, grant: &Grant, deadline: Option<Instant>) -> Result<(), String> {
-        let mut command = self.keeper_command("release", grant.run_bound);
+        let mut command = self.keeper_write("release", grant.run_bound);
         command
             .arg(&grant.key)
             .env("PG_EPOCH", grant.epoch.to_string());
@@ -506,7 +504,7 @@ impl Services {
         if grants.iter().any(|grant| grant.run_bound != run_bound) {
             return Err("saved claims do not use the same lease transport".into());
         }
-        let mut command = self.keeper_command("heartbeat-batch", run_bound);
+        let mut command = self.keeper_write("heartbeat-batch", run_bound);
         for grant in grants {
             command.args(["--claim", &grant.key, &grant.epoch.to_string()]);
         }
