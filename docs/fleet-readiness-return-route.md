@@ -16,6 +16,11 @@ route. A controller with local transport needs an explicit usable SSH target.
 When the controller is unavailable the collector reports the reason and leaves
 readiness and disk headroom unavailable.
 
+Two configured fully qualified endpoints can share a first DNS label across
+different domains. Exact local addresses and registered aliases still identify
+the local endpoint. When a route uses a short name, the collector also checks
+its qualified forms against the registry.
+
 On the selected controller the filename uses the measured worker's canonical
 ID. The report must name that exact ID, carry the sweep's original timestamp,
 and contain a valid readiness verdict. Registry aliases select routes. The

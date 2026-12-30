@@ -16,7 +16,7 @@ use serde::{de::IgnoredAny, Deserialize};
 use serde_json::Value;
 use std::{
     io,
-    net::{Ipv4Addr, Ipv6Addr},
+    net::IpAddr,
     path::Path,
     process::Command,
     time::{Duration, Instant},
@@ -156,9 +156,26 @@ fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::R
         .ok_or_else(|| io::Error::other("no SSH route"))?;
     let endpoint = ssh_endpoint(&route);
     let local_target = local.ssh_target.as_deref().map(ssh_endpoint);
-    let names = registry_names(registry);
-    let same_endpoint = same_host(endpoint, &local.id, &names)
-        || local_target.is_some_and(|target| same_host(endpoint, target, &names));
+    let endpoint_ip = endpoint.parse::<IpAddr>();
+    let label_collision = local_target
+        .filter(|target| endpoint_ip.is_err() && target.parse::<IpAddr>().is_err())
+        .and_then(|target| endpoint.split_once('.').zip(target.split_once('.')))
+        .is_some_and(|((label, domain), (other_label, other_domain))| {
+            label.eq_ignore_ascii_case(other_label)
+                && !domain.eq_ignore_ascii_case(other_domain)
+                && [domain, other_domain]
+                    .into_iter()
+                    .all(|name| !name.starts_with('.') && !name.contains(".."))
+        });
+    let same_endpoint = if label_collision {
+        std::iter::once(&local.id)
+            .chain(&local.aliases)
+            .any(|name| endpoint.eq_ignore_ascii_case(name.trim_end_matches('.')))
+    } else {
+        let names = registry_names(registry);
+        same_host(endpoint, &local.id, &names)
+            || local_target.is_some_and(|target| same_host(endpoint, target, &names))
+    };
     let different_account = local
         .ssh_target
         .as_deref()
@@ -167,19 +184,11 @@ fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::R
         .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
     let different_guest = matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b))
             if !a.eq_ignore_ascii_case(b) || different_account);
-    let loopback = endpoint
-        .split('.')
-        .next()
-        .is_some_and(|label| label.eq_ignore_ascii_case("localhost"))
-        || endpoint
-            .parse::<Ipv4Addr>()
-            .is_ok_and(|ip| ip.is_loopback() || ip.is_unspecified())
-        || endpoint.parse::<Ipv6Addr>().is_ok_and(|ip| {
-            ip.is_loopback()
-                || ip.is_unspecified()
-                || ip
-                    .to_ipv4_mapped()
-                    .is_some_and(|ip| ip.is_loopback() || ip.is_unspecified())
+    let label = endpoint.split('.').next().unwrap_or_default();
+    let loopback = label.eq_ignore_ascii_case("localhost")
+        || endpoint_ip.is_ok_and(|ip| {
+            let ip = ip.to_canonical();
+            ip.is_loopback() || ip.is_unspecified()
         });
     if loopback || (same_endpoint && !different_guest) {
         return Err(io::Error::other("refusing self SSH"));

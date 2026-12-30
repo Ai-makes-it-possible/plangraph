@@ -179,6 +179,62 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     assert!(HostRegistry::from_json_str(&ambiguous.to_string()).is_err());
 }
 
+/// Read readiness from a distinct qualified controller while preserving local-route refusals.
+#[test]
+fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
+    let state = tempfile::tempdir().unwrap();
+    let home = state.path();
+    let mut local = entry(home, "fern", "ssh");
+    local["ssh_target"] = json!("fern.site-a.example.invalid");
+    local["aliases"] = json!(["fern-alias", "fern.site-c.example.invalid"]);
+    let mut peer = entry(home, "cedar", "ssh");
+    peer["env"]["PG_HOST_ROLES"] = json!("keeper");
+    let checked = DateTime::from_timestamp(1400, 123_456_789).unwrap();
+    let now = DateTime::from_timestamp(1600, 0).unwrap();
+
+    let mapped = |ip: std::net::Ipv4Addr| format!("[{}]", ip.to_ipv6_mapped());
+    let local_address = mapped(std::net::Ipv4Addr::LOCALHOST);
+    let unspecified = mapped(std::net::Ipv4Addr::UNSPECIFIED);
+    for (target, remote) in [
+        ("fixture@FERN.site-b.example.invalid.", true),
+        ("fixture@FERN.site-a.example.invalid.", false),
+        ("fixture@FERN.site-c.example.invalid.", false),
+        ("fern", false),
+        ("fern..site-b.example.invalid.", false),
+        ("FERN-ALIAS.site-b.example.invalid.", false),
+        ("localhost.site-b.example.invalid.", false),
+        ("127.0.0.1", false),
+        (local_address.as_str(), false),
+        (unspecified.as_str(), false),
+    ] {
+        peer["ssh_target"] = json!(target);
+        let registry = registry(&[local.clone(), peer.clone()]);
+        let result = readiness_with(
+            home,
+            &registry,
+            registry.self_host(),
+            || now,
+            |controller, relative| {
+                assert!(remote, "{target} reached the controller read");
+                assert_eq!(controller.ssh_route().as_deref(), Some(target));
+                assert_eq!(relative, ".local/state/plangraph/host-ready/fern.json");
+                Ok(serde_json::to_vec(&report("fern", checked)).unwrap())
+            },
+        );
+        if remote {
+            let ready = result.unwrap();
+            assert_eq!(ready.checked_at, Duration::new(1400, 123_456_789));
+            assert_eq!(ready.reading.work_free_bytes, Some(2 << 30));
+        } else {
+            assert_eq!(
+                result.unwrap_err(),
+                "local: missing host-ready report; controller: refusing self SSH",
+                "{target}"
+            );
+        }
+    }
+}
+
 /// Compare the endpoint, distribution and explicit Windows account for controller SSH.
 #[test]
 fn distinct_wsl_guests_can_share_a_windows_endpoint() {
