@@ -1,6 +1,7 @@
 //! Feeder readback of the existing native spawner placement decision.
 use super::{Env, Policy, Run};
 use crate::feeder::{by_current_name, host_id, known_names, names_of, KnownNames};
+use chrono::{DateTime, Utc};
 use pg_worker_core::{
     admission::{self, Request},
     host_probe::CpuHeadroom,
@@ -14,14 +15,28 @@ use std::{
     path::Path,
 };
 
-/// Scope the collected shared writer readings to the configured fleet.
+/// Read placement for an early-return tick. The caller's seconds are tick metadata.
 pub(super) fn read(
     home: &Path,
     env: &Env,
-    now: i64,
+    _tick_now: i64,
     runs: Option<&[Run]>,
     policy: &Policy,
 ) -> Value {
+    read_current(home, env, runs, policy)
+}
+
+/// Read the full wall clock at placement evaluation.
+fn placement_time() -> DateTime<Utc> {
+    #[cfg(test)]
+    if let Some(now) = tests::CLOCK.get() {
+        return now;
+    }
+    Utc::now()
+}
+
+/// Scope the collected shared writer readings to the configured fleet.
+pub(super) fn read_current(home: &Path, env: &Env, runs: Option<&[Run]>, policy: &Policy) -> Value {
     let path = pg_worker_core::fleet_collect::state_path(home, |key| {
         env.get(key).map(|value| value.as_str().into())
     });
@@ -34,10 +49,9 @@ pub(super) fn read(
             .filter(|host| host.roles.contains(&Role::Implement))
     });
     let sample = || -> Option<Value> {
-        let request = admission::shadow::read(&path, "implement", now.try_into().ok()?, || {
-            registry.clone()
-        })
-        .ok()??;
+        let request =
+            admission::shadow::read_for_feeder(&path, || registry.clone(), placement_time)
+                .ok()??;
         evaluate(&request, runs, policy).ok()
     };
     let mut record = sample().unwrap_or_else(|| {
@@ -56,13 +70,6 @@ pub(super) fn read(
                 names.retain(|name| !name.is_empty() && !name.contains(['/', '\\', ':']));
                 names.sort();
                 names.dedup();
-                let checked = |row: &Value| {
-                    let at =
-                        chrono::DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
-                    admission::host_ready_age(now.try_into().ok()?, at.timestamp().try_into().ok()?)
-                        .ok()
-                        .map(|()| at)
-                };
                 let ready = names
                     .iter()
                     .filter_map(|name| {
@@ -79,9 +86,12 @@ pub(super) fn read(
                             .as_ref()
                             == Some(&id)
                     })
-                    .filter_map(|row| Some((checked(&row)?, row)))
-                    .max_by_key(|(at, _)| *at)
-                    .map(|(_, row)| row);
+                    .filter_map(|row| {
+                        let at = DateTime::parse_from_rfc3339(row["checked_at"].as_str()?).ok()?;
+                        (at.timestamp() >= 0 && at.timestamp_subsec_nanos() < 1_000_000_000)
+                            .then_some((at, row))
+                    })
+                    .collect::<Vec<_>>();
                 let series: Vec<_> = names
                     .iter()
                     .filter_map(|name| {
@@ -90,13 +100,24 @@ pub(super) fn read(
                     })
                     .flatten()
                     .collect();
+                let now = placement_time();
+                let ready = ready
+                    .into_iter()
+                    .filter(|(at, _)| *at <= now)
+                    .max_by_key(|(at, _)| *at)
+                    .map(|(_, row)| row)
+                    .filter(|row| {
+                        row["host"].as_str().is_some_and(|name| {
+                            admission::check_host_ready(row, name, now, None).is_ok()
+                        })
+                    });
                 let sample = series
                     .iter()
                     .filter(|row| host_id(&row.host, known) == id)
                     .max_by_key(|row| row.ts)
                     .filter(|row| {
                         row.reachable
-                            && u64::try_from(now)
+                            && u64::try_from(now.timestamp())
                                 .is_ok_and(|now| admission::reading_age(now, row.ts).is_ok())
                     });
                 let load = sample
@@ -344,10 +365,11 @@ fn placement_selects_the_newest_fractional_readiness_sample() {
             let at = chrono::DateTime::from_timestamp(1_000, nanos)
                 .unwrap()
                 .to_rfc3339();
-            let row = json!({"host":name,"checked_at":at,"mem_available_mb":free,
+            let row = json!({"host":name,"checked_at":at,"ok":true,"mem_available_mb":free,
                 "cargo_build":{"free_bytes":free}});
             std::fs::write(ready.join(format!("{name}.json")), row.to_string()).unwrap();
         }
+        tests::CLOCK.set(Some(DateTime::from_timestamp(1_001, 0).unwrap()));
         let record = read(home.path(), &Env::new(), 1_001, None, &Policy::default());
         let row = &record["candidates"][id];
         assert_eq!(row["free_memory_mb"], 10, "{newer}: {record}");
