@@ -46,18 +46,22 @@ There is no LLM in scheduling. Claims never update priority.
 
 On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
 enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
-The feeder takes the first item of the ordinary native proposal after checking
-its Keeper revision, prerequisites, registered wish, card risk tags and canonical
-landed spec packet. It seals the item key, epoch and revision, a digest of the three packet files, and the
+The feeder checks the ordinary native proposals and their roster members in
+order within the tick budget. A missing Keeper card holds that item with
+`item_card_missing`. The first eligible item must have current Keeper and
+prerequisite evidence, a registered wish, readable card risk tags and a landed
+spec packet. The feeder seals the item key, epoch and revision, a digest of the
+three packet files, and the
 `origin/main` commit that supplies the packet and writer instructions. The record
 also seals the repository, effective fetch and push addresses, CI and landing
 commands, complete writer card and brief, writer cap, run kind and one-hour
 validity window.
 
-Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
-to absolute executable paths for the scheduled process. An unavailable command
-reports `pick_batch_provider_unavailable`. Login data in any effective origin
-address reports `touches_secrets`. The origin must meet the native batch runner's
+The feeder seals configured absolute paths from `PLANGRAPH_BATCH_CI_CLASS_COMMAND`
+and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND` when present. The native batch runner
+checks the providers when it uses a card. Plain SSH origins may use Git's
+`git` account. Credential-bearing effective addresses report `touches_secrets`.
+The origin must meet the native batch runner's
 repository rules. The store checks the stop file and trial setting at replacement
 and accepts observations in the order their reads began. Ticks using supplied
 facts leave the shared pick store alone.
@@ -69,6 +73,10 @@ inspection and makes no launch or claim from that record. A torn, unreadable or
 modified record appears as `pick_state_error` alongside the ordinary proposal.
 A tick without a selection withdraws the waiting pick and exposes its
 `trial_reason` on the tick and on readback.
+
+The shared booking validator binds a sealed singleton card to its exact run
+and report path and requires one matching start journal entry. The validator
+is preparatory work for hand-start dispatch.
 
 ## Activity boundaries
 
