@@ -1,1 +1,1 @@
-rust/worker-core/src/run/chain_record_pick/receipt_fixture.rs -> docs/spawner/PICK-RECEIPT-A2.md
+rust/worker-core/src/run/chain_record_pick/receipt_fixture.rs -> docs/spawner/pick-receipt-checks.md
