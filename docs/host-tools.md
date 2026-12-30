@@ -25,10 +25,8 @@ vendored descriptor compiler. Verify the Dell worker build with its shared targe
 
 Standalone `plangraph-cli` and `pg-spawnd` builds preserve JSON object order in part-credit generations so the outbox can check stored digests before replay.
 The standalone `keeper_storage_schema` test target uses the same compiled binary for local and PostgreSQL CI runs.
-`plangraph-cli` enables gzip decoding in `ureq` for snapshot reads and uses `flate2`
-to encode [Keeper snapshot responses](keeper-snapshot-staleness.md).
-The [feeder's landed-packet check](writer-feeder.md) uses the same locked
-Tree-sitter Markdown grammar as `pg-ctx`.
+`plangraph-cli` uses `ureq` to decode gzip snapshots and `flate2` to encode [Keeper responses](keeper-snapshot-staleness.md).
+The [feeder](writer-feeder.md) and `pg-ctx` use the same locked Tree-sitter Markdown grammar.
 
 Build `pg-disk-hygiene` with `cd rust && cargo build -p pg-worker-core --bin
 pg-disk-hygiene --bin pg-process-cwds --release`, using the environment's shared `CARGO_TARGET_DIR`.
