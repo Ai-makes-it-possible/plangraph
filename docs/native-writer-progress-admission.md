@@ -215,6 +215,7 @@ counts as unanswered as well.
   succeeded, unless its background job's stop was acknowledged. That holds even when the
   launcher cannot print that command's output.
 - A refused `writer-resume` leaves the run's `cwd` as it was.
+  The [resume ownership cases](operations/WRITER-RESUME-OWNERSHIP-REGRESSIONS.md) cover refusal and claim release.
 - `plangraph claim-heartbeat` renews claims that have a live run
   ([claim heartbeat](keeper-operations.md#claim-heartbeat)).
 - Batch claims that the launcher takes itself require an l1 or worker login, or the

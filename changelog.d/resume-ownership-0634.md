@@ -1,0 +1,1 @@
+- Exercise cooperative writer-resume lease ownership at the stop boundary with a scripted Keeper and the supervisor CLI.
