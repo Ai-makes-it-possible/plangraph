@@ -349,6 +349,53 @@ fn a_hung_first_scheduled_attempt_blocks_at_the_bound() {
 }
 
 #[test]
+fn non_push_first_attempt_keeps_a_full_tip_pending_after_the_original_bound() {
+    let started = 150;
+    let progress = started + T - 1;
+    let age_bound = started + T;
+    for event in ["workflow_dispatch", "repository_dispatch"] {
+        let mut first = attempt(
+            1,
+            "in_progress",
+            None,
+            started,
+            "hosted",
+            vec![job("rust", "failure")],
+        );
+        first.completion_times = vec![progress];
+        let mut runs = [green_run(1, "push"), run(2, event, vec![first])];
+
+        assert_eq!(state(&runs, age_bound - 1), State::Green, "{event}");
+        let pending = state(&runs, age_bound);
+        assert_eq!(pending, State::Pending, "{event}");
+        assert_eq!(admit(&pending, None), Err("main_pending"));
+        assert_eq!(
+            admit(&pending, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending")
+        );
+        assert_eq!(state(&runs, progress + T - 1), State::Pending, "{event}");
+        assert!(matches!(state(&runs, progress + T), State::Red { blocking }
+            if blocking[0].run == 2 && blocking[0].attempt == 1 && blocking[0].stalled));
+
+        runs[1].refname = "fixture-other-ref".into();
+        assert_eq!(state(&runs, age_bound), State::Green, "{event}");
+        runs[1].refname = "main".into();
+        let attempt = &mut runs[1].attempts[0];
+        attempt.status = "completed".into();
+        attempt.conclusion = Some("failure".into());
+        attempt.concluded = age_bound + 1;
+        assert!(
+            matches!(state(&runs, age_bound + 1), State::Red { blocking }
+            if blocking[0].run == 2 && !blocking[0].stalled)
+        );
+        let attempt = &mut runs[1].attempts[0];
+        attempt.conclusion = Some("success".into());
+        attempt.jobs = green_jobs("hosted");
+        assert_eq!(admit(&state(&runs, age_bound + 1), None), Ok(()));
+    }
+}
+
+#[test]
 fn scheduled_attempt_one_blocks_full_and_fast_admission_after_the_original_bound() {
     let started = 150;
     let progress = started + T;

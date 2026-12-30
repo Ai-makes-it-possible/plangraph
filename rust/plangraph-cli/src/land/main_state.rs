@@ -464,14 +464,15 @@ pub fn evaluate_for(
     }
 }
 
-/// A first scheduled attempt can stay neutral until it reaches the original start-age bound.
-fn unfinished_attempt(run: &Run, now: i64, t: i64, include_first: bool) -> bool {
+/// An unfinished attempt holds the tip at the original start-age bound, or earlier when required.
+fn unfinished_attempt(run: &Run, now: i64, t: i64, include_young_first: bool) -> bool {
     run.attempts
         .iter()
         .max_by_key(|attempt| attempt.number)
         .is_some_and(|latest| {
-            let baseline_due = run.event == "schedule" && now.saturating_sub(latest.started) >= t;
-            (include_first || latest.number > 1 || baseline_due) && !done(latest, now, t)
+            let reached_start_bound = now.saturating_sub(latest.started) >= t;
+            (include_young_first || latest.number > 1 || reached_start_bound)
+                && !done(latest, now, t)
         })
 }
 
