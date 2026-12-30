@@ -1,0 +1,21 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/host_tools.rs	write	yes	E1	Expose an offline catalog audit command (changed)
+rust/pg-spawnd/src/host_tools/model_catalog.rs	write	yes	E1	New served model inventory parser and comparison (new, at most 400 lines)
+docs-map.d/838dfbb475a6ea8a099be381065974a15696fb58b79fd7b147d6fec9c7bec67e.map	write	yes	E1	New source mapping (new, one fragment)
+rust/pg-spawnd/tests/opencode_catalog.rs	write	yes	E1	Add exact inventory fixture to the existing model diagnostic test (changed)
+docs/SPAWNER.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-LEG-CATALOG-STALE-IDS.toml	write	yes	E1	Declare the behavior and link its docs (new)
+changelog.d/LE-LEG-CATALOG-STALE-IDS.md	write	yes	E1	Record the operator-visible change (new)
+rust/pg-spawnd/src/spawn.rs	write	yes	E2	Apply shared snapshot filtering before dispatch (changed)
+rust/pg-spawnd/src/placement.rs	write	yes	E2	Use identical filtering for checkout and native routes (changed)
+rust/pg-spawnd/src/launch_tests.rs	write	yes	E2	Exercise route-skip-before-spawn (changed)
+rust/plangraph-cli/src/oversight/checks/mod.rs	write	yes	E1	Register the hourly Keeper findings integration (changed)
+rust/plangraph-cli/src/oversight/checks/model_catalog.rs	write	yes	E1	Collect inventory and publish findings (new)
+deploy/systemd/pg-oversight.timer	write	yes	E1	Preserve or wire authorized hourly cadence (changed if needed)
+deploy/systemd/README.md	write	yes	E1	Document rollout and diagnostics (changed)
+lessons/catalogue.jsonl	read	yes	E1	Base entry point or shared contract
+rust/pg-spawnd/src/state.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/pg-spawnd/src/adapter.rs	read	yes	E1	Base and fetched-main caller or contract
+rust/pg-spawnd/src/leg_ref.rs	write	yes	E1 E2	Expose an active-only verified catalog projection and preserve reference lookup
+src/plangraph/spawner/cli.py	read	yes	E1	Caller or validation contract
+src/plangraph/routing_support/resolver.py	read	yes	E1	Caller or validation contract
