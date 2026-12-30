@@ -105,9 +105,11 @@ Use existing absolute directories or paths starting with `~/`. The
 `must_not_grow` list contains the mount paths whose contents must not grow.
 The [work places component](setup-components.md#work-places) validates the
 declaration before general setup starts repairs. An unreadable site file or
-malformed work-place declaration stops setup. General apply reads the site
-and consumer settings again after other repairs. Setup revalidates pending
-assignments under the settings lock and reports the current consumer overrides.
+malformed top-level work-place declaration stops setup. A nested
+`work_places` key in an unrelated table does not select the component.
+General apply reads the site and consumer settings again after other repairs.
+Setup revalidates pending assignments under the settings lock and reports the
+current consumer overrides.
 Setup compares the shared file bytes with its snapshot just before replacement
 and stops if it detects a change. A writer holding the same settings lock
 serializes with setup. An editor that saves without the lock can still write

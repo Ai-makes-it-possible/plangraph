@@ -12,3 +12,5 @@ Preserve concurrent edits to shared work-place settings at publication
 and report consumer overrides found during the locked recheck.
 Validate operator checkout roots before adding defaults and use effective
 and proposed cleaner roots when checking Cargo output paths.
+Recognize malformed top-level work-place keys before general setup repairs,
+while preserving the fallback for unrelated malformed tables.

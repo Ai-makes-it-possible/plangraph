@@ -1,5 +1,7 @@
 //! Setup's view of the settings read by the shipped units and interactive builds.
 use super::{paths::same_directory, read_optional, KEYS, SWEEP_ROOTS};
+#[path = "setup_work_places_site_keys.rs"]
+mod site_keys;
 use crate::{
     deploy_manifest::scan::environment_files,
     site::config::{self, expand, WorkPlaces},
@@ -356,30 +358,7 @@ pub(super) fn site_places(home: &Path, selected: bool) -> Result<Option<WorkPlac
             Some(value) => value.try_into().map(Some).map_err(|_| ()),
             None => defaults(),
         },
-        Err(_) if !selected && !text.lines().any(declares_work_places) => Ok(None),
+        Err(_) if !selected && !site_keys::declares_work_places(&text) => Ok(None),
         Err(_) => Err(()),
     }
-}
-
-/// Recognize a work-place declaration when another line prevents parsing the whole document.
-fn declares_work_places(line: &str) -> bool {
-    let work_places = |text: &str| {
-        text.parse::<toml::Table>()
-            .is_ok_and(|table| table.contains_key("work_places"))
-    };
-    if let Some(header) = line.trim_start().strip_prefix('[') {
-        let name = header
-            .trim_start_matches('[')
-            .split(['#', ']'])
-            .next()
-            .unwrap_or("")
-            .trim();
-        return work_places(&format!("[{name}]"))
-            || matches!(name, "\"work_places" | "'work_places")
-            || name
-                .strip_prefix("work_places")
-                .is_some_and(|rest| rest.starts_with([' ', '\t', '.']));
-    }
-    line.split_once('=')
-        .is_some_and(|(key, _)| work_places(&format!("{key}=0")))
 }

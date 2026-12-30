@@ -75,7 +75,9 @@ directories](site-config.md#work-places). The report names the computer, the
 setting, and any missing directory, disallowed drive, or operator override.
 The component is available on Linux, including WSL. General setup includes it
 when the site file declares work places. An unreadable site file or malformed
-work-place declaration stops general setup before it makes other repairs.
+top-level work-place declaration stops general setup before it makes other
+repairs. A `work_places` key inside an unrelated table does not select this
+component.
 
 Full setup rechecks work places after completing the other repairs. A
 configured host-sync service must name its release build target in

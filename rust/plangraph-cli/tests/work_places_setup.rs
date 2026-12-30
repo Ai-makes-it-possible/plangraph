@@ -2,6 +2,8 @@
 
 #[path = "../src/setup_work_places_test_fixture.rs"]
 mod fixture;
+#[path = "../src/setup_work_places_site_tests.rs"]
+mod site_tests;
 use fixture::{check_rows, refused, result, Fixture};
 use plangraph_cli::env;
 use std::{fs, path::Path, process::Command};
@@ -362,38 +364,4 @@ fn hand_writer_root_cannot_enclose_managed_worktrees() {
             .env("PG_WORKTREES", fixture.writers.join("plangraph/worktrees")),
         "managed-worktree-overlap",
     );
-}
-
-/// Validate recognizable work-place declarations before full setup proposes repairs.
-#[test]
-fn general_setup_refuses_unreadable_site_and_broken_header() {
-    let fixture = Fixture::new();
-    fixture.registry(serde_json::json!({}));
-    let site = fixture.home.path().join("site.toml");
-    let run = || result(&mut fixture.cli(&["setup", "apply", "--dry-run"]));
-    fs::remove_file(&site).unwrap();
-    let absent = run();
-    check_rows(&absent.1, "rust-build");
-    fs::write(&site, "[unrelated]\nvalue = [\n").unwrap();
-    assert_eq!(run(), absent);
-    let assert_invalid = || {
-        let (code, rows) = run();
-        assert_eq!(code, 1, "{rows}");
-        check_rows(&rows, "invalid-site-config");
-        assert!(!rows.contains("rust-build"), "{rows}");
-    };
-    fs::remove_file(&site).unwrap();
-    fs::create_dir(&site).unwrap();
-    assert_invalid();
-    fs::remove_dir(&site).unwrap();
-    for broken in [
-        "[work_places",
-        "[\"work_places",
-        "['work_places",
-        "[work_places]\nbuild_root = [",
-        "work_places.build_root = [",
-    ] {
-        fs::write(&site, broken).unwrap();
-        assert_invalid();
-    }
 }
