@@ -36,7 +36,7 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
             .value(&format!("actions/runs/{run}/attempts/{latest}"))?;
         Ok((latest, info["status"] == "completed"))
     }
-    /// Refresh the jobs first so the last read can detect a completed or replaced attempt.
+    /// Recheck run identity between progress samples and finish with a fresh job inventory.
     fn still_stalled(&mut self, run: u64, number: u32, bound_t: i64) -> Result<bool> {
         let attempt = GhSource::attempt(self.gh, run, number)?;
         let latest = self.gh.value(&format!("actions/runs/{run}"))?;
@@ -44,9 +44,14 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
             .as_u64()
             .ok_or("run without attempt")?;
         let status = latest["status"].as_str().ok_or("run without status")?;
-        Ok(latest_number == u64::from(number)
-            && status != "completed"
-            && stalled(&attempt, system_now(), bound_t))
+        if latest_number != u64::from(number)
+            || status == "completed"
+            || !stalled(&attempt, system_now(), bound_t)
+        {
+            return Ok(false);
+        }
+        let attempt = GhSource::attempt(self.gh, run, number)?;
+        Ok(stalled(&attempt, system_now(), bound_t))
     }
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {
         let latest = self.attempts(run).ok()?.0;

@@ -142,10 +142,12 @@ The recovery table, one action per ref at a time, with a budget persisted per ru
 Main admission and CI Watch measure inactivity from the latest valid job or step
 completion in that attempt, using the attempt start when there is no such completion.
 They ignore missing, invalid, future and pre-attempt completion times. T is twice the
-median duration of the last 20 green push runs, with a 30-minute minimum. Before
-reserving a cancellation, CI Watch refreshes the jobs and checks that the attempt
-is still the latest unfinished attempt and has reached T of inactivity. A failed
-refresh defers cancellation.
+median duration of the last 20 green push runs, with a 30-minute minimum. A
+progressing rerun keeps an otherwise green main pending. Before reserving a
+cancellation, CI Watch checks that the attempt is still the latest unfinished
+attempt and samples its jobs again after reading the workflow. Before reserving a
+rerun, it checks that the blocking attempt is still the latest completed attempt.
+A failed refresh defers the request.
 
 Each request is reserved in the state file before it is sent and reconciled by reading the run's attempts;
 after 10 minutes without a new attempt it stays recorded as unresolved, is never sent again, routing is

@@ -242,6 +242,32 @@ fn cancelled_or_missing_job_runs_get_one_full_rerun_and_a_second_spends_the_budg
     assert!(alert.detail.contains("run 6 attempt 2"));
 }
 
+/// An active or superseded attempt cannot cause another rerun or consume its budget.
+#[test]
+fn recovery_waits_when_an_older_failure_has_a_newer_active_attempt() {
+    let mut fx = Fake::default();
+    let mut state = FreezeState::default();
+    let a = red(
+        vec![blocking(
+            7,
+            1,
+            vec![Failure::Workflow { attempt: 1 }],
+            false,
+        )],
+        100,
+    );
+    for latest in [(2, false), (2, true), (1, false)] {
+        fx.attempts.insert(7, latest);
+        run_step(&mut state, &a, &mut fx);
+        assert!(fx.requests.is_empty());
+        assert!(state.budgets.is_empty());
+        assert!(state.pending.is_none());
+    }
+    fx.attempts.insert(7, (1, true));
+    run_step(&mut state, &a, &mut fx);
+    assert_eq!(fx.requests, vec![(7, Kind::RerunAll)]);
+}
+
 #[test]
 fn a_hung_attempt_is_cancelled_then_rerun_once_and_a_second_hang_spends_the_budget() {
     let mut fx = Fake::default();
@@ -312,6 +338,7 @@ fn a_request_github_refuses_stays_red_and_alerts_routing_with_the_ref_released()
         ..Fake::default()
     };
     fx.diagnosis.insert(5, flake_diag());
+    fx.attempts.insert(5, (1, true));
     let mut state = FreezeState::default();
     run_step(
         &mut state,

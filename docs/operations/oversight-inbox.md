@@ -38,9 +38,13 @@ copies of the same finding contribute once.
 
 An audited registry edit can assign a check's `owner_role` and `owner_item`
 together. The item uses a `project:item` key. Delivery subscriptions in
-`to` are independent of ownership. When the always-failing detector has
-opened an incident, the inbox shows that incident's Keeper item. Fields
-without an assignment appear as `unassigned`.
+`to` are independent of ownership. The fleet inbox uses the registry of
+the host that emitted the finding. Missing registry metadata leaves the
+finding visible and displays `unavailable`. A confirmed empty assignment
+appears as `unassigned`. The always-failing check verifies that a recorded
+incident owner is still open before the runner uses its key as current
+ownership. An acknowledgment leaves that ownership available to other
+open findings for the same cause.
 
 Use `plangraph oversight ack ID --item KEY` to link a finding to the item
 tracking its fix. This acknowledges the named finding, including when it
@@ -58,9 +62,10 @@ seconds and while the last complete red sample is fresh. The first red
 sample starts at zero. Consecutive complete red samples must be at most
 one check period plus one runner tick apart, and each interval earns at
 most one period. Green, incomplete or failed observations, longer gaps,
-period changes and clock reversal break coverage. Forced reads add no
-coverage. Resolve a candidate through an audited registry edit that assigns
-ownership or removes the check.
+period changes, a scheduled pass observing a disabled check, and clock
+reversal break coverage. Forced reads add no coverage and clear stale
+coverage when they no longer confirm red. Resolve a candidate through an
+audited registry edit that assigns ownership or removes the check.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through

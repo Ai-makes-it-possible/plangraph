@@ -450,6 +450,16 @@ pub fn step(
                         out.push(format!("cancel deferred: {}: {reason}", describe(b)));
                         continue;
                     }
+                } else {
+                    let deferred = match fx.attempts(b.run) {
+                        Ok((number, true)) if number == b.attempt => None,
+                        Ok(_) => Some("attempt changed or is still running".into()),
+                        Err(error) => Some(error),
+                    };
+                    if let Some(reason) = deferred {
+                        out.push(format!("rerun deferred: {}: {reason}", describe(b)));
+                        continue;
+                    }
                 }
                 let entry = state.budgets.entry(b.run).or_default();
                 match kind {

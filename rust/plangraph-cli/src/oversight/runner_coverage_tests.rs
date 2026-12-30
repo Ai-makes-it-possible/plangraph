@@ -1,0 +1,231 @@
+use super::{
+    refresh_incident_ownership, run_checks, CheckState, RedCoverage, Runtime, INCIDENT_OWNERS,
+};
+use crate::oversight::{
+    checks::{self, Observation},
+    clock::FakeClock,
+    config::{Config, RUNNER_PERIOD},
+    finding::{Severity, Signal},
+    inbox::{read_json, write_json, Store},
+    inbox_tests::{fixture_config, OWNER},
+    probe_fake::FakeProbe,
+};
+use serde_json::{json, Value};
+use std::{fs, sync::Arc, time::Duration};
+
+/// Run a scheduled or forced health check with a fixture response.
+fn run_health(
+    store: &Store,
+    config: Config,
+    now: i64,
+    body: Option<&str>,
+    forced: Option<&str>,
+) -> Value {
+    let mut probe = FakeProbe::default();
+    if let Some(body) = body {
+        probe
+            .http
+            .insert("v1/health".into(), body.as_bytes().into());
+    }
+    let runtime = Arc::new(Runtime {
+        config,
+        env: Default::default(),
+        home: store.root.clone(),
+        host: "fixture".into(),
+        roles: ["keeper".into()].into(),
+        probe: Arc::new(probe),
+    });
+    serde_json::to_value(
+        run_checks(
+            &FakeClock(now),
+            runtime,
+            store,
+            forced,
+            Duration::from_secs(1),
+        )
+        .unwrap(),
+    )
+    .unwrap()
+}
+
+/// Credit only covered scheduled time, including after restart and legacy checkpoints.
+#[test]
+fn only_covered_unowned_red_checks_are_deletion_candidates() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(home.path());
+    let check = "keeper.health";
+    let period = 3600;
+    let run = |config, now, body, forced| run_health(&store, config, now, body, forced);
+    let run_unowned = |now, body, forced| {
+        run(
+            fixture_config(check, period, "").unwrap(),
+            now,
+            body,
+            forced,
+        )
+    };
+    let red = Some(r#"{"status":"failed"}"#);
+    let beat = period + RUNNER_PERIOD;
+    let start = 1000;
+    let checkpoint = store.root.join("state/keeper.health.json");
+    let coverage = || read_json::<Value>(&checkpoint).unwrap().unwrap()["red_coverage"].clone();
+    for hour in 0..24 {
+        let report = run_unowned(start + hour * beat, red, None);
+        assert_eq!(report["checked"], 1);
+        assert!(report["deletion_candidates"].is_null());
+        assert_eq!(coverage()["covered_seconds"], hour * period);
+    }
+    let threshold = start + 24 * beat;
+    let report = run_unowned(threshold, red, None);
+    let candidate = json!([{"check": check, "last_red": threshold, "covered_seconds": 86_400}]);
+    assert_eq!(report["deletion_candidates"], candidate);
+    let ledger = fs::read_to_string(store.root.join("runs.jsonl")).unwrap();
+    let last: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
+    assert_eq!(last["deletion_candidates"], candidate);
+
+    let owned = run(
+        fixture_config(check, period, OWNER).unwrap(),
+        threshold + 1,
+        red,
+        None,
+    );
+    assert_eq!(owned["checked"], 0);
+    assert!(owned["deletion_candidates"].is_null());
+    let mut stopped_config = fixture_config(check, period, "").unwrap();
+    stopped_config.check.clear();
+    assert!(run(stopped_config, threshold + 2, red, None)["deletion_candidates"].is_null());
+
+    let forced = run_unowned(threshold + period, red, Some(check));
+    assert!(forced["deletion_candidates"].is_null());
+    assert_eq!(coverage()["last_red"], threshold);
+    assert_eq!(
+        run_unowned(threshold + beat, red, None)["deletion_candidates"],
+        candidate
+    );
+    assert!(run_unowned(threshold + beat + 1, red, None)["deletion_candidates"].is_null());
+    let late = threshold + 2 * period;
+    run_unowned(late, red, None);
+    assert_eq!(coverage()["covered_seconds"], 0);
+
+    let mut at = late;
+    for result in [
+        None,
+        Some(r#"{"status":"ok","schema_version":0}"#),
+        Some(r#"{"status":"ok"}"#),
+    ] {
+        at += period;
+        run_unowned(at, red, None);
+        assert_eq!(coverage()["covered_seconds"], period);
+        at += period;
+        run_unowned(at, result, None);
+        assert!(coverage().is_null());
+        at += period;
+        run_unowned(at, red, None);
+        assert_eq!(coverage()["covered_seconds"], 0);
+    }
+
+    run_unowned(at - 1, red, None);
+    assert_eq!(coverage()["covered_seconds"], 0);
+    run_unowned(at + period, red, None);
+    assert_eq!(coverage()["covered_seconds"], period);
+    let longer = fixture_config(check, 2 * period, "").unwrap();
+    assert_eq!(run(longer, at + period + 1, red, None)["checked"], 0);
+    assert!(coverage().is_null());
+    let mut legacy = read_json::<Value>(&checkpoint).unwrap().unwrap();
+    legacy.as_object_mut().unwrap().remove("red_coverage");
+    write_json(&checkpoint, &legacy).unwrap();
+    run_unowned(at + 2 * period, red, None);
+    assert_eq!(coverage()["covered_seconds"], 0);
+    run_unowned(at + 3 * period, red, None);
+    assert_eq!(coverage()["covered_seconds"], period);
+    run_unowned(at + 4 * period, red, Some(check));
+    run_unowned(at + 4 * period - 1, red, None);
+    assert_eq!(coverage()["covered_seconds"], 0);
+}
+
+/// A disabled interval and a forced green sample both invalidate an otherwise fresh red checkpoint.
+#[test]
+fn disabling_or_forcing_green_breaks_mature_red_coverage() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::new(home.path());
+    let check = "keeper.health";
+    let period = 3600;
+    let at = 100_000;
+    let path = store.root.join("state/keeper.health.json");
+    let enabled = || fixture_config(check, period, "").unwrap();
+    let red = Some(r#"{"status":"failed"}"#);
+    for (config, forced) in [
+        (fixture_config(check, 0, "").unwrap(), None),
+        (enabled(), Some(check)),
+    ] {
+        write_json(&path, &json!({
+            "last_run": at, "blind": 0, "data": null,
+            "red_coverage": {"last_red": at, "period": period, "covered_seconds": 86400, "unowned": true}
+        })).unwrap();
+        assert!(
+            run_health(&store, config, at + 1, Some(r#"{"status":"ok"}"#), forced)
+                ["deletion_candidates"]
+                .is_null()
+        );
+        let saved: Value = read_json(&path).unwrap().unwrap();
+        assert!(saved["red_coverage"].is_null());
+        let early = run_health(&store, enabled(), at + 2, red, None);
+        assert_eq!(early["checked"], 0);
+        assert!(early["deletion_candidates"].is_null());
+        run_health(&store, enabled(), at + period + 1, red, None);
+        let resampled: Value = read_json(&path).unwrap().unwrap();
+        assert_eq!(resampled["red_coverage"]["covered_seconds"], 0);
+    }
+}
+
+/// Keep the historical key, but only a verified open item can suppress a candidate.
+#[test]
+fn a_closed_incident_is_history_and_no_longer_owns_red_coverage() {
+    let id = checks::always_failing::ID;
+    let config = fixture_config(id, 3600, "").unwrap();
+    let check = &config.check[0];
+    let mut signal = Signal::new("fixture", Severity::Warn, "fixture failure");
+    signal.evidence = json!({"item": "fixture:OLD"});
+    let mut observation = Observation {
+        signals: vec![signal],
+        data: Value::Null,
+        complete: true,
+        blind: None,
+    };
+    assert_eq!(RedCoverage::qualifies(check, &observation), None);
+
+    let mut probe = FakeProbe::default();
+    let prior = RedCoverage {
+        last_red: 86_400,
+        period: 3600,
+        covered_seconds: 86_400,
+        unowned: false,
+    };
+    for (state, owner) in [("open", json!("fixture:OLD")), ("done", Value::Null)] {
+        probe.http.insert(
+            INCIDENT_OWNERS.into(),
+            json!({"items": [{"key":"fixture:OLD", "state":state}]})
+                .to_string()
+                .into_bytes(),
+        );
+        refresh_incident_ownership(&probe, id, &mut observation);
+        assert_eq!(observation.signals[0].evidence["item"], "fixture:OLD");
+        assert_eq!(observation.signals[0].evidence["current_item"], owner);
+        let checkpoint = CheckState {
+            red_coverage: RedCoverage::observe(Some(&prior), check, 90_000, &observation),
+            ..CheckState::default()
+        };
+        assert_eq!(
+            checkpoint.deletion_candidate(check, 90_000).is_some(),
+            state == "done"
+        );
+    }
+
+    observation.signals[0].evidence = json!({"item": "fixture:OLD"});
+    refresh_incident_ownership(&FakeProbe::default(), id, &mut observation);
+    assert_eq!(
+        observation.blind.as_deref(),
+        Some("current incident ownership unavailable")
+    );
+    assert!(RedCoverage::observe(Some(&prior), check, 90_000, &observation).is_none());
+}

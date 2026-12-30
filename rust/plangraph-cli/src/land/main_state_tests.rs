@@ -110,6 +110,55 @@ fn state(runs: &[Run], now: i64) -> State {
     evaluate(&matrix(), runs, 0, now, T)
 }
 
+/// A full push's successful first attempt cannot admit landing while a rerun still has work.
+#[test]
+fn a_progressing_rerun_keeps_a_full_main_tip_pending_after_a_green_push() {
+    let mut push = green_run(7, "push");
+    let began = 1_000;
+    let finished_job = began + T + 60;
+    let mut rerun = attempt(
+        2,
+        "in_progress",
+        None,
+        began,
+        "hosted",
+        vec![job("rust", "failure")],
+    );
+    rerun.completion_times = vec![finished_job];
+    let mut schedule = green_run(8, "schedule");
+    schedule.attempts.push(rerun.clone());
+    push.attempts.push(rerun);
+    let now = finished_job + 1;
+    let verdict = state(std::slice::from_ref(&push), now);
+    assert_eq!(verdict, State::Pending);
+    assert_eq!(admit(&verdict, None), Err("main_pending"));
+    assert_eq!(
+        admit(&verdict, Some("EXCEPTION:main-red-fix")),
+        Err("main_pending")
+    );
+    assert!(
+        matches!(state(std::slice::from_ref(&push), finished_job + T),
+        State::Red { blocking } if blocking[0].attempt == 2 && blocking[0].stalled)
+    );
+
+    let rerun = push.attempts.last_mut().unwrap();
+    rerun.status = "completed".into();
+    rerun.conclusion = Some("failure".into());
+    rerun.concluded = now;
+    assert!(matches!(state(std::slice::from_ref(&push), now),
+        State::Red { blocking } if blocking[0].attempt == 2 && !blocking[0].stalled));
+    let rerun = push.attempts.last_mut().unwrap();
+    rerun.conclusion = Some("success".into());
+    rerun.jobs = green_jobs("hosted");
+    assert_eq!(
+        state(&[push.clone(), schedule.clone()], now),
+        State::Pending
+    );
+    schedule.refname = "fixture-other-ref".into();
+    assert_eq!(state(&[push.clone(), schedule], now), State::Green);
+    assert_eq!(state(&[push], now), State::Green);
+}
+
 /// Main admission uses the same inactivity boundary as the stalled verdict.
 #[test]
 fn stall_age_resets_only_on_valid_attempt_progress() {

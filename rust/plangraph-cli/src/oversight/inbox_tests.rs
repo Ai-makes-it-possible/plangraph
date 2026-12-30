@@ -1,9 +1,9 @@
 use super::clock::{timestamp, Clock, FakeClock};
-use super::collect::{cached_target, collect, Target};
-use super::config::{Config, RUNNER_PERIOD};
+use super::collect::{collect, Target};
+use super::config::Config;
 use super::finding::{Finding, Severity, Signal, State};
-use super::inbox::{read_json, write_json, Inbox, Reading, Store, FLOOD_LIMIT};
-use serde_json::{json, Value};
+use super::inbox::{write_json, Inbox, Reading, Store, FLOOD_LIMIT};
+use serde_json::json;
 use std::fs;
 use std::path::Path;
 
@@ -201,12 +201,12 @@ fn store_finding(root: &Path, row: &Finding) {
     }
 }
 
-const OWNER: &str = r#"
+pub(super) const OWNER: &str = r#"
 owner_role = "routing"
 owner_item = "fixture:FIX-CHECK"
 "#;
 
-fn fixture_config(check: &str, period: i64, ownership: &str) -> Result<Config, String> {
+pub(super) fn fixture_config(check: &str, period: i64, ownership: &str) -> Result<Config, String> {
     Config::parse(&format!(
         r#"
 [[check]]
@@ -230,7 +230,7 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     let mut old = cause_finding("fixture-a", "shared", 100, 2, &["overseer", "orchestrator"]);
     let mut newest = cause_finding("fixture-a", "shared", 200, 3, &["overseer"]);
     old.last_seen = newest.last_seen;
-    newest.evidence = json!({"item": "fixture:FIX-CAUSE"});
+    newest.evidence = json!({"item": "fixture:FIX-CAUSE", "current_item": "fixture:FIX-CAUSE"});
     let other_key = cause_finding("fixture-a", "other", 200, 10, &["overseer"]);
     let other_host = cause_finding("fixture-b", "shared", 300, 11, &["overseer"]);
     let mut cleared = cause_finding("fixture-a", "shared", 250, 7, &["overseer"]);
@@ -272,184 +272,127 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     for row in [&old, &newest] {
         store_finding(&remote.root, row);
     }
-    let targets = [Target {
-        id: "fixture-a".into(),
-        aliases: Vec::new(),
-        route: None,
-        wsl: None,
-    }];
+    let targets = || {
+        [Target {
+            id: "fixture-a".into(),
+            aliases: Vec::new(),
+            route: None,
+            wsl: None,
+        }]
+    };
+    let remote_config = fixture_config(
+        &old.check,
+        3600,
+        &OWNER
+            .replace("routing", "orchestrator")
+            .replace("FIX-CHECK", "REMOTE-CHECK"),
+    )
+    .unwrap();
     let fetch = |_: &Target, role: &str| {
         let remote = remote.read()?;
-        let raw = serde_json::to_string(&remote.list(role, 400)).unwrap();
+        let rows: Vec<_> = remote
+            .list(role, 400)
+            .into_iter()
+            .cloned()
+            .map(|mut row| {
+                super::record_registry_owner(&mut row, Some(&remote_config));
+                row
+            })
+            .collect();
+        let raw = serde_json::to_string(&rows).unwrap();
         Ok(format!("RUNNER OK fixture-a 0s\n{raw}"))
     };
-    let reports = collect(&local, "overseer", 400, &targets, fetch).unwrap();
+    let reports = collect(&local, "overseer", 400, &targets(), fetch).unwrap();
     let inbox = local.read().unwrap();
     let rows = super::inbox_rows(&inbox, &reports, "overseer", 400);
     let raw: Vec<Finding> = serde_json::from_str(&serde_json::to_string(&rows).unwrap()).unwrap();
     assert_eq!(raw.len(), 5);
-    let lines = super::inbox_text(rows, &config, 400, true, false);
+    let ownership = super::InboxOwnership::new(Some(&config), &targets(), &reports);
+    let lines = super::inbox_text(rows, &ownership, 400, true, false);
     assert_eq!(lines.len(), 3, "{lines:#?}");
     let line = lines.iter().find(|line| line.contains(&newest.id)).unwrap();
     assert!(
-        line.contains("count=5") && line.contains("owner=routing item=fixture:FIX-CAUSE"),
+        line.contains("count=5") && line.contains("owner=orchestrator item=fixture:FIX-CAUSE"),
         "{line}"
     );
     let id = line.split_whitespace().nth(2).unwrap();
     assert_eq!(id, newest.id);
-    let target = cached_target(&local, "overseer", id, &targets)
-        .unwrap()
+    let other = lines
+        .iter()
+        .find(|line| line.contains(&other_host.id))
         .unwrap();
-    assert_eq!(target.id, "fixture-a");
+    assert!(
+        other.contains("owner=routing item=fixture:FIX-CHECK"),
+        "{other}"
+    );
 
-    super::command(
-        home.path(),
-        &Default::default(),
-        &[
-            "ack".into(),
-            id.into(),
-            "--item".into(),
-            "fixture:ACK".into(),
-        ],
-        &FakeClock(400),
+    super::acknowledge(
+        &local,
+        400,
+        id,
+        &[("--item", "fixture:ACK")].into(),
+        || Ok(Vec::from(targets())),
+        |_, _| panic!("the collector already cached the exact constituent"),
+        |target, role, id, flags| {
+            assert_eq!(target.id, "fixture-a");
+            remote.edit(|inbox| inbox.ack(id, role, 400, flags.get("--item").copied(), None, None))
+        },
     )
     .unwrap();
-    let persisted = Store::new(&root).read().unwrap();
+    let persisted = remote.read().unwrap();
     let rows = persisted.list("overseer", 400);
     assert_eq!(rows.iter().filter(|row| row.ack.is_some()).count(), 1);
     assert_eq!(rows.iter().find(|row| row.ack.is_some()).unwrap().id, id);
-    let actionable = super::inbox_text(rows, &config, 400, true, true);
+    assert!(local
+        .read()
+        .unwrap()
+        .list("overseer", 400)
+        .iter()
+        .all(|row| row.ack.is_none()));
+    let reports = collect(&local, "overseer", 400, &targets(), fetch).unwrap();
+    let inbox = local.read().unwrap();
+    let ownership = super::InboxOwnership::new(Some(&config), &targets(), &reports);
+    let rows = super::inbox_rows(&inbox, &reports, "overseer", 400);
+    let actionable = super::inbox_text(rows, &ownership, 400, true, true);
     let line = actionable
         .iter()
         .find(|line| line.contains(&old.id))
         .unwrap();
     assert!(line.contains("count=2") && !line.contains(id), "{line}");
+    assert!(line.contains("item=fixture:FIX-CAUSE"), "{line}");
 
     let rows = super::inbox_rows(&inbox, &reports, "orchestrator", 400);
-    let lines = super::inbox_text(rows, &config, 400, true, false);
+    let lines = super::inbox_text(rows, &ownership, 400, true, false);
     assert_eq!(lines.len(), 1, "{lines:#?}");
-    assert!(lines[0].contains("owner=routing item=fixture:FIX-CHECK"));
+    assert!(lines[0].contains("owner=orchestrator item=fixture:REMOTE-CHECK"));
 }
 
+/// Registry failures leave stored findings visible in both human views.
 #[test]
-fn only_covered_unowned_red_checks_are_deletion_candidates() {
-    use super::probe_fake::FakeProbe;
-    use super::runner::{run_checks, Runtime};
-    use std::sync::Arc;
-    use std::time::Duration;
-
+fn inbox_and_digest_keep_findings_when_ownership_registry_is_unreadable() {
     let home = tempfile::tempdir().unwrap();
-    let store = Store::new(home.path());
-    let check = "keeper.health";
-    let period = 3600;
-    let run = |config, now, body: Option<&str>, forced| {
-        let mut probe = FakeProbe::default();
-        if let Some(body) = body {
-            probe
-                .http
-                .insert("v1/health".into(), body.as_bytes().into());
-        }
-        let runtime = Arc::new(Runtime {
-            config,
-            env: Default::default(),
-            home: home.path().into(),
-            host: "fixture".into(),
-            roles: ["keeper".into()].into(),
-            probe: Arc::new(probe),
-        });
-        let report = run_checks(
-            &FakeClock(now),
-            runtime,
-            &store,
-            forced,
-            Duration::from_secs(1),
+    let root = home.path().join(".local/state/plangraph/oversight");
+    let row = cause_finding("fixture", "signal", 100, 2, &["overseer"]);
+    store_finding(&root, &row);
+    let malformed = home.path().join("malformed.toml");
+    fs::write(&malformed, "check = [").unwrap();
+    for path in [home.path().join("absent.toml"), malformed] {
+        let process = (super::CHECKS_ENV.into(), path.to_str().unwrap().into());
+        let lines = super::open_inbox_with_env(
+            home.path(),
+            400,
+            &home.path().join("absent.env"),
+            Some(process.clone()),
         )
         .unwrap();
-        serde_json::to_value(report).unwrap()
-    };
-    let run_unowned = |now, body, forced| {
-        run(
-            fixture_config(check, period, "").unwrap(),
-            now,
-            body,
-            forced,
-        )
-    };
-    let red = Some(r#"{"status":"failed"}"#);
-    let beat = period + RUNNER_PERIOD;
-    let start = 1000;
-    let checkpoint = store.root.join("state/keeper.health.json");
-    let coverage = || read_json::<Value>(&checkpoint).unwrap().unwrap()["red_coverage"].clone();
-    for hour in 0..24 {
-        let report = run_unowned(start + hour * beat, red, None);
-        assert_eq!(report["checked"], 1);
-        assert!(report["deletion_candidates"].is_null());
-        assert_eq!(coverage()["covered_seconds"], hour * period);
+        assert!(lines
+            .iter()
+            .any(|line| line.contains(&row.id) && line.contains("owner=unavailable")));
+        let config = super::load_config(&[process].into()).ok();
+        let ownership = super::InboxOwnership::new(config.as_ref(), &[], &[]);
+        let text = super::inbox_text(vec![&row], &ownership, 400, true, false);
+        assert!(text
+            .iter()
+            .any(|line| line.contains(&row.id) && line.contains("owner=unavailable")));
     }
-    let threshold = start + 24 * beat;
-    let report = run_unowned(threshold, red, None);
-    let candidate = json!([{"check": check, "last_red": threshold, "covered_seconds": 86_400}]);
-    assert_eq!(report["deletion_candidates"], candidate);
-    let ledger = fs::read_to_string(store.root.join("runs.jsonl")).unwrap();
-    let last: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
-    assert_eq!(last["deletion_candidates"], candidate);
-
-    let owned = run(
-        fixture_config(check, period, OWNER).unwrap(),
-        threshold + 1,
-        red,
-        None,
-    );
-    assert_eq!(owned["checked"], 0);
-    assert!(owned["deletion_candidates"].is_null());
-    let mut stopped_config = fixture_config(check, period, "").unwrap();
-    stopped_config.check.clear();
-    assert!(run(stopped_config, threshold + 2, red, None)["deletion_candidates"].is_null());
-
-    let forced = run_unowned(threshold + period, red, Some(check));
-    assert!(forced["deletion_candidates"].is_null());
-    assert_eq!(coverage()["last_red"], threshold);
-    assert_eq!(
-        run_unowned(threshold + beat, red, None)["deletion_candidates"],
-        candidate
-    );
-    assert!(run_unowned(threshold + beat + 1, red, None)["deletion_candidates"].is_null());
-    let late = threshold + 2 * period;
-    run_unowned(late, red, None);
-    assert_eq!(coverage()["covered_seconds"], 0);
-
-    let mut at = late;
-    for result in [
-        None,
-        Some(r#"{"status":"ok","schema_version":0}"#),
-        Some(r#"{"status":"ok"}"#),
-    ] {
-        at += period;
-        run_unowned(at, red, None);
-        assert_eq!(coverage()["covered_seconds"], period);
-        at += period;
-        run_unowned(at, result, None);
-        assert!(coverage().is_null());
-        at += period;
-        run_unowned(at, red, None);
-        assert_eq!(coverage()["covered_seconds"], 0);
-    }
-
-    run_unowned(at - 1, red, None);
-    assert_eq!(coverage()["covered_seconds"], 0);
-    run_unowned(at + period, red, None);
-    assert_eq!(coverage()["covered_seconds"], period);
-    let longer = fixture_config(check, 2 * period, "").unwrap();
-    assert_eq!(run(longer, at + period + 1, red, None)["checked"], 0);
-    assert!(coverage().is_null());
-    let mut legacy = read_json::<Value>(&checkpoint).unwrap().unwrap();
-    legacy.as_object_mut().unwrap().remove("red_coverage");
-    write_json(&checkpoint, &legacy).unwrap();
-    run_unowned(at + 2 * period, red, None);
-    assert_eq!(coverage()["covered_seconds"], 0);
-    run_unowned(at + 3 * period, red, None);
-    assert_eq!(coverage()["covered_seconds"], period);
-    run_unowned(at + 4 * period, red, Some(check));
-    run_unowned(at + 4 * period - 1, red, None);
-    assert_eq!(coverage()["covered_seconds"], 0);
 }

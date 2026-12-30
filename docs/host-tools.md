@@ -565,6 +565,7 @@ names each undelivered alert with the exit code of
 
 The keeper runs oversight every minute. The [inbox guide](operations/oversight-inbox.md) covers schedules,
 fleet collection, cause rollups, individual acknowledgements, deletion candidates and the failed-unit baseline.
+The fleet inbox uses each reporting host’s registry for ownership. Findings stay visible if that lookup fails.
 For `plangraph-keeper.service`, `timer.noisy` reads errors from every journal line. The guide also covers
 `units.service-failed` (one line per failed manifest unit) and `keeper.waiting`, which replaced the Python oversight-check unit.
 [`sessions.waiting`](operations/oversight-inbox.md#sessions-waiting) reports a project that stands still. A failed

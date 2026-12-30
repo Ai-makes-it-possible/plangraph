@@ -2,7 +2,10 @@ use super::checks::{self, Context, Observation};
 use super::clock::{timestamp, Clock};
 use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{one_line, Finding, Severity, Signal};
-use super::inbox::{incident_item, private_dirs, read_json, write_json, Reading, Store};
+use super::inbox::{
+    incident_history, incident_owner, private_dirs, read_json, write_json, IncidentOwner, Reading,
+    Store,
+};
 use super::probe::Probe;
 use super::schedule::is_due;
 use crate::atomic;
@@ -15,7 +18,56 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
+#[path = "runner_coverage_tests.rs"]
+mod coverage_tests;
+
 const DELETION_COVERAGE_SECONDS: i64 = 86_400;
+const INCIDENT_OWNERS: &str = "v1/snapshot?fmt=json&open=1&fields=state&blocks=items";
+
+/// Verify historical incident keys against one bounded view of open Keeper items.
+fn refresh_incident_ownership(probe: &dyn Probe, check: &str, observation: &mut Observation) {
+    if observation.blind.is_some()
+        || !observation
+            .signals
+            .iter()
+            .any(|signal| incident_history(check, &signal.evidence).is_some())
+    {
+        return;
+    }
+    #[derive(Deserialize)]
+    struct Item {
+        key: String,
+        state: String,
+    }
+    #[derive(Deserialize)]
+    struct Snapshot {
+        items: Vec<Item>,
+    }
+    let items = probe
+        .keeper_view(INCIDENT_OWNERS, Duration::from_secs(5))
+        .ok()
+        .and_then(|body| serde_json::from_slice::<Snapshot>(&body).ok());
+    let Some(items) = items else {
+        observation.blind = Some("current incident ownership unavailable".into());
+        return;
+    };
+    let open: BTreeSet<_> = items
+        .items
+        .iter()
+        .filter(|item| !matches!(item.state.as_str(), "done" | "cancelled"))
+        .map(|item| item.key.as_str())
+        .collect();
+    for signal in &mut observation.signals {
+        if let Some(key) = incident_history(check, &signal.evidence) {
+            signal.evidence["current_item"] = if open.contains(key) {
+                json!(key)
+            } else {
+                Value::Null
+            };
+        }
+    }
+}
 
 #[derive(Default, Deserialize, Serialize)]
 struct CheckState {
@@ -41,12 +93,8 @@ impl RedCoverage {
             .then_some(elapsed)
     }
 
-    fn observe(
-        previous: Option<&Self>,
-        check: &Check,
-        now: i64,
-        observation: &Observation,
-    ) -> Option<Self> {
+    /// Return whether a complete red observation has no current incident owner.
+    fn qualifies(check: &Check, observation: &Observation) -> Option<bool> {
         if !observation.complete || observation.blind.is_some() {
             return None;
         }
@@ -58,6 +106,26 @@ impl RedCoverage {
         if !has_red {
             return None;
         }
+        observation
+            .signals
+            .iter()
+            .try_fold(true, |unowned, signal| {
+                match incident_owner(&check.id, &signal.evidence) {
+                    Some(IncidentOwner::Unavailable) => None,
+                    Some(IncidentOwner::Current(_)) => Some(false),
+                    _ => Some(unowned),
+                }
+            })
+    }
+
+    /// Credit the interval between qualifying scheduled red samples.
+    fn observe(
+        previous: Option<&Self>,
+        check: &Check,
+        now: i64,
+        observation: &Observation,
+    ) -> Option<Self> {
+        let unowned = Self::qualifies(check, observation)?;
         let covered_seconds = previous
             .and_then(|prior| {
                 prior.elapsed(now, check.period).map(|elapsed| {
@@ -71,10 +139,7 @@ impl RedCoverage {
             last_red: now,
             period: check.period,
             covered_seconds,
-            unowned: observation
-                .signals
-                .iter()
-                .all(|signal| incident_item(&check.id, &signal.evidence).is_none()),
+            unowned,
         })
     }
 }
@@ -193,12 +258,20 @@ pub(super) fn run_checks(
     let heartbeat_age = heartbeat.at.map(|at| now.saturating_sub(at.timestamp()));
     let (sender, receiver) = mpsc::channel();
     for check in &runtime.config.check {
-        if check.period == 0
-            || !forced.map_or_else(|| check.applies(&runtime.roles), |id| id == check.id)
-        {
+        let path = store.root.join("state").join(format!("{}.json", check.id));
+        if check.period == 0 {
+            if forced.is_none() {
+                if let Some(mut state) = read_json::<CheckState>(&path)? {
+                    if state.red_coverage.take().is_some() {
+                        write_json(&path, &state)?;
+                    }
+                }
+            }
             continue;
         }
-        let path = store.root.join("state").join(format!("{}.json", check.id));
+        if !forced.map_or_else(|| check.applies(&runtime.roles), |id| id == check.id) {
+            continue;
+        }
         let mut state: CheckState = read_json(&path)?.unwrap_or_default();
         if forced.is_none() && !is_due(clock, check, state.last_run) {
             if state
@@ -230,7 +303,9 @@ pub(super) fn run_checks(
                 heartbeat_age,
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                checks::evaluate(&context)
+                let mut observation = checks::evaluate(&context)?;
+                refresh_incident_ownership(context.probe, &owns_check.id, &mut observation);
+                Ok(observation)
             }))
             .unwrap_or_else(|_| Err("evaluator panicked".into()));
             let _ = sender.send((owns_check.id, result));
@@ -344,20 +419,26 @@ pub(super) fn run_checks(
             if let Some(data) = new_state {
                 prior.data = data;
             }
+            let observation = result.and_then(|result| result.as_ref().ok());
             if forced.is_none() {
                 let previous = prior
                     .red_coverage
                     .as_ref()
                     .filter(|_| prior.last_run.is_none_or(|last| now >= last));
-                prior.red_coverage =
-                    result
-                        .and_then(|result| result.as_ref().ok())
-                        .and_then(|observation| {
-                            RedCoverage::observe(previous, check, now, observation)
-                        });
+                prior.red_coverage = observation.and_then(|observation| {
+                    RedCoverage::observe(previous, check, now, observation)
+                });
                 report
                     .deletion_candidates
                     .extend(prior.deletion_candidate(check, now));
+            } else if prior.red_coverage.as_ref().is_some_and(|coverage| {
+                coverage.elapsed(now, check.period).is_none()
+                    || prior.last_run.is_some_and(|last| now < last)
+                    || observation
+                        .and_then(|observation| RedCoverage::qualifies(check, observation))
+                        != Some(coverage.unowned)
+            }) {
+                prior.red_coverage = None;
             }
             heartbeat.checks.insert(
                 id.clone(),

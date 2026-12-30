@@ -443,8 +443,16 @@ pub fn evaluate_for(
     if !blocking.is_empty() {
         return State::Red { blocking };
     }
+    let unfinished = runs.iter().any(|run| {
+        run.attempts
+            .iter()
+            .max_by_key(|attempt| attempt.number)
+            .is_some_and(|latest| {
+                (run.event == "push" || latest.number > 1) && !done(latest, now, t)
+            })
+    });
     let push_done = push.is_some_and(|r| r.attempts.iter().any(|a| done(a, now, t)));
-    if push_done {
+    if push_done && !unfinished {
         State::Green
     } else {
         State::Pending

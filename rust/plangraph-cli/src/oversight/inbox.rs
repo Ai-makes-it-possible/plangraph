@@ -241,12 +241,8 @@ pub(super) fn visible(row: &Finding, open_only: bool, actionable: bool) -> bool 
     (!open_only || row.is_open()) && (!actionable || row.ack.is_none())
 }
 
-/// Coalesce source copies before applying display filters, then group the visible open causes.
-pub(super) fn cause_groups(
-    rows: Vec<&Finding>,
-    open_only: bool,
-    actionable: bool,
-) -> Vec<Vec<&Finding>> {
+/// Coalesce source copies and group open causes before applying the actionable filter.
+pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Finding>> {
     fn cause(row: &Finding) -> (&str, &str, &str) {
         (&row.check, &row.host, &row.key)
     }
@@ -269,7 +265,7 @@ pub(super) fn cause_groups(
     let mut groups: Vec<Vec<&Finding>> = Vec::new();
     for row in distinct
         .into_iter()
-        .filter(|row| visible(row, open_only, actionable))
+        .filter(|row| visible(row, open_only, false))
     {
         if row.is_open() {
             let index = *positions.entry(cause(row)).or_insert_with(|| {
@@ -284,14 +280,42 @@ pub(super) fn cause_groups(
     groups
 }
 
-/// The existing incident detector records the Keeper item on which it opened the incident.
-pub(super) fn incident_item<'a>(check: &str, evidence: &'a serde_json::Value) -> Option<&'a str> {
+/// The detector's historical incident key, which remains useful after ownership ends.
+pub(super) fn incident_history<'a>(
+    check: &str,
+    evidence: &'a serde_json::Value,
+) -> Option<&'a str> {
     if check != super::checks::always_failing::ID {
         return None;
     }
     evidence["item"]
         .as_str()
         .filter(|item| valid_item_key(item))
+}
+
+pub(super) enum IncidentOwner<'a> {
+    Unassigned,
+    Unavailable,
+    Current(&'a str),
+}
+
+/// Interpret the current ownership proof for a constituent that carries incident evidence.
+pub(super) fn incident_owner<'a>(
+    check: &str,
+    evidence: &'a serde_json::Value,
+) -> Option<IncidentOwner<'a>> {
+    if check != super::checks::always_failing::ID {
+        return None;
+    }
+    evidence.get("item")?;
+    let Some(history) = incident_history(check, evidence) else {
+        return Some(IncidentOwner::Unassigned);
+    };
+    Some(match evidence.get("current_item") {
+        Some(serde_json::Value::Null) => IncidentOwner::Unassigned,
+        Some(item) if item.as_str() == Some(history) => IncidentOwner::Current(history),
+        _ => IncidentOwner::Unavailable,
+    })
 }
 
 pub(super) struct Store {

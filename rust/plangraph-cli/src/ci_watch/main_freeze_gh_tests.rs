@@ -17,6 +17,7 @@ struct ProgressRun {
     initial: Progress,
     refreshed: Progress,
     job_reads: usize,
+    latest_read: bool,
     verbs: Vec<(u64, String)>,
 }
 
@@ -25,6 +26,7 @@ enum Progress {
     Idle,
     Job,
     Step,
+    StepAfterWorkflowRead,
     Finished,
     Rerun,
     Unreadable,
@@ -39,7 +41,11 @@ impl ProgressRun {
     /// The observer reads twice before the watcher refreshes the stalled attempt.
     fn progress(&self) -> Progress {
         if self.job_reads > 2 && self.initial != Progress::Unreadable {
-            self.refreshed
+            match self.refreshed {
+                Progress::StepAfterWorkflowRead if self.latest_read => Progress::Step,
+                Progress::StepAfterWorkflowRead => Progress::Idle,
+                refreshed => refreshed,
+            }
         } else {
             self.initial
         }
@@ -102,9 +108,10 @@ impl Github for ProgressRun {
                 "allow_force_pushes": {"enabled": false}, "allow_deletions": {"enabled": false}
             }),
             "git/ref/heads/main" => json!({"object": {"sha": "tip"}}),
-            "actions/runs/5" => json!({
-                "run_attempt": if self.progress() == Progress::Rerun { 2 } else { 1 }, "status": status
-            }),
+            "actions/runs/5" => {
+                self.latest_read = true;
+                json!({"run_attempt": if self.progress() == Progress::Rerun { 2 } else { 1 }, "status": status})
+            }
             "actions/runs/5/attempts/1" => json!({
                 "status": status, "run_started_at": timestamp(self.started())
             }),
@@ -143,6 +150,7 @@ fn a_full_main_attempt_is_cancelled_only_after_progress_stops() {
         (Step, Idle, "pending", false),
         (Idle, Idle, "red", true),
         (Idle, Step, "red", false),
+        (Idle, StepAfterWorkflowRead, "red", false),
         (Idle, Finished, "red", false),
         (Idle, Rerun, "red", false),
         (Idle, Unreadable, "red", false),
@@ -156,6 +164,7 @@ fn a_full_main_attempt_is_cancelled_only_after_progress_stops() {
                 initial,
                 refreshed,
                 job_reads: 0,
+                latest_read: false,
                 verbs: vec![],
             },
             branch: "main".into(),

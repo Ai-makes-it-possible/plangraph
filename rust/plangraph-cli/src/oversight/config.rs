@@ -10,6 +10,52 @@ pub(super) const BUILTIN: &str = concat!(
 );
 pub(super) const RUNNER_PERIOD: i64 = 60;
 
+#[derive(Clone, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RegistryOwner {
+    Unavailable,
+    Unassigned,
+    Assigned { role: String, item: String },
+}
+
+impl RegistryOwner {
+    /// Resolve the check mapping in one host's effective registry.
+    pub(super) fn resolve(config: Option<&Config>, check: &str) -> Self {
+        let Some(config) = config else {
+            return Self::Unavailable;
+        };
+        config
+            .check
+            .iter()
+            .find(|row| row.id == check)
+            .and_then(Check::ownership)
+            .map_or(Self::Unassigned, |(role, item)| Self::Assigned {
+                role: role.into(),
+                item: item.into(),
+            })
+    }
+
+    /// Decode additive ownership evidence from an emitting host.
+    pub(super) fn reported(value: &serde_json::Value) -> Self {
+        match serde_json::from_value(value.clone()) {
+            Ok(Self::Assigned { role, item }) if valid_id(&role) && valid_item_key(&item) => {
+                Self::Assigned { role, item }
+            }
+            Ok(Self::Unassigned) => Self::Unassigned,
+            _ => Self::Unavailable,
+        }
+    }
+
+    /// The text view distinguishes unavailable metadata from an empty mapping.
+    pub(super) fn fields(&self) -> (&str, &str) {
+        match self {
+            Self::Unavailable => ("unavailable", "unavailable"),
+            Self::Unassigned => ("unassigned", "unassigned"),
+            Self::Assigned { role, item } => (role, item),
+        }
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Check {
