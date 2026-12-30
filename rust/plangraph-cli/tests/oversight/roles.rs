@@ -25,6 +25,20 @@ fn seed_registry(config: &Path, role: &str) {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
 }
 
+/// Keep the role fixture on the shipped feeder check and the synthetic event stream.
+fn due_command(home: &Path) -> std::process::Command {
+    let shipped = include_str!("../../src/oversight/checks.toml");
+    let feeder = shipped
+        .split("[[check]]")
+        .find(|check| check.trim_start().starts_with("id = \"feeder.error\""))
+        .expect("shipped feeder check");
+    let registry = home.join("fixture-checks.toml");
+    fs::write(&registry, format!("[[check]]{feeder}")).unwrap();
+    let mut command = oversight_command(home);
+    command.env("PLANGRAPH_OVERSIGHT_CHECKS", registry);
+    command
+}
+
 #[test]
 fn due_check_uses_deploy_roles_with_environment_precedence() {
     for (env_role, file_role, matches) in [
@@ -44,7 +58,7 @@ fn due_check_uses_deploy_roles_with_environment_precedence() {
             include_str!("../fixtures/oversight/feeder-error.jsonl"),
         )
         .unwrap();
-        let mut command = oversight_command(home.path());
+        let mut command = due_command(home.path());
         if let Some(role) = env_role {
             command.env("PG_HOST_ROLES", role);
         }
@@ -62,7 +76,7 @@ fn due_check_refuses_unknown_env_or_file_role_before_heartbeat() {
         let config = home.path().join(".config/plangraph");
         fs::create_dir_all(&config).unwrap();
         fs::write(config.join("host-roles"), file_role).unwrap();
-        let mut command = oversight_command(home.path());
+        let mut command = due_command(home.path());
         if let Some(role) = env_role {
             command.env("PG_HOST_ROLES", role);
         }
@@ -80,7 +94,7 @@ fn due_checks_use_the_registry_fallback_when_xdg_is_empty() {
     let home = tempfile::tempdir().unwrap();
     seed_feeder(home.path());
     seed_registry(&home.path().join(".config/plangraph"), "worker");
-    let output = oversight_command(home.path())
+    let output = due_command(home.path())
         .env("XDG_CONFIG_HOME", "")
         .args(["run", "--due"])
         .output()
@@ -100,7 +114,7 @@ fn xdg_roles_and_inventory_use_the_same_location() {
     let xdg = home.path().join("xdg");
     seed_registry(&xdg.join("plangraph"), "worker");
     for args in [&["run", "--due"][..], &["inbox", "--hosts", "all"][..]] {
-        let output = oversight_command(home.path())
+        let output = due_command(home.path())
             .env("XDG_CONFIG_HOME", &xdg)
             .args(args)
             .output()
@@ -119,7 +133,7 @@ fn due_checks_refuse_a_malformed_or_invalid_role_registry() {
         if diagnostic == "hosts.json" {
             fs::write(config.join("hosts.json"), "{").unwrap();
         }
-        let output = oversight_command(home.path())
+        let output = due_command(home.path())
             .args(["run", "--due"])
             .output()
             .unwrap();

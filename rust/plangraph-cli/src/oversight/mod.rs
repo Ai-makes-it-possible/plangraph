@@ -191,6 +191,11 @@ fn command(
                 &["--local-only"],
             )?;
             let local = collect::local_target(&config_dir, host);
+            if flags.contains_key("--local-only")
+                && explicit_host_label(env).is_some_and(|name| !local.answers_to(name))
+            {
+                return Err("explicit host identity conflicts with the local inventory".into());
+            }
             acknowledge(
                 &store,
                 (&local, clock.now()),
@@ -257,6 +262,12 @@ fn host_label(env: &BTreeMap<String, String>) -> &str {
         .filter_map(|name| env.get(name))
         .find(|host| config::valid_id(host))
         .map_or("local", String::as_str)
+}
+
+fn explicit_host_label(env: &BTreeMap<String, String>) -> Option<&str> {
+    env.get("PLANGRAPH_HOST_NAME")
+        .map(String::as_str)
+        .filter(|name| config::valid_id(name))
 }
 
 /// File an advisory observation from a completed CI run in the overseer inbox.

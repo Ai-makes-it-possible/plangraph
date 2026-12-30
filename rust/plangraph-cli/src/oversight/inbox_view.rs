@@ -4,7 +4,7 @@ use super::config::{Config, RegistryOwner};
 use super::finding::{self, Finding};
 use super::inbox::{self, Inbox, SourceAuthority, Store};
 use super::runner::{self, runner_line};
-use super::{checks, collect, load_config, options, USAGE};
+use super::{checks, collect, explicit_host_label, load_config, options, USAGE};
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -30,7 +30,8 @@ pub(super) fn command(
     )?;
     let target = role.get("--role").copied().unwrap_or("overseer");
     let local = collect::local_target(config_dir, host);
-    let line = runner_line(store, clock, host, Some(&local.id));
+    let advertised = explicit_host_label(env).unwrap_or(&local.id);
+    let line = runner_line(store, clock, host, Some(advertised));
     let all_hosts = role.get("--hosts") == Some(&"all");
     let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
     let export_coverage = role.contains_key("--coverage");
@@ -79,6 +80,10 @@ pub(super) fn command(
     let open_only = role.contains_key("--open");
     let actionable = role.contains_key("--actionable");
     if role.contains_key("--json") {
+        if all_hosts {
+            let ownership = InboxOwnership::new(None, &local, &targets, &remote);
+            rows = inbox::reconcile_copies(rows, |row| ownership.authority(row));
+        }
         rows.retain(|row| {
             (reconcile || inbox::reportable(row)) && inbox::visible(row, open_only, actionable)
         });
@@ -197,10 +202,12 @@ impl<'a> InboxOwnership<'a> {
     }
 
     fn authority(&self, row: &Finding) -> SourceAuthority {
-        // A stored alarm stays visible until a fresh publication from its emitter supersedes it.
+        // Protect a stored alarm without trusting acknowledgements or clears copied from a peer.
         match self.collected.get(&std::ptr::from_ref(row)) {
             Some((source, _)) => *source,
-            None if row.is_open() || self.local_host.answers_to(&row.host) => {
+            None if self.local_host.answers_to(&row.host)
+                || (row.is_open() && row.ack.is_none()) =>
+            {
                 SourceAuthority::Current
             }
             None => SourceAuthority::Migrated,

@@ -259,34 +259,68 @@ pub(super) enum SourceAuthority {
     Current,
 }
 
-/// Prefer authoritative copies before comparing revisions and filtering terminal rows.
-pub(super) fn cause_groups(
+fn cause(row: &Finding) -> (&str, &str, &str) {
+    (&row.check, &row.host, &row.key)
+}
+
+/// A clear or acknowledgement can suppress an alarm only with a newer current revision.
+pub(super) fn reconcile_copies(
     rows: Vec<&Finding>,
-    open_only: bool,
     authority: impl Fn(&Finding) -> SourceAuthority,
-) -> Vec<Vec<&Finding>> {
-    fn cause(row: &Finding) -> (&str, &str, &str) {
-        (&row.check, &row.host, &row.key)
+) -> Vec<&Finding> {
+    let mut alarms = BTreeMap::<_, (Option<&Finding>, Option<&Finding>)>::new();
+    for row in rows.iter().copied().filter(|row| row.is_open()) {
+        let (latest_open, latest_unacknowledged) =
+            alarms.entry((cause(row), row.id.as_str())).or_default();
+        if latest_open.is_none_or(|prior| newer_copy(row, prior)) {
+            *latest_open = Some(row);
+        }
+        if row.ack.is_none() && latest_unacknowledged.is_none_or(|prior| newer_copy(row, prior)) {
+            *latest_unacknowledged = Some(row);
+        }
     }
+
     let mut positions = BTreeMap::new();
     let mut distinct: Vec<&Finding> = Vec::new();
     for row in rows {
-        let index = *positions
-            .entry((cause(row), row.id.as_str()))
-            .or_insert_with(|| {
-                distinct.push(row);
-                distinct.len() - 1
-            });
+        let key = (cause(row), row.id.as_str());
+        let source = authority(row);
+        if let Some(&(latest_open, latest_unacknowledged)) = alarms.get(&key) {
+            let suppressed = if !row.is_open() {
+                latest_open
+            } else if row.ack.is_some() {
+                latest_unacknowledged
+            } else {
+                None
+            };
+            if suppressed.is_some_and(|alarm| {
+                source != SourceAuthority::Current || row.revision <= alarm.revision
+            }) {
+                continue;
+            }
+        }
+        let index = *positions.entry(key).or_insert_with(|| {
+            distinct.push(row);
+            distinct.len() - 1
+        });
         let prior = distinct[index];
-        let (source, selected) = (authority(row), authority(prior));
+        let selected = authority(prior);
         if source > selected || (source == selected && newer_copy(row, prior)) {
             distinct[index] = row;
         }
     }
 
+    distinct
+}
+
+pub(super) fn cause_groups(
+    rows: Vec<&Finding>,
+    open_only: bool,
+    authority: impl Fn(&Finding) -> SourceAuthority,
+) -> Vec<Vec<&Finding>> {
     let mut positions = BTreeMap::new();
     let mut groups: Vec<Vec<&Finding>> = Vec::new();
-    for row in distinct
+    for row in reconcile_copies(rows, authority)
         .into_iter()
         .filter(|row| reportable(row) && visible(row, open_only, false))
     {
