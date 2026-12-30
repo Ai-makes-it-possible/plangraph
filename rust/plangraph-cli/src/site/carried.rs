@@ -10,7 +10,7 @@ use super::{
 };
 use chrono::{DateTime, Utc};
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
@@ -175,15 +175,14 @@ fn carried_inputs(
     Ok((replay.inputs, answered))
 }
 
-/// When the predecessor's card was written: the earlier of the time in its header and the
-/// time of the file, so that neither a later stamp nor a later edit hides a message.
+/// Use the earlier timestamp, or no cutoff when a ready snapshot has only the epoch marker.
 fn card_time(places: &Places, role: &str) -> Option<DateTime<Utc>> {
     let handoff = handoff_of(&places.routing, &places.home, role)?;
     let card = original_of(&handoff).with_extension("card.md");
     let found = fs::metadata(&card).ok().filter(|found| found.is_file())?;
-    let written: DateTime<Utc> = found.modified().ok()?.into();
+    let written = found.modified().ok()?;
     let stamp = card_stamp(&fs::read_to_string(&card).ok()?)?.and_utc();
-    Some(stamp.min(written))
+    (written != std::time::UNIX_EPOCH).then(|| stamp.min(written.into()))
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -221,25 +220,29 @@ fn sessions(routing: &Path, role: &str) -> BTreeMap<u64, Value> {
     found
 }
 
-/// The sessions of the role older than the one asking (known by its session or job id), else
-/// all of them; newest first. Also says whether the one asking is known.
-fn older(places: &Places, role: &str, job: Option<&Path>) -> (Vec<Value>, bool) {
-    let mut sessions = sessions(&places.routing, role);
-    let job = job
-        .and_then(Path::file_name)
-        .map(|name| name.to_string_lossy().into_owned());
-    let own = sessions
-        .iter()
-        .find(|(_, record)| {
-            let is =
-                |key: &str, id: &Option<String>| id.as_deref().is_some_and(|id| record[key] == id);
-            is("session_id", &places.session_id) || is("job_id", &job)
-        })
-        .map(|(counter, _)| *counter);
-    if let Some(own) = own {
-        sessions.retain(|counter, _| *counter < own);
-    }
-    (sessions.into_values().rev().collect(), own.is_some())
+/// Use the recorded ready predecessor, or the older counters for an ordinary launch.
+fn predecessors(places: &Places, role: &str, job: Option<&Path>) -> (Vec<Value>, bool) {
+    let sessions = sessions(&places.routing, role);
+    let mut records: Vec<_> = sessions.into_values().rev().collect();
+    let find = |key: &str, id: &str| records.iter().position(|record| record[key] == id);
+    let session_id = places.session_id.as_deref();
+    let own = session_id.and_then(|id| find("session_id", id));
+    let Some(own) = own.or_else(|| find("job_id", job?.file_name()?.to_str()?)) else {
+        return (records, false);
+    };
+    let record = &records[own];
+    let id = record["predecessor_session_id"]
+        .as_str()
+        .unwrap_or_default();
+    let first = if id.is_empty() {
+        own + 1
+    } else if let Some(old) = find("session_id", id) {
+        old
+    } else {
+        return (vec![json!({"session_id": id, "session_name": id})], true);
+    };
+    drop(records.drain(..first));
+    (records, true)
 }
 
 /// The transcript of a recorded session: the one its job state names, else the file of its
@@ -324,11 +327,10 @@ fn wait_for_stop(places: &Places, role: &str, record: &Value) -> Option<String> 
 /// The page lines for `role`; `job` is the job directory of the session asking. A session that
 /// never answered (a start that was given up) does not hide the one before it.
 pub(super) fn section(places: &Places, role: &str, job: Option<&Path>) -> Vec<String> {
-    let (records, own) = older(places, role, job);
+    let (records, own) = predecessors(places, role, job);
     let card = card_time(places, role);
     let mut from = None;
     let mut notes = Vec::new();
-    // Only a session that knows itself can tell the others from itself.
     if let Some(newest) = records.first().filter(|_| own) {
         notes.extend(wait_for_stop(places, role, newest));
     }

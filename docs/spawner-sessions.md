@@ -23,7 +23,15 @@ role's peers again just before starting the child. A lower session number
 alone cannot qualify the recorded owner as an older idle peer. If a peer
 resumes work or acquires an attendance lease during setup, the launcher
 refuses the handover. It also refuses to forward a ready launch when the
-target has moved to another host.
+target has moved to another host. When the launcher has only the roster to
+identify a successor, it requires the reserved numbered name. A concurrent
+session with the bare role name cannot take its place. If the roster omits
+the start time, the launcher needs a matching job record in a directory
+created since admission to confirm a new start. If an acknowledged
+launch fails identity resolution and the job may still be running, the
+launcher stops without retrying. The outgoing session stays available until
+the successor gives a real answer and the launcher saves its verified record.
+If saving the record fails, the handover stops and reports the error.
 
 The config file is selected by `$PLANGRAPH_SESSIONS_CONFIG`, defaulting to
 `~/.config/plangraph/sessions.json` when that env var is unset: `cwd_roots`, `models`, `efforts`,

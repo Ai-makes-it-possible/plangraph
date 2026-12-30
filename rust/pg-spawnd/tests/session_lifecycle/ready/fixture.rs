@@ -1,7 +1,9 @@
 #[path = "fixture/claude.rs"]
 mod claude;
+#[path = "fixture/repair.rs"]
+mod repair;
 
-use std::{fs, process::Command};
+use std::fs;
 
 /// Exercise direct ready and its real evidence readers with a synthetic Claude process.
 pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
@@ -22,7 +24,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     if case == "blocked-prompt" {
         fs::create_dir(p(&format!("{launch}/build.restart.md"))).unwrap();
     }
-    if case == "spawn-unavailable" {
+    if matches!(case, "spawn-unavailable" | "permissive-umask") {
         fs::write(
             p(&format!("{launch}/build.restart.md")),
             "previous restart prompt\n",
@@ -76,7 +78,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         }
     }
     let hash = |text: &str| format!("{:x}", Sha256::digest(text));
-    let card = "# build card · build-0002 · 2026-01-01T00:00Z\n";
+    let card = repair::card(case);
     let write = |path: &str, text: &str| fs::write(p(path), text).unwrap();
     write("handoff.md", "checked");
     write("handoff.card.md", card);
@@ -102,6 +104,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
             | "card-mtime"
             | "missing-original-handoff"
             | "missing-original-card"
+            | "two-handoffs"
     ) {
         marker["handoff_snapshot"] = json!("snapshot.md");
         marker["card_snapshot"] = json!("snapshot.card.md");
@@ -129,7 +132,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     if matches!(case, "aliased-card" | "missing-original-card") {
         spec["prompt_file"] = json!(p("handoff.card.md"));
     }
-    if case.starts_with("missing-original-") {
+    if case.starts_with("missing-original-") || case == "two-handoffs" {
         let source = if case.ends_with("card") {
             "handoff.card.md"
         } else {
@@ -182,11 +185,14 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         "newer" => ("build-0003", "idle", "build-0003"),
         "unknown-age" => ("build", "idle", "build"),
         "working" => ("build-0001", "working", "build-0001"),
+        "decorated-saved-job" => ("build-0001 a title", "idle", "build-0001 a title"),
         "retry-busy" | "retry-child-busy" | "lost-child" => ("build-0001", "idle", "renamed"),
         _ => ("build-0001", "idle", "build-0001"),
     };
     let outgoing = row(ready, "build-0002", "idle");
     let mut old = row(peer, name, status);
+    let stranded_worker = repair::closing_worker(case, root.path(), peer, &mut old);
+    repair::set_previous_process(case, root.path(), &mut old);
     if matches!(case, "unknown-age" | "missing-start") {
         old.as_object_mut().unwrap().remove("startedAt");
     }
@@ -243,6 +249,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
             | "linked-by-session"
             | "linked-by-daemon"
             | "linked-by-saved-session"
+            | "decorated-saved-job"
             | "interactive-roster-unreadable"
     ) {
         old["id"] = json!(if case == "linked-busy" {
@@ -265,7 +272,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         if case == "interactive-roster-unreadable" {
             fs::create_dir_all(p(".claude/daemon/roster.json")).unwrap();
         }
-        if case == "linked-by-saved-session" {
+        if matches!(case, "linked-by-saved-session" | "decorated-saved-job") {
             fs::create_dir_all(p(&format!("{launch}/sessions"))).unwrap();
             let record = json!({"session_id":peer,"job_id":"fixture-job"});
             write(
@@ -291,14 +298,11 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         busy["id"] = json!("fixture-job");
     }
     let mut started = row(next, "build-0003", "idle");
-    let successor = if case == "parent-baseline" {
-        unrelated
-    } else {
-        next
-    };
+    let successor = repair::reported_successor(case, next, peer, unrelated);
     started["sessionId"] = json!(successor);
     started["kind"] = json!("background");
     started["id"] = json!(&next[..8]);
+    repair::decorate_started(case, &mut started);
     started["cwd"] = if case == "identity-other-checkout" {
         json!(p("other"))
     } else {
@@ -347,6 +351,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
             format!("#!/bin/sh\n/bin/mv moved.json '{launch}/build.json'\nexec ./pg-spawnd-real \"$@\"\n"),
         );
     }
+    repair::prepare(case, root.path(), exe);
     let inbox = match case {
         "before-busy" => ": > busy",
         "before-blocker" => ": > blocker",
@@ -356,30 +361,35 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         "retargeted-prompt" => {
             "printf 'replacement' > handoff.md; /bin/ln -sfn handoff.md prompt-link"
         }
-        "moved-target" => "/bin/mv launch-child pg-spawnd",
+        "moved-target"
+        | "parent-vanished"
+        | "identity-reservation-observed"
+        | "identity-reservation-failed-setup" => "/bin/mv launch-child pg-spawnd",
         _ => ":",
     };
     write_executable(p("plangraph"), format!("#!/bin/sh\n{inbox}\n"));
     fs::hard_link(exe, p("pg-spawnd")).unwrap();
-    let mut command = Command::new("/bin/sh");
-    command
-        .env_clear()
-        .env("HOME", root.path())
-        .env("PATH", root.path())
-        .env("FLEET_LOCAL_HOST", "fixture-local")
-        .env("PLANGRAPH_FLEET_OPS", p("ops"))
-        .env("PLANGRAPH_SPAWN_STATE", p("spawn-state"))
-        .env("PLANGRAPH_PROC_ROOT", p("proc"))
-        .current_dir(root.path())
-        .args(["-c", "umask 022; exec \"$@\"", "fixture"])
-        .arg(p("pg-spawnd"))
-        .args(["session-lifecycle", "successor", "marker.json"]);
-    if case.starts_with("identity-") {
+    let mut command = repair::command(root.path(), case == "permissive-umask");
+    command.args(["session-lifecycle", "successor", "marker.json"]);
+    if case.starts_with("identity-") && case != "identity-late-listed" {
         command.env("FLEET_RESOLVE_BUDGET", "0.5");
     }
     if case == "reserved-launch-name" {
         command.env("FLEET_SESSION_SEQ", "1");
     }
     let out = command.output().unwrap();
+    if let Some(mut worker) = stranded_worker {
+        let _ = worker.kill();
+        worker.wait().unwrap();
+    }
+    if case == "two-handoffs" {
+        return (
+            repair::second_handover(command, out, root.path(), marker, next),
+            root,
+        );
+    }
+    if case == "ordinary-respawn" {
+        return (repair::ordinary_respawn(out, root.path()), root);
+    }
     (out, root)
 }

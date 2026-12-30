@@ -281,7 +281,10 @@ A recycle waits when the role is recorded on an unknown computer, or when a sess
 that is not older (higher counter, else later start, or named by the launch record) may live
 elsewhere. Any other live local peer holds a watchdog successor back. Direct `ready` can leave
 an older local peer running after over 30 minutes of transcript inactivity and verified absence
-of attendance. Both launch records protect their live owners, including legacy records that
+of attendance. If an admitted peer disappears from the roster or the same entry now points
+to another process, the launcher verifies that the original process has exited
+before proceeding.
+Both launch records protect their live owners, including legacy records that
 store only a session name. Before each Claude start, the launcher uses private copies of the
 verified pair, checks peers again and publishes the restart prompt. It reports idle peers once a
 new successor is proven. A handoff is tried three times an hour, then one alert asks for a
@@ -337,13 +340,16 @@ act so that doing it twice is harmless. The card's time is the earlier of the ti
 the file's time; without a card every message is listed. A message from before the card is listed
 when no turn took it: it did not reach the input of a turn that began an answer afterwards.
 
-The predecessor is the newest numbered session of the role in the launch records that is older than
-the one asking. While it still runs on this computer (the successor step stops it once the successor
+For a ready handover, the digest reads the outgoing session named by
+`predecessor_session_id` in the successor's launch record. This keeps queued messages
+from that session visible even when another session has a higher number.
+Without that ID, the digest starts with the newest numbered session of the role older
+than the one asking. While that session still runs on this computer (the successor step stops it once the successor
 has answered), the digest waits up to 30 seconds so that what reaches it until then is read, and
 says so when it did not stop. It does not wait when the asking session is not yet in the launch
 records, or the session list or daemon roster cannot be read; run the digest again in that case.
-When the predecessor never answered (a start that was given up), the session before it is read too,
-up to five. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
+When using session numbers, the digest looks back through up to five predecessors if
+the more recent ones never answered. Transcripts are only read. The `enqueue` rows of the transcript are the messages. The
 part is limited to 64 KiB, filled from the newest message, and then says how many earlier ones
 there are and in which file. When there is no predecessor, or its transcript is not on this
 computer, a note says so.

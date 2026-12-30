@@ -144,24 +144,20 @@ pub(super) fn local(
     } else {
         None
     };
-    let seq = if let Some(resume) = resume {
-        resume.seq
+    let (seq, reserved) = if let Some(resume) = resume {
+        (resume.seq, Vec::new())
     } else if args.dry {
-        0
-    } else if request
-        .restart
-        .as_ref()
-        .is_some_and(|restart| restart.ready.is_some())
-    {
+        (0, Vec::new())
+    } else if request.ready().is_some() {
         ready::reserve_seq(paths, request)?
     } else if let Some(given) = var("FLEET_SESSION_SEQ")
         .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<u64>().ok())
         .filter(|n| *n > 0)
     {
-        given
+        (given, Vec::new())
     } else {
-        storage::next_seq(&paths.state)?
+        (storage::next_seq(&paths.state)?, Vec::new())
     };
     let name = resume.map_or_else(
         || Cow::Owned(format!("{}-{seq:04}", args.role)),
@@ -298,10 +294,11 @@ pub(super) fn local(
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
-    let (output, peers, launched_ms) = match ready::run(request, paths, command, seq, launched_ms) {
-        Ok(result) => result,
-        Err(failure) => return failure.report(lifecycle, admission, &name, out),
-    };
+    let (output, peers, launched_ms) =
+        match ready::run(request, paths, command, seq, &reserved, launched_ms) {
+            Ok(result) => result,
+            Err(failure) => return failure.report(lifecycle, admission, &name, out),
+        };
     // A writer may be running after a successful launch, even if writing its result fails.
     if output.status.success() {
         claims.started();
@@ -316,16 +313,16 @@ pub(super) fn local(
         lifecycle.finish("failed", code, Some("launch_failed"))?;
         return Ok(code);
     }
-    let sid = match identity::session_id(
+    let identity = match identity::session_id(
         &stdout,
         &name,
         launched_ms,
         &args.cwd,
         &paths.home,
-        peers.as_ref().map(|proof| proof.sessions.as_slice()),
+        peers.as_ref(),
     )
     .and_then(|id| {
-        id.or_else(|| resume.map(|resume| resume.id.clone()))
+        id.or_else(|| resume.map(|resume| identity::Resolved::new(&resume.id, None)))
             .ok_or_else(|| identity::missing_session_detail(&stdout, &stderr).into())
     }) {
         Ok(sid) => sid,
@@ -354,8 +351,9 @@ pub(super) fn local(
             return Ok(2);
         }
     };
+    let sid = &identity.id;
     if let Some(proof) = peers.as_ref() {
-        if let Err(failure) = ready::check_successor(request, proof, &sid) {
+        if let Err(failure) = ready::check_successor(request, proof, sid) {
             return failure.report(lifecycle, admission, &name, out);
         }
     }
@@ -378,10 +376,10 @@ pub(super) fn local(
         },
         &name,
         seq,
-        (&lifecycle, Some(&sid)),
+        (&lifecycle, &identity),
     )?;
-    settings.follow_collector(&paths.home, &sid, Path::new(&args.cwd));
-    storage::setup(paths, &spec, caps, request.worker, &sid, &name)?;
+    settings.follow_collector(&paths.home, sid, Path::new(&args.cwd));
+    storage::setup(paths, &spec, caps, request.worker, sid, &name)?;
     writeln!(out, "fleet-launch: started {sid}")?;
     Ok(0)
 }

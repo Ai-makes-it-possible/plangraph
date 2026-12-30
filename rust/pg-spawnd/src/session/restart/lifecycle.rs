@@ -44,6 +44,7 @@ pub trait Host {
     fn wait(&self, seconds: f64);
 }
 
+#[derive(Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum ReadyProcess {
     Verified { pid: i64, start: String },
     Unverified,
@@ -235,6 +236,43 @@ pub fn write_json(path: &Path, doc: &Value) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec(doc)?)?;
     fs::rename(&tmp, path)
+}
+
+/// Publish the role record for a confirmed launch before completing its handover.
+pub(super) fn promote_pending(
+    state: &Path,
+    role: &str,
+    id: &str,
+    ready: bool,
+) -> Result<(), String> {
+    let launch = state.join("launch");
+    let pending = launch.join(format!("{role}.pending.json"));
+    let mut doc = read_json(&pending)
+        .filter(Value::is_object)
+        .ok_or("launch record promotion: pending record missing or unreadable")?;
+    if doc["session_id"] != id
+        && (ready
+            || doc["session_id"]
+                .as_str()
+                .is_some_and(|saved| !saved.is_empty()))
+    {
+        return Err("launch record promotion: pending record names a different session".into());
+    }
+    doc["session_id"] = json!(id);
+    write_json(&launch.join(format!("{role}.json")), &doc)
+        .map_err(|error| format!("launch record promotion: {error}"))?;
+    let _ = fs::remove_file(&pending);
+    Ok(())
+}
+
+/// Synthetic assistant rows report an error or sidechain event instead of a completed turn.
+pub(super) fn real_assistant_row(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|row| {
+        row["type"] == "assistant"
+            && row["isSidechain"] != true
+            && row["isApiErrorMessage"] != true
+            && row["message"]["model"] != "<synthetic>"
+    })
 }
 
 /// The launch spec of a role when it names a model, an effort and a prompt file.

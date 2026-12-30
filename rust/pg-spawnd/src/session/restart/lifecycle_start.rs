@@ -2,13 +2,12 @@
 
 use super::super::{
     prompt,
-    ready::{PeerProof, PROOF_PREFIX, REFUSED_LINE},
+    ready::{observe, pending_job, PeerProof, PROOF_PREFIX, REFUSED_LINE},
 };
 use super::{
-    in_role, launch_spec, read_json, release_stamp, session_id, stop, write_json, Ctx, Host,
-    STARTED,
+    in_role, launch_spec, promote_pending, release_stamp, session_id, stop, Ctx, Host, STARTED,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::{cell::Cell, fs, path::Path};
 
 /// Looks of the retry guard at the roster after a failed launch, and the wait between them.
@@ -30,8 +29,12 @@ fn launch_error(message: &str, argv: &[String], stderr: &str) -> String {
     }
 }
 
-pub(in crate::session::restart) type Admit<'a> =
-    dyn FnMut(&mut Vec<String>, &[String], &Path) -> Result<Vec<String>, String> + 'a;
+pub(in crate::session::restart) type Admit<'a> = dyn FnMut(
+        &mut Vec<String>,
+        &PeerProof,
+        &Path,
+    ) -> Result<(Vec<String>, tempfile::NamedTempFile), String>
+    + 'a;
 
 pub(in crate::session::restart) type ReadyAdmission<'a, 'b> = (&'a mut Admit<'b>, &'a Cell<bool>);
 
@@ -65,7 +68,7 @@ fn attempt(
     handoff: &Path,
     minimal: bool,
     admit: Option<(
-        impl FnOnce(&mut Vec<String>, &Path) -> Result<(), String>,
+        impl FnOnce(&mut Vec<String>, &Path) -> Result<tempfile::NamedTempFile, String>,
         &Cell<bool>,
     )>,
 ) -> Result<Attempt, LaunchError> {
@@ -108,22 +111,26 @@ fn attempt(
             .prefix(PROOF_PREFIX)
             .tempfile_in(handoff.parent().expect("frozen pair directory"))
             .map_err(unwritable)?;
-        admit(&mut argv, receipt.path()).map_err(LaunchError::Refused)?;
+        let binding = admit(&mut argv, receipt.path()).map_err(LaunchError::Refused)?;
         let staged = prompt::stage(&restart, &rendered).map_err(unwritable)?;
         argv[prompt_index] = staged.path().display().to_string();
-        Some((staged, receipt, may_have_started))
+        Some((staged, receipt, binding, may_have_started))
     } else {
         prompt::publish(&restart, &rendered).map_err(unwritable)?;
         None
     };
     let captured = host.run_captured(&argv);
-    let proof = if let Some((_, receipt, may_have_started)) = &staged {
+    let proof = if let Some((_, receipt, _, may_have_started)) = &staged {
         match fs::read(receipt.path()) {
             Ok(bytes) if !bytes.is_empty() => {
-                may_have_started.set(true);
-                Some(serde_json::from_slice::<PeerProof>(&bytes).map_err(|e| {
+                let proof = serde_json::from_slice::<PeerProof>(&bytes).map_err(|e| {
+                    may_have_started.set(true);
                     LaunchError::Refused(format!("invalid ready launch receipt: {e}"))
-                })?)
+                })?;
+                if proof.may_have_started {
+                    may_have_started.set(true);
+                }
+                Some(proof)
             }
             Ok(_) => None,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -141,7 +148,7 @@ fn attempt(
         Ok(output) => output,
         Err(e) => {
             let error = launch_error(&format!("launch failed: {e}"), &argv, "");
-            if let Some((_, _, may_have_started)) = &staged {
+            if let Some((_, _, _, may_have_started)) = &staged {
                 if proof.is_none() {
                     may_have_started.set(true);
                     return Err(LaunchError::Refused(error));
@@ -153,7 +160,7 @@ fn attempt(
             });
         }
     };
-    if let Some((_, _, may_have_started)) = &staged {
+    if let Some((_, _, _, may_have_started)) = &staged {
         if code != 0 {
             if let Some(reason) = stdout
                 .lines()
@@ -161,7 +168,7 @@ fn attempt(
             {
                 return Err(LaunchError::Refused(reason.into()));
             }
-        } else if proof.is_none() {
+        } else if !proof.as_ref().is_some_and(|proof| proof.may_have_started) {
             may_have_started.set(true);
             return Err(LaunchError::Refused(
                 "launch output has no ready admission receipt".into(),
@@ -239,25 +246,6 @@ pub fn confirm(host: &dyn Host, ctx: &Ctx, id: &str) -> bool {
     }
 }
 
-/// Promotes the role's `.pending.json` (written by a deferred launch) to its launch record once
-/// the start is proven, naming the proven session; the record is then what the next restart reads.
-fn promote_pending(state: &Path, role: &str, id: &str) {
-    let launch = state.join("launch");
-    let pending = launch.join(format!("{role}.pending.json"));
-    let Some(mut doc) = read_json(&pending).filter(Value::is_object) else {
-        return;
-    };
-    if doc["session_id"]
-        .as_str()
-        .is_none_or(|s| s.is_empty() || s == id)
-    {
-        doc["session_id"] = json!(id);
-        if write_json(&launch.join(format!("{role}.json")), &doc).is_ok() {
-            let _ = fs::remove_file(&pending);
-        }
-    }
-}
-
 /// Starts the role and proves it ran; a start that is not proven in time is stopped
 /// and retried once. Returns the proven session id, or why none was.
 pub(in crate::session::restart) fn start_role(
@@ -290,25 +278,34 @@ pub(in crate::session::restart) fn start_role(
     };
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
+    let mut previous = PeerProof::default();
+    let mut uncertain = false;
     for try_number in 0..2 {
         let check = ready.as_mut().map(|(admit, may_have_started)| {
             let check = |argv: &mut Vec<String>, receipt: &Path| {
-                let baseline = admit(argv, &before, receipt)?;
+                let (baseline, binding) = admit(argv, &previous, receipt)?;
+                if uncertain {
+                    return Err(format!("{last}; launch may still be running, no retry"));
+                }
                 merge_baseline(&mut before, baseline);
-                Ok(())
+                Ok(binding)
             };
             (check, *may_have_started)
         });
         let (result, peers) = match attempt(host, ctx, role, spec, handoff, minimal, check) {
             Ok(Attempt { result, proof }) => {
                 let peers = proof.map_or_else(Vec::new, |proof| {
-                    merge_baseline(&mut before, proof.live);
-                    proof.idle
+                    merge_baseline(&mut before, proof.live.clone());
+                    let idle = proof.idle.clone();
+                    previous = proof;
+                    idle
                 });
                 (result, peers)
             }
             Err(LaunchError::Refused(error)) => {
-                release_stamp(&ctx.state, role);
+                if !uncertain {
+                    release_stamp(&ctx.state, role);
+                }
                 return Err(error);
             }
             Err(LaunchError::Failed(error)) => (Err(error), Vec::new()),
@@ -319,7 +316,10 @@ pub(in crate::session::restart) fn start_role(
                 return Err(format!("launcher returned pre-existing session {id}"));
             }
             Ok(id) if confirm(host, ctx, &id) => {
-                promote_pending(&ctx.state, role, &id);
+                let promoted = promote_pending(&ctx.state, role, &id, ready.is_some());
+                if ready.is_some() {
+                    promoted?;
+                }
                 return Ok(Started { id, peers });
             }
             Ok(id) => {
@@ -328,12 +328,25 @@ pub(in crate::session::restart) fn start_role(
                     ctx.confirm_s
                 );
                 // An unproven start must not stay beside its retry.
-                stop(host, &id);
+                let job = ready
+                    .as_ref()
+                    .and_then(|_| pending_job(&ctx.state, role, &id));
+                stop(host, job.as_deref().unwrap_or(&id));
             }
             Err(error) => {
                 minimal = error.starts_with("launcher exit");
                 last = error;
             }
+        }
+        if previous.acknowledged {
+            return Err(format!(
+                "{last}; acknowledged job may still be running, no retry"
+            ));
+        }
+        if previous.may_have_started && !previous.failed_without_ack {
+            // Keep the peer recheck for diagnostics, without spawning a second child.
+            uncertain = true;
+            continue;
         }
         // A launch that failed may still have started a session (a timed-out launcher, an
         // output without an id, a row not yet listed): look again for a short while and retry
@@ -342,6 +355,7 @@ pub(in crate::session::restart) fn start_role(
             for look in 0..GUARD_LOOKS {
                 match host.roster() {
                     Ok(rows) => {
+                        observe(&mut previous.sessions, &rows);
                         let now = live_ids(&rows, record(ctx).as_deref());
                         if now.iter().any(|id| !before.contains(id)) {
                             last = format!("{last}; a session of {role} is still live, no retry");
@@ -362,6 +376,9 @@ pub(in crate::session::restart) fn start_role(
         }
     }
     // A failed start is not a launch: the next launcher must not meet the quiet window.
+    if uncertain {
+        return Err(format!("{last}; launch may still be running, no retry"));
+    }
     release_stamp(&ctx.state, role);
     Err(last)
 }

@@ -1,7 +1,7 @@
 use super::{
     handoff_paths,
     lifecycle::sha256_of,
-    ready::{Binding, Guard, PROOF_PREFIX},
+    ready::{Binding, Guard, BINDING_PREFIX, FROZEN_PREFIX, PROOF_PREFIX},
 };
 use crate::session::{
     paths::{read_text, resolve, var, Paths},
@@ -13,6 +13,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 pub(super) struct Card {
@@ -23,6 +24,19 @@ pub(super) struct Card {
 
 // The private card locator is recognised only by a deferred lifecycle launch.
 pub(super) const READY_CARD: &str = "ready-pair:";
+
+/// Leave the bound child time to resolve a late acknowledgement as well as start.
+pub(super) fn launch_timeout(args: &[String]) -> Duration {
+    let ready = args
+        .windows(2)
+        .any(|args| args[0] == "--card" && args[1].starts_with(READY_CARD));
+    let identity = if ready {
+        crate::session::identity::resolve_budget(true)
+    } else {
+        0.0
+    };
+    Duration::from_secs_f64(120.0 + identity)
+}
 
 /// Accept the explicitly bound pair and require the target to still be local.
 fn bound(request: &Request, locator: &str) -> Result<Card, String> {
@@ -35,10 +49,28 @@ fn bound(request: &Request, locator: &str) -> Result<Card, String> {
     {
         return Err("ready launch target is no longer local".into());
     }
-    let binding: Binding =
-        serde_json::from_str(locator).map_err(|_| "invalid ready pair binding")?;
+    let locator = Path::new(locator);
+    let handoff = args.option("handoff").map(Path::new);
+    let invalid = "invalid ready pair binding";
+    if handoff.and_then(Path::parent) != locator.parent()
+        || !locator
+            .file_name()
+            .is_some_and(|name| name.to_string_lossy().starts_with(BINDING_PREFIX))
+    {
+        return Err(invalid.into());
+    }
+    let binding: Binding = crate::record_file::read_json(locator)
+        .ok()
+        .and_then(|value| serde_json::from_value(value).ok())
+        .ok_or(invalid)?;
     let pair = binding.pair;
-    if args.option("handoff").map(Path::new) != Some(pair.handoff.as_path()) {
+    if handoff != Some(pair.handoff.as_path())
+        || binding
+            .guard
+            .prompt_source
+            .as_ref()
+            .is_some_and(|source| source != &pair.handoff && source != &pair.card)
+    {
         return Err("ready pair changed".into());
     }
     let receipt = binding.guard.receipt.as_deref().filter(|path| {
@@ -151,6 +183,19 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             None => Ok(None),
         };
     };
+    if let Some(handoff) = saved_ready_handoff(request, paths, &path) {
+        if !handoff.is_file() {
+            return Err(format!(
+                "saved ready card {} has no readable handoff",
+                path.display()
+            ));
+        }
+        return Ok(Some(Card {
+            path,
+            handoff,
+            ready: None,
+        }));
+    }
     let sibling = path
         .file_name()
         .and_then(|name| name.to_str())
@@ -195,6 +240,23 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
         handoff,
         ready: None,
     }))
+}
+
+/// Recognize the selected card and handoff published together in a private ready directory.
+fn saved_ready_handoff(request: &Request, paths: &Paths, selected: &Path) -> Option<PathBuf> {
+    let saved = |field| {
+        request.spec[field]
+            .as_str()
+            .map(|value| absolute(Path::new(&request.args.cwd), &paths.home, value))
+    };
+    let card = saved("card")?;
+    let handoff = saved("handoff")?;
+    let dir = card.parent()?;
+    (selected == card
+        && card == handoff.with_extension("card.md")
+        && dir.parent() == Some(resolve(&paths.state.join("launch")).as_path())
+        && dir.file_name()?.to_str()?.starts_with(FROZEN_PREFIX))
+    .then_some(handoff)
 }
 
 fn card_header(card: &str) -> Option<(&str, &str)> {

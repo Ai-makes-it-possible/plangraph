@@ -14,19 +14,23 @@ use super::{
 };
 use crate::record_file::open_record;
 use evidence::{peer_idle, Owner, QuietPeer};
+use pg_worker_core::run::record_io::private_temp_dir;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{ErrorKind, Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
     time::SystemTime,
 };
 
 pub(in crate::session) const REFUSED_LINE: &str = "fleet-launch: ready refused: ";
 pub(super) const PROOF_PREFIX: &str = ".ready-admission-";
+pub(super) const BINDING_PREFIX: &str = ".ready-binding-";
+pub(super) const FROZEN_PREFIX: &str = "ready-";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(super) struct Pair {
@@ -47,8 +51,8 @@ impl Pair {
             let card_hash = marker["card_sha256"].as_str()?;
             let original_card_time = marker["card"]
                 .as_str()
-                .and_then(|card| open_record(&cwd.join(card)).ok())
-                .and_then(|file| file.metadata().ok()?.modified().ok());
+                .and_then(|card| checked_file(&cwd.join(card), card_hash))
+                .map(|(_, modified)| modified);
             for (handoff, card) in [("handoff_snapshot", "card_snapshot"), ("handoff", "card")] {
                 if let (Some(handoff), Some(card)) =
                     (marker[handoff].as_str(), marker[card].as_str())
@@ -72,15 +76,8 @@ impl Pair {
 
     /// Read and check the bytes as one input, including the card's role.
     pub(super) fn bytes(&self, role: &str) -> Result<(Vec<u8>, Vec<u8>, SystemTime), String> {
-        let checked = |path: &Path, want: &str| {
-            let mut bytes = Vec::new();
-            let mut file = open_record(path).ok()?;
-            file.read_to_end(&mut bytes).ok()?;
-            let modified = file.metadata().ok()?.modified().ok()?;
-            (format!("{:x}", Sha256::digest(&bytes)) == want).then_some((bytes, modified))
-        };
-        let pair = checked(&self.handoff, &self.handoff_hash)
-            .zip(checked(&self.card, &self.card_hash))
+        let pair = checked_file(&self.handoff, &self.handoff_hash)
+            .zip(checked_file(&self.card, &self.card_hash))
             .filter(|(_, (bytes, _))| {
                 std::str::from_utf8(bytes)
                     .is_ok_and(|text| card::matches_role(role, &self.card, text))
@@ -98,12 +95,9 @@ impl Pair {
         let (handoff, card, card_time) = self.bytes(role)?;
         let card_time = self
             .original_card_time
-            .map_or(card_time, |old| old.min(card_time));
+            .map_or(SystemTime::UNIX_EPOCH, |old| old.min(card_time));
         let save = || -> std::io::Result<_> {
-            let dir = tempfile::Builder::new()
-                .prefix("ready-")
-                .permissions(fs::Permissions::from_mode(0o700))
-                .tempdir_in(state.join("launch"))?;
+            let dir = private_temp_dir(&state.join("launch"), FROZEN_PREFIX, "")?;
             if !crate::session::paths::basename(role) {
                 return Err(ErrorKind::InvalidInput.into());
             }
@@ -135,6 +129,15 @@ impl Pair {
     }
 }
 
+/// Read the timestamp from the same verified file as its bytes.
+fn checked_file(path: &Path, want: &str) -> Option<(Vec<u8>, SystemTime)> {
+    let mut bytes = Vec::new();
+    let mut file = open_record(path).ok()?;
+    file.read_to_end(&mut bytes).ok()?;
+    let modified = file.metadata().ok()?.modified().ok()?;
+    (format!("{:x}", Sha256::digest(&bytes)) == want).then_some((bytes, modified))
+}
+
 #[derive(Deserialize, Serialize)]
 pub(super) struct Binding {
     pub(super) pair: Pair,
@@ -145,17 +148,23 @@ pub(super) struct Binding {
 pub(in crate::session) struct Guard {
     sid: String,
     ready_at: f64,
-    admitted: Vec<String>,
-    #[serde(default)]
-    observed: Vec<String>,
+    peers: BTreeMap<String, ReadyProcess>,
+    observed: BTreeSet<String>,
     pub(super) receipt: Option<PathBuf>,
+    pub(super) prompt_source: Option<PathBuf>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 pub(in crate::session) struct PeerProof {
     pub(in crate::session) idle: Vec<String>,
     pub(super) live: Vec<String>,
-    pub(in crate::session) sessions: Vec<String>,
+    pub(in crate::session) sessions: BTreeSet<String>,
+    peers: BTreeMap<String, ReadyProcess>,
+    pub(super) acknowledged: bool,
+    pub(super) may_have_started: bool,
+    pub(super) failed_without_ack: bool,
+    #[serde(skip)]
+    pub(in crate::session) diagnostic_floor_ms: Option<u128>,
 }
 
 pub(super) struct Check<'a> {
@@ -210,23 +219,17 @@ impl Guard {
         Ok(Self {
             sid: sid.into(),
             ready_at,
-            admitted: Vec::new(),
-            observed: Vec::new(),
+            peers: BTreeMap::new(),
+            observed: BTreeSet::new(),
             receipt: None,
+            prompt_source: None,
         })
     }
 
     /// Recheck all live peers, including previously admitted peers that changed names.
     pub(super) fn check(&mut self, check: &Check<'_>, rows: &[Value]) -> Result<PeerProof, String> {
-        self.sample(check, rows).map(|(proof, _)| proof)
-    }
-
-    fn sample(
-        &mut self,
-        check: &Check<'_>,
-        rows: &[Value],
-    ) -> Result<(PeerProof, Vec<QuietPeer>), String> {
         let owners = check.owners()?;
+        self.check_missing(check.role, rows)?;
         let outgoing = rows.iter().find(|r| session_id(r) == self.sid);
         let mut activity = Vec::new();
         for row in rows {
@@ -234,12 +237,12 @@ impl Guard {
             let is_recorded = owners.records.iter().any(|owner| owner.matches(row));
             if peer == self.sid
                 || !(is_recorded
-                    || self.admitted.iter().any(|id| id == peer)
+                    || self.peers.contains_key(peer)
                     || in_role(row, check.role, owners.selected.as_deref()))
             {
                 continue;
             }
-            let Some(process) = check.live(row)? else {
+            let Some(process) = self.check_process(check, row)? else {
                 continue;
             };
             let started = started_at(row);
@@ -260,47 +263,105 @@ impl Guard {
         }
         revalidate(check, &activity)?;
         let idle: Vec<_> = activity.iter().map(|peer| peer.id.clone()).collect();
-        self.remember(&idle);
+        self.peers.extend(
+            activity
+                .iter()
+                .map(|peer| (peer.id.clone(), peer.process.clone())),
+        );
         let mut live = idle.clone();
         if outgoing.is_some_and(|row| check.host.live(row)) {
             live.push(self.sid.clone());
         }
-        self.observe(rows);
-        Ok((
-            PeerProof {
-                idle,
-                live,
-                sessions: self.observed.clone(),
-            },
-            activity,
-        ))
+        observe(&mut self.observed, rows);
+        Ok(PeerProof {
+            idle,
+            live,
+            sessions: self.observed.clone(),
+            peers: self.peers.clone(),
+            acknowledged: false,
+            may_have_started: false,
+            failed_without_ack: false,
+            diagnostic_floor_ms: None,
+        })
     }
 
-    fn observe(&mut self, rows: &[Value]) {
-        for id in rows.iter().map(session_id).filter(|id| !id.is_empty()) {
-            if !self.observed.iter().any(|seen| seen == id) {
-                self.observed.push(id.to_owned());
+    /// A row can lose its daemon mapping and resolve to a different, still-live process.
+    fn check_process(
+        &self,
+        check: &Check<'_>,
+        row: &Value,
+    ) -> Result<Option<ReadyProcess>, String> {
+        let current = check.live(row)?;
+        let peer = session_id(row);
+        if self
+            .peers
+            .get(peer)
+            .is_some_and(|old| Some(old) != current.as_ref())
+        {
+            self.check_exited(check.role, peer)?;
+        }
+        Ok(current)
+    }
+
+    /// An omitted row proves nothing about a process previously seen alive.
+    fn check_missing(&self, role: &str, rows: &[Value]) -> Result<(), String> {
+        for peer in self.peers.keys() {
+            if !rows.iter().any(|row| session_id(row) == peer) {
+                self.check_exited(role, peer)?;
             }
         }
+        Ok(())
     }
 
-    /// Keep the IDs admitted by the child even if they are renamed before a retry.
-    pub(super) fn remember(&mut self, peers: &[String]) {
-        for id in peers {
-            if !self.admitted.contains(id) {
-                self.admitted.push(id.clone());
+    /// A previously verified PID may disappear or be reused by a different process.
+    fn check_exited(&self, role: &str, peer: &str) -> Result<(), String> {
+        if let Some(process) = self.peers.get(peer) {
+            if !matches!(process.still_running(), Ok(false)) {
+                return Err(format!(
+                    "live session {peer} of {role} has no verified exit during admission"
+                ));
             }
+        }
+        Ok(())
+    }
+
+    /// Carry every child observation into the next parent admission and launch.
+    pub(super) fn inherit(&mut self, proof: &PeerProof) {
+        self.peers.extend(proof.peers.clone());
+        self.observed.extend(proof.sessions.iter().cloned());
+    }
+
+    /// Persist the ready predecessor and a durable prompt source when a verified copy supplied it.
+    pub(in crate::session) fn record(&self, spec: &mut Value) {
+        spec["predecessor_session_id"] = Value::String(self.sid.clone());
+        if let Some(path) = &self.prompt_source {
+            spec["prompt_file"] = serde_json::json!(path);
         }
     }
 
     pub(in crate::session) fn already_live(&self, id: &str, proof: &PeerProof) -> bool {
-        id == self.sid
-            || self
-                .admitted
-                .iter()
-                .chain(&proof.sessions)
-                .any(|peer| peer == id)
+        id.eq_ignore_ascii_case(&self.sid) || proof.sessions.contains(&id.to_ascii_lowercase())
     }
+}
+
+/// Track identities separately from the role's live-peer baseline.
+pub(super) fn observe(seen: &mut BTreeSet<String>, rows: &[Value]) {
+    seen.extend(
+        rows.iter()
+            .map(session_id)
+            .filter(|id| !id.is_empty())
+            .map(str::to_ascii_lowercase),
+    );
+}
+
+/// Look up the daemon job published for the particular child being retried.
+pub(super) fn pending_job(state: &Path, role: &str, id: &str) -> Option<String> {
+    let pending = state.join("launch").join(format!("{role}.pending.json"));
+    let record = crate::record_file::read_json(&pending).ok()?;
+    if record["session_id"] != id {
+        return None;
+    }
+    record["job_id"].as_str().map(str::to_owned)
 }
 
 fn revalidate(check: &Check<'_>, activity: &[QuietPeer]) -> Result<(), String> {

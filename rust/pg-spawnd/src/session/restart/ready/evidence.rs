@@ -63,8 +63,11 @@ fn optional_file(path: &Path) -> Option<Option<fs::File>> {
 /// Read every job transcript identified by the roster, daemon or job state.
 fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<PathBuf>> {
     let mut required = check.host.ready_jobs(row).ok()?;
-    if let Some(name) = row["name"]
-        .as_str()
+    let numbered = super::super::lifecycle::counter_of(row, check.role)
+        .map(|seq| format!("{}-{seq:04}", check.role));
+    if let Some(name) = numbered
+        .as_deref()
+        .or_else(|| row["name"].as_str())
         .filter(|name| crate::session::paths::basename(name))
     {
         let record = check
@@ -180,7 +183,6 @@ pub(super) fn recheck_rows(
     proof: &PeerProof,
     sampled: &[Value],
     latest: &[Value],
-    earlier: impl IntoIterator<Item = QuietPeer>,
 ) -> Result<Vec<QuietPeer>, String> {
     let owners = check.owners()?;
     let keys = [
@@ -195,25 +197,13 @@ pub(super) fn recheck_rows(
         "host",
     ];
     let mut activity = Vec::new();
-    for peer in earlier {
-        if !latest.iter().any(|row| session_id(row) == peer.id) {
-            let error = || {
-                format!(
-                    "live session {} of {} disappeared during admission",
-                    peer.id, check.role
-                )
-            };
-            if peer.process.still_running().map_err(|_| error())? {
-                return Err(error());
-            }
-        }
-    }
+    guard.check_missing(check.role, latest)?;
     for row in latest {
         let id = session_id(row);
         let recorded = owners.records.iter().any(|owner| owner.matches(row));
         if id == guard.sid
             || !(recorded
-                || guard.admitted.iter().any(|peer| peer == id)
+                || guard.peers.contains_key(id)
                 || in_role(row, check.role, owners.selected.as_deref()))
         {
             continue;
@@ -221,7 +211,7 @@ pub(super) fn recheck_rows(
         let unchanged = sampled
             .iter()
             .any(|old| session_id(old) == id && keys.iter().all(|key| old[*key] == row[*key]));
-        let Some(process) = check.live(row)? else {
+        let Some(process) = guard.check_process(check, row)? else {
             continue;
         };
         if !recorded && unchanged && proof.idle.iter().any(|peer| peer == id) {
@@ -360,7 +350,7 @@ pub(in crate::session::restart) fn ready_process(
 }
 
 impl ReadyProcess {
-    fn still_running(&self) -> io::Result<bool> {
+    pub(super) fn still_running(&self) -> io::Result<bool> {
         match self {
             Self::Verified { pid, start } => match read_process_start(*pid) {
                 Ok(found) => Ok(found == *start),

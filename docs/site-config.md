@@ -245,11 +245,14 @@ branch, ahead/behind `--base`, dirty count and commits since `--since`. `--job` 
 watcher outcomes of `plangraph resume-digest JOB`.
 The `== Deployment` section prints one line, `deploy-not-live N` with the count per host,
 or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
-It also shows the messages sent to the predecessor that the successor must see. They are found
-through the fleet launch records (`ROUTING_STATE_DIR`), not through the site configuration
-([session lifecycle](SESSION-LIFECYCLE.md#messages-the-successor-must-see)).
-[`handoff-check`](fleet-sync.md#handoff-check) reads the card header and the
-session list through the same code, so both name the same predecessor and runs.
+The digest reads [messages for the successor](SESSION-LIFECYCLE.md#messages-the-successor-must-see)
+using fleet launch records in `ROUTING_STATE_DIR`. For a ready handover,
+`predecessor_session_id` identifies the outgoing session even if another
+session has a higher number. Without that field, the digest uses session
+numbers. If only a snapshot of the card survives and the original write
+time is unknown, the digest keeps the messages without a time cutoff.
+[`handoff-check`](fleet-sync.md#handoff-check) also reads the card header
+and session list.
 Each Git tree shows the tracked Python line counts for the committed tip and
 the previous UTC day's closing revision when available.
 

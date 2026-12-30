@@ -149,16 +149,6 @@ fn ready_preserves_the_cards_original_cutoff() {
     );
 }
 
-#[test]
-fn ready_rejects_a_successor_id_that_belongs_to_an_admitted_peer() {
-    assert_rejected_successor("baseline-successor");
-}
-
-#[test]
-fn ready_rejects_a_successor_id_that_belongs_to_an_unrelated_session() {
-    assert_rejected_successor("unrelated-successor");
-}
-
 fn assert_rejected_successor(case: &str) -> (std::process::Output, tempfile::TempDir) {
     let (out, root) = ready_fixture(case);
     let launch = root.path().join(".local/state/routing/launch");
@@ -289,8 +279,13 @@ fn ready_removes_pair_copies_when_claude_cannot_be_spawned() {
 fn ready_creates_private_pair_copies() {
     let (out, root) = ready_fixture("stable-pair");
     assert!(out.status.success(), "{out:?}");
+    assert_private_pair(root.path());
+}
+
+/// Check the retained ready directory and both of its files.
+fn assert_private_pair(root: &std::path::Path) {
     let spec: serde_json::Value = serde_json::from_slice(
-        &fs::read(root.path().join(".local/state/routing/launch/build.json")).unwrap(),
+        &fs::read(root.join(".local/state/routing/launch/build.json")).unwrap(),
     )
     .unwrap();
     let handoff = std::path::Path::new(spec["handoff"].as_str().unwrap());

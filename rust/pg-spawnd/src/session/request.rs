@@ -80,6 +80,11 @@ impl Request {
         self.args.option("session").unwrap_or(&self.args.name)
     }
 
+    /// The local ready guard and staged prompt, when this is a bound handover.
+    pub(super) fn ready(&self) -> Option<&(restart::ready::Guard, String)> {
+        self.restart.as_ref()?.ready.as_ref()
+    }
+
     pub fn numbered_writer_name(&self) -> Option<&str> {
         let source = self.source();
         (self.args.respawn && self.args.role == "writer" && source != self.args.role)

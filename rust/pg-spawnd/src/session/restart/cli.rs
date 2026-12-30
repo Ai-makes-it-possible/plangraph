@@ -4,7 +4,10 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, ReadyProcess, CONFIRM_S},
+    lifecycle::{
+        read_json, real_assistant_row, row_is_live, worker_is_live, Ctx, Host, ReadyProcess,
+        CONFIRM_S,
+    },
     prompt,
     ready::evidence,
     retire,
@@ -84,7 +87,7 @@ impl Host for Machine {
                 .args(rest)
                 .env("FLEET_DEFER_RECORD", "1"),
             None,
-            Duration::from_secs(120),
+            super::card::launch_timeout(rest),
         )?;
         Ok((
             out.status.code().unwrap_or(-1),
@@ -131,7 +134,7 @@ impl Host for Machine {
                 io::BufReader::new(f)
                     .lines()
                     .map_while(Result::ok)
-                    .any(|l| l.contains("\"type\":\"assistant\""))
+                    .any(|line| real_assistant_row(&line))
             })
         })
     }

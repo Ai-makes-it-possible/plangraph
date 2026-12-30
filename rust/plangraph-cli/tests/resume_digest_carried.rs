@@ -111,6 +111,80 @@ fn page(home: &Home, role: &str, asking: &str) -> String {
     page[page.find("== Carried messages").expect(&page)..].to_owned()
 }
 
+/// An epoch mtime from a ready snapshot signals an unavailable cutoff, even for a taken input.
+#[test]
+fn a_ready_card_with_an_unknown_cutoff_keeps_taken_messages() {
+    let home = Home::new();
+    session(&home, "review-0001", "old");
+    carded(&home, "review", "review-0002", "05");
+    fs::File::open(home.path("work/handoff.card.md"))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let text = message("before the unknown cutoff");
+    let mut enqueue = queue("enqueue", "01:00.000", &text);
+    enqueue["timestamp"] = json!("1969-12-31T23:59:00Z");
+    transcript(
+        &home,
+        "old",
+        &[
+            enqueue,
+            queue("dequeue", "01:01.000", ""),
+            json!({"type":"user", "message":{"content":text}}),
+            answer("took"),
+        ],
+    );
+    home.program("bin/claude", "#!/bin/sh\nprintf '[]\\n'\n");
+    let carried = page(&home, "review", "new");
+    assert!(carried.contains("before the unknown cutoff"), "{carried}");
+}
+
+/// A confirmed ready handover can deliberately come from below a higher ended counter.
+#[test]
+fn a_ready_digest_uses_the_exact_predecessor() {
+    let home = Home::new();
+    let old = "11111111-1111-1111-1111-111111111111";
+    session(&home, "review-0001", old);
+    session(&home, "review-0002", "ended");
+    let handoff = home.write("work/handoff.md", "# handoff\n");
+    home.write(
+        "routing/launch/review.pending.json",
+        &json!({"session_name":"review-0003", "session_id":"new", "cwd":"/work",
+            "handoff":handoff, "predecessor_session_id":old})
+        .to_string(),
+    );
+    transcript(&home, "ended", &[answer("ended")]);
+    transcript(
+        &home,
+        old,
+        &[queue(
+            "enqueue",
+            "06:00.000",
+            &message("from the ready predecessor"),
+        )],
+    );
+    home.program("bin/claude", "#!/bin/sh\nprintf '[]\\n'\n");
+    let carried = page(&home, "review", "new");
+    assert!(carried.contains("from review-0001: 1"), "{carried}");
+    assert!(carried.contains("from the ready predecessor"), "{carried}");
+    session(&home, "review-0000", "earlier");
+    transcript(
+        &home,
+        "earlier",
+        &[queue(
+            "enqueue",
+            "03:00.000",
+            &message("before the unanswered predecessor"),
+        )],
+    );
+    let carried = page(&home, "review", "new");
+    assert!(
+        carried.contains("before the unanswered predecessor"),
+        "{carried}"
+    );
+    assert!(carried.contains("from the ready predecessor"), "{carried}");
+}
+
 #[test]
 fn a_message_that_no_turn_of_the_predecessor_took_is_carried_in_full() {
     let home = Home::new();

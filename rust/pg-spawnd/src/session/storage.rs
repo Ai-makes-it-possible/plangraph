@@ -265,7 +265,7 @@ pub(super) fn publish(
     settings: ClaudeLaunchSettings<'_>,
     name: &str,
     seq: u64,
-    (lifecycle, sid): (&crate::external_run::Registered, Option<&str>),
+    (lifecycle, identity): (&crate::external_run::Registered, &super::identity::Resolved),
 ) -> io::Result<Value> {
     let args = &request.args;
     let mut spec = request.spec.clone();
@@ -315,25 +315,27 @@ pub(super) fn publish(
     spec["name"] = json!(args.role);
     spec["session_name"] = json!(name);
     spec["seq"] = json!(seq);
-    spec["session_id"] = json!(sid);
+    spec["session_id"] = json!(identity.id);
     spec["run_id"] = json!(lifecycle.id());
     if lifecycle.is_admitted_batch() {
         spec["batch_admitted"] = json!(true);
     }
-    spec["job_id"] = json!(sid.map(|id| &id[..8]));
+    spec["job_id"] = json!(identity.job);
     let path = record_path(request);
     let session = paths.session_spec(name);
-    let ready = request
-        .restart
-        .as_ref()
-        .is_some_and(|restart| restart.ready.is_some());
-    if ready {
+    let ready = request.ready();
+    if let Some((guard, _)) = ready {
+        guard.record(&mut spec);
         stage_json(&session, &spec, ".launch-")?
             .persist_noclobber(&session)
             .map_err(|e| e.error)?;
+    } else {
+        spec.as_object_mut()
+            .unwrap()
+            .remove("predecessor_session_id");
     }
     atomic_json(&path, &spec, ".launch-")?;
-    if !ready {
+    if ready.is_none() {
         atomic_json(&session, &spec, ".launch-")?;
     }
     if path == request.spec_path {

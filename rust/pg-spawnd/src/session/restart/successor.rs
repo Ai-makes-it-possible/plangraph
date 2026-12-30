@@ -8,7 +8,7 @@ use super::{
         claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped,
         session_id, sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError,
     },
-    ready::{Binding, Check, Guard, Pair},
+    ready::{Binding, Check, Guard, Pair, PeerProof, BINDING_PREFIX},
 };
 use serde_json::Value;
 use std::{
@@ -44,7 +44,7 @@ fn snapshot_prompt(
     marker: &Value,
     pair: &Pair,
     frozen: &Pair,
-) -> io::Result<tempfile::NamedTempFile> {
+) -> io::Result<(tempfile::NamedTempFile, Option<PathBuf>)> {
     let root = Path::new("/");
     let cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
     let sources = [
@@ -59,7 +59,10 @@ fn snapshot_prompt(
         if path == *selected || original.as_deref() == Some(path) {
             let mut text = String::new();
             crate::record_file::open_record(verified)?.read_to_string(&mut text)?;
-            return super::prompt::stage(&frozen.handoff, &text);
+            return Ok((
+                super::prompt::stage(&frozen.handoff, &text)?,
+                Some((*verified).clone()),
+            ));
         }
     }
     let mut file = fs::OpenOptions::new()
@@ -74,15 +77,20 @@ fn snapshot_prompt(
         fs::metadata(candidate)
             .is_ok_and(|found| found.dev() == metadata.dev() && found.ino() == metadata.ino())
     };
-    for (original, selected, verified) in sources {
-        if aliases(selected) || original.as_deref().is_some_and(aliases) {
-            file = crate::record_file::open_record(verified)?;
-            break;
-        }
+    let source = sources
+        .into_iter()
+        .find_map(|(original, selected, verified)| {
+            (aliases(selected) || original.as_deref().is_some_and(aliases)).then_some(verified)
+        });
+    if let Some(verified) = source {
+        file = crate::record_file::open_record(verified)?;
     }
     let mut text = String::new();
     file.read_to_string(&mut text)?;
-    super::prompt::stage(&frozen.handoff, &text)
+    Ok((
+        super::prompt::stage(&frozen.handoff, &text)?,
+        source.cloned(),
+    ))
 }
 
 /// The handoff to start from once its bytes match the hash the marker recorded at ready:
@@ -235,11 +243,12 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         },
         None => None,
     };
-    let _prompt = if let (Some((_, pair, _)), Some((frozen, _))) = (&ready, &frozen) {
+    let _prompt = if let (Some((_, pair, guard)), Some((frozen, _))) = (&mut ready, &frozen) {
         let path = Path::new(spec["prompt_file"].as_str().expect("launch spec prompt"));
         match snapshot_prompt(path, &marker, pair, frozen) {
-            Ok(staged) => {
+            Ok((staged, source)) => {
                 spec["prompt_file"] = serde_json::json!(staged.path());
+                guard.prompt_source = source;
                 Some(staged)
             }
             Err(error) => {
@@ -260,9 +269,9 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         .as_ref()
         .map_or(handoff.as_path(), |(pair, _)| &pair.handoff);
     let may_have_started = Cell::new(false);
-    let mut admit = |argv: &mut Vec<String>, before: &[String], receipt: &Path| {
+    let mut admit = |argv: &mut Vec<String>, previous: &PeerProof, receipt: &Path| {
         let (check, _, guard) = ready.as_mut().expect("ready guard");
-        guard.remember(before);
+        guard.inherit(previous);
         let rows = host
             .roster()
             .map_err(|e| format!("agents roster unreadable: {e}"))?;
@@ -272,9 +281,16 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             guard: guard.clone(),
         };
         binding.guard.receipt = Some(receipt.into());
-        let locator = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
-        argv.extend(["--card".into(), format!("{}{locator}", card::READY_CARD)]);
-        Ok(proof.live)
+        let file = tempfile::Builder::new()
+            .prefix(BINDING_PREFIX)
+            .tempfile_in(handoff.parent().expect("frozen pair directory"))
+            .map_err(|error| error.to_string())?;
+        serde_json::to_writer(file.as_file(), &binding).map_err(|error| error.to_string())?;
+        argv.extend([
+            "--card".into(),
+            format!("{}{}", card::READY_CARD, file.path().display()),
+        ]);
+        Ok((proof.live, file))
     };
     let check = frozen.as_ref().map(|_| {
         (

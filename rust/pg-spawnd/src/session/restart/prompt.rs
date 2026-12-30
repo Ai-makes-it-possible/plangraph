@@ -2,11 +2,11 @@
 //! own preamble and `session-lifecycle restart-prompt` all render through it.
 
 use crate::session::paths::shell_quote;
-use pg_worker_core::run::record_io::atomic_write_private;
+use pg_worker_core::run::record_io::{atomic_write_private, private_temp_dir};
 use std::{
     fs::{self, File},
     io::{self, Write},
-    os::unix::fs::{MetadataExt, PermissionsExt},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -126,9 +126,7 @@ impl Previous {
         let saved = match fs::symlink_metadata(&path) {
             Ok(metadata) if metadata.is_file() || metadata.is_symlink() => {
                 let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-                let dir = tempfile::Builder::new()
-                    .permissions(fs::Permissions::from_mode(0o700))
-                    .tempdir_in(parent)?;
+                let dir = private_temp_dir(parent, ".tmp", "")?;
                 fs::hard_link(&path, dir.path().join("previous"))?;
                 Some(dir)
             }
