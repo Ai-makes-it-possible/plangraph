@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/pg-policy/src/changelog_docs.rs	write	yes	E1	Add an explicit working-tree option (changed)
+rust/pg-policy/tests/changelog_docs.rs	write	yes	E1	Exercise tracked and new paths through the CLI (changed)
+skills/batch-writer/SKILL.md	write	yes	E1	Give writers the working-tree invocation (changed)
+docs/ci-gate.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-DOCS-CHECK-CANNOT-SEE-UNCOMMITTED-WORK.toml	write	yes	E1	Declare the behavior and link its docs (new)
+changelog.d/LE-DOCS-CHECK-CANNOT-SEE-UNCOMMITTED-WORK.md	write	yes	E1	Record the operator-visible change (new)
+rust/pg-policy/src/changelog_docs/worktree.rs	write	yes	E1	New worktree snapshot in private Git scratch storage (new, at most 400 lines)
+docs-map.d/0a5a8c2769c36cb304727a9669197b904f257b2e47b72b189601598af93ee285.map	write	yes	E1	New source mapping (new, one fragment)
+rust/pg-policy/src/capability_registry.rs	read	yes	E1	Existing committed policy entry point
+rust/worker-core/src/changelog_docs.rs	read	yes	E1	Existing committed policy entry point
+rust/worker-core/src/writer_docs_map_snapshot.rs	read	yes	E1	Existing committed policy entry point
+rust/worker-core/src/workspace_resolver.rs	read	yes	E1	Base and fetched-main caller or contract
