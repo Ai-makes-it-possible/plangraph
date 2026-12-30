@@ -1,5 +1,7 @@
 The fleet collector can read host-ready evidence through a registered controller.
-Qualified endpoints can share a first DNS label across domains while exact
-local routes and registered aliases still identify the local endpoint.
+Qualified local aliases distinguish same-label controller endpoints across
+domains, including on workers without an explicit SSH target. The collector
+compares numeric addresses in canonical form and refuses ambiguous IPv4
+spellings.
 Placement publication preserves the sweep's fractional timestamp and withholds
 disk headroom when readiness expires before the request is published.

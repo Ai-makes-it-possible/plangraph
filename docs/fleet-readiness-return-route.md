@@ -16,10 +16,11 @@ route. A controller with local transport needs an explicit usable SSH target.
 When the controller is unavailable the collector reports the reason and leaves
 readiness and disk headroom unavailable.
 
-Two configured fully qualified endpoints can share a first DNS label across
-different domains. Exact local addresses and registered aliases still identify
-the local endpoint. When a route uses a short name, the collector also checks
-its qualified forms against the registry.
+A controller's fully qualified name can share a first DNS label with a local
+qualified name in another domain. The collector checks the local registry ID,
+all aliases and any SSH target for an exact match before using that distinction.
+A qualified local alias can establish the distinction on its own. A short or
+malformed destination that could name the local host is refused.
 
 On the selected controller the filename uses the measured worker's canonical
 ID. The report must name that exact ID, carry the sweep's original timestamp,
@@ -30,7 +31,8 @@ The controller SSH call has a five-second limit. The Linux destination runs
 the report read under a four-second timeout, including inside a WSL guest.
 Two WSL routes on a shared Windows endpoint can name distinct distributions
 or explicit Windows accounts. A same-distribution route with an implicit
-account is ambiguous. Loopback destinations are refused.
+account is ambiguous. The collector compares numeric addresses in canonical
+form and refuses loopback, unspecified and ambiguous legacy IPv4 spellings.
 
 ## Placement request freshness
 

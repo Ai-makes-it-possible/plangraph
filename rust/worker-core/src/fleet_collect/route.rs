@@ -1,14 +1,14 @@
 //! Read published snapshots and readiness over the registry's SSH and WSL routes.
+#[path = "route_identity.rs"]
+mod identity;
+
 use super::{
     has_deploy_role, local::snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot,
 };
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
-    hosts::{
-        names::{registry_names, same_host},
-        valid_id, HostEntry, HostRegistry, Os,
-    },
+    hosts::{valid_id, HostEntry, HostRegistry, Os},
     run::record_file::{read_json, ReadError},
 };
 use chrono::{DateTime, Utc};
@@ -16,7 +16,6 @@ use serde::{de::IgnoredAny, Deserialize};
 use serde_json::Value;
 use std::{
     io,
-    net::IpAddr,
     path::Path,
     process::Command,
     time::{Duration, Instant},
@@ -142,10 +141,9 @@ fn controller(registry: &HostRegistry) -> Result<&HostEntry, String> {
     Ok(selected)
 }
 
-/// Compare authorized endpoint spellings and refuse known local or loopback routes.
+/// Require a distinct controller with a supported SSH transport.
 fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::Result<()> {
-    let local = registry.self_host();
-    if host.id == local.id {
+    if host.id == registry.self_host().id {
         return Err(io::Error::other("refusing self SSH"));
     }
     if host.os != Os::Linux {
@@ -154,61 +152,10 @@ fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::R
     let route = host
         .ssh_route()
         .ok_or_else(|| io::Error::other("no SSH route"))?;
-    let endpoint = ssh_endpoint(&route);
-    let local_target = local.ssh_target.as_deref().map(ssh_endpoint);
-    let endpoint_ip = endpoint.parse::<IpAddr>();
-    let label_collision = local_target
-        .filter(|target| endpoint_ip.is_err() && target.parse::<IpAddr>().is_err())
-        .and_then(|target| endpoint.split_once('.').zip(target.split_once('.')))
-        .is_some_and(|((label, domain), (other_label, other_domain))| {
-            label.eq_ignore_ascii_case(other_label)
-                && !domain.eq_ignore_ascii_case(other_domain)
-                && [domain, other_domain]
-                    .into_iter()
-                    .all(|name| !name.starts_with('.') && !name.contains(".."))
-        });
-    let same_endpoint = if label_collision {
-        std::iter::once(&local.id)
-            .chain(&local.aliases)
-            .any(|name| endpoint.eq_ignore_ascii_case(name.trim_end_matches('.')))
-    } else {
-        let names = registry_names(registry);
-        same_host(endpoint, &local.id, &names)
-            || local_target.is_some_and(|target| same_host(endpoint, target, &names))
-    };
-    let different_account = local
-        .ssh_target
-        .as_deref()
-        .and_then(ssh_login)
-        .zip(ssh_login(&route))
-        .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
-    let different_guest = matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b))
-            if !a.eq_ignore_ascii_case(b) || different_account);
-    let label = endpoint.split('.').next().unwrap_or_default();
-    let loopback = label.eq_ignore_ascii_case("localhost")
-        || endpoint_ip.is_ok_and(|ip| {
-            let ip = ip.to_canonical();
-            ip.is_loopback() || ip.is_unspecified()
-        });
-    if loopback || (same_endpoint && !different_guest) {
+    if identity::is_self_route(registry, host, &route) {
         return Err(io::Error::other("refusing self SSH"));
     }
     ssh_command(&route, host.wsl_distro.as_deref()).map(drop)
-}
-
-/// Extract an explicit Windows SSH account without guessing an implicit login.
-fn ssh_login(route: &str) -> Option<&str> {
-    route.split_once('@').map(|(login, _)| login)
-}
-
-/// Extract the endpoint spelling from a configured user-qualified SSH destination.
-fn ssh_endpoint(route: &str) -> &str {
-    route
-        .rsplit('@')
-        .next()
-        .unwrap_or(route)
-        .trim_matches(['[', ']'])
-        .trim_end_matches('.')
 }
 
 /// Read only the canonical report in the controller's home, with a destination process cap.

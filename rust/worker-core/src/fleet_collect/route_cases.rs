@@ -156,12 +156,19 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     );
 
     local["env"][CONTROLLER] = json!("CEDAR-ALIAS");
+    let address = std::net::Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1);
+    let expanded = address.segments().map(|n| format!("{n:04x}")).join(":");
     for target in [
         "fixture@fern-alias",
         "fixture@FERN-ALIAS.example.invalid.",
         "127.0.0.1",
+        "127.1",
         "[::1]",
+        expanded.as_str(),
     ] {
+        if target == expanded {
+            local["ssh_target"] = json!(address.to_string());
+        }
         first["ssh_target"] = json!(target);
         assert_eq!(
             choose(&[local.clone(), first.clone()]).unwrap_err(),
@@ -184,9 +191,12 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
 fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
     let state = tempfile::tempdir().unwrap();
     let home = state.path();
-    let mut local = entry(home, "fern", "ssh");
-    local["ssh_target"] = json!("fern.site-a.example.invalid");
-    local["aliases"] = json!(["fern-alias", "fern.site-c.example.invalid"]);
+    let (a, c) = ("fern.site-a.example.invalid", "fern.site-c.example.invalid");
+    let mut explicit = entry(home, "fern", "ssh");
+    explicit["ssh_target"] = json!(a);
+    explicit["aliases"] = json!(["fern-alias", c]);
+    let mut aliases = entry(home, "fern", "local");
+    aliases["aliases"] = json!(["fern-alias", a, c]);
     let mut peer = entry(home, "cedar", "ssh");
     peer["env"]["PG_HOST_ROLES"] = json!("keeper");
     let checked = DateTime::from_timestamp(1400, 123_456_789).unwrap();
@@ -195,82 +205,50 @@ fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
     let mapped = |ip: std::net::Ipv4Addr| format!("[{}]", ip.to_ipv6_mapped());
     let local_address = mapped(std::net::Ipv4Addr::LOCALHOST);
     let unspecified = mapped(std::net::Ipv4Addr::UNSPECIFIED);
-    for (target, remote) in [
-        ("fixture@FERN.site-b.example.invalid.", true),
-        ("fixture@FERN.site-a.example.invalid.", false),
-        ("fixture@FERN.site-c.example.invalid.", false),
-        ("fern", false),
-        ("fern..site-b.example.invalid.", false),
-        ("FERN-ALIAS.site-b.example.invalid.", false),
-        ("localhost.site-b.example.invalid.", false),
-        ("127.0.0.1", false),
-        (local_address.as_str(), false),
-        (unspecified.as_str(), false),
-    ] {
-        peer["ssh_target"] = json!(target);
-        let registry = registry(&[local.clone(), peer.clone()]);
-        let result = readiness_with(
-            home,
-            &registry,
-            registry.self_host(),
-            || now,
-            |controller, relative| {
-                assert!(remote, "{target} reached the controller read");
-                assert_eq!(controller.ssh_route().as_deref(), Some(target));
-                assert_eq!(relative, ".local/state/plangraph/host-ready/fern.json");
-                Ok(serde_json::to_vec(&report("fern", checked)).unwrap())
-            },
-        );
-        if remote {
-            let ready = result.unwrap();
-            assert_eq!(ready.checked_at, Duration::new(1400, 123_456_789));
-            assert_eq!(ready.reading.work_free_bytes, Some(2 << 30));
-        } else {
-            assert_eq!(
-                result.unwrap_err(),
-                "local: missing host-ready report; controller: refusing self SSH",
-                "{target}"
+    for local in [explicit, aliases] {
+        for (target, remote) in [
+            ("fixture@FERN.site-b.example.invalid.", true),
+            ("fixture@FERN.site-a.example.invalid.", false),
+            ("fixture@FERN.site-c.example.invalid.", false),
+            ("fern", false),
+            ("fern..site-b.example.invalid.", false),
+            ("FERN-ALIAS.site-b.example.invalid.", false),
+            ("localhost.site-b.example.invalid.", false),
+            ("127.0.0.1", false),
+            (local_address.as_str(), false),
+            (unspecified.as_str(), false),
+        ] {
+            peer["ssh_target"] = json!(target);
+            let registry = registry(&[local.clone(), peer.clone()]);
+            let result = readiness_with(
+                home,
+                &registry,
+                registry.self_host(),
+                || now,
+                |controller, relative| {
+                    assert!(remote, "{target} reached the controller read");
+                    assert_eq!(controller.ssh_route().as_deref(), Some(target));
+                    assert_eq!(relative, ".local/state/plangraph/host-ready/fern.json");
+                    Ok(serde_json::to_vec(&report("fern", checked)).unwrap())
+                },
             );
+            if remote {
+                let ready = result.unwrap();
+                assert_eq!(ready.checked_at, Duration::new(1400, 123_456_789));
+                assert_eq!(ready.reading.work_free_bytes, Some(2 << 30));
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "local: missing host-ready report; controller: refusing self SSH",
+                    "{target}"
+                );
+            }
         }
     }
 }
 
-/// Compare the endpoint, distribution and explicit Windows account for controller SSH.
-#[test]
-fn distinct_wsl_guests_can_share_a_windows_endpoint() {
-    let state = tempfile::tempdir().unwrap();
-    let mut local = entry(state.path(), "fern", "ssh");
-    local["ssh_target"] = json!("fixture@windows-box");
-    local["wsl_distro"] = json!("FixtureA");
-    local["env"][CONTROLLER] = json!("cedar");
-    let mut peer = entry(state.path(), "cedar", "ssh");
-    peer["ssh_target"] = json!("fixture@WINDOWS-BOX.example.invalid.");
-    peer["wsl_distro"] = json!("FixtureB");
-    let distinct = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(controller(&distinct).unwrap().id, "cedar");
-
-    peer["wsl_distro"] = json!("fixturea");
-    peer["ssh_target"] = json!("FIXTURE@WINDOWS-BOX.example.invalid.");
-    let same = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(controller(&same).unwrap_err(), "refusing self SSH");
-
-    peer["ssh_target"] = json!("other-fixture@WINDOWS-BOX.example.invalid.");
-    let distinct_account = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(controller(&distinct_account).unwrap().id, "cedar");
-
-    peer["ssh_target"] = json!("WINDOWS-BOX.example.invalid.");
-    let implicit_account = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(
-        controller(&implicit_account).unwrap_err(),
-        "refusing self SSH"
-    );
-
-    local["ssh_target"] = json!("127.0.0.1");
-    peer["ssh_target"] = json!("127.0.0.1");
-    peer["wsl_distro"] = json!("FixtureB");
-    let loopback = registry(&[local, peer]);
-    assert_eq!(controller(&loopback).unwrap_err(), "refusing self SSH");
-}
+#[path = "route_wsl_tests.rs"]
+mod wsl;
 
 /// Recheck after history sync and directly before request rename, preserving fresh evidence.
 #[test]

@@ -1,0 +1,100 @@
+//! Compare readiness controller routes with the collector's registered identity.
+use crate::hosts::{
+    names::{registry_names, same_host},
+    HostEntry, HostRegistry,
+};
+use std::net::IpAddr;
+
+/// Identify local and ambiguous routes before constructing the controller command.
+pub(super) fn is_self_route(registry: &HostRegistry, host: &HostEntry, route: &str) -> bool {
+    let local = registry.self_host();
+    let (login, endpoint) = ssh_parts(route);
+    let local_route = local.ssh_target.as_deref().map(ssh_parts);
+    let local_target = local_route.map(|(_, endpoint)| endpoint);
+    let label = endpoint.split('.').next().unwrap_or_default();
+    let address = canonical_ip(endpoint);
+    let unsafe_address = match address {
+        Some(ip) => ip.is_loopback() || ip.is_unspecified(),
+        None => numeric_ipv4_name(endpoint),
+    };
+    if label.eq_ignore_ascii_case("localhost") || unsafe_address {
+        return true;
+    }
+
+    let local_names = std::iter::once(local.id.as_str())
+        .chain(local.aliases.iter().map(String::as_str))
+        .chain(local_target);
+    let exact_local = local_names.clone().any(|name| {
+        endpoint
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(name.trim_end_matches('.'))
+            || address.is_some_and(|ip| canonical_ip(name) == Some(ip))
+    });
+    let shares_qualified_label = local_names
+        .filter_map(qualified_label)
+        .any(|local_label| local_label.eq_ignore_ascii_case(label));
+    let same_endpoint = exact_local
+        || if shares_qualified_label {
+            qualified_label(endpoint).is_none()
+        } else {
+            let names = registry_names(registry);
+            same_host(endpoint, &local.id, &names)
+                || local_target.is_some_and(|target| same_host(endpoint, target, &names))
+        };
+
+    let different_account = local_route
+        .and_then(|(login, _)| login)
+        .zip(login)
+        .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
+    let different_guest = matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b))
+            if !a.eq_ignore_ascii_case(b) || different_account);
+    same_endpoint && !different_guest
+}
+
+/// Split out the explicit SSH account and retain the endpoint spelling.
+fn ssh_parts(route: &str) -> (Option<&str>, &str) {
+    match route.split_once('@') {
+        Some((login, endpoint)) => (Some(login), endpoint),
+        None => (None, route),
+    }
+}
+
+/// Compare numeric endpoints by address, including IPv4-mapped IPv6 spellings.
+fn canonical_ip(endpoint: &str) -> Option<IpAddr> {
+    endpoint
+        .trim_end_matches('.')
+        .trim_matches(['[', ']'])
+        .parse::<IpAddr>()
+        .ok()
+        .map(|ip| ip.to_canonical())
+}
+
+/// Use a first label as qualification evidence only for a complete DNS name.
+fn qualified_label(endpoint: &str) -> Option<&str> {
+    let endpoint = endpoint.strip_suffix('.').unwrap_or(endpoint);
+    let (label, _) = endpoint.split_once('.')?;
+    (endpoint.len() <= 253
+        && !numeric_ipv4_name(endpoint)
+        && endpoint.split('.').all(|part| {
+            !part.is_empty()
+                && part.len() <= 63
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        }))
+    .then_some(label)
+}
+
+/// Recognize numeric names that a resolver could treat as legacy IPv4 spellings.
+fn numeric_ipv4_name(endpoint: &str) -> bool {
+    endpoint.trim_end_matches('.').split('.').all(|part| {
+        !part.is_empty()
+            && (part.bytes().all(|byte| byte.is_ascii_digit())
+                || part
+                    .strip_prefix("0x")
+                    .or_else(|| part.strip_prefix("0X"))
+                    .is_some_and(|hex| {
+                        !hex.is_empty() && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }))
+    })
+}

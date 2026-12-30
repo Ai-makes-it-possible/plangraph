@@ -40,7 +40,8 @@ after the history writes and before replacing the placement request. A failed
 filesystem probe leaves the byte and percentage readings absent while the
 physical CPU and memory observations remain available.
 [Controller selection](fleet-readiness-return-route.md#controller-selection)
-distinguishes configured qualified endpoints that share a first DNS label.
+distinguishes qualified endpoints that share a first DNS label using registered
+local aliases or an explicit SSH target.
 When the collector receives an unavailable or stale observation, it records an
 `observation_error` and publishes no resource measurements for that host.
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected
