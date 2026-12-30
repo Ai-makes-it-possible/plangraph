@@ -247,9 +247,20 @@ pub(super) fn reportable(row: &Finding) -> bool {
     row.is_open() || row.ack.as_ref().is_none_or(|ack| ack.fix_commit.is_none())
 }
 
-/// Compare the source revisions used for rollup selection and acknowledgement routing.
+fn opening(row: &Finding) -> (u64, i64) {
+    (
+        row.reopened,
+        if row.opened_at == 0 {
+            row.first_seen.timestamp()
+        } else {
+            row.opened_at
+        },
+    )
+}
+
+/// Compare openings first. Acknowledging an old opening can advance only its revision.
 pub(super) fn newer_copy(row: &Finding, prior: &Finding) -> bool {
-    (row.revision, row.last_seen) > (prior.revision, prior.last_seen)
+    (opening(row), row.revision, row.last_seen) > (opening(prior), prior.revision, prior.last_seen)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -263,7 +274,7 @@ fn cause(row: &Finding) -> (&str, &str, &str) {
     (&row.check, &row.host, &row.key)
 }
 
-/// A clear or acknowledgement can suppress an alarm only with a newer current revision.
+/// A clear or acknowledgement must be current and supersede the alarm's opening.
 pub(super) fn reconcile_copies(
     rows: Vec<&Finding>,
     authority: impl Fn(&Finding) -> SourceAuthority,
@@ -294,7 +305,8 @@ pub(super) fn reconcile_copies(
                 None
             };
             if suppressed.is_some_and(|alarm| {
-                source != SourceAuthority::Current || row.revision <= alarm.revision
+                source != SourceAuthority::Current
+                    || (opening(row), row.revision) <= (opening(alarm), alarm.revision)
             }) {
                 continue;
             }
@@ -305,7 +317,9 @@ pub(super) fn reconcile_copies(
         });
         let prior = distinct[index];
         let selected = authority(prior);
-        if source > selected || (source == selected && newer_copy(row, prior)) {
+        if (opening(row), source) > (opening(prior), selected)
+            || (opening(row) == opening(prior) && source == selected && newer_copy(row, prior))
+        {
             distinct[index] = row;
         }
     }
@@ -488,7 +502,7 @@ fn load_finding(path: &Path, inbox: &mut Inbox) -> Result<(), String> {
     if inbox
         .findings
         .get(&finding.id)
-        .is_none_or(|old| finding.revision > old.revision)
+        .is_none_or(|old| newer_copy(&finding, old))
     {
         inbox.findings.insert(finding.id.clone(), finding);
     }

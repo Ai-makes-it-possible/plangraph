@@ -26,13 +26,15 @@ for the local inbox. Run `plangraph oversight collect` to refresh the
 overseer's remote snapshots without displaying the findings.
 WSL entries use the registered distribution and guest PATH for both collection
 and acknowledgement. A fresh report remains visible if its cache cannot be
-written. A newer revision from a live report by the registered emitter can
-supersede a stored finding. Cached and migrated copies remain visible when
-they are the only evidence, and a stored alarm stays visible without a newer
-verified revision. The fleet view reconciles copies before applying
-`--open` or `--actionable` filters, including in JSON output.
-A cached clear from an offline emitter cannot hide a newer reopened alarm
-reported by another peer.
+written. The fleet inbox compares openings before revisions. A clear or
+acknowledgment from a previous opening cannot hide a reopened alarm, even
+if the old copy has a higher revision. Refreshing a cache keeps an open
+finding until a verified report from its emitter supersedes it. Both text
+and JSON views reconcile copies before applying `--open` or `--actionable`.
+
+Collectors request visible findings first, then read archived fixes in
+pages. If a later page fails, the inbox marks the runner stale and keeps
+the alarms already received. A partial reply cannot clear a cached alarm.
 
 The text inbox and resume digest show one open row for each combination of
 check ID, emitting host and signal key. The row totals the counts of its

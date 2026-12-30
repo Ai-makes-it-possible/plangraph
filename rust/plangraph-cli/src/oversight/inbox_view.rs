@@ -19,7 +19,7 @@ pub(super) fn command(
 ) -> Result<(), String> {
     let role = options(
         args,
-        &["--role", "--hosts"],
+        &["--role", "--hosts", "--page-after"],
         &[
             "--json",
             "--open",
@@ -29,14 +29,25 @@ pub(super) fn command(
         ],
     )?;
     let target = role.get("--role").copied().unwrap_or("overseer");
-    let local = collect::local_target(config_dir, host);
-    let advertised = explicit_host_label(env).unwrap_or(&local.id);
-    let line = runner_line(store, clock, host, Some(advertised));
+    let registered = collect::inventory_self(config_dir);
+    let advertised =
+        explicit_host_label(env).or_else(|| registered.as_ref().map(|local| local.id.as_str()));
+    let line = runner_line(store, clock, host, advertised);
+    let local = registered.unwrap_or_else(|| collect::standalone_target(host));
     let all_hosts = role.get("--hosts") == Some(&"all");
     let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
     let export_coverage = role.contains_key("--coverage");
     let reconcile = role.contains_key("--reconcile");
+    let after = role.get("--page-after").copied();
     if (export_coverage || reconcile) && (all_hosts || !role.contains_key("--json")) {
+        return Err(USAGE.into());
+    }
+    if after.is_some_and(|cursor| {
+        !reconcile
+            || !super::config::valid_id(cursor)
+            || role.contains_key("--open")
+            || role.contains_key("--actionable")
+    }) {
         return Err(USAGE.into());
     }
     let local_coverage = (show_coverage || export_coverage)
@@ -87,9 +98,10 @@ pub(super) fn command(
         rows.retain(|row| {
             (reconcile || inbox::reportable(row)) && inbox::visible(row, open_only, actionable)
         });
-        let json = if export_coverage {
+        let exported;
+        if export_coverage {
             let config = load_config(env).ok();
-            let rows: Vec<_> = rows
+            exported = rows
                 .iter()
                 .copied()
                 .cloned()
@@ -99,14 +111,23 @@ pub(super) fn command(
                     }
                     exported
                 })
-                .collect();
-            serde_json::to_string(&rows)
+                .collect::<Vec<_>>();
+            rows = exported.iter().collect();
+        }
+        let (json, next) = if let Some(after) = after {
+            collect::pages::encode(rows, after)?
         } else {
-            serde_json::to_string(&rows)
+            (
+                serde_json::to_string(&rows).map_err(|e| e.to_string())?,
+                None,
+            )
         };
-        println!("{}", json.map_err(|e| e.to_string())?);
+        println!("{json}");
         if let Some(evidence) = local_coverage.filter(|_| export_coverage) {
             println!("FEEDER-SHADOW {evidence}");
+        }
+        if let Some(next) = next {
+            println!("{}{next}", collect::pages::NEXT);
         }
     } else {
         let config = load_config(env).ok();
@@ -130,8 +151,8 @@ pub(super) fn inbox_rows<'a>(
         .into_iter()
         .chain(remote.iter().flat_map(|report| {
             report
-                .findings
-                .iter()
+                .rows()
+                .map(|(row, _)| row)
                 .filter(|row| row.check != "oversight.stale" && row.to.iter().any(|to| to == role))
         }))
         .collect()
@@ -168,10 +189,10 @@ impl<'a> InboxOwnership<'a> {
         let mut collected = HashMap::new();
         for report in reports {
             let target = targets.iter().find(|target| target.id == report.source);
-            for row in &report.findings {
+            for (row, current) in report.rows() {
                 let emitter = target.is_some_and(|target| target.answers_to(&row.host))
                     && !local_host.answers_to(&row.host);
-                let verified = emitter && report.line.starts_with("RUNNER OK ");
+                let verified = emitter && current;
                 let authority = if verified {
                     SourceAuthority::Current
                 } else if emitter {

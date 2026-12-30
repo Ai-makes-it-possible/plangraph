@@ -25,18 +25,16 @@ fn seed_registry(config: &Path, role: &str) {
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
 }
 
-/// Keep the role fixture on the shipped feeder check and the synthetic event stream.
+/// Exercise the shipped schedule with a fixture-only PATH and no Keeper endpoint.
 fn due_command(home: &Path) -> std::process::Command {
-    let shipped = include_str!("../../src/oversight/checks.toml");
-    let feeder = shipped
-        .split("[[check]]")
-        .find(|check| check.trim_start().starts_with("id = \"feeder.error\""))
-        .expect("shipped feeder check");
-    let registry = home.join("fixture-checks.toml");
-    fs::write(&registry, format!("[[check]]{feeder}")).unwrap();
-    let mut command = oversight_command(home);
-    command.env("PLANGRAPH_OVERSIGHT_CHECKS", registry);
-    command
+    #[cfg(unix)]
+    for probe in ["journalctl", "systemctl", "ps"] {
+        pg_worker_core::executable_test_support::write_private_executable(
+            home.join(probe),
+            "#!/bin/sh\nexit 0\n",
+        );
+    }
+    oversight_command(home)
 }
 
 #[test]
@@ -64,6 +62,7 @@ fn due_check_uses_deploy_roles_with_environment_precedence() {
         }
         let output = command.args(["run", "--due"]).output().unwrap();
         assert!(output.status.success(), "{output:?}");
+        assert_builtin_scheduled_checks(home.path());
         let inbox = oversight(home.path(), &["inbox", "--role", "overseer"]);
         assert_eq!(inbox.contains("feeder.error"), matches, "{inbox}");
     }
@@ -100,6 +99,7 @@ fn due_checks_use_the_registry_fallback_when_xdg_is_empty() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+    assert_builtin_scheduled_checks(home.path());
     assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
 }
 
@@ -121,7 +121,17 @@ fn xdg_roles_and_inventory_use_the_same_location() {
             .unwrap();
         assert!(output.status.success(), "{args:?}: {output:?}");
     }
+    assert_builtin_scheduled_checks(home.path());
     assert!(oversight(home.path(), &["inbox", "--role", "overseer"]).contains("feeder.error"));
+}
+
+fn assert_builtin_scheduled_checks(home: &Path) {
+    let path = home.join(".local/state/plangraph/oversight/heartbeat.json");
+    let heartbeat: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert!(
+        heartbeat["checks"].get("oversight.stale").is_some(),
+        "the built-in scheduled registry did not run: {heartbeat}"
+    );
 }
 
 #[test]
