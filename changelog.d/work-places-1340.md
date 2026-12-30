@@ -10,3 +10,5 @@ settings lock. Check host-sync's explicit Cargo target, pinned selection,
 native pools, profile worktree roots, and lock identity before publishing.
 Preserve concurrent edits to shared work-place settings at publication
 and report consumer overrides found during the locked recheck.
+Validate operator checkout roots before adding defaults and use effective
+and proposed cleaner roots when checking Cargo output paths.

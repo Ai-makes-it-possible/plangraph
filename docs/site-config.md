@@ -108,13 +108,15 @@ declaration before general setup starts repairs. An unreadable site file or
 malformed work-place declaration stops setup. General apply reads the site
 and consumer settings again after other repairs. Setup revalidates pending
 assignments under the settings lock and reports the current consumer overrides.
-A concurrent edit to the shared file stops publication and leaves the edit
-intact. Dry-run verifies the settings directory and lock path when it finds
-assignments to add. A satisfied file can be checked or applied from a read-only
-directory.
+Setup compares the shared file bytes with its snapshot just before replacement
+and stops if it detects a change. A writer holding the same settings lock
+serializes with setup. An editor that saves without the lock can still write
+between the final comparison and replacement. Dry-run verifies the settings
+directory and lock path when it finds assignments to add. A satisfied file can
+be checked or applied from a read-only directory.
 
 Place the Cargo target and its pool outside hand-writer scan roots. Keep
-the hand-writer root separate from sweep roots, checkout roots in the
+the hand-writer root separate from sweep roots, managed seat roots in the
 local host registry, and worktree mount roots from the local profile. For
 interactive builds, the spawner, and the shipped host-sync service, setup
 checks candidate build mounts against the exclusion boundaries. The site
@@ -125,11 +127,13 @@ spawner needs a real Cargo pool directory. When `host-sync.env` exists, its
 Explicit `PLANGRAPH_CARGO_TARGET_DIR` overrides must already be directories.
 Current disk pressure and free space are evaluated when a build runs.
 
-An empty operator cleaner list disables hand-writer scanning. Cargo expands
-operator targets starting with `~/`. Setup reports `no-placement-reader` for
-`PLANGRAPH_HAND_WRITER_ROOT` because the setting has no checkout placement
-consumer. The installed service environment and mount identity of legacy
-directories require separate verification.
+An empty operator cleaner list disables hand-writer scanning unless a consumer
+has a separate override. Cargo expands operator targets starting with `~/`.
+An operator override of `PLANGRAPH_HAND_WRITER_ROOT` must name an existing
+absolute directory outside `must_not_grow`. Setup reports
+`no-placement-reader` because the setting has no checkout placement consumer.
+The installed service environment and mount identity of legacy directories
+require separate verification.
 
 ## Commands that read it
 

@@ -10,6 +10,7 @@ use std::{fs, path::Path, process::Command};
 #[test]
 fn work_places_are_installed_from_site_and_operator_values_are_kept() {
     const READBACK: &str = "PG_TEST_SETUP_WORK_PLACES_HOME";
+    const READBACK_DONE: &str = "Verified work-place Cargo readback";
     if let Some(home) = std::env::var_os(READBACK) {
         let home = Path::new(&home);
         let target = home.join("build");
@@ -28,6 +29,7 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
                 "{output:?}"
             );
         }
+        println!("{READBACK_DONE}");
         return;
     }
     let fixture = Fixture::new();
@@ -86,6 +88,7 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
         .args([
             "--exact",
             "work_places_are_installed_from_site_and_operator_values_are_kept",
+            "--nocapture",
         ])
         .env_clear()
         .env("HOME", home)
@@ -93,7 +96,10 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
         .current_dir(writers)
         .output()
         .unwrap();
-    assert!(output.status.success(), "{output:?}");
+    assert!(
+        output.status.success() && String::from_utf8_lossy(&output.stdout).contains(READBACK_DONE),
+        "{output:?}"
+    );
     assert_eq!(result(&mut fixture.component("apply")).0, 0);
     assert_eq!(fs::read_to_string(settings).unwrap(), original);
     assert_eq!(result(&mut fixture.component("check")).0, 0);
@@ -117,6 +123,54 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
     check_rows(&rows, "PLANGRAPH_CARGO_TARGET_DIR kept");
     check_rows(&rows, "must-not-grow");
     assert_eq!(fs::read_to_string(settings).unwrap(), override_text);
+}
+
+fn check_operator_checkout_root(fixture: &Fixture, path: &Path, diagnostic: &str) -> String {
+    let contents = format!("PLANGRAPH_HAND_WRITER_ROOT={}\n", path.display());
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    fs::write(&fixture.settings, &contents).unwrap();
+    let (code, rows) = result(&mut fixture.component("apply"));
+    assert_eq!(code, 1, "{rows}");
+    check_rows(&rows, "PLANGRAPH_HAND_WRITER_ROOT no-placement-reader");
+    check_rows(&rows, &format!("PLANGRAPH_HAND_WRITER_ROOT {diagnostic}"));
+    let saved = fs::read_to_string(&fixture.settings).unwrap();
+    assert!(saved.starts_with(&contents), "{saved}");
+    saved
+}
+
+#[test]
+fn operator_checkout_root_missing_blocks_additions() {
+    let fixture = Fixture::new();
+    let path = fixture.home.path().join("missing");
+    let saved = check_operator_checkout_root(&fixture, &path, "missing-directory");
+    assert_eq!(saved.lines().count(), 1, "{saved}");
+}
+
+#[test]
+fn operator_checkout_root_forbidden_blocks_additions() {
+    let fixture = Fixture::new();
+    let blocked = fixture.home.path().join("restricted");
+    let path = blocked.join("checkouts");
+    fs::create_dir_all(&path).unwrap();
+    fixture.site(&fixture.build, &[&blocked]);
+    let saved = check_operator_checkout_root(&fixture, &path, "must-not-grow");
+    assert_eq!(saved.lines().count(), 1, "{saved}");
+}
+
+#[test]
+fn operator_checkout_root_valid_allows_other_additions() {
+    let fixture = Fixture::new();
+    let path = fixture.home.path().join("operator");
+    fs::create_dir(&path).unwrap();
+    let saved = check_operator_checkout_root(&fixture, &path, "operator-value");
+    let saved = env::parse(&saved).unwrap();
+    for (key, path) in [
+        ("PLANGRAPH_HAND_WRITER_ROOT", &path),
+        ("PLANGRAPH_HAND_WRITER_ROOTS", &fixture.writers),
+        ("PLANGRAPH_CARGO_TARGET_DIR", &fixture.build),
+    ] {
+        assert_eq!(saved[key], path.to_str().unwrap());
+    }
 }
 
 /// A successful dry-run reports proposals and leaves the home untouched.

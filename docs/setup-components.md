@@ -82,11 +82,15 @@ configured host-sync service must name its release build target in
 `CARGO_TARGET_DIR`. Setup checks pinned mount order and native pool paths
 without measuring free space for a build.
 Setup reports new overrides when it rechecks the settings under the lock.
-Just before replacing the settings file, setup compares its contents with
-the locked snapshot. If the file changed, setup cancels the write and
-preserves the operator’s edits.
+Setup compares the settings file with its locked snapshot just before
+replacement and stops if it detects a change. An editor that ignores the
+lock can still save between that comparison and the replacement.
 
-`no-placement-reader` means the hand-writer root setting does not control where checkouts are created.
+An operator override of `PLANGRAPH_HAND_WRITER_ROOT` must name an existing
+absolute directory outside `must_not_grow`. The `no-placement-reader`
+warning means this setting does not control where checkouts are created.
+Setup checks Cargo output against the cleaner roots in use and any roots
+it would add.
 
 `plangraph setup apply --component work-places` adds the missing settings to
 `~/.config/plangraph/hand-writer-reaper.env` once the directories are present

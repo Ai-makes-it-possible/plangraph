@@ -144,7 +144,6 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
                 .flat_map(|(_, host)| host.managed_roots.iter().cloned()),
         )
         .collect::<Vec<_>>();
-    let mut active_cleaners = BTreeSet::new();
     let mut wanted = BTreeMap::new();
     let mut code = 0;
     let mut safe = true;
@@ -188,12 +187,10 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
             let status = match key {
                 CLEANER => cleaner_roots(Some(value)).try_for_each(|path| {
                     cleaner_directory(&path, &managed)?;
-                    check_boundary(&path, &blocked, false)?;
-                    active_cleaners.insert(path);
-                    Ok(())
+                    check_boundary(&path, &blocked, false)
                 }),
                 BUILD => legacy_target(home, Some(value), &blocked).map(drop),
-                _ => Ok(()),
+                _ => directory(Path::new(value), &blocked).map(drop),
             };
             report(&mut rows, key, status.err().unwrap_or("operator-value"));
             code = 1;
@@ -228,7 +225,11 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
         return Err((code, rows));
     }
     let site = Path::new(&wanted[BUILD]);
-    active_cleaners.insert(PathBuf::from(&wanted[CLEANER]));
+    let mut active_cleaners = BTreeSet::new();
+    for consumer in &consumers {
+        active_cleaners.extend(cleaner_roots(consumer.value(CLEANER).as_deref()));
+    }
+    active_cleaners.extend(defaults.get(CLEANER).map(PathBuf::from));
     let cleaners: Vec<_> = active_cleaners.iter().map(PathBuf::as_path).collect();
     let probe = writer_start::system_probe();
     if let Err(status) = check_output(site, &blocked, &cleaners, &probe) {

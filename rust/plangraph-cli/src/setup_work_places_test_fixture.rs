@@ -110,6 +110,39 @@ pub(super) fn refused(command: &mut Command, diagnostic: &str) {
     assert!(!rows.contains("would-add"), "{rows}");
 }
 
+#[test]
+fn operator_checkout_root_is_not_scanned_when_cleaner_is_disabled() {
+    let fixture = Fixture::new();
+    let target = fixture.writers.join("cargo");
+    fs::create_dir(&target).unwrap();
+    fixture.site(&target, &[]);
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let saved = format!(
+        "PLANGRAPH_HAND_WRITER_ROOT={}\nPLANGRAPH_HAND_WRITER_ROOTS=\n",
+        fixture.writers.display()
+    );
+    fs::write(&fixture.settings, &saved).unwrap();
+    let override_file = fixture.settings.with_file_name("disk-hygiene-service.env");
+    fs::write(
+        &override_file,
+        format!(
+            "PLANGRAPH_HAND_WRITER_ROOTS={}\n",
+            fixture.writers.display()
+        ),
+    )
+    .unwrap();
+    refused(&mut fixture.preview(), "cargo-inside-writer-root");
+    fs::remove_file(override_file).unwrap();
+    let (code, rows) = result(&mut fixture.component("apply"));
+    assert_eq!(code, 1, "{rows}");
+    let installed = fs::read_to_string(&fixture.settings).unwrap();
+    assert_eq!(
+        installed,
+        format!("{saved}PLANGRAPH_CARGO_TARGET_DIR={}\n", target.display()),
+        "{rows}"
+    );
+}
+
 /// A fixture package probe changes the release target after the initial work-place check.
 #[test]
 fn full_apply_revalidates_release_override() {
