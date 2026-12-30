@@ -1,15 +1,12 @@
 //! Check whether one active decision waives a specific stale base.
-use super::transfer::capture_origin;
+use super::transfer::isolated_data_origin_bytes;
 use super::{home, id_key, read_document, row_cells, source, DecisionLog, Source};
 use crate::land::{git, go_publish_snapshot::decision_snapshot_at};
-use pg_worker_core::{host_command, remote_auth};
-use std::{
-    collections::BTreeMap, env, fs, io::ErrorKind, path::Path, process::Command, time::Duration,
-};
+use pg_worker_core::host_command;
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path, process::Command, time::Duration};
 
 const FROZEN_ID_DIGIT_LIMIT: usize = 4300;
 const LOG_ENV: &str = "PLANGRAPH_BASE_DECISIONS_FILE";
-const NULL_CONFIG: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// Resolve the configured authority and report only the decision ID and refusal reason.
 pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(), String> {
@@ -69,27 +66,15 @@ fn protected_log(env: &BTreeMap<String, String>) -> Result<String, String> {
         .ok_or("decision log is outside its Git checkout or has an unreadable path")?;
     #[cfg(windows)]
     let relative = &relative.replace('\\', "/");
-    let credentials = global_credentials(env.get("GIT_CONFIG_GLOBAL").map(String::as_str));
+    let global = env.get("GIT_CONFIG_GLOBAL").map(String::as_str);
     decision_snapshot_at(&root, relative, true, |args| {
-        let mut git = remote_auth::git_command(&root, None);
-        host_command::isolate_git(&mut git);
-        git.env("GIT_CONFIG_NOSYSTEM", "1")
-            .env("GIT_CONFIG_GLOBAL", NULL_CONFIG)
-            .env("GIT_CONFIG_COUNT", credentials.len().to_string());
-        if let Some(protocol) = env::var_os("GIT_ALLOW_PROTOCOL") {
-            git.env("GIT_ALLOW_PROTOCOL", protocol);
-        }
-        for (index, (key, value)) in credentials.iter().enumerate() {
-            git.env(format!("GIT_CONFIG_KEY_{index}"), key)
-                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
-        }
-        capture_origin(&mut git, args, Duration::from_secs(60))
+        isolated_data_origin_bytes(&root, args, Duration::from_secs(60), global)
     })
     .map(|(_, document)| document)
 }
 
 /// Carry forward only configured credential helpers, with no includes or URL rewrites.
-fn global_credentials(global: Option<&str>) -> Vec<(String, String)> {
+pub(super) fn global_credentials(global: Option<&str>) -> Vec<(String, String)> {
     let mut git = Command::new("git");
     host_command::isolate_git(&mut git);
     if let Some(global) = global {

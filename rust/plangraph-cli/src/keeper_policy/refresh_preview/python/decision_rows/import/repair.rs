@@ -4,7 +4,7 @@ use pg_worker_core::review_split::{
     decision_delimiters, decision_repair_lines, decision_segments, legacy_decision_projection,
 };
 
-/// Change only base fence delimiters and keep the exact saved row block at the table boundary.
+/// Close the unclosed fence after the immutable base and retain the exact saved row block.
 pub(super) fn base<'a>(
     old_base: &str,
     old_prefix: &str,
@@ -22,15 +22,6 @@ pub(super) fn base<'a>(
             )?;
     }
     let repaired = format!("{prefix}{suffix}");
-    if !non_delimiters(old_base).eq(non_delimiters(&repaired)) {
-        return Err(
-            "decision fence repair changes stored base bytes outside fence delimiters".into(),
-        );
-    }
-    if !repaired.starts_with(old_prefix) {
-        return Err("decision fence repair changes bytes preceding the unclosed fence".into());
-    }
-    DecisionLog::parse(&repaired)?;
     let mut offset = 0;
     let saved_end = candidate.len() - suffix.len();
     for (line, visible) in DecisionLog::parse(candidate)?.shared_physical_lines() {
@@ -41,6 +32,25 @@ pub(super) fn base<'a>(
             return Err("decision fence repair must keep the saved decision rows visible".into());
         }
         offset += line.len();
+    }
+    if !repaired.starts_with(old_prefix) {
+        return Err("decision fence repair changes bytes preceding the unclosed fence".into());
+    }
+    DecisionLog::parse(&repaired)?;
+    let added = repaired.strip_prefix(old_base).ok_or(
+        "decision fence repair changes stored base bytes; operator disposition is required",
+    )?;
+    let closing = if old_base.ends_with('\n') {
+        added
+    } else {
+        added.strip_prefix('\n').unwrap_or_default()
+    };
+    if closing.is_empty()
+        || !decision_delimiters(&repaired)
+            .last()
+            .is_some_and(|last| std::ptr::eq(last, closing))
+    {
+        return Err("decision fence repair must append only the closing delimiter".into());
     }
     if !authority_occurrences(old_base).eq(authority_occurrences(&repaired)) {
         return Err("decision fence repair changes base table visibility; operator disposition is required before importing changed decision effects".into());
@@ -70,22 +80,6 @@ fn base_cut(text: &str) -> Option<usize> {
         }
     }
     None
-}
-
-/// Exempt only whole physical lines that the decision parser used as delimiters.
-fn non_delimiters(text: &str) -> impl Iterator<Item = &str> {
-    let mut delimiters = decision_delimiters(text).peekable();
-    text.split_inclusive('\n').filter(move |line| {
-        while delimiters
-            .peek()
-            .is_some_and(|delimiter| delimiter.as_ptr() < line.as_ptr())
-        {
-            delimiters.next();
-        }
-        !delimiters
-            .peek()
-            .is_some_and(|delimiter| std::ptr::eq(*delimiter, *line))
-    })
 }
 
 #[cfg(test)]
@@ -119,6 +113,10 @@ mod tests {
         assert_eq!(repair(&candidate).unwrap(), format!("{broken}~~~\n"));
         assert!(repair(&candidate.replace("Historical", "Edited")).is_err());
         assert!(repair(&candidate.replace("Native", "Edited")).is_err());
+        let renamed = candidate.replacen("~~~\n", "~~~example\n", 1);
+        assert!(repair(&renamed)
+            .unwrap_err()
+            .contains("changes stored base bytes"));
         let injected = candidate.replace("~~~\n", &format!("~~~\u{2028}{older}\n"));
         assert!(repair(&injected).is_err());
         let activated = format!("{header}{saved}\n{older}\n");

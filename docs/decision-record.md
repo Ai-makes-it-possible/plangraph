@@ -44,7 +44,8 @@ the configured profile.
 The decision number must occur once outside quoted blocks. Its decision cell
 must carry `Source: operator`, `Waives: spawn-base:BASE` and `Origin: ORIGIN`
 with the exact commit IDs. The historical reader's logical line boundaries
-apply to withdrawals as well as waiver rows. Its 4,300-digit limit also applies
+apply to withdrawals as well as waiver rows. The reader recognizes decimal
+digits in retirement references as Keeper does. Its 4,300-digit limit also applies
 to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
 document, unreadable source or scope mismatch exits nonzero with a reason on
 stderr. The command writes no decision text to stdout.
@@ -98,8 +99,8 @@ reservations with the caller's noninteractive Git credential helper and a 20-sec
 Errors distinguish login, connection and response failures when Git can identify the cause.
 Use `--next` for separately reserved ranges. With `--apply`, import checks for open decision
 or GO row pull requests before staging line-sized batches. For router and all-project L1
-imports, the Keeper fetches its protected main and checks the requested commit and bytes against
-that tip. It refuses an unavailable proof or a newer receipt published during the fetch.
+imports, the Keeper uses its isolated Git transport to fetch protected main,
+read remote reservations, and check the requested commit and bytes against that tip. It refuses an unavailable proof or a newer receipt published during the fetch.
 It publishes only when the rebuilt document matches the protected bytes. A replay with
 the same commit, bytes, sequence and effective ID floor returns the current receipt.
 An all-project L1 can archive the protected log and its reserved range. Use the
@@ -203,8 +204,8 @@ writers still paused. Enable it again and verify a fresh import before selecting
 `keeper`.
 
 If the stored base has an unclosed fence and saved rows, the router can import
-a repaired protected log that changes only actual fence delimiters from the
-unclosed fence onward. Every existing table line must keep its visibility in
+a repaired protected log that adds only the missing closing delimiter after
+the complete stored base. This preserves the original opener and its info string. Every existing table line must keep its visibility in
 both readers. If the repair would change the effect of an existing row, get
 the operator's disposition and record any approved effect as a new row.
 Keep the saved rows visible, byte-identical and in their stored order at the

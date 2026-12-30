@@ -331,6 +331,73 @@ fn single_verbs_read_before_their_lock() {
 }
 
 #[test]
+fn real_close_routes_tolerate_unrelated_fence_disagreement() {
+    use fixture::git;
+    use std::fs;
+    let Some(world) = World::start_at(false, "main") else {
+        return;
+    };
+    world.seed(&["A", "B"]);
+    put_in_review(&world);
+    let root = world.base();
+    let demo = root.join("demo");
+    git(
+        &root,
+        &["init", "-q", "--bare", "-b", "main", "project-origin.git"],
+    );
+    git(&demo, &["remote", "add", "origin", "../project-origin.git"]);
+    git(
+        &demo,
+        &[
+            "commit",
+            "--allow-empty",
+            "-qm",
+            "Delivered fixture
+
+Plan-Item: demo:OTHER
+Writer: gpt-6.2-sol fixture",
+        ],
+    );
+    git(&demo, &["push", "-q", "origin", "main"]);
+    let head = git(&demo, &["rev-parse", "HEAD"]);
+    let author = root.join("author");
+    let stable = document(&[closing(&LANES), ("D-2", format!("GO {head}"))]);
+    let publish = |example_id| {
+        let log = format!(
+            "{stable}~~~\n```\n| {example_id} | demo | Historical example. | router |\n```\n~~~\n"
+        );
+        fs::write(author.join("DECISIONS.md"), log).unwrap();
+        git(&author, &["commit", "-qam", "publish decision fixture"]);
+        git(&author, &["push", "-q", "origin", "main"]);
+        world.forget_calls();
+    };
+    publish("D-90");
+    let (status, reply) = world.post("apply_ops", world.close_batch(&["A"]));
+    assert_eq!((status, &reply["applied"]), (200, &json!(2)), "{reply}");
+    assert_eq!(world.calls(), ["fetch", "ls-remote"]);
+    let request =
+        json!({"key":"demo:OTHER","decision_id":"D-2","dry_run":true,"require_seats":false});
+    world.forget_calls();
+    let (status, reply) = world.post("close_merged", request.clone());
+    assert_eq!(
+        (status, &reply["would_close"]),
+        (200, &json!(true)),
+        "{reply}"
+    );
+    assert_eq!(world.calls(), ["fetch"]);
+    publish("D-2");
+    let (status, reply) = world.post("close_merged", request);
+    assert_ne!(status, 200, "{reply}");
+    assert!(
+        reply["msg"].as_str().unwrap().contains("decision"),
+        "{reply}"
+    );
+    publish("D-0001");
+    let (status, reply) = world.post("apply_ops", world.close_batch(&["B"]));
+    assert_ne!(status, 200, "{reply}");
+}
+
+#[test]
 fn answers_rows_and_events_match_the_keeper_without_the_hooks() {
     let (Some(plain), Some(native)) = (World::start(true), World::start(false)) else {
         return;

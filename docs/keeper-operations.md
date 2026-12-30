@@ -408,7 +408,10 @@ request. It reads before it takes the request lock when the request names a D-id
 `close_on_decision` or an `add_evidence` of kind `decision` (`apply_ops` and its dry run,
 `add_evidence`, `close_on_decision` with a `batch_ref`, `close_merged`, `reopen`, `answer`,
 `withdraw_review`, `waive_second_family`); `submit` and any other batch read when a check first
-needs the document. A row that reaches `main` after that read is not seen by the request's checks.
+needs the document. Batch closes and merged closes check the decision rows
+they consume, including evidence discovered during the request. An unrelated
+quoted table can differ between readers while those rows still agree.
+A row that reaches `main` after that read is not seen by the request's checks.
 So before a request that used the document commits, the Keeper asks the remote for the head of
 `main` once more (`git ls-remote`). That question runs under the lock and has a limit of its own,
 5 seconds, whatever the read limit is; over it the request is rolled back and refused with

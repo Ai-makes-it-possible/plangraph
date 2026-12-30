@@ -119,40 +119,46 @@ fn keeper(root: &Path, response: Value, args: &[&str]) -> Output {
 
 /// Respond to a decision command's one read of the Keeper document.
 fn keeper_reply(root: &Path, response: Value, args: &[&str]) -> Output {
+    with_keeper_document(response, 1, |url| keeper_decision_cli(root, url, args))
+}
+
+fn with_keeper_document<T>(response: Value, reads: usize, run: impl FnOnce(&str) -> T) -> T {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     listener.set_nonblocking(true).unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
-        let end = Instant::now() + Duration::from_secs(3);
-        let mut stream = loop {
-            match listener.accept() {
-                Ok((stream, _)) => break stream,
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(Instant::now() < end, "no decision document request");
-                    thread::sleep(Duration::from_millis(5));
+        for _ in 0..reads {
+            let end = Instant::now() + Duration::from_secs(20);
+            let mut stream = loop {
+                match listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(Instant::now() < end, "no decision document request");
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("{error}"),
                 }
-                Err(error) => panic!("{error}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(20)))
+                .unwrap();
+            let mut reader = BufReader::new(&mut stream);
+            let mut line = String::new();
+            reader.read_line(&mut line).unwrap();
+            assert_eq!(line.trim_end(), "GET /v1/decision_document HTTP/1.1");
+            loop {
+                line.clear();
+                assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
             }
-        };
-        stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(Duration::from_secs(3)))
-            .unwrap();
-        let mut reader = BufReader::new(&mut stream);
-        let mut line = String::new();
-        reader.read_line(&mut line).unwrap();
-        assert_eq!(line.trim_end(), "GET /v1/decision_document HTTP/1.1");
-        loop {
-            line.clear();
-            assert_ne!(reader.read_line(&mut line).unwrap(), 0);
-            if line == "\r\n" {
-                break;
-            }
+            let body = response.to_string();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
         }
-        let body = response.to_string();
-        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
     });
-    let output = keeper_decision_cli(root, &url, args);
+    let output = run(&url);
     server.join().unwrap();
     output
 }
@@ -301,3 +307,20 @@ fn unreachable_sources_refuse_without_output() {
 
 #[path = "decision_text/spawn_base.rs"]
 mod spawn_base;
+
+#[test]
+fn exact_decision_lookup_preserves_a_multisegment_storage_row() {
+    let row = "| D-42 | demo | First\u{2028}Second | operator | evidence |\n";
+    let root = tempfile::tempdir().unwrap();
+    let (data, _) = data_repo(root.path(), row);
+    let log = cli(
+        root.path(),
+        &[],
+        &["--data-repo", data.to_str().unwrap(), "D-42"],
+    );
+    assert!(log.status.success(), "{log:?}");
+    assert_eq!(log.stdout, row.as_bytes());
+    let keeper = keeper(root.path(), document(row, false), &["D-42"]);
+    assert!(keeper.status.success(), "{keeper:?}");
+    assert_eq!(keeper.stdout, row.as_bytes());
+}

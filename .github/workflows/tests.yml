@@ -50,6 +50,7 @@ jobs:
       affected: ${{ steps.sel.outputs.affected }}
       duplicate: ${{ steps.sel.outputs.duplicate }}
       windows-required: ${{ steps.sel.outputs.windows-required }}
+      decision-admission: ${{ steps.decision-regressions.outputs.required }}
       tested: ${{ steps.sel.outputs.tested }}
       evidence: ${{ steps.sel.outputs.evidence }}
       schedule-idle: ${{ steps.sel.outputs.schedule-idle }}
@@ -330,6 +331,25 @@ jobs:
           # later conditions compare the raw output with ''. The last line of a key wins.
           blank=$(grep -c '^rust-packages=[[:space:]]\+$' "$GITHUB_OUTPUT") || [ $? = 1 ]
           if [ "$blank" != 0 ]; then echo 'rust-packages=' >> "$GITHUB_OUTPUT"; fi
+      - id: decision-regressions
+        name: Select protected decision admission coverage
+        if: steps.sel.outputs.rust == 'true' || steps.sel.outputs.pytest-postgres == 'true'
+        env:
+          BASE_SHA: ${{ steps.sel.outputs.base }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.sha }}
+          PYTEST_PG: ${{ steps.sel.outputs.pytest-postgres }}
+        run: |
+          set -euo pipefail
+          if [[ "$PYTEST_PG" == true ]]; then
+            echo 'required=true' >> "$GITHUB_OUTPUT"
+          elif [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            changed=$(git --no-replace-objects diff --name-only "$BASE_SHA" "$HEAD_SHA" -- \
+              .github/workflows/tests.yml rust/plangraph-cli/src/decision_ledger.rs \
+              rust/plangraph-cli/src/decision_ledger/ rust/plangraph-cli/tests/decision_text.rs \
+              rust/plangraph-cli/tests/decision_text/ src/plangraph/spawner/base_fresh.py \
+              tests/test_spawner_base_fresh.py tests/test_spawner_base_fresh_worktree.py)
+            if [[ -n "$changed" ]]; then echo 'required=true' >> "$GITHUB_OUTPUT"; fi
+          fi
       # Resolve the source once so every shard uses the same weights even if another train lands mid-run.
       - name: Select timings from the latest green full run landed on main
         id: durations
@@ -2014,7 +2034,7 @@ jobs:
   rust-windows:
     name: 'Rust spawner and worker core tests on Windows'
     needs: select
-    if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true'
+    if: (needs.select.outputs.windows-required == 'true' && needs.select.outputs.rust == 'true') || needs.select.outputs.decision-admission == 'true'
     runs-on: ${{ vars.CI_SELF_HOSTED_WIN == '1' && vars.CI_WIN_RUNNER_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_WIN_RUNNER_LABELS) || 'windows-latest' }}
     timeout-minutes: 45
     defaults:
@@ -2052,25 +2072,25 @@ jobs:
       # The crate runs when the selection names it or names no crates (the whole workspace). pg-worker-core runs in the job
       # rust-windows-core beside this one.
       - name: cargo test -p pg-spawnd
-        if: needs.select.outputs.affected != 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd '))
+        if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.affected != 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-spawnd '))
         run: cargo test -p pg-spawnd --no-fail-fast
       - name: Setup contract on Windows
-        if: ${{ !cancelled() && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')) }}
+        if: ${{ !cancelled() && needs.select.outputs.windows-required == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')) }}
         run: cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast
       - name: Protected decision admission on Windows
         run: |
-          set -o pipefail
+          set -euo pipefail
           output=$(mktemp)
           cargo test --locked -p plangraph-cli --test decision_text -- --exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver | tee "$output"
           grep -Fx 'running 1 test' "$output"
       - name: Build the disk test projection helper
-        if: needs.select.outputs.affected == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core '))
+        if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.affected == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core '))
         run: &windows-disk-test-helper |
           set -euo pipefail
           cargo build --locked -p pg-spawnd --bin pg-spawnd
           cygpath -wa "${CARGO_TARGET_DIR:-target}/debug" >> "$GITHUB_PATH"
       - name: Affected Windows Rust tests
-        if: needs.select.outputs.affected == 'true'
+        if: needs.select.outputs.windows-required == 'true' && needs.select.outputs.affected == 'true'
         working-directory: ${{ github.workspace }}
         env:
           BASE_SHA: ${{ needs.select.outputs.base }}
@@ -2611,6 +2631,7 @@ jobs:
           PYTEST_PG: ${{ needs.select.outputs.pytest-postgres }}
           UI: ${{ needs.select.outputs.ui }}
           WINDOWS_REQUIRED: ${{ needs.select.outputs.windows-required }}
+          DECISION_ADMISSION: ${{ needs.select.outputs.decision-admission }}
         run: |
           set -euo pipefail
           status=0
@@ -2626,6 +2647,7 @@ jobs:
             if [ "$WINDOWS_REQUIRED" = true ] && [ "$AFFECTED" != true ]; then require rust-windows-core; fi
           fi
           if [ "$RUST_WORKER" = true ] && [ "$AFFECTED" != true ]; then require rust-worker-guard; fi
+          if [ "$DECISION_ADMISSION" = true ]; then require rust-windows; fi
           if [ "$PYTEST_PG" = true ]; then require postgres-fixtures; fi
           if [ "$UI" = true ]; then require ui; fi
           if [ "$FULL" = true ] && { [ "$PYTEST" = true ] || [ "$PYTEST_PG" = true ]; }; then require helper; fi

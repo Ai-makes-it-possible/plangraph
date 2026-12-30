@@ -119,6 +119,55 @@ pub(crate) fn retirements<'a>(
     })
 }
 
+/// Read the frozen Keeper retirement spellings from its visible logical rows.
+pub(crate) fn frozen_retired_ids<'a>(
+    lines: impl Iterator<Item = &'a str> + 'a,
+) -> impl Iterator<Item = u64> + 'a {
+    static LATER: OnceLock<Regex> = OnceLock::new();
+    static OWN: OnceLock<Regex> = OnceLock::new();
+    let later = regex(
+        &LATER,
+        r"(?i)\b(?:supersedes|corrects|withdraws|replaces)\s+D-(\p{Nd}+)\b",
+    );
+    let own = regex(
+        &OWN,
+        r"(?i)^\W{0,3}(?:superseded|withdrawn|replaced|corrected)\s+by\s+D-(\p{Nd}+)\b",
+    );
+    lines.filter_map(row).flat_map(move |(id, _, cell)| {
+        let self_retired = own
+            .captures(cell)
+            .and_then(|found| found.get(1))
+            .and_then(|target| decimal_id(target.as_str()))
+            .filter(|replacement| *replacement > id)
+            .map(|_| id);
+        let targets = later
+            .captures_iter(cell)
+            .filter_map(|found| found.get(1))
+            .filter_map(|target| decimal_id(target.as_str()))
+            .filter(move |target| *target < id);
+        self_retired.into_iter().chain(targets)
+    })
+}
+
+/// Consecutive Unicode decimal digit sets are ordered from zero through nine.
+fn decimal_id(text: &str) -> Option<u64> {
+    static DIGIT: OnceLock<Regex> = OnceLock::new();
+    let digit = regex(&DIGIT, r"^\p{Nd}$");
+    text.chars().try_fold(0u64, |number, ch| {
+        let value = if let Some(ascii) = ch.to_digit(10) {
+            ascii
+        } else {
+            let point = u32::from(ch);
+            let start = (0..point).rev().find(|&previous| {
+                !char::from_u32(previous)
+                    .is_some_and(|previous| digit.is_match(previous.encode_utf8(&mut [0; 4])))
+            })? + 1;
+            (point - start) % 10
+        };
+        number.checked_mul(10)?.checked_add(u64::from(value))
+    })
+}
+
 /// Code spans of one cell: a run of backticks ends at the next run of the same length, and a
 /// run without a partner quotes the rest of the cell. Outside a span a backslash makes the
 /// backtick after it plain text; inside a span it does not.

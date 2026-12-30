@@ -1,7 +1,7 @@
 //! Select unstarted work backed by verified operator decisions.
 use chrono::DateTime;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const TWO_DAYS: i64 = 48 * 60 * 60;
 
@@ -14,10 +14,27 @@ pub struct Order {
 
 /// Extract unique entries with an OPERATOR authority token from a named By column.
 fn operator_decisions(text: &str) -> Result<BTreeSet<String>, String> {
+    let mut fenced = false;
+    let historical = text.lines().filter(|line| {
+        let line = line.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+        }
+        !fenced
+    });
+    let historical = operator_occurrences(historical);
+    let validated = operator_occurrences(crate::review_split::decision_lines(text)?.into_iter());
+    Ok(validated
+        .into_iter()
+        .filter_map(|(id, occurrence)| (historical.get(&id) == Some(&occurrence)).then_some(id))
+        .collect())
+}
+
+fn operator_occurrences<'a>(lines: impl Iterator<Item = &'a str>) -> BTreeMap<String, usize> {
     let mut author_column = None;
     let mut seen = BTreeSet::new();
-    let mut operator = BTreeSet::new();
-    for line in crate::review_split::decision_lines(text)? {
+    let mut operator = BTreeMap::new();
+    for line in lines {
         let line = line.trim();
         if !line.starts_with('|') {
             continue;
@@ -47,10 +64,10 @@ fn operator_decisions(text: &str) -> Result<BTreeSet<String>, String> {
                     .any(|token| token.trim().eq_ignore_ascii_case("operator"))
             })
         {
-            operator.insert((*id).to_owned());
+            operator.insert((*id).to_owned(), line.as_ptr() as usize);
         }
     }
-    Ok(operator)
+    operator
 }
 
 fn evidence_time(evidence: &Value, authorities: &BTreeSet<String>) -> Option<(i64, String)> {
@@ -111,4 +128,19 @@ pub fn unstarted(snapshot: &Value, decision_log: &str, now: i64) -> Result<Vec<O
             })
         })
         .collect())
+}
+
+#[cfg(test)]
+#[test]
+fn operator_order_requires_exact_visibility_and_uniqueness_in_both_views() {
+    let header = "| Id | Project | Decision | By |\n";
+    let row = "| D-42 | demo | Start this lane. | operator |\n";
+    assert_eq!(
+        operator_decisions(&format!("{header}{row}")).unwrap(),
+        BTreeSet::from(["D-42".into()])
+    );
+    let duplicate = format!("{header}{row}~~~\n```\n{row}~~~\n");
+    assert!(operator_decisions(&duplicate).unwrap().is_empty());
+    let hidden = format!("{header}~~~\n```\n~~~\n{row}");
+    assert!(operator_decisions(&hidden).unwrap().is_empty());
 }

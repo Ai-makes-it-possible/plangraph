@@ -25,7 +25,9 @@ fn broken_decision_prose_raises_origin_unreadable() {
     let log = py
         .text("~~~\n| D-42 | demo | Quoted decision. |\n")
         .unwrap();
-    assert!(decision_prose_for(&py, &log, None).unwrap().is_none());
+    assert!(decision_prose_for(&py, &log, None, false)
+        .unwrap()
+        .is_none());
     assert!(py.clear_if(&error));
 }
 
@@ -43,7 +45,9 @@ fn frozen_adapter_rejects_disputed_waiver_occurrences_and_headers() {
     let header = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
     let clean = format!("{header}{LOG}~~~\n{LOG}~~~\n");
     let original = py.text(&clean).unwrap();
-    let visible = decision_prose_for(&py, &original, None).unwrap().unwrap();
+    let visible = decision_prose_for(&py, &original, None, false)
+        .unwrap()
+        .unwrap();
     assert_eq!(py.decode(&visible).unwrap(), clean);
     for text in [
         format!("{header}{LOG}~~~\n```\n{LOG}~~~\n"),
@@ -51,7 +55,7 @@ fn frozen_adapter_rejects_disputed_waiver_occurrences_and_headers() {
         format!("~~~\n```\n{header}~~~\n"),
     ] {
         assert!(
-            decision_prose_for(&py, &py.text(&text).unwrap(), None)
+            decision_prose_for(&py, &py.text(&text).unwrap(), None, false)
                 .unwrap()
                 .is_none(),
             "{text}"
@@ -78,7 +82,7 @@ fn frozen_waiver_ignores_only_unrelated_disagreement() {
         "{header}{waiver}~~~\n```\n{conflicting}| D-43 | demo | Unrelated | fixture | |\n~~~\n"
     );
     let choose = |document: &str| {
-        decision_prose_for(&py, &py.text(document).unwrap(), Some("D-042")).unwrap()
+        decision_prose_for(&py, &py.text(document).unwrap(), Some("D-042"), false).unwrap()
     };
     let text = choose(&unrelated).unwrap();
     assert_eq!(py.decode(&text).unwrap(), unrelated);
@@ -169,6 +173,7 @@ fn scoped_decision_requests_keep_discovered_authorities_on_the_shared_path() {
             json!({"decision_id":"D-42","waive_seats":"D-43"}),
             None,
         ),
+        ("close_merged", json!({"decision_id":"D-42"}), Some("D-42")),
         ("apply_ops", json!({"ops":[]}), None),
     ] {
         let body = py.json(&body).unwrap();
@@ -376,4 +381,30 @@ fn startup_uses_the_tracking_ref_after_a_stalled_fetch() {
     assert!(document.cached);
     assert_eq!(document.head, expected);
     assert_eq!(document.log, log);
+}
+
+#[test]
+fn decision_bearing_batches_filter_discovered_ambiguity_without_discarding_unrelated_tables() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "decision_bearing_batches_filter_discovered_ambiguity_without_discarding_unrelated_tables",
+    ) else {
+        return;
+    };
+    let text = format!(
+        "{LOG}| D-43 | demo | CLOSE demo:A | fixture | |\n~~~\n```\n| D-043 | demo | Duplicate. | fixture | |\n```\n~~~\n"
+    );
+    let document = py.text(&text).unwrap();
+    assert!(decision_prose_for(&py, &document, None, true)
+        .unwrap()
+        .is_some());
+    let module = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    let historical = module.method("parse_rows", &[&document]).unwrap();
+    let rows: std::collections::BTreeMap<String, Vec<String>> =
+        checked_rows(&py, &historical, &text)
+            .unwrap()
+            .decode_json()
+            .unwrap();
+    assert!(rows.contains_key("D-42"));
+    assert!(!rows.contains_key("D-43"));
 }

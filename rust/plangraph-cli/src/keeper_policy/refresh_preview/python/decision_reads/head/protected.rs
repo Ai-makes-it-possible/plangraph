@@ -40,7 +40,7 @@ pub(in crate::keeper_policy::refresh_preview) fn configured_origin(
     let startup = matches!(mode, ProofMode::Startup);
     let seconds = limit.decode_json::<f64>()?;
     within(py, &limit, |over| {
-        let at = Beside::new(py, &adapter)?;
+        let at = Beside::configured(py, &adapter, true)?;
         let Some(origin) = at.git(&["remote", "get-url", "origin"], 5.0)? else {
             return Ok(Err(UNREAD.into()));
         };

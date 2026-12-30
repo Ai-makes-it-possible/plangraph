@@ -36,12 +36,14 @@ synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. The decisions feed uses the
 [Rust decision reader rules](decision-record.md#read-decision-text). For Git history,
-the collector validates the target log (up to 64 MiB), then uses each readable
-commit's own visible rows. This preserves decisions that were edited or
-removed before the next poll. For oversized or broken historical logs, only
-physical additions also visible at the validated target can produce new
-events. A bookmark inside damaged history retains known visibility with the
-committed events so a later repair cannot report the same addition again.
+the collector validates the target log, then uses each readable commit's
+own visible rows. For a blob above 64 MiB it validates UTF-8 in chunks and
+limits the projection to physical decision rows and possible fence markers.
+The projection has the same 64 MiB bound. Each event keeps the full physical
+row, including separators inside its cells. For a historical log that
+cannot be read in full, only physical additions confirmed by the validated
+target can produce new events. The Git bookmark remembers already reported
+rows that remain in the document through quoting or repair.
 History advances in bounded pages. Polls at an unchanged validated tip reuse
 its validation.
 Decision rows are included when they address the role or reference one of its

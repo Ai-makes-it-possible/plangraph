@@ -134,7 +134,7 @@ fn keeper_append_duplicate_guard_refuses_unclosed_fences_without_writing() {
             .unwrap();
         let values = [
             [serde_json::json!({"import_id":1,"seq":0}).to_string()],
-            [serde_json::json!(log).to_string()],
+            [serde_json::json!([log, 0]).to_string()],
             ["null".into()],
             ["11".into()],
             ["10".into()],

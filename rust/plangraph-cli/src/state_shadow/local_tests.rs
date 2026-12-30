@@ -255,7 +255,7 @@ fn decision_feed_reports_a_readable_row_removed_before_the_scan() {
     git(&["commit", "-qm", "initial"]);
     let base = git(&["rev-parse", "HEAD"]);
 
-    let go = "| D-1 | demo | GO routing demo:A |";
+    let go = "| D-1 | demo | GO routing demo:A\u{2028}with evidence |";
     let other = "| D-2 | another-project | GO another-role |";
     fs::write(&log, format!("decisions\n{go}\n{other}\n")).unwrap();
     git(&["commit", "-qam", "add two rows"]);
@@ -370,6 +370,9 @@ fn decision_feed_remembers_go_and_grant_across_an_undecodable_checkpoint() {
     let (cursor, events, _) = decisions(&config, restored, None, deadline).unwrap();
     assert_eq!(cursor, tip);
     assert!(events.is_empty());
+    let (cursor, events, _) = decisions(&config, json!(damaged), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty(), "legacy SHA replayed intact rows");
 }
 
 /// Historical snapshots larger than the document limit can still supply bounded row patches.
@@ -395,6 +398,13 @@ fn decision_feed_drains_oversized_history_after_the_tip_is_repaired() {
     fs::write(&log, &old).unwrap();
     git(&["commit", "-qam", "small patch against oversized history"]);
     let added = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &added]);
+    let now = Instant::now() + std::time::Duration::from_secs(20);
+    let (cursor, events, _) = decisions(&config, json!(base), None, now).unwrap();
+    assert_eq!(cursor, added);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":added,"line":go}));
+
     fs::write(&log, format!("{go}\n")).unwrap();
     git(&["commit", "-qam", "remove the oversized material"]);
     let tip = git(&["rev-parse", "HEAD"]);
@@ -586,4 +596,51 @@ fn rollback_maps_keeper_bookmark_to_export_commit() {
         .unwrap()
         .1
         .is_empty());
+}
+
+#[test]
+fn decision_feed_preserves_visibility_through_quote_round_trips_and_damaged_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let go = "| D-2 | demo | GO routing demo:A |";
+    let new = "| D-3 | demo | GO routing demo:A |";
+    fs::write(&log, format!("{go}\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "already delivered"]);
+    let base = git(&["rev-parse", "HEAD"]);
+
+    fs::write(&log, format!("~~~\n{go}\n~~~\n")).unwrap();
+    git(&["commit", "-qam", "quote delivered GO"]);
+    let quoted = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &quoted]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    let (bookmark, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(bookmark["git"], quoted);
+    assert!(events.is_empty());
+    assert_eq!(
+        decisions(&config, bookmark.clone(), None, deadline)
+            .unwrap()
+            .0,
+        bookmark
+    );
+
+    fs::write(&log, format!("{go}\n~~~\n{new}\n~~~\n```broken\n")).unwrap();
+    git(&[
+        "commit",
+        "-qam",
+        "restore delivered row and add a separate malformed example",
+    ]);
+    fs::write(&log, format!("{go}\n{new}\n")).unwrap();
+    git(&["commit", "-qam", "repair and expose the second row"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let (cursor, events, _) = decisions(&config, bookmark, None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":tip,"line":new}));
 }

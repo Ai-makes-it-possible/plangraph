@@ -7,7 +7,14 @@ use pg_worker_core::review_split::{
     decision_fence_marker, decision_repair_prefix, decision_segments,
 };
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::PathBuf, process::Command, sync::Mutex, time::Instant};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read},
+    path::PathBuf,
+    process::Command,
+    sync::Mutex,
+    time::Instant,
+};
 
 /// Limit the full historical reads even when every patch is relevant.
 pub(super) const HISTORY_PAGE: usize = 4;
@@ -32,7 +39,7 @@ pub(super) fn decisions_through(
                 .is_some_and(|(repo, commit)| *repo == config.data_repo && commit == tip)
         })
     {
-        return Ok((json!(tip), Vec::new(), false));
+        return Ok((unchanged_bookmark(tip, bookmark), Vec::new(), false));
     }
     git(
         config,
@@ -45,10 +52,10 @@ pub(super) fn decisions_through(
         ],
         deadline,
     )?;
-    let Snapshot::Bytes(bytes) = decision_log(config, tip, deadline)? else {
-        return Err(
-            "protected decision tip lacks a readable blob within the document limit".into(),
-        );
+    let bytes = match decision_log(config, tip, deadline)? {
+        Snapshot::Bytes(bytes) => bytes,
+        Snapshot::Oversized => projected_log(config, tip, deadline)?,
+        Snapshot::Missing => return Err("protected decision tip lacks a readable blob".into()),
     };
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid source output")?;
     let log = DecisionLog::parse(text)?;
@@ -56,9 +63,10 @@ pub(super) fn decisions_through(
         *pinned = Some((config.data_repo.clone(), tip.to_owned()));
     }
     if since == tip {
-        return Ok((json!(tip), Vec::new(), false));
+        return Ok((unchanged_bookmark(tip, bookmark), Vec::new(), false));
     }
-    let tip_rows: Vec<_> = interested(config, log.visible_physical()).collect();
+    let tip_rows: Vec<_> = visible_rows(config, &log).collect();
+    let tip_physical = count(interested(config, text.lines()));
     let previous = if bookmark["git"] == since {
         bookmark
             .get("visible")
@@ -79,6 +87,7 @@ pub(super) fn decisions_through(
         tip,
         tip_counts: count(tip_rows.iter().copied()),
         tip_rows,
+        tip_physical,
         previous,
         deadline,
     };
@@ -118,11 +127,19 @@ pub(super) fn decisions_through(
         }
     }
     let next = if commits.peek().is_none() {
-        json!(tip)
+        history.bookmark(tip)
     } else {
         history.bookmark(cursor)
     };
     Ok((next, events, false))
+}
+
+fn unchanged_bookmark(tip: &str, bookmark: &Value) -> Value {
+    if bookmark["git"] == tip && bookmark.get("visible").is_some() {
+        bookmark.clone()
+    } else {
+        json!(tip)
+    }
 }
 
 enum Snapshot {
@@ -169,6 +186,107 @@ fn decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<Snap
     command_bytes_bounded(blob, deadline, DOCUMENT_LIMIT).map(Snapshot::Bytes)
 }
 
+/// Verify bytes before projecting the relevant physical lines from an oversized blob.
+fn projected_log(config: &Config, commit: &str, deadline: Instant) -> Result<Vec<u8>> {
+    let mut blob = Command::new("git");
+    blob.current_dir(&config.data_repo).args([
+        "--no-replace-objects",
+        "cat-file",
+        "blob",
+        &format!("{commit}:{DECISIONS_LOG}"),
+    ]);
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or("source timeout")?;
+    pg_worker_core::host_command::output_file(&mut blob, remaining, |file| {
+        verify_utf8(file, deadline)
+    })
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut => "source timeout",
+        io::ErrorKind::InvalidData => "invalid source output",
+        _ => "could not validate the oversized decision document",
+    })?;
+    let mut git = Command::new("git");
+    git.current_dir(&config.data_repo).args([
+        "--no-replace-objects",
+        "grep",
+        "-a",
+        "-h",
+        "-E",
+        r"^\| D-|[`]{3,}|[~]{3,}",
+        commit,
+        "--",
+        DECISIONS_LOG,
+    ]);
+    let output = pg_worker_core::host_command::capture_with_environment_limit_until(
+        &mut git,
+        deadline,
+        DOCUMENT_LIMIT as usize,
+    )
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::TimedOut => "source timeout",
+        _ => "could not project the oversized decision document within the output limit",
+    })?;
+    match output.status.code() {
+        Some(0) => Ok(output.stdout),
+        Some(1) if output.stdout.is_empty() && output.stderr.is_empty() => Ok(Vec::new()),
+        _ => Err("could not project the oversized decision document".into()),
+    }
+}
+
+/// Validate UTF-8 in fixed chunks, carrying an incomplete code point to the next read.
+fn verify_utf8(mut input: impl Read, deadline: Instant) -> io::Result<()> {
+    let mut bytes = [0; 64 * 1024];
+    let mut pending = 0;
+    loop {
+        if Instant::now() >= deadline {
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        let count = input.read(&mut bytes[pending..])?;
+        if count == 0 {
+            return if pending == 0 {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::InvalidData.into())
+            };
+        }
+        let end = pending + count;
+        pending = match std::str::from_utf8(&bytes[..end]) {
+            Ok(_) => 0,
+            Err(error) if error.error_len().is_none() => {
+                bytes.copy_within(error.valid_up_to()..end, 0);
+                end - error.valid_up_to()
+            }
+            Err(_) => return Err(io::ErrorKind::InvalidData.into()),
+        };
+    }
+}
+
+fn visible_rows<'a>(
+    config: &'a Config,
+    log: &'a DecisionLog<'a>,
+) -> impl Iterator<Item = &'a str> + 'a {
+    interested(
+        config,
+        log.physical_starts().filter_map(|(raw, first)| {
+            first.and_then(|line| row_cells(line).map(|_| physical_body(raw)))
+        }),
+    )
+}
+
+/// Keep delivery memory while a previously observed physical row remains in the document.
+fn keep_present(rows: &mut Counts, before: &Counts, physical: &Counts) -> bool {
+    let mut kept = false;
+    for (row, count) in before {
+        let known = (*count).min(physical.get(row).copied().unwrap_or(0));
+        if known > rows.get(row).copied().unwrap_or(0) {
+            rows.insert(row.clone(), known);
+            kept = true;
+        }
+    }
+    kept
+}
+
 #[derive(Default)]
 struct Patch {
     relevant: bool,
@@ -187,6 +305,7 @@ struct History<'a> {
     tip: &'a str,
     tip_rows: Vec<&'a str>,
     tip_counts: Counts,
+    tip_physical: Counts,
     previous: Option<Visibility>,
     deadline: Instant,
 }
@@ -296,15 +415,29 @@ impl History<'_> {
                 &mut events,
                 commit,
             );
+            after.damaged = keep_present(&mut after.rows, before, &self.tip_physical);
         } else if !patch.deleted {
             let snapshot = decision_log(self.config, commit, self.deadline)?;
+            let projected = if matches!(&snapshot, Snapshot::Oversized) {
+                projected_log(self.config, commit, self.deadline).ok()
+            } else {
+                None
+            };
             let bytes = match &snapshot {
                 Snapshot::Bytes(bytes) => Some(bytes.as_slice()),
-                Snapshot::Oversized | Snapshot::Missing => None,
+                Snapshot::Oversized => projected.as_deref(),
+                Snapshot::Missing => None,
             };
             if let Some(log) = bytes.and_then(readable) {
-                let rows = interested(self.config, log.visible_physical());
-                self.visit_visible(before, rows, &mut after.rows, &mut events, commit);
+                let physical = count(interested(self.config, log.raw().lines()));
+                self.visit_visible(
+                    before,
+                    visible_rows(self.config, &log),
+                    &mut after.rows,
+                    &mut events,
+                    commit,
+                );
+                after.damaged = keep_present(&mut after.rows, before, &physical);
             } else if !matches!(snapshot, Snapshot::Missing) {
                 after.damaged = true;
                 after.rows = self.damaged_counts(bytes, before, &patch);
@@ -356,17 +489,29 @@ impl History<'_> {
         };
         if let Some(log) = bytes.and_then(readable) {
             return Ok(Visibility {
-                rows: count(interested(self.config, log.visible_physical())),
+                rows: count(visible_rows(self.config, &log)),
                 damaged: false,
             });
         }
         let mut rows = self.damaged_counts(bytes, &Counts::new(), &self.patch(cursor)?);
+        if let Some(bytes) = bytes.filter(|bytes| std::str::from_utf8(bytes).is_err()) {
+            // The older bookmark recorded only a commit. Its patch reader could already emit
+            // every intact physical row, whether or not another line decoded.
+            let existing = count(interested(
+                self.config,
+                bytes
+                    .split(|&byte| byte == b'\n')
+                    .filter_map(|line| std::str::from_utf8(line).ok())
+                    .map(|line| line.strip_suffix('\r').unwrap_or(line)),
+            ));
+            keep_present(&mut rows, &self.tip_counts, &existing);
+        }
         if let Some(prefix) = bytes
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .and_then(decision_repair_prefix)
         {
             let log = DecisionLog::parse(prefix)?;
-            for (row, visible) in count(interested(self.config, log.visible_physical())) {
+            for (row, visible) in count(visible_rows(self.config, &log)) {
                 let current = rows.entry(row).or_default();
                 *current = (*current).max(visible);
             }
@@ -380,8 +525,29 @@ impl History<'_> {
     /// Add only complete physical changes confirmed by the tip, carrying prior visibility forward.
     fn damaged_counts(&self, bytes: Option<&[u8]>, before: &Counts, patch: &Patch) -> Counts {
         let mut after = before.clone();
+        let closed_prefix = bytes
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(decision_repair_prefix)
+            .and_then(|prefix| DecisionLog::parse(prefix).ok());
         for (row, change) in &patch.changes {
             if let Some(&limit) = self.tip_counts.get(row).filter(|_| *change > 0) {
+                if closed_prefix.as_ref().is_some_and(|log| {
+                    let raw = log.raw().lines().filter(|line| *line == row).count();
+                    let shown = visible_rows(self.config, log)
+                        .filter(|line| *line == row)
+                        .count();
+                    raw > shown
+                        && bytes.is_some_and(|bytes| {
+                            bytes
+                                .split_inclusive(|&byte| byte == b'\n')
+                                .filter_map(|line| std::str::from_utf8(line).ok())
+                                .filter(|line| physical_body(line) == row)
+                                .count()
+                                == raw
+                        })
+                }) {
+                    continue;
+                }
                 let current = after.entry(row.to_owned()).or_default();
                 *current = (*current).max(current.saturating_add_signed(*change).min(limit));
             }

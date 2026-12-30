@@ -110,7 +110,7 @@ fn exact_fence_repair_preserves_native_rows_and_restores_incremental_reads() {
         stage(&keeper, &bad_commit, &bad),
         false,
         409,
-        "outside fence delimiters",
+        "bytes preceding the unclosed fence",
     );
     let activated = expected.replace("~~~\n", "");
     let activated_commit = protect(root.path(), &activated);

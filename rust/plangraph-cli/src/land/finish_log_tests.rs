@@ -54,6 +54,12 @@ fn log_finish_refuses_republication_of_a_quoted_withdrawn_go() {
 
 #[test]
 fn log_finish_replaces_an_unreadable_pending_branch_above_its_reservation() {
+    for fenced in [false, true] {
+        unreadable_pending_branch(fenced);
+    }
+}
+
+fn unreadable_pending_branch(fenced: bool) {
     let fx = fixture();
     let mut first = Fake::new();
     first.data_checks = Outcome::Timeout {
@@ -64,7 +70,19 @@ fn log_finish_replaces_an_unreadable_pending_branch_above_its_reservation() {
     sh_git(&fx.data, &["switch", "-q", "--detach", "FETCH_HEAD"]);
     let path = fx.data.join(row::DECISIONS_LOG);
     let valid = fs::read_to_string(&path).unwrap();
-    fs::write(path, format!("{valid}~~~\n")).unwrap();
+    let altered = if fenced {
+        let start = valid.find("| D-7171 |").unwrap();
+        let end = valid[start..].find('\n').unwrap() + start + 1;
+        format!(
+            "{}~~~\n{}~~~\n{}",
+            &valid[..start],
+            &valid[start..end],
+            &valid[end..]
+        )
+    } else {
+        format!("{valid}~~~\n")
+    };
+    fs::write(path, altered).unwrap();
     sh_git(&fx.data, &["commit", "-qam", "break the pending document"]);
     sh_git(
         &fx.data,
@@ -233,4 +251,19 @@ fn log_finish_resolves_withdrawal_list_for_a_pushed_row() {
         }
         assert_eq!(sh_git(&fx.origin, &["show-ref"]), refs);
     }
+}
+
+#[test]
+fn log_finish_resumes_physical_go_with_unicode_in_why() {
+    let fx = fixture();
+    let preview = finish(&args(&fx, false), &mut Fake::new()).unwrap();
+    let row = preview[1].strip_prefix("row: ").unwrap();
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}{row} fixture | First\u{2028}Second |\n")
+    });
+    let mut host = Fake::new();
+    let result = finish(&args(&fx, true), &mut host).unwrap();
+    assert!(result[0].starts_with("APPLY D-7171 GO #1347"));
+    assert!(!host.called(&["POST", "head=land/d7172-go-1347"]));
+    assert!(host.called(&["merge-close"]));
 }

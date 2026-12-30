@@ -95,6 +95,47 @@ pub(crate) fn data_origin_bytes(
 ) -> Result<Vec<u8>, String> {
     let mut git = remote_auth::git_command(repo, None);
     host_command::isolate_git(&mut git);
+    if let Ok(global) = std::env::var("GIT_CONFIG_GLOBAL") {
+        let helpers = super::spawn_base::global_credentials(Some(&global));
+        git.env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_COUNT", helpers.len().to_string());
+        for (index, (key, value)) in helpers.iter().enumerate() {
+            git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+                .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+        }
+    }
+    if let Some(protocol) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+        git.env("GIT_ALLOW_PROTOCOL", protocol);
+    }
+    capture_origin(&mut git, args, timeout)
+}
+
+/// A protected reader uses the configured origin without global Git rewrites.
+pub(crate) fn isolated_data_origin_bytes(
+    repo: &Path,
+    args: &[&str],
+    timeout: Duration,
+    config_global: Option<&str>,
+) -> Result<Vec<u8>, String> {
+    let credentials = super::spawn_base::global_credentials(config_global);
+    let mut git = remote_auth::git_command(repo, None);
+    host_command::isolate_git(&mut git);
+    git.env("GIT_CONFIG_NOSYSTEM", "1")
+        .env(
+            "GIT_CONFIG_GLOBAL",
+            if cfg!(windows) { "NUL" } else { "/dev/null" },
+        )
+        .env("GIT_CONFIG_COUNT", credentials.len().to_string());
+    for (index, (key, value)) in credentials.iter().enumerate() {
+        git.env(format!("GIT_CONFIG_KEY_{index}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{index}"), value);
+    }
+    if let Some(protocol) = std::env::var_os("GIT_ALLOW_PROTOCOL") {
+        git.env("GIT_ALLOW_PROTOCOL", protocol);
+    }
     capture_origin(&mut git, args, timeout)
 }
 

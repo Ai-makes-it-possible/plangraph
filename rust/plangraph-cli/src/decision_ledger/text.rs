@@ -77,6 +77,7 @@ fn select_rows<'a>(
     let mut remaining = requested.clone();
     let mut output = String::new();
     let mut selected = Vec::new();
+    let mut physical = log.physical_starts().peekable();
     for (line, segment) in log.segments() {
         let Some((id, _)) = row_cells(line) else {
             continue;
@@ -88,8 +89,22 @@ fn select_rows<'a>(
         if remaining.remove(key).is_none() {
             return Err(format!("decision {request} is ambiguous in the document"));
         }
+        while physical
+            .peek()
+            .is_some_and(|(row, _)| row.as_ptr() < segment.as_ptr())
+        {
+            physical.next();
+        }
+        let Some((row, _)) = physical
+            .peek()
+            .filter(|(row, _)| std::ptr::eq(row.as_ptr(), segment.as_ptr()))
+        else {
+            return Err(format!(
+                "decision {request} does not begin on a physical row"
+            ));
+        };
         selected.push(id);
-        output.push_str(segment);
+        output.push_str(row);
     }
     if remaining.is_empty() {
         Ok((output, selected))

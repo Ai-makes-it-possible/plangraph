@@ -40,6 +40,8 @@ struct Scope {
     adapter: usize,
     /// The sole decision this verb verifies in its pinned document.
     decision: Option<String>,
+    /// These verbs also discover evidence IDs while reading their pinned document.
+    check_rows: bool,
     /// The commit of origin/main whose document this request read.
     head: Option<String>,
     /// The class of the strict read that just failed, for the lenient read behind it.
@@ -144,6 +146,10 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
     SCOPE.set(Some(Scope {
         adapter: adapter.value as usize,
         decision,
+        check_rows: matches!(
+            verb.as_str(),
+            "apply_ops" | "close_merged" | "close_on_decision"
+        ),
         ..Scope::default()
     }));
     // A body that cannot be judged is not read ahead; the verb's own read is checked all the same.
@@ -166,7 +172,10 @@ fn named_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<Option<S
         "close_merged" => {
             let id = field(py, body, "decision_id")?;
             let seat = field(py, body, "waive_seats")?;
-            if !is_a(py, &id, "str")? || !says(py, &seat, &py.decode(&id)?)? {
+            if !is_a(py, &id, "str")? {
+                return Ok(None);
+            }
+            if seat.truth()? && !says(py, &seat, &py.decode(&id)?)? {
                 return Ok(None);
             }
             id

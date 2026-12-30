@@ -283,6 +283,8 @@ fn computed_go_readback_requires_a_physical_row() {
         readback(&text, "fixture", &statement, &e).unwrap(),
         Some(42)
     );
+    let why = format!("{row} fixture | First\u{2028}Second |\r\n");
+    assert_eq!(readback(&why, "fixture", &statement, &e).unwrap(), Some(42));
 }
 
 /// Reuse an unquoted active row and refuse to publish an identical retired GO.
@@ -327,13 +329,8 @@ fn find_go(
     let mut found = None;
     let mut withdrawn = None;
     let legacy_logical = log.legacy_logical_retired();
-    if log.physical_lines().any(|(segment, visible)| {
-        !visible && exact_go(physical_body(segment), project, cell).is_some()
-    }) {
-        return Err("go-publish: matching physical GO is not visible in the validated log".into());
-    }
-    for line in log.visible_physical() {
-        let Some((id, decision)) = exact_go(line, project, cell) else {
+    for (physical, visible) in log.physical_lines() {
+        let Some((id, decision)) = exact_go(physical_body(physical), project, cell) else {
             continue;
         };
         let number = id
@@ -351,6 +348,11 @@ fn find_go(
         if retired.contains(&number) {
             withdrawn.get_or_insert(number);
             continue;
+        }
+        if !visible {
+            return Err(
+                "go-publish: matching physical GO is not visible in the validated log".into(),
+            );
         }
         if found.replace(number).is_some()
             || occurrences(log.raw(), number) != 1

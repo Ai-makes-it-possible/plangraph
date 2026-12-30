@@ -435,6 +435,19 @@ fn log_computed_go_refuses_withdrawal_list_receipt() {
     );
     let correction = format!("{log}\n{}", rows::table_row(45, "name", &cell));
     assert_eq!(readback(&correction, "name", &cell, &e).unwrap(), Some(45));
+    let hidden = format!("~~~\n{row}\n~~~\n| D-44 | name | Withdraws D-42. |");
+    assert!(readback(&hidden, "name", &cell, &e)
+        .unwrap_err()
+        .contains("withdrawn"));
+    let replacement = rows::table_row(45, "name", &cell);
+    assert_eq!(
+        readback(&format!("{hidden}\n{replacement}"), "name", &cell, &e).unwrap(),
+        Some(45)
+    );
+    let duplicate = format!("{hidden}\n{replacement}\n~~~\n| D-45 | name | example |\n~~~");
+    assert!(readback(&duplicate, "name", &cell, &e)
+        .unwrap_err()
+        .contains("ambiguous"));
 
     let example = format!(
         "{row}\n~~~\n```\n| D-42 | name | example only |\n| D-44 | name | Withdraws D-42 |\n~~~"

@@ -266,8 +266,8 @@ impl<'a> DecisionLog<'a> {
             .zip(decision_segments(self.raw).map(|(_, segment)| segment))
     }
 
-    /// Match an LF-delimited storage line only when it is a single visible decision line.
-    pub(crate) fn physical_lines(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
+    /// Return a storage line with its first logical segment when that segment is visible.
+    pub(crate) fn physical_starts(&self) -> impl Iterator<Item = (&'a str, Option<&'a str>)> + '_ {
         let mut logical = self.segments().peekable();
         self.raw.split_inclusive('\n').map(move |physical| {
             let first = logical.next();
@@ -280,10 +280,22 @@ impl<'a> DecisionLog<'a> {
             }
             (
                 physical,
-                first.is_some_and(|(line, segment)| {
-                    !line.is_empty() && std::ptr::eq(segment, physical)
+                first.and_then(|(line, segment)| {
+                    (!line.is_empty() && std::ptr::eq(segment.as_ptr(), physical.as_ptr()))
+                        .then_some(line)
                 }),
             )
+        })
+    }
+
+    /// An approval starts at the physical boundary and its decision cell ends before any logical split.
+    pub(crate) fn physical_lines(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
+        self.physical_starts().map(|(physical, first)| {
+            let visible = first.is_some_and(|line| {
+                line.len() == physical_body(physical).len()
+                    || (row_cells(line).is_some() && line.split('|').nth(4).is_some())
+            });
+            (physical, visible)
         })
     }
 
@@ -358,8 +370,10 @@ impl<'a> DecisionLog<'a> {
 
     /// Apply the frozen parser's logical boundaries as it does for decision row lookup.
     pub(crate) fn legacy_logical_retired(&self) -> BTreeSet<u64> {
-        crate::keeper_policy::deploy_hold::retirements(self.legacy_lines())
+        use crate::keeper_policy::deploy_hold::{frozen_retired_ids, retirements};
+        retirements(self.legacy_lines())
             .map(|(target, _)| target)
+            .chain(frozen_retired_ids(self.legacy_lines()))
             .collect()
     }
 
@@ -368,6 +382,9 @@ impl<'a> DecisionLog<'a> {
         let mut retired = self.retired();
         retired.extend(self.legacy_retired());
         retired.extend(self.legacy_logical_retired());
+        retired.extend(crate::keeper_policy::deploy_hold::frozen_retired_ids(
+            self.lines(),
+        ));
         retired
     }
 

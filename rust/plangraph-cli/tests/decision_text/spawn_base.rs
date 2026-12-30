@@ -56,6 +56,10 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
             format!("{row}~~~\r\n```\u{2028}| D-43 | demo | Withdraws D-41 |\r\n~~~\r\n"),
             None,
         ),
+        (
+            format!("{row}~~~\n```\u{2028}| D-43 | demo | Withdraws D-٠４٢ |\n~~~\n"),
+            Some("withdrawn"),
+        ),
         (String::new(), Some("empty")),
         (
             format!("| D-43 | demo | Withdraws D-42 |\n{row}"),
@@ -301,7 +305,7 @@ fn spawn_base_waiver_refuses_unreadable_sources() {
 /// Run both Python admission boundaries with the real CLI and separate protected repositories.
 #[test]
 fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
-    use pyo3::{prelude::*, types::PyDict};
+    use pyo3::{exceptions::PyStopIteration, prelude::*, types::PyDict};
     const WORKER: &str = "PG_TEST_WAIVER_WORKER";
     if let Some(worker) = std::env::var_os(WORKER) {
         let authorized = std::env::var_os("PG_TEST_WAIVER_OPERATOR").is_some();
@@ -310,7 +314,16 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
             let base_fresh = py.import("plangraph.spawner.base_fresh")?;
             let asyncio = py.import("asyncio")?;
             let worker = worker.into_string().unwrap();
-            let mock = py.import("unittest.mock")?.getattr("Mock")?;
+            let mocks = py.import("unittest.mock")?;
+            let mock = mocks.getattr("Mock")?;
+            let inline = std::env::var_os("PG_TEST_INLINE_ADMISSION").is_some();
+            if inline {
+                // Keep all admission functions real while avoiding a scheduler socket in restricted fixtures.
+                let options = PyDict::new(py);
+                options.set_item("side_effect", py.import("operator")?.getattr("call")?)?;
+                let to_thread = mocks.getattr("AsyncMock")?.call((), Some(&options))?;
+                asyncio.setattr("to_thread", to_thread)?;
+            }
             let options = PyDict::new(py);
             options.set_item("wraps", base_fresh.getattr("_decision_waives")?)?;
             let lookup = mock.call((), Some(&options))?;
@@ -346,7 +359,13 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 let admit = base_fresh
                     .getattr("admit_base")?
                     .call((&service, &record, &card), Some(&options))?;
-                let result = asyncio.call_method1("run", (admit,))?.extract::<bool>()?;
+                let result = if inline {
+                    let finished = admit.call_method1("send", (py.None(),)).unwrap_err();
+                    assert!(finished.is_instance_of::<PyStopIteration>(py), "{finished}");
+                    finished.value(py).getattr("value")?.extract::<bool>()?
+                } else {
+                    asyncio.call_method1("run", (admit,))?.extract::<bool>()?
+                };
                 assert_eq!(result, authorized, "launch={launch}");
                 if let Some(origin) = &controller {
                     let proof = record.get_item("review_input")?.unwrap();
@@ -415,6 +434,9 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         "offline",
         "duplicate",
         "legacy-duplicate",
+        "unicode-withdrawn",
+        "keeper-operator",
+        "keeper-unicode-withdrawn",
         "cached-origin",
         "controller-moved",
     ] {
@@ -434,6 +456,9 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         }
         if case == "legacy-duplicate" {
             row.push_str("\n~~~\n```\u{2028}| D-042 | demo | historical duplicate |\n~~~\n");
+        }
+        if case.ends_with("unicode-withdrawn") {
+            row.push_str("\n~~~\n```\u{2028}| D-43 | demo | Withdraws D-٠４٢ |\n~~~\n");
         }
         let (authority, remote) = data_repo_with_log(&scenario, WAIVER_LOG, &row);
         let authority_log = authority.join(WAIVER_LOG);
@@ -463,7 +488,17 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 "--exact",
                 "spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver",
             ]);
-        for name in ["SystemRoot", "WINDIR", "PATHEXT"] {
+        for name in [
+            "SystemRoot",
+            "WINDIR",
+            "PATHEXT",
+            "LD_LIBRARY_PATH",
+            "DYLD_LIBRARY_PATH",
+            "DYLD_FALLBACK_LIBRARY_PATH",
+            "LIBPATH",
+            "SHLIB_PATH",
+            "PG_TEST_INLINE_ADMISSION",
+        ] {
             if let Some(value) = std::env::var_os(name) {
                 child.env(name, value);
             }
@@ -500,10 +535,25 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 .env("PLANGRAPH_PLACED_HOST", "fixture")
                 .env("PLANGRAPH_REVIEW_BUNDLE_INPUT", proof.to_string());
         }
-        if matches!(case, "operator" | "cached-origin") {
+        if matches!(case, "operator" | "keeper-operator" | "cached-origin") {
             child.env("PG_TEST_WAIVER_OPERATOR", "1");
         }
-        let output = child.output().unwrap();
+        let output = if case.starts_with("keeper-") {
+            let config = scenario.join("site.toml");
+            let token = scenario.join("token");
+            fs::write(&config, "[keeper]\ndecision_source = \"keeper\"\n").unwrap();
+            fs::write(&token, "fixture-token").unwrap();
+            with_keeper_document(document(&row, false), 2, |url| {
+                child
+                    .env("PLANGRAPH_SITE_CONFIG", config)
+                    .env("PG_TOKEN_FILE", token)
+                    .env("PG_URL", url)
+                    .output()
+                    .unwrap()
+            })
+        } else {
+            child.output().unwrap()
+        };
         assert!(output.status.success(), "{case}: {output:?}");
         let stdout = String::from_utf8(output.stdout).unwrap();
         assert!(

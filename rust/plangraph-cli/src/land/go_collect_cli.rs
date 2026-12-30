@@ -287,6 +287,15 @@ mod tests {
             assert!(read(&format!("prose{separator}{row}\n")).is_empty());
         }
         assert_eq!(read(&format!("prose\r\n{row}\r\n")).len(), 1);
+        assert_eq!(
+            read(&format!("{row} author | First\u{2028}Second |\r\n")).len(),
+            1
+        );
+        assert!(read(&format!(
+            "prose\u{2028}{row} author | First\u{2028}Second |\r\n"
+        ))
+        .is_empty());
+
         assert!(read(&format!("~~~\r\n{row}\r\n~~~\r\n")).is_empty());
     }
 

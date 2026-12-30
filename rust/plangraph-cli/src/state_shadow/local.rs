@@ -161,7 +161,7 @@ fn ledger_decisions(
         {
             let (drained, unseen, _) =
                 decisions_through(config, bookmark, imported, &cursor, deadline)?;
-            if drained != imported {
+            if drained != imported && drained["git"] != imported {
                 return Ok((drained, unseen, false));
             }
             events = unseen;

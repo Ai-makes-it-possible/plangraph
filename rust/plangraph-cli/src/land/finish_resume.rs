@@ -226,13 +226,33 @@ fn pushed_row(
     let Ok(log) = DecisionLog::parse(&log) else {
         return Ok(Pending::Malformed(id));
     };
-    let (decision, cell) = find_visible_row(&log, &log.authorization_retired(), pr, landed)?
-        .ok_or_else(|| {
-            format!(
-                "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
-                landed.head
-            )
-        })?;
+    let retired = log.authorization_retired();
+    let Some((decision, cell)) = find_visible_row(&log, &retired, pr, landed)? else {
+        if find_row(
+            log.physical_unretired(&retired).map(|(line, _)| line),
+            pr,
+            landed,
+        )?
+        .is_some_and(|(decision, _)| decision == id)
+        {
+            let occurrences = log
+                .raw()
+                .lines()
+                .filter(|line| {
+                    decision_ledger::row_cells(line)
+                        .and_then(|(candidate, _)| candidate.parse::<u64>().ok())
+                        == Some(id)
+                })
+                .count();
+            if occurrences == 1 {
+                return Ok(Pending::Malformed(id));
+            }
+        }
+        return Err(format!(
+            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+            landed.head
+        ));
+    };
     Ok(Pending::Usable(
         decision,
         cell,
