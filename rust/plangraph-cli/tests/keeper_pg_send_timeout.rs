@@ -27,25 +27,27 @@ fn isolated(name: &str) -> Option<Output> {
     }
     let mut command = Command::new(std::env::current_exe().unwrap());
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    // test_process forwards explicit removals when reconstructing the environment.
+    for (key, _) in std::env::vars_os() {
+        command.env_remove(key);
+    }
     command
-        .env_clear()
         .args(["--exact", name, "--nocapture"])
         .env("PYTHONPATH", root.join("src"))
         .env(CHILD, "1")
         .env("PYTHONDONTWRITEBYTECODE", "1");
-    for key in [
-        "PATH",
-        "PG_BIN",
-        "TMPDIR",
-        "PLANGRAPH_REQUIRE_TEST_PG",
-        "PLANGRAPH_TEST_PG_PYTHONPATH",
-    ] {
+    for key in ["PATH", "PG_BIN", "TMPDIR", "PLANGRAPH_TEST_PG_PYTHONPATH"] {
         if let Some(value) = std::env::var_os(key) {
             command.env(key, value);
         }
     }
+    Some(checked_output(&command))
+}
+
+/// Require the isolated test to finish without revealing its synthetic DSN.
+fn checked_output(command: &Command) -> Output {
     let output = test_process::execute(
-        &command,
+        command,
         Instant::now() + Duration::from_secs(120),
         test_process::Streams::Capture,
     )
@@ -60,7 +62,32 @@ fn isolated(name: &str) -> Option<Output> {
         output.status.success() && stdout.contains("test result: ok. 1 passed;"),
         "{stdout}\n{stderr}"
     );
-    Some(output)
+    output
+}
+
+/// Test the real launcher with inherited libpq and Keeper settings in a synthetic parent.
+#[test]
+fn fixture_child_discards_inherited_database_settings() {
+    const NAME: &str = "fixture_child_discards_inherited_database_settings";
+    const PARENT: &str = "PLANGRAPH_KEEPER_SEND_TIMEOUT_TEST_PARENT";
+    let settings = [
+        ("PGTARGETSESSIONATTRS", "standby"),
+        ("PG_DSN", "synthetic-unused"),
+    ];
+    if std::env::var_os(CHILD).is_some() {
+        for (name, _) in settings {
+            assert!(std::env::var_os(name).is_none(), "inherited {name}");
+        }
+    } else if std::env::var_os(PARENT).is_some() {
+        isolated(NAME).expect("launch the sanitized child");
+    } else {
+        checked_output(
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env(PARENT, "1")
+                .envs(settings),
+        );
+    }
 }
 
 /// Load Keeper with fixture dependencies and a synthetic application name.
@@ -142,6 +169,32 @@ fn exercise_connectors(py: Python<'_>, dsn: &str, schema: &str) -> PyResult<()> 
     writer.call_method0("close").map(|_| ())
 }
 
+/// Return the schema and advisory-lock row shapes consumed by the real PG adapter.
+fn fixture_execute(args: &Bound<'_, pyo3::types::PyTuple>) -> PyResult<Py<PyAny>> {
+    let py = args.py();
+    let sql: String = args.get_item(0)?.extract()?;
+    let cursor = py.import("unittest.mock")?.call_method0("Mock")?;
+    let fetch = cursor.getattr("fetchone")?;
+    match sql.as_str() {
+        "SELECT to_regclass('schema_migrations') IS NOT NULL, to_regclass('items') IS NOT NULL" => {
+            fetch.setattr("return_value", (true, true))?;
+        }
+        "SELECT COALESCE(MAX(version), 0) FROM schema_migrations" => {
+            let latest = py.import("plangraph.keeper.schema_pg")?.getattr("LATEST")?;
+            fetch.setattr("return_value", (latest,))?;
+        }
+        "SELECT pg_try_advisory_lock(%s, hashtext(%s))" => {
+            fetch.setattr("return_value", (true,))?;
+        }
+        "SET lock_timeout = 5000"
+        | "SET search_path TO \"fixture\""
+        | "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
+        | "LISTEN keeper_messages" => {}
+        _ => panic!("unexpected fixture statement: {sql}"),
+    }
+    Ok(cursor.unbind())
+}
+
 /// Observe the options delivered to psycopg, including both DSN forms and explicit zero.
 #[test]
 fn every_keeper_postgres_connector_preserves_dsn_override() {
@@ -164,10 +217,10 @@ fn every_keeper_postgres_connector_preserves_dsn_override() {
                 .unwrap()
                 .push(timeout.str()?.to_string_lossy().into_owned());
             let raw = py.import("unittest.mock")?.call_method0("MagicMock")?;
-            raw.getattr("execute")?
-                .getattr("return_value")?
-                .getattr("fetchone")?
-                .setattr("return_value", (42,))?;
+            let execute =
+                PyCFunction::new_closure(py, None, None, |args, _| fixture_execute(args))?;
+            raw.setattr("execute", execute)?;
+            raw.getattr("__enter__")?.setattr("return_value", &raw)?;
             raw.getattr("info")?.setattr("dsn", args.get_item(0)?)?;
             Ok::<_, PyErr>(raw.unbind())
         })?;
@@ -190,14 +243,28 @@ fn every_keeper_postgres_connector_preserves_dsn_override() {
     .unwrap();
 }
 
-/// Expose the private Unix-socket fixture through an ephemeral TCP loopback port.
-fn tcp_fixture() -> Option<(test_postgres::Fixture, PathBuf, String)> {
-    let Some(tools) = test_postgres::tools(&std::env::var_os("PATH").unwrap_or_default()) else {
-        assert_ne!(std::env::var("PLANGRAPH_REQUIRE_TEST_PG").as_deref(), Ok("1"),
-            "disposable PostgreSQL server tools (initdb, postgres, pg_isready, createdb) are required");
-        eprintln!("SKIP Keeper TCP fixture: no disposable PostgreSQL server tools");
-        return None;
+/// Read the socket directory from the disposable cluster's libpq DSN.
+fn fixture_socket_dir(dsn: &str) -> PathBuf {
+    let parameters: postgres::Config = dsn.parse().expect("fixture DSN");
+    let [postgres::config::Host::Unix(directory)] = parameters.get_hosts() else {
+        panic!("fixture DSN must select one Unix socket directory");
     };
+    directory.clone()
+}
+
+/// A hostless libpq URI has a percent-encoded Unix socket path in its query.
+#[test]
+fn disposable_fixture_dsn_decodes_unix_socket_directory() {
+    // test_postgres::socket_dsn encodes every directory byte, including spaces and plus signs.
+    let dsn =
+        "postgresql://postgres@/keeper?host=%2F%74%6D%70%2F%70%67%6B%65%65%70%65%72%2D%61%20%2B%62";
+    assert_eq!(fixture_socket_dir(dsn), Path::new("/tmp/pgkeeper-a +b"));
+}
+
+/// Expose the private Unix-socket fixture through an ephemeral TCP loopback port.
+fn tcp_fixture() -> (test_postgres::Fixture, PathBuf, String) {
+    let tools = test_postgres::tools(&std::env::var_os("PATH").unwrap_or_default())
+        .expect("disposable PostgreSQL tools required: initdb, postgres, pg_isready, createdb");
     let cluster =
         test_postgres::Fixture::start(&tools, Instant::now() + Duration::from_secs(90), |path| {
             let mut command = Command::new(path);
@@ -205,12 +272,7 @@ fn tcp_fixture() -> Option<(test_postgres::Fixture, PathBuf, String)> {
             command
         })
         .expect("start owned PostgreSQL fixture");
-    let parameters = url::Url::parse(cluster.dsn()).expect("fixture DSN");
-    let (_, host) = parameters
-        .query_pairs()
-        .find(|(key, _)| key == "host")
-        .unwrap();
-    let socket_dir = PathBuf::from(host.as_ref());
+    let socket_dir = fixture_socket_dir(cluster.dsn());
     let socket = socket_dir.join(".s.PGSQL.5432");
     let listener = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
     let address = listener.local_addr().unwrap();
@@ -221,7 +283,7 @@ fn tcp_fixture() -> Option<(test_postgres::Fixture, PathBuf, String)> {
         }
     });
     let dsn = format!("postgresql://postgres@{address}/keeper?sslmode=disable&connect_timeout=2&passfile=/dev/null&application_name={MARKER}");
-    Some((cluster, socket_dir, dsn))
+    (cluster, socket_dir, dsn)
 }
 
 /// Bridge one session, propagating EOF in both directions, including backend termination.
@@ -262,17 +324,11 @@ fn socket_timeout(connection: &Bound<'_, PyAny>) -> PyResult<libc::c_int> {
 #[test]
 fn connected_keeper_sockets_have_the_kernel_send_timeout() {
     if let Some(output) = isolated("connected_keeper_sockets_have_the_kernel_send_timeout") {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        if stderr.contains("SKIP Keeper TCP fixture") {
-            eprint!("{stderr}");
-        } else {
-            assert!(stderr.contains("keeper: fatal: postgres connection lost"));
-        }
+        assert!(String::from_utf8_lossy(&output.stderr)
+            .contains("keeper: fatal: postgres connection lost"));
         return;
     }
-    let Some((_cluster, socket_dir, dsn)) = tcp_fixture() else {
-        return;
-    };
+    let (_cluster, socket_dir, dsn) = tcp_fixture();
     Python::attach(|py| -> PyResult<()> {
         packages(py)?;
         let run = py
