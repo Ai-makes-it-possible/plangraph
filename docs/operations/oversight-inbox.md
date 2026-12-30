@@ -64,9 +64,10 @@ sample starts at zero. Consecutive complete red samples must be at most
 one check period plus one runner tick apart, and each interval earns at
 most one period. Green, incomplete or failed observations, longer gaps,
 period changes, a scheduled pass observing a check is disabled, removed or
-inapplicable, and clock reversal break coverage. A failed cleanup of an
-inactive checkpoint is recorded in the run report and the other checks
-continue. Forced reads add no coverage and clear stale coverage when they
+inapplicable, and clock reversal break coverage. Checkpoint write failures
+are recorded in the run report while other checks continue and the heartbeat
+is renewed. A failed save cannot carry old red coverage into the next sample.
+Forced reads add no coverage and clear stale coverage when they
 no longer confirm red. Resolve a candidate through an
 audited registry edit that assigns ownership or removes the check.
 

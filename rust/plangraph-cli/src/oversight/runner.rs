@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
@@ -222,6 +222,9 @@ struct Heartbeat {
     /// The previous scheduled pass's eligible checks, including checks that were not due.
     #[serde(default)]
     scheduled_checks: Option<BTreeSet<String>>,
+    /// Checkpoints whose old red coverage cannot be reused until a replacement is saved.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pending_coverage_writes: BTreeSet<String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -231,7 +234,7 @@ struct Evaluation {
 }
 
 /// Clear stopped coverage without discarding the evaluator's last observation or aborting other checks.
-fn clear_inactive_coverage(path: &std::path::Path) -> Result<(), String> {
+fn clear_inactive_coverage(path: &Path) -> Result<(), String> {
     if let Some(mut state) = read_json::<CheckState>(path)? {
         if state.red_coverage.take().is_some() {
             write_json(path, &state)?;
@@ -276,6 +279,19 @@ pub(super) fn run_checks(
     store: &Store,
     forced: Option<&str>,
     timeout: Duration,
+) -> Result<RunReport, String> {
+    run_checks_with(clock, runtime, store, forced, timeout, |path, state| {
+        write_json(path, state)
+    })
+}
+
+fn run_checks_with(
+    clock: &dyn Clock,
+    runtime: Arc<Runtime>,
+    store: &Store,
+    forced: Option<&str>,
+    timeout: Duration,
+    write_checkpoint: impl Fn(&Path, &CheckState) -> Result<(), String>,
 ) -> Result<RunReport, String> {
     private_dirs(&store.root)?;
     // The half-hour service and independent watcher can be started on the same minute.
@@ -329,6 +345,8 @@ pub(super) fn run_checks(
     } else {
         None
     };
+    let mut checkpoints = BTreeMap::new();
+    let mut replaced_coverage = BTreeSet::new();
     let (sender, receiver) = mpsc::channel();
     for check in &runtime.config.check {
         if check.period == 0
@@ -341,18 +359,25 @@ pub(super) fn run_checks(
         let interrupted = previous
             .as_ref()
             .is_some_and(|ids| !ids.contains(&check.id));
-        let reset = interrupted && state.red_coverage.take().is_some();
-        if forced.is_none() && !is_due(clock, check, state.last_run) {
-            if reset
-                || state
-                    .red_coverage
-                    .as_ref()
-                    .is_some_and(|prior| prior.period != check.period)
-            {
-                state.red_coverage = None;
-                write_json(&path, &state)?;
+        let due = forced.is_some() || is_due(clock, check, state.last_run);
+        let reset = state.red_coverage.as_ref().is_some_and(|prior| {
+            interrupted
+                || heartbeat.pending_coverage_writes.contains(&check.id)
+                || (!due && prior.period != check.period)
+        });
+        if state.red_coverage.is_some() && (reset || (due && forced != Some(checks::HOST_LOAD_ID)))
+        {
+            replaced_coverage.insert(check.id.clone());
+        }
+        if reset {
+            state.red_coverage = None;
+        }
+        if !due {
+            if reset {
+                checkpoints.insert(&check.id, (path, state));
+            } else {
+                deletion_candidates.extend(state.deletion_candidate(check, now));
             }
-            deletion_candidates.extend(state.deletion_candidate(check, now));
             continue;
         }
         let sender = sender.clone();
@@ -392,6 +417,13 @@ pub(super) fn run_checks(
     }
     drop(sender);
     let results = receive_results(receiver, began + timeout);
+    // Persist the barrier before touching the old checkpoints. A failed write or an
+    // interrupted pass can otherwise let the next observation inherit stale credit.
+    let previous_writes = heartbeat.pending_coverage_writes.len();
+    heartbeat.pending_coverage_writes.extend(replaced_coverage);
+    if heartbeat.pending_coverage_writes.len() != previous_writes {
+        write_json(&heartbeat_path, &heartbeat)?;
+    }
     let mut report = RunReport {
         at,
         host: runtime.host.clone(),
@@ -408,8 +440,7 @@ pub(super) fn run_checks(
     };
     let default_blind = Check::meta_blind();
     let blind = blind_check(&runtime.config, &default_blind);
-    let checkpoints = store.edit(|inbox| {
-        let mut checkpoints = Vec::new();
+    store.edit(|inbox| {
         for (id, (check, path, mut prior, started)) in pending {
             let result = results.get(id.as_str());
             // A forced `host.load` is a diagnostic: it reads the scheduled baseline and changes
@@ -523,11 +554,11 @@ pub(super) fn run_checks(
                 },
             );
             prior.last_run = Some(now);
-            checkpoints.push((path, prior));
+            checkpoints.insert(id, (path, prior));
         }
         // The diagnostic files no overflow finding and takes up no line to send.
         if forced == Some(checks::HOST_LOAD_ID) {
-            return Ok(checkpoints);
+            return Ok(());
         }
         let dropped = if report.dropped > 0 {
             vec![Signal::new(
@@ -556,10 +587,26 @@ pub(super) fn run_checks(
         inbox.owe(&report.urgent);
         let left = inbox.still_owed(&runtime.host, &report.urgent);
         report.urgent.extend(left);
-        Ok(checkpoints)
+        Ok(())
     })?;
-    for (path, state) in checkpoints {
-        write_json(&path, &state)?;
+    for (id, (path, state)) in checkpoints {
+        if let Err(error) = write_checkpoint(&path, &state) {
+            let safe = one_line(&pg_worker_core::redact::redact(&error), 100);
+            let error = format!("checkpoint write failed: {safe}");
+            report
+                .errors
+                .entry(id.clone())
+                .and_modify(|reason| {
+                    reason.push_str(". ");
+                    reason.push_str(&error);
+                })
+                .or_insert(error);
+            report
+                .deletion_candidates
+                .retain(|candidate| &candidate.check != id);
+        } else {
+            heartbeat.pending_coverage_writes.remove(id);
+        }
     }
     report
         .deletion_candidates
