@@ -49,13 +49,17 @@ fn bound(request: &Request, locator: &str) -> Result<Card, String> {
     })
 }
 
-pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, String> {
-    let args = &request.args;
-    if let Some(locator) = args
+pub(in crate::session) fn ready_locator(request: &Request) -> Option<&str> {
+    request
+        .args
         .option("card")
         .and_then(|card| card.strip_prefix(READY_CARD))
         .filter(|_| var("FLEET_DEFER_RECORD").as_deref() == Some("1"))
-    {
+}
+
+pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, String> {
+    let args = &request.args;
+    if let Some(locator) = ready_locator(request) {
         return bound(request, locator).map(Some);
     }
     let cwd = Path::new(&args.cwd);

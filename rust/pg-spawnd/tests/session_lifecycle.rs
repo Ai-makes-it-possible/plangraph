@@ -1,7 +1,7 @@
 //! Fleet boot recovery configuration through the spawner CLI.
 #![cfg(target_os = "linux")]
 
-use std::{fs, process::Command};
+use std::{fs, os::unix::fs::PermissionsExt, process::Command};
 
 /// Missing fleet ops is diagnosed before boot recovery tries to read the role roster.
 #[test]
@@ -122,6 +122,9 @@ fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
     for dir in ["ops", launch, guard, projects] {
         fs::create_dir_all(p(dir)).unwrap();
     }
+    if case == "blocked-prompt" {
+        fs::create_dir(p(&format!("{launch}/build.restart.md"))).unwrap();
+    }
     let ready = "11111111-1111-1111-1111-111111111111";
     let peer = "22222222-2222-2222-2222-222222222222";
     let next = "33333333-3333-3333-3333-333333333333";
@@ -155,12 +158,13 @@ fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
     write("handoff.md", "checked");
     write("handoff.card.md", card);
     write("ops/mcp-fleet-abs.json", "{}");
-    let hosts = json!({"hosts":[{"name":"fixture-local","memory_floor_gib":0}]});
+    let hosts = json!({"hosts":[{"name":"fixture-local","memory_floor_gib":0},
+        {"name":"fixture-remote","ssh":"fixture-remote","memory_floor_gib":0}]});
     write("ops/fleet-launch-policy.json", &hosts.to_string());
     let mut marker = json!({"v": 2, "session_id": ready, "cwd": root.path(), "ts": ts,
         "handoff": "handoff.md", "card": "handoff.card.md", "handoff_sha256": hash("checked"),
         "card_sha256": hash(if matches!(case, "bad-card" | "bad-card-alone") {"different"} else {card})});
-    if matches!(case, "mixed-pair" | "stable-pair") {
+    if matches!(case, "mixed-pair" | "stable-pair" | "aliased-prompt") {
         marker["handoff_snapshot"] = json!("snapshot.md");
         marker["card_snapshot"] = json!("snapshot.card.md");
         write("snapshot.md", "checked");
@@ -170,17 +174,39 @@ fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
         write("snapshot.card.md", "replacement");
         write("handoff.md", "replacement");
     }
-    let owner = if case == "recorded-owner" {
+    let owner = if matches!(case, "recorded-owner" | "pending-owner") {
         peer
     } else {
         ready
     };
-    let spec = json!({"session_id": owner, "cwd": root.path(),
+    let spec = json!({"session_id": owner, "cwd": root.path(), "seq": 1,
         "prompt_file": p("handoff.md"), "model": "fixture", "effort": "medium",
         "host": if case == "remote" {"fixture-remote"} else {"fixture-local"}});
     write("marker.json", &marker.to_string());
     write(&format!("{launch}/build.json"), &spec.to_string());
-    let row = |id, name, status| json!({"sessionId": id, "name": name, "status": status, "pid": std::process::id()});
+    if matches!(case, "pending-owner" | "stale-pending-owner") {
+        let mut pending = spec.clone();
+        let (pending_id, seq) = if case == "pending-owner" {
+            (next, 2)
+        } else {
+            (peer, 0)
+        };
+        pending["session_id"] = json!(pending_id);
+        pending["seq"] = json!(seq);
+        write(
+            &format!("{launch}/build.pending.json"),
+            &pending.to_string(),
+        );
+    }
+    if case == "moved-target" {
+        let mut moved = spec.clone();
+        moved["host"] = json!("fixture-remote");
+        write("moved.json", &moved.to_string());
+    }
+    let row = |id, name, status| {
+        json!({"sessionId": id, "name": name, "status": status,
+        "pid": std::process::id(), "startedAt": (ts * 1000.0) - 60_000.0})
+    };
     let (name, status, busy_name) = match case {
         "newer" => ("build-0003", "idle", "build-0003"),
         "unknown-age" => ("build", "idle", "build"),
@@ -190,6 +216,12 @@ fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
     };
     let outgoing = row(ready, "build-0002", "idle");
     let mut old = row(peer, name, status);
+    if matches!(case, "unknown-age" | "missing-start") {
+        old.as_object_mut().unwrap().remove("startedAt");
+    }
+    if case == "after-marker" {
+        old["startedAt"] = json!((ts * 1000.0) + 1.0);
+    }
     if case == "linked-busy" {
         old["id"] = json!("fixture-job");
         fs::create_dir_all(p(".claude/jobs/fixture-job")).unwrap();
@@ -197,24 +229,41 @@ fn ready_fixture(case: &str) -> (std::process::Output, tempfile::TempDir) {
         let job = json!({"linkScanPath": p("linked.jsonl")});
         write(".claude/jobs/fixture-job/state.json", &job.to_string());
     }
-    let busy = row(peer, busy_name, "working");
+    let mut busy = row(peer, busy_name, "working");
+    if case == "unreadable-daemon" {
+        fs::create_dir_all(p(".claude/daemon/roster.json")).unwrap();
+        busy.as_object_mut().unwrap().remove("status");
+        busy["state"] = json!("working");
+        busy["id"] = json!("fixture-job");
+    }
     let started = row(next, "build-0003", "idle");
     let blocker = row(next, "build-0003", "working");
     let claude = format!(
         r#"#!/bin/sh
 case "$1" in
 agents)
-  if [ "{case}" = child-busy ] || [ "{case}" = retry-baseline ] || [ "{case}" = retry-child-busy ]; then
+  case "{case}" in
+  child-busy|retry-baseline|retry-child-busy|retry-union|unreadable-daemon)
     for record in spawn-state/runs/*/record.json; do
       if [ -f "$record" ]; then
-        if [ "{case}" = child-busy ]; then : > busy; else : > registered; fi
+        case "{case}" in
+        child-busy|unreadable-daemon) : > busy ;;
+        *) : > registered ;;
+        esac
       fi
     done
-  fi
+    ;;
+  esac
   printf '['
   separator=
   if [ ! -f stopped ]; then printf '%s' '{outgoing}'; separator=,; fi
-  if [ "{case}" != bad-card-alone ] && {{ {{ [ "{case}" != retry-baseline ] && [ "{case}" != retry-child-busy ]; }} || [ -f registered ]; }}; then
+  show_peer=true
+  case "{case}" in
+  bad-card-alone) show_peer=false ;;
+  retry-baseline|retry-child-busy) if [ ! -f registered ]; then show_peer=false; fi ;;
+  retry-union) if [ -f registered ] && [ ! -f launched ]; then show_peer=false; fi ;;
+  esac
+  if "$show_peer"; then
     printf '%s' "$separator"
     if [ -f busy ]; then printf '%s' '{busy}'; else printf '%s' '{old}'; fi
     separator=,
@@ -229,6 +278,7 @@ agents)
   if [ "{case}" = retry-busy ]; then : > busy; exit 3; fi
   if [ "{case}" = retry-child-busy ] && [ "$first" = true ]; then : > busy; exit 3; fi
   if [ "{case}" = retry-baseline ] && [ "$first" = true ]; then exit 3; fi
+  if [ "{case}" = retry-union ] && [ "$first" = true ]; then exit 3; fi
   if [ "{case}" = stable-pair ]; then
     printf 'replacement' > snapshot.md
     printf 'replacement' > snapshot.card.md
@@ -241,16 +291,25 @@ esac
 "#
     );
     write_executable(p("claude"), claude);
+    write_executable(p("ssh"), "#!/bin/sh\n: > ssh-called\nexit 1\n");
+    if case == "moved-target" {
+        fs::hard_link(exe, p("pg-spawnd-real")).unwrap();
+        write_executable(
+            p("launch-child"),
+            format!("#!/bin/sh\n/bin/mv moved.json '{launch}/build.json'\nexec ./pg-spawnd-real \"$@\"\n"),
+        );
+    }
     let inbox = match case {
         "before-busy" => ": > busy",
         "before-blocker" => ": > blocker",
         "changed-card" => "printf 'replacement' > handoff.card.md",
-        "changed-handoff" => "printf 'replacement' > handoff.md",
+        "changed-handoff" | "aliased-prompt" => "printf 'replacement' > handoff.md",
+        "moved-target" => "/bin/mv launch-child pg-spawnd",
         _ => ":",
     };
     write_executable(p("plangraph"), format!("#!/bin/sh\n{inbox}\n"));
     fs::hard_link(exe, p("pg-spawnd")).unwrap();
-    let out = Command::new(p("pg-spawnd"))
+    let out = Command::new("/bin/sh")
         .env_clear()
         .env("HOME", root.path())
         .env("PATH", root.path())
@@ -258,6 +317,8 @@ esac
         .env("PLANGRAPH_FLEET_OPS", p("ops"))
         .env("PLANGRAPH_SPAWN_STATE", p("spawn-state"))
         .current_dir(root.path())
+        .args(["-c", "umask 022; exec \"$@\"", "fixture"])
+        .arg(p("pg-spawnd"))
         .args(["session-lifecycle", "successor", "marker.json"])
         .output()
         .unwrap();
@@ -293,6 +354,7 @@ fn assert_refused(case: &str) {
     let launches = fs::read_to_string(root.path().join("launched")).unwrap_or_default();
     assert_eq!(launches.matches("--bg").count(), starts);
     assert!(!root.path().join("stopped").exists());
+    assert!(!root.path().join("ssh-called").exists());
     assert!(!output.contains("left idle session"), "{output}");
     if case == "retry-busy" {
         let prompt = fs::read_to_string(
@@ -333,6 +395,81 @@ ready_refusals! {
     ready_refuses_to_mix_snapshots_and_originals: "mixed-pair",
     ready_refuses_an_invalid_pair_without_peers: "bad-card-alone",
     ready_reports_no_waiver_when_another_peer_blocks: "before-blocker",
+    ready_refuses_the_committed_owner_beside_a_pending_record: "pending-owner",
+    ready_refuses_a_live_pending_owner_even_if_the_committed_record_wins: "stale-pending-owner",
+    ready_refuses_a_counter_peer_without_a_start_time: "missing-start",
+    ready_refuses_an_old_counter_started_after_ready: "after-marker",
+}
+
+#[test]
+fn ready_creates_private_pair_copies() {
+    let (out, root) = ready_fixture("stable-pair");
+    assert!(out.status.success(), "{out:?}");
+    let spec: serde_json::Value = serde_json::from_slice(
+        &fs::read(root.path().join(".local/state/routing/launch/build.json")).unwrap(),
+    )
+    .unwrap();
+    let handoff = std::path::Path::new(spec["handoff"].as_str().unwrap());
+    let card = std::path::Path::new(spec["card"].as_str().unwrap());
+    let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    assert_eq!(mode(handoff.parent().unwrap()), 0o700);
+    assert_eq!(mode(handoff), 0o600);
+    assert_eq!(mode(card), 0o600);
+}
+
+#[test]
+fn ready_refuses_before_launch_when_prompt_cannot_be_published() {
+    let (out, root) = ready_fixture("blocked-prompt");
+    let output = [out.stdout, out.stderr].concat();
+    let output = String::from_utf8_lossy(&output);
+    assert!(output.contains("restart record unwritable"), "{output}");
+    assert!(!root.path().join("launched").exists(), "{output}");
+    assert!(!root.path().join("stopped").exists(), "{output}");
+    assert_no_ready_copies(root.path());
+}
+
+#[test]
+fn ready_refuses_unresolved_background_liveness_at_launch() {
+    assert_refused("unreadable-daemon");
+}
+
+#[test]
+fn ready_refuses_forwarding_when_the_target_moves_after_admission() {
+    let (out, root) = ready_fixture("moved-target");
+    let output = [out.stdout, out.stderr].concat();
+    let output = String::from_utf8_lossy(&output);
+    assert!(
+        output.contains("ready launch target is no longer local"),
+        "{output}"
+    );
+    assert!(!root.path().join("moved.json").exists());
+    for path in ["launched", "stopped", "ssh-called"] {
+        assert!(!root.path().join(path).exists(), "{path}: {output}");
+    }
+    assert_no_ready_copies(root.path());
+}
+
+#[test]
+fn ready_removes_copies_after_an_explicit_child_refusal() {
+    let (_, root) = ready_fixture("child-busy");
+    assert!(!root.path().join("launched").exists());
+    assert_no_ready_copies(root.path());
+}
+
+fn assert_no_ready_copies(root: &std::path::Path) {
+    let entries = fs::read_dir(root.join(".local/state/routing/launch")).unwrap();
+    assert!(entries
+        .map(Result::unwrap)
+        .all(|entry| !entry.file_name().to_string_lossy().starts_with("ready-")));
+}
+
+#[test]
+fn ready_uses_checked_handoff_bytes_when_the_saved_prompt_aliases_it() {
+    let (out, root) = ready_fixture("aliased-prompt");
+    assert!(out.status.success(), "{out:?}");
+    let launch = fs::read_to_string(root.path().join("launched")).unwrap();
+    assert!(!launch.contains("replacement"), "{launch}");
+    assert!(launch.lines().any(|line| line == "checked"), "{launch}");
 }
 
 /// The record keeps the checked pair even when the ready source is overwritten during launch.
@@ -346,12 +483,25 @@ fn ready_successor_keeps_stable_copies() {
     let card = fs::read_to_string(spec["card"].as_str().unwrap()).unwrap();
     assert_eq!(handoff, "checked");
     assert_eq!(card, "# build card · build-0002 · 2026-01-01T00:00Z\n");
+    assert_eq!(
+        std::path::Path::new(spec["handoff"].as_str().unwrap()).with_extension("card.md"),
+        std::path::Path::new(spec["card"].as_str().unwrap())
+    );
 }
 
 /// The child admission sample supplies the baseline for an unsuccessful first launch.
 #[test]
 fn ready_uses_the_admitted_peer_as_the_retry_baseline() {
-    let (out, root) = ready_fixture("retry-baseline");
+    assert_ready_retry("retry-baseline");
+}
+
+#[test]
+fn ready_retry_keeps_peers_from_both_admission_samples() {
+    assert_ready_retry("retry-union");
+}
+
+fn assert_ready_retry(case: &str) {
+    let (out, root) = ready_fixture(case);
     assert!(out.status.success(), "{out:?}");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(stdout.contains("successor 33333333"), "{stdout}");

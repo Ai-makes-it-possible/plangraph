@@ -5,6 +5,7 @@ use crate::session::paths::shell_quote;
 use pg_worker_core::run::record_io::atomic_write_private;
 use std::{
     fs, io,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -99,6 +100,18 @@ pub(super) fn render(
 /// Publish a rendered prompt; a failed write leaves the earlier file.
 pub(super) fn publish(output: &Path, prompt: &str) -> io::Result<()> {
     atomic_write_private(output, prompt.as_bytes())
+}
+
+pub(super) fn restart_path(state: &Path, role: &str) -> PathBuf {
+    state.join("launch").join(format!("{role}.restart.md"))
+}
+
+/// Stage a ready prompt in the destination directory for atomic publication.
+pub(super) fn stage(output: &Path, prompt: &str) -> io::Result<tempfile::NamedTempFile> {
+    let parent = output.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent)?;
+    staged.write_all(prompt.as_bytes())?;
+    Ok(staged)
 }
 
 /// `session-lifecycle restart-prompt`: the call an external watchdog makes instead of composing.

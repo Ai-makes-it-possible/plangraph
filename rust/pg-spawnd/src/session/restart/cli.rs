@@ -4,7 +4,7 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
+    lifecycle::{read_json, row_is_live, worker_for, worker_is_live, Ctx, Host, CONFIRM_S},
     prompt, retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
@@ -25,9 +25,15 @@ const USAGE: &str =
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 pub(super) fn process_start(pid: i64) -> Option<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-    let (_, after_name) = stat.rsplit_once(')')?;
-    after_name.split_whitespace().nth(19).map(str::to_owned)
+    read_process_start(pid).ok()
+}
+
+fn read_process_start(pid: i64) -> io::Result<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .and_then(|(_, after_name)| after_name.split_whitespace().nth(19))
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other("malformed process stat"))
 }
 
 pub(super) struct Machine {
@@ -61,6 +67,42 @@ impl Host for Machine {
 
     fn live(&self, row: &Value) -> bool {
         row_is_live(row, &self.workers(), &process_start)
+    }
+
+    fn ready_live(&self, row: &Value) -> io::Result<bool> {
+        let interactive = row["status"]
+            .as_str()
+            .is_some_and(|status| !status.is_empty());
+        if row["state"] == "done"
+            || (!interactive && !matches!(row["state"].as_str(), Some("working" | "blocked")))
+        {
+            return Ok(false);
+        }
+        let workers = if interactive {
+            self.workers()
+        } else {
+            let roster = crate::record_file::open_record(&self.daemon_roster())?;
+            let mut roster: Value = serde_json::from_reader(roster)?;
+            let workers = roster["workers"].take();
+            if !workers.is_object() {
+                return Err(io::Error::other("malformed daemon roster"));
+            }
+            workers
+        };
+        let Some(process) = worker_for(row, &workers).or(interactive.then_some(row)) else {
+            return Ok(false);
+        };
+        let pid = process["pid"]
+            .as_i64()
+            .filter(|pid| *pid > 0)
+            .ok_or_else(|| io::Error::other("missing process id"))?;
+        match read_process_start(pid) {
+            Ok(found) => Ok(process["procStart"]
+                .as_str()
+                .is_none_or(|start| start.is_empty() || start == found)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {

@@ -11,7 +11,12 @@ use super::{
     ready::{Binding, Check, Guard, Pair},
 };
 use serde_json::Value;
-use std::path::{Path, PathBuf};
+use std::{
+    cell::Cell,
+    fs,
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
@@ -30,6 +35,23 @@ fn resolved(base: &Path, value: &Value) -> Option<PathBuf> {
     } else {
         base.join(path)
     })
+}
+
+/// The saved prompt can name the handoff itself, including through a filesystem alias.
+fn prompt_aliases_handoff(marker: &Value, spec: &Value, selected: &Path) -> bool {
+    let root = Path::new("/");
+    let cwd = resolved(root, &spec["cwd"]).unwrap_or_else(|| root.to_owned());
+    let Some(prompt) = resolved(&cwd, &spec["prompt_file"]) else {
+        return false;
+    };
+    let ready_cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
+    let original = resolved(&ready_cwd, &marker["handoff"]);
+    let identity = |path: &Path| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
+    let saved = identity(&prompt);
+    let alias = |handoff: &Path| {
+        prompt == handoff || saved.is_some_and(|saved| identity(handoff) == Some(saved))
+    };
+    alias(selected) || original.as_deref().is_some_and(alias)
 }
 
 /// The handoff to start from once its bytes match the hash the marker recorded at ready:
@@ -134,7 +156,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             )
         }
     };
-    let Some(spec) = spec else {
+    let Some(mut spec) = spec else {
         return fail(
             host,
             &role,
@@ -164,6 +186,9 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         }
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
     }
+    let prompt_is_handoff = ready
+        .as_ref()
+        .is_some_and(|(_, pair, _)| prompt_aliases_handoff(&marker, &spec, &pair.handoff));
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
@@ -180,7 +205,10 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     let handoff = frozen
         .as_ref()
         .map_or(handoff.as_path(), |(pair, _)| &pair.handoff);
-    let mut attempted = false;
+    if prompt_is_handoff {
+        spec["prompt_file"] = serde_json::json!(handoff);
+    }
+    let may_have_started = Cell::new(false);
     let mut admit = |argv: &mut Vec<String>, before: &[String]| {
         let (check, _, guard) = ready.as_mut().expect("ready guard");
         guard.remember(before);
@@ -194,12 +222,14 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         };
         let locator = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
         argv.extend(["--card".into(), format!("{}{locator}", card::READY_CARD)]);
-        attempted = true;
         Ok(proof.live)
     };
-    let check = frozen
-        .as_ref()
-        .map(|_| &mut admit as &mut super::lifecycle::Admit<'_>);
+    let check = frozen.as_ref().map(|_| {
+        (
+            &mut admit as &mut super::lifecycle::Admit<'_>,
+            &may_have_started,
+        )
+    });
     let result = start_role(host, ctx, &role, &spec, handoff, check);
     let outcome = match result {
         Ok(started) => {
@@ -222,7 +252,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         ),
     };
     // A launcher with an unconfirmed response may already be reading the pair.
-    if attempted {
+    if may_have_started.get() {
         if let Some((_, dir)) = frozen {
             let _ = dir.keep();
         }

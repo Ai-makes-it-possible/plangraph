@@ -5,6 +5,7 @@ use super::{
     cli::Machine,
     lifecycle::{in_role, launch_spec, session_id, spec_host_is_local, started_at, Host},
     newer::older,
+    prompt,
 };
 use crate::{
     record_file::open_record,
@@ -15,7 +16,8 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{ErrorKind, Read},
+    io::{self, ErrorKind, Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -84,16 +86,21 @@ impl Pair {
         let save = || -> std::io::Result<_> {
             let dir = tempfile::Builder::new()
                 .prefix("ready-")
+                .permissions(fs::Permissions::from_mode(0o700))
                 .tempdir_in(state.join("launch"))?;
-            let mut handoff_path = dir.path().join("handoff.md");
-            let card_path = dir
-                .path()
-                .join(self.card.file_name().ok_or(ErrorKind::InvalidInput)?);
-            if handoff_path == card_path {
-                handoff_path.set_file_name("ready-handoff.md");
+            if !crate::session::paths::basename(role) {
+                return Err(ErrorKind::InvalidInput.into());
             }
-            fs::write(&handoff_path, handoff)?;
-            fs::write(&card_path, card)?;
+            let handoff_path = dir.path().join(format!("{role}.md"));
+            let card_path = handoff_path.with_extension("card.md");
+            for (path, bytes) in [(&handoff_path, handoff), (&card_path, card)] {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .mode(0o600)
+                    .open(path)?
+                    .write_all(&bytes)?;
+            }
             Ok((
                 Self {
                     handoff: handoff_path,
@@ -139,7 +146,7 @@ pub(super) struct Check<'a> {
 impl Guard {
     /// Bind peer age and eligibility to this ready event.
     pub(super) fn new(sid: &str, ready_at: f64, now: f64) -> Result<Self, String> {
-        if ready_at <= 0.0 || ready_at > now {
+        if !ready_at.is_finite() || ready_at <= 0.0 || ready_at > now {
             return Err("invalid ready time".into());
         }
         Ok(Self {
@@ -155,18 +162,38 @@ impl Guard {
             .filter(|spec| spec_host_is_local(spec, check.local))
             .ok_or("ready launch target is no longer local")?;
         let record = current["session_id"].as_str();
+        let canonical = check
+            .state
+            .join("launch")
+            .join(format!("{}.json", check.role));
+        let committed = recorded_owner(&canonical)?;
+        let pending = recorded_owner(&canonical.with_extension("pending.json"))?;
+        let recorded = [committed.as_deref(), pending.as_deref()];
         let outgoing = rows.iter().find(|r| session_id(r) == self.sid);
         let mut idle = Vec::new();
         for row in rows {
             let peer = session_id(row);
+            let is_recorded = recorded.contains(&Some(peer));
             if peer == self.sid
-                || !(self.admitted.iter().any(|id| id == peer) || in_role(row, check.role, record))
-                || !check.host.live(row)
+                || !(is_recorded
+                    || self.admitted.iter().any(|id| id == peer)
+                    || in_role(row, check.role, record))
             {
                 continue;
             }
-            if !outgoing.is_some_and(|own| older(row, own, check.role, record))
-                || started_at(row) >= self.ready_at * 1000.0
+            let live = check.host.ready_live(row).map_err(|error| {
+                format!(
+                    "live session {peer} of {} could not be ruled out: {error}",
+                    check.role
+                )
+            })?;
+            if !live {
+                continue;
+            }
+            let started = started_at(row);
+            if is_recorded
+                || !outgoing.is_some_and(|own| older(row, own, check.role, record))
+                || !(started > 0.0 && started < self.ready_at * 1000.0)
                 || !spec_host_is_local(row, check.local)
                 || row["status"] != "idle"
                 || matches!(row["state"].as_str(), Some("working" | "blocked"))
@@ -193,12 +220,17 @@ impl Guard {
         }
     }
 
-    /// Read the real local evidence at the child command boundary.
-    pub(in crate::session) fn recheck(
+    /// Recheck the local evidence and publish the staged prompt at the command boundary.
+    pub(in crate::session) fn admit_local(
         &self,
         paths: &Paths,
         role: &str,
+        supplied: &str,
     ) -> Result<PeerProof, String> {
+        let restart = prompt::restart_path(&paths.state, role);
+        let unwritable = |error: io::Error| format!("restart record unwritable: {error}");
+        let staged = prompt::stage(&restart, supplied).map_err(unwritable)?;
+        staged.as_file().sync_all().map_err(unwritable)?;
         let host = Machine::new(paths.state.clone(), &paths.home);
         let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
         let check = Check {
@@ -212,7 +244,11 @@ impl Guard {
         let rows = host
             .roster()
             .map_err(|e| format!("agents roster unreadable: {e}"))?;
-        self.clone().check(&check, &rows)
+        let proof = self.clone().check(&check, &rows)?;
+        staged
+            .persist(restart)
+            .map_err(|error| unwritable(error.error))?;
+        Ok(proof)
     }
 }
 
@@ -223,6 +259,20 @@ fn optional_file(path: &Path) -> Option<Option<fs::File>> {
         Err(err) if err.kind() == ErrorKind::NotFound => Some(None),
         _ => None,
     }
+}
+
+/// Read the owner of either launch record, distinguishing missing from invalid evidence.
+fn recorded_owner(path: &Path) -> Result<Option<String>, String> {
+    let unreadable = || format!("unreadable launch record {}", path.display());
+    let Some(file) = optional_file(path).ok_or_else(unreadable)? else {
+        return Ok(None);
+    };
+    let spec: serde_json::Map<String, Value> =
+        serde_json::from_reader(file).map_err(|_| unreadable())?;
+    Ok(spec
+        .get("session_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned))
 }
 
 /// Read a job's explicit transcript link when the roster row names a job.

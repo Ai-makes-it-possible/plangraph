@@ -14,6 +14,8 @@ pub mod shutdown;
 mod stalled;
 pub mod successor;
 
+pub(super) use card::ready_locator;
+
 use super::{
     paths::{io_text, Paths},
     policy, read_writer_prompt, settings, Caps, Request,
@@ -29,7 +31,7 @@ pub(super) struct Restart {
     pub card: PathBuf,
     pub handoff: PathBuf,
     pub prompt: String,
-    pub ready: Option<ready::Guard>,
+    pub ready: Option<(ready::Guard, String)>,
 }
 
 pub(super) fn prepare(
@@ -88,7 +90,7 @@ pub(super) fn prepare(
         card: card.path,
         handoff: card.handoff,
         prompt,
-        ready: card.ready,
+        ready: card.ready.map(|guard| (guard, supplied)),
     }))
 }
 

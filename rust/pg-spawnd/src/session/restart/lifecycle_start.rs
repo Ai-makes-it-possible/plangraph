@@ -9,7 +9,7 @@ use super::{
     STARTED,
 };
 use serde_json::{json, Value};
-use std::{fs, io::Write, path::Path};
+use std::{cell::Cell, fs, path::Path};
 
 /// Looks of the retry guard at the roster after a failed launch, and the wait between them.
 const GUARD_LOOKS: usize = 3;
@@ -33,6 +33,8 @@ fn launch_error(message: &str, argv: &[String], stderr: &str) -> String {
 pub(in crate::session::restart) type Admit<'a> =
     dyn FnMut(&mut Vec<String>, &[String]) -> Result<Vec<String>, String> + 'a;
 
+pub(in crate::session::restart) type ReadyAdmission<'a, 'b> = (&'a mut Admit<'b>, &'a Cell<bool>);
+
 pub(in crate::session::restart) struct Started {
     pub(in crate::session::restart) id: String,
     pub(in crate::session::restart) peers: Vec<String>,
@@ -54,7 +56,7 @@ impl From<String> for LaunchError {
     }
 }
 
-/// Stage a guarded prompt until the child confirms admission.
+/// Give the child a staged prompt so it can publish after its final admission check.
 fn attempt(
     host: &dyn Host,
     ctx: &Ctx,
@@ -62,9 +64,12 @@ fn attempt(
     spec: &Value,
     handoff: &Path,
     minimal: bool,
-    admit: Option<impl FnOnce(&mut Vec<String>) -> Result<(), String>>,
+    admit: Option<(
+        impl FnOnce(&mut Vec<String>) -> Result<(), String>,
+        &Cell<bool>,
+    )>,
 ) -> Result<Attempt, LaunchError> {
-    let restart = ctx.state.join("launch").join(format!("{role}.restart.md"));
+    let restart = prompt::restart_path(&ctx.state, role);
     let original = match &spec["prompt_file"] {
         _ if minimal => None,
         Value::Null => None,
@@ -98,23 +103,25 @@ fn attempt(
         }
     }
     let unwritable = |error| format!("restart record unwritable: {error}");
-    let staged = if let Some(admit) = admit {
+    let staged = if let Some((admit, may_have_started)) = admit {
         admit(&mut argv).map_err(LaunchError::Refused)?;
-        let mut staged = tempfile::NamedTempFile::new_in(restart.parent().expect("restart parent"))
-            .map_err(unwritable)?;
-        staged.write_all(rendered.as_bytes()).map_err(unwritable)?;
+        let staged = prompt::stage(&restart, &rendered).map_err(unwritable)?;
         argv[prompt_index] = staged.path().display().to_string();
-        Some(staged)
+        Some((staged, may_have_started))
     } else {
         prompt::publish(&restart, &rendered).map_err(unwritable)?;
         None
     };
+    let attempted = staged
+        .as_ref()
+        .map(|(_, started)| (*started, started.replace(true)));
     let (code, stdout, stderr) = host
         .run_captured(&argv)
         .map_err(|e| launch_error(&format!("launch failed: {e}"), &argv, ""))?;
-    let proof = if staged.is_some() {
+    let proof = if let Some((may_have_started, prior)) = attempted {
         let line = stdout.lines().next().unwrap_or_default();
         if let Some(reason) = line.strip_prefix(REFUSED_LINE) {
+            may_have_started.set(prior);
             return Err(LaunchError::Refused(reason.into()));
         }
         let proof = line
@@ -122,11 +129,7 @@ fn attempt(
             .map(serde_json::from_str::<PeerProof>)
             .transpose()
             .map_err(|e| format!("invalid ready launch receipt: {e}"))?;
-        if proof.is_some() {
-            if let Err(error) = prompt::publish(&restart, &rendered) {
-                host.alert(&unwritable(error));
-            }
-        } else if code == 0 {
+        if proof.is_none() && code == 0 {
             return Err("launch output has no ready admission receipt"
                 .to_owned()
                 .into());
@@ -172,7 +175,7 @@ pub(in crate::session::restart) fn launch(
         spec,
         handoff,
         minimal,
-        None::<fn(&mut Vec<String>) -> _>,
+        None::<(fn(&mut Vec<String>) -> _, &Cell<bool>)>,
     )
     .map_err(|error| match error {
         LaunchError::Refused(reason) | LaunchError::Failed(reason) => reason,
@@ -224,7 +227,7 @@ pub(in crate::session::restart) fn start_role(
     role: &str,
     spec: &Value,
     handoff: &Path,
-    mut admit: Option<&mut Admit<'_>>,
+    mut ready: Option<ReadyAdmission<'_, '_>>,
 ) -> Result<Started, String> {
     let mut last = String::new();
     // Sessions of the role live before the first launch; any other id that shows up later
@@ -238,7 +241,7 @@ pub(in crate::session::restart) fn start_role(
             .map(|r| session_id(r).to_owned())
             .collect()
     };
-    let mut before = if admit.is_none() {
+    let mut before = if ready.is_none() {
         host.roster().map_or_else(
             |_| Vec::new(),
             |rows| live_ids(&rows, record(ctx).as_deref()),
@@ -249,20 +252,25 @@ pub(in crate::session::restart) fn start_role(
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
     for try_number in 0..2 {
-        let check = admit.as_mut().map(|admit| {
-            |argv: &mut Vec<String>| {
+        let check = ready.as_mut().map(|(admit, may_have_started)| {
+            let check = |argv: &mut Vec<String>| {
                 let baseline = admit(argv, &before)?;
                 if try_number == 0 {
                     before = baseline;
                 }
                 Ok(())
-            }
+            };
+            (check, *may_have_started)
         });
         let (result, peers) = match attempt(host, ctx, role, spec, handoff, minimal, check) {
             Ok(Attempt { result, proof }) => {
                 let peers = proof.map_or_else(Vec::new, |proof| {
                     if try_number == 0 {
-                        before = proof.live;
+                        for id in proof.live {
+                            if !before.contains(&id) {
+                                before.push(id);
+                            }
+                        }
                     }
                     proof.idle
                 });

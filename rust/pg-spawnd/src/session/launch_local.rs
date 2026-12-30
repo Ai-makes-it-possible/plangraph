@@ -296,14 +296,14 @@ pub(super) fn local(
         .as_ref()
         .and_then(|restart| restart.ready.as_ref());
     let peers = match ready
-        .map(|guard| guard.recheck(paths, &args.role))
+        .map(|(guard, supplied)| guard.admit_local(paths, &args.role, supplied))
         .transpose()
     {
         Ok(peers) => peers,
         Err(reason) => {
-            lifecycle.finish("failed", 2, Some("ready_peer_refused"))?;
-            log("refused", Some(&name));
             writeln!(out, "{REFUSED_LINE}{reason}")?;
+            lifecycle.finish("failed", 2, Some("ready_launch_refused"))?;
+            log("refused", Some(&name));
             return Ok(2);
         }
     };

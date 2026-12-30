@@ -17,6 +17,10 @@ pub trait Host {
     fn roster(&self) -> io::Result<Vec<Value>>;
     /// Whether a roster row is a running session (see `row_is_live`).
     fn live(&self, row: &Value) -> bool;
+    /// Determine liveness for direct ready, where unreadable evidence blocks admission.
+    fn ready_live(&self, row: &Value) -> io::Result<bool> {
+        Ok(self.live(row))
+    }
     /// Run a command; (exit code, stdout).
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)>;
     /// Run a command; (exit code, stdout, stderr). Defaults to `run` with no stderr.
@@ -89,14 +93,7 @@ pub(super) fn worker_is_live(
     workers: &Value,
     start_of: &dyn Fn(i64) -> Option<String>,
 ) -> bool {
-    let by_id = row["id"].as_str().and_then(|id| workers.get(id));
-    let worker = by_id.or_else(|| {
-        let sid = row["sessionId"].as_str()?;
-        workers
-            .as_object()?
-            .values()
-            .find(|w| w["sessionId"] == sid)
-    });
+    let worker = worker_for(row, workers);
     let process = match worker {
         Some(worker) => worker,
         None if row["status"]
@@ -115,6 +112,17 @@ pub(super) fn worker_is_live(
         (Some(_), None | Some("")) => true,
         (Some(found), Some(recorded)) => found == recorded,
     }
+}
+
+pub(super) fn worker_for<'a>(row: &Value, workers: &'a Value) -> Option<&'a Value> {
+    let by_id = row["id"].as_str().and_then(|id| workers.get(id));
+    by_id.or_else(|| {
+        let sid = row["sessionId"].as_str()?;
+        workers
+            .as_object()?
+            .values()
+            .find(|w| w["sessionId"] == sid)
+    })
 }
 
 /// Whether `row` belongs to `role`: by its counter name (a resumed or renamed session keeps

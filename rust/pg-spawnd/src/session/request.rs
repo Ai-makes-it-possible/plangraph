@@ -118,21 +118,27 @@ impl Request {
         false
     }
 
-    fn prepare(&mut self, paths: &Paths, policy: Option<&Value>) -> bool {
-        if let Some(reason) = round_blocked(self, &round_watch::spawn_state_dir()) {
-            return self.refuse(
-                paths,
-                policy,
-                &format!("round BLOCKED, no automatic restart: {reason}"),
-            );
-        }
-        match restart::prepare(self, paths, policy) {
-            Ok(restart) => {
-                self.restart = restart;
-                true
+    fn prepare(
+        &mut self,
+        paths: &Paths,
+        policy: Option<&Value>,
+        out: &mut dyn Write,
+    ) -> io::Result<bool> {
+        let reason = if let Some(reason) = round_blocked(self, &round_watch::spawn_state_dir()) {
+            format!("round BLOCKED, no automatic restart: {reason}")
+        } else {
+            match restart::prepare(self, paths, policy) {
+                Ok(restart) => {
+                    self.restart = restart;
+                    return Ok(true);
+                }
+                Err(reason) => format!("PROMPT-STALE {reason}"),
             }
-            Err(reason) => self.refuse(paths, policy, &format!("PROMPT-STALE {reason}")),
+        };
+        if restart::ready_locator(self).is_some() {
+            writeln!(out, "{REFUSED_LINE}{reason}")?;
         }
+        Ok(self.refuse(paths, policy, &reason))
     }
 }
 
@@ -193,7 +199,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
         eprintln!("fleet-launch: forwarded resume requires a numbered writer");
         return Ok(2);
     }
-    if !numbered && !request.prepare(paths, policy.as_ref()) {
+    if !numbered && !request.prepare(paths, policy.as_ref(), out)? {
         return Ok(2);
     }
     let host_policy = match host_policy {
@@ -273,7 +279,7 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
             );
             return Ok(2);
         };
-        if !request.prepare(paths, policy.as_ref()) {
+        if !request.prepare(paths, policy.as_ref(), out)? {
             return Ok(2);
         }
         Some(identity)
