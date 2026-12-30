@@ -237,7 +237,12 @@ fn dry_run_and_apply_reject_hardlinked_lock() {
 /// A locked merge must report different values that arrive after preflight.
 #[test]
 fn concurrent_operator_value_is_not_reported_as_success() {
-    for change in [Change::Target, Change::Mounts, Change::Release] {
+    for change in [
+        Change::Target,
+        Change::Mounts,
+        Change::Release,
+        Change::Cleaner,
+    ] {
         concurrent_place_change(change);
     }
 }
@@ -246,12 +251,20 @@ enum Change {
     Target,
     Mounts,
     Release,
+    Cleaner,
 }
 
 /// Hold the atomic writer's fixture lock until setup has finished preflight.
 fn concurrent_place_change(change: Change) {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let cleaner = format!(
+        "PLANGRAPH_HAND_WRITER_ROOTS={}\n",
+        fixture.writers.display()
+    );
+    if matches!(change, Change::Cleaner) {
+        fs::write(&fixture.settings, &cleaner).unwrap();
+    }
     let lock = plangraph_cli::atomic::lock(&fixture.settings).unwrap();
     let lock_path = fixture.settings.with_extension("env.plangraph-lock");
     let child = fixture
@@ -275,7 +288,17 @@ fn concurrent_place_change(change: Change) {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
+    let service = fixture.settings.with_file_name("disk-hygiene-service.env");
+    let mut service_override = None;
     let competing = match change {
+        Change::Cleaner => {
+            let operator = fixture.home.path().join("operator");
+            fs::create_dir(&operator).unwrap();
+            let value = format!("PLANGRAPH_HAND_WRITER_ROOTS={}\n", operator.display());
+            fs::write(&service, &value).unwrap();
+            service_override = Some(value);
+            None
+        }
         Change::Mounts => Some(format!(
             "{}PLANGRAPH_BUILD_MOUNTS={}\n",
             fixture.installed(),
@@ -307,11 +330,18 @@ fn concurrent_place_change(change: Change) {
     let output = child.wait_with_output().unwrap();
     assert!(saw_lock, "setup never opened the fixture lock: {output:?}");
     assert!(!output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("settings-changed"),
-        "{output:?}"
-    );
-    assert_eq!(fs::read_to_string(&fixture.settings).ok(), competing);
+    let rows = String::from_utf8(output.stdout).unwrap();
+    if let Some(original_override) = service_override {
+        check_rows(&rows, "PLANGRAPH_HAND_WRITER_ROOTS operator-value");
+        check_rows(&rows, "PLANGRAPH_HAND_WRITER_ROOTS kept");
+        let installed = fs::read_to_string(&fixture.settings).unwrap();
+        assert!(installed.starts_with(&cleaner), "{rows}");
+        assert!(installed.contains("PLANGRAPH_CARGO_TARGET_DIR="), "{rows}");
+        assert_eq!(fs::read_to_string(service).unwrap(), original_override);
+    } else {
+        check_rows(&rows, "settings-changed");
+        assert_eq!(fs::read_to_string(&fixture.settings).ok(), competing);
+    }
 }
 
 /// A generated pinned policy takes precedence over the legacy fallback order.

@@ -270,7 +270,7 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
 pub(super) fn finish(home: &Path, mode: Mode, pending: Option<Pending>) -> Report {
     let Some(Pending {
         host,
-        report: (mut code, mut rows),
+        mut report,
         settings,
         defaults,
         selected,
@@ -278,66 +278,63 @@ pub(super) fn finish(home: &Path, mode: Mode, pending: Option<Pending>) -> Repor
     else {
         return (0, Vec::new());
     };
-    let mut report = |key: &str, status: &str| {
-        rows.push(format!("{COMPONENT} host={host} {key} {status}"));
+    let row = |key: &str, status: &str| format!("{COMPONENT} host={host} {key} {status}");
+    if mode != Mode::Apply || defaults.is_empty() {
+        if mode == Mode::DryRun {
+            report
+                .1
+                .extend(defaults.keys().map(|key| row(key, "would-add")));
+        } else if mode == Mode::Apply && report.0 == 0 {
+            report.1.push(row(SETTINGS, "skipped"));
+        }
+        return report;
+    }
+    let entry = Entry {
+        platforms: Vec::new(),
+        architectures: Vec::new(),
+        explicit: false,
+        component: COMPONENT.into(),
+        target: SETTINGS.into(),
+        format: "env".into(),
+        content: defaults
+            .iter()
+            .map(|(key, value)| format!("{key}={value}\n"))
+            .collect(),
+        artifact: None,
     };
-    if mode == Mode::DryRun {
-        for key in defaults.keys() {
-            report(key, "would-add");
-        }
-    }
-    if mode == Mode::Apply && defaults.is_empty() && code == 0 {
-        report(SETTINGS, "skipped");
-    }
-    if mode == Mode::Apply && !defaults.is_empty() {
-        let entry = Entry {
-            platforms: Vec::new(),
-            architectures: Vec::new(),
-            explicit: false,
-            component: COMPONENT.into(),
-            target: SETTINGS.into(),
-            format: "env".into(),
-            content: defaults
-                .iter()
-                .map(|(key, value)| format!("{key}={value}\n"))
-                .collect(),
-            artifact: None,
-        };
-        let compare = |current: &BTreeMap<String, String>| {
-            let mut expected = settings;
-            let mut missing = BTreeMap::new();
-            for (key, value) in defaults {
-                if current.get(key) == Some(&value) {
-                    expected.insert(key.into(), value);
-                } else {
-                    missing.insert(key, value);
-                }
-            }
-            if &expected != current {
-                return Err("settings-changed".into());
-            }
-            // The shared file is locked here. Revalidate the site, registry and all consumer
-            // environments before publishing the assignments computed before taking the lock.
-            if matches!(prepare(home, Mode::Check, selected), Ok(Some(plan)) if plan.defaults == missing)
-            {
-                Ok(())
+    let compare = |current: &BTreeMap<String, String>| {
+        let mut expected = settings;
+        let mut missing = BTreeMap::new();
+        for (key, value) in defaults {
+            if current.get(key) == Some(&value) {
+                expected.insert(key.into(), value);
             } else {
-                Err("settings-changed".into())
-            }
-        };
-        match apply_checked(home, &home.join(SETTINGS), &entry, mode, compare) {
-            Ok(status) => report(SETTINGS, status),
-            Err(status) if status == "settings-changed" => {
-                report(SETTINGS, "settings-changed");
-                code = 1;
-            }
-            Err(_) => {
-                report(SETTINGS, "write-failed");
-                code = 2;
+                missing.insert(key, value);
             }
         }
-    }
-    (code, rows)
+        if &expected != current {
+            return Err("settings-changed".into());
+        }
+        // Refresh the diagnostics as well as the assignments while holding the shared lock.
+        let checked = prepare(home, Mode::Apply, selected)
+            .map_err(|diagnostics| {
+                report = diagnostics;
+                "settings-changed"
+            })?
+            .ok_or("settings-changed")?;
+        report = checked.report;
+        (checked.defaults == missing)
+            .then_some(())
+            .ok_or_else(|| "settings-changed".into())
+    };
+    let (code, status) = match apply_checked(home, &home.join(SETTINGS), &entry, mode, compare) {
+        Ok(status) => (0, status),
+        Err(status) if status == "settings-changed" => (1, "settings-changed"),
+        Err(_) => (2, "write-failed"),
+    };
+    report.0 = report.0.max(code);
+    report.1.push(row(SETTINGS, status));
+    report
 }
 
 /// Check both the named mount boundary and its resolved path so symlinks cannot bypass it.

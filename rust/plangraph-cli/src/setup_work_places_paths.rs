@@ -342,6 +342,35 @@ mod tests {
         );
     }
 
+    /// An editor changing unrelated bytes during validation leaves the proposed default unchanged.
+    #[test]
+    fn publication_preserves_edit_with_unchanged_defaults() {
+        use crate::setup::{apply_checked, Entry, Mode};
+        let home = tempfile::tempdir().unwrap();
+        let target = home.path().join("settings.env");
+        fs::write(&target, "OPERATOR=before\n").unwrap();
+        let edited = "# operator note\nOPERATOR=before\n";
+        let entry = Entry {
+            platforms: vec![],
+            architectures: vec![],
+            explicit: false,
+            component: "fixture".into(),
+            target: "settings.env".into(),
+            format: "env".into(),
+            content: "GENERATED=default\n".into(),
+            artifact: None,
+        };
+        let result = apply_checked(home.path(), &target, &entry, Mode::Apply, |before| {
+            std::thread::scope(|scope| scope.spawn(|| fs::write(&target, edited)).join().unwrap())
+                .unwrap();
+            let after = crate::env::parse(&fs::read_to_string(&target).unwrap()).unwrap();
+            assert_eq!(&after, before);
+            Ok(())
+        });
+        assert_eq!(fs::read_to_string(&target).unwrap(), edited);
+        assert_eq!(result, Err("settings-changed".into()));
+    }
+
     /// A dry-run must refuse an unwritable parent without creating the settings or a lock.
     #[test]
     fn preflight_refuses_unwritable_settings_parent() {

@@ -327,11 +327,12 @@ fn apply_checked(
     if lock.is_some() {
         check_target(home, path)?;
     }
-    let old = match std::fs::read(path) {
-        Ok(bytes) => Some(bytes),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err("read".into()),
+    let snapshot = || match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
     };
+    let old = snapshot().map_err(|_| "read")?;
     let bytes = match entry.format.as_str() {
         "tar-executable" => {
             return artifact::install(
@@ -342,12 +343,8 @@ fn apply_checked(
             );
         }
         "env" => {
-            let text = old
-                .as_deref()
-                .map(std::str::from_utf8)
-                .transpose()
-                .map_err(|_| "UTF8")?
-                .unwrap_or("");
+            let text =
+                std::str::from_utf8(old.as_deref().unwrap_or_default()).map_err(|_| "UTF8")?;
             let values = crate::env::parse(text)?;
             check_env(&values)?;
             let mut result = text.to_string();
@@ -374,23 +371,29 @@ fn apply_checked(
     if old.as_deref() == Some(bytes.as_slice()) {
         return Ok("skipped");
     }
-    if mode == Mode::Check {
-        return Ok("drift");
-    }
-    if mode == Mode::DryRun {
-        return Ok(if old.is_some() {
-            "updated"
-        } else {
-            "installed"
-        });
+    let status = if old.is_some() {
+        "updated"
+    } else {
+        "installed"
+    };
+    match mode {
+        Mode::Check => return Ok("drift"),
+        Mode::DryRun => return Ok(status),
+        Mode::Apply => {}
     }
     if let Some(old) = &old {
         atomic::backup(path, old).map_err(|_| "backup")?;
     }
-    atomic::write(path, &bytes).map_err(|_| "write")?;
-    Ok(if old.is_some() {
-        "updated"
-    } else {
-        "installed"
+    let mut reason = "write";
+    atomic::write_checked(path, &bytes, || {
+        reason = "settings-changed";
+        check_target(home, path).map_err(std::io::Error::other)?;
+        if snapshot()? != old {
+            return Err(std::io::Error::other(reason));
+        }
+        reason = "write";
+        Ok(())
     })
+    .map_err(|_| reason)?;
+    Ok(status)
 }

@@ -8,3 +8,5 @@ and preserve read-only setups whose work-place settings are complete.
 Revalidate work-place inputs after other setup repairs and under the
 settings lock. Check host-sync's explicit Cargo target, pinned selection,
 native pools, profile worktree roots, and lock identity before publishing.
+Preserve concurrent edits to shared work-place settings at publication
+and report consumer overrides found during the locked recheck.

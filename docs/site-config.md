@@ -106,10 +106,12 @@ Use existing absolute directories or paths starting with `~/`. The
 The [work places component](setup-components.md#work-places) validates the
 declaration before general setup starts repairs. An unreadable site file or
 malformed work-place declaration stops setup. General apply reads the site
-and consumer settings again after other repairs, and setup revalidates
-pending assignments while holding the settings lock. Dry-run verifies the
-settings directory and lock path when it finds assignments to add. A satisfied
-file can be checked or applied from a read-only directory.
+and consumer settings again after other repairs. Setup revalidates pending
+assignments under the settings lock and reports the current consumer overrides.
+A concurrent edit to the shared file stops publication and leaves the edit
+intact. Dry-run verifies the settings directory and lock path when it finds
+assignments to add. A satisfied file can be checked or applied from a read-only
+directory.
 
 Place the Cargo target and its pool outside hand-writer scan roots. Keep
 the hand-writer root separate from sweep roots, checkout roots in the

@@ -81,6 +81,10 @@ Full setup rechecks work places after completing the other repairs. A
 configured host-sync service must name its release build target in
 `CARGO_TARGET_DIR`. Setup checks pinned mount order and native pool paths
 without measuring free space for a build.
+Setup reports new overrides when it rechecks the settings under the lock.
+Just before replacing the settings file, setup compares its contents with
+the locked snapshot. If the file changed, setup cancels the write and
+preserves the operator’s edits.
 
 `no-placement-reader` means the hand-writer root setting does not control where checkouts are created.
 
