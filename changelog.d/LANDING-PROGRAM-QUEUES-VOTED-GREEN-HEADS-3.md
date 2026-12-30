@@ -1,0 +1,1 @@
+- The native batch runner records accepted votes from local whole-range reviews, reports missing or mismatched evidence, and reuses identical votes on replay.

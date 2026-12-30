@@ -7,7 +7,7 @@ use super::{
 use pg_worker_core::{
     lockfile,
     run::{
-        chain_record::{self, Admission, Landing, LandingQueue, Receipt, Step},
+        chain_record::{self, Admission, LandingQueue, Receipt, Step},
         record::{run_dir, valid_run_id},
         record_io::ensure_private_dir,
     },
@@ -128,7 +128,7 @@ fn same_batch<T>(receipt: &Receipt<T>, admission: &Receipt<Admission>) -> bool {
         && receipt.common.repository == admission.common.repository
 }
 
-const LANDING_EXPIRED: &str = "successful writer has no landing receipt after 48 hours";
+const LANDING_EXPIRED: &str = "successful writer has no queue confirmation after 48 hours";
 const INTERRUPTION_EXPIRED: &str = "interrupted writer did not resume within six hours";
 pub(super) const KEEPER_CLAIM_ENDED: &str = "Keeper no longer holds every saved batch epoch";
 
@@ -145,31 +145,26 @@ enum WriterState {
 fn release_reason(
     writer: WriterState,
     admission: &Receipt<Admission>,
-    landing: Option<&Receipt<Landing>>,
     queue: Option<&Receipt<LandingQueue>>,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<&'static str> {
-    if let Some(queue) = queue.filter(|queue| same_batch(queue, admission)) {
+    let queue = queue.filter(|queue| same_batch(queue, admission));
+    if let Some(queue) = queue {
         match queue.common.state.as_str() {
             "merged" => return Some("landing merged"),
             "refused" => return Some("landing refused"),
             _ => {}
         }
     }
+    let queued = queue.is_some_and(|row| row.common.state == "queued");
     match writer {
         WriterState::RegisteringFailed => Some("writer registration did not finish"),
         WriterState::Ended => Some("writer ended before landing handoff"),
         WriterState::Active => None,
         WriterState::Written(last_saved) => {
-            let handed_over = landing.is_some_and(|landing| same_batch(landing, admission))
-                || queue.is_some_and(|queue| same_batch(queue, admission));
-            (!handed_over && now - last_saved >= chrono::TimeDelta::hours(48))
-                .then_some(LANDING_EXPIRED)
+            (!queued && now - last_saved >= chrono::TimeDelta::hours(48)).then_some(LANDING_EXPIRED)
         }
         WriterState::Interrupted(last_saved) => {
-            if landing.is_some_and(|landing| same_batch(landing, admission)) {
-                return None;
-            }
             (now - last_saved >= chrono::TimeDelta::hours(6)).then_some(INTERRUPTION_EXPIRED)
         }
     }
@@ -402,10 +397,9 @@ pub(super) fn maintain(
     }
     let queue =
         chain_record::read::<LandingQueue>(state, run).map_err(|error| error.to_string())?;
-    let landing = chain_record::read::<Landing>(state, run).map_err(|error| error.to_string())?;
     let reason_to_release = |owner: Option<&Value>, journal: &Value| {
         let writer = writer_state(path, owner, journal, not_started(journal), &admission);
-        release_reason(writer, &admission, landing.as_ref(), queue.as_ref(), now)
+        release_reason(writer, &admission, queue.as_ref(), now)
     };
     if reason_to_release(record.as_ref(), &step_journal(path)?).is_some() {
         let Some(_supervisor) = crate::writer_control::try_supervisor_guard(path)? else {
@@ -562,6 +556,7 @@ fn save_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pg_worker_core::run::chain_record::Landing;
     use serde_json::json;
     use std::fs;
 
@@ -606,6 +601,15 @@ mod tests {
                 true,
             ),
             ("handed-over", "completed", true, true, None, false, false),
+            (
+                "handover-expired",
+                "completed",
+                true,
+                true,
+                None,
+                false,
+                true,
+            ),
             ("finished", "completed", true, false, None, false, false),
             (
                 "landing-expired",
@@ -642,6 +646,15 @@ mod tests {
             ("interrupted", "orphaned", false, false, None, true, false),
             ("resume-owner", "running", false, false, None, false, true),
             ("expired", "orphaned", false, false, None, true, true),
+            (
+                "interrupted-handover-expired",
+                "orphaned",
+                true,
+                true,
+                None,
+                true,
+                true,
+            ),
             ("registration-failed", "", false, false, None, false, true),
         ] {
             let root = tempfile::tempdir().unwrap();
@@ -693,12 +706,20 @@ mod tests {
             }
             chain_record::write(state, &admission).unwrap();
             if !status.is_empty() {
+                // Use a known live PID with a deliberately stale start tick.
+                let stale_starter = (case == "resume-owner").then(|| {
+                    let pid = std::process::id();
+                    let start =
+                        pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), pid)
+                            .unwrap();
+                    (pid, start + 1)
+                });
                 fs::write(&path, json!({"run_id":run, "status":status, "host":"fixture", "run_kind":"native-codex",
                     "started":started.timestamp(), "reason":case, "exit_code": (case == "signalled").then_some(-9), "pid": (status == "running" && case != "resume-owner").then_some(std::process::id()),
-                    "supervisor_pid": (case == "resume-owner").then_some(1),
-                    "supervisor_pid_start": (case == "resume-owner").then_some(1),
-                    "registration_starter_pid": (case == "resume-owner").then_some(1),
-                    "registration_starter_start": (case == "resume-owner").then_some(1),
+                    "supervisor_pid": stale_starter.map(|(pid, _)| pid),
+                    "supervisor_pid_start": stale_starter.map(|(_, start)| start),
+                    "registration_starter_pid": stale_starter.map(|(pid, _)| pid),
+                    "registration_starter_start": stale_starter.map(|(_, start)| start),
                     "ended": (status != "running").then_some(now.timestamp()),
                     "final_head":if head { "2".repeat(40) } else { base.clone() },
                 }).to_string()).unwrap();
@@ -711,6 +732,7 @@ mod tests {
                         | "handed-over"
                         | "finished"
                         | "landing-expired"
+                        | "handover-expired"
                         | "queued"
                         | "no-head"
                         | "cancelled"
@@ -719,9 +741,9 @@ mod tests {
                         | "repair-rounds-used-up"
                 )
             {
-                let step = if case == "landing-expired" {
+                let step = if matches!(case, "landing-expired" | "handover-expired") {
                     now - chrono::TimeDelta::hours(48)
-                } else if case == "expired" {
+                } else if matches!(case, "expired" | "interrupted-handover-expired") {
                     now - chrono::TimeDelta::hours(6)
                 } else {
                     now - chrono::TimeDelta::seconds(31)
@@ -857,8 +879,11 @@ esac
                 } else {
                     assert_eq!(calls.unwrap(), "release\n", "{case}");
                 }
-                if case == "landing-expired" {
+                if matches!(case, "landing-expired" | "handover-expired") {
                     assert_eq!(saved.common.reason.as_deref(), Some(LANDING_EXPIRED));
+                }
+                if case == "interrupted-handover-expired" {
+                    assert_eq!(saved.common.reason.as_deref(), Some(INTERRUPTION_EXPIRED));
                 }
             } else {
                 assert_eq!(saved, admission, "{case}");

@@ -15,6 +15,11 @@ pub trait StepActions {
         Ok(())
     }
 
+    /// Finish a train join after its terminal row is durable, including on replay.
+    fn finish_joined(&mut self, _steps: &BatchSteps) -> Result<(), String> {
+        self.finish(0, None)
+    }
+
     fn claim(&mut self, items: &[String]) -> Result<Claim, String>;
     fn worktree(&mut self, claim: &str, base: &str) -> Result<Worktree, String>;
     fn write(&mut self, worktree: &str, brief: &str) -> Result<Write, String>;

@@ -1,0 +1,1 @@
+- Admitted native batches publish a landing handover from the saved green train join and local vote. Claim expiry remains in force until queue confirmation, and replay needs no second train join.

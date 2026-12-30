@@ -313,9 +313,12 @@ fn run<A: StepActions>(
         .map_err(Refusal::Binding)?;
     actions.restore(runner.steps()).map_err(Refusal::Binding)?;
     let (code, outcome) = ReceiptOutcome::report(runner.run(&mut actions, &mut sink, clock));
-    actions
-        .finish(code, outcome.reason())
-        .map_err(Refusal::Output)?;
+    let finished = if matches!(&outcome, ReceiptOutcome::Joined { .. }) {
+        actions.finish_joined(runner.steps())
+    } else {
+        actions.finish(code, outcome.reason())
+    };
+    finished.map_err(Refusal::Output)?;
     let receipt = Receipt {
         batch_key: &args.batch_key,
         steps: &sink.log.path,
