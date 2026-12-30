@@ -77,7 +77,7 @@ A standalone query uses its own cursor within a 15-second ceiling. The daemon
 waits for the polling lock, then leaves 5 seconds between rounds with an open
 run and 25 seconds when its records and projection are idle. An in-process
 wait for an unsettled run wakes the daemon poller immediately.
-For a writer registered after its first page arrived, the [chain replay window](spawner/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS-A4.md) lets the daemon recover receipts after restart.
+For a writer registered after its first page arrived, the [chain replay window](spawner/chain-recovery.md) lets the daemon recover receipts after restart.
 Origin receipts remain quarantined while awaiting valid owner evidence.
 For native writers and explicitly bound overflow receipts, the result reader
 and daemon fetch the full receipt before saving its end, including review

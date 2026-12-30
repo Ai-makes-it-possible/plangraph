@@ -1,1 +1,1 @@
-rust/pg-spawnd/src/run_owner_poll/*.rs -> docs/spawner/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS-A4.md
+rust/pg-spawnd/src/run_owner_poll/*.rs -> docs/spawner/chain-recovery.md
