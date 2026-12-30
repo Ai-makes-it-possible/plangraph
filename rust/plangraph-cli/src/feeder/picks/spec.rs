@@ -108,6 +108,16 @@ fn question_blocks(spec: &str) -> String {
     static BREAK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$").unwrap()
     });
+    // CommonMark URI and email autolinks occupying the entire line.
+    static AUTOLINK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"^<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^<>\x00-\x20\x7f]*|",
+            r"[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@",
+            r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?",
+            r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*)>$"
+        ))
+        .unwrap()
+    });
     let mut output = String::with_capacity(spec.len());
     let mut paragraph = None;
     let mut fence = None;
@@ -170,9 +180,12 @@ fn question_blocks(spec: &str) -> String {
             paragraph = None;
             output.push_str("code block\n");
             fence = opening.map(|delimiter| (delimiter, width, container));
-        } else if let Some(start) =
-            paragraph.filter(|_| !indented && matches!(marker, Some('=' | '-')) && rest.is_empty())
-        {
+        } else if let Some(start) = paragraph.filter(|&start| {
+            !indented
+                && matches!(marker, Some('=' | '-'))
+                && rest.is_empty()
+                && !output[start..].lines().any(pipe_table_delimiter)
+        }) {
             let title = output.split_off(start);
             paragraph = None;
             output.push_str(&"######".repeat(lists.len()));
@@ -182,7 +195,7 @@ fn question_blocks(spec: &str) -> String {
         } else {
             // Raw HTML can change block boundaries. Keep scanning heading-shaped lines
             // conservatively after a possible HTML block.
-            trust_fences &= !line.starts_with('<');
+            trust_fences &= !line.starts_with('<') || AUTOLINK.is_match(line);
             if atx {
                 // A heading inside a list cannot close a surrounding document section.
                 output.push_str(&"######".repeat(lists.len()));
@@ -195,6 +208,22 @@ fn question_blocks(spec: &str) -> String {
         }
     }
     output
+}
+
+/// Recognize the pipe-separated alignment row of a GFM table.
+fn pipe_table_delimiter(line: &str) -> bool {
+    let line = line.trim_matches([' ', '\t']);
+    if !line.contains('|') {
+        return false;
+    }
+    let cells = line.strip_prefix('|').unwrap_or(line);
+    let cells = cells.strip_suffix('|').unwrap_or(cells);
+    cells.split('|').all(|cell| {
+        let cell = cell.trim_matches([' ', '\t']);
+        let dashes = cell.strip_prefix(':').unwrap_or(cell);
+        let dashes = dashes.strip_suffix(':').unwrap_or(dashes);
+        !dashes.is_empty() && dashes.bytes().all(|byte| byte == b'-')
+    })
 }
 
 /// Count indentation in columns, including Markdown's four-column tab stops.

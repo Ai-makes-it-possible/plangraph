@@ -84,6 +84,45 @@ fn response(command: &mut Command) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
+/// Land a Markdown example and run the regular dry timer against the packet.
+fn trial_with_landed_body(body: &str) -> Value {
+    let feeder = trial_feeder();
+    let path = "docs/specs/AAA-1.md";
+    let spec = fs::read_to_string(feeder.at(path)).unwrap();
+    feeder.write(path, format!("{spec}\n{body}\n"));
+    land(&feeder);
+    let tick = response(&mut trial(&feeder));
+    assert_eq!(tick["decision"], "would_spawn", "{tick}");
+    assert_eq!(
+        tick["would_start"][0]["item_keys"],
+        json!(["plangraph:AAA-1"]),
+        "{tick}"
+    );
+    tick
+}
+
+#[test]
+fn trial_holds_for_a_question_table_before_a_divider() {
+    for table in [
+        "| Question | Answer |\n| --- | --- |\n| Which host? | Pending |",
+        "Question | Answer\n:--- | ---:\nWhich host? | Pending",
+    ] {
+        let tick = trial_with_landed_body(&format!("## Open questions\n\n{table}\n---"));
+        assert_eq!(tick["trial_reason"], "waits_for_owner", "{table}: {tick}");
+        assert!(tick["waiting_pick"].is_null(), "{table}: {tick}");
+    }
+}
+
+#[test]
+fn trial_preserves_a_fenced_example_after_a_standalone_autolink() {
+    for link in ["<https://example.invalid>", "<fixture@example.invalid>"] {
+        let tick = trial_with_landed_body(&format!(
+            "## Examples\n\n{link}\n\n```markdown\n\nOpen questions\n--------------\nWhich host?\n```"
+        ));
+        assert!(tick["waiting_pick"]["id"].is_string(), "{link}: {tick}");
+    }
+}
+
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {

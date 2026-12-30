@@ -1,1 +1,1 @@
-- Fix sealed feeder trial checks for open questions around Markdown lists and fences, and hold write scopes that overlap GitHub workflows.
+- Preserve open questions in sealed feeder trials across Markdown lists and tables, recognize fenced examples after autolinks, and hold scopes that overlap GitHub workflows.
