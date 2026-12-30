@@ -1,0 +1,1 @@
+- Use verified pull request branches for writer start-to-merge attribution on protected-queue landings. Keep branch evidence local and preserve existing membership receipts and digests.

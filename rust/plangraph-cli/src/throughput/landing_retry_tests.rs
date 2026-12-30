@@ -3,6 +3,110 @@ use super::*;
 const REPO: &str = "example/fixture";
 const STAMP: &str = "2026-11-21T12:00:00Z";
 
+/// Exercise the production Forge request and bind its branch to the exact landing receipt.
+#[cfg(unix)]
+#[test]
+fn telemetry_queue_query_carries_branch_to_receipt() {
+    use pg_worker_core::{
+        executable_test_support::write_executable, resource_history::harness::branch_tag,
+    };
+
+    let root = tempfile::tempdir().unwrap();
+    let gh = root.path().join("gh");
+    let landed = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let head = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+    let first_attempt = "codex/batch-fixture-first";
+    let landed_attempt = "codex/batch-fixture-second/fixture/private";
+    let matching = json!({
+        "number":17,"mergedAt":STAMP,"baseRefName":"main","baseRepository":{"nameWithOwner":REPO},
+        "mergeCommit":{"oid":landed},"headRefOid":head,"headRefName":landed_attempt,
+        "headRepository":{"nameWithOwner":"Example/Fixture"},"commits":{"totalCount":1}
+    });
+    let mut other = matching.clone();
+    other["number"] = json!(16);
+    other["headRefName"] = json!(first_attempt);
+    other["headRefOid"] = json!("cccccccccccccccccccccccccccccccccccccccc");
+    other["mergeCommit"]["oid"] = json!("dddddddddddddddddddddddddddddddddddddddd");
+    let at = timestamp(STAMP).unwrap();
+    let arrival = Arrival {
+        sha: landed.into(),
+        at,
+        commits: 1,
+        members: vec![(
+            landed.into(),
+            vec!["eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee".into()],
+        )],
+        items: vec!["example:ITEM".into()],
+        parts: None,
+        part_heads: None,
+    };
+    let lookup = |nodes: Vec<Value>| {
+        let response = json!({"data":{"repository":{
+            "nameWithOwner":REPO,"defaultBranchRef":{"name":"main"},
+            "c0":{"oid":landed,"associatedPullRequests":{
+                "totalCount":nodes.len(),"pageInfo":{"hasNextPage":false},"nodes":nodes
+            }}
+        }}});
+        write_executable(
+            &gh,
+            &format!(
+                "#!/bin/sh\n[ \"$*\" = 'api graphql --input -' ] || exit 1\nbody=$(cat)\ncase \"$body\" in\n  *'headRefName headRepository {{ nameWithOwner }}'*) ;;\n  *) exit 1 ;;\nesac\nprintf '%s\\n' '{response}'\n"
+            ),
+        );
+        let (answers, failures) = telemetry_associations(
+            &gh,
+            REPO,
+            &[landed],
+            0,
+            Instant::now() + Duration::from_secs(5),
+        );
+        let mut rows = observations(
+            REPO,
+            "example",
+            std::slice::from_ref(&arrival),
+            &[],
+            &answers,
+        );
+        assert_eq!(rows.len(), 1);
+        (rows.pop().unwrap().membership, failures)
+    };
+    let (receipt, failures) = lookup(vec![other.clone(), matching.clone()]);
+    assert!(failures.is_empty(), "production branch query: {failures:?}");
+    let mut receipt = receipt.unwrap();
+    let part = &receipt["parts"][0];
+    assert_eq!(part["pr"], 17);
+    assert_eq!(part["head"], head);
+    let branch = part["source_receipt"]["head_branch"].as_str().unwrap();
+    assert_eq!(branch, landed_attempt);
+    let landed_tag = branch_tag(branch).unwrap();
+    let attempts = [
+        branch_tag(first_attempt).unwrap(),
+        branch_tag(landed_attempt).unwrap(),
+    ];
+    assert_eq!(attempts.iter().position(|tag| tag == &landed_tag), Some(1));
+    branch::omit(&mut receipt);
+    assert!(!canonical(&receipt).contains(landed_attempt));
+
+    for (field, value) in [
+        ("headRefName", Value::Null),
+        ("headRefName", json!("codex/batch-fixture//invalid")),
+        ("headRefName", json!("unrelated-branch")),
+        ("headRepository", Value::Null),
+        ("headRepository", json!({"nameWithOwner":"fork/fixture"})),
+    ] {
+        let mut optional = matching.clone();
+        optional[field] = value;
+        let (actual, failures) = lookup(vec![other.clone(), optional]);
+        assert!(failures.is_empty(), "{field}: {failures:?}");
+        assert_eq!(actual.unwrap(), receipt, "{field}");
+    }
+
+    other["mergeCommit"]["oid"] = json!(landed);
+    let (actual, failures) = lookup(vec![other, matching]);
+    assert_eq!(actual, Err("queue_association_unavailable"));
+    assert_eq!(failures, BTreeSet::from(["bad_answer"]));
+}
+
 /// Give the retry queue one permanent failure alongside 400 recoverable associations.
 #[test]
 fn telemetry_backlog_drains_in_a_day_with_one_permanent_failure() {

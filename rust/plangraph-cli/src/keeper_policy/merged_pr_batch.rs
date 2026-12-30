@@ -2,6 +2,7 @@
 use super::refresh_observations::item_id;
 use crate::ci_watch::github::same_repository;
 use pg_worker_core::host_command::{capture, capture_with_environment_until};
+use pg_worker_core::resource_history::harness::branch_tag;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
@@ -163,7 +164,7 @@ pub(crate) fn read_associations(
     shas: &[&str],
     deadline: Instant,
 ) -> (BTreeMap<String, Value>, usize) {
-    let (answers, requests, _) = read_batches(gh, slug, branch, shas, deadline, QUERY_LIMIT);
+    let (answers, requests, _) = read_batches(gh, slug, branch, shas, deadline, QUERY_LIMIT, false);
     (answers, requests)
 }
 
@@ -189,11 +190,22 @@ fn git(program: Option<&Path>, cwd: &str, args: &[&str], deadline: Instant) -> O
 }
 
 /// Execute one authenticated, read-only GraphQL query for the requested commit aliases.
-fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Result<Value, Failure> {
+fn query(
+    gh: &Path,
+    slug: &str,
+    shas: &[&str],
+    deadline: Instant,
+    include_head_branch: bool,
+) -> Result<Value, Failure> {
     let (owner, name) = split_slug(slug).ok_or(Failure::BadAnswer)?;
+    let head_branch = if include_head_branch {
+        " headRefName headRepository { nameWithOwner }"
+    } else {
+        ""
+    };
     let mut document = format!("query {{ repository(owner: \"{owner}\", name: \"{name}\") {{ nameWithOwner defaultBranchRef {{ name }} ");
     for (index, sha) in shas.iter().enumerate() {
-        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").map_err(|_| Failure::BadAnswer)?;
+        write!(document, "c{index}: object(oid: \"{sha}\") {{ ... on Commit {{ oid associatedPullRequests(first: 10) {{ totalCount pageInfo {{ hasNextPage }} nodes {{ number mergedAt baseRefName baseRepository {{ nameWithOwner }} mergeCommit {{ oid }} headRefOid{head_branch} commits {{ totalCount }} createdAt timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {{ nodes {{ ... on ReadyForReviewEvent {{ createdAt }} }} }} }} }} }} }} ").map_err(|_| Failure::BadAnswer)?;
     }
     document.push_str("} }");
     let mut body = tempfile::tempfile().map_err(Failure::command)?;
@@ -214,7 +226,13 @@ fn query(gh: &Path, slug: &str, shas: &[&str], deadline: Instant) -> Result<Valu
 }
 
 /// Assert repository, commit, untruncated connection and precise PR provenance.
-fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<String, Value> {
+fn parse(
+    response: &Value,
+    slug: &str,
+    branch: &str,
+    shas: &[&str],
+    include_head_branch: bool,
+) -> BTreeMap<String, Value> {
     if repository_name(response, slug).is_err() {
         return BTreeMap::new();
     }
@@ -256,6 +274,12 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
                     if let Some(count) = pr["commits"]["totalCount"].as_u64() {
                         association["commit_count"] = json!(count);
                     }
+                    if let Some(name) = include_head_branch
+                        .then_some(pr)
+                        .and_then(|pr| verified_head_branch(pr, slug))
+                    {
+                        association["head_branch"] = json!(name);
+                    }
                     review_times(pr, &mut association);
                     matches.push(association);
                 }
@@ -270,6 +294,19 @@ fn parse(response: &Value, slug: &str, branch: &str, shas: &[&str]) -> BTreeMap<
             }
         })
         .collect()
+}
+
+/// Use only identifiable batch refs from the verified PR's own repository.
+fn verified_head_branch<'a>(pr: &'a Value, slug: &str) -> Option<&'a str> {
+    let repository = pr["headRepository"]["nameWithOwner"].as_str()?;
+    if !same_repository(repository, slug) {
+        return None;
+    }
+    let branch = pr["headRefName"].as_str()?;
+    branch_tag(branch)?;
+    let reference = format!("refs/heads/{branch}");
+    gix::validate::reference::branch_name(reference.as_str().into()).ok()?;
+    Some(branch)
 }
 
 /// Add when the PR was opened and last marked ready for review, where the forge says both.
@@ -331,9 +368,9 @@ mod telemetry_tests {
             Err(Failure::Renamed("new/example".into()))
         );
         assert_eq!(
-            parse(&response, "NEW/Example", "main", &[sha]).get(sha),
+            parse(&response, "NEW/Example", "main", &[sha], true).get(sha),
             Some(&Value::Null)
         );
-        assert!(parse(&response, "old/example", "main", &[sha]).is_empty());
+        assert!(parse(&response, "old/example", "main", &[sha], true).is_empty());
     }
 }

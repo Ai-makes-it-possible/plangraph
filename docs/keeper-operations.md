@@ -671,6 +671,8 @@ Throughput uses the same bounded forge reader for first-parent commits on main.
 The ledger keeps the original PR head and landed commit separately. Single-parent
 attribution requires a forge-proved single-commit PR. The collector distinguishes
 redirects, access errors, deadlines and invalid answers while requiring the exact repository.
+Only the telemetry lookup requests the head branch. It accepts a batch branch
+only when the verified pull request came from that same repository.
 
 `plangraph pull-requests [--json] [--out PATH]` lists every open pull request with the one reason it waits for, and
 `plangraph-pull-requests.timer` writes that list every two minutes. It changes no Keeper state; see the

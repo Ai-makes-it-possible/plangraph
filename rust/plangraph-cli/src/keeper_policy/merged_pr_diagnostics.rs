@@ -126,7 +126,9 @@ pub(super) fn repository_name(response: &Value, slug: &str) -> Result<(), Failur
 /// Resolve the name the forge reports, using the same validation as association queries.
 pub(crate) fn resolve_repository(gh: &Path, slug: &str) -> Result<String, &'static str> {
     let deadline = Instant::now() + Duration::from_secs(5);
-    match query(gh, slug, &[], deadline).and_then(|response| repository_name(&response, slug)) {
+    match query(gh, slug, &[], deadline, false)
+        .and_then(|response| repository_name(&response, slug))
+    {
         Ok(()) => Ok(slug.to_owned()),
         Err(Failure::Renamed(name)) => Ok(name),
         Err(Failure::NotFound) => Err("not_found"),
@@ -150,7 +152,8 @@ pub(crate) fn telemetry_associations(
 ) -> (BTreeMap<String, Value>, BTreeSet<&'static str>) {
     const BATCH: usize = 25;
     let (first, rest) = shas.split_at(shas.len().min(BATCH));
-    let (mut answers, _, mut failures) = read_batches(gh, slug, "main", first, deadline, BATCH);
+    let (mut answers, _, mut failures) =
+        read_batches(gh, slug, "main", first, deadline, BATCH, true);
     let priority = &first[..retries.min(first.len())];
     if priority.len() > 1
         && priority.iter().all(|sha| !answers.contains_key(*sha))
@@ -163,11 +166,12 @@ pub(crate) fn telemetry_associations(
         let budget = deadline.saturating_duration_since(now);
         let recovery = if rest.is_empty() { budget } else { budget / 2 };
         let recovery_end = now + recovery.min(BATCH_LIMIT);
-        let (recovered, _, other) = read_batches(gh, slug, "main", priority, recovery_end, 1);
+        let (recovered, _, other) = read_batches(gh, slug, "main", priority, recovery_end, 1, true);
         answers.extend(recovered);
         failures.extend(other);
     }
-    let (other_rows, _, other_failures) = read_batches(gh, slug, "main", rest, deadline, BATCH);
+    let (other_rows, _, other_failures) =
+        read_batches(gh, slug, "main", rest, deadline, BATCH, true);
     answers.extend(other_rows);
     failures.extend(other_failures);
     (answers, failures.iter().map(Failure::name).collect())
@@ -181,6 +185,7 @@ pub(super) fn read_batches(
     shas: &[&str],
     deadline: Instant,
     size: usize,
+    include_head_branch: bool,
 ) -> (BTreeMap<String, Value>, usize, BTreeSet<Failure>) {
     let mut answers = BTreeMap::new();
     let mut requests = 0;
@@ -209,9 +214,9 @@ pub(super) fn read_batches(
         } else {
             deadline
         };
-        match query(gh, slug, &exact, limit).and_then(|response| {
+        match query(gh, slug, &exact, limit, include_head_branch).and_then(|response| {
             repository_name(&response, slug)?;
-            Ok(parse(&response, slug, branch, &exact))
+            Ok(parse(&response, slug, branch, &exact, include_head_branch))
         }) {
             Ok(rows) => {
                 if rows.len() < exact.len() {

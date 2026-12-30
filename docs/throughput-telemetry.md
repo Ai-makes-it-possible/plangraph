@@ -273,6 +273,9 @@ with the exact second parent or a linear landing of a proved single-commit PR
 can identify introduced commits. Other linear landings leave the range unknown.
 `stored_envelope_digest` is the SHA-256 of the exact stored envelope bytes
 before the report adds coverage fields or suppresses unproved attribution.
+For private writer attribution, the collector stores a verified batch branch
+separately under the repository, landed commit, pull request and exact head.
+Missing or conflicting evidence leaves the branch unknown and preserves the digest.
 The checked journal roster stays
 `membership_unknown`, and protected review status stays `unknown` while
 the corresponding owner inputs are unavailable. `landing_membership_gaps`
