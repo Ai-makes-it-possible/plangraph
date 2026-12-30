@@ -149,4 +149,17 @@ mod tests {
         let error = validate_response(&reply, "fixture", false).unwrap_err();
         assert!(error.contains("partial"), "{error}");
     }
+
+    /// A zero withheld count cannot substitute for the explicit completeness marker.
+    #[test]
+    fn authority_requires_explicit_complete_keeper_metadata() {
+        let mut reply = json!({"source":"keeper", "withheld":0, "document":"| D-41 | demo |"});
+        assert!(validate_response(&reply, "fixture", false).is_err());
+        for malformed in [json!(null), json!(0), json!("false")] {
+            reply["partial"] = malformed;
+            assert!(validate_response(&reply, "fixture", false).is_err());
+        }
+        reply["partial"] = json!(false);
+        assert!(validate_response(&reply, "fixture", false).is_ok());
+    }
 }

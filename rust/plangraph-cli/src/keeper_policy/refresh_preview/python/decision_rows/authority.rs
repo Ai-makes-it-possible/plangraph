@@ -298,7 +298,8 @@ pub(super) fn append<'py>(
             );
         }
         if position.import_id.is_none()
-            || !store::append_table_header(&log).is_some_and(append_header)
+            || !store::append_table_headers(&log)
+                .is_some_and(|headers| headers.into_iter().all(append_header))
         {
             return refused(
                 py,
@@ -358,6 +359,7 @@ fn finished_go_exists(
         return false;
     };
     let retired = log.retired();
+    let historical = log.legacy_retired();
     // This is a duplicate restriction, so even quoted physical rows reserve the binding.
     let physical = log.raw().lines();
     let logical = pg_worker_core::review_split::decision_segments(log.raw()).map(|(line, _)| line);
@@ -365,7 +367,9 @@ fn finished_go_exists(
         crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
             let number = id.parse::<u64>().ok();
             scope == project
-                && number.is_none_or(|id| Some(id) != replaced && !retired.contains(&id))
+                && number.is_none_or(|id| {
+                    Some(id) != replaced && !(retired.contains(&id) && historical.contains(&id))
+                })
         }) && line
             .split('|')
             .nth(3)

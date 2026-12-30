@@ -301,16 +301,17 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
             let text = py.decode(&doc)?;
             let log = crate::decision_ledger::DecisionLog::parse(&text)?;
             let module = py.module("plangraph.keeper.evidence_decisions")?;
-            let rows: BTreeMap<String, Vec<String>> = module
-                .method("parse_rows", &[&py.text(&log.prose())?])?
-                .decode_json()?;
             let Some(id) = decision
                 .strip_prefix("D-")
                 .and_then(|n| n.parse::<i64>().ok())
             else {
                 return Ok(None);
             };
-            let Some([line]) = rows.get(&format!("D-{id}")).map(Vec::as_slice) else {
+            let views =
+                crate::keeper_policy::refresh_preview::decision_row::DecisionRowViews::parse(
+                    py, &module, &log,
+                )?;
+            let Ok(line) = views.unique(&format!("D-{id}")) else {
                 return Ok(None);
             };
             let seq: Option<i64> = store::select(
@@ -332,7 +333,7 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
                     .base_id
                 ),
             };
-            Ok(Some((read_from, line.clone(), stamp(&position))))
+            Ok(Some((read_from, line.to_owned(), stamp(&position))))
         });
         match result {
             Ok(Some((from, line, head))) => {

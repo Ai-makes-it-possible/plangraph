@@ -5,6 +5,33 @@ const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const ORIGIN: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const WAIVER_ARGS: &[&str] = &["check-spawn-base", "D-42", BASE, ORIGIN];
 
+/// Both authority CLI verbs need a well-typed declaration of a complete Keeper view.
+#[test]
+fn decision_authority_cli_refuses_malformed_keeper_visibility() {
+    let dir = tempfile::tempdir().unwrap();
+    let row = &waiver_cases()[0].0;
+    for bad in [
+        None,
+        Some(json!("false")),
+        Some(json!(null)),
+        Some(json!(0)),
+    ] {
+        let mut reply = document(row, false);
+        match bad {
+            Some(value) => reply["partial"] = value,
+            None => {
+                reply.as_object_mut().unwrap().remove("partial");
+            }
+        }
+        for args in [WAIVER_ARGS, &["text", "D-42"][..], &["export"][..]] {
+            refused(
+                keeper_reply(dir.path(), reply.clone(), args),
+                "missing visibility information",
+            );
+        }
+    }
+}
+
 /// Exercise the same authority and scope failures on both decision sources.
 fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
     let row = format!(
@@ -21,10 +48,6 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
         (
             format!("~~~\n```\n~~~\n| D-43 | demo | Withdraws D-042 |\n{row}"),
             Some("withdrawn"),
-        ),
-        (
-            format!("~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n{row}"),
-            None,
         ),
         (
             format!("{row}{}", row.replace("D-42", "D-042")),
@@ -103,6 +126,19 @@ fn spawn_base_waiver_ignores_global_origin_rewrites() {
         ),
         "withdrawn",
     );
+    let explicit = root.path().join("explicit-git-config");
+    fs::rename(root.path().join(".gitconfig"), &explicit).unwrap();
+    refused(
+        decision_cli(
+            root.path(),
+            &[
+                ("PLANGRAPH_BASE_DECISIONS_FILE", path.to_str().unwrap()),
+                ("GIT_CONFIG_GLOBAL", explicit.to_str().unwrap()),
+            ],
+            WAIVER_ARGS,
+        ),
+        "withdrawn",
+    );
 }
 
 /// A waiver prints no row text on either success or failure.
@@ -138,6 +174,49 @@ fn spawn_base_waiver_reads_protected_log() {
     }
 }
 
+/// A strict fence cannot hide a duplicate recognized by the old log authority.
+#[test]
+fn spawn_base_waiver_refuses_legacy_mixed_fence_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let row = &waiver_cases()[0].0;
+    let text =
+        format!("{row}~~~\u{2028}```\u{2028}| D-042 | demo | quoted duplicate |\u{2028}~~~\n");
+    let (repo, _) = data_repo_with_log(dir.path(), WAIVER_LOG, &text);
+    let path = repo.join(WAIVER_LOG);
+    refused(
+        decision_cli(
+            dir.path(),
+            &[("PLANGRAPH_BASE_DECISIONS_FILE", path.to_str().unwrap())],
+            WAIVER_ARGS,
+        ),
+        "ambiguous",
+    );
+    let hidden = format!("~~~\n```\n| D-43 | demo | Example only |\n~~~\n{row}");
+    let other = tempfile::tempdir().unwrap();
+    let (repo, _) = data_repo_with_log(other.path(), WAIVER_LOG, &hidden);
+    let path = repo.join(WAIVER_LOG);
+    refused(
+        decision_cli(
+            other.path(),
+            &[("PLANGRAPH_BASE_DECISIONS_FILE", path.to_str().unwrap())],
+            WAIVER_ARGS,
+        ),
+        "missing",
+    );
+    let withdrawn = format!("{row}~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n");
+    let declined = tempfile::tempdir().unwrap();
+    let (repo, _) = data_repo_with_log(declined.path(), WAIVER_LOG, &withdrawn);
+    let path = repo.join(WAIVER_LOG);
+    refused(
+        decision_cli(
+            declined.path(),
+            &[("PLANGRAPH_BASE_DECISIONS_FILE", path.to_str().unwrap())],
+            WAIVER_ARGS,
+        ),
+        "withdrawn",
+    );
+}
+
 /// Read current Keeper rows without consulting a configured log path.
 #[test]
 fn spawn_base_waiver_reads_keeper() {
@@ -149,6 +228,11 @@ fn spawn_base_waiver_reads_keeper() {
         );
     }
     let (row, _) = &waiver_cases()[0];
+    let quoted = format!("~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n{row}");
+    waiver_result(
+        keeper_reply(root.path(), document(&quoted, false), WAIVER_ARGS),
+        None,
+    );
     refused(
         keeper_reply(root.path(), document(row, true), WAIVER_ARGS),
         "partial",
@@ -256,7 +340,13 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
             .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
     )
     .unwrap();
-    for case in ["operator", "judge", "offline", "duplicate"] {
+    for case in [
+        "operator",
+        "judge",
+        "offline",
+        "duplicate",
+        "legacy-duplicate",
+    ] {
         let scenario = dir.path().join(case);
         fs::create_dir(&scenario).unwrap();
         let source = if case == "judge" { "judge" } else { "operator" };
@@ -266,6 +356,9 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         let mut row = local.replace("Source: operator", &format!("Source: {source}"));
         if case == "duplicate" {
             row.push_str("\u{2028}| D-042 | demo | duplicate |");
+        }
+        if case == "legacy-duplicate" {
+            row.push_str("\n~~~\n```\u{2028}| D-042 | demo | historical duplicate |\n~~~\n");
         }
         let (authority, remote) = data_repo_with_log(&scenario, WAIVER_LOG, &row);
         let authority_log = authority.join(WAIVER_LOG);

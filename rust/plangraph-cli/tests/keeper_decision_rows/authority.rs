@@ -1,5 +1,77 @@
 use super::*;
 
+/// An imported named By column still restricts a scoped writer when headers disagree.
+#[test]
+fn scoped_retirement_refuses_the_legacy_operator_header() {
+    let imported = format!("{HEADER}~~~\n```\n| Id | Project | Decision | Why | By |\n~~~\n```inline```\n| D-42 | other | Local decision. | fixture-holder | operator |\n");
+    let (root, commit) = log_repo(imported.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &imported))) else {
+        return;
+    };
+    let mut retirement = decision("Withdraws D-42.");
+    retirement["project"] = json!("other");
+    keeper.refusal(
+        "decision_rows",
+        retirement,
+        true,
+        403,
+        "retirement of a decision outside",
+    );
+    assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 0);
+}
+
+/// The frozen parser must be able to read the row at the actual append boundary.
+#[test]
+fn append_refuses_a_table_hidden_by_legacy_inline_backticks() {
+    let imported = format!("```inline```\u{2028}historical preface\n{HEADER}");
+    let (root, commit) = log_repo(imported.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &imported))) else {
+        return;
+    };
+    keeper.refusal(
+        "decision_rows",
+        decision("A synthetic append."),
+        false,
+        409,
+        "complete table header",
+    );
+    assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 0);
+}
+
+/// The authenticated decision proof and close route must both reject a historical duplicate.
+#[test]
+fn keeper_proofs_refuse_legacy_duplicates_in_mixed_fences() {
+    let imported = format!("{HEADER}| D-42 | demo | CLOSE demo:A | router | |\n~~~\n```\u{2028}| D-042 | demo | CLOSE demo:A | router | |\n~~~\n");
+    let (root, commit) = log_repo(imported.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &imported))) else {
+        return;
+    };
+    assert_eq!(
+        keeper.json("decision_document?router_decision=D-42", None)["router_decision"],
+        false
+    );
+    claim_with_decision(&keeper, "A", "D-42");
+    let mut response = keeper.call(
+        "close_on_decision",
+        Some(&json!({"key":"demo:A","decision_ref":"D-42"})),
+        None,
+        false,
+    );
+    assert!(
+        response.status().is_client_error(),
+        "status {}",
+        response.status()
+    );
+    let body: Value = response.body_mut().read_json().unwrap();
+    assert!(
+        body["msg"]
+            .as_str()
+            .unwrap()
+            .contains("decision row missing"),
+        "{body}"
+    );
+}
+
 /// A legacy ambiguous target remains unavailable to an L1 retirement.
 #[test]
 fn scoped_retirement_refuses_a_duplicate_exposed_by_legacy_fences() {

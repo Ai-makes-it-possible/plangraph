@@ -22,7 +22,7 @@ pub(super) struct NewRow<'a> {
 }
 
 /// The import and append positions of one committed document.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, PartialEq, Eq)]
 pub(in crate::keeper_policy::refresh_preview) struct Head {
     pub import_id: Option<i64>,
     pub seq: i64,
@@ -261,11 +261,19 @@ pub(in crate::keeper_policy::refresh_preview) fn document(
 }
 
 /// Require the physical insertion point to be in a visible decision table.
-pub(super) fn append_table_header<'a>(log: &DecisionLog<'a>) -> Option<&'a str> {
+pub(super) fn append_table_headers<'a>(log: &DecisionLog<'a>) -> Option<[&'a str; 2]> {
+    use pg_worker_core::review_split::{decision_segments, legacy_decision_prose};
     let mut header = "";
+    let mut end = 0;
     for (raw, prose) in log.physical_lines() {
+        end += raw.len();
         if raw.starts_with("|---") {
-            return (prose && raw.ends_with('\n')).then_some(header);
+            let separator = raw.strip_suffix('\n').filter(|_| prose)?;
+            let lines = decision_segments(&log.raw()[..end]).map(|(line, _)| line);
+            let [historical_header, historical_separator] = legacy_decision_prose(lines)
+                .fold([None, None], |[_, last], line| [last, Some(line)]);
+            return (historical_separator == Some(separator))
+                .then_some([header, historical_header?]);
         }
         let line = if prose {
             raw.strip_suffix('\n').unwrap_or(raw)

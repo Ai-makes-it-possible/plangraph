@@ -336,6 +336,9 @@ pub(super) fn export(env: &BTreeMap<String, String>, args: &[String]) -> Result<
     if (withheld > 0 || response["partial"] == true) && !options.contains_key("--partial") {
         return Err(format!("Keeper profile received a partial document ({withheld} decision rows withheld); use --partial to export the visible rows"));
     }
+    if !options.contains_key("--partial") && response["partial"].as_bool() != Some(false) {
+        return Err("Keeper decision document is missing visibility information".into());
+    }
     let document = response["document"]
         .as_str()
         .ok_or("Keeper response does not contain a decision document")?;

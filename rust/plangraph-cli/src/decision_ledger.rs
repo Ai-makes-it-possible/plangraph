@@ -169,7 +169,7 @@ fn validate_response(result: &Value, profile: &str, partial: bool) -> Result<(),
     if result["source"] != "keeper" {
         return Err(format!("Keeper decision source, profile {profile}: Keeper is not serving the ledger as its decision source"));
     }
-    if (!partial && result["partial"] == true)
+    if (!partial && result["partial"].as_bool() != Some(false))
         || result["withheld"]
             .as_u64()
             .is_none_or(|count| count > 0 && !partial)
@@ -272,6 +272,22 @@ impl<'a> DecisionLog<'a> {
     /// The numeric decisions retired by rows outside fences.
     pub(crate) fn retired(&self) -> BTreeSet<u64> {
         self.retirements().map(|(target, _)| target).collect()
+    }
+
+    /// Preserve restrictions from the historical Rust retirement reader's physical lines.
+    pub(crate) fn legacy_retired(&self) -> BTreeSet<u64> {
+        crate::keeper_policy::deploy_hold::retirements(
+            pg_worker_core::review_split::legacy_decision_prose(self.raw.lines()),
+        )
+        .map(|(target, _)| target)
+        .collect()
+    }
+
+    /// An action cannot use a decision retired by either interpretation.
+    pub(crate) fn authorization_retired(&self) -> BTreeSet<u64> {
+        let mut retired = self.retired();
+        retired.extend(self.legacy_retired());
+        retired
     }
 
     /// Omit retired rows from a previously validated document.

@@ -5,14 +5,11 @@ use crate::decision_ledger::{row_cells, DecisionLog, DOCUMENT_LIMIT};
 use crate::land::finish_row::DECISIONS_LOG;
 use pg_worker_core::review_split::{decision_fence_marker, decision_segments};
 use serde_json::json;
-use std::{
-    collections::{HashMap, HashSet},
-    process::Command,
-    time::Instant,
-};
+use std::{collections::HashMap, path::PathBuf, process::Command, sync::Mutex, time::Instant};
 
 /// Limit the full historical reads even when every patch is relevant.
 pub(super) const HISTORY_PAGE: usize = 4;
+static VERIFIED_TIP: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
 
 /// Project changes in visibility and checkpoint only completed commits.
 pub(super) fn decisions_through(
@@ -24,6 +21,15 @@ pub(super) fn decisions_through(
     if !sha(since) {
         return Err("invalid decision bookmark".into());
     }
+    if since == tip
+        && VERIFIED_TIP.lock().ok().is_some_and(|pinned| {
+            pinned
+                .as_ref()
+                .is_some_and(|(repo, commit)| *repo == config.data_repo && commit == tip)
+        })
+    {
+        return Ok((json!(tip), Vec::new(), false));
+    }
     git(
         config,
         &["merge-base", "--is-ancestor", since, tip],
@@ -31,14 +37,21 @@ pub(super) fn decisions_through(
     )?;
     let text = decision_log(config, tip, deadline)?;
     let log = DecisionLog::parse(&text)?;
+    if let Ok(mut pinned) = VERIFIED_TIP.lock() {
+        *pinned = Some((config.data_repo.clone(), tip.to_owned()));
+    }
+    if since == tip {
+        return Ok((json!(tip), Vec::new(), false));
+    }
+    let mut visible = HashMap::new();
+    for line in log.lines().filter(|line| row_cells(line).is_some()) {
+        *visible.entry(line).or_insert(0) += 1;
+    }
     let mut history = History {
         config,
         tip,
         tip_text: &text,
-        visible: log
-            .lines()
-            .filter(|line| row_cells(line).is_some())
-            .collect(),
+        visible,
         previous: None,
         deadline,
     };
@@ -99,7 +112,7 @@ struct History<'a> {
     config: &'a Config,
     tip: &'a str,
     tip_text: &'a str,
-    visible: HashSet<&'a str>,
+    visible: HashMap<&'a str, usize>,
     previous: Option<HashMap<&'a str, usize>>,
     deadline: Instant,
 }
@@ -131,7 +144,7 @@ impl<'a> History<'a> {
             .filter_map(|line| line.strip_prefix(['+', '-']))
             .any(|changed| {
                 decision_segments(changed).any(|(line, _)| {
-                    self.visible.contains(line) || decision_fence_marker(line).is_some()
+                    self.visible.contains_key(line) || decision_fence_marker(line).is_some()
                 })
             });
         if !relevant {
@@ -183,14 +196,23 @@ impl<'a> History<'a> {
 
     /// A broken historical blob can contribute only rows present in the valid protected tip.
     fn visit(&self, text: &str, mut visit: impl FnMut(&'a str)) {
-        let mut visit = |line: &str| {
-            if let Some(&line) = self.visible.get(line) {
-                visit(line);
-            }
-        };
         match DecisionLog::parse(text) {
-            Ok(log) => log.lines().for_each(visit),
-            Err(_) => decision_segments(text).for_each(|(line, _)| visit(line)),
+            Ok(log) => log
+                .lines()
+                .filter_map(|line| self.visible.get_key_value(line).map(|(&line, _)| line))
+                .for_each(visit),
+            Err(_) => {
+                let mut seen = HashMap::new();
+                for (line, _) in decision_segments(text) {
+                    if let Some((&line, &limit)) = self.visible.get_key_value(line) {
+                        let count = seen.entry(line).or_insert(0);
+                        if *count < limit {
+                            *count += 1;
+                            visit(line);
+                        }
+                    }
+                }
+            }
         }
     }
 }

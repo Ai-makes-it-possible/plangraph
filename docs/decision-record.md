@@ -102,7 +102,10 @@ router profile for a reservation above that range.
 Export writes an imported Keeper document to stdout or atomically to the requested file,
 preserving an existing file's permissions. An L1 may receive a filtered document.
 Use `--partial` for a visibility-limited export.
-Authority checks require a complete document. Ledger commands and landing authority checks use
+Authority checks require an explicit complete-view marker and a zero withheld count.
+Keeper incremental reads reuse validation for the same committed position and
+for single-line appends at an already validated table boundary. A new import
+requires validation before those reads serve it. Ledger commands and landing authority checks use
 the router profile in `site.toml` when both `PG_URL` and `PG_TOKEN_FILE` are unset.
 Process settings override `plangraph.env`. Set both values for an explicit login, and
 use a credential with full decision visibility for a landing authority check.

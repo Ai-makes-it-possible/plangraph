@@ -1,6 +1,6 @@
 //! Rebase a malformed import while keeping its saved decision rows and their provenance.
 use crate::decision_ledger::DecisionLog;
-use pg_worker_core::review_split::{decision_fence_marker, decision_segments};
+use pg_worker_core::review_split::decision_delimiters;
 
 /// Change only base fence delimiters and keep the exact saved row block at the table boundary.
 pub(super) fn base<'a>(
@@ -55,20 +55,40 @@ fn base_cut(text: &str) -> Option<usize> {
     None
 }
 
-/// A physical delimiter cannot carry any additional logical lines.
+/// Exempt only whole physical lines that the decision parser used as delimiters.
 fn non_delimiters(text: &str) -> impl Iterator<Item = &str> {
-    text.split_inclusive('\n').filter(|line| {
-        let mut logical = decision_segments(line);
-        let delimiter = logical
-            .next()
-            .is_some_and(|(line, _)| decision_fence_marker(line).is_some());
-        !delimiter || logical.next().is_some()
+    let mut delimiters = decision_delimiters(text).peekable();
+    text.split_inclusive('\n').filter(move |line| {
+        while delimiters
+            .peek()
+            .is_some_and(|delimiter| delimiter.as_ptr() < line.as_ptr())
+        {
+            delimiters.next();
+        }
+        !delimiters
+            .peek()
+            .is_some_and(|delimiter| std::ptr::eq(*delimiter, *line))
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Marker-shaped samples inside the broken fence are literal stored bytes.
+    #[test]
+    fn repair_keeps_marker_shaped_literal_lines() {
+        let header = "| id | project | decision |\n|---|---|---|\n";
+        let literal = "```fixture\n```\n~~\n";
+        let old = format!("{header}~~~\n{literal}");
+        let repaired = format!("{old}~~~\n");
+        assert_eq!(
+            base(&old, header, &repaired, std::iter::empty()).unwrap(),
+            repaired
+        );
+        let omitted = repaired.replace("```fixture\n", "");
+        assert!(base(&old, header, &omitted, std::iter::empty()).is_err());
+    }
 
     /// Recovery may remove a broken delimiter and must keep every other byte and saved row.
     #[test]

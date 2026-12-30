@@ -77,20 +77,16 @@ pub(super) fn local_retirements(
         return Ok(true);
     }
     let builtins = py.module("builtins")?;
-    // Require the historical parser to recognize the same unique row before authorizing retirement.
-    let legacy: BTreeMap<String, Vec<String>> = adapter
-        .method("parse_rows", &[&py.text(log.raw())?])?
-        .decode_json()?;
-    let log = py.text(&log.prose())?;
-    let rows: BTreeMap<String, Vec<String>> =
-        adapter.method("parse_rows", &[&log])?.decode_json()?;
+    let views = crate::keeper_policy::refresh_preview::decision_row::DecisionRowViews::parse(
+        py, adapter, log,
+    )?;
+    let historical = py.text(log.raw())?;
+    let validated = py.text(&log.prose())?;
     let reader = adapter.method("DecisionsAdapter", &[&builtins.attr("None")?])?;
     let runs = py.module("plangraph.keeper.store_runs")?;
     py.with(&reader.method("snapshot", &[])?, |_| {
-        reader
-            .attr("_local")?
-            .attr("snapshot")?
-            .method("__setitem__", &[&py.text("text")?, &log])?;
+        let snapshot = reader.attr("_local")?.attr("snapshot")?;
+        let text_key = py.text("text")?;
         for target in targets {
             let target = if target.is_empty() { "0" } else { target };
             if target.chars().count() > 4300 {
@@ -102,29 +98,35 @@ pub(super) fn local_retirements(
                 return Ok(false);
             };
             let id = format!("D-{number}");
-            let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
+            let Ok(line) = views.unique(&id) else {
                 return Ok(false);
             };
-            if legacy.get(&id).map(Vec::as_slice) != Some(std::slice::from_ref(line))
-                || !crate::decision_ledger::row_cells(line)
-                    .is_some_and(|(_, project)| visible(project, projects))
+            if !crate::decision_ledger::row_cells(line)
+                .is_some_and(|(_, project)| visible(project, projects))
                 || store::provenance(py, conn, number, line)?.is_some_and(|(_, router)| router)
             {
                 return Ok(false);
             }
-            let fields: BTreeMap<String, String> =
-                reader.method("fields", &[&py.text(&id)?])?.decode_json()?;
-            let Some(by) = fields.get("by") else {
-                return Ok(false);
-            };
-            let cell = |name| fields.get(name).map_or("", String::as_str);
+            let id = py.text(&id)?;
+            for document in [&historical, &validated] {
+                snapshot.method("__setitem__", &[&text_key, document])?;
+                let fields: BTreeMap<String, String> =
+                    reader.method("fields", &[&id])?.decode_json()?;
+                let Some(by) = fields.get("by") else {
+                    return Ok(false);
+                };
+                let cell = |name| fields.get(name).map_or("", String::as_str);
+                if privileged_by(py, &runs, by)?
+                    || router_effect(py, adapter, [cell("decision"), by, cell("why")])?.is_some()
+                {
+                    return Ok(false);
+                }
+            }
             // Old imported prose can already resemble a header. The fixed-position
             // readers still recognize its physical author and decision fields.
             let mut physical = line.split('|').skip(3).map(str::trim);
             let [text, author, why] = std::array::from_fn(|_| physical.next().unwrap_or_default());
-            if privileged_by(py, &runs, by)?
-                || privileged_by(py, &runs, author)?
-                || router_effect(py, adapter, [cell("decision"), by, cell("why")])?.is_some()
+            if privileged_by(py, &runs, author)?
                 || router_effect(py, adapter, [text, author, why])?.is_some()
             {
                 return Ok(false);

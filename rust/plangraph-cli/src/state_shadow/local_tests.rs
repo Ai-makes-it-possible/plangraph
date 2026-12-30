@@ -41,6 +41,38 @@ fn decision_feed_does_not_deliver_a_quoted_copy() {
     assert!(events.is_empty());
 }
 
+/// A malformed intermediate log cannot turn a second physical copy into another urgent GO.
+#[test]
+fn decision_feed_deduplicates_a_delimiter_only_round_trip() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let row = "| D-2 | demo | GO routing demo:A |";
+    let original = format!("{row}\n~~~\n{row}\n~~~\n");
+    fs::write(&log, &original).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "one visible GO"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, original.strip_suffix("~~~\n").unwrap()).unwrap();
+    git(&["commit", "-qam", "remove the closing delimiter"]);
+    fs::write(&log, &original).unwrap();
+    git(&["commit", "-qam", "restore the closing delimiter"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty());
+    assert!(decisions(&config, cursor, None, deadline)
+        .unwrap()
+        .1
+        .is_empty());
+}
+
 /// Removing delimiters makes a previously quoted row visible without adding it again.
 #[test]
 fn decision_feed_delivers_a_row_when_fence_only_changes_make_it_visible() {

@@ -39,8 +39,10 @@ for the new session ID across Claude project directories. The decisions feed use
 the collector validates the target log (up to 64 MiB) and considers rows still
 visible there. A patch that changes those rows or changes fence delimiters
 triggers a comparison with the preceding snapshot. For a broken historical log,
-the collector considers only rows also visible at the target commit. History is
-read in bounded pages and completed commits advance the bookmark.
+the collector counts each row at most as many times as it is visible at the
+target commit. A poll at the same already validated commit reuses that
+validation. History is read in bounded pages and completed commits advance the
+bookmark.
 Decision rows are included when they address the role or reference one of its
 explicitly scoped item keys. A scoped Keeper profile receives only its visible
 rows and advances across hidden sequences. When switching to the Keeper, the

@@ -5,3 +5,4 @@
 - Apply legacy line delimiters before parsing decision fences and refuse ambiguous or self-withdrawn spawn-base waivers.
 - Keep physical quoted IDs reserved, retain scoped retirement restrictions and verify delimiter-only repairs of malformed saved ledgers.
 - Track newly visible Git rows in bounded history pages and document recovery of approvals that require native router provenance.
+- Preserve frozen reader refusals alongside validated decision fences, retain literal recovery lines, and reuse validation for idle decision polls.

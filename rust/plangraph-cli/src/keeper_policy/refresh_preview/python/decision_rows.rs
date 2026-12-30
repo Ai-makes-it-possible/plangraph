@@ -6,6 +6,7 @@ pub(in crate::keeper_policy::refresh_preview) mod store;
 mod tests;
 
 use self::store::{document, head, installed, select, since, transaction};
+use super::super::decision_row::DecisionRowViews;
 use super::{
     batch::{invoke, keywords, method},
     claim::spec_gate::{bind_write_route, keeper},
@@ -14,10 +15,19 @@ use super::{
 };
 use crate::decision_ledger::{row_cells, DecisionLog};
 use serde_json::{json, Value};
+use std::sync::Mutex;
 
 static IMPORT: MethodDef = method(c"native_decision_import", import::receive);
 static WRITE: MethodDef = method(c"native_decision_append", append);
 static READ: MethodDef = keywords(c"native_decision_export", read);
+
+struct ValidatedPage {
+    namespace: String,
+    head: store::Head,
+    can_extend: bool,
+}
+
+static VALIDATED_PAGE: Mutex<Option<ValidatedPage>> = Mutex::new(None);
 
 /// Install the ledger routes on the same authentication boundary as existing native verbs.
 pub(super) fn install(py: &Python, config: &Object<'_>) -> Result<()> {
@@ -295,11 +305,9 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                         "since must be a nonnegative decision sequence",
                     );
                 }
-                let whole = document(py, &conn, &position)?;
-                if checked_log(py, &whole)?.is_none() {
+                let Some(mut rows) = validated_since(py, &config, &conn, &position, first)? else {
                     return Ok(None);
-                }
-                let mut rows = since(py, &conn, first, position.seq)?;
+                };
                 rows.retain(|row| allowed(&row.line, true));
                 result["rows"] = json!(rows);
             } else if !full || !head_only.truth()? {
@@ -331,6 +339,60 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
     })
 }
 
+/// Reuse committed validation for the same import and single-line appends at its fixed boundary.
+fn validated_since(
+    py: &Python,
+    config: &Object<'_>,
+    conn: &Object<'_>,
+    position: &store::Head,
+    first: i64,
+) -> Result<Option<Vec<store::Entry>>> {
+    let path = config.attr("path")?;
+    let namespace = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
+    let cached = VALIDATED_PAGE
+        .lock()
+        .map_err(|_| "decision page cache poisoned")?
+        .as_ref()
+        .filter(|cached| {
+            cached.namespace == namespace && cached.head.import_id == position.import_id
+        })
+        .map(|cached| (cached.head.seq, cached.can_extend));
+    let start = match cached {
+        Some((seq, true)) if seq < position.seq => first.min(seq),
+        _ => first,
+    };
+    let mut rows = since(py, conn, start, position.seq)?;
+    let can_extend = match cached {
+        Some((seq, can_extend)) if seq == position.seq => can_extend,
+        Some((seq, true))
+            if seq < position.seq
+                && rows.iter().filter(|row| row.seq > seq).all(|row| {
+                    row_cells(&row.line).is_some()
+                        && pg_worker_core::review_split::decision_segments(&row.line).next()
+                            == Some((&row.line[..], &row.line[..]))
+                }) =>
+        {
+            true
+        }
+        _ => {
+            let whole = document(py, conn, position)?;
+            let Some(log) = checked_log(py, &whole)? else {
+                return Ok(None);
+            };
+            store::append_table_headers(&log).is_some()
+        }
+    };
+    *VALIDATED_PAGE
+        .lock()
+        .map_err(|_| "decision page cache poisoned")? = Some(ValidatedPage {
+        namespace,
+        head: position.clone(),
+        can_extend,
+    });
+    rows.retain(|row| row.seq > first);
+    Ok(Some(rows))
+}
+
 /// A live gate that uses bare decision IDs needs a protected or router-authored row.
 fn protected_decision(
     py: &Python,
@@ -348,14 +410,12 @@ fn protected_decision(
     let Some(log) = checked_log(py, &text)? else {
         return Ok(None);
     };
-    if crate::decision_ledger::is_retired(&log.retired(), reference) {
+    if crate::decision_ledger::is_retired(&log.authorization_retired(), reference) {
         return Ok(Some(false));
     }
     let adapter = py.module("plangraph.keeper.evidence_decisions")?;
-    let rows: std::collections::BTreeMap<String, Vec<String>> = adapter
-        .method("parse_rows", &[&py.text(&log.prose())?])?
-        .decode_json()?;
-    let Some([line]) = rows.get(&format!("D-{id}")).map(Vec::as_slice) else {
+    let views = DecisionRowViews::parse(py, &adapter, &log)?;
+    let Ok(line) = views.unique(&format!("D-{id}")) else {
         return Ok(Some(false));
     };
     if line.split('|').nth(1).map(str::trim) != Some(reference) {

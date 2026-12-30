@@ -88,12 +88,13 @@ pub(super) fn publish_keeper(
     let text = read_document()?;
     let log = DecisionLog::parse(&text)?;
     let retired = log.retired();
-    if let Some(decision) = find_go(&log, &retired, project, cell, evidence)? {
+    let historical = log.legacy_retired();
+    if let Some(decision) = find_go(&log, &retired, &historical, project, cell, evidence)? {
         return Ok(decision);
     }
     revalidate()?;
     let decision = record()?;
-    if retired.contains(&decision) {
+    if retired.contains(&decision) || historical.contains(&decision) {
         return Err(format!("D-{decision} is withdrawn or superseded"));
     }
     Ok(decision)
@@ -202,7 +203,8 @@ fn owns_row(before: &str, after: &str, id: u64, evidence: &Evidence) -> bool {
     };
     let pr = evidence.pr;
     let prefix = format!("| D-{id} |");
-    !before.lines().any(|line| line.starts_with(&prefix))
+    occurrences(before.raw(), id) == 0
+        && occurrences(after.raw(), id) == 1
         && after
             .lines()
             .filter(|line| line.starts_with(&prefix))
@@ -219,6 +221,16 @@ fn owns_row(before: &str, after: &str, id: u64, evidence: &Evidence) -> bool {
             })
 }
 
+/// Count reservations independently of visibility, using the canonical numeric decision ID.
+fn occurrences(text: &str, number: u64) -> usize {
+    pg_worker_core::review_split::decision_segments(text)
+        .filter(|(line, _)| {
+            crate::decision_ledger::row_cells(line)
+                .is_some_and(|(id, _)| id.parse::<u64>() == Ok(number))
+        })
+        .count()
+}
+
 #[cfg(test)]
 #[test]
 fn a_stale_branch_must_have_introduced_this_trains_go() {
@@ -228,6 +240,13 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let empty = "";
     assert!(owns_row(empty, &row, 42, &e));
     assert!(!owns_row(&row, &row, 42, &e));
+    assert!(!owns_row(&format!("~~~\n{row}\n~~~"), &row, 42, &e));
+    assert!(!owns_row(
+        &format!("~~~\n{}\n~~~", row.replacen("D-42", "D-042", 1)),
+        &row,
+        42,
+        &e
+    ));
     assert!(!owns_row("~~~\n", &row, 42, &e));
     assert!(!owns_row(empty, &format!("~~~\n{row}"), 42, &e));
     let mut foreign = e;
@@ -243,42 +262,73 @@ pub(super) fn readback(
     e: &Evidence,
 ) -> Result<Option<u64>, String> {
     let log = DecisionLog::parse(text)?;
-    find_go(&log, &log.retired(), project, cell, e)
+    find_go(
+        &log,
+        &log.retired(),
+        &log.legacy_retired(),
+        project,
+        cell,
+        e,
+    )
 }
 
-/// Find a published GO and count its ID only in the validated document.
+/// Extract a matching GO candidate's ID and exact decision cell.
+fn exact_go<'a>(line: &'a str, project: &str, cell: &str) -> Option<(&'a str, &'a str)> {
+    let mut columns = line.split('|').map(str::trim);
+    if !columns.next()?.is_empty() {
+        return None;
+    }
+    let id = columns.next()?;
+    let scope = columns.next()?;
+    let decision = columns.next()?;
+    (scope == project && decision == cell).then_some((id, decision))
+}
+
+/// Find a live GO while retaining physical reservations and both retirement checks.
 fn find_go(
     log: &DecisionLog<'_>,
     retired: &BTreeSet<u64>,
+    historical: &BTreeSet<u64>,
     project: &str,
     cell: &str,
     e: &Evidence,
 ) -> Result<Option<u64>, String> {
     let mut found = None;
     let mut withdrawn = None;
+    for line in log
+        .raw()
+        .lines()
+        .filter(|line| exact_go(line, project, cell).is_some())
+    {
+        if !log
+            .lines()
+            .any(|visible| visible.as_ptr() == line.as_ptr() && visible == line)
+        {
+            return Err(
+                "go-publish: matching physical GO is not visible in the validated log".into(),
+            );
+        }
+    }
     for line in log.lines() {
-        let columns = line.split('|').map(str::trim).collect::<Vec<_>>();
-        let ["", id, scope, decision, ..] = columns.as_slice() else {
+        let Some((id, decision)) = exact_go(line, project, cell) else {
             continue;
         };
-        if *scope != project || *decision != cell {
-            continue;
-        }
         let number = id
             .strip_prefix("D-")
             .and_then(|id| id.parse().ok())
             .filter(|id| *id > 0)
             .ok_or("go-publish: invalid decision ID")?;
+        if retired.contains(&number) != historical.contains(&number) {
+            return Err(format!(
+                "D-{number} is withdrawn or superseded in one decision view"
+            ));
+        }
         if retired.contains(&number) {
             withdrawn.get_or_insert(number);
             continue;
         }
         if found.replace(number).is_some()
-            || log
-                .lines()
-                .filter(|line| line.starts_with(&format!("| {id} |")))
-                .count()
-                != 1
+            || occurrences(log.raw(), number) != 1
             || !go_statement::statement(decision)
                 .and_then(|s| go_statement::binding(s, &e.repo))
                 .is_some_and(|(pr, head)| pr == e.pr && head == e.head)

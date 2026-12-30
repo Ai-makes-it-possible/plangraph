@@ -64,6 +64,9 @@ fn exact_fence_repair_preserves_native_rows_and_restores_incremental_reads() {
     let snapshot = keeper.json("decision_document", None);
     let expected = snapshot["document"].as_str().unwrap();
     let seq = saved["seq"].as_i64().unwrap();
+    let caught_up = format!("decision_document?since={seq}");
+    assert_eq!(keeper.json(&caught_up, None)["rows"], json!([]));
+    assert_eq!(keeper.json(&caught_up, None)["rows"], json!([]));
     let broken = format!("{HEADER}~~~\n{stable}");
     let historical: i64 = keeper.admin.query_one(
         "INSERT INTO decision_imports (commit_sha,blob_sha256,line_count,next_id,imported_by,highest_seq)
@@ -79,7 +82,7 @@ fn exact_fence_repair_preserves_native_rows_and_restores_incremental_reads() {
             )
             .unwrap();
     }
-    for query in ["decision_document", "decision_document?since=0"] {
+    for query in ["decision_document", "decision_document?since=0", &caught_up] {
         let mut result = keeper.call(query, None, None, false);
         assert_eq!(result.status(), 503);
         let response: Value = result.body_mut().read_json().unwrap();

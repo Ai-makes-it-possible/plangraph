@@ -302,7 +302,21 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
     fence_lines(text.lines(), false)
         .map_while(Result::ok)
-        .flatten()
+        .filter_map(FenceLine::prose)
+}
+
+/// Apply the historical decision toggle to the calling reader's original line boundaries.
+pub fn legacy_decision_prose<'a>(
+    lines: impl Iterator<Item = &'a str>,
+) -> impl Iterator<Item = &'a str> {
+    let mut fenced = false;
+    lines.filter(move |line| {
+        if fence_marker(line).is_some() {
+            fenced = !fenced;
+            return false;
+        }
+        !fenced && !line.starts_with("    ") && !line.starts_with('\t')
+    })
 }
 
 /// Split at the decision readers' historical line endings, retaining the original bytes.
@@ -343,10 +357,19 @@ pub fn decision_fence_marker(line: &str) -> Option<(char, usize)> {
 pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
     decision_projection(text)
         .map(|line| {
-            line.map(Option::unwrap_or_default)
+            line.map(|line| line.prose().unwrap_or_default())
                 .map_err(|opening| format!("unclosed code fence in decision log at line {opening}"))
         })
         .collect()
+}
+
+/// Return the byte segments that actually opened or closed a decision fence.
+pub fn decision_delimiters(text: &str) -> impl Iterator<Item = &str> {
+    decision_projection(text)
+        .zip(decision_segments(text))
+        .filter_map(|(kind, (_, segment))| {
+            matches!(kind, Ok(FenceLine::Delimiter)).then_some(segment)
+        })
 }
 
 /// Return the original bytes preceding an unclosed decision fence, if there is one.
@@ -360,15 +383,31 @@ pub fn decision_repair_prefix(text: &str) -> Option<&str> {
 }
 
 /// Project each logical line using the decision fence grammar.
-fn decision_projection(text: &str) -> impl Iterator<Item = Result<Option<&str>, usize>> {
+fn decision_projection(text: &str) -> impl Iterator<Item = Result<FenceLine<'_>, usize>> {
     fence_lines(decision_segments(text).map(|(line, _)| line), true)
+}
+
+enum FenceLine<'a> {
+    Prose(&'a str),
+    Delimiter,
+    Quoted,
+}
+
+impl<'a> FenceLine<'a> {
+    /// Preserve visible bytes and omit delimiters and quoted content.
+    fn prose(self) -> Option<&'a str> {
+        match self {
+            Self::Prose(line) => Some(line),
+            Self::Delimiter | Self::Quoted => None,
+        }
+    }
 }
 
 /// Share fence tracking while preserving the opener rules of each reader.
 fn fence_lines<'a>(
     lines: impl Iterator<Item = &'a str>,
     decision: bool,
-) -> impl Iterator<Item = Result<Option<&'a str>, usize>> {
+) -> impl Iterator<Item = Result<FenceLine<'a>, usize>> {
     let mut lines = lines.enumerate();
     let opener = if decision {
         decision_fence_marker
@@ -390,13 +429,15 @@ fn fence_lines<'a>(
                 marker == ch && len >= min_len && trimmed.trim_start().chars().all(|c| c == ch)
             }) {
                 fence = None;
+                return Some(Ok(FenceLine::Delimiter));
             }
         } else if let Some((ch, len)) = opener(raw) {
             fence = Some((index + 1, ch, len));
+            return Some(Ok(FenceLine::Delimiter));
         } else if !raw.trim_start().starts_with('>') {
-            return Some(Ok(Some(raw)));
+            return Some(Ok(FenceLine::Prose(raw)));
         }
-        Some(Ok(None))
+        Some(Ok(FenceLine::Quoted))
     })
 }
 

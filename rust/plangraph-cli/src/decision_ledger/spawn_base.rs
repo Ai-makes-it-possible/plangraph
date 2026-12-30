@@ -24,11 +24,12 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
         .map_err(|_| "spawn-base waiver requires a numeric D-ID")?;
     let check = || {
         let home = home(env);
-        let document = match source(&home, env)? {
+        let authority = source(&home, env)?;
+        let document = match authority {
             Source::Log => protected_log(env)?,
             Source::Keeper => read_document(&home, env)?,
         };
-        authorize(&document, id_key(digits), number, base, origin)
+        authorize(&document, id_key(digits), number, base, origin, authority)
     };
     check().map_err(|reason| format!("{id} spawn-base waiver refused: {reason}"))
 }
@@ -64,7 +65,7 @@ fn protected_log(env: &BTreeMap<String, String>) -> Result<String, String> {
         .ok_or("decision log is outside its Git checkout or has an unreadable path")?;
     #[cfg(windows)]
     let relative = &relative.replace('\\', "/");
-    let credentials = global_credentials();
+    let credentials = global_credentials(env.get("GIT_CONFIG_GLOBAL").map(String::as_str));
     decision_snapshot_at(&root, relative, |args| {
         let mut git = remote_auth::git_command(&root, None);
         host_command::isolate_git(&mut git);
@@ -84,8 +85,12 @@ fn protected_log(env: &BTreeMap<String, String>) -> Result<String, String> {
 }
 
 /// Carry forward only configured credential helpers, with no includes or URL rewrites.
-fn global_credentials() -> Vec<(String, String)> {
+fn global_credentials(global: Option<&str>) -> Vec<(String, String)> {
     let mut git = Command::new("git");
+    host_command::isolate_git(&mut git);
+    if let Some(global) = global {
+        git.env("GIT_CONFIG_GLOBAL", global);
+    }
     git.args([
         "config",
         "--global",
@@ -94,7 +99,8 @@ fn global_credentials() -> Vec<(String, String)> {
         "--get-regexp",
         r"^credential\..*helper$",
     ]);
-    let Ok(output) = host_command::capture(&mut git, Duration::from_secs(10)) else {
+    let Ok(output) = host_command::capture_with_environment(&mut git, Duration::from_secs(10))
+    else {
         return Vec::new();
     };
     if !output.status.success() {
@@ -115,6 +121,7 @@ fn authorize(
     number: u64,
     base: &str,
     origin: &str,
+    authority: Source,
 ) -> Result<(), String> {
     if document.trim().is_empty() {
         return Err("decision document is empty".into());
@@ -131,8 +138,31 @@ fn authorize(
         return Err("decision row is ambiguous".into());
     }
     let cell = row.split('|').nth(3).unwrap_or_default();
-    if log.retired().contains(&number) || super::self_retired(cell) {
+    if log.retired().contains(&number)
+        || (authority == Source::Log && log.legacy_retired().contains(&number))
+        || super::self_retired(cell)
+    {
         return Err("decision row is withdrawn or superseded".into());
+    }
+    if authority == Source::Log {
+        use pg_worker_core::review_split::{decision_segments, legacy_decision_prose};
+        let mut legacy = legacy_decision_prose(decision_segments(document).map(|(line, _)| line))
+            .filter(|line| {
+                line.strip_prefix("| D-")
+                    .and_then(|line| line.split_once(" |"))
+                    .is_some_and(|(id, _)| {
+                        !id.is_empty()
+                            && id.bytes().all(|byte| byte.is_ascii_digit())
+                            && id_key(id) == key
+                    })
+            });
+        let original = legacy.next();
+        if legacy.next().is_some() {
+            return Err("decision row is ambiguous in the legacy log".into());
+        }
+        if original != Some(row) {
+            return Err("decision row is missing or differs in the legacy log".into());
+        }
     }
     // The old gate accepted only the numeric row syntax with a single space before the bar.
     let id_field = row
@@ -151,6 +181,25 @@ fn authorize(
         return Err("decision cell does not name the exact origin".into());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Explicit global config contributes only helper entries, without following includes.
+    #[test]
+    fn waiver_global_helper_lookup_uses_the_explicit_file() {
+        let root = tempfile::tempdir().unwrap();
+        let config = root.path().join("global");
+        let included = root.path().join("included");
+        fs::write(&included, "[credential]\nhelper = ignored-include\n").unwrap();
+        fs::write(&config, format!("[include]\npath = {}\n[credential]\nhelper = fixture-helper\n[user]\nname = ignored\n", included.display())).unwrap();
+        assert_eq!(
+            global_credentials(config.to_str()),
+            vec![("credential.helper".into(), "fixture-helper".into())]
+        );
+    }
 }
 
 /// A marker must start outside a word or hyphenated label and end at whitespace or end of cell.

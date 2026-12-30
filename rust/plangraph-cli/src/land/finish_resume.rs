@@ -46,7 +46,7 @@ pub(super) fn log_stage(
     changelog: &str,
 ) -> Result<(u64, String, Stage), String> {
     let parsed = DecisionLog::parse(log)?;
-    let retired = parsed.retired();
+    let retired = parsed.authorization_retired();
     if let Some((decision, cell)) = find_row(parsed.active(&retired), f.pr, landed)? {
         return Ok((decision, cell, Stage::Merged));
     }
@@ -177,12 +177,13 @@ pub(super) fn pushed_row(
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
     let log = DecisionLog::parse(&log).map_err(|reason| format!("{branch} at {sha}: {reason}"))?;
-    let (decision, cell) = find_row(log.active(&log.retired()), pr, landed)?.ok_or_else(|| {
-        format!(
-            "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
-            landed.head
-        )
-    })?;
+    let (decision, cell) = find_row(log.active(&log.authorization_retired()), pr, landed)?
+        .ok_or_else(|| {
+            format!(
+                "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
+                landed.head
+            )
+        })?;
     Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
 }
 
@@ -214,7 +215,7 @@ pub(in super::super) fn finish_keeper(
     let landed = super::read_landed(f, host, false)?;
     let text = document()?;
     let log = DecisionLog::parse(&text)?;
-    let retired = log.retired();
+    let retired = log.authorization_retired();
     let found = find_row(log.active(&retired), f.pr, &landed)?;
     let cell = found
         .as_ref()

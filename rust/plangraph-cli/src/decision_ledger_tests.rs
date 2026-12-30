@@ -192,13 +192,13 @@ fn write_confirms_a_finished_go_from_another_minute_only_with_the_same_evidence(
             &[
                 (
                     "GET /v1/decision_document?head=1",
-                    json!({"source":"keeper","withheld":0}),
+                    json!({"source":"keeper","partial":false,"withheld":0}),
                 ),
                 ("POST /v1/decision_rows", json!({"id":42,"seq":8})),
                 (
                     "GET /v1/decision_document?since=7",
                     json!({
-                        "source":"keeper","withheld":0,"seq":8,"rows":[{"seq":8,"line":line}]
+                        "source":"keeper","partial":false,"withheld":0,"seq":8,"rows":[{"seq":8,"line":line}]
                     }),
                 ),
             ],
@@ -242,7 +242,7 @@ fn record_and_go_rows_push_nothing_with_the_keeper_source() {
     let go = format!("GO #8 GO-HEAD {} GO-KEYS [demo:ITEM]", "a".repeat(40));
     let response = |seq, line| {
         json!({
-            "source":"keeper","withheld":0,"seq":seq,"rows":[{"seq":seq,"line":line}]
+            "source":"keeper","partial":false,"withheld":0,"seq":seq,"rows":[{"seq":seq,"line":line}]
         })
     };
     with_replies(
@@ -250,7 +250,7 @@ fn record_and_go_rows_push_nothing_with_the_keeper_source() {
         &[
             (
                 "GET /v1/decision_document?head=1",
-                json!({"source":"keeper","withheld":0}),
+                json!({"source":"keeper","partial":false,"withheld":0}),
             ),
             ("POST /v1/decision_rows", json!({"id":42,"seq":1})),
             (
@@ -262,7 +262,7 @@ fn record_and_go_rows_push_nothing_with_the_keeper_source() {
             ),
             (
                 "GET /v1/decision_document?head=1",
-                json!({"source":"keeper","withheld":0}),
+                json!({"source":"keeper","partial":false,"withheld":0}),
             ),
             ("POST /v1/decision_rows", json!({"id":43,"seq":2})),
             (
@@ -336,16 +336,16 @@ fn a_withdrawn_grant_in_the_table_starts_no_writer() {
         &[
             (
                 "GET /v1/decision_document",
-                json!({"source":"keeper","withheld":0,"document":doc}),
+                json!({"source":"keeper","partial":false,"withheld":0,"document":doc}),
             ),
             (
                 "GET /v1/decision_document?since=8",
-                json!({"source":"keeper","seq":9,"withheld":0,
+                json!({"source":"keeper","partial":false,"seq":9,"withheld":0,
             "rows":[{"seq":9,"line":withdrawal}]}),
             ),
             (
                 "GET /v1/decision_document",
-                json!({"source":"keeper","withheld":1,"document":grant}),
+                json!({"source":"keeper","partial":true,"withheld":1,"document":grant}),
             ),
         ],
         |env| {

@@ -33,7 +33,7 @@ fn approvals_with_router_gos(
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
     let log = DecisionLog::parse(text)?;
-    for row in log.active(&log.retired()) {
+    for row in log.active(&log.authorization_retired()) {
         let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;

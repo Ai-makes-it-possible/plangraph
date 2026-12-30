@@ -84,6 +84,22 @@ fn the_append_header_keeps_authority_in_the_author_column() {
     assert!(!append_header("| Id | Project | Decision | By | Date |"));
 }
 
+/// A visible strict table still cannot receive a row if the frozen parser hides it.
+#[test]
+fn append_boundary_must_exist_in_both_decision_views() {
+    use super::store::append_table_headers;
+    use crate::decision_ledger::DecisionLog;
+    let table = "| Id | Project | Decision | By | Why |\n|---|---|---|---|---|\n";
+    let valid = DecisionLog::parse(table).unwrap();
+    assert!(append_table_headers(&valid)
+        .unwrap()
+        .into_iter()
+        .all(append_header));
+    let hidden = format!("```inline```\u{2028}preface\n{table}");
+    let hidden = DecisionLog::parse(&hidden).unwrap();
+    assert!(append_table_headers(&hidden).is_none());
+}
+
 /// The append path refuses a broken source before reading receipts or allocating a second GO.
 #[test]
 fn keeper_append_duplicate_guard_refuses_unclosed_fences_without_writing() {

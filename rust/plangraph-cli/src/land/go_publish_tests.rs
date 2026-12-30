@@ -282,7 +282,15 @@ fn log_computed_go_refuses_withdrawal_list_receipt() {
     let example = format!(
         "{row}\n~~~\n```\n| D-42 | name | example only |\n| D-44 | name | Withdraws D-42 |\n~~~"
     );
-    assert_eq!(readback(&example, "name", &cell, &e).unwrap(), Some(42));
+    assert!(readback(&example, "name", &cell, &e).is_err());
+    let legacy_withdrawal = format!("{row}\n~~~\n```\n| D-44 | name | Withdraws D-42 |\n~~~");
+    assert!(readback(&legacy_withdrawal, "name", &cell, &e)
+        .unwrap_err()
+        .contains("withdrawn"));
+    let physical_duplicate = format!("{row}\n~~~\n| D-42 | name | quoted example |\n~~~");
+    assert!(readback(&physical_duplicate, "name", &cell, &e)
+        .unwrap_err()
+        .contains("ambiguous"));
 }
 
 /// A broken log stops both GO duplicate checks and the publication callback.

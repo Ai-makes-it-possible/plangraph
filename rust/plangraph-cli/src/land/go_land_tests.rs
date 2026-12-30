@@ -75,8 +75,9 @@ fn keeper_migration_go_fails_closed_on_unclosed_fences() {
             format!("unclosed code fence in decision log at line {line}")
         );
     }
+    assert!(select(&format!("{approval}~~~\n```\n{withdrawal}~~~\n")).is_err());
     assert_eq!(
-        select(&format!("{approval}~~~\n```\n{withdrawal}~~~\n")).unwrap(),
+        select(&format!("{approval}~~~\n{withdrawal}~~~\n")).unwrap(),
         approval.trim_end()
     );
 }

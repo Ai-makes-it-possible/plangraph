@@ -272,7 +272,7 @@ pub(super) fn ledger_migration_row(
     batch_head: &str,
 ) -> Result<String, String> {
     let log = crate::decision_ledger::DecisionLog::parse(text)?;
-    let retired = log.retired();
+    let retired = log.authorization_retired();
     let mut matching = log.active(&retired).filter(|line| {
         let project = evidence.repo.rsplit('/').next().unwrap_or(&evidence.repo);
         if !crate::decision_ledger::row_cells(line).is_some_and(|(id, scope)| {
