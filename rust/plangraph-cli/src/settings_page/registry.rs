@@ -1,7 +1,10 @@
 //! Computer registry readings from the private inventory.
 use super::running::stamp;
 use chrono::{DateTime, Utc};
-use pg_worker_core::settings_receipt::{inventory, registry_host, FIELD};
+use pg_worker_core::{
+    hosts::HostRegistry,
+    settings_receipt::{inventory, registry_host, FIELD},
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -9,15 +12,25 @@ pub(super) struct Registry {
     answers: BTreeMap<Vec<String>, (u64, i64, bool)>,
     now: i64,
     stale_after: i64,
+    pub(super) validated: bool,
 }
 
 impl Registry {
     /// Read and date the latest valid answer for each key in the private inventory.
-    pub(super) fn read(bytes: Option<&[u8]>, now: DateTime<Utc>, stale_after: i64) -> Self {
+    pub(super) fn read(
+        bytes: Option<&[u8]>,
+        now: DateTime<Utc>,
+        stale_after: i64,
+        admission: Option<&HostRegistry>,
+    ) -> Self {
         let now = now.timestamp();
         let mut answers = BTreeMap::new();
         if let Some(data) = bytes.and_then(|bytes| serde_json::from_slice(bytes).ok()) {
-            for load in inventory(&data, now) {
+            let loads = inventory(&data, now).filter_map(|load| match admission {
+                Some(registry) => load.resolved(registry),
+                None => Some(load),
+            });
+            for load in loads {
                 for reading in load.values {
                     let answer = answers.entry(reading.key).or_insert((0, 0, true));
                     if (load.at, !load.stale) >= (answer.1, !answer.2) {
@@ -30,6 +43,7 @@ impl Registry {
             answers,
             now,
             stale_after,
+            validated: admission.is_some(),
         }
     }
 
@@ -76,7 +90,7 @@ pub(crate) fn strip_inventory(data: &mut Value) -> bool {
 mod tests {
     use super::*;
     use crate::settings_page::tests::{now, row, Fixture};
-    use pg_worker_core::settings_receipt::{history, Receipt};
+    use pg_worker_core::settings_receipt::{history as receipt_history, Receipt};
     use serde_json::json;
 
     const LIST: &str = r#"
@@ -93,6 +107,29 @@ setting = [
 ]
 "#;
 
+    fn history(
+        previous: impl IntoIterator<Item = Receipt>,
+        current: impl IntoIterator<Item = Receipt>,
+    ) -> BTreeMap<String, Vec<Receipt>> {
+        receipt_history(previous, current, now().timestamp())
+    }
+
+    fn host(id: &str, aliases: &[&str], caps: Value) -> Value {
+        let mut entry = json!({"id":id,"aliases":aliases,"transport":"local","os":"linux",
+            "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
+                "max_seats":1,"max_sessions":1,"mem_floor_mb":800},
+            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,
+            "roles":["implement"],"repos":{}});
+        for (name, value) in caps.as_object().unwrap() {
+            entry["caps"][name] = value.clone();
+        }
+        entry
+    }
+
+    fn configured(hosts: &[Value]) -> String {
+        json!({"version":1,"self":"near","hosts":hosts}).to_string()
+    }
+
     fn load(host: &str, caps: Value, seconds_ago: i64) -> Receipt {
         Receipt::registry(
             &json!({"id":host,"caps":caps}),
@@ -107,7 +144,7 @@ setting = [
         let path = ".config/plangraph/hosts.json";
         fixture.home(
             path,
-            r#"{"hosts":[{"id":"near","caps":{"mem_floor_mb":800}}]}"#,
+            &configured(&[host("near", &[], json!({"mem_floor_mb":800}))]),
         );
         let before = load("near", json!({"mem_floor_mb":800}), 30);
         let id = "hosts.json#hosts.near.caps.mem_floor_mb";
@@ -149,7 +186,11 @@ setting = [
 
         fixture.home(path, "{");
         let unreadable = fixture.document();
-        assert_eq!(row(&unreadable, id), silent);
+        let unavailable = row(&unreadable, id);
+        assert_eq!(unavailable["reason"], "the file could not be read");
+        let mut expected = silent.clone();
+        expected["reason"] = unavailable["reason"].clone();
+        assert_eq!(unavailable, &expected);
         let runs = "hosts.json#hosts.near.caps.max_runs";
         assert_eq!(row(&unreadable, runs)["in_force"], "unknown");
         assert_eq!(
@@ -179,10 +220,7 @@ setting = [
         ] {
             fixture.home(
                 ".config/plangraph/hosts.json",
-                &json!({"hosts":[
-                    {"id":"near","caps":{"mem_floor_mb":value}}
-                ]})
-                .to_string(),
+                &configured(&[host("near", &[], json!({"mem_floor_mb":value}))]),
             );
             let document = fixture.document();
             let limit = row(&document, "hosts.json#hosts.near.caps.mem_floor_mb");
@@ -235,17 +273,13 @@ setting = [
         fixture.previous = Some(earlier.to_string().into_bytes());
         fixture.home(
             path,
-            &json!({"version":1,"self":"near","hosts":[{
-                "id":"near","aliases":["former"],"transport":"local","os":"linux",
-                "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
-                    "max_seats":1,"max_sessions":1,"mem_floor_mb":800},
-                "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,
-                "roles":["implement"],"repos":{}
-            }]})
-            .to_string(),
+            &configured(&[host("near", &["former"], json!({"mem_floor_mb":800}))]),
         );
         let old_id = "hosts.json#hosts.former.caps.mem_floor_mb";
         let new_id = "hosts.json#hosts.near.caps.mem_floor_mb";
+        let renamed = fixture.document();
+        assert!(!renamed.to_string().contains(old_id));
+        assert_eq!(row(&renamed, new_id)["in_force"], "yes");
         let current = load("near", json!({"mem_floor_mb":800}), 10);
         fixture.agents = Some(
             json!({FIELD:history([], [current])})
@@ -320,11 +354,13 @@ setting = [
         let mut invalid = json!(near);
         invalid["values"][0]["value"] = json!("private text");
         let mut data = json!({FIELD:{"near":[far, wrong, invalid, near]},
-            "extra":{FIELD:{"far":[far]}}});
+                "extra":{FIELD:{"far":[far]}}});
         let receipts: Vec<_> = inventory(&data, now().timestamp()).collect();
         assert_eq!(receipts.len(), 1);
         assert_eq!(receipts[0].host, "near");
         assert!(strip_inventory(&mut data));
         assert!(!data.to_string().contains(FIELD));
     }
+
+    mod recovery;
 }

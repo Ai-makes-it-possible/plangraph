@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 pub const REGISTRY: &str = "hosts.json";
 pub const FIELD: &str = "settings_loads";
 pub const SSH_OPTION: &str = "--settings-receipts";
+const CLOCK_SKEW_SECONDS: i64 = 5;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -78,13 +79,13 @@ impl Receipt {
         })
     }
 
-    /// Accept only readings from the named computer, dated no later than this collection.
+    /// Accept only readings from the named computer, allowing five seconds of clock skew.
     pub fn decode(value: &Value, host: &str, now: i64) -> Option<Self> {
         let mut receipt: Self = serde_json::from_value(value.clone()).ok()?;
         if !crate::fleet_series::valid_host(host)
             || receipt.host != host
             || receipt.at <= 0
-            || receipt.at > now
+            || receipt.at > now.saturating_add(CLOCK_SKEW_SECONDS)
             || receipt.file != REGISTRY
         {
             return None;
@@ -95,14 +96,26 @@ impl Receipt {
         (!receipt.values.is_empty()).then_some(receipt)
     }
 
-    /// Move a decoded receipt and all of its keys to the registry's current computer id.
+    /// Keep keys still in the registry under the computer's current id.
     pub fn resolved(mut self, registry: &HostRegistry) -> Option<Self> {
-        let id = &registry.resolve(&self.host)?.id;
-        self.host.clone_from(id);
-        for reading in &mut self.values {
-            reading.key.get_mut(1)?.clone_from(id);
-        }
-        Some(self)
+        let host = registry.resolve(&self.host)?;
+        self.values.retain_mut(|reading| {
+            let Some([_, id, limit @ ..]) = reading.key.get_mut(..) else {
+                return false;
+            };
+            if let [section, key, role] = limit {
+                if section == "warmup"
+                    && key == "ramp_mb"
+                    && !host.warmup.ramp_mb.contains_key(role)
+                {
+                    return false;
+                }
+            }
+            id.clone_from(&host.id);
+            true
+        });
+        self.host.clone_from(&host.id);
+        (!self.values.is_empty()).then_some(self)
     }
 }
 
@@ -121,13 +134,14 @@ pub fn inventory(data: &Value, now: i64) -> impl Iterator<Item = Receipt> + '_ {
         })
 }
 
-/// Retain one answer per source, computer and key, and mark unanswered keys stale.
+/// Keep the newest answer per key and mark unanswered keys older than this collection stale.
 pub fn history(
     previous: impl IntoIterator<Item = Receipt>,
     current: impl IntoIterator<Item = Receipt>,
+    collected_at: i64,
 ) -> BTreeMap<String, Vec<Receipt>> {
     let old = previous.into_iter().map(|mut load| {
-        load.stale = true;
+        load.stale |= load.at < collected_at;
         load
     });
     let mut readings = BTreeMap::new();
@@ -135,7 +149,7 @@ pub fn history(
         for reading in std::mem::take(&mut load.values) {
             let key = (load.file.clone(), load.host.clone(), reading.key.clone());
             let answer = readings.entry(key).or_insert_with(|| load.clone());
-            if answer.values.is_empty() || load.at >= answer.at {
+            if answer.values.is_empty() || (load.at, !load.stale) >= (answer.at, !answer.stale) {
                 *answer = Receipt {
                     values: vec![reading],
                     ..load.clone()
@@ -166,9 +180,25 @@ mod tests {
         assert_eq!(own.values.len(), 1);
         assert_eq!(own.values[0].value, 512);
         assert!(Receipt::decode(&encoded, "far", 20).is_none());
-        assert!(Receipt::decode(&encoded, "near", 19).is_none());
+        assert_eq!(Receipt::decode(&encoded, "near", 15).unwrap().at, 20);
+        assert!(Receipt::decode(&encoded, "near", 14).is_none());
         encoded["interval_seconds"] = 300.into();
         assert!(Receipt::decode(&encoded, "near", 20).is_none());
+    }
+
+    #[test]
+    fn settings_receipt_older_collection_keeps_newer_answers_fresh() {
+        let load = |at, value| {
+            Receipt::registry(&json!({"id":"near","caps":{"max_runs":value}}), at).unwrap()
+        };
+        let previous = load(21, 4);
+        let older = history([previous.clone()], [load(19, 2)], 20);
+        let latest = &older["near"][0];
+        assert_eq!(latest.at, 21);
+        assert_eq!(latest.values[0].value, 4);
+        assert!(!latest.stale);
+        let unanswered = history([previous], [], 22);
+        assert!(unanswered["near"][0].stale);
     }
 
     #[test]

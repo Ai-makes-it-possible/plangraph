@@ -1,0 +1,1 @@
+Settings keeps the last answer time through registry and inventory outages, removes retired limits, and follows registry aliases. Agent inventories preserve newer readings when collections finish out of order.

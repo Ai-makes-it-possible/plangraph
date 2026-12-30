@@ -82,7 +82,7 @@ fn request(
         "steps":[{"argv":argv,"env":env}]});
     Ok((command, Some(plan.to_string())))
 }
-/// Ask for private readings, retrying without the option only if an older peer rejects it.
+/// Ask for private readings when they can be bound to the registry. Older peers can omit them.
 pub(super) fn ask(
     host: &str,
     ssh: &str,
@@ -91,9 +91,10 @@ pub(super) fn ask(
     registry: Option<&HostRegistry>,
 ) -> (Value, Note, Duration) {
     let start = Instant::now();
-    let first = ask_once(host, ssh, config, timeout, registry, true);
+    let first = ask_once(host, ssh, config, timeout, registry, registry.is_some());
     let left = timeout.saturating_sub(start.elapsed());
-    if !left.is_zero()
+    if registry.is_some()
+        && !left.is_zero()
         && first.0["reason"] == "invalid_response"
         && first.1.as_ref().is_some_and(|(_, text)| {
             text.lines()
