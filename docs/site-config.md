@@ -103,9 +103,21 @@ must_not_grow = ["/example/shared"]
 
 Use existing absolute directories or paths starting with `~/`. The
 `must_not_grow` list contains the mount paths whose contents must not grow.
-Setup checks both the named and resolved paths against those boundaries. Use
-the [work places component](setup-components.md#work-places) to populate and
-check the corresponding settings on this computer.
+The [work places component](setup-components.md#work-places) validates the
+declaration before general setup starts repairs. Its dry-run checks that the
+settings file and its parent directories are safe to write.
+
+Place the build root outside the hand-writer root and keep the hand-writer
+root separate from managed worktrees. Setup checks the Cargo target and its
+pool against the named and resolved boundaries, including nested mounts. With
+configured build mounts, the Cargo resolver's current choice must match
+`build_root`.
+
+An empty operator cleaner list disables hand-writer scanning. Cargo expands
+operator targets starting with `~/`. Setup reports `no-placement-reader` for
+`PLANGRAPH_HAND_WRITER_ROOT` because the setting has no checkout placement
+consumer. The installed service environment and mount identity of legacy
+directories require separate verification.
 
 ## Commands that read it
 

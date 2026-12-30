@@ -74,7 +74,8 @@ Run `plangraph setup check --component work-places` to check [the site's work
 directories](site-config.md#work-places). The report names the computer, the
 setting, and any missing directory, disallowed drive, or operator override.
 The component is available on Linux, including WSL. General setup includes it
-when the site file declares work places.
+when the site file declares work places. It validates them before other repairs.
+`no-placement-reader` means the hand-writer root setting does not control where checkouts are created.
 
 `plangraph setup apply --component work-places` adds the missing settings to
 `~/.config/plangraph/hand-writer-reaper.env` once the directories are present

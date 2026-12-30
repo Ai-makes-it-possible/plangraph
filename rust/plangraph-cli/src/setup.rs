@@ -71,7 +71,7 @@ pub fn run_selected(
 ) -> (i32, Vec<String>) {
     #[cfg(target_os = "linux")]
     if component == Some(work_places::COMPONENT) {
-        return work_places::run(home, mode, true);
+        return work_places::run(home, mode);
     }
     if component == Some(wsl_interop::COMPONENT) {
         return wsl_interop::run(mode, true);
@@ -94,6 +94,15 @@ pub fn run_selected(
     if matches!(component, Some("rust-build" | "sccache" | "sccache-client")) {
         return run_files(home, manifest, mode, component);
     }
+    #[cfg(target_os = "linux")]
+    let places = if component.is_none() {
+        match work_places::prepare(home, mode, false) {
+            Ok(places) => places,
+            Err(report) => return report,
+        }
+    } else {
+        None
+    };
     let fleet = match components::run(home, mode, component) {
         Ok(report) => report,
         Err(reason) => return (2, vec![reason.into()]),
@@ -114,7 +123,7 @@ pub fn run_selected(
     let code = fleet_code.max(file_code).max(path_code);
     #[cfg(target_os = "linux")]
     let code = {
-        let (code_places, places_rows) = work_places::run(home, mode, false);
+        let (code_places, places_rows) = work_places::finish(home, mode, places);
         rows.extend(places_rows);
         code.max(code_places)
     };
@@ -271,23 +280,49 @@ fn ci_dependencies(mode: Mode) -> (i32, Vec<String>) {
     }
 }
 
-fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static str, String> {
+/// Use the writer's target checks for both inspection and publication.
+fn check_target(home: &Path, path: &Path) -> Result<(), String> {
     // Reject symlinks from the target through home; ancestors above home may be links.
     for ancestor in path.ancestors() {
-        if std::fs::symlink_metadata(ancestor).is_ok_and(|m| m.file_type().is_symlink()) {
-            return Err("symlink ancestor".into());
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(meta) if ancestor != path && !meta.is_dir() => {
+                return Err("invalid target ancestor".into());
+            }
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                return Err("invalid target ancestor".into());
+            }
+            _ => {}
         }
         if ancestor == home {
             break;
         }
     }
-    let _lock = if mode == Mode::Apply {
+    atomic::regular(path).map_err(|_| "target".into())
+}
+
+/// Apply a manifest entry while preserving existing operator values.
+fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static str, String> {
+    apply_checked(home, path, entry, mode, |_| Ok(()))
+}
+
+/// Read and optionally check the existing assignments while holding the Apply lock.
+fn apply_checked(
+    home: &Path,
+    path: &Path,
+    entry: &Entry,
+    mode: Mode,
+    check_env: impl FnOnce(&std::collections::BTreeMap<String, String>) -> Result<(), String>,
+) -> Result<&'static str, String> {
+    check_target(home, path)?;
+    let lock = if mode == Mode::Apply {
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|_| "mkdir")?;
         Some(atomic::lock(path).map_err(|_| "lock")?)
     } else {
         None
     };
-    atomic::regular(path).map_err(|_| "target")?;
+    if lock.is_some() {
+        check_target(home, path)?;
+    }
     let old = match std::fs::read(path) {
         Ok(bytes) => Some(bytes),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -310,6 +345,7 @@ fn apply(home: &Path, path: &Path, entry: &Entry, mode: Mode) -> Result<&'static
                 .map_err(|_| "UTF8")?
                 .unwrap_or("");
             let values = crate::env::parse(text)?;
+            check_env(&values)?;
             let mut result = text.to_string();
             for (key, value) in crate::env::parse(&entry.content)? {
                 if !values.contains_key(&key) {
