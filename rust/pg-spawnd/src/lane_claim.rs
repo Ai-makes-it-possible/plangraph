@@ -210,7 +210,8 @@ pub fn is_claim_collision(row: &Value) -> bool {
 /// Claim every key, all or none. A key another writer claimed refuses unless an override was
 /// asked for, which then starts beside the holder; the returned bit says it was needed. A key
 /// the Keeper cannot claim (not open, unfinished dependencies, not an item) starts unclaimed.
-/// An answer that cannot be read refuses, override or not.
+/// An answer that cannot be read refuses, override or not. A saved run-bound epoch needs
+/// a matching run binding and a live lease.
 pub fn take(
     call: Call,
     keys: &[String],
@@ -229,19 +230,24 @@ pub fn take(
         let presented = held.presented.get(key);
         if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if presented.is_some() {
-                check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
-            }
-            if show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch) {
-                if leased(&show) {
-                    if own.is_some() {
-                        claims.held.insert(key.clone(), *epoch);
-                    }
-                    continue;
-                }
-                // This run's own lapsed claim is given back, so that the claim below starts a
-                // fresh lease. If that fails, the claim below is refused.
+            check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
+            let matches_epoch =
+                show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch);
+            if matches_epoch && leased(&show) {
                 if own.is_some() {
+                    claims.held.insert(key.clone(), *epoch);
+                }
+                continue;
+            }
+            if own.is_some() {
+                // Releasing and claiming through the legacy path would discard the run binding.
+                if show.get("claim_run_id").is_some() {
+                    return Err(unknown(
+                        "saved run-bound claim needs a live lease at its saved epoch".into(),
+                    ));
+                }
+                if matches_epoch {
+                    // The ordinary claim below can replace this run's lapsed legacy lease.
                     let _ = call(Verb::Release(key, *epoch));
                 }
             }
@@ -342,3 +348,7 @@ pub fn for_run(
 #[cfg(test)]
 #[path = "lane_claim_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "lane_claim_saved_binding_tests.rs"]
+mod saved_binding_tests;
