@@ -6,11 +6,20 @@ use std::{cell::RefCell, collections::VecDeque};
 struct Keeper {
     calls: RefCell<Vec<Value>>,
     results: RefCell<VecDeque<Result<Value, String>>>,
+    current: Value,
 }
 
 impl Transport for Keeper {
     /// Record the exact grant returned by the production feeder.
     fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        if let Some(key) = verb.strip_prefix("show?fmt=json&key=") {
+            assert!(body.is_none());
+            return if self.current["key"] == key {
+                Ok(self.current.clone())
+            } else {
+                Err("item read unavailable".into())
+            };
+        }
         assert_eq!(verb, "release?fmt=json");
         self.calls.borrow_mut().push(body.unwrap());
         self.results.borrow_mut().pop_front().unwrap()
@@ -52,7 +61,7 @@ fn receiver_refusal_returns_original_epochs_and_retries_only_uncertain_ones() {
         results: RefCell::new(VecDeque::from([
             Err("item_refused:epoch_stale".into()),
             Err("keeper unavailable".into()),
-            Ok(json!({})),
+            Ok(json!({"key":"demo:TWO"})),
         ])),
         ..Keeper::default()
     };
@@ -133,7 +142,10 @@ fn receiver_refusal_settles_a_direct_admission() {
     admitted["status"] = json!("running");
     fs::write(&receipt, admitted.to_string()).unwrap();
     let keeper = Keeper {
-        results: RefCell::new(VecDeque::from([Ok(json!({})), Ok(json!({}))])),
+        results: RefCell::new(VecDeque::from([
+            Ok(json!({"key":"demo:ONE"})),
+            Ok(json!({"key":"demo:TWO"})),
+        ])),
         ..Keeper::default()
     };
     let mut another_supervisor = run.clone();
@@ -179,11 +191,187 @@ fn inventory_with_conflicting_receiver_owners_retains_the_grants() {
 
     active["origin_receipt"] = json!(true);
     let keeper = Keeper {
-        results: RefCell::new(VecDeque::from([Ok(json!({})), Ok(json!({}))])),
+        results: RefCell::new(VecDeque::from([
+            Ok(json!({"key":"demo:ONE"})),
+            Ok(json!({"key":"demo:TWO"})),
+        ])),
         ..Keeper::default()
     };
     let mut listing = json!({"runs":[handoff, active, run]});
     settle_inventory_receipts(&mut listing, root.path(), false, &keeper).unwrap();
     assert_eq!(keeper.calls.borrow().len(), 2);
+    assert!(!receipt.exists());
+}
+
+/// Slow returns cannot spend the ready query's budget on successive live inventories.
+#[test]
+fn repeated_slow_returns_leave_time_for_ready() {
+    use super::super::{deadline::Deadlines, form, sources::settle_inventory_receipts};
+    use std::{
+        cell::Cell,
+        time::{Duration, Instant},
+    };
+
+    struct SlowReturns {
+        now: Cell<Instant>,
+        work: Instant,
+        calls: Cell<u32>,
+    }
+
+    impl Transport for SlowReturns {
+        fn call(&self, verb: &str, _: Option<Value>) -> Result<Value, String> {
+            assert!(verb.starts_with("ready?"), "{verb}");
+            if self.now.get() >= self.work {
+                return Err("ready clock exhausted".into());
+            }
+            Ok(json!({"items":[]}))
+        }
+
+        fn call_before(
+            &self,
+            verb: &str,
+            body: Option<Value>,
+            end: Option<Instant>,
+        ) -> Result<Value, String> {
+            if verb.starts_with("show?") {
+                assert!(body.is_none());
+                return Err("item read unavailable".into());
+            }
+            assert_eq!(verb, "release?fmt=json");
+            self.calls.set(self.calls.get() + 1);
+            let body = body.unwrap();
+            assert!(
+                body == json!({"key":"demo:ONE","epoch":17})
+                    || body == json!({"key":"demo:TWO","epoch":25})
+            );
+            let timeout = self.now.get() + Duration::from_secs(20);
+            self.now
+                .set(end.map_or(timeout, |end| end.min(timeout).max(self.now.get())));
+            Err("tick_deadline".into())
+        }
+    }
+
+    let (root, receipt, handoff, run) = launch();
+    let original = fs::read(&receipt).unwrap();
+    for _ in 0..2 {
+        let start = Instant::now();
+        let work = start + Duration::from_secs(30);
+        let hard = start + Duration::from_secs(60);
+        let _deadline = Deadlines {
+            work,
+            launch: work,
+            hard,
+        }
+        .install();
+        let keeper = SlowReturns {
+            now: Cell::new(start),
+            work,
+            calls: Cell::new(0),
+        };
+        let mut listing = json!({"runs":[handoff, run]});
+        settle_inventory_receipts(&mut listing, root.path(), false, &keeper).unwrap();
+        assert_eq!(form::ready(&keeper).unwrap(), json!({"items":[]}));
+        assert!(keeper.calls.get() > 0);
+        assert!(keeper.now.get() <= start + Duration::from_secs(3));
+        assert_eq!(fs::read(&receipt).unwrap(), original);
+    }
+}
+
+/// A malformed acknowledgment stays pending while Keeper's newer epoch retires the stale grant.
+#[test]
+fn receiver_return_requires_ack_and_retires_a_superseded_epoch() {
+    let (root, receipt, handoff, run) = launch();
+    let keeper = Keeper {
+        results: RefCell::new(VecDeque::from([
+            Ok(json!({})),
+            Err("keeper HTTP error: http=403 error=forbidden".into()),
+            Ok(json!({"key":"demo:ONE"})),
+        ])),
+        current: json!({"key":"demo:TWO","epoch":26,"state":"claimed"}),
+        ..Keeper::default()
+    };
+    let rows = [handoff, run];
+    associations(root.path(), &rows, false, &keeper).unwrap();
+    assert_eq!(
+        read_json(&receipt).unwrap()["claim_epochs"],
+        json!({"demo:ONE":17})
+    );
+    associations(root.path(), &rows, false, &keeper).unwrap();
+    assert!(!receipt.exists());
+    assert_eq!(
+        *keeper.calls.borrow(),
+        [
+            json!({"key":"demo:ONE","epoch":17}),
+            json!({"key":"demo:TWO","epoch":25}),
+            json!({"key":"demo:ONE","epoch":17})
+        ]
+    );
+}
+
+/// A terminal first response carries the same release proof through the next inventory tick.
+#[test]
+fn initial_receiver_refusal_saves_original_grants_before_return() {
+    let (root, receipt, _, run) = launch();
+    let claims =
+        serde_json::from_value(read_json(&receipt).unwrap()["claim_epochs"].clone()).unwrap();
+    fs::remove_file(&receipt).unwrap();
+    let mut forged = run.clone();
+    forged["writer_status_path"] = json!("/fixture/another-launch.txt");
+    let uncertain = parse_launch(forged.to_string().as_bytes(), Some(3), |run| {
+        retain_receiver_refusal(&receipt, run, &claims)
+    })
+    .unwrap_err();
+    assert!(!definitive(&uncertain) && !receipt.exists());
+    let refused = parse_launch(run.to_string().as_bytes(), Some(3), |run| {
+        retain_receiver_refusal(&receipt, run, &claims)
+    })
+    .unwrap_err();
+    assert!(definitive(&refused) && retained(&refused));
+    let keeper = Keeper {
+        results: RefCell::new(VecDeque::from([
+            Err("keeper unavailable".into()),
+            Ok(json!({"key":"demo:TWO"})),
+            Ok(json!({"key":"demo:ONE"})),
+        ])),
+        ..Keeper::default()
+    };
+    let mut active = run.clone();
+    active["status"] = json!("running");
+    associations(root.path(), &[active], false, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty());
+    associations(root.path(), &[], false, &keeper).unwrap();
+    let pending = read_json(&receipt).unwrap();
+    assert_eq!(pending["claim_epochs"], json!({"demo:ONE":17}));
+    assert_eq!(
+        pending["receiver_capacity_refused"],
+        run["receiver_capacity_refused"]
+    );
+    associations(root.path(), &[], false, &keeper).unwrap();
+    assert!(!receipt.exists());
+}
+
+/// The queue's own terminal expiry prunes its association without returning any epochs.
+#[test]
+fn expired_writer_queue_prunes_without_receiver_proof() {
+    let (root, receipt, mut queue, _) = launch();
+    queue["status"] = json!("refused");
+    queue["reason"] = json!("no_writer_place");
+    queue.as_object_mut().unwrap().remove("child_run_id");
+    let keeper = Keeper::default();
+    associations(root.path(), &[queue], false, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty());
+    assert!(!receipt.exists());
+}
+
+/// The local queue association can retire once its named child belongs to a remote host.
+#[test]
+fn completed_remote_handoff_prunes_without_waiting_for_a_terminal_mirror() {
+    let (root, receipt, handoff, mut child) = launch();
+    child["overflow_remote"] = json!(true);
+    child["status"] = json!("running");
+    child["ended"] = Value::Null;
+    let keeper = Keeper::default();
+    associations(root.path(), &[handoff, child], false, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty());
     assert!(!receipt.exists());
 }

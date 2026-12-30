@@ -362,6 +362,9 @@ asynchronous spawner. The card names the epochs the feeder holds in `claim_epoch
 [lane guard](native-writer-progress-admission.md#claim-before-start) starts under them. If the launcher never starts, or returns a definitive
 refusal or final failure, the feeder releases only the epochs this attempt
 claimed. Failed compensation is recorded in the event.
+When the first response proves a native capacity refusal, the feeder keeps
+the card and pending epochs for a later inventory pass. See
+[returning grants after a startup refusal](spawner/PLACEMENT-RECEIVER-CAPACITY-GRANT-RETURN.md).
 Receipts are parsed before exit codes. Valid queued (exit 5) and unknown (exit 1)
 receipts with a run ID retain their claims and produce `pending`. If the
 launcher starts and produces no readable receipt, the feeder can recover an

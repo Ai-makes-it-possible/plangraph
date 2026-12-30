@@ -165,10 +165,8 @@ pub struct CallError {
     pub fault: bool,
     pub error: String,
 }
-pub(super) fn release_claim(keeper: &impl Transport, key: &str, epoch: u64) -> Result<(), String> {
-    release_before(keeper, key, epoch, source_deadline())
-}
-fn release_before(
+/// Give back a claim using the caller's cleanup deadline.
+pub(super) fn release_before(
     keeper: &impl Transport,
     key: &str,
     epoch: u64,

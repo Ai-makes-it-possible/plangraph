@@ -314,9 +314,9 @@ pub(super) fn runs(
     merge_hand_lanes(&mut data, home, env, own.ids)?;
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
-    let receipts = settle_inventory_receipts(&mut data, state, read_only, &keeper)?;
     let ready = super::form::ready(&keeper)?;
     super::validate_ready(&ready)?;
+    let receipts = settle_inventory_receipts(&mut data, state, read_only, &keeper)?;
     // Snapshot is the existing API with full persisted notes, including claimed
     // items. Show carries one item's note; brief only includes its final line and truncates it.
     let query = super::backoff::discovery::inventory_query(state, read_only);

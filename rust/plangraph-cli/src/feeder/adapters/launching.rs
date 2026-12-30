@@ -276,7 +276,8 @@ impl<T: Transport> Launch for Adapters<'_, T> {
                     let end = Some(settle_deadline(claims.len()));
                     backoff::abandon(&self.keeper, &self.state, claims, outcome, end);
                 }
-                Err((command_error(error), spawner_ran && !refused))
+                let retained = receipts::retained(&error);
+                Err((command_error(error), spawner_ran && (!refused || retained)))
             }
         }
     }
@@ -354,11 +355,18 @@ impl<T: Transport> Adapters<'_, T> {
             return Err(io::Error::other(receipts::NotSent(reason)));
         }
         let window = deadlines().map(|d| (d.launch, d.launch));
+        let path = dir.path().join("receipt.json");
         let receipt = capture_until(cmd.stdin(Stdio::null()), window, spawner_ran, true, |out| {
-            receipts::parse_launch(&out.stdout, out.status.code())
+            receipts::parse_launch(&out.stdout, out.status.code(), |run| {
+                receipts::retain_receiver_refusal(&path, run, claims)
+            })
         });
         let mut run = match receipt {
             Ok(run) => run,
+            Err(error) if receipts::retained(&error) => {
+                let _ = dir.keep();
+                return Err(error);
+            }
             Err(error) if *spawner_ran && !receipts::definitive(&error) => {
                 self.listed_admission(card).ok_or(error)?
             }
@@ -375,7 +383,7 @@ impl<T: Transport> Adapters<'_, T> {
         if card["item_keys"].is_array() {
             run["item_keys"] = card["item_keys"].clone();
         }
-        if receipts::write_admission(&dir.path().join("receipt.json"), &run, claims).is_err() {
+        if receipts::write_admission(&path, &run, claims).is_err() {
             run["feeder_warning"] = json!("receipt persistence failed; claim retained");
         }
         let _ = dir.keep();

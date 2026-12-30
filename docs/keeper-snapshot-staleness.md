@@ -85,6 +85,10 @@ It is for readers that only choose or count work, since the Keeper refuses a
 stale choice at the claim. The feeder sends `max_age=60` for its ready-review
 count and its inventory read. The inventory read stays strict while a granted
 start has no settled outcome, because its reconcile can release a claim.
+After a capacity refusal, the feeder reads ready items before returning grants.
+It limits settlement to two seconds or a quarter of the remaining work time,
+whichever is shorter. If a release reply is ambiguous, only a fresh read
+showing a newer epoch can retire that pending grant without an acknowledgment.
 
 After the deployment migration, a changed deployment row also starts a new
 generation at the same head, so the next HTTP request serves it. The signed

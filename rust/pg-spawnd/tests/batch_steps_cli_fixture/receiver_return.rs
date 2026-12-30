@@ -76,6 +76,7 @@ pub(super) fn verify(
             "demo:ONE:7\n"
         );
         assert!(!root.join("token.released").exists());
+        replay_unprojected_refusal(fixture, command, &terminal);
     } else {
         assert_eq!(admission().common.state, "released");
     }
@@ -133,4 +134,43 @@ pub(super) fn verify(
             &["demo:ONE:7", "demo:TWO:8"][..]
         }
     );
+}
+
+/// Simulate a durable refusal row whose projection did not reach the run record.
+fn replay_unprojected_refusal(fixture: &Fixture, command: &Command, terminal: &[u8]) {
+    let journal = fixture.root().join("run-lifecycle");
+    let watermark = journal.join("published");
+    let seq: u64 = fs::read_to_string(&watermark).unwrap().parse().unwrap();
+    let row: Value =
+        serde_json::from_slice(&fs::read(journal.join(format!("{seq}.json"))).unwrap()).unwrap();
+    assert_eq!(
+        row["record"],
+        serde_json::from_slice::<Value>(terminal).unwrap()
+    );
+    let request = fixture.request();
+    let before: Value = serde_json::from_slice(&fs::read(&request).unwrap()).unwrap();
+    let path = request.with_file_name("record.json");
+    fs::write(&path, before["record"].to_string()).unwrap();
+    fs::write(watermark, (seq - 1).to_string()).unwrap();
+    fs::write(
+        fixture.root().join("proc/pressure/cpu"),
+        "some avg60=0.00 total=1\n",
+    )
+    .unwrap();
+    let mut replay = Command::new(command.get_program());
+    replay
+        .env_clear()
+        .envs(
+            command
+                .get_envs()
+                .filter_map(|(key, value)| value.map(|value| (key, value))),
+        )
+        .args(command.get_args());
+    let output = replay.output().unwrap();
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("cpu_short:"),
+        "{output:?}"
+    );
+    assert_eq!(fs::read(path).unwrap(), terminal);
 }

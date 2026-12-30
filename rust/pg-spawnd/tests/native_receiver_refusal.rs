@@ -19,12 +19,23 @@ fn native_receiver_proves_only_its_unreserved_capacity_refusal() {
     let proc = root.join("proc");
     fs::create_dir_all(proc.join("pressure")).unwrap();
     fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
-    for case in ["owned", "wrongrun", "cancelled", "reserved", "wrongtick"] {
+    for case in [
+        "owned",
+        "manual",
+        "wrongrun",
+        "cancelled",
+        "reserved",
+        "wrongtick",
+    ] {
         let id = format!("run-{case}");
         let dir = root.join("runs").join(&id);
         fs::create_dir_all(&dir).unwrap();
         let record_path = dir.join("record.json");
-        let request_path = dir.join("native-request.json");
+        let request_path = dir.join(if case == "manual" {
+            "request.json"
+        } else {
+            "native-request.json"
+        });
         let record = json!({"run_id":id, "role":"implement", "run_kind":"native-codex",
             "status":"running", "started":1.0, "host":"fixture", "repo":root,
             "item_key":"demo:ONE", "item_keys":["demo:ONE"]});
@@ -66,13 +77,19 @@ fn native_receiver_proves_only_its_unreserved_capacity_refusal() {
             .unwrap();
         assert!(!output.status.success(), "{case}: {output:?}");
         let row: Value = serde_json::from_slice(&fs::read(&record_path).unwrap()).unwrap();
-        if case == "owned" {
+        if matches!(case, "owned" | "manual") {
+            assert_eq!(output.status.code(), Some(3));
             assert_eq!(row["status"], "refused", "{row}");
             assert_eq!(
                 row["reason"].as_str().unwrap().split(':').next(),
                 Some("cpu_short")
             );
-            assert_eq!(row["receiver_capacity_refused"], json!({"demo:ONE":17}));
+            let proof = if case == "owned" {
+                json!({"demo:ONE":17})
+            } else {
+                Value::Null
+            };
+            assert_eq!(row["receiver_capacity_refused"], proof);
             assert_eq!(row["writer_status_path"], card["writer_status_path"]);
             assert!(
                 row["ended"].is_number() && row["cargo_build"].is_null() && row["pid"].is_null()
@@ -106,7 +123,7 @@ fn spawn_adapter_pins_its_pid_and_cannot_replay_the_receiver_refusal() {
         symlink("/bin/true", bin.join(tool)).unwrap();
     }
 
-    let checkout = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let checkout = test_python::cargo_manifest::manifest_dir().join("../..");
     let host = root.join("host");
     let mut command = test_python::command();
     command.env_clear();
@@ -140,6 +157,16 @@ fn spawn_adapter_pins_its_pid_and_cannot_replay_the_receiver_refusal() {
     assert_eq!(run["status"], "refused", "{run}");
     let dir = state.join("runs").join(run["run_id"].as_str().unwrap());
     let path = dir.join("record.json");
+    let pid = u32::try_from(run["supervisor_pid"].as_u64().unwrap()).unwrap();
+    let start = run["supervisor_pid_start"].as_u64().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while !pg_spawnd::unix_process::pid_gone(pid, Some(start)) {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "adapter did not exit: {run}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
     let saved_bytes = fs::read(&path).unwrap();
     let saved: Value = serde_json::from_slice(&saved_bytes).unwrap();
     assert_eq!(saved["exit_code"], 3, "{saved}");

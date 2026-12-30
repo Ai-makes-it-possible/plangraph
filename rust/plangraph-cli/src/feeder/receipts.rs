@@ -1,25 +1,39 @@
 use super::adapters::Transport;
 use super::sources::read_json;
-use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use std::{fmt, fs, io};
 
 #[path = "receiver_settlement.rs"]
 mod receiver_settlement;
+pub(super) use receiver_settlement::retain_receiver_refusal;
 
 /// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
 #[derive(Debug)]
 pub(super) struct DefinitiveRefusal {
     outcome: &'static str,
     reason: String,
+    retained: bool,
 }
 
 impl fmt::Display for DefinitiveRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("spawner rejected or ended the run")
+        if self.retained {
+            f.write_str("native capacity refusal; original grants pending settlement")
+        } else {
+            f.write_str("spawner rejected or ended the run")
+        }
     }
+}
+
+/// Whether a proven refusal leaves its grants for durable settlement.
+pub(super) fn retained(error: &io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<DefinitiveRefusal>())
+        .is_some_and(|refusal| refusal.retained)
 }
 
 impl std::error::Error for DefinitiveRefusal {}
@@ -78,7 +92,11 @@ pub(super) fn outcome(error: &io::Error) -> (&'static str, String) {
 }
 
 /// A durable admission can have a nonzero exit code. The receipt controls ownership.
-pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
+pub(super) fn parse_launch(
+    raw: &[u8],
+    exit: Option<i32>,
+    retain: impl FnOnce(&Value) -> bool,
+) -> io::Result<Value> {
     let run: Value = serde_json::from_slice(raw)
         .map_err(|_| io::Error::other("spawner failed without a JSON run receipt"))?;
     let has_id = run["run_id"].as_str().is_some_and(|id| !id.is_empty());
@@ -87,8 +105,18 @@ pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
     }
 
     if has_id && proven_end(&run) {
+        let retained = retain(&run);
+        if !run["receiver_capacity_refused"].is_null() && !retained {
+            return Err(io::Error::other(
+                "native receiver refusal evidence is unconfirmed",
+            ));
+        }
         let (outcome, reason) = super::backoff::classify(&run);
-        return Err(io::Error::other(DefinitiveRefusal { outcome, reason }));
+        return Err(io::Error::other(DefinitiveRefusal {
+            outcome,
+            reason,
+            retained,
+        }));
     }
 
     Err(io::Error::other(format!(
@@ -173,48 +201,6 @@ pub(super) fn write_admission(
     crate::atomic::write(path, receipt.to_string().as_bytes())
 }
 
-/// Select a single owner even when its mirror is listed. Competing owner rows stay ambiguous.
-fn unique_run<'a>(runs: &'a [Value], id: &str) -> Option<&'a Value> {
-    let same = || runs.iter().filter(|run| run["run_id"] == id);
-    let mut owners = same().filter(|run| !is_origin_copy(run));
-    if let Some(owner) = owners.next() {
-        return owners.next().is_none().then_some(owner);
-    }
-    let mut mirrors = same();
-    let first = mirrors.next()?;
-    mirrors.next().is_none().then_some(first)
-}
-
-/// A completed queue hands off to its one named receiver, which can still be starting.
-fn terminal_run<'a>(receipt: &Value, runs: &'a [Value]) -> Option<(&'a Value, bool)> {
-    let id = receipt["run_id"].as_str().filter(|id| !id.is_empty())?;
-    let mut run = unique_run(runs, id)?;
-    let handoff = receipt["status"] == "queued"
-        && receipt["run_kind"] == "native-codex"
-        && run["status"] == "completed";
-    if handoff {
-        let members = roster(&receipt["item_keys"], &receipt["item_key"])?;
-        if run["role"] != "implement"
-            || run["run_kind"] != "native-codex"
-            || !run["ended"].is_number()
-            || !run["queue_position"].is_u64()
-            || !run["continuation_run_id"].is_null()
-            || roster(&run["item_keys"], &run["item_key"]).as_ref() != Some(&members)
-        {
-            return None;
-        }
-        let child = continuation(run).ok()??;
-        if child == id || !valid_run_id(id) || !valid_run_id(child) {
-            return None;
-        }
-        run = unique_run(runs, child)?;
-    }
-    run["status"]
-        .as_str()
-        .is_some_and(pg_worker_core::run::record::releases_ownership)
-        .then_some((run, handoff))
-}
-
 /// The receipt files of the launches `state` holds.
 pub(super) fn receipt_paths(state: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = match fs::read_dir(state) {
@@ -239,14 +225,20 @@ pub(super) fn associations(
     read_only: bool,
     keeper: &impl Transport,
 ) -> Result<Vec<Value>, String> {
+    let now = Instant::now();
+    let cap = Duration::from_secs(2);
+    // Leave most of the work still available for the ready query and launch decisions.
+    let end = now
+        + super::deadline::work_deadline()
+            .map_or(cap, |work| cap.min(work.saturating_duration_since(now) / 4));
     let mut found = vec![];
     for path in receipt_paths(state)? {
         let Ok(receipt) = read_json(&path) else {
             continue;
         };
-        if let Some((run, handoff)) = terminal_run(&receipt, runs) {
+        if let Some((run, handoff)) = receiver_settlement::terminal_run(&receipt, runs) {
             if !read_only
-                && receiver_settlement::terminal_settled(&path, &receipt, run, handoff, keeper)
+                && receiver_settlement::terminal_settled(&path, &receipt, run, handoff, keeper, end)
             {
                 let _ = fs::remove_file(&path);
             }
@@ -297,12 +289,14 @@ mod tests {
         for (status, code) in [("queued", 5), ("unknown", 1), ("running", 0)] {
             let v = json!({"run_id":"run-a","status":status});
             assert_eq!(
-                parse_launch(v.to_string().as_bytes(), Some(code)).unwrap(),
+                parse_launch(v.to_string().as_bytes(), Some(code), |_| false).unwrap(),
                 v
             );
         }
-        let refused =
-            parse_launch(br#"{"run_id":"run-a","status":"refused"}"#, Some(2)).unwrap_err();
+        let refused = parse_launch(br#"{"run_id":"run-a","status":"refused"}"#, Some(2), |_| {
+            false
+        })
+        .unwrap_err();
         assert!(refused.get_ref().unwrap().is::<DefinitiveRefusal>());
         for raw in [
             "not JSON",
@@ -312,7 +306,7 @@ mod tests {
             r#"{"run_id":"run-a","status":"failed","ended":2.0,"survivors":"unreadable"}"#,
             r#"{"run_id":"run-a","status":"failed","ended":2.0,"survivors":[42]}"#,
         ] {
-            let err = parse_launch(raw.as_bytes(), Some(2)).unwrap_err();
+            let err = parse_launch(raw.as_bytes(), Some(2), |_| false).unwrap_err();
             assert!(!err.get_ref().unwrap().is::<DefinitiveRefusal>(), "{raw}");
         }
     }
