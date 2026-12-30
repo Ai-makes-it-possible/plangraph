@@ -9,6 +9,8 @@ use serde_json::Value;
 mod execute;
 #[path = "ci_select_entry/inventory.rs"]
 mod inventory;
+#[path = "ci_select_entry/merge_batch_windows.rs"]
+mod merge_batch_windows;
 #[path = "ci_select_entry/page_inputs.rs"]
 mod page_inputs;
 #[path = "ci_select_entry/queue.rs"]

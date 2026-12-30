@@ -1,0 +1,1 @@
+- Added an isolated Rust fixture for batch Windows replay that captures the planner save and traps real Git state access before any write.

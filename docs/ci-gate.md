@@ -752,11 +752,11 @@ the file-size ratchet uses the current baseline.
 
 ## Changed-test replay for the legacy Python batch builder
 
-The Windows replay planner invokes `plangraph windows-ci-commands` through the
-batch runner. An unavailable CLI is reported as a batch refusal.
+The batch runner calls `plangraph windows-ci-commands` and refuses an unavailable CLI.
+The `ci_select_entry` fixture checks that a docs-only batch skips Windows without a PR and runs it with `ci-full`.
+It uses the checkout CLI, fakes transport, captures the full head and result at save time, and traps real state access before a write.
 
-For new work, use the [pull request and merge queue rules](../AGENTS.md#branches-and-landing).
-The receipt commands here describe the legacy builder.
+For new work, follow the [pull request and merge queue rules](../AGENTS.md#branches-and-landing). These receipt commands describe the legacy builder.
 
 `python3 tools/merge_batch.py build` requires five consistent observations of each applicable changed test in addition
 to the part's hosted Tests run and successful `ci-gate`. Use the declared parent head as a stacked part's comparison
