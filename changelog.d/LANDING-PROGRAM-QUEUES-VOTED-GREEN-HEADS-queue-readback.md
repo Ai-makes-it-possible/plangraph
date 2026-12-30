@@ -1,0 +1,1 @@
+- Bind batch enqueue to a local vote and handover for the exact writer, pull request and head, and require matching GitHub queue and merge-group proof before recording a landing.

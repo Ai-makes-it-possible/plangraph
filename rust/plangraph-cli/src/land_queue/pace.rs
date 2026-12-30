@@ -25,13 +25,7 @@ pub(super) const FEEDS: [&str; 5] = [
 
 /// Whether the merge run of one queued commit leaves room for another entry.
 fn placed(gh: &mut dyn Github, commit: &str) -> Result<bool, String> {
-    let endpoint = format!("actions/runs?head_sha={commit}&event=merge_group&per_page=100");
-    let runs = gh.pages(&endpoint, Some("workflow_runs"))?;
-    let Some(run) = runs
-        .iter()
-        .filter(|run| run["path"] == WORKFLOW && run["event"] == "merge_group")
-        .max_by_key(|run| run["id"].as_u64())
-    else {
+    let Some(run) = merge_run(gh, commit)? else {
         return Ok(false);
     };
     if run["status"] == "completed" {
@@ -40,6 +34,34 @@ fn placed(gh: &mut dyn Github, commit: &str) -> Result<bool, String> {
     let id = run["id"].as_u64().ok_or("a run without an id")?;
     let endpoint = format!("actions/runs/{id}/jobs?filter=latest&per_page=100");
     Ok(jobs_placed(&gh.pages(&endpoint, Some("jobs"))?))
+}
+
+/// The newest tests workflow run for this exact merge-group commit.
+pub(super) fn merge_run(gh: &mut dyn Github, commit: &str) -> Result<Option<Value>, String> {
+    let endpoint = format!("actions/runs?head_sha={commit}&event=merge_group&per_page=100");
+    let runs = gh.pages(&endpoint, Some("workflow_runs"))?;
+    let exact = |run: &Value| {
+        run["path"] == WORKFLOW && run["event"] == "merge_group" && run["head_sha"] == commit
+    };
+    let mut seen = BTreeSet::new();
+    runs.into_iter()
+        .filter(exact)
+        .try_fold(None, |winner: Option<Value>, run| {
+            let id = run["id"]
+                .as_u64()
+                .filter(|id| *id > 0 && seen.insert(*id))
+                .ok_or("invalid or repeated merge run id")?;
+            Ok(
+                if winner
+                    .as_ref()
+                    .is_some_and(|old| old["id"].as_u64() > Some(id))
+                {
+                    winner
+                } else {
+                    Some(run)
+                },
+            )
+        })
 }
 
 /// Every unfinished job runs, none of them feeds another, and fewer than ten are left.

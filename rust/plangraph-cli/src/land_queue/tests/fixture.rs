@@ -49,6 +49,7 @@ pub(in crate::land_queue) struct Fixture {
     /// The keeper's family table cannot be asked.
     pub python_broken: bool,
     pub admission: Admission,
+    pub before_admit: Option<Box<dyn FnOnce()>>,
     /// The arguments of every admission call.
     pub calls: Vec<Vec<String>>,
     /// The time of the next tick.
@@ -99,6 +100,7 @@ impl Fixture {
             keeper_away: false,
             python_broken: false,
             admission: Admission::Queues,
+            before_admit: None,
             calls: Vec::new(),
             now: 1_000,
             item_created: Some(0),
@@ -269,6 +271,7 @@ impl Fixture {
         };
         let mut forge = self.forge.clone();
         let (unknown, away, mut admission) = (self.unknown_main, self.keeper_away, self.admission);
+        let mut before_admit = self.before_admit.take();
         let calls = RefCell::new(Vec::new());
         let created = self.item_created;
         let mut main = || Answer {
@@ -298,6 +301,9 @@ impl Fixture {
                 &checkout,
                 &["cat-file", "-e", &format!("{base}^{{commit}}")],
             );
+            if let Some(change) = before_admit.take() {
+                change();
+            }
             match admission {
                 Admission::Refuses => Err("queue admission refused:\ndeploy_overdue: x".to_owned()),
                 Admission::DiesBefore => Err("gh api graphql: cut off".to_owned()),

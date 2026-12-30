@@ -32,6 +32,9 @@ ahead. A head is queued when none of these refusals holds; a pull request lists 
 | `queue-full` | It changes code and 3 code pull requests are already queued. A pull request of specifications and changelogs only is not capped. |
 | `pace` | It would be the third code entry and no queued merge run [leaves room](#order-and-pace). |
 | `queued-before` | An enqueue of this head may have reached GitHub and it is not in the queue. |
+| `handover` | The batch writer, vote, pull request or head cannot be bound to one current local handover. |
+| `merge-readback` | The batch queue entry or exact merge proof cannot be confirmed. |
+| `merge-run-red` | The newest tests workflow for the observed merge-group commit completed unsuccessfully. |
 | `deploy` | The deployment guard of [`queue-admit`](landing-train.md#queue-a-reviewed-pull-request) refuses the tip of `main`. It is asked only for a head without another refusal. |
 | `unreadable` | The commits, paths, reviews or checks of this one pull request cannot be read; the others go on. |
 
@@ -63,6 +66,22 @@ computer's run are no vote. A record of one part of a split review does not coun
 joined approval of the whole review does. The gate sentence of a part counts only with that
 approval and a `PASS` of the part. An ordinary approval records only the declared legs and
 does not vote by itself.
+
+## Batch handovers
+
+For an identified batch, the writer's current head, accepted vote and handover must bind
+the same run, repository, item roster, pull request and head. Each claimed seat must have
+a local completed review for that writer and head. The tick checks the voters against the
+actual writer families and rechecks the handover at the send hook. The existing CI and
+deployment rules still apply. Imported evidence waits for trusted origin import.
+
+A batch counts as queued when GitHub returns its exact head and queue entry. A send can
+be ambiguous, so the tick saves `sent` before sending and reads the queue again on the
+next tick. While that receipt remains, disappearance from the queue leaves the head
+waiting. In act mode an exact queue read stores the observed merge-group commit when
+GitHub has built one. A merged batch requires the same commit on the merged pull request
+and a successful completed tests workflow for that exact merge group. The controller
+publishes those observations in `landing-queue.json` for the writer run.
 
 ## Joined pull requests
 

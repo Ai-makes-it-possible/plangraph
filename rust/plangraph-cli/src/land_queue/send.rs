@@ -27,6 +27,7 @@ pub(super) fn send(
     unread: &mut Vec<String>,
 ) -> Outcome {
     let (number, head) = (candidate.number, candidate.head.as_str());
+    let named = candidate.handover.as_ref().ok().and_then(Option::as_ref);
     let receipts: &mut Receipts = &mut sources.receipts;
     let failed = |unread: &mut Vec<String>, error: String| {
         eprintln!("land-queue: unreadable queued-json: {error}");
@@ -54,8 +55,15 @@ pub(super) fn send(
     .map(str::to_owned)
     .to_vec();
     args.extend(ctx.act.then(|| "--apply".to_owned()));
-    let (mut sending, mut unwritten) = (false, None);
+    let (mut sending, mut unwritten, mut changed) = (false, None, false);
     let answer = (world.admit)(&args, &mut || {
+        if !ctx.act {
+            return Err("shadow admission cannot send".into());
+        }
+        if named.is_some_and(|named| !named.current(ctx)) {
+            changed = true;
+            return Err(super::handover::REFUSAL.into());
+        }
         if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
             unwritten = Some(error.clone());
             return Err(error);
@@ -64,6 +72,13 @@ pub(super) fn send(
         Ok(())
     });
     let mut stop = false;
+    if changed {
+        entry.refusals.push(super::handover::REFUSAL);
+        return Outcome {
+            counts: false,
+            stop,
+        };
+    }
     if let Some(error) = unwritten {
         // The hook refused: nothing was sent, and no later head can be recorded either.
         failed(unread, error);
@@ -73,6 +88,16 @@ pub(super) fn send(
         };
     }
     match answer {
+        Ok(_) if ctx.act && named.is_some() => {
+            // Confirm queue membership with a separate forge read.
+            if !sending {
+                if let Err(error) = receipts.set(number, head, ctx.now, Sent::Sent) {
+                    failed(unread, error);
+                    stop = true;
+                }
+            }
+            return Outcome { counts: true, stop };
+        }
         Ok(lines) => {
             for line in lines {
                 println!("{line}");

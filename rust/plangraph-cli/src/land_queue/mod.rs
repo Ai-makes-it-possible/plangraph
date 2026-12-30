@@ -7,6 +7,7 @@ mod checks;
 mod checks_tests;
 mod collect;
 mod git;
+mod handover;
 #[cfg(all(test, unix))]
 mod joined_tests;
 pub(crate) mod judge;
@@ -136,9 +137,20 @@ fn judge_all(
     let mut queued_code = collect::queued_code(&sources.queue, &candidates);
     let (mut stopped, mut third) = (false, None);
     for candidate in &candidates {
-        let in_queue = sources.queue.contains_key(&candidate.number);
-        let entry = match &candidate.facts {
-            Err(cause) => {
+        let listed_in_queue = sources.queue.contains_key(&candidate.number);
+        let mut in_queue = listed_in_queue && matches!(&candidate.handover, Ok(None));
+        let mut merge = None;
+        let entry = match (&candidate.facts, &candidate.handover) {
+            (_, &Err(reason)) => {
+                let mut refusals = judge::listed_refusals(&candidate.listed);
+                refusals.push(reason);
+                Entry {
+                    refusals,
+                    queued: false,
+                    detail: None,
+                }
+            }
+            (Err(cause), _) => {
                 let mut refusals = judge::listed_refusals(&candidate.listed);
                 refusals.push("unreadable");
                 Entry {
@@ -147,10 +159,11 @@ fn judge_all(
                     detail: Some(cause.clone()),
                 }
             }
-            Ok(facts) => {
+            (Ok(facts), Ok(named)) => {
                 let place = judge::Place {
-                    in_queue,
-                    sent_before: sources.receipts.sent(candidate.number, &candidate.head),
+                    in_queue: listed_in_queue,
+                    sent_before: sources.receipts.sent(candidate.number, &candidate.head)
+                        || named.as_ref().is_some_and(handover::Named::sent),
                     queued_code: queued_code.len()
                         - usize::from(queued_code.contains(&candidate.number)),
                 };
@@ -160,8 +173,36 @@ fn judge_all(
                     queued: false,
                     detail: None,
                 };
-                let behind_two = !in_queue && !facts.spec_only;
-                if entry.refusals.is_empty() && behind_two && place.queued_code == pace::ALWAYS {
+                if let Some(named) = named.as_ref().filter(|_| {
+                    entry
+                        .refusals
+                        .iter()
+                        .all(|reason| *reason == "queued-before")
+                }) {
+                    match named.observe(ctx, world.gh, &mut sources.receipts, true) {
+                        Ok(handover::Readback::Open) if !listed_in_queue => (),
+                        Ok(handover::Readback::Open) => entry.refusals.push("merge-readback"),
+                        Ok(handover::Readback::Queued) => {
+                            in_queue = true;
+                            entry.queued = ctx.act;
+                            entry.refusals.clear();
+                            if !facts.spec_only {
+                                queued_code.insert(candidate.number);
+                            }
+                        }
+                        Ok(handover::Readback::Merged(landing)) => {
+                            merge = Some(landing);
+                            entry.refusals.clear();
+                        }
+                        Err(reason) => entry.refusals.push(reason),
+                    }
+                }
+                let behind_two = !listed_in_queue && !in_queue && !facts.spec_only;
+                if entry.refusals.is_empty()
+                    && merge.is_none()
+                    && behind_two
+                    && place.queued_code == pace::ALWAYS
+                {
                     let room = *third.get_or_insert_with(|| {
                         let fits = pace::third_fits(world.gh, &sources.queue, &queued_code);
                         fits.unwrap_or_else(|error| {
@@ -176,11 +217,27 @@ fn judge_all(
                     }
                 }
                 // A queued head needs no send; the shadow still asks about it.
-                if entry.refusals.is_empty() && !(ctx.act && in_queue) && !stopped {
+                if entry.refusals.is_empty()
+                    && merge.is_none()
+                    && !entry.queued
+                    && !(ctx.act && listed_in_queue)
+                    && !stopped
+                {
                     let sent = send::send(ctx, world, &mut sources, candidate, &mut entry, unread);
                     stopped = sent.stop;
                     if sent.counts && !facts.spec_only {
                         queued_code.insert(candidate.number);
+                    }
+                    if let Some(named) = named.as_ref().filter(|_| ctx.act && sent.counts) {
+                        match named.observe(ctx, world.gh, &mut sources.receipts, true) {
+                            Ok(handover::Readback::Queued) => {
+                                in_queue = true;
+                                entry.queued = true;
+                            }
+                            Ok(handover::Readback::Merged(landing)) => merge = Some(landing),
+                            Ok(handover::Readback::Open) => entry.refusals.push("merge-readback"),
+                            Err(reason) => entry.refusals.push(reason),
+                        }
                     }
                 }
                 entry
@@ -191,8 +248,18 @@ fn judge_all(
         if let Some(detail) = entry.detail {
             row["detail"] = json!(public(&detail, ctx.home));
         }
+        if let Some(landing) = merge {
+            handover::report_merge(&mut row, landing);
+        }
         rows.push(row);
     }
+    handover::reconcile_closed(
+        ctx,
+        world.gh,
+        &sources.records.claims,
+        &mut sources.receipts,
+        rows,
+    );
     if let Err(error) = sources.checks.save() {
         eprintln!("land-queue: checks.json not written: {error}");
     }
@@ -269,9 +336,13 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         return Ok(0);
     };
     for row in record["pulls"].as_array().into_iter().flatten() {
+        if let Some(commit) = row["merge_commit"].as_str() {
+            println!("#{} merged {commit}", row["pr"]);
+            continue;
+        }
         let state = match (row["queued"] == true, ctx.act) {
-            _ if row["in_queue"] == true => "in queue",
             (true, true) => "queued",
+            _ if row["in_queue"] == true => "in queue",
             (true, false) => "would queue",
             (false, _) => "waits",
         };
