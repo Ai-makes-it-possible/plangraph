@@ -13,6 +13,13 @@ path shows `already merged SHA`. Show and ready data include the displayed
 commit's subject and changed paths. Verified delivery contributes to the ready
 merged count. Open PRs and stale premises can still block a claim.
 
+The closing pass reuses complete first-parent diffs by repository and full
+landing commit ID. A failed or partial read is retried on a later pass.
+The Git adapter keeps up to 256 entries and 16 MiB of accounted data across
+repositories, evicting the least recently used entries first. Each pass checks
+reachability, contributions and reverts against its pinned history and applies
+the current plain-merge settings.
+
 ## Plain merges without a pull request
 
 A peer project can let its plain merges land items. See
