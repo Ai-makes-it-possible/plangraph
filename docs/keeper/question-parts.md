@@ -38,6 +38,14 @@ A refusal names every missing part and shows one complete example. The git looku
 share eight seconds; when they run out, the refusal says to send the request again. An edit is
 refused with `conflict` when the question changed while its references were looked up.
 
+### Batch rehomes
+
+An unqualified reference uses the project of the item the Store resolves for the edit. A
+successful rehome makes the destination the project for later edits, even when an earlier create
+of the destination key was refused. An occupied destination leaves the question in its source
+project. Git lookups for the reachable projects run before the Store takes the write lock.
+An operation refusal still rolls back the batch.
+
 ## Old questions
 
 An item that exists stays as it is. It must meet the rule when an edit changes the text of its
