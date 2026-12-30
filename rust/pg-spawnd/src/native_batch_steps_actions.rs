@@ -1,6 +1,8 @@
 //! Adapt the native writer and review seat to the saved batch runner.
 #[path = "native_batch_steps_replay.rs"]
 mod replay;
+#[path = "native_batch_vote.rs"]
+mod vote;
 
 use super::{
     batch_services::Services,
@@ -13,12 +15,8 @@ use pg_spawnd::{
     step_runner::StepActions,
     step_runner_shell::{CommandRunner, ShellConfig, ShellSteps},
 };
-use pg_worker_core::{
-    batch_steps::{
-        BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree,
-        Write,
-    },
-    run::record::valid_run_id,
+use pg_worker_core::batch_steps::{
+    BatchSteps, CiClass, Claim, FastChecks, Fix, Push, Review, TrainJoin, Verdict, Worktree, Write,
 };
 use serde_json::{json, Value};
 use std::{
@@ -372,47 +370,7 @@ impl StepActions for Actions {
     /// Save the exact-head verdict and its milestone together.
     fn review(&mut self, head: &str, stamp: &str) -> Result<Review, String> {
         self.renew()?;
-        self.clean_head(Some(head))?;
-        self.stamp(head, Some(stamp))?;
-        let run = self.review_run(head, stamp)?;
-        let id = run["run_id"]
-            .as_str()
-            .filter(|id| valid_run_id(id))
-            .ok_or("native review did not return a run receipt")?
-            .to_owned();
-        if run["head"] != head {
-            return Err("native review returned another head".into());
-        }
-        let verdict = match run["verdict"].as_str() {
-            Some("ACCEPT") => Verdict::Accept,
-            Some("REQUEST_CHANGES")
-                if run["text"]
-                    .as_str()
-                    .is_some_and(|text| !text.trim().is_empty()) =>
-            {
-                Verdict::RequestChanges
-            }
-            _ => return Err("native reviewer did not provide an exact, actionable verdict".into()),
-        };
-        self.record["batch_review_receipts"][&id] = run.clone();
-        if matches!(verdict, Verdict::RequestChanges) {
-            let text = run["text"].as_str().ok_or("missing review findings")?;
-            native_writer::rounds::observe(
-                &mut self.host,
-                &mut self.record,
-                head,
-                "review_finding",
-                native_writer::high_med(text),
-                text,
-            )?;
-        }
-        self.save_review(run, verdict);
-        stage::reached(&mut self.record, stage::Reached::Reviewed, head);
-        self.host.save(&self.record)?;
-        Ok(Review {
-            verdict,
-            review: id,
-        })
+        self.review_claimed(head, stamp)
     }
 
     fn fix(&mut self, head: &str, session: &str, review: &str) -> Result<Fix, String> {
