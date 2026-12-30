@@ -4,7 +4,7 @@ use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KIN
 use pg_worker_core::{host_command, run::record::valid_item_key};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     process::Command,
     time::{Duration, Instant},
 };
@@ -317,7 +317,7 @@ pub(in super::super) fn check_edit<'py>(
     Ok(true)
 }
 
-/// Add the references the writer will open for the question `row`.
+/// Collect the references a question can name from this key.
 fn want(wanted: &mut BTreeSet<Reference>, key: &str, row: &Value) {
     wanted.extend(question_rules::references(
         key.split(':').next().unwrap_or_default(),
@@ -326,16 +326,103 @@ fn want(wanted: &mut BTreeSet<Reference>, key: &str, row: &Value) {
     ));
 }
 
-/// Read the references a batch names outside the graph before it takes the writer. Its rows are
-/// followed from operation to operation, so each question is read as the writer will judge it.
+/// Keep the row fields that determine which references an edit can name.
+fn question_fields(row: &Value) -> Value {
+    json!({"kind": row["kind"], "description": row["description"], "choices": row["choices"]})
+}
+
+/// Possible drafts at one key, with stored occupancy checked on first use.
+#[derive(Default)]
+struct RowsAtKey {
+    stored: Option<bool>,
+    drafts: HashSet<Value>,
+}
+
+/// The candidate rows and alias destinations produced by earlier batch operations.
+#[derive(Default)]
+struct BatchRows {
+    rows: BTreeMap<String, RowsAtKey>,
+    locations: BTreeMap<String, BTreeSet<String>>,
+}
+
+impl BatchRows {
+    /// Read the stored row once, alongside any drafts supplied by the batch.
+    fn at<'py>(
+        &mut self,
+        py: &'py Python,
+        store: &Object<'py>,
+        key: &str,
+    ) -> Result<&mut RowsAtKey> {
+        let candidates = self.rows.entry(key.to_owned()).or_default();
+        if candidates.stored.is_none() {
+            let row = super::super::spec_prerequisites::item(py, store, key)?;
+            let stored = !row.is_null();
+            candidates.stored = Some(stored);
+            if stored {
+                candidates.drafts.insert(question_fields(&row));
+            }
+        }
+        Ok(candidates)
+    }
+
+    /// Add a possible move while keeping the source drafts available if the Store refuses it.
+    fn rehome<'py>(
+        &mut self,
+        py: &'py Python,
+        store: &Object<'py>,
+        locations: &BTreeSet<String>,
+        destination: String,
+    ) -> Result<()> {
+        // Stored rows and aliases keep their keys occupied. Earlier batch creates can roll back.
+        if super::super::spec_prerequisites::resolve(py, store, &destination)? != destination
+            || self.at(py, store, &destination)?.stored == Some(true)
+        {
+            return Ok(());
+        }
+        let mut sources = BTreeSet::new();
+        let mut moved = HashSet::new();
+        for key in locations {
+            if key == &destination {
+                continue;
+            }
+            let drafts = &self.at(py, store, key)?.drafts;
+            if !drafts.is_empty() {
+                sources.insert(key.clone());
+                moved.extend(drafts.iter().cloned());
+            }
+        }
+        if sources.is_empty() {
+            return Ok(());
+        }
+        for possible in self.locations.values_mut() {
+            if !possible.is_disjoint(&sources) {
+                possible.insert(destination.clone());
+            }
+        }
+        for source in sources {
+            self.locations
+                .entry(source.clone())
+                .or_insert_with(|| BTreeSet::from([source]))
+                .insert(destination.clone());
+        }
+        self.rows
+            .entry(destination)
+            .or_default()
+            .drafts
+            .extend(moved);
+        Ok(())
+    }
+}
+
+/// Read external references in the possible project scopes before the batch takes the writer.
+/// The edit selects observations using the key that the Store resolves inside the batch.
 pub(in super::super) fn observe<'py>(
     py: &'py Python,
     store: &Object<'py>,
     ops: &[Value],
 ) -> Result<Observed> {
     let mut wanted = BTreeSet::new();
-    let mut rows = BTreeMap::<String, Value>::new();
-    let mut renamed = BTreeMap::<String, String>::new();
+    let mut batch = BatchRows::default();
     for op in ops {
         let kind = op["op"].as_str().unwrap_or_default();
         if kind == "create" {
@@ -348,7 +435,12 @@ pub(in super::super) fn observe<'py>(
                 if covers(row) {
                     want(&mut wanted, &key, row);
                 }
-                rows.insert(key, row.clone());
+                batch
+                    .rows
+                    .entry(key)
+                    .or_default()
+                    .drafts
+                    .insert(question_fields(row));
             }
             continue;
         }
@@ -360,51 +452,46 @@ pub(in super::super) fn observe<'py>(
         let Some(key) = op["key"].as_str() else {
             continue;
         };
-        let mut key = super::super::spec_prerequisites::resolve(py, store, key)?;
-        if let Some(to) = renamed.get(&key) {
-            key.clone_from(to);
-        }
-        let mut row = match rows.get(&key) {
-            Some(row) => row.clone(),
-            None => super::super::spec_prerequisites::item(py, store, &key)?,
-        };
-        if row.is_null() {
-            continue; // The writer refuses an unknown key.
-        }
-        match kind {
-            "set_kind" => row["kind"] = op["kind"].clone(),
-            "rehome" => {
-                let (Some(project), Some((_, id))) =
-                    (op["new_project"].as_str(), key.split_once(':'))
-                else {
-                    continue;
-                };
-                let new = format!("{project}:{id}");
-                // The Store refuses a move onto a key in use, so the row stays where it is.
-                if rows.contains_key(&new)
-                    || super::super::spec_prerequisites::resolve(py, store, &new)? != new
-                    || !super::super::spec_prerequisites::item(py, store, &new)?.is_null()
-                {
-                    continue;
-                }
-                for to in renamed.values_mut().filter(|to| **to == key) {
-                    to.clone_from(&new);
-                }
-                renamed.insert(key.clone(), new.clone());
-                key = new;
+        let key = super::super::spec_prerequisites::resolve(py, store, key)?;
+        let locations = batch
+            .locations
+            .get(&key)
+            .cloned()
+            .unwrap_or_else(|| BTreeSet::from([key.clone()]));
+        if kind == "rehome" {
+            if let (Some(project), Some((_, id))) =
+                (op["new_project"].as_str(), key.split_once(':'))
+            {
+                batch.rehome(py, store, &locations, format!("{project}:{id}"))?;
             }
-            _ => {
-                for name in DECIDING {
-                    if let Some(value) = fields.get(name) {
-                        row[name] = value.clone();
+            continue;
+        }
+        let ambiguous = locations.len() > 1;
+        for key in locations {
+            let drafts = &mut batch.at(py, store, &key)?.drafts;
+            let mut updated = HashSet::with_capacity(drafts.len());
+            for mut row in drafts.iter().cloned() {
+                if kind == "set_kind" {
+                    row["kind"] = op["kind"].clone();
+                } else {
+                    for name in ["description", "choices"] {
+                        if let Some(value) = fields.get(name) {
+                            row[name] = value.clone();
+                        }
+                    }
+                    if covers(&row) {
+                        want(&mut wanted, &key, &row);
                     }
                 }
-                if covers(&row) {
-                    want(&mut wanted, &key, &row);
-                }
+                updated.insert(row);
+            }
+            if ambiguous {
+                // This key may keep its previous draft when the operation resolves elsewhere.
+                drafts.extend(updated);
+            } else {
+                *drafts = updated;
             }
         }
-        rows.insert(key, row);
     }
     let deadline = Instant::now() + LOOKUP_BUDGET;
     let mut observed = Observed::new();
