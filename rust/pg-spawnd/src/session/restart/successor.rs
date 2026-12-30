@@ -2,62 +2,16 @@
 //! handoff and card; this starts the role from them directly, proves the start and
 //! alerts once when it cannot. The watchdog stays the safety net behind it.
 
-use super::lifecycle::{
-    claim_stamp, in_role, launch_spec, lock_role, other_live, own_role, read_json, role_stopped,
-    session_id, sha256_of, spec_host_is_local, start_role, started_at, stop_verified, Ctx, Host,
-    LockError,
+use super::{
+    card,
+    lifecycle::{
+        claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped,
+        session_id, sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError,
+    },
+    ready::{Binding, Check, Guard, Pair},
 };
-use super::newer::older;
-use crate::record_file::open_record;
 use serde_json::Value;
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-    time::{Duration, SystemTime, UNIX_EPOCH},
-};
-
-/// Distinguish absent evidence from unreadable evidence, including dangling links.
-fn optional_file(path: &Path) -> Option<Option<fs::File>> {
-    match open_record(path) {
-        Ok(file) => Some(Some(file)),
-        Err(err) if err.kind() == ErrorKind::NotFound => Some(None),
-        _ => None,
-    }
-}
-
-/// A lease may extend to an hour. All copies of the peer's transcript must be quiet.
-fn peer_idle(config: &Path, guard: &Path, id: &str) -> Option<()> {
-    let now = SystemTime::now();
-    if !crate::session::request::valid_id(id) {
-        return None;
-    }
-    if let Some(file) = optional_file(&guard.join(format!("{id}.attended.json")))? {
-        let modified = file.metadata().ok()?.modified().ok()?;
-        let issued = modified.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
-        let now = now.duration_since(UNIX_EPOCH).ok()?.as_secs_f64();
-        let until = serde_json::from_reader::<_, Value>(file).ok()?["until"].as_f64()?;
-        if until > now || !(issued..=issued + 3600.0).contains(&until) {
-            return None;
-        }
-    }
-    let transcript = format!("{id}.jsonl");
-    let quiet_since = now.checked_sub(Duration::from_secs(1800))?;
-    let mut found = false;
-    for entry in fs::read_dir(config.join("projects")).ok()? {
-        let entry = entry.ok()?;
-        if entry.file_type().ok()?.is_file() {
-            continue;
-        }
-        if let Some(file) = optional_file(&entry.path().join(&transcript))? {
-            if file.metadata().ok()?.modified().ok()? >= quiet_since {
-                return None;
-            }
-            found = true;
-        }
-    }
-    found.then_some(())
-}
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Eq, PartialEq)]
 pub enum Outcome {
@@ -102,22 +56,6 @@ pub fn verified_handoff(marker: &Value) -> Result<PathBuf, String> {
     Err(problems.join("; "))
 }
 
-/// Pin the verified card path and both hashes for the deferred session command.
-fn ready_card(marker: &Value) -> Option<String> {
-    let cwd = Path::new(marker["cwd"].as_str()?);
-    let card = marker["card_sha256"].as_str()?;
-    let handoff = marker["handoff_sha256"].as_str()?;
-    let path = ["card_snapshot", "card"]
-        .into_iter()
-        .filter_map(|key| resolved(cwd, &marker[key]))
-        .find(|path| sha256_of(path).as_deref() == Some(card))?;
-    Some(format!(
-        "{}{card}:{handoff}:{}",
-        super::card::READY_CARD,
-        path.display()
-    ))
-}
-
 /// Run a verified ready handover under the role lock.
 pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     let Some(marker) = read_json(marker_path) else {
@@ -135,61 +73,58 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     };
     let role = own_role(&ctx.state, own);
     let spec = launch_spec(&ctx.state, &role);
-    let ready_at = marker["ts"].as_f64().unwrap_or_default();
-    let local = |spec: &Value| spec_host_is_local(spec, &ctx.host);
-    let config = ctx
-        .ready_config
-        .as_deref()
-        .filter(|_| marker["v"] == 2 && ready_at > 0.0 && ready_at <= host.now())
-        .filter(|_| spec.as_ref().is_some_and(local));
-    let handoff = config.map(|_| verified_handoff(&marker));
-    let bound = handoff
-        .as_ref()
-        .filter(|result| result.is_ok())
-        .and_then(|_| ready_card(&marker));
-    let guard = super::card::attendance_dir(&std::env::home_dir().unwrap_or_default());
-    let mut admitted = Vec::new();
-    let blocker = |id: &str| format!("live session {id} of {role}");
-    let mut check_peers = |rows: &[Value], report| {
-        let Some(config) = config.filter(|_| bound.is_some()) else {
-            return other_live(host, rows, &ctx.state, &role, sid)
-                .map(session_id)
-                .map_or(Ok(()), |id| Err(blocker(id)));
-        };
-        let outgoing = rows.iter().find(|r| session_id(r) == sid);
-        let current = launch_spec(&ctx.state, &role);
-        let record = current.as_ref().and_then(|s| s["session_id"].as_str());
-        let eligible = current.as_ref().is_some_and(local);
-        for row in rows {
-            let peer = session_id(row);
-            // Remember admitted peers across renames and pending launch records.
-            let known = admitted.iter().any(|id| id == peer);
-            if peer == sid || !(known || in_role(row, &role, record)) || !host.live(row) {
-                continue;
-            }
-            if !eligible
-                || !outgoing.is_some_and(|own| older(row, own, &role, None))
-                || started_at(row) >= ready_at * 1000.0
-                || !local(row)
-                || row["status"] != "idle"
-                || matches!(row["state"].as_str(), Some("working" | "blocked"))
-                || peer_idle(config, &guard, peer).is_none()
-            {
-                return Err(blocker(peer));
-            }
-            if !known {
-                admitted.push(peer.to_owned());
-            }
-            if report {
-                println!("ready successor {role}: left idle session {peer} running");
+    let config = ctx.ready_config.as_deref().filter(|_| {
+        marker["v"] == 2
+            && spec
+                .as_ref()
+                .is_some_and(|s| spec_host_is_local(s, &ctx.host))
+    });
+    let ready = config.map(|config| {
+        let pair = Pair::select(&marker, &role)?;
+        let guard = Guard::new(sid, marker["ts"].as_f64().unwrap_or_default(), host.now())?;
+        Ok::<_, String>((config, pair, guard))
+    });
+    let guard_dir = card::attendance_dir(&std::env::home_dir().unwrap_or_default());
+    let legacy_peer = |rows: &[Value]| {
+        other_live(host, rows, &ctx.state, &role, sid)
+            .map(session_id)
+            .map_or(Ok(()), |id| Err(format!("live session {id} of {role}")))
+    };
+    let mut ready = match ready.transpose() {
+        Ok(ready) => ready.map(|(config, pair, guard)| {
+            (
+                Check {
+                    host,
+                    state: &ctx.state,
+                    config,
+                    attendance: &guard_dir,
+                    local: &ctx.host,
+                    role: &role,
+                },
+                pair,
+                guard,
+            )
+        }),
+        Err(reason) => {
+            return match legacy_peer(&rows) {
+                Ok(()) => fail(host, &role, reason),
+                Err(blocker) => Outcome::Skipped(format!("{blocker}; {reason}")),
             }
         }
-        Ok(())
     };
-    if let Err(why) = check_peers(&rows, false) {
+    let check_peers =
+        |ready: &mut Option<(Check<'_>, Pair, Guard)>, rows: &[Value]| match ready.as_mut() {
+            Some((check, _, guard)) => guard.check(check, rows).map(|_| ()),
+            None => legacy_peer(rows),
+        };
+    if let Err(why) = check_peers(&mut ready, &rows) {
         return Outcome::Skipped(why);
     }
-    let handoff = match handoff.unwrap_or_else(|| verified_handoff(&marker)) {
+    let handoff = match &ready {
+        Some((_, pair, _)) => Ok(pair.handoff.clone()),
+        None => verified_handoff(&marker),
+    };
+    let handoff = match handoff {
         Ok(path) => path,
         Err(why) => {
             return fail(
@@ -223,7 +158,7 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     // Under the lock the roster is read again: a launcher that held it before may have started one.
     match host.roster() {
         Ok(rows) => {
-            if let Err(why) = check_peers(&rows, false) {
+            if let Err(why) = check_peers(&mut ready, &rows) {
                 return Outcome::Skipped(why);
             }
         }
@@ -232,21 +167,45 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
+    let frozen = match &ready {
+        Some((_, pair, _)) => match pair.freeze(&ctx.state, &role) {
+            Ok(frozen) => Some(frozen),
+            Err(reason) => return fail(host, &role, reason),
+        },
+        None => None,
+    };
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);
     }
-    let admit = |argv: &mut Vec<String>| {
-        if let Some(card) = &bound {
-            let rows = host
-                .roster()
-                .map_err(|e| format!("agents roster unreadable: {e}"))?;
-            check_peers(&rows, true)?;
-            argv.extend(["--card".into(), card.clone()]);
-        }
-        Ok(())
+    let handoff = frozen
+        .as_ref()
+        .map_or(handoff.as_path(), |(pair, _)| &pair.handoff);
+    let mut attempted = false;
+    let mut admit = |argv: &mut Vec<String>, before: &[String]| {
+        let (check, _, guard) = ready.as_mut().expect("ready guard");
+        guard.remember(before);
+        let rows = host
+            .roster()
+            .map_err(|e| format!("agents roster unreadable: {e}"))?;
+        let proof = guard.check(check, &rows)?;
+        let binding = Binding {
+            pair: frozen.as_ref().expect("verified pair").0.clone(),
+            guard: guard.clone(),
+        };
+        let locator = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
+        argv.extend(["--card".into(), format!("{}{locator}", card::READY_CARD)]);
+        attempted = true;
+        Ok(proof.live)
     };
-    match start_role(host, ctx, &role, &spec, &handoff, admit) {
-        Ok(id) => {
+    let check = frozen
+        .as_ref()
+        .map(|_| &mut admit as &mut super::lifecycle::Admit<'_>);
+    let result = start_role(host, ctx, &role, &spec, handoff, check);
+    let outcome = match result {
+        Ok(started) => {
+            for peer in started.peers {
+                println!("ready successor {role}: left idle session {peer} running");
+            }
             // The ready session has handed the role over; the watchdog stops it too, but a
             // session that stays live (an interactive one) is reported.
             if !stop_verified(host, sid) {
@@ -254,14 +213,21 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
                     "ready successor {role}: session {sid} is still live after the stop"
                 ));
             }
-            Outcome::Started(id)
+            Outcome::Started(started.id)
         }
         Err(reason) => fail(
             host,
             &role,
             format!("successor not started from {}: {reason}", handoff.display()),
         ),
+    };
+    // A launcher with an unconfirmed response may already be reading the pair.
+    if attempted {
+        if let Some((_, dir)) = frozen {
+            let _ = dir.keep();
+        }
     }
+    outcome
 }
 
 fn fail(host: &dyn Host, who: &str, reason: String) -> Outcome {

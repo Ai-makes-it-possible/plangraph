@@ -1,12 +1,15 @@
 //! The one launch of a role from a handoff and the proof that it ran, with its single retry.
 
-use super::super::prompt;
+use super::super::{
+    prompt,
+    ready::{PeerProof, PEERS_LINE, REFUSED_LINE},
+};
 use super::{
     in_role, launch_spec, read_json, release_stamp, session_id, stop, write_json, Ctx, Host,
     STARTED,
 };
 use serde_json::{json, Value};
-use std::{fs, path::Path};
+use std::{fs, io::Write, path::Path};
 
 /// Looks of the retry guard at the roster after a failed launch, and the wait between them.
 const GUARD_LOOKS: usize = 3;
@@ -27,30 +30,58 @@ fn launch_error(message: &str, argv: &[String], stderr: &str) -> String {
     }
 }
 
-/// Starts the role from `handoff` through the session launcher and returns the new session id.
-/// The launcher gets the handoff by `--handoff`, so its snapshot pair is found whatever session
-/// the launch record names. A `minimal` launch drops the record's prompt body.
-pub fn launch(
+pub(in crate::session::restart) type Admit<'a> =
+    dyn FnMut(&mut Vec<String>, &[String]) -> Result<Vec<String>, String> + 'a;
+
+pub(in crate::session::restart) struct Started {
+    pub(in crate::session::restart) id: String,
+    pub(in crate::session::restart) peers: Vec<String>,
+}
+
+struct Attempt {
+    result: Result<String, String>,
+    proof: Option<PeerProof>,
+}
+
+enum LaunchError {
+    Refused(String),
+    Failed(String),
+}
+
+impl From<String> for LaunchError {
+    fn from(error: String) -> Self {
+        Self::Failed(error)
+    }
+}
+
+/// Stage a guarded prompt until the child confirms admission.
+fn attempt(
     host: &dyn Host,
     ctx: &Ctx,
     role: &str,
     spec: &Value,
     handoff: &Path,
     minimal: bool,
-    admit: impl FnOnce(&mut Vec<String>) -> Result<(), String>,
-) -> Result<String, String> {
+    admit: Option<impl FnOnce(&mut Vec<String>) -> Result<(), String>>,
+) -> Result<Attempt, LaunchError> {
     let restart = ctx.state.join("launch").join(format!("{role}.restart.md"));
     let original = match &spec["prompt_file"] {
         _ if minimal => None,
         Value::Null => None,
         Value::String(path) => Some(Path::new(path)),
-        _ => return Err("restart prompt: original_unreadable: prompt_file is no path".into()),
+        _ => {
+            return Err(
+                "restart prompt: original_unreadable: prompt_file is no path"
+                    .to_owned()
+                    .into(),
+            )
+        }
     };
     let rendered = prompt::render(role, handoff, original)
         .map_err(|error| format!("restart prompt: {error}"))?;
-    prompt::publish(&restart, &rendered).map_err(|e| format!("restart record unwritable: {e}"))?;
     let cwd = spec["cwd"].as_str().unwrap_or("/");
     let mut argv = ctx.launcher.clone();
+    let prompt_index = argv.len() + 4;
     argv.extend([
         role.to_owned(),
         cwd.to_owned(),
@@ -66,15 +97,49 @@ pub fn launch(
             argv.extend([flag.to_owned(), value.to_owned()]);
         }
     }
-    admit(&mut argv)?;
+    let unwritable = |error| format!("restart record unwritable: {error}");
+    let staged = if let Some(admit) = admit {
+        admit(&mut argv).map_err(LaunchError::Refused)?;
+        let mut staged = tempfile::NamedTempFile::new_in(restart.parent().expect("restart parent"))
+            .map_err(unwritable)?;
+        staged.write_all(rendered.as_bytes()).map_err(unwritable)?;
+        argv[prompt_index] = staged.path().display().to_string();
+        Some(staged)
+    } else {
+        prompt::publish(&restart, &rendered).map_err(unwritable)?;
+        None
+    };
     let (code, stdout, stderr) = host
         .run_captured(&argv)
         .map_err(|e| launch_error(&format!("launch failed: {e}"), &argv, ""))?;
+    let proof = if staged.is_some() {
+        let line = stdout.lines().next().unwrap_or_default();
+        if let Some(reason) = line.strip_prefix(REFUSED_LINE) {
+            return Err(LaunchError::Refused(reason.into()));
+        }
+        let proof = line
+            .strip_prefix(PEERS_LINE)
+            .map(serde_json::from_str::<PeerProof>)
+            .transpose()
+            .map_err(|e| format!("invalid ready launch receipt: {e}"))?;
+        if proof.is_some() {
+            if let Err(error) = prompt::publish(&restart, &rendered) {
+                host.alert(&unwritable(error));
+            }
+        } else if code == 0 {
+            return Err("launch output has no ready admission receipt"
+                .to_owned()
+                .into());
+        }
+        proof
+    } else {
+        None
+    };
     let id = STARTED
         .captures_iter(&stdout)
         .last()
         .map(|m| m[1].to_owned());
-    match (code, id) {
+    let result = match (code, id) {
         (0, Some(id)) => Ok(id),
         (0, None) => Err(launch_error(
             "launch output has no started session id",
@@ -86,7 +151,33 @@ pub fn launch(
             &argv,
             &stderr,
         )),
-    }
+    };
+    Ok(Attempt { result, proof })
+}
+
+/// Launch a role from a handoff without a direct ready guard.
+#[cfg(test)]
+pub(in crate::session::restart) fn launch(
+    host: &dyn Host,
+    ctx: &Ctx,
+    role: &str,
+    spec: &Value,
+    handoff: &Path,
+    minimal: bool,
+) -> Result<String, String> {
+    attempt(
+        host,
+        ctx,
+        role,
+        spec,
+        handoff,
+        minimal,
+        None::<fn(&mut Vec<String>) -> _>,
+    )
+    .map_err(|error| match error {
+        LaunchError::Refused(reason) | LaunchError::Failed(reason) => reason,
+    })?
+    .result
 }
 
 /// Waits until the session has an assistant turn and a live agents row; false at the deadline.
@@ -127,14 +218,14 @@ fn promote_pending(state: &Path, role: &str, id: &str) {
 
 /// Starts the role and proves it ran; a start that is not proven in time is stopped
 /// and retried once. Returns the proven session id, or why none was.
-pub fn start_role(
+pub(in crate::session::restart) fn start_role(
     host: &dyn Host,
     ctx: &Ctx,
     role: &str,
     spec: &Value,
     handoff: &Path,
-    mut admit: impl FnMut(&mut Vec<String>) -> Result<(), String>,
-) -> Result<String, String> {
+    mut admit: Option<&mut Admit<'_>>,
+) -> Result<Started, String> {
     let mut last = String::new();
     // Sessions of the role live before the first launch; any other id that shows up later
     // is a start of this call, whatever its timestamp.
@@ -147,31 +238,54 @@ pub fn start_role(
             .map(|r| session_id(r).to_owned())
             .collect()
     };
-    let before = match host.roster() {
-        Ok(rows) => live_ids(&rows, record(ctx).as_deref()),
-        Err(_) => Vec::new(),
+    let mut before = if admit.is_none() {
+        host.roster().map_or_else(
+            |_| Vec::new(),
+            |rows| live_ids(&rows, record(ctx).as_deref()),
+        )
+    } else {
+        Vec::new()
     };
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
-    for attempt in 0..2 {
-        let mut refused = false;
-        let check = |argv: &mut Vec<String>| admit(argv).inspect_err(|_| refused = true);
-        match launch(host, ctx, role, spec, handoff, minimal, check) {
+    for try_number in 0..2 {
+        let check = admit.as_mut().map(|admit| {
+            |argv: &mut Vec<String>| {
+                let baseline = admit(argv, &before)?;
+                if try_number == 0 {
+                    before = baseline;
+                }
+                Ok(())
+            }
+        });
+        let (result, peers) = match attempt(host, ctx, role, spec, handoff, minimal, check) {
+            Ok(Attempt { result, proof }) => {
+                let peers = proof.map_or_else(Vec::new, |proof| {
+                    if try_number == 0 {
+                        before = proof.live;
+                    }
+                    proof.idle
+                });
+                (result, peers)
+            }
+            Err(LaunchError::Refused(error)) => {
+                release_stamp(&ctx.state, role);
+                return Err(error);
+            }
+            Err(LaunchError::Failed(error)) => (Err(error), Vec::new()),
+        };
+        match result {
             Ok(id) if confirm(host, ctx, &id) => {
                 promote_pending(&ctx.state, role, &id);
-                return Ok(id);
+                return Ok(Started { id, peers });
             }
             Ok(id) => {
                 last = format!(
                     "session {id} showed no assistant turn and live row in {} s",
                     ctx.confirm_s
                 );
-                // An unproven start must not stay beside its retry: one live session per role.
+                // An unproven start must not stay beside its retry.
                 stop(host, &id);
-            }
-            Err(error) if refused => {
-                release_stamp(&ctx.state, role);
-                return Err(error);
             }
             Err(error) => {
                 minimal = error.starts_with("launcher exit");
@@ -181,7 +295,7 @@ pub fn start_role(
         // A launch that failed may still have started a session (a timed-out launcher, an
         // output without an id, a row not yet listed): look again for a short while and retry
         // only when no session of the role beyond those from before appeared.
-        if attempt == 0 {
+        if try_number == 0 {
             for look in 0..GUARD_LOOKS {
                 match host.roster() {
                     Ok(rows) => {

@@ -6,6 +6,7 @@ use super::{
     policy::Admission,
     process, remote,
     request::{Request, ResumeIdentity},
+    restart::ready::{PEERS_LINE, REFUSED_LINE},
     resume_contract, settings, storage,
 };
 use pg_session_resume::agent::claude_fleet_disallowed_tools;
@@ -279,7 +280,8 @@ pub(super) fn local(
     if let Some(pin) = &pin {
         pin.revalidate()?;
     }
-    let output = Command::new(argv[0])
+    let mut command = Command::new(argv[0]);
+    command
         .args(&argv[1..])
         .stdin(Stdio::inherit())
         .current_dir(&args.cwd)
@@ -288,8 +290,31 @@ pub(super) fn local(
         .env("FLEET_SESSION_NAME", &args.role)
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
-        .env_remove("FLEET_DEFER_RECORD")
-        .output();
+        .env_remove("FLEET_DEFER_RECORD");
+    let ready = request
+        .restart
+        .as_ref()
+        .and_then(|restart| restart.ready.as_ref());
+    let peers = match ready
+        .map(|guard| guard.recheck(paths, &args.role))
+        .transpose()
+    {
+        Ok(peers) => peers,
+        Err(reason) => {
+            lifecycle.finish("failed", 2, Some("ready_peer_refused"))?;
+            log("refused", Some(&name));
+            writeln!(out, "{REFUSED_LINE}{reason}")?;
+            return Ok(2);
+        }
+    };
+    let output = command.output();
+    // A writer may be running after a successful launch, even if writing the receipt fails.
+    if output.as_ref().is_ok_and(|output| output.status.success()) {
+        claims.started();
+    }
+    if let Some(peers) = peers {
+        writeln!(out, "{PEERS_LINE}{}", json!(peers))?;
+    }
     let output = match output {
         Ok(output) => output,
         Err(_) => {
@@ -301,11 +326,6 @@ pub(super) fn local(
     };
     let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
     let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
-    // A writer may be running after a successful launch, even if the output below fails:
-    // only an acknowledged stop releases its claims.
-    if output.status.success() {
-        claims.started();
-    }
     write!(out, "{stdout}")?;
     io::stderr().write_all(stderr.as_bytes())?;
     if !output.status.success() {

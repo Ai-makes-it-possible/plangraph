@@ -36,6 +36,12 @@ pub(super) struct Machine {
 }
 
 impl Machine {
+    /// Use the same roster and transcript locations at either launch boundary.
+    pub(super) fn new(state: PathBuf, home: &Path) -> Self {
+        let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
+        Self { config, state }
+    }
+
     /// The file of the daemon's current session-to-worker mapping.
     pub(super) fn daemon_roster(&self) -> PathBuf {
         var("CLAUDE_DAEMON_ROSTER")
@@ -227,20 +233,19 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
     let home = std::env::home_dir().unwrap_or_default();
     let state =
         var("ROUTING_STATE_DIR").map_or_else(|| home.join(".local/state/routing"), PathBuf::from);
-    let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), PathBuf::from);
+    let host = Machine::new(state.clone(), &home);
     let exe = std::env::current_exe()
         .map_or_else(|_| "pg-spawnd".to_owned(), |p| p.display().to_string());
     let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
     let ctx = Ctx {
         host: local,
         ready_config: matches!(args, [command, _] if command == "successor")
-            .then(|| config.clone()),
+            .then(|| host.config.clone()),
         state: state.clone(),
         launcher: vec![exe, "session".to_owned()],
         confirm_s: CONFIRM_S,
         step_s: 5.0,
     };
-    let host = Machine { config, state };
     match args.first().map(String::as_str) {
         Some("watch-stalled") => {
             let watchdog_ops = match args {

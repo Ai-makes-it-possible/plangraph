@@ -4,7 +4,7 @@ use super::{
     placement::{is_worker_role, Host, Placement},
     policy::{self, refused_role, Admission},
     remote, restart,
-    restart::Restart,
+    restart::{ready::REFUSED_LINE, Restart},
     role_of, round_state, round_watch, storage,
 };
 use serde_json::{json, Value};
@@ -228,6 +228,14 @@ pub(super) fn launch(mut args: Vec<String>, paths: &Paths, out: &mut dyn Write) 
         }
     };
     if !placement.local(&host) {
+        if request
+            .restart
+            .as_ref()
+            .is_some_and(|restart| restart.ready.is_some())
+        {
+            writeln!(out, "{REFUSED_LINE}ready launch target is no longer local")?;
+            return Ok(2);
+        }
         if peer_resume {
             eprintln!(
                 "fleet-launch: forwarded resume refused: {} is not local",

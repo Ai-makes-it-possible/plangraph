@@ -6,6 +6,7 @@ pub mod lifecycle;
 mod lifecycle_tests;
 mod newer;
 mod prompt;
+pub(super) mod ready;
 pub mod retire;
 #[cfg(target_os = "linux")]
 mod revive;
@@ -28,6 +29,7 @@ pub(super) struct Restart {
     pub card: PathBuf,
     pub handoff: PathBuf,
     pub prompt: String,
+    pub ready: Option<ready::Guard>,
 }
 
 pub(super) fn prepare(
@@ -86,6 +88,7 @@ pub(super) fn prepare(
         card: card.path,
         handoff: card.handoff,
         prompt,
+        ready: card.ready,
     }))
 }
 

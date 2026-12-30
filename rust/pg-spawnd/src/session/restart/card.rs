@@ -1,4 +1,8 @@
-use super::{handoff_paths, lifecycle::sha256_of};
+use super::{
+    handoff_paths,
+    lifecycle::sha256_of,
+    ready::{Binding, Guard},
+};
 use crate::session::{
     paths::{read_text, resolve, var, Paths},
     policy, role_of, Request,
@@ -14,6 +18,7 @@ use std::{
 pub(super) struct Card {
     pub path: PathBuf,
     pub handoff: PathBuf,
+    pub ready: Option<Guard>,
 }
 
 // The private card locator is recognised only by a deferred lifecycle launch.
@@ -30,23 +35,18 @@ fn bound(request: &Request, locator: &str) -> Result<Card, String> {
     {
         return Err("ready launch target is no longer local".into());
     }
-    let (card_hash, tail) = locator.split_once(':').ok_or("ready pair changed")?;
-    let (handoff_hash, path) = tail.split_once(':').ok_or("ready pair changed")?;
-    let card = Card {
-        path: path.into(),
-        handoff: args.option("handoff").unwrap_or_default().into(),
-    };
-    let same_role = read_text(&card.path).ok().is_some_and(|text| {
-        let (session, _) = card_header(&text).unwrap_or_default();
-        belongs(&args.role, &card.path, session)
-    });
-    if !same_role
-        || sha256_of(&card.path).as_deref() != Some(card_hash)
-        || sha256_of(&card.handoff).as_deref() != Some(handoff_hash)
-    {
+    let binding: Binding =
+        serde_json::from_str(locator).map_err(|_| "invalid ready pair binding")?;
+    let pair = binding.pair;
+    if args.option("handoff").map(Path::new) != Some(pair.handoff.as_path()) {
         return Err("ready pair changed".into());
     }
-    Ok(card)
+    pair.bytes(&args.role)?;
+    Ok(Card {
+        path: pair.card,
+        handoff: pair.handoff,
+        ready: Some(binding.guard),
+    })
 }
 
 pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, String> {
@@ -172,16 +172,28 @@ pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, S
             return Ok(Some(Card {
                 path: card,
                 handoff: handoff_snapshot,
+                ready: None,
             }));
         }
     }
-    Ok(Some(Card { path, handoff }))
+    Ok(Some(Card {
+        path,
+        handoff,
+        ready: None,
+    }))
 }
 
 fn card_header(card: &str) -> Option<(&str, &str)> {
     let (_, fields) = card.lines().next()?.split_once(" card · ")?;
     let (session, stamp) = fields.split_once('·').unwrap_or((fields, ""));
     Some((session.trim(), stamp.trim()))
+}
+
+/// Check a card's role using its header or the existing filename fallback.
+pub(super) fn matches_role(role: &str, path: &Path, text: &str) -> bool {
+    let text = crate::session::paths::normalize(text);
+    let (session, _) = card_header(&text).unwrap_or_default();
+    belongs(role, path, session)
 }
 
 fn belongs(role: &str, path: &Path, session: &str) -> bool {

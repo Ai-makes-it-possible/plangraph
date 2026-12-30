@@ -18,6 +18,13 @@ listed id outside `finished`/`stopped` refuses `launch` with "use relaunch" - in
 it only reads. Once the process has started, a record write failure still reports the started id.
 A failure result carries a scrubbed `error` and the started `session_id` when known.
 
+For a [ready handover](SESSION-LIFECYCLE.md), the local launcher checks the
+role's peers again just before starting the child. A lower session number
+alone cannot qualify the recorded owner as an older idle peer. If a peer
+resumes work or acquires an attendance lease during setup, the launcher
+refuses the handover. It also refuses to forward a ready launch when the
+target has moved to another host.
+
 The config file is selected by `$PLANGRAPH_SESSIONS_CONFIG`, defaulting to
 `~/.config/plangraph/sessions.json` when that env var is unset: `cwd_roots`, `models`, `efforts`,
 `permission_modes`, `mcp_configs`, `style_text`, `compact_window`, `ctx_cap_tokens`, `session_names`. It fails
@@ -103,6 +110,7 @@ id) and path containment always apply, and the
 record's old handoff is never reused.
 The stored launch spec is re-validated before the old session is stopped.
 The restart prompt takes its handoff and card from the launcher selection.
+Direct ready handovers use private copies of the verified card and handoff.
 A different path in old prompt text produces a warning and leaves that pair intact.
 The previous session id is excluded when resolving the new one (UUID in launcher
 stdout, else a short id on a `background` row of the same name, else the newest `background` row by

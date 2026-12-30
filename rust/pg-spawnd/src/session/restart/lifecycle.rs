@@ -330,4 +330,4 @@ const STOP_WAIT_S: f64 = 5.0;
 mod start;
 #[cfg(test)]
 pub(super) use start::launch;
-pub use start::start_role;
+pub(super) use start::{start_role, Admit};

@@ -281,8 +281,10 @@ A recycle waits when the role is recorded on an unknown computer, or when a sess
 that is not older (higher counter, else later start, or named by the launch record) may live
 elsewhere. Any other live local peer holds a watchdog successor back. Direct `ready` can leave
 an older local peer running after over 30 minutes of transcript inactivity and verified absence
-of attendance. It names those peers, rechecks them before each attempt and uses the hashed pair.
-A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+of attendance. The recorded current owner holds the launch back. The launcher checks peers
+again just before each Claude start, uses private copies of the verified pair and reports the
+peers left running once the start is proven. A handoff is tried three times an hour, then one
+alert asks for a relaunch by hand.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a

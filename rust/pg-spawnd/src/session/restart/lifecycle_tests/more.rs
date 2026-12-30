@@ -311,7 +311,7 @@ fn restart_prompt_restarts_twice_without_stacking_legacy_lines() {
         )
     };
     for handoff in [&handoff, &work.join("h2.md")] {
-        launch(&host, &ctx, "routing", &spec, handoff, false, |_| Ok(())).unwrap();
+        launch(&host, &ctx, "routing", &spec, handoff, false).unwrap();
         let prompt = fs::read_to_string(&restart).unwrap();
         assert_eq!(prompt, format!("{}\n{body}", line(handoff)));
         fs::write(&source, prompt).unwrap();
@@ -320,7 +320,7 @@ fn restart_prompt_restarts_twice_without_stacking_legacy_lines() {
     // A named original that cannot be read fails the launch and leaves the prompt as it was.
     let kept = fs::read_to_string(&restart).unwrap();
     let gone = json!({"model": "m", "effort": "e", "prompt_file": work.join("gone.md")});
-    let error = launch(&host, &ctx, "routing", &gone, &handoff, false, |_| Ok(())).unwrap_err();
+    let error = launch(&host, &ctx, "routing", &gone, &handoff, false).unwrap_err();
     assert!(error.contains("original_missing"), "{error}");
     assert_eq!(fs::read_to_string(&restart).unwrap(), kept);
     assert_eq!(host.launches(), 2);
