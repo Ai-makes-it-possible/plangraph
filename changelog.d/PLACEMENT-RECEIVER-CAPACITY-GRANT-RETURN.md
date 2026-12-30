@@ -1,1 +1,1 @@
-- Return the original Keeper grants when native writer startup records a proven capacity refusal before reserving drives. A deferred batch takeover gets a fresh, bounded grant-return window.
+- Allow a corrected build pin after a bound standalone native writer disk refusal for either supported request filename. Record CPU pressure that blocks the retry and fence saved receiver refusals, including scrubbed-checkout diagnostics, before replay can reserve drives. Scrub credential assignments before publishing startup refusals.

@@ -7,8 +7,6 @@ mod writer_proc;
 #[path = "common/admission_cutoff.rs"]
 mod admission_cutoff;
 mod batch_steps_cli_fixture;
-#[path = "batch_steps_cli_fixture/receiver_return.rs"]
-mod receiver_return;
 #[path = "common/spawnd_env.rs"]
 mod spawnd_env;
 #[path = "batch_steps_cli_fixture/work_root.rs"]
@@ -430,39 +428,29 @@ exit 2
 /// A pinned live starter owns admission. Its exit leaves the sampled admission resumable.
 #[test]
 fn admitted_batch_steps_resumes_before_the_first_saved_step() {
-    batch_steps_under_pressure(true, true, false);
+    batch_steps_under_pressure(true, true);
 }
 
-/// A deferred takeover samples CPU and returns grants even after its registration cutoff.
+/// Taking over a deferred admission requires its first CPU sample.
 #[test]
 fn deferred_batch_steps_takeover_checks_cpu() {
-    batch_steps_under_pressure(true, false, false);
+    batch_steps_under_pressure(true, false);
 }
 
 /// A deferred fresh start reports a binding refusal instead of a red CI outcome.
 #[test]
 fn fresh_batch_steps_reports_cpu_refusal_with_exit_two() {
-    batch_steps_under_pressure(false, false, false);
-}
-
-/// A failed return leaves the exact grant available to the fixture's maintenance pass.
-#[test]
-fn batch_capacity_refusal_keeps_the_grant_for_maintenance() {
-    batch_steps_under_pressure(false, false, true);
+    batch_steps_under_pressure(false, false);
 }
 
 /// Exercise both first activation and recovery of a saved admission on a busy host.
-fn batch_steps_under_pressure(recover: bool, sampled: bool, retry: bool) {
+fn batch_steps_under_pressure(recover: bool, sampled: bool) {
     use pg_worker_core::{
         executable_test_support::write_private_executable,
         run::{chain_record, group_unix::proc_start_time},
     };
     let fixture = Fixture::new();
     let (mut command, mut request) = standalone_resume(&fixture);
-    if retry {
-        command = receiver_return::single_item(&command);
-        request["card"]["item_keys"] = json!(["demo:ONE"]);
-    }
     let proc = fixture.root().join("proc");
     fs::create_dir_all(proc.join("pressure")).unwrap();
     fs::write(proc.join("pressure/cpu"), "some avg60=20.00 total=1\n").unwrap();
@@ -479,11 +467,6 @@ case "$1" in
     whoami) printf '%s' '{"name":"fixture-claimant"}';;
     release)
         case "$3:$PG_EPOCH" in demo:ONE:7|demo:TWO:8) ;; *) exit 97;; esac
-        grep -Fq '"status": "refused"' "$PLANGRAPH_SPAWN_STATE/runs/run-fixture/record.json" || exit 96
-        if [ "${FIXTURE_BATCH_RETURN_ONCE:-}" = 1 ] && [ ! -e "$PG_TOKEN_FILE.failed-once" ]; then
-            printf '%s\n' "$3:$PG_EPOCH" > "$PG_TOKEN_FILE.failed-once"
-            exit 1
-        fi
         printf '%s\n' "$3:$PG_EPOCH" >> "$PG_TOKEN_FILE.released"
         printf '{"key":"%s"}' "$3";;
     *) exit 99;;
@@ -505,14 +488,11 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     );
     let path = fixture.request().with_file_name("record.json");
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    for field in ["batch_steps_file", "cargo_build", "cwd"] {
-        record.as_object_mut().unwrap().remove(field);
-    }
-    record["registration_work_deadline_ns"] = json!(if recover && !sampled {
-        1
-    } else {
-        (admission_cutoff::local_cutoff(60.0) * 1e9) as u64
-    });
+    record.as_object_mut().unwrap().remove("batch_steps_file");
+    record["registration_work_deadline_ns"] = json!(u64::try_from(
+        std::time::Duration::from_secs_f64(admission_cutoff::local_cutoff(60.0)).as_nanos()
+    )
+    .unwrap());
     let mut child = Command::new("sh")
         .args(["-c", "read -r line || :"])
         .stdin(std::process::Stdio::piped())
@@ -538,7 +518,15 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     }
     request["record"] = record.clone();
     fs::write(fixture.request(), request.to_string()).unwrap();
-    let receipt = receiver_return::admission(&request["card"], retry);
+    let receipt: chain_record::Receipt<chain_record::Admission> = serde_json::from_value(json!({
+        "schema":1, "batch_id":"batch-1", "writer_run_id":"run-fixture", "repository":"demo/repo",
+        "time":chrono::Utc::now(), "attempt":1, "state":"admitted",
+        "items":[{"key":"demo:ONE","revision":"r1"},{"key":"demo:TWO","revision":"r2"}],
+        "epochs":{"demo:ONE":7,"demo:TWO":8}, "launch_claimed":["demo:ONE","demo:TWO"],
+        "claimant":"fixture-claimant", "computer":"fixture", "branch":request["card"]["push_ref"],
+        "base_commit":request["card"]["batch_steps"]["base"],
+    }))
+    .unwrap();
     chain_record::write(fixture.root(), &receipt).unwrap();
     fs::write(&path, record.to_string()).unwrap();
     let live = command.output().unwrap();
@@ -579,7 +567,28 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
         assert_eq!(refused["status"], "refused", "{refused}");
         assert_eq!(refused["exit_code"], 2, "{refused}");
         assert!(!fixture.steps().exists());
-        receiver_return::verify(&fixture, &command, &receipt, retry);
+        let releases = fs::read_to_string(token.with_extension("released"))
+            .unwrap_or_else(|error| panic!("{error}: {activation:?}"));
+        let mut grants: Vec<_> = releases.lines().collect();
+        grants.sort_unstable();
+        assert_eq!(grants, ["demo:ONE:7", "demo:TWO:8"]);
+        let admission =
+            chain_record::read::<chain_record::Admission>(fixture.root(), "run-fixture")
+                .unwrap()
+                .unwrap();
+        assert_eq!(admission.common.state, "released");
+        let replay = Command::new(spawnd_env::spawnd_binary())
+            .env_clear()
+            .env("HOME", fixture.root())
+            .arg("native-writer")
+            .arg(fixture.request())
+            .output()
+            .unwrap();
+        assert_eq!(replay.status.code(), Some(2), "{replay:?}");
+        assert!(
+            String::from_utf8_lossy(&replay.stderr).contains("cpu_short:"),
+            "{replay:?}"
+        );
         return;
     }
     let steps: serde_json::Value = serde_json::from_slice(

@@ -1,39 +1,21 @@
-use super::adapters::Transport;
+use super::adapters::{release_claim, Transport};
 use super::sources::read_json;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
 use std::{fmt, fs, io};
-
-#[path = "receiver_settlement.rs"]
-mod receiver_settlement;
-pub(super) use receiver_settlement::retain_receiver_refusal;
 
 /// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
 #[derive(Debug)]
 pub(super) struct DefinitiveRefusal {
     outcome: &'static str,
     reason: String,
-    retained: bool,
 }
 
 impl fmt::Display for DefinitiveRefusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        if self.retained {
-            f.write_str("native capacity refusal; original grants pending settlement")
-        } else {
-            f.write_str("spawner rejected or ended the run")
-        }
+        f.write_str("spawner rejected or ended the run")
     }
-}
-
-/// Whether a proven refusal leaves its grants for durable settlement.
-pub(super) fn retained(error: &io::Error) -> bool {
-    error
-        .get_ref()
-        .and_then(|inner| inner.downcast_ref::<DefinitiveRefusal>())
-        .is_some_and(|refusal| refusal.retained)
 }
 
 impl std::error::Error for DefinitiveRefusal {}
@@ -92,11 +74,7 @@ pub(super) fn outcome(error: &io::Error) -> (&'static str, String) {
 }
 
 /// A durable admission can have a nonzero exit code. The receipt controls ownership.
-pub(super) fn parse_launch(
-    raw: &[u8],
-    exit: Option<i32>,
-    retain: impl FnOnce(&Value) -> bool,
-) -> io::Result<Value> {
+pub(super) fn parse_launch(raw: &[u8], exit: Option<i32>) -> io::Result<Value> {
     let run: Value = serde_json::from_slice(raw)
         .map_err(|_| io::Error::other("spawner failed without a JSON run receipt"))?;
     let has_id = run["run_id"].as_str().is_some_and(|id| !id.is_empty());
@@ -105,18 +83,8 @@ pub(super) fn parse_launch(
     }
 
     if has_id && proven_end(&run) {
-        let retained = retain(&run);
-        if !run["receiver_capacity_refused"].is_null() && !retained {
-            return Err(io::Error::other(
-                "native receiver refusal evidence is unconfirmed",
-            ));
-        }
         let (outcome, reason) = super::backoff::classify(&run);
-        return Err(io::Error::other(DefinitiveRefusal {
-            outcome,
-            reason,
-            retained,
-        }));
+        return Err(io::Error::other(DefinitiveRefusal { outcome, reason }));
     }
 
     Err(io::Error::other(format!(
@@ -201,6 +169,59 @@ pub(super) fn write_admission(
     crate::atomic::write(path, receipt.to_string().as_bytes())
 }
 
+/// Decide whether a terminal run's association can be pruned. A failed Keeper request
+/// leaves that claim in the receipt for the next tick.
+fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Transport) -> bool {
+    let Some(epochs) = receipt.get("claim_epochs") else {
+        // Legacy receipts identify the run but do not authorize any epoch release.
+        return true;
+    };
+    if run["status"] != "failed"
+        || !run["reason"]
+            .as_str()
+            .is_some_and(|reason| reason.starts_with("no_commit:"))
+    {
+        return true;
+    }
+    if run["role"] != "implement" || !run["ended"].is_number() || run["exit_code"] != 7 {
+        return false;
+    }
+
+    let Ok(mut claims) = serde_json::from_value::<BTreeMap<String, u64>>(epochs.clone()) else {
+        eprintln!("feeder claim cleanup: invalid epochs for {}", run["run_id"]);
+        return false;
+    };
+    let total = claims.len();
+    claims.retain(|key, epoch| {
+        match release_claim(keeper, key, *epoch) {
+            Ok(()) => false,
+            // A replay after a release or a new claim has no effect on the new owner.
+            Err(error)
+                if matches!(
+                    error.as_str(),
+                    "item_refused:bad_state" | "item_refused:epoch_stale"
+                ) =>
+            {
+                false
+            }
+            Err(error) => {
+                eprintln!("feeder claim cleanup: {} {key}: {error}", run["run_id"]);
+                true
+            }
+        }
+    });
+    if claims.is_empty() {
+        return true;
+    }
+    if claims.len() < total && write_admission(path, receipt, &claims).is_err() {
+        eprintln!(
+            "feeder claim cleanup: could not save progress for {}",
+            run["run_id"]
+        );
+    }
+    false
+}
+
 /// The receipt files of the launches `state` holds.
 pub(super) fn receipt_paths(state: &Path) -> Result<Vec<PathBuf>, String> {
     let entries = match fs::read_dir(state) {
@@ -218,28 +239,30 @@ pub(super) fn receipt_paths(state: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
-/// Compare launch receipts against owner observations before the inventory merges rows.
 pub(super) fn associations(
     state: &Path,
     runs: &[Value],
     read_only: bool,
     keeper: &impl Transport,
 ) -> Result<Vec<Value>, String> {
-    let now = Instant::now();
-    let cap = Duration::from_secs(2);
-    // Leave most of the work still available for the ready query and launch decisions.
-    let end = now
-        + super::deadline::work_deadline()
-            .map_or(cap, |work| cap.min(work.saturating_duration_since(now) / 4));
     let mut found = vec![];
     for path in receipt_paths(state)? {
         let Ok(receipt) = read_json(&path) else {
             continue;
         };
-        if let Some((run, handoff)) = receiver_settlement::terminal_run(&receipt, runs) {
-            if !read_only
-                && receiver_settlement::terminal_settled(&path, &receipt, run, handoff, keeper, end)
-            {
+        let terminal = receipt["run_id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .and_then(|id| {
+                runs.iter().find(|run| {
+                    run["run_id"] == id
+                        && run["status"]
+                            .as_str()
+                            .is_some_and(pg_worker_core::run::record::releases_ownership)
+                })
+            });
+        if let Some(run) = terminal {
+            if !read_only && terminal_settled(&path, &receipt, run, keeper) {
                 let _ = fs::remove_file(&path);
             }
         } else {
@@ -248,10 +271,6 @@ pub(super) fn associations(
     }
     Ok(found)
 }
-
-#[cfg(test)]
-#[path = "receiver_refusal_tests.rs"]
-mod receiver_refusal_tests;
 
 #[cfg(test)]
 mod tests {
@@ -289,14 +308,12 @@ mod tests {
         for (status, code) in [("queued", 5), ("unknown", 1), ("running", 0)] {
             let v = json!({"run_id":"run-a","status":status});
             assert_eq!(
-                parse_launch(v.to_string().as_bytes(), Some(code), |_| false).unwrap(),
+                parse_launch(v.to_string().as_bytes(), Some(code)).unwrap(),
                 v
             );
         }
-        let refused = parse_launch(br#"{"run_id":"run-a","status":"refused"}"#, Some(2), |_| {
-            false
-        })
-        .unwrap_err();
+        let refused =
+            parse_launch(br#"{"run_id":"run-a","status":"refused"}"#, Some(2)).unwrap_err();
         assert!(refused.get_ref().unwrap().is::<DefinitiveRefusal>());
         for raw in [
             "not JSON",
@@ -306,7 +323,7 @@ mod tests {
             r#"{"run_id":"run-a","status":"failed","ended":2.0,"survivors":"unreadable"}"#,
             r#"{"run_id":"run-a","status":"failed","ended":2.0,"survivors":[42]}"#,
         ] {
-            let err = parse_launch(raw.as_bytes(), Some(2), |_| false).unwrap_err();
+            let err = parse_launch(raw.as_bytes(), Some(2)).unwrap_err();
             assert!(!err.get_ref().unwrap().is::<DefinitiveRefusal>(), "{raw}");
         }
     }

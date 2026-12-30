@@ -5,7 +5,6 @@ use super::{
     commands, output, Driver, Host,
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
-use pg_worker_core::admission::writer_capacity_reason;
 use pg_worker_core::run::{
     chain_record::{self, Admission, Step},
     record::{run_dir, valid_run_id},
@@ -18,10 +17,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-
-#[path = "native_batch_start_refusal.rs"]
-mod start_refusal;
-use start_refusal::{saved_capacity_refusal, settle_capacity_refusal};
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
     report_exit(dispatch(argv, out))
@@ -77,14 +72,16 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     drop(gate);
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
-        if commands::drive_start_uncertain(error) || writer_capacity_reason(error).is_some() {
-            return result;
-        }
         // A launch error before the runner takes over still belongs to the returned run.
+        let code = if crate::native_writer_cpu::reason(error).is_some() {
+            crate::native_writer_cpu::BATCH_EXIT_CODE
+        } else {
+            6
+        };
         if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
             let current = commands::read_record(&record_path)?;
             if current["status"] == "running" && current["ended"].is_null() {
-                commands::refuse_start(current, &record_path, 6, error.clone())?;
+                commands::refuse_start(current, &record_path, code, error.clone())?;
             }
         }
     } else {
@@ -362,7 +359,6 @@ fn validate_identity(
         {
             Ok(())
         }
-        None if saved_capacity_refusal(record).is_some() => Ok(()),
         None => Err("native run has already started outside batch-steps".into()),
     }
 }
@@ -397,7 +393,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
     let path = directory.join("record.json");
     let owner = crate::writer_control::supervisor_guard(&path)?;
     check_start_fence(&path)?;
-    pg_worker_core::run::lifecycle::recover(&state).map_err(|error| error.to_string())?;
     let request = commands::read_record(&args.request)?;
     let mut record = commands::read_record(&path)?;
     let reconciled =
@@ -426,9 +421,6 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         return Err("writer awaits its supervisor".into());
     }
     validate_identity(&request, &record, id, args, &path)?;
-    if let Some(reason) = saved_capacity_refusal(&record) {
-        return Err(reason.into());
-    }
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
@@ -570,13 +562,14 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             default,
             sample_cpu,
         ) {
-            if commands::drive_start_uncertain(&reason) || !record["pid"].is_null() {
-                return Err(reason);
-            }
-            if launched && writer_capacity_reason(&reason).is_some() {
-                settle_capacity_refusal(&state, &path, &record, card, args, &reason).map_err(
-                    |error| format!("{} {error}", commands::UNCONFIRMED_CAPACITY_REFUSAL),
-                )?;
+            if crate::native_writer_cpu::reason(&reason).is_some() {
+                crate::lane_admit::fail_supervisor_start(
+                    &state,
+                    &path,
+                    &record,
+                    &reason,
+                    crate::lane_admit::supervisor_rollback_deadline(&record),
+                );
             } else {
                 commands::refuse_start(record, &path, 8, reason.clone())?;
             }

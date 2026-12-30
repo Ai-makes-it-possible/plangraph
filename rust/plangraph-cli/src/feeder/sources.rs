@@ -311,12 +311,20 @@ pub(super) fn runs(
     let reconciled = read_only || matches!(writers, Some(Ok(_)));
     let own = super::records::settled(env, home, &wanted, keep, reconciled);
     rows.splice(0..0, own.rows);
+    pg_worker_core::run::roster::deduplicate(rows);
     merge_hand_lanes(&mut data, home, env, own.ids)?;
+    read_runs(&data)?;
+    check_source()?;
     let claiming = claim_env(env);
     let keeper = Logins::new(env, &claiming);
+    let receipts = super::receipts::associations(
+        state,
+        data["runs"].as_array().expect("decoded runs"),
+        read_only,
+        &keeper,
+    )?;
     let ready = super::form::ready(&keeper)?;
     super::validate_ready(&ready)?;
-    let receipts = settle_inventory_receipts(&mut data, state, read_only, &keeper)?;
     // Snapshot is the existing API with full persisted notes, including claimed
     // items. Show carries one item's note; brief only includes its final line and truncates it.
     let query = super::backoff::discovery::inventory_query(state, read_only);
@@ -342,22 +350,6 @@ pub(super) fn runs(
         writers_unread,
     })
 }
-
-/// Settle against the full listing before merging duplicate rows for capacity accounting.
-pub(super) fn settle_inventory_receipts(
-    data: &mut Value,
-    state: &Path,
-    read_only: bool,
-    keeper: &impl Transport,
-) -> Result<Vec<Value>, String> {
-    read_runs(data)?;
-    check_source()?;
-    let rows = data["runs"].as_array_mut().expect("decoded runs");
-    let receipts = super::receipts::associations(state, rows, read_only, keeper)?;
-    pg_worker_core::run::roster::deduplicate(rows);
-    Ok(receipts)
-}
-
 mod facts;
 #[cfg(test)]
 use facts::{apply_facts, finish_facts};
