@@ -6,6 +6,7 @@ mod test_python;
 
 use std::{fs, path::Path};
 
+/// Compare compiler settings with a local projection reply and no installed host tools.
 #[test]
 fn sccache_environment_uses_one_host_cache_and_falls_back_when_missing() {
     let home = tempfile::tempdir().unwrap();
@@ -14,10 +15,26 @@ fn sccache_environment_uses_one_host_cache_and_falls_back_when_missing() {
     let cache = tools.join("sccache");
     pg_worker_core::executable_test_support::write_executable(&cache, "fixture");
     std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_plangraph"), tools.join("plangraph")).unwrap();
+    let target = home.path().join("target");
+    fs::create_dir(&target).unwrap();
+    let placement = serde_json::json!({"schema":1,"primary":target,"mount":null,"device":null,
+        "inode":null,"samples":[],"skipped":[],"free_bytes":107374182400_u64,"total_bytes":214748364800_u64});
+    fs::write(tools.join("placement.json"), placement.to_string()).unwrap();
+    pg_worker_core::executable_test_support::write_script(
+        &tools,
+        "pg-spawnd",
+        "#!/bin/sh\n[ \"$*\" = 'host build-target' ] || exit 2\nexec /bin/cat \"${0%/*}/placement.json\"\n",
+    );
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src");
     let output = test_python::command()
+        .current_dir(home.path())
+        .env("PATH", &tools)
         .env("PYTHONPATH", source)
         .env("HOME", home.path())
+        .env("XDG_CONFIG_HOME", home.path().join(".config"))
+        .env_remove("CARGO_MANIFEST_DIR")
+        .env_remove("PG_JAIL_BIN")
+        .env_remove("PLANGRAPH_ADMITTED_CARGO_TARGET")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("CI")
         .env_remove("CARGO_INCREMENTAL")
