@@ -1,0 +1,52 @@
+path	disposition	required	row IDs	label
+rust/pg-spawnd/src/native_batch_steps.rs	write	yes	E1 E2	40 product lines. Changed. Extract and wire dispatch without adding behavior to the oversized parent
+rust/pg-spawnd/src/native_batch_steps_dispatch.rs	write	yes	E1 E2 X1 X2	45 product lines. New. Move native dispatch adapter, install scoped evidence callback and register binary fixture
+rust/pg-spawnd/src/native_batch_steps_replay.rs	write	yes	E1 E2 X3	88 product lines. Changed. Actions review ID, summary and authoritative seat evidence adapter
+rust/pg-spawnd/src/batch_steps_cli.rs	write	yes	E1 E2 X2 X3	27 product lines. Changed. Preserve dispatch API and call the observation hook after restore
+rust/pg-spawnd/src/step_runner.rs	write	yes	E1 X1 X3	26 product lines. Changed. Supply native actions and prefix after successful StageSink record
+rust/pg-spawnd/src/batch_steps_state.rs	write	yes	E1 E2 X2 X3	111 product lines. Changed. Split checkpoint helpers, parse the bound flag and pin the full ordered roster
+rust/pg-spawnd/src/batch_steps_checkpoint_io.rs	write	yes	E1 E2 X3	90 product lines. New. Move bounded private input and worktree-verification helpers; count moved lines on both sides
+rust/pg-spawnd/src/batch_steps_vote.rs	write	yes	E1 E2 X1 X2 X3	90 product lines. New. Select active-head review and hand the verified checkpoint to the chain writer
+rust/worker-core/src/run/chain_record.rs	write	yes	E1 E2 X2 X4	77 product lines. Changed. Split existing atomic writer and re-export its interfaces
+rust/worker-core/src/run/chain_record_write.rs	write	yes	E1 E2 X1 X2 X3 X4	159 product lines. New. Move atomic write body and select historical retries under the same lock
+rust/worker-core/src/run/chain_record_transport.rs	write	yes	E1 E2 X3 X4	16 product lines. Changed. Reuse bounded raw provenance check for owner export and typed owned admission
+rust/pg-spawnd/src/native_batch_steps_vote_fixture.rs	write	yes	E1 E2 X1 X2 X3 X4	0 product lines. New binary fixture. Separate 175 test-line budget including local journal fault and byte-preservation controls
+docs/operations/batch-step-runner-actions.md	write	yes	E1 E2 X1	14 product lines. Changed. Document attended opt-in, native boundaries and observation behavior
+docs/spawner-ps.md	write	yes	E1 E2 X2 X4	7 product lines. Changed. Document owner-page observation and legacy coexistence
+docs-map.d/8bceb1d8f49dcbda8647085c84dcc70f114d2957a70b7e45c57b130b8722e5cb.map	write	yes	E1	1 product lines. New. Map batch_steps_vote.rs to the batch action contract
+docs-map.d/0cb1fb080ec6cb8c05872b44667fa772cf957695d3bcf12fd34074ebcab8facf.map	write	yes	E2	1 product lines. New. Map batch_steps_checkpoint_io.rs to the batch action contract
+capabilities.d/SETTLED-BATCH-VOTE-OBSERVATION.toml	write	yes	E1	5 product lines. New. Declare the capability with its operator docs
+changelog.d/SETTLED-BATCH-VOTE-OBSERVATION.md	write	yes	E1	3 product lines. New. Describe the informational receipt
+rust/pg-spawnd/src/native_batch_steps_actions.rs	read	yes	E1 E2	Actions review, load_review and production host fixture
+rust/pg-spawnd/src/native_writer_registration.rs	read	yes	E1 E2	Registration replay routes and card comparison
+rust/pg-spawnd/src/native_writer_commands.rs	read	yes	E1	Placed native writer start
+rust/pg-spawnd/src/native_writer_review_route.rs	read	yes	E1	Pinned audited review leg
+rust/pg-spawnd/src/native_writer_review.rs	read	yes	E1 E2	Ungrouped evaluator, exact review basis and canonical family inputs
+rust/pg-spawnd/src/native_writer_review_record.rs	read	yes	E1 E2	Immutable per-review summary
+rust/pg-spawnd/src/native_writer_review_group.rs	read	yes	E1	Unsupported seat shapes and assigned family fallback
+rust/pg-spawnd/src/native_writer.rs	read	yes	E1 E2	ReviewBase commit and mode fields
+rust/pg-spawnd/src/native_writer_host_test_seam.rs	read	yes	X1 X2 X3 X4	Existing external stand-in seams
+rust/pg-spawnd/src/review_retry/witness.rs	read	yes	E1 X1	Terminal serving-model witness
+rust/pg-spawnd/src/records.rs	read	yes	E1 E2	Bounded authoritative review-record read
+rust/pg-spawnd/src/batch_launch_claim.rs	read	yes	E1 E2	Launch-owned admission, existing replay and Keeper revisions
+rust/pg-spawnd/src/native_batch_services.rs	read	yes	E1 E2	Native admission claim and renew behavior
+rust/pg-spawnd/src/batch_claim_services.rs	read	yes	E1 E2	Launch-owned receipt predicate
+rust/pg-spawnd/src/step_runner_log.rs	read	yes	E1 E2	Bounded step checkpoint writes
+rust/pg-spawnd/src/step_runner_state.rs	read	yes	E1 E2	Head and review-generation transitions
+rust/worker-core/src/batch_steps.rs	read	yes	E1 E2	Typed BatchSteps and attempt identities
+rust/worker-core/src/writer_families.rs	read	yes	E1 E2	Canonical registered families and exact-range writer exclusions
+rust/worker-core/src/review_text.rs	read	yes	E1	Known serving identity and findings classification
+rust/worker-core/src/review_split.rs	read	yes	E1	Unquoted finding lines
+rust/worker-core/src/run/chain_record_tests.rs	read	yes	X2	Actual post-rename notification failure reference
+rust/worker-core/src/run/lifecycle.rs	read	yes	E1 E2	Existing journal notification
+rust/worker-core/src/run/lifecycle_page.rs	read	yes	E1 E2	Existing owner export
+rust/worker-core/src/run/review_signal.rs	read	yes	E1 E2	Terminal serving leg and origin-copy identity
+rust/plangraph-cli/src/feeder/picks.rs	read	yes	E1	Read-only feeder pick, no native observation opt-in emitted
+rust/plangraph-cli/src/land_queue/collect.rs	read	yes	E1 X4	Existing review count inputs
+rust/plangraph-cli/src/land_queue/votes.rs	read	yes	E1 X4	Existing canonical review counting
+rust/plangraph-cli/src/land/queue_admit.rs	read	yes	E1 X4	Legacy queue contract and head-only enqueue
+src/plangraph/spawner/cli.py	read	yes	E1	Existing operator-approved spawn entry
+src/plangraph/spawner/overflow.py	read	yes	E1	Existing batch dispatch, placement and admission
+src/plangraph/spawner/item_key.py	read	yes	E1	Native writer identity on seat records
+docs/writer-feeder.md	read	yes	E1	Trial pick scope and readback
+docs/specs/LANDING-PROGRAM-QUEUES-VOTED-GREEN-HEADS.md	read	yes	E1	Landing lane coordination and base-movement proof dependency
