@@ -1,0 +1,1 @@
+- Retired the Python docs-only Windows candidate case after the Rust integration fixture proved selection, transport, and save parity.
