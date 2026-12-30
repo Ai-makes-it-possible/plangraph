@@ -1,0 +1,1 @@
+- Recover writer chain evidence when controller registration arrives after the owner cursor advances.

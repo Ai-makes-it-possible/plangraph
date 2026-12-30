@@ -2,17 +2,14 @@
 use super::{settled, valid_label, Snapshot, View, QUERY_BUDGET};
 use crate::{adapter::Adapter, records};
 use pg_worker_core::{
-    lockfile::{lock_for, try_lock, LockGuard},
-    run::{
-        lifecycle,
-        record_io::{atomic_write_private, ensure_private_dir},
-        review_signal::is_origin_copy,
-    },
+    lockfile::{try_lock, LockGuard},
+    run::{lifecycle, record_io::ensure_private_dir, review_signal::is_origin_copy},
 };
 use serde_json::{json, Value};
+#[cfg(all(test, unix))]
+use std::collections::BTreeSet;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    io,
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -21,6 +18,12 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+#[path = "run_owner_poll/chain_recovery.rs"]
+mod chain_recovery;
+#[cfg(all(test, unix))]
+use chain_recovery::apply;
+use chain_recovery::collect_with_query;
 
 const INTERVAL: Duration = Duration::from_secs(5);
 const IDLE_INTERVAL: Duration = Duration::from_secs(25);
@@ -91,6 +94,7 @@ impl Poller {
     }
 }
 
+/// Keep polling promptly while a local or projected run is open.
 fn poll_interval(local_open: bool, view: &View) -> Duration {
     let remote_open = view
         .snapshot
@@ -211,70 +215,11 @@ fn load(path: &Path) -> Snapshot {
     })
 }
 
-/// Pull ordered pages and publish progress even when the next page misses this tick's deadline.
+/// Pull adapter pages through the shared daemon and standalone collection path.
 fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> View {
-    let path = directory.join(if daemon {
-        DAEMON_PROJECTION
-    } else {
-        READER_PROJECTION
-    });
-    let mut snapshot = load(&path);
-    if daemon && !snapshot.imports_tracked {
-        // Cursors from before daemon and reader ownership were separated may have skipped files.
-        snapshot.hosts.clear();
-        snapshot.imports_tracked = true;
-    }
-    let started = Instant::now();
-    let mut rejected = BTreeSet::new();
-    let mut changed = false;
-    loop {
-        let remaining = budget.saturating_sub(started.elapsed());
-        if remaining.is_zero() {
-            break;
-        }
-        let was_healthy = snapshot.error.is_none();
-        let more = match query(state, &snapshot, remaining) {
-            Ok(output) => {
-                snapshot.error = None;
-                let (pending, advanced) =
-                    apply(state, &mut snapshot, &output, &mut rejected, daemon);
-                changed |= advanced;
-                pending
-            }
-            Err(error) => {
-                // A later question that runs out of budget cannot erase a host that already
-                // reached its watermark in this pass.
-                if started.elapsed() < budget || !changed {
-                    for owner in snapshot.hosts.values_mut() {
-                        owner.current_at = None;
-                    }
-                }
-                if daemon && (was_healthy || snapshot.error.as_deref() != Some(&error)) {
-                    eprintln!("owner projection alarm: {error}");
-                }
-                snapshot.error = Some(error);
-                false
-            }
-        };
-        let published = (|| {
-            let _guard = lock_for(
-                &directory.join("owner-projection.lock"),
-                Duration::from_millis(250),
-            )
-            .map_err(io::Error::other)?;
-            atomic_write_private(&path, &serde_json::to_vec(&snapshot)?)
-        })();
-        if let Err(error) = published {
-            let detail = format!("owner projection could not be saved: {error}");
-            eprintln!("owner projection alarm: {detail}");
-            snapshot.error = Some(detail);
-            break;
-        }
-        if !more {
-            break;
-        }
-    }
-    View::from_snapshot(snapshot)
+    collect_with_query(state, directory, budget, daemon, |cursors, remaining| {
+        query(state, cursors, remaining)
+    })
 }
 
 /// Settle local copies and check whether any local record still needs polling.
@@ -307,14 +252,9 @@ fn settle_mirrors(state: &Path, view: &View, budget: Duration) -> bool {
 /// Ask the trusted adapter with a budget and surface its actual top-level refusal.
 fn query(
     state: &Path,
-    snapshot: &Snapshot,
+    cursors: &BTreeMap<String, u64>,
     budget: Duration,
 ) -> Result<serde_json::Map<String, Value>, String> {
-    let cursors: BTreeMap<_, _> = snapshot
-        .hosts
-        .iter()
-        .map(|(host, owner)| (host, owner.cursor))
-        .collect();
     let request = json!({"hosts":cursors}).to_string();
     let (code, bytes, diagnostic) = Adapter(state)
         .run(&["runs".into(), "--changed-since".into(), request], budget)
@@ -328,120 +268,6 @@ fn query(
         Value::Object(hosts) => Ok(hosts),
         _ => Err("missing owner pages".into()),
     }
-}
-
-/// Record freshness per host. A failed host cannot remove another host's current watermark.
-fn apply(
-    state: &Path,
-    snapshot: &mut Snapshot,
-    hosts: &serde_json::Map<String, Value>,
-    rejected: &mut BTreeSet<String>,
-    daemon: bool,
-) -> (bool, bool) {
-    let now = chrono::Utc::now().timestamp();
-    let mut more = false;
-    let mut changed = false;
-    snapshot.hosts.retain(|host, _| hosts.contains_key(host));
-    for (host, page) in hosts.iter().filter(|(host, _)| valid_label(host)) {
-        let owner = snapshot.hosts.entry(host.clone()).or_default();
-        if rejected.contains(host) {
-            continue;
-        }
-        let old = owner.cursor;
-        let imported = if daemon && owner.checked_page(page).is_some() {
-            import_chain(state, host, page)
-        } else {
-            Ok(())
-        };
-        if let Err(error) = imported {
-            eprintln!("owner projection alarm: {host} chain import: {error}");
-            rejected.insert(host.clone());
-            owner.current_at = None;
-            continue;
-        }
-        let pending = owner.apply(page, |seq| {
-            eprintln!("owner projection alarm: {host} malformed lifecycle row {seq} skipped");
-        });
-        let was_current = owner.current_at.is_some();
-        match pending {
-            Some(pending) => {
-                owner.current_at = (!pending).then_some(now);
-                more |= pending;
-                changed |= old != owner.cursor || !was_current && !pending;
-            }
-            None => {
-                owner.current_at = None;
-                rejected.insert(host.clone());
-                if daemon {
-                    eprintln!(
-                        "owner projection alarm: {host} did not return a contiguous lifecycle page"
-                    );
-                }
-            }
-        }
-    }
-    (more, changed)
-}
-
-/// Accept writer files from the receipt's bound owner and queue files from the configured controller.
-fn import_chain(state: &Path, host: &str, page: &Value) -> Result<(), String> {
-    use pg_worker_core::run::{
-        chain_record,
-        record::{run_dir, valid_run_id},
-    };
-    for row in page["rows"].as_array().into_iter().flatten() {
-        let Some(files) = row["chain"].as_object() else {
-            continue;
-        };
-        let Some(run) = row["run_id"].as_str().filter(|id| valid_run_id(id)) else {
-            continue;
-        };
-        let Ok(dir) = run_dir(state, run) else {
-            continue;
-        };
-        let local = match pg_spawnd::record_file::read_json(&dir.join("record.json")) {
-            Ok(local) => local,
-            Err(pg_spawnd::record_file::ReadError::Missing) => continue,
-            Err(pg_spawnd::record_file::ReadError::Invalid) => {
-                return Err(format!("{run}: unreadable local run record"));
-            }
-        };
-        let controller = is_origin_copy(row);
-        let authorised = if controller {
-            !is_origin_copy(&local)
-                && row["host"].is_string()
-                && row["host"] == local["host"]
-                && is_controller(host)
-        } else {
-            is_origin_copy(&local)
-                && super::same_generation(row, &local)
-                && !super::older(row, &local)
-                && super::owner_label(&local, &BTreeSet::from([host.into()])).is_some()
-        };
-        if authorised {
-            for (file, data) in files {
-                chain_record::import(state, run, host, file, data, controller)
-                    .map_err(|error| format!("{run} {file}: {error}"))?;
-            }
-        }
-    }
-    Ok(())
-}
-
-/// Queue and outcome evidence comes from the unique configured orchestration computer.
-fn is_controller(host: &str) -> bool {
-    crate::worker_liveness::registry().is_ok_and(|registry| {
-        let mut controllers = registry
-            .hosts
-            .iter()
-            .filter(|entry| entry.orchestration_only);
-        controllers.next().is_some_and(|controller| {
-            controllers.next().is_none()
-                && registry
-                    .resolve(host)
-                    .is_some_and(|entry| entry.id == controller.id)
-        })
-    })
 }
 
 /// Publish a remote end only with its terminal receipt, using the ordinary result transport.
@@ -532,3 +358,7 @@ pub(super) fn settle(
 #[cfg(all(test, unix))]
 #[path = "run_owner_poll_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "run_owner_poll/recovery_tests.rs"]
+mod recovery_tests;
