@@ -88,7 +88,7 @@ fn main() {
         "readable" => {}
         "removed" => fs::remove_file(hidden).unwrap(),
         "replaced" => {
-            fs::copy(&hidden, marker).unwrap();
+            fs::write(marker, fs::read(&hidden).unwrap()).unwrap();
             fs::remove_file(hidden).unwrap();
         }
         _ => fs::rename(hidden, marker).unwrap(),
