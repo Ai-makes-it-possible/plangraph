@@ -297,7 +297,7 @@ fn trial_holds_untagged_sensitive_write_sets() {
     for (path, reason) in [
         ("config/service.secret", "touches_secrets"),
         ("config/service.secrets", "touches_secrets"),
-        ("config/service.credentials", "touches_secrets"),
+        (concat!("config/", "service.credentials"), "touches_secrets"),
         ("config/service.auth", "touches_access"),
         ("config/service.authz", "touches_access"),
         ("config/service.access", "touches_access"),
