@@ -1,5 +1,5 @@
 use super::*;
-use std::{fs, os::unix::fs::PermissionsExt};
+use std::fs;
 
 /// Registration and storage each have to be usable, with no writes during setup checks.
 #[test]
@@ -42,9 +42,12 @@ fn notice_readiness_requires_numeric_marks_and_writable_destinations() {
         assert!(!lock.exists(), "the check created {name}");
     }
     fs::remove_file(pass.join("overseer.events")).unwrap();
-    fs::set_permissions(&pass, fs::Permissions::from_mode(0o500)).unwrap();
+    let original_permissions = fs::metadata(&pass).unwrap().permissions();
+    let mut read_only = original_permissions.clone();
+    read_only.set_readonly(true);
+    fs::set_permissions(&pass, read_only).unwrap();
     let (code, rows) = scan();
-    fs::set_permissions(&pass, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&pass, original_permissions).unwrap();
     // SAFETY: geteuid is a read-only identity query.
     if unsafe { libc::geteuid() } != 0 {
         assert_eq!(code, 1, "{rows:?}");
