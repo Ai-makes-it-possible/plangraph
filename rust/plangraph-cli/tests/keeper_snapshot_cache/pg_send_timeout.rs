@@ -1,5 +1,6 @@
 //! Read real libpq sockets on the existing PostgreSQL CI service without opening a listener.
 mod recovery;
+mod selection;
 
 use pg_worker_core::test_process::{self, Streams};
 use postgres::Client;
@@ -9,6 +10,8 @@ use pyo3::{
     types::{PyCFunction, PyDict},
 };
 use recovery::admin;
+use selection::ci_endpoint;
+pub(super) use selection::{in_fixture_job, keeper_send_timeout_selection_respects_ci_fixture};
 use std::{
     env,
     fmt::Write,
@@ -25,6 +28,7 @@ use url::Url;
 pub(super) const NAME: &str = "connected_keeper_sockets_have_the_kernel_send_timeout";
 const SCHEMA_ENV: &str = "PLANGRAPH_KEEPER_SEND_TIMEOUT_SCHEMA";
 const SERVICE_ENV: &str = "PLANGRAPH_TEST_PG_DSN";
+const POLL_MESSAGE: &str = "keeper send timeout poll fixture";
 
 /// Exercise the embedded Keeper only against this job's disposable service.
 pub(super) fn connected_keeper_sockets_have_the_kernel_send_timeout() {
@@ -89,37 +93,6 @@ pub(super) fn connected_keeper_sockets_have_the_kernel_send_timeout() {
         );
         assert!(stderr.contains("keeper: fatal: postgres connection lost"));
     }
-}
-
-/// Reject ambient database targets and use only the explicitly provisioned job service.
-fn ci_endpoint() -> Url {
-    assert_eq!(
-        env::var("GITHUB_ACTIONS").as_deref(),
-        Ok("true"),
-        "requires the PostgreSQL CI service"
-    );
-    assert_eq!(
-        env::var("GITHUB_JOB").as_deref(),
-        Ok("postgres-fixtures"),
-        "requires the PostgreSQL fixture job"
-    );
-    let dsn = pg_worker_core::test_postgres::authorized_dsn().expect("CI fixture DSN is required");
-    let mut endpoint = Url::parse(&dsn).expect("invalid CI fixture URI");
-    assert!(
-        endpoint.scheme() == "postgresql"
-            && endpoint.host_str() == Some("localhost")
-            && endpoint.port().is_some_and(|port| port != 0)
-            && endpoint.path() == "/keeper"
-            && endpoint.username() == "postgres"
-            && endpoint.password().is_none()
-            && endpoint.query().is_none()
-            && endpoint.fragment().is_none(),
-        "expected the job's disposable localhost service"
-    );
-    endpoint
-        .set_host(Some("127.0.0.1"))
-        .expect("fixture loopback host");
-    endpoint
 }
 
 /// Own the schema outside the child, including if the daemon exits the process.
@@ -211,9 +184,9 @@ fn run_embedded(py: Python<'_>, endpoint: &Url, schema: &str) -> PyResult<()> {
     )?;
     let init = db_options(py, dsn.as_str(), schema)?;
     init.set_item("create", true)?;
-    storage
-        .call_method("open_pg", (cfg.getattr("db")?,), Some(&init))?
-        .call_method0("close")?;
+    let conn = storage.call_method("open_pg", (cfg.getattr("db")?,), Some(&init))?;
+    seed_poll_message(&conn)?;
+    conn.call_method0("close")?;
 
     let observation = watch_connections(py)?;
     let daemon = py.import("plangraph.keeper.daemon")?;
@@ -232,6 +205,22 @@ fn run_embedded(py: Python<'_>, endpoint: &Url, schema: &str) -> PyResult<()> {
         .map_err(PyRuntimeError::new_err)?;
     assert_eq!(status, 0);
     Ok(())
+}
+
+/// Commit a message before observing sockets so each poll returns on its first read.
+fn seed_poll_message(conn: &Bound<'_, PyAny>) -> PyResult<()> {
+    let py = conn.py();
+    let principal = py
+        .import("plangraph.keeper.auth")?
+        .call_method1("Principal", ("system", "system"))?;
+    let fields = PyDict::new(py);
+    fields.set_item("from", "system")?;
+    fields.set_item("to", "fixture")?;
+    fields.set_item("body", POLL_MESSAGE)?;
+    py.import("plangraph.keeper.store")?
+        .call_method1("Store", (conn,))?
+        .call_method("post_message", (principal,), Some(&fields))
+        .map(drop)
 }
 
 #[derive(Default)]
@@ -381,7 +370,11 @@ fn exercise_connectors(py: Python<'_>, dsn: &str, schema: &str) -> PyResult<()> 
         let rows = poll
             .call((&server, &principal, &query), Some(&kwargs))?
             .get_item("rows")?;
-        assert_eq!(rows.len()?, 0);
+        assert_eq!(rows.len()?, 1);
+        assert_eq!(
+            rows.get_item(0)?.get_item("body")?.extract::<String>()?,
+            POLL_MESSAGE
+        );
     }
     lock.call_method0("release")?;
     writer.call_method0("close").map(drop)

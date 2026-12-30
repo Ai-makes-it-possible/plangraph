@@ -8,7 +8,7 @@ pub(super) use hooks::install_packages;
 use fixture::{run, Fixture};
 use pyo3::prelude::*;
 
-const SNAPSHOT_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_snapshot_cache::";
+pub(super) const TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper_snapshot_cache::";
     deployment::keeper_snapshot_cache_follows_updates_with_equal_id_sums,
     deployment::keeper_snapshot_cache_reports_a_lost_deployment_read,
     deployment::keeper_snapshot_cache_retries_a_file_write_after_a_lost_reader,
@@ -29,23 +29,30 @@ const SNAPSHOT_TESTS: &[crate::harness::Trial] = crate::harness::trials!["keeper
 #[cfg(target_os = "linux")]
 mod pg_send_timeout;
 
-// The moved Linux trial keeps its original, unprefixed selector.
 #[cfg(target_os = "linux")]
-pub(super) const TESTS: &[crate::harness::Trial] = &{
-    let timeout: crate::harness::Trial = (
-        pg_send_timeout::NAME,
-        pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout,
-    );
-    let mut tests = [timeout; SNAPSHOT_TESTS.len() + 1];
-    tests
-        .split_at_mut(SNAPSHOT_TESTS.len())
-        .0
-        .copy_from_slice(SNAPSHOT_TESTS);
-    tests
-};
+pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = crate::harness::trials!["";
+    pg_send_timeout::keeper_send_timeout_selection_respects_ci_fixture,
+];
 
 #[cfg(not(target_os = "linux"))]
-pub(super) const TESTS: &[crate::harness::Trial] = SNAPSHOT_TESTS;
+pub(super) const LOCAL_TESTS: &[crate::harness::Trial] = &[];
+
+/// Keep the Linux kernel proof eligible only on the disposable CI service.
+#[cfg(target_os = "linux")]
+pub(super) fn send_timeout_tests(postgres: bool) -> (&'static [crate::harness::Trial], bool, bool) {
+    const TRIALS: &[crate::harness::Trial] = &[(
+        pg_send_timeout::NAME,
+        pg_send_timeout::connected_keeper_sockets_have_the_kernel_send_timeout,
+    )];
+    (TRIALS, postgres && pg_send_timeout::in_fixture_job(), false)
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn send_timeout_tests(
+    _postgres: bool,
+) -> (&'static [crate::harness::Trial], bool, bool) {
+    (&[], false, false)
+}
 
 /// Register exact selectors through the shared database-aware daemon runner.
 macro_rules! case {
