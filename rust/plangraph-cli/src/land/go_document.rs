@@ -23,11 +23,7 @@ pub(super) fn rows(document: &str) -> Result<BTreeMap<String, GoRow>, String> {
     let log = DecisionLog::parse(document)?;
     let mut seen = HashSet::new();
     let mut rows = BTreeMap::new();
-    for line in log.lines().flat_map(|line| {
-        line.split([
-            '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}', '\u{2029}',
-        ])
-    }) {
+    for line in log.lines() {
         let Some((id, cells)) = line
             .strip_prefix("| D-")
             .and_then(|row| row.split_once(" |"))
@@ -113,12 +109,42 @@ mod tests {
     #[test]
     fn go_document_refuses_an_unclosed_backtick_fence_with_a_supersession() {
         let log = "| D-1 | demo | GO #13 | OPERATOR |\n\
-                   ```x```\n\
+                   ```text\n\
                    | D-2 | demo | Supersedes: D-1 |\n";
         assert_eq!(
             rows(log).err().as_deref(),
             Some("unclosed code fence in decision log at line 2")
         );
+    }
+
+    /// Legacy line delimiters must be applied before checking fence visibility.
+    #[test]
+    fn go_document_excludes_fenced_rows_after_legacy_separators() {
+        for separator in ["\u{2028}", "\r", "\r\n"] {
+            let text = [
+                "Example",
+                "~~~",
+                "| D-42 | demo | GO #12 |",
+                "~~~",
+                "```inline``` is prose",
+                "| D-43 | demo | GO #13 |",
+            ]
+            .join(separator);
+            assert_eq!(rows(&text).unwrap().keys().collect::<Vec<_>>(), ["D-43"]);
+        }
+    }
+
+    /// Git insertion follows the first physical table boundary and requires it to be prose.
+    #[test]
+    fn row_insertion_checks_the_physical_boundary_after_legacy_separators() {
+        use crate::land::finish_row::insert_row;
+        let row = "| D-43 | demo | GO #13 |";
+        let preface = "Decisions\u{2028}history\n";
+        let table = "| id | project | decision |\n|---|---|---|\n";
+        let log = format!("{preface}{table}");
+        assert_eq!(insert_row(&log, row).unwrap(), format!("{log}{row}\n"));
+        let fenced = format!("{preface}~~~\n{table}~~~\n{table}");
+        assert!(insert_row(&fenced, row).is_err());
     }
 
     #[test]

@@ -14,7 +14,8 @@ from the Keeper and accepts `--data-repo` for compatibility.
 
 Pass IDs, such as `D-209`, to print only those rows, once each in document order.
 ID matching ignores leading zeros and compares letter suffixes exactly. The
-output preserves the original row bytes and line endings. Stderr warns about
+output preserves the original row bytes and delimiters. The command requires
+UTF-8 without NUL or carriage returns, including CRLF. Stderr warns about
 retirement for numeric IDs when a later decision uses `Supersedes`, `Corrects`,
 `Withdraws` or `Replaces` followed by the ID, or when the selected row opens with
 the corresponding `… by D-ID` form. A missing or ambiguous ID, a partial document
@@ -162,8 +163,8 @@ remembered tip for that origin. The tracking ref must still point to that commit
 or a descendant with identical log bytes. Both decision sources log the
 remembered commit and comparison result. Keeper mode also logs the receipt ID.
 Protected fetches require Git 2.41
-or newer for `git fetch --porcelain`. Keep the log-edit refusal active for the
-entire switch.
+or newer for `git fetch --porcelain`. Keep the log-edit refusal active during
+the switch, with the limited exception for a paused repair below.
 
 To return to Git, pause decision writers and drain each shadow collector through
 the exported sequence. Remove the log-edit refusal and land the full Keeper export
@@ -176,9 +177,9 @@ Run one collector scan before downgrading to a binary that expects Git bookmarks
 Remove `decision_source` and the `[keeper.decision_rollback]` table from each
 `site.toml` before starting an older program that predates those settings.
 
-With a backlog and a Git decision log near the 64 MiB limit, the shadow
-decision feed can spend its 20-second deadline rereading and reparsing the log
-on every scan without advancing its bookmark.
+The shadow decision feed verifies the protected tip, then reads bounded pages
+of Git history. It checkpoints completed commits when a page hits the deadline
+and emits rows made visible by fence changes even when their bytes stay the same.
 
 Carry-forward keeps the full base and each saved row. If an import refuses
 changed bytes, keep the source on `log` and pause writes during repair. List each
@@ -188,6 +189,13 @@ disposition for existing row edits, restore the preserved bytes and record appro
 effects as new rows. Lift the log-edit refusal only to land the repair, with
 writers still paused. Enable it again and verify a fresh import before selecting
 `keeper`.
+
+If the stored base has an unclosed fence and saved rows, the router can import
+a repaired protected log that changes only fence delimiters from the unclosed
+fence onward. Keep the saved rows visible, byte-identical and in their stored
+order at the table boundary. A successful import verifies the complete rebuilt
+log and keeps the saved rows'
+sequences and authorship.
 
 The Keeper and every Rust reader that parses the stored decision document refuse
 it if a code fence is left open. Imports validate the whole document before
@@ -201,9 +209,18 @@ unless that retirement is recorded again before writers resume. The operator
 decides on every saved row without verified router authorship before it enters the
 protected log. A reinserted row counts as protected-log history, and the
 `recorded_by` of a `carried` row names its importer. Save the highest decision
-number ever issued and the highest `decision_imports.next_id`. After the restore
-and before writers resume, have the router run
+number ever issued and the highest `decision_imports.next_id`. For a backup
+from before migration 31, start the Keeper on `log` with writers paused and use
+the protected migration GO to authorize and apply migration 31 before importing.
+After the restore and before writers resume, have the router run
 `plangraph decision import --data-repo DIR --commit SHA --next N --apply`, with
 `N` above both values. `SHA` is the protected main commit whose log holds every
 restored ledger row and every kept saved row. Check that the receipt's `next_id`
 is at least `N`. The Keeper and all clients switch the decision source together.
+Keep regular decision writers paused while recovering GO approvals that still
+require native router provenance. For each recovered approval with imported
+provenance, the authenticated router must revalidate the current PR,
+head and required evidence and record a new native `kind = "go"` row. Withdraw
+or supersede the recovered row through the normal decision procedure if it
+already binds the same finished GO. Verify the active replacement before
+resuming writers or relying on the approval.

@@ -130,7 +130,8 @@ fn authorize(
     if rows.next().is_some() {
         return Err("decision row is ambiguous".into());
     }
-    if log.retired().contains(&number) {
+    let cell = row.split('|').nth(3).unwrap_or_default();
+    if log.retired().contains(&number) || super::self_retired(cell) {
         return Err("decision row is withdrawn or superseded".into());
     }
     // The old gate accepted only the numeric row syntax with a single space before the bar.
@@ -140,7 +141,6 @@ fn authorize(
     if !id_field.is_some_and(|(digits, _)| digits.bytes().all(|byte| byte.is_ascii_digit())) {
         return Err("decision row has an invalid ID cell".into());
     }
-    let cell = row.split('|').nth(3).unwrap_or_default();
     if !has_marker(cell, "Source: operator") {
         return Err("decision cell lacks Source: operator".into());
     }

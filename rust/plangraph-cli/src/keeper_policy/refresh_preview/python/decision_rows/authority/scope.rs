@@ -77,6 +77,10 @@ pub(super) fn local_retirements(
         return Ok(true);
     }
     let builtins = py.module("builtins")?;
+    // Require the historical parser to recognize the same unique row before authorizing retirement.
+    let legacy: BTreeMap<String, Vec<String>> = adapter
+        .method("parse_rows", &[&py.text(log.raw())?])?
+        .decode_json()?;
     let log = py.text(&log.prose())?;
     let rows: BTreeMap<String, Vec<String>> =
         adapter.method("parse_rows", &[&log])?.decode_json()?;
@@ -101,8 +105,9 @@ pub(super) fn local_retirements(
             let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
                 return Ok(false);
             };
-            if !crate::decision_ledger::row_cells(line)
-                .is_some_and(|(_, project)| visible(project, projects))
+            if legacy.get(&id).map(Vec::as_slice) != Some(std::slice::from_ref(line))
+                || !crate::decision_ledger::row_cells(line)
+                    .is_some_and(|(_, project)| visible(project, projects))
                 || store::provenance(py, conn, number, line)?.is_some_and(|(_, router)| router)
             {
                 return Ok(false);

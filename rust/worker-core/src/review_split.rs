@@ -300,12 +300,48 @@ pub fn key_tail<'a>(line: &'a str, key: &str) -> Option<&'a str> {
 
 /// Yield review lines outside Markdown fences and block quotes.
 pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
-    fence_lines(text).map_while(Result::ok).flatten()
+    fence_lines(text.lines(), false)
+        .map_while(Result::ok)
+        .flatten()
+}
+
+/// Split at the decision readers' historical line endings, retaining the original bytes.
+pub fn decision_segments(mut text: &str) -> impl Iterator<Item = (&str, &str)> {
+    std::iter::from_fn(move || {
+        if text.is_empty() {
+            return None;
+        }
+        let Some((end, separator)) = text
+            .match_indices([
+                '\n', '\r', '\x0b', '\x0c', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2028}',
+                '\u{2029}',
+            ])
+            .next()
+        else {
+            let last = std::mem::take(&mut text);
+            return Some((last, last));
+        };
+        let width = if separator == "\r" && text[end..].starts_with("\r\n") {
+            2
+        } else {
+            separator.len()
+        };
+        let (segment, remaining) = text.split_at(end + width);
+        text = remaining;
+        Some((&segment[..end], segment))
+    })
+}
+
+/// A backtick fence's info string cannot contain a backtick.
+pub fn decision_fence_marker(line: &str) -> Option<(char, usize)> {
+    fence_marker(line).filter(|&(marker, width)| {
+        marker != '`' || !line.trim_start_matches(' ')[width..].contains('`')
+    })
 }
 
 /// Validate the entire decision log and blank out quoted lines while preserving line positions.
 pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
-    fence_lines(text)
+    decision_projection(text)
         .map(|line| {
             line.map(Option::unwrap_or_default)
                 .map_err(|opening| format!("unclosed code fence in decision log at line {opening}"))
@@ -313,22 +349,49 @@ pub fn decision_lines(text: &str) -> Result<Vec<&str>, String> {
         .collect()
 }
 
-/// Use the same strict fence boundaries for decisions and review answers.
-fn fence_lines(text: &str) -> impl Iterator<Item = Result<Option<&str>, usize>> {
-    let mut lines = text.lines().enumerate();
+/// Return the original bytes preceding an unclosed decision fence, if there is one.
+pub fn decision_repair_prefix(text: &str) -> Option<&str> {
+    let opening = decision_projection(text).find_map(Result::err)?;
+    let boundary: usize = decision_segments(text)
+        .take(opening - 1)
+        .map(|(_, segment)| segment.len())
+        .sum();
+    Some(&text[..boundary])
+}
+
+/// Project each logical line using the decision fence grammar.
+fn decision_projection(text: &str) -> impl Iterator<Item = Result<Option<&str>, usize>> {
+    fence_lines(decision_segments(text).map(|(line, _)| line), true)
+}
+
+/// Share fence tracking while preserving the opener rules of each reader.
+fn fence_lines<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    decision: bool,
+) -> impl Iterator<Item = Result<Option<&'a str>, usize>> {
+    let mut lines = lines.enumerate();
+    let opener = if decision {
+        decision_fence_marker
+    } else {
+        fence_marker
+    };
     let mut fence = None;
     std::iter::from_fn(move || {
         let Some((index, raw)) = lines.next() else {
             return fence.take().map(|(opening, _, _)| Err(opening));
         };
         if let Some((_, ch, min_len)) = fence {
-            let trimmed = raw.trim_end_matches([' ', '\t']);
+            let trimmed = if decision {
+                raw.trim_end()
+            } else {
+                raw.trim_end_matches([' ', '\t'])
+            };
             if fence_marker(trimmed).is_some_and(|(marker, len)| {
                 marker == ch && len >= min_len && trimmed.trim_start().chars().all(|c| c == ch)
             }) {
                 fence = None;
             }
-        } else if let Some((ch, len)) = fence_marker(raw) {
+        } else if let Some((ch, len)) = opener(raw) {
             fence = Some((index + 1, ch, len));
         } else if !raw.trim_start().starts_with('>') {
             return Some(Ok(Some(raw)));

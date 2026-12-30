@@ -261,12 +261,17 @@ pub(in crate::keeper_policy::refresh_preview) fn document(
 }
 
 /// Require the physical insertion point to be in a visible decision table.
-pub(super) fn append_table_header<'a>(text: &str, log: &DecisionLog<'a>) -> Option<&'a str> {
+pub(super) fn append_table_header<'a>(log: &DecisionLog<'a>) -> Option<&'a str> {
     let mut header = "";
-    for (raw, line) in text.split_inclusive('\n').zip(log.lines()) {
-        if raw.starts_with("|---") && raw.ends_with('\n') {
-            return line.starts_with("|---").then_some(header);
+    for (raw, prose) in log.physical_lines() {
+        if raw.starts_with("|---") {
+            return (prose && raw.ends_with('\n')).then_some(header);
         }
+        let line = if prose {
+            raw.strip_suffix('\n').unwrap_or(raw)
+        } else {
+            ""
+        };
         if !line.starts_with("    ") && !line.starts_with('\t') {
             header = line;
         }
@@ -285,15 +290,15 @@ pub(super) fn since(py: &Python, conn: &Object<'_>, first: i64, last: i64) -> Re
     )
 }
 
-/// Index legacy row spellings by the id normalized by evidence readers.
-pub(super) fn indexed(log: &str) -> Result<BTreeMap<String, Vec<&str>>> {
+/// Index physical occurrences, including examples and rows in an unclosed historical fence.
+fn indexed(log: &str) -> BTreeMap<String, Vec<&str>> {
     let mut rows = BTreeMap::<_, Vec<_>>::new();
-    for line in DecisionLog::parse(log)?.lines() {
+    for line in log.split_terminator('\n') {
         if let Some((id, _)) = row_cells(line) {
             rows.entry(canonical(id)).or_default().push(line);
         }
     }
-    Ok(rows)
+    rows
 }
 
 /// Canonical spelling of a historical id, including ids with a letter suffix.
@@ -310,12 +315,20 @@ pub(super) fn canonical(id: &str) -> String {
 pub(in crate::keeper_policy::refresh_preview) fn missing(
     expected: &str,
     candidate: &str,
-) -> Result<Vec<String>> {
-    let candidate = indexed(candidate)?;
-    Ok(indexed(expected)?
-        .into_iter()
-        .filter_map(|(id, lines)| (candidate.get(&id) != Some(&lines)).then(|| format!("D-{id}")))
-        .collect())
+) -> Vec<String> {
+    differing_ids(&indexed(expected), &indexed(candidate))
+}
+
+/// Compare exact bytes and multiplicity using already indexed documents.
+fn differing_ids(
+    expected: &BTreeMap<String, Vec<&str>>,
+    candidate: &BTreeMap<String, Vec<&str>>,
+) -> Vec<String> {
+    expected
+        .iter()
+        .filter(|(id, lines)| candidate.get(*id) != Some(*lines))
+        .map(|(id, _)| format!("D-{id}"))
+        .collect()
 }
 
 /// Validate every existing row and prepare new rows in bottom-to-top log order.
@@ -323,17 +336,19 @@ pub(super) fn carried_rows<'a>(
     before: &str,
     log: &'a str,
 ) -> std::result::Result<Vec<NewRow<'a>>, String> {
-    let missing = missing(before, log)?;
+    let visible = DecisionLog::parse(log)?;
+    let existing = indexed(before);
+    let physical = indexed(log);
+    let missing = differing_ids(&existing, &physical);
     if !missing.is_empty() {
         return Err(format!(
             "decision import conflicts with {}",
             missing.join(", ")
         ));
     }
-    let existing = indexed(before)?;
     let mut carried = Vec::new();
     let mut carried_ids = BTreeSet::new();
-    for line in DecisionLog::parse(log)?.lines() {
+    for line in visible.lines() {
         let Some((id, project)) = row_cells(line) else {
             continue;
         };
@@ -341,7 +356,10 @@ pub(super) fn carried_rows<'a>(
         if existing.contains_key(&key) {
             continue;
         }
-        if key == "0" || !carried_ids.insert(key) {
+        if key == "0"
+            || physical.get(&key).map(Vec::as_slice) != Some(&[line])
+            || !carried_ids.insert(key)
+        {
             return Err(format!("invalid or repeated carried row D-{id}"));
         }
         let id = if id.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -389,4 +407,23 @@ pub(super) fn insert(py: &Python, conn: &Object<'_>, row: NewRow<'_>, actor: &st
             &py.text(actor)?,
         ],
     )
+}
+
+#[cfg(test)]
+mod occurrence_tests {
+    use super::*;
+
+    /// A fenced occurrence reserves its ID even when the historical base cannot be parsed.
+    #[test]
+    fn physical_import_ids_include_quoted_and_unclosed_rows() {
+        let old = "~~~\n| D-42 | demo | Old example. |\n";
+        let repaired = format!("{old}~~~\n");
+        assert!(carried_rows(old, &repaired).unwrap().is_empty());
+        let reused = format!("| D-042 | demo | New decision. |\n{repaired}");
+        assert_eq!(missing(old, &reused), ["D-42"]);
+        assert_eq!(
+            carried_rows(old, &reused).err().as_deref(),
+            Some("decision import conflicts with D-42")
+        );
+    }
 }

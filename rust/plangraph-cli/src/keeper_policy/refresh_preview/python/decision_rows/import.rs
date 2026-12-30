@@ -10,6 +10,8 @@ use crate::land::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+mod repair;
+
 const VALID: &str = "invalid decision import metadata";
 
 /// The same ordered response for a newly published import and for its replay.
@@ -276,8 +278,8 @@ fn publish<'py>(
         }
     }
 
-    let (base_id, highest_seq) = if old.seq == 0 {
-        (None, 0)
+    let (base_id, highest_seq, new_base) = if old.seq == 0 {
+        (None, 0, None)
     } else {
         let base = prior
             .ok_or("cannot carry decision rows without a full base")?
@@ -287,11 +289,41 @@ fn publish<'py>(
             Ok(rows) => rows,
             Err(reason) => return refused(py, "conflict", &reason),
         };
+        let base_text = document(
+            py,
+            conn,
+            &store::Head {
+                import_id: Some(base),
+                seq: 0,
+            },
+        )?;
+        let repair_prefix = pg_worker_core::review_split::decision_repair_prefix(&base_text);
+        let (base_id, new_base) = if let Some(repair_prefix) = repair_prefix {
+            if !router {
+                return refused(
+                    py,
+                    "forbidden",
+                    "only router may repair a malformed decision base with saved rows",
+                );
+            }
+            let saved = store::since(py, conn, 0, old.seq)?;
+            let expected_rows = carried
+                .iter()
+                .rev()
+                .map(|row| row.line)
+                .chain(saved.iter().rev().map(|row| row.line.as_str()));
+            match repair::base(&base_text, repair_prefix, log, expected_rows) {
+                Ok(repaired) => (None, Some(repaired)),
+                Err(reason) => return refused(py, "conflict", &reason),
+            }
+        } else {
+            (Some(base), None)
+        };
         let mut seq = old.seq;
         for row in carried {
             seq = store::insert(py, conn, row, actor)?;
         }
-        (Some(base), seq)
+        (base_id, seq, new_base)
     };
     let id: i64 = select(
         py,
@@ -310,7 +342,11 @@ fn publish<'py>(
         ],
     )?;
     if base_id.is_none() {
-        let base: Vec<_> = log.split_inclusive('\n').collect();
+        let base: Vec<_> = new_base
+            .as_deref()
+            .unwrap_or(log)
+            .split_inclusive('\n')
+            .collect();
         let encoded = serde_json::to_string(&base).map_err(|error| error.to_string())?;
         execute(
             py,

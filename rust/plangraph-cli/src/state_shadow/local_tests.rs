@@ -41,6 +41,78 @@ fn decision_feed_does_not_deliver_a_quoted_copy() {
     assert!(events.is_empty());
 }
 
+/// Removing delimiters makes a previously quoted row visible without adding it again.
+#[test]
+fn decision_feed_delivers_a_row_when_fence_only_changes_make_it_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let row = "| D-2 | demo | GO routing demo:A |";
+    fs::write(&log, "decisions\n").unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, format!("~~~\n{row}\n~~~\n")).unwrap();
+    git(&["commit", "-qam", "quote a decision"]);
+    fs::write(&log, format!("{row}\n")).unwrap();
+    git(&["commit", "-qam", "remove delimiters"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":tip,"line":row}));
+    assert!(decisions(&config, cursor, None, deadline)
+        .unwrap()
+        .1
+        .is_empty());
+}
+
+/// A large page returns completed observations and resumes at the next commit.
+#[test]
+fn decision_feed_checkpoints_a_bounded_history_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let mut document = String::from("Decisions\n");
+    fs::write(&log, &document).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let mut commits = Vec::new();
+    for number in 1..=history::HISTORY_PAGE + 1 {
+        use std::fmt::Write;
+        writeln!(document, "| D-{number} | demo | GO routing demo:A |").unwrap();
+        fs::write(&log, &document).unwrap();
+        git(&["commit", "-qam", "append decision"]);
+        commits.push(git(&["rev-parse", "HEAD"]));
+    }
+    let tip = commits.last().unwrap();
+    git(&["update-ref", "refs/remotes/origin/main", tip]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, first, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, commits[history::HISTORY_PAGE - 1]);
+    let (cursor, rest, _) = decisions(&config, cursor, None, deadline).unwrap();
+    assert_eq!(cursor, tip.as_str());
+    assert_eq!(rest.len(), 1);
+    let delivered: Vec<_> = first
+        .iter()
+        .chain(&rest)
+        .map(|event| event.data["commit"].as_str().unwrap())
+        .collect();
+    assert_eq!(delivered, commits);
+}
+
 /// A commit without a decision blob does not block the later restore.
 #[test]
 fn decision_feed_resumes_after_log_is_deleted_and_restored() {

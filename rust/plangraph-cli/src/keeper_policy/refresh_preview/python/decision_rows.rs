@@ -274,11 +274,11 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 if full {
                     return true;
                 }
-                if is_prose && !scoped_row(line, &projects) {
+                if !is_prose || !scoped_row(line, &projects) {
                     withheld += usize::from(line.starts_with("| D-"));
                     return false;
                 }
-                is_prose
+                true
             };
             if since_seq.truth()? {
                 let Ok(first) = py.decode(&since_seq)?.parse::<i64>() else {
@@ -295,6 +295,10 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                         "since must be a nonnegative decision sequence",
                     );
                 }
+                let whole = document(py, &conn, &position)?;
+                if checked_log(py, &whole)?.is_none() {
+                    return Ok(None);
+                }
                 let mut rows = since(py, &conn, first, position.seq)?;
                 rows.retain(|row| allowed(&row.line, true));
                 result["rows"] = json!(rows);
@@ -306,12 +310,10 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 let scoped = if full {
                     whole
                 } else {
-                    whole
-                        .split_inclusive('\n')
-                        .zip(log.lines())
-                        .filter_map(|(line, prose)| {
-                            let bare = line.strip_suffix('\n').unwrap_or(line);
-                            allowed(bare, !prose.is_empty()).then_some(line)
+                    log.physical_lines()
+                        .filter_map(|(segment, prose)| {
+                            let line = segment.strip_suffix('\n').unwrap_or(segment);
+                            allowed(line, prose).then_some(segment)
                         })
                         .collect()
                 };

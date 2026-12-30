@@ -3,13 +3,10 @@
 
 use super::installation;
 use super::python::Result;
-use crate::decision_ledger::{is_retired, DecisionLog};
+use crate::decision_ledger::{is_retired, self_retired, DecisionLog};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-
-/// What a row's cell opens with when the row itself says it no longer holds.
-const RETIRED: [&str; 4] = ["withdrawn", "superseded", "replaced", "corrected"];
 
 /// The decision cell of `id` as `{"cell":...}`, or `{"held":...}` naming why it decides nothing.
 pub(crate) fn read(python: Option<PathBuf>, log: &Path, id: &str) -> Value {
@@ -78,10 +75,7 @@ pub(in crate::keeper_policy::refresh_preview) fn check_row(
         return Ok(Err("decision_ambiguous"));
     };
     let cell = py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)?;
-    let opening = cell
-        .trim_start_matches(|c: char| !c.is_alphanumeric())
-        .to_ascii_lowercase();
-    if is_retired(&log.retired(), &id) || RETIRED.iter().any(|word| opening.starts_with(word)) {
+    if is_retired(&log.retired(), &id) || self_retired(&cell) {
         return Ok(Err("decision_withdrawn"));
     }
     Ok(Ok(cell))

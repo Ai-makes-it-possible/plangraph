@@ -1,13 +1,15 @@
-use super::sources::{command, command_bounded, level, urgent_message, CAP};
+use super::sources::{command, level, urgent_message, CAP};
 use super::{Config, Event, Observation, Result};
-use crate::decision_ledger::{row_cells, DecisionLog, DOCUMENT_LIMIT};
 use serde_json::{json, Value};
-use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::Command;
 use std::time::Instant;
+
+#[path = "local_history.rs"]
+mod history;
+use history::decisions_through;
 
 fn open_regular(path: &Path) -> Result<File> {
     if !fs::symlink_metadata(path)
@@ -222,107 +224,6 @@ fn decisions(
     };
     let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
     decisions_through(config, since, tip.trim(), deadline)
-}
-
-/// Read a pinned Git decision log with the decision document limit.
-fn git_decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<String> {
-    let path = crate::land::finish_row::DECISIONS_LOG;
-    let mut blob = Command::new("git");
-    blob.current_dir(&config.data_repo)
-        .args(["cat-file", "blob", &format!("{commit}:{path}")]);
-    command_bounded(blob, deadline, DOCUMENT_LIMIT)
-}
-
-/// Project Git additions visible at the tip, checking their positions in parseable commits.
-fn decisions_through(
-    config: &Config,
-    since: &str,
-    tip: &str,
-    deadline: Instant,
-) -> Result<Observation> {
-    if !sha(since) {
-        return Err("invalid decision bookmark".into());
-    }
-    git(
-        config,
-        &["merge-base", "--is-ancestor", since, tip],
-        deadline,
-    )?;
-    let range = format!("{since}..{tip}");
-    let path = crate::land::finish_row::DECISIONS_LOG;
-    let text = git_decision_log(config, tip, deadline)?;
-    let visible: HashSet<_> = DecisionLog::parse(&text)?
-        .lines()
-        .filter(|line| row_cells(line).is_some())
-        .collect();
-    let commits = git(
-        config,
-        &[
-            "rev-list",
-            "--reverse",
-            "--first-parent",
-            &range,
-            "--",
-            path,
-        ],
-        deadline,
-    )?;
-    let mut events = Vec::new();
-    for commit in commits.lines().take(100) {
-        let patch = git(
-            config,
-            &[
-                "show",
-                "--format=",
-                "--first-parent",
-                "--diff-merges=first-parent",
-                "--unified=0",
-                commit,
-                "--",
-                path,
-            ],
-            deadline,
-        )?;
-        let mut additions = Vec::new();
-        let mut line_no = None;
-        for line in patch.lines() {
-            if line.starts_with("@@ ") {
-                line_no = line
-                    .split_once(" +")
-                    .and_then(|(_, range)| range.split([',', ' ']).next())
-                    .and_then(|start| start.parse::<usize>().ok());
-            } else if let Some(number) = line_no.as_mut() {
-                if let Some(added) = line.strip_prefix('+') {
-                    if visible.contains(added) {
-                        additions.push((*number, added));
-                    }
-                    *number += 1;
-                } else if line.starts_with(' ') {
-                    *number += 1;
-                }
-            }
-        }
-        if additions.is_empty() {
-            continue;
-        }
-        let text = git_decision_log(config, commit, deadline)?;
-        let log = DecisionLog::parse(&text);
-        for (number, added) in additions {
-            // A broken historical log falls back to the validated tip.
-            if log
-                .as_ref()
-                .is_ok_and(|log| log.lines().nth(number.saturating_sub(1)) != Some(added))
-            {
-                continue;
-            }
-            events.extend(decision_event(config, commit, added));
-        }
-    }
-    let next = commits
-        .lines()
-        .nth(100)
-        .map_or(tip, |_| commits.lines().nth(99).unwrap());
-    Ok((json!(next), events, false))
 }
 
 /// Project a decision line into an event for the role, principal, or a watched item.

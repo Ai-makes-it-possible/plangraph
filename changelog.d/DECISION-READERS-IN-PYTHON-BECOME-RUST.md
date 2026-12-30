@@ -2,5 +2,6 @@
 - Report retiring decisions alongside selected decision text on stderr, share ID and fence handling with spawn-base checks, and retain fast-forward-only GO publication.
 - Treat an unclosed code fence as a broken decision source in Rust, keeping holds in place and refusing approvals and writes.
 - Resume the Git decision feed once the tip is repaired and count quoted IDs when allocating decision numbers.
-- Skip quoted copies in parseable Git logs and refuse an unclosed backtick fence even when the opening line contains more backticks.
-- Skip historical Git decision blobs when their patches add no row visible at the tip, and document saving later Keeper rows before recovery.
+- Apply legacy line delimiters before parsing decision fences and refuse ambiguous or self-withdrawn spawn-base waivers.
+- Keep physical quoted IDs reserved, retain scoped retirement restrictions and verify delimiter-only repairs of malformed saved ledgers.
+- Track newly visible Git rows in bounded history pages and document recovery of approvals that require native router provenance.

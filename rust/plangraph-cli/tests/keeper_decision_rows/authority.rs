@@ -1,5 +1,25 @@
 use super::*;
 
+/// A legacy ambiguous target remains unavailable to an L1 retirement.
+#[test]
+fn scoped_retirement_refuses_a_duplicate_exposed_by_legacy_fences() {
+    let log = format!("{HEADER}| D-42 | other | Local decision. | fixture-holder | |\n~~~\n```\n| D-042 | other | Quoted duplicate. | fixture-holder | |\n~~~\n");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let mut retirement = decision("Withdraws D-42.");
+    retirement["project"] = json!("other");
+    keeper.refusal(
+        "decision_rows",
+        retirement,
+        true,
+        403,
+        "retirement of a decision outside",
+    );
+    assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 0);
+}
+
 /// Exercise the full effect policy with router, local L1, and foreign targets.
 #[test]
 fn decision_effects_require_the_expected_authority() {

@@ -30,7 +30,7 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
     let (text, selected_ids) = if ids.is_empty() {
         (document, Vec::new())
     } else {
-        let (rows, selected_ids) = select_rows(document, &log, ids)?;
+        let (rows, selected_ids) = select_rows(&log, ids)?;
         selected = rows;
         (selected.as_str(), selected_ids)
     };
@@ -71,14 +71,13 @@ fn arguments(args: &[String]) -> Result<(Option<&str>, BTreeMap<&str, &str>), St
 
 /// Return each requested physical row and its original ID in document order.
 fn select_rows<'a>(
-    document: &'a str,
     log: &DecisionLog<'a>,
     requested: BTreeMap<&str, &str>,
 ) -> Result<(String, Vec<&'a str>), String> {
     let mut remaining = requested.clone();
     let mut output = String::new();
     let mut selected = Vec::new();
-    for line in log.lines() {
+    for (line, segment) in log.segments() {
         let Some((id, _)) = row_cells(line) else {
             continue;
         };
@@ -90,11 +89,7 @@ fn select_rows<'a>(
             return Err(format!("decision {request} is ambiguous in the document"));
         }
         selected.push(id);
-        output.push_str(line);
-        // The line borrows the original document, which has only LF delimiters.
-        if line.as_bytes().as_ptr_range().end != document.as_bytes().as_ptr_range().end {
-            output.push('\n');
-        }
+        output.push_str(segment);
     }
     if remaining.is_empty() {
         Ok((output, selected))
@@ -138,7 +133,7 @@ mod tests {
         let text = document_text(&reply, "fixture").unwrap();
         assert_eq!(text.as_bytes(), whole.as_bytes());
         let log = DecisionLog::parse(&text).unwrap();
-        let (rows, ids) = select_rows(&text, &log, BTreeMap::from([("41", "D-41")])).unwrap();
+        let (rows, ids) = select_rows(&log, BTreeMap::from([("41", "D-41")])).unwrap();
         assert_eq!(rows, "| D-41 | demo |  archived  |");
         assert_eq!(
             selected_retirements(&log, &ids),

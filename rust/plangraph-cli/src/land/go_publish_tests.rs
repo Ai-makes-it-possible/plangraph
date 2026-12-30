@@ -77,6 +77,12 @@ fn publication_refuses_rewritten_decisions_main() {
     g(root, &["update-ref", "refs/heads/main", &rewritten]);
     assert!(decision_snapshot(root).is_err());
     assert_eq!(g(root, &["rev-parse", "refs/remotes/origin/main"]), first);
+    g(
+        root,
+        &["config", "--local", "fetch.showForcedUpdates", "false"],
+    );
+    assert!(decision_snapshot(root).is_err());
+    assert_eq!(g(root, &["rev-parse", "refs/remotes/origin/main"]), first);
 }
 
 /// Start a row on old main, then merge the newer protected decisions main into the row branch.
@@ -85,6 +91,66 @@ fn computed_publication_handles_row_branches_updated_from_main() {
     row_branches_updated_from_main(|root| {
         g(root, &["remote", "add", "origin", "."]);
     });
+}
+
+/// A stale branch on malformed history cannot block or supply a verified current row.
+#[test]
+fn computed_publication_continues_after_repairing_a_stale_branch_base() {
+    let fx = Fx::new();
+    let root = fx.path();
+    let mut evidence = crate::land::go_verify_tests::green();
+    evidence.manifest = "a".repeat(64);
+    let header = "Decisions\u{2028}History\n| id | project | decision |\n|---|---|---|\n";
+    let broken = format!("{header}~~~\n");
+    std::fs::create_dir_all(root.join("router/docs")).unwrap();
+    let old = fx.commit(&fx.base(), DECISIONS_LOG, &broken);
+    let row = rows::table_row(42, "fixture", &cell(&evidence, &["fixture:READY".into()]));
+    let stale = row_branch(42, evidence.pr, &old, &row);
+    let stale_head = fx.commit(&old, DECISIONS_LOG, &format!("{header}{row}\n~~~\n"));
+    g(root, &["branch", &stale, &stale_head]);
+    let tip = fx.commit(&old, DECISIONS_LOG, header);
+    let current = row_branch(42, evidence.pr, &tip, &row);
+    let current_head = fx.commit(
+        &tip,
+        DECISIONS_LOG,
+        &rows::insert_row(header, &row).unwrap(),
+    );
+    g(root, &["branch", &current, &current_head]);
+    g(root, &["update-ref", "refs/heads/main", &tip]);
+    g(root, &["remote", "add", "origin", "."]);
+    assert_eq!(
+        decision_snapshot(root).unwrap(),
+        (tip.clone(), header.into())
+    );
+
+    let f = row_finish(root, evidence.pr);
+    let mut host = RowHost::default();
+    stale_rows::close(
+        &f,
+        &mut host,
+        "fixture/decisions",
+        &current,
+        &tip,
+        &evidence,
+    )
+    .unwrap();
+    assert!(!host.closed, "the malformed branch did not prove ownership");
+    assert_eq!(
+        publish_row(
+            &f,
+            &mut host,
+            "fixture/decisions",
+            &current,
+            42,
+            &tip,
+            header,
+            &row,
+            &mut |_| Ok(())
+        )
+        .unwrap(),
+        3
+    );
+    assert_eq!(host.merged.as_deref(), Some(current_head.as_str()));
 }
 
 /// Check both the stale close and the pending merge against the selected origin.
@@ -115,21 +181,7 @@ fn row_branches_updated_from_main(install_origin: impl FnOnce(&Path)) {
     g(root, &["merge", "-q", "--no-edit", &introduced]);
     let head = g(root, &["rev-parse", "HEAD"]);
     install_origin(root);
-    let f = Finish {
-        pr: evidence.pr,
-        repo: root.into(),
-        data_repo: root.into(),
-        previous_main: String::new(),
-        deploys: vec![],
-        note: None,
-        by: String::new(),
-        project: None,
-        keeper_router: vec![],
-        keeper_l1: vec![],
-        data_workflow: String::new(),
-        data_deadline: std::time::Duration::ZERO,
-        apply: true,
-    };
+    let f = row_finish(root, evidence.pr);
     let mut host = RowHost::default();
     stale_rows::close(
         &f,
@@ -161,6 +213,25 @@ fn row_branches_updated_from_main(install_origin: impl FnOnce(&Path)) {
     assert!(stale_rows::row_fork(root, &tip, &unrelated)
         .unwrap()
         .is_none());
+}
+
+/// Share the local data publication fixture settings for stale-branch tests.
+fn row_finish(root: &Path, pr: u64) -> Finish {
+    Finish {
+        pr,
+        repo: root.into(),
+        data_repo: root.into(),
+        previous_main: String::new(),
+        deploys: vec![],
+        note: None,
+        by: String::new(),
+        project: None,
+        keeper_router: vec![],
+        keeper_l1: vec![],
+        data_workflow: String::new(),
+        data_deadline: std::time::Duration::ZERO,
+        apply: true,
+    }
 }
 
 /// The exact serialized row survives read-back and a reused decision ID is refused.

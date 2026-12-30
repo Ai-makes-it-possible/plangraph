@@ -36,10 +36,11 @@ synchronizer refreshes `origin/main`. The collector follows the committed launch
 record when a session is recycled or the watchdog adopts a replacement. It looks
 for the new session ID across Claude project directories. The decisions feed uses the
 [Rust decision reader rules](decision-record.md#read-decision-text). For Git history,
-the collector validates the target log (up to 64 MiB) and considers only additions
-that are still visible there. It reads a historical log only when its patch has
-such an addition, then checks the row at its original position. For a commit
-with a broken log, the collector uses the rows visible at the target commit.
+the collector validates the target log (up to 64 MiB) and considers rows still
+visible there. A patch that changes those rows or changes fence delimiters
+triggers a comparison with the preceding snapshot. For a broken historical log,
+the collector considers only rows also visible at the target commit. History is
+read in bounded pages and completed commits advance the bookmark.
 Decision rows are included when they address the role or reference one of its
 explicitly scoped item keys. A scoped Keeper profile receives only its visible
 rows and advances across hidden sequences. When switching to the Keeper, the

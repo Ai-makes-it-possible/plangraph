@@ -1,7 +1,7 @@
 //! Select an authority for decisions and transfer the protected log through the Keeper.
 pub(crate) use crate::keeper_policy::deploy_hold::retirement_targets;
 use crate::{keeper_events::Client, land::finish_row};
-use pg_worker_core::review_split::decision_lines;
+use pg_worker_core::review_split::{decision_lines, decision_segments};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -210,22 +210,58 @@ fn document_text(response: &Value, profile: &str) -> Result<String, String> {
 }
 
 /// A validated view shared by all row lookups and retirement checks.
-pub(crate) struct DecisionLog<'a>(Vec<&'a str>);
+pub(crate) struct DecisionLog<'a> {
+    raw: &'a str,
+    lines: Vec<&'a str>,
+}
 
 impl<'a> DecisionLog<'a> {
     /// Reject an unclosed fence before exposing any lines.
     pub(crate) fn parse(text: &'a str) -> Result<Self, String> {
-        decision_lines(text).map(Self)
+        Ok(Self {
+            raw: text,
+            lines: decision_lines(text)?,
+        })
     }
 
     /// Quoted lines are blank so they still break tables and preserve physical line numbers.
     pub(crate) fn lines(&self) -> impl Iterator<Item = &'a str> + '_ {
-        self.0.iter().copied()
+        self.lines.iter().copied()
+    }
+
+    /// Original bytes for restrictions that must also see quoted or legacy rows.
+    pub(crate) fn raw(&self) -> &'a str {
+        self.raw
+    }
+
+    /// Pair each visible or blanked line with the original segment including its delimiter.
+    pub(crate) fn segments(&self) -> impl Iterator<Item = (&'a str, &'a str)> + '_ {
+        self.lines()
+            .zip(decision_segments(self.raw).map(|(_, segment)| segment))
+    }
+
+    /// Match an LF-delimited storage line only when it is a single visible decision line.
+    pub(crate) fn physical_lines(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
+        let mut logical = self.segments().peekable();
+        self.raw.split_inclusive('\n').map(move |physical| {
+            let first = logical.next();
+            let end = physical.as_bytes().as_ptr_range().end;
+            while logical
+                .peek()
+                .is_some_and(|(_, segment)| segment.as_ptr() < end)
+            {
+                logical.next();
+            }
+            (
+                physical,
+                first.is_some_and(|(line, segment)| !line.is_empty() && segment == physical),
+            )
+        })
     }
 
     /// Supply only validated prose to a legacy row or field parser.
     pub(crate) fn prose(&self) -> String {
-        self.0.join("\n")
+        self.lines.join("\n")
     }
 
     /// List each retired number and the decision that retired it.
@@ -256,6 +292,16 @@ pub(crate) fn is_retired(retired: &BTreeSet<u64>, id: &str) -> bool {
     id.strip_prefix("D-")
         .and_then(|number| number.parse().ok())
         .is_some_and(|number| retired.contains(&number))
+}
+
+/// A decision cell can mark its own row inactive without naming a newer ID.
+pub(crate) fn self_retired(cell: &str) -> bool {
+    let opening = cell
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .to_ascii_lowercase();
+    ["withdrawn", "superseded", "replaced", "corrected"]
+        .iter()
+        .any(|word| opening.starts_with(word))
 }
 
 /// Resolve home using the same effective environment as the CLI.

@@ -1,0 +1,94 @@
+//! Rebase a malformed import while keeping its saved decision rows and their provenance.
+use crate::decision_ledger::DecisionLog;
+use pg_worker_core::review_split::{decision_fence_marker, decision_segments};
+
+/// Change only base fence delimiters and keep the exact saved row block at the table boundary.
+pub(super) fn base<'a>(
+    old_base: &str,
+    old_prefix: &str,
+    candidate: &str,
+    rows_newest_first: impl Iterator<Item = &'a str>,
+) -> Result<String, String> {
+    let cut = base_cut(candidate).ok_or("decision fence repair requires a table separator")?;
+    let (prefix, mut suffix) = candidate.split_at(cut);
+    for row in rows_newest_first {
+        suffix = suffix
+            .strip_prefix(row)
+            .and_then(|tail| tail.strip_prefix('\n'))
+            .ok_or(
+                "decision fence repair must retain the exact saved row order at the table boundary",
+            )?;
+    }
+    let repaired = format!("{prefix}{suffix}");
+    if !non_delimiters(old_base).eq(non_delimiters(&repaired)) {
+        return Err(
+            "decision fence repair changes stored base bytes outside fence delimiters".into(),
+        );
+    }
+    if !repaired.starts_with(old_prefix) {
+        return Err("decision fence repair changes bytes preceding the unclosed fence".into());
+    }
+    DecisionLog::parse(&repaired)?;
+    let mut offset = 0;
+    let saved_end = candidate.len() - suffix.len();
+    for (line, visible) in DecisionLog::parse(candidate)?.physical_lines() {
+        if offset >= saved_end {
+            break;
+        }
+        if offset >= cut && !visible {
+            return Err("decision fence repair must keep the saved decision rows visible".into());
+        }
+        offset += line.len();
+    }
+    Ok(repaired)
+}
+
+/// The first physical table separator defines the insertion point in the stored base.
+fn base_cut(text: &str) -> Option<usize> {
+    let mut end = 0;
+    for line in text.split_inclusive('\n') {
+        end += line.len();
+        if line.starts_with("|---") {
+            return line.ends_with('\n').then_some(end);
+        }
+    }
+    None
+}
+
+/// A physical delimiter cannot carry any additional logical lines.
+fn non_delimiters(text: &str) -> impl Iterator<Item = &str> {
+    text.split_inclusive('\n').filter(|line| {
+        let mut logical = decision_segments(line);
+        let delimiter = logical
+            .next()
+            .is_some_and(|(line, _)| decision_fence_marker(line).is_some());
+        !delimiter || logical.next().is_some()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Recovery may remove a broken delimiter and must keep every other byte and saved row.
+    #[test]
+    fn repair_only_accepts_fence_delimiters_and_the_exact_saved_block() {
+        let header = "| id | project | decision |\n|---|---|---|\n";
+        let older = "| D-41 | demo | Historical bytes. |";
+        let saved = "| D-42 | demo | Native row. |";
+        let broken = format!("{header}~~~\n{older}\n");
+        let candidate = format!("{header}{saved}\n~~~\n{older}\n~~~\n");
+        let repair = |candidate: &str| base(&broken, header, candidate, [saved].into_iter());
+        assert_eq!(repair(&candidate).unwrap(), format!("{broken}~~~\n"));
+        assert!(repair(&candidate.replace("Historical", "Edited")).is_err());
+        assert!(repair(&candidate.replace("Native", "Edited")).is_err());
+        let injected = candidate.replace("~~~\n", &format!("~~~\u{2028}{older}\n"));
+        assert!(repair(&injected).is_err());
+        let hidden = format!("~~~\n{header}{saved}\n{older}\n~~~\n");
+        let bad = base(&broken, "", &hidden, [saved].into_iter()).unwrap_err();
+        assert!(
+            bad.contains("must keep the saved decision rows visible"),
+            "{bad}"
+        );
+    }
+}

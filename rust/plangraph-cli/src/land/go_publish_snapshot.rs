@@ -37,13 +37,20 @@ pub(crate) fn decision_snapshot_at(
     log: &str,
     read: impl Fn(&[&str]) -> Result<Vec<u8>, String>,
 ) -> Result<(String, String), String> {
+    let tracking = "refs/remotes/origin/main";
+    let prior = git::out(repo, &["for-each-ref", "--format=%(objectname)", tracking])?;
     read(&[
         "fetch",
         "--quiet",
+        "--show-forced-updates",
         "origin",
         "refs/heads/main:refs/remotes/origin/main",
     ])?;
-    let tip = git::out(repo, &["rev-parse", "refs/remotes/origin/main"])?;
+    let tip = git::out(repo, &["rev-parse", tracking])?;
+    if !prior.is_empty() && git::out(repo, &["merge-base", "--is-ancestor", &prior, &tip]).is_err()
+    {
+        return Err("data origin main is not a fast-forward of the tracked decision tip".into());
+    }
     if observed_tip(&read)? != tip {
         return Err("data origin main moved during decision read".into());
     }

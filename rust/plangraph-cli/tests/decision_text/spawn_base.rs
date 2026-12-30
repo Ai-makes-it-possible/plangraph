@@ -31,6 +31,14 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
             Some("ambiguous"),
         ),
         (
+            format!("{}\u{2028}{}", row.trim_end(), row.replace("D-42", "D-042")),
+            Some("ambiguous"),
+        ),
+        (
+            row.replace("Source: operator", "**Withdrawn** Source: operator"),
+            Some("withdrawn"),
+        ),
+        (
             format!("~~~\n```\n{row}"),
             Some("unclosed code fence in decision log at line 1"),
         ),
@@ -169,4 +177,125 @@ fn spawn_base_waiver_refuses_unreadable_sources() {
         keeper_decision_cli(root.path(), "http://127.0.0.1:0", WAIVER_ARGS),
         "Keeper decision source",
     );
+}
+
+/// Run both Python admission boundaries with the real CLI and separate protected repositories.
+#[cfg(unix)]
+#[test]
+fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
+    use pyo3::{prelude::*, types::PyDict};
+    const WORKER: &str = "PG_TEST_WAIVER_WORKER";
+    if let Some(worker) = std::env::var_os(WORKER) {
+        let authorized = std::env::var_os("PG_TEST_WAIVER_OPERATOR").is_some();
+        Python::attach(|py| -> PyResult<()> {
+            let base_fresh = py.import("plangraph.spawner.base_fresh")?;
+            let asyncio = py.import("asyncio")?;
+            let worker = worker.into_string().unwrap();
+            for launch in [false, true] {
+                let save = py.import("unittest.mock")?.getattr("Mock")?.call0()?;
+                let args = PyDict::new(py);
+                args.set_item("_save", &save)?;
+                let service = py
+                    .import("types")?
+                    .getattr("SimpleNamespace")?
+                    .call((), Some(&args))?;
+                let record = PyDict::new(py);
+                record.set_item("role", "implement")?;
+                record.set_item("cwd", &worker)?;
+                let card = PyDict::new(py);
+                card.set_item("base_decision", "D-42")?;
+                let options = PyDict::new(py);
+                options.set_item("launch", launch)?;
+                let admit = base_fresh
+                    .getattr("admit_base")?
+                    .call((&service, &record, &card), Some(&options))?;
+                let result = asyncio.call_method1("run", (admit,))?.extract::<bool>()?;
+                assert_eq!(result, authorized, "launch={launch}");
+                assert_eq!(
+                    save.getattr("call_count")?.extract::<usize>()?,
+                    usize::from(launch || !authorized)
+                );
+                if authorized {
+                    assert_eq!(
+                        record
+                            .get_item("base_decision")?
+                            .unwrap()
+                            .extract::<String>()?,
+                        "D-42"
+                    );
+                    assert_eq!(record.contains("base_admitted")?, launch);
+                } else {
+                    assert_eq!(
+                        record.get_item("reason")?.unwrap().extract::<String>()?,
+                        "base_stale: behind=1"
+                    );
+                    assert_eq!(record.get_item("exit_code")?.unwrap().extract::<i32>()?, 1);
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let (worker, worker_origin) = data_repo(dir.path(), "more recent worker origin\n");
+    let head = |repo: &Path, reference: &str| {
+        let output = Command::new("git")
+            .current_dir(repo)
+            .args(["rev-parse", reference])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let base = head(&worker, "HEAD");
+    let origin = head(&worker_origin, "refs/heads/main");
+    let bin = Path::new(env!("CARGO_BIN_EXE_plangraph")).parent().unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(bin.to_owned())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+    for case in ["operator", "judge", "offline", "duplicate"] {
+        let scenario = dir.path().join(case);
+        fs::create_dir(&scenario).unwrap();
+        let source = if case == "judge" { "judge" } else { "operator" };
+        let local = format!(
+            "| D-42 | demo | Source: operator Waives: spawn-base:{base} Origin: {origin} |"
+        );
+        let mut row = local.replace("Source: operator", &format!("Source: {source}"));
+        if case == "duplicate" {
+            row.push_str("\u{2028}| D-042 | demo | duplicate |");
+        }
+        let (authority, remote) = data_repo_with_log(&scenario, WAIVER_LOG, &row);
+        let authority_log = authority.join(WAIVER_LOG);
+        fs::write(&authority_log, local).unwrap();
+        if case == "offline" {
+            fs::rename(remote, scenario.join("offline.git")).unwrap();
+        }
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child
+            .env_clear()
+            .env("PATH", &path)
+            .env("HOME", &scenario)
+            .env(
+                "PYTHONPATH",
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
+            )
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", scenario.join("no-gitconfig"))
+            .env("GIT_ALLOW_PROTOCOL", "file")
+            .env("PLANGRAPH_BASE_DECISIONS_FILE", authority_log)
+            .env(WORKER, &worker)
+            .args([
+                "--exact",
+                "spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver",
+            ]);
+        if case == "operator" {
+            child.env("PG_TEST_WAIVER_OPERATOR", "1");
+        }
+        let output = child.output().unwrap();
+        assert!(output.status.success(), "{case}: {output:?}");
+    }
 }

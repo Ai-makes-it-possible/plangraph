@@ -297,8 +297,8 @@ pub(super) fn import(env: &BTreeMap<String, String>, args: &[String]) -> Result<
     let blob_sha256 = digest(&bytes);
     let chunks = parts(log, &blob_sha256)?;
     let rows = parsed
-        .lines()
-        .filter(|line| row_cells(line).is_some())
+        .physical_lines()
+        .filter(|(line, prose)| *prose && row_cells(line).is_some())
         .count();
     let next_id =
         i64::try_from(next).map_err(|_| "next decision ID exceeds the supported range")?;

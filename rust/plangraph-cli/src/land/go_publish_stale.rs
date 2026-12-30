@@ -51,19 +51,29 @@ pub(super) fn close(
         let Some(parent) = row_fork(git_repo, tip, head)?.filter(|parent| parent != tip) else {
             continue;
         };
-        let before = git::bytes(git_repo, &["show", &format!("{parent}:{DECISIONS_LOG}")])?;
-        let before = String::from_utf8_lossy(&before);
-        let after = git::bytes(git_repo, &["show", &format!("{head}:{DECISIONS_LOG}")])?;
-        let after = String::from_utf8_lossy(&after);
-        let before = DecisionLog::parse(&before)
-            .map_err(|reason| format!("{branch} at {parent}: {reason}"))?;
-        let after =
-            DecisionLog::parse(&after).map_err(|reason| format!("{branch} at {head}: {reason}"))?;
-        if owns_row(&before, &after, id, evidence) {
+        let before = historical_log(git_repo, &parent)?;
+        let after = historical_log(git_repo, head)?;
+        if before
+            .as_deref()
+            .zip(after.as_deref())
+            .is_some_and(|(before, after)| owns_row(before, after, id, evidence))
+        {
             finish::data::close_open_pr(host, slug, branch)?;
         }
     }
     Ok(())
+}
+
+/// A missing or invalid historical document cannot establish ownership of an old row PR.
+fn historical_log(repo: &Path, commit: &str) -> Result<Option<String>, String> {
+    if git::out(repo, &["ls-tree", commit, "--", DECISIONS_LOG])?.is_empty() {
+        return Ok(None);
+    }
+    let bytes = git::bytes(
+        repo,
+        &["cat-file", "blob", &format!("{commit}:{DECISIONS_LOG}")],
+    )?;
+    Ok(String::from_utf8(bytes).ok())
 }
 
 /// Reuse an active Keeper row or revalidate before publishing and checking the receipt.
@@ -184,12 +194,12 @@ pub(super) fn row_fork(repo: &Path, tip: &str, head: &str) -> Result<Option<Stri
 }
 
 /// Recognize a new decision from this repository and pull request on the stale branch.
-fn owns_row(
-    before: &DecisionLog<'_>,
-    after: &DecisionLog<'_>,
-    id: u64,
-    evidence: &Evidence,
-) -> bool {
+fn owns_row(before: &str, after: &str, id: u64, evidence: &Evidence) -> bool {
+    // A malformed historical branch cannot prove which PR it owns. The verified
+    // current tip is checked independently before publication.
+    let (Ok(before), Ok(after)) = (DecisionLog::parse(before), DecisionLog::parse(after)) else {
+        return false;
+    };
     let pr = evidence.pr;
     let prefix = format!("| D-{id} |");
     !before.lines().any(|line| line.starts_with(&prefix))
@@ -215,13 +225,14 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let mut e = crate::land::go_verify_tests::green();
     e.manifest = "a".repeat(64);
     let row = rows::table_row(42, "fixture", &cell(&e, &["fixture:READY".into()]));
-    let row = DecisionLog::parse(&row).unwrap();
-    let empty = DecisionLog::parse("").unwrap();
-    assert!(owns_row(&empty, &row, 42, &e));
+    let empty = "";
+    assert!(owns_row(empty, &row, 42, &e));
     assert!(!owns_row(&row, &row, 42, &e));
+    assert!(!owns_row("~~~\n", &row, 42, &e));
+    assert!(!owns_row(empty, &format!("~~~\n{row}"), 42, &e));
     let mut foreign = e;
     foreign.repo = "elsewhere/repository".into();
-    assert!(!owns_row(&empty, &row, 42, &foreign));
+    assert!(!owns_row(empty, &row, 42, &foreign));
 }
 
 /// Reuse an unquoted active row and refuse to publish an identical retired GO.
