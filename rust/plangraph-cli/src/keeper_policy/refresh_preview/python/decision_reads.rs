@@ -38,6 +38,8 @@ const SHARED: [&str; 10] = [
 #[derive(Default)]
 struct Scope {
     adapter: usize,
+    /// The sole decision this verb verifies in its pinned document.
+    decision: Option<String>,
     /// The commit of origin/main whose document this request read.
     head: Option<String>,
     /// The class of the strict read that just failed, for the lenient read behind it.
@@ -137,9 +139,11 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
     {
         return Ok(());
     }
+    let decision = named_decision(py, &verb, body)?;
     enter(handler, &adapter)?;
     SCOPE.set(Some(Scope {
         adapter: adapter.value as usize,
+        decision,
         ..Scope::default()
     }));
     // A body that cannot be judged is not read ahead; the verb's own read is checked all the same.
@@ -151,6 +155,33 @@ fn begin(py: &Python, handler: &Object<'_>, verb: &Object<'_>, body: &Object<'_>
             Ok(())
         }
     }
+}
+
+/// Name the decision only when the verb uses no other decision as authority.
+fn named_decision(py: &Python, verb: &str, body: &Object<'_>) -> Result<Option<String>> {
+    let id = match verb {
+        "answer" | "reopen" | "withdraw_review" | "waive_second_family" => {
+            field(py, body, "decision_id")?
+        }
+        "close_merged" => {
+            let id = field(py, body, "decision_id")?;
+            let seat = field(py, body, "waive_seats")?;
+            if !is_a(py, &id, "str")? || !says(py, &seat, &py.decode(&id)?)? {
+                return Ok(None);
+            }
+            id
+        }
+        "add_evidence" | "add_evidence_router"
+            if says(py, &field(py, body, "kind")?, "decision")? =>
+        {
+            field(py, &field(py, body, "ref")?, "id")?
+        }
+        _ => return Ok(None),
+    };
+    if !is_a(py, &id, "str")? {
+        return Ok(None);
+    }
+    Ok(Some(py.decode(&id)?).filter(|id| pg_worker_core::review_run::valid_decision(id)))
 }
 
 /// Whether the parsed body asks for something that needs the document.

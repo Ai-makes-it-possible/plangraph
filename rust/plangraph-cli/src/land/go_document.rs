@@ -143,6 +143,8 @@ mod tests {
         let table = "| id | project | decision |\n|---|---|---|\n";
         let log = format!("{preface}{table}");
         assert_eq!(insert_row(&log, row).unwrap(), format!("{log}{row}\n"));
+        let crlf = log.replace('\n', "\r\n");
+        assert_eq!(insert_row(&crlf, row).unwrap(), format!("{crlf}{row}\n"));
         let fenced = format!("{preface}~~~\n{table}~~~\n{table}");
         assert!(insert_row(&fenced, row).is_err());
     }

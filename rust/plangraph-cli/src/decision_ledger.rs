@@ -48,6 +48,14 @@ pub(crate) fn row_cells(line: &str) -> Option<(&str, &str)> {
     Some((id, cells.next()?.trim()))
 }
 
+/// Remove an LF or CRLF delimiter from a physical record, retaining any other bytes.
+pub(crate) fn physical_body(segment: &str) -> &str {
+    segment
+        .strip_suffix("\r\n")
+        .or_else(|| segment.strip_suffix('\n'))
+        .unwrap_or(segment)
+}
+
 /// Return the first bad line without replacing any of the input bytes.
 pub(crate) fn log_text(bytes: &[u8]) -> Result<&str, String> {
     for (index, line) in bytes.split(|&byte| byte == b'\n').enumerate() {
@@ -272,9 +280,18 @@ impl<'a> DecisionLog<'a> {
             }
             (
                 physical,
-                first.is_some_and(|(line, segment)| !line.is_empty() && segment == physical),
+                first.is_some_and(|(line, segment)| {
+                    !line.is_empty() && std::ptr::eq(segment, physical)
+                }),
             )
         })
+    }
+
+    /// Select only complete, visible physical records from a validated decision document.
+    pub(crate) fn visible_physical(&self) -> impl Iterator<Item = &'a str> + '_ {
+        self.physical_lines()
+            .filter(|(_, visible)| *visible)
+            .map(|(segment, _)| physical_body(segment))
     }
 
     /// Match strict lines to frozen lines by their occurrence in the original document.
@@ -295,7 +312,7 @@ impl<'a> DecisionLog<'a> {
     pub(crate) fn shared_physical_lines(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
         let mut legacy = self.legacy_lines().peekable();
         self.physical_lines().map(move |(segment, strict)| {
-            let line = segment.strip_suffix('\n').unwrap_or(segment);
+            let line = physical_body(segment);
             while legacy
                 .peek()
                 .is_some_and(|item| item.as_ptr() < line.as_ptr())
@@ -307,9 +324,17 @@ impl<'a> DecisionLog<'a> {
         })
     }
 
-    /// Supply only validated prose to a legacy row or field parser.
-    pub(crate) fn prose(&self) -> String {
-        self.lines.join("\n")
+    /// Give the frozen field parser strict prose without residual inline fence markers.
+    pub(crate) fn adapter_prose(&self) -> String {
+        use pg_worker_core::review_split::legacy_decision_prose;
+        self.lines()
+            .map(|line| {
+                legacy_decision_prose(std::iter::once(line))
+                    .next()
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// List each retired number and the decision that retired it.
@@ -331,23 +356,42 @@ impl<'a> DecisionLog<'a> {
         .collect()
     }
 
+    /// Apply the frozen parser's logical boundaries as it does for decision row lookup.
+    pub(crate) fn legacy_logical_retired(&self) -> BTreeSet<u64> {
+        crate::keeper_policy::deploy_hold::retirements(self.legacy_lines())
+            .map(|(target, _)| target)
+            .collect()
+    }
+
     /// An action cannot use a decision retired by either interpretation.
     pub(crate) fn authorization_retired(&self) -> BTreeSet<u64> {
         let mut retired = self.retired();
         retired.extend(self.legacy_retired());
+        retired.extend(self.legacy_logical_retired());
         retired
     }
 
-    /// Omit retired rows from a previously validated document.
-    pub(crate) fn active<'b>(
+    /// Retain physical occurrences for legacy restrictions, with visibility for approval.
+    pub(crate) fn physical_unretired<'b>(
+        &'b self,
+        retired: &'b BTreeSet<u64>,
+    ) -> impl Iterator<Item = (&'a str, bool)> + 'b {
+        self.physical_lines().filter_map(|(raw, visible)| {
+            let line = physical_body(raw);
+            let active = row_cells(line)
+                .and_then(|(id, _)| id.parse().ok())
+                .is_none_or(|id| !retired.contains(&id));
+            active.then_some((line, visible))
+        })
+    }
+
+    /// Omit retired or hidden rows from a previously validated document.
+    pub(crate) fn active_physical<'b>(
         &'b self,
         retired: &'b BTreeSet<u64>,
     ) -> impl Iterator<Item = &'a str> + 'b {
-        self.lines().filter(|line| {
-            row_cells(line)
-                .and_then(|(id, _)| id.parse().ok())
-                .is_none_or(|id| !retired.contains(&id))
-        })
+        self.physical_unretired(retired)
+            .filter_map(|(line, visible)| visible.then_some(line))
     }
 }
 

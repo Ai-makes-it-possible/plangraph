@@ -7,3 +7,5 @@
 - Track newly visible Git rows in bounded history pages and document recovery of approvals that require native router provenance.
 - Preserve frozen reader refusals alongside validated decision fences, retain literal recovery lines, and reuse validation for idle decision polls.
 - Keep contested holds and withdrawals effective, check scoped exports by physical occurrence, and isolate protected GO reads from local replacement objects and malformed drafts.
+- Keep Git GO authorization on complete physical rows, scope second-family waiver checks to the cited decision, and preserve decision-feed visibility across damaged history and scoped pages.
+- Retain physical GO conflicts and the historical waiver ID limit, preserve complete imported row bytes, and select decision admission and ledger regressions in CI.

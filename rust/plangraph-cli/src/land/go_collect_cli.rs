@@ -5,7 +5,7 @@ use super::go_verify::{
 };
 use super::{chain, git, go_statement, main_gh};
 use crate::ci_watch::github::{self, Gh, Github};
-use crate::decision_ledger::DecisionLog;
+use crate::decision_ledger::{is_retired, physical_body, DecisionLog};
 use crate::keeper_commit_map::Aliases;
 use sha2::{Digest, Sha256};
 use std::{
@@ -33,12 +33,19 @@ fn approvals_with_router_gos(
     let project = observed.repo.rsplit('/').next().unwrap_or(&observed.repo);
     let mut result = BTreeMap::new();
     let log = DecisionLog::parse(text)?;
-    for row in log.active(&log.authorization_retired()) {
-        let columns = row.split('|').map(str::trim).collect::<Vec<_>>();
+    let retired = log.authorization_retired();
+    for (row, visible) in log.physical_lines() {
+        let columns = physical_body(row)
+            .split('|')
+            .map(str::trim)
+            .collect::<Vec<_>>();
         let ["", id, scope, decision, ..] = columns.as_slice() else {
             continue;
         };
-        if !crate::router_batch::decision_id(id) || (*scope != project && *scope != observed.repo) {
+        if !crate::router_batch::decision_id(id)
+            || is_retired(&retired, id)
+            || (*scope != project && *scope != observed.repo)
+        {
             continue;
         }
         let Some(statement) = go_statement::statement(decision) else {
@@ -51,10 +58,15 @@ fn approvals_with_router_gos(
             continue;
         }
         let migration = go_statement::migration_field(statement);
-        if migration != Ok(None) && router_gos.is_some_and(|ids| !ids.contains(*id)) {
+        let eligible = migration == Ok(None) || router_gos.is_none_or(|ids| ids.contains(*id));
+        if !eligible && migration.is_err() {
             continue;
         }
-        let computed = super::go_publish::computed(statement, &observed.repo)?;
+        let computed = match super::go_publish::computed(statement, &observed.repo) {
+            Ok(computed) => computed,
+            Err(_) if !eligible => continue,
+            Err(reason) => return Err(reason),
+        };
         if computed.is_some() && head != observed.pr_head {
             continue;
         }
@@ -66,14 +78,19 @@ fn approvals_with_router_gos(
             migration: migration?,
             computed,
         };
-        if result
-            .insert(*id, approval.clone())
-            .is_some_and(|previous| previous != approval)
-        {
+        // A quoted row can retain a historical conflict but cannot supply approval.
+        let (previous, has_visible_row) = result
+            .entry(*id)
+            .or_insert_with(|| (approval.clone(), false));
+        if previous != &approval {
             return Err(format!("conflicting GO decision {id}"));
         }
+        *has_visible_row |= visible && eligible;
     }
-    Ok(result.into_values().collect())
+    Ok(result
+        .into_values()
+        .filter_map(|(approval, visible)| visible.then_some(approval))
+        .collect())
 }
 
 /// Read the Keeper or the pinned data repository main according to site configuration.
@@ -259,6 +276,63 @@ pub(super) fn collect_live(
 mod tests {
     use super::*;
     use crate::land::{build_tests::g, finish_row::DECISIONS_LOG};
+
+    /// An approval has to start at the Git log's physical row boundary.
+    #[test]
+    fn go_collection_requires_a_physical_approval_row() {
+        let e = crate::land::go_verify_tests::green();
+        let row = format!("| D-42 | name | GO #{} GO-HEAD {} |", e.pr, e.head);
+        let read = |text: &str| approvals(text, &e.observed, &Aliases::default()).unwrap();
+        for separator in ['\u{2028}', '\u{85}', '\r'] {
+            assert!(read(&format!("prose{separator}{row}\n")).is_empty());
+        }
+        assert_eq!(read(&format!("prose\r\n{row}\r\n")).len(), 1);
+        assert!(read(&format!("~~~\r\n{row}\r\n~~~\r\n")).is_empty());
+    }
+
+    /// Hiding one side of a previously conflicting approval cannot authorize the other.
+    #[test]
+    fn quoted_go_conflicts_cannot_authorize_collection() {
+        let mut e = crate::land::go_verify_tests::green();
+        e.manifest = "a".repeat(64);
+        let statement = format!("GO #{} GO-HEAD {}", e.pr, e.head);
+        let plain = format!("| D-42 | name | {statement} |\n");
+        let matching = [
+            format!("| D-42 | name | {statement}; MIGRATION 31 |\n"),
+            format!(
+                "| D-42 | name | {statement} GO-REPOSITORY {} GO-BASE {} GO-TREE {} GO-MANIFEST {} CI-RUN {} CI-ATTEMPT {} GO-KEYS [name:ITEM] |\n",
+                e.repo, e.base, e.tree, e.manifest, e.ci.run_id, e.ci.attempt
+            ),
+        ];
+        let router_gos = BTreeSet::from(["D-42".to_owned()]);
+        let unproven = BTreeSet::new();
+        for router in [None, Some(&router_gos), Some(&unproven)] {
+            let collect = |log: &str| {
+                approvals_with_router_gos(log, &e.observed, &Aliases::default(), router)
+            };
+            for other in &matching {
+                for log in [
+                    format!("{plain}{other}"),
+                    format!("{plain}~~~\n```\n{other}```\n~~~\n"),
+                    format!("~~~\n{plain}~~~\n{other}"),
+                ] {
+                    assert_eq!(collect(&log).unwrap_err(), "conflicting GO decision D-42");
+                }
+            }
+            assert_eq!(
+                collect(&format!("{plain}~~~\n{plain}~~~\n")).unwrap().len(),
+                1
+            );
+            assert!(collect(&format!("~~~\n{plain}~~~\n")).unwrap().is_empty());
+            let unrelated = matching[0].replace(&format!("GO #{}", e.pr), "GO #999999");
+            let log = format!("{plain}~~~\n{unrelated}~~~\n");
+            assert_eq!(collect(&log).unwrap().len(), 1);
+            assert_eq!(
+                collect(&matching[0]).unwrap().len(),
+                usize::from(router != Some(&unproven))
+            );
+        }
+    }
 
     /// Collection omits both retired approvals before the landing and publication gates run.
     #[test]

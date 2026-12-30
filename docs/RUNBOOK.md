@@ -189,15 +189,18 @@ archived, written, error}`. Turning the switch on in the timer unit is a later l
 Substitute the root of the data repository checkout for `/path/to/data-checkout`
 in the command and unit examples. Use a private directory for the decision snapshot and a stable
 filename for md-sync's diagnostic deduplication. A failed refresh must stop
-the run before it uses the previous snapshot.
+the run before it uses the previous snapshot. Export the existing router
+`PG_URL` and `PG_TOKEN_FILE` for both commands. When the configured source is
+Keeper, the snapshot and import then use the same endpoint and principal.
 
+    : "${PG_URL:?Set the Keeper endpoint}" "${PG_TOKEN_FILE:?Set the router token file}"
     umask 077
     plangraph decision text --data-repo /path/to/data-checkout > /path/md-sync.decisions.md.new &&
     mv -f /path/md-sync.decisions.md.new /path/md-sync.decisions.md &&
     python3 tools/md_sync.py --questions /path/to/data-checkout/router/QUESTIONS.md \
         --answers /path/to/data-checkout/router/ANSWERS.md \
         --decisions /path/md-sync.decisions.md \
-        --url http://127.0.0.1:8765 --token-file ~/keeper/router.token \
+        --url "$PG_URL" --token-file "$PG_TOKEN_FILE" --principal router \
         [--dry-run | --apply] [--status-file /path/md-sync.status.json]
 
 `--dry-run` (default) reads the live graph and prints the plan and counts; `--apply` posts
@@ -217,7 +220,8 @@ really landed), `skipped`, `refused`, `gone`, `redactions`, `close_skipped` (a l
 or tokens ever reach the file.  Without the flag nothing is written.
 
 Run it every 10 minutes and on change (`systemd --user`; `~/.config/systemd/user/`), with a
-directory for the status file:
+directory for the status file. Supply the same router `PG_URL` and
+`PG_TOKEN_FILE` to both commands through the service environment.
 
     mkdir -p %h/.local/share/plangraph
 
@@ -227,11 +231,11 @@ directory for the status file:
     [Service]
     Type=oneshot
     UMask=0077
-    ExecStartPre=/bin/sh -ec '"%h/.local/bin/plangraph" decision text --data-repo /path/to/data-checkout > "%h/.local/share/plangraph/md-sync.decisions.md.new" && mv -f "%h/.local/share/plangraph/md-sync.decisions.md.new" "%h/.local/share/plangraph/md-sync.decisions.md"'
+    ExecStartPre=/bin/sh -ec ': "$${PG_URL:?}" "$${PG_TOKEN_FILE:?}"; "%h/.local/bin/plangraph" decision text --data-repo /path/to/data-checkout > "%h/.local/share/plangraph/md-sync.decisions.md.new" && mv -f "%h/.local/share/plangraph/md-sync.decisions.md.new" "%h/.local/share/plangraph/md-sync.decisions.md"'
     ExecStart=/usr/bin/python3 %h/code/plangraph/tools/md_sync.py \
       --questions /path/to/data-checkout/router/QUESTIONS.md --answers /path/to/data-checkout/router/ANSWERS.md \
       --decisions %h/.local/share/plangraph/md-sync.decisions.md \
-      --url http://127.0.0.1:8765 --token-file %h/keeper/router.token --apply \
+      --url ${PG_URL} --token-file ${PG_TOKEN_FILE} --principal router --apply \
       --status-file %h/.local/share/plangraph/md-sync.status.json
 
     # md-sync.timer

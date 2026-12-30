@@ -13,9 +13,12 @@ use super::{
     delivery::refused,
     MethodDef, Object, Python, Raw, Result,
 };
-use crate::decision_ledger::{row_cells, DecisionLog};
+use crate::decision_ledger::{physical_body, row_cells, DecisionLog};
 use serde_json::{json, Value};
-use std::sync::Mutex;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, Mutex},
+};
 
 static IMPORT: MethodDef = method(c"native_decision_import", import::receive);
 static WRITE: MethodDef = method(c"native_decision_append", append);
@@ -25,6 +28,12 @@ struct ValidatedPage {
     namespace: String,
     head: store::Head,
     can_extend: bool,
+    hidden: Option<Arc<BTreeSet<i64>>>,
+}
+
+struct DecisionPage {
+    rows: Vec<store::Entry>,
+    hidden: Option<Arc<BTreeSet<i64>>>,
 }
 
 static VALIDATED_PAGE: Mutex<Option<ValidatedPage>> = Mutex::new(None);
@@ -305,11 +314,18 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                         "since must be a nonnegative decision sequence",
                     );
                 }
-                let Some(mut rows) = validated_since(py, &config, &conn, &position, first)? else {
+                let Some(mut page) = validated_since(py, &config, &conn, &position, first, !full)?
+                else {
                     return Ok(None);
                 };
-                rows.retain(|row| allowed(&row.line, true));
-                result["rows"] = json!(rows);
+                page.rows.retain(|row| {
+                    let visible = page
+                        .hidden
+                        .as_ref()
+                        .is_none_or(|hidden| !hidden.contains(&row.seq));
+                    allowed(&row.line, visible)
+                });
+                result["rows"] = json!(page.rows);
             } else if !full || !head_only.truth()? {
                 let whole = document(py, &conn, &position)?;
                 let Some(log) = checked_log(py, &whole)? else {
@@ -320,8 +336,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 } else {
                     log.shared_physical_lines()
                         .filter_map(|(segment, prose)| {
-                            let line = segment.strip_suffix('\n').unwrap_or(segment);
-                            allowed(line, prose).then_some(segment)
+                            allowed(physical_body(segment), prose).then_some(segment)
                         })
                         .collect()
                 };
@@ -346,7 +361,8 @@ fn validated_since(
     conn: &Object<'_>,
     position: &store::Head,
     first: i64,
-) -> Result<Option<Vec<store::Entry>>> {
+    scoped: bool,
+) -> Result<Option<DecisionPage>> {
     let path = config.attr("path")?;
     let namespace = py.decode(&py.module("builtins")?.method("str", &[&path])?)?;
     let cached = VALIDATED_PAGE
@@ -354,17 +370,19 @@ fn validated_since(
         .map_err(|_| "decision page cache poisoned")?
         .as_ref()
         .filter(|cached| {
-            cached.namespace == namespace && cached.head.import_id == position.import_id
+            cached.namespace == namespace
+                && cached.head.import_id == position.import_id
+                && (!scoped || cached.hidden.is_some())
         })
-        .map(|cached| (cached.head.seq, cached.can_extend));
-    let start = match cached {
-        Some((seq, true)) if seq < position.seq => first.min(seq),
+        .map(|cached| (cached.head.seq, cached.can_extend, cached.hidden.clone()));
+    let start = match &cached {
+        Some((seq, true, _)) if *seq < position.seq => first.min(*seq),
         _ => first,
     };
     let mut rows = since(py, conn, start, position.seq)?;
-    let can_extend = match cached {
-        Some((seq, can_extend)) if seq == position.seq => can_extend,
-        Some((seq, true))
+    let (can_extend, hidden) = match cached {
+        Some((seq, can_extend, hidden)) if seq == position.seq => (can_extend, hidden),
+        Some((seq, true, hidden))
             if seq < position.seq
                 && rows.iter().filter(|row| row.seq > seq).all(|row| {
                     row_cells(&row.line).is_some()
@@ -372,14 +390,20 @@ fn validated_since(
                             == Some((&row.line[..], &row.line[..]))
                 }) =>
         {
-            true
+            (true, hidden)
         }
         _ => {
-            let whole = document(py, conn, position)?;
+            let (whole, boundary) = store::document_with_boundary(py, conn, position)?;
             let Some(log) = checked_log(py, &whole)? else {
                 return Ok(None);
             };
-            store::append_table_headers(&log).is_some()
+            let hidden = if scoped {
+                let all = since(py, conn, 0, position.seq)?;
+                Some(Arc::new(store::hidden_appends(&log, boundary, &all)))
+            } else {
+                None
+            };
+            (store::append_table_headers(&log).is_some(), hidden)
         }
     };
     *VALIDATED_PAGE
@@ -388,9 +412,10 @@ fn validated_since(
         namespace,
         head: position.clone(),
         can_extend,
+        hidden: hidden.clone(),
     });
     rows.retain(|row| row.seq > first);
-    Ok(Some(rows))
+    Ok(Some(DecisionPage { rows, hidden }))
 }
 
 /// A live gate that uses bare decision IDs needs a protected or router-authored row.

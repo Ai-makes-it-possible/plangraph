@@ -314,6 +314,19 @@ unsafe extern "C" fn fetch(config: Raw, args: Raw) -> Raw {
             let Ok(line) = views.unique(&format!("D-{id}")) else {
                 return Ok(None);
             };
+            // The historical direct-close reader required one exact ID spelling in the source,
+            // including quoted occurrences. The two views also check normalized uniqueness.
+            let prefix = format!("| {decision} |");
+            let mut occurrences = pg_worker_core::review_split::decision_segments(&text)
+                .map(|(line, _)| line)
+                .filter(|line| line.starts_with(&prefix));
+            if occurrences.next() != Some(line)
+                || occurrences.next().is_some()
+                || crate::decision_ledger::is_retired(&log.authorization_retired(), &decision)
+                || crate::decision_ledger::self_retired(line.split('|').nth(3).unwrap_or_default())
+            {
+                return Ok(None);
+            }
             let seq: Option<i64> = store::select(
                 py,
                 &conn,

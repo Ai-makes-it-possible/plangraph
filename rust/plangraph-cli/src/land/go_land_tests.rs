@@ -2,6 +2,31 @@ use super::go_land::{step, Mode};
 use super::go_verify::Computed;
 use super::go_verify_tests::{green, pins};
 
+/// Projecting a Git migration approval cannot remove the previous green-main refusal.
+#[test]
+fn git_migration_go_retains_the_original_green_main_check() {
+    use serde_json::json;
+    use std::collections::BTreeMap;
+
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("go.md");
+    let evidence = green();
+    let head = "b".repeat(40);
+    let row = format!(
+        "| D-42 | name | GO #45 GO-HEAD {head}; MIGRATION {} | router | |",
+        evidence.keeper_schema.head
+    );
+    let land =
+        serde_json::from_value(json!({"batch":"fixture","approval":"approval.md","go_row":file}))
+            .unwrap();
+    let env = BTreeMap::new();
+    let read = || super::go_land::migration_row(dir.path(), &env, &land, &evidence, 45, &head);
+    std::fs::write(&file, format!("{row}\r\n")).unwrap();
+    assert_eq!(read().unwrap(), row);
+    std::fs::write(&file, format!("{row}\n~~~\nEXCEPTION:main-red-fix\n~~~\n")).unwrap();
+    assert_eq!(read().unwrap_err(), "computed landing requires green main");
+}
+
 /// The Keeper's migration approval must belong to this batch rather than a train or foreign scope.
 #[test]
 fn keeper_migration_go_matches_only_the_batch_head_and_project() {
@@ -36,6 +61,11 @@ fn keeper_migration_go_matches_only_the_batch_head_and_project() {
             .unwrap_err()
             .contains("multiple")
     );
+    let quoted = approval(5, "name", 45, &batch_head);
+    assert!(select(&format!("{batch}~~~\n```\n{quoted}```\n~~~\n"))
+        .unwrap_err()
+        .contains("multiple"));
+    assert!(select(&format!("~~~\n{quoted}~~~\n")).is_err());
     let retired = format!("{batch}| D-6 | name | Withdraws D-1 and D-4. | router | |\n");
     assert!(select(&retired)
         .unwrap_err()

@@ -240,9 +240,9 @@ fn decision_feed_resumes_after_log_is_deleted_and_restored() {
     assert_eq!(events[0].data, json!({"commit":tip,"line":go}));
 }
 
-/// A row removed before the scan is excluded even if another addition survives.
+/// A readable commit still reports its own decision when a later commit removes it.
 #[test]
-fn decision_feed_skips_a_row_removed_before_the_scan() {
+fn decision_feed_reports_a_readable_row_removed_before_the_scan() {
     let dir = tempfile::tempdir().unwrap();
     let config = super::super::fixture(dir.path());
     let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
@@ -259,6 +259,7 @@ fn decision_feed_skips_a_row_removed_before_the_scan() {
     let other = "| D-2 | another-project | GO another-role |";
     fs::write(&log, format!("decisions\n{go}\n{other}\n")).unwrap();
     git(&["commit", "-qam", "add two rows"]);
+    let added = git(&["rev-parse", "HEAD"]);
     fs::write(&log, format!("decisions\n{other}\n")).unwrap();
     git(&["commit", "-qam", "remove mistaken GO"]);
     let tip = git(&["rev-parse", "HEAD"]);
@@ -267,7 +268,142 @@ fn decision_feed_skips_a_row_removed_before_the_scan() {
     let deadline = Instant::now() + std::time::Duration::from_secs(5);
     let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
     assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":added,"line":go}));
+    let grant = "| D-3 | grant routing demo:A |";
+    let (saved, events, _) =
+        ledger_decisions(&config, json!(base), deadline, |query| match query {
+            "?head=1" => Ok(json!({"import_commit":tip,"switch_seq":7})),
+            "?since=7" => Ok(json!({"seq":8,"rows":[{"seq":8,"line":grant}]})),
+            _ => panic!("unexpected Keeper read {query}"),
+        })
+        .unwrap();
+    assert_eq!(saved, json!({"keeper":"keeper:8","git":tip}));
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[0].data, json!({"commit":added,"line":go}));
+    assert_eq!(events[1].data, json!({"commit":"keeper:8","line":grant}));
+
+    let (cursor, events, _) = ledger_decisions(&config, saved.clone(), deadline, |query| {
+        assert_eq!(query, "?since=8");
+        Ok(json!({"seq":8,"rows":[]}))
+    })
+    .unwrap();
+    assert_eq!(cursor, saved);
     assert!(events.is_empty());
+}
+
+/// A stored checkpoint inside a damaged span must remember already reported additions.
+#[test]
+fn decision_feed_does_not_repeat_an_addition_across_a_damaged_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, "decisions\n").unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "initial"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let go = "| D-2 | demo | GO routing demo:A |";
+    let mut damaged = format!("~~~\n{go}\n");
+    fs::write(&log, &damaged).unwrap();
+    git(&["commit", "-qam", "add the decision during the broken span"]);
+    let added = git(&["rev-parse", "HEAD"]);
+    for index in 0..history::HISTORY_PAGE {
+        damaged.push_str(&format!("\x60\x60\x60 example {index}\n"));
+        fs::write(&log, &damaged).unwrap();
+        git(&["commit", "-qam", "add an unrelated marker-shaped line"]);
+    }
+    fs::write(&log, format!("decisions\n{go}\n")).unwrap();
+    git(&["commit", "-qam", "repair"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_ne!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":added,"line":go}));
+    let restored = serde_json::from_str(&cursor.to_string()).unwrap();
+    let (cursor, events, _) = decisions(&config, restored, None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty());
+}
+
+/// Repairing invalid UTF-8 after a persisted checkpoint cannot reissue either known event.
+#[test]
+fn decision_feed_remembers_go_and_grant_across_an_undecodable_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let rows = "| D-2 | demo | GO routing demo:A |\n| D-3 | grant routing demo:A |\n";
+    fs::write(&log, format!("{rows}preface\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "already delivered decisions"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    for index in 0..history::HISTORY_PAGE {
+        let mut document = format!("{rows}preface {index}").into_bytes();
+        document.extend_from_slice(b"\xff\n");
+        fs::write(&log, document).unwrap();
+        git(&["commit", "-qam", "edit damaged preface"]);
+    }
+    let damaged = git(&["rev-parse", "HEAD"]);
+    fs::write(
+        &log,
+        format!("{rows}preface {}\n", history::HISTORY_PAGE - 1),
+    )
+    .unwrap();
+    git(&["commit", "-qam", "repair the preface byte"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor["git"], damaged, "{cursor}");
+    assert!(events.is_empty());
+    let restored = serde_json::from_str(&cursor.to_string()).unwrap();
+    let (cursor, events, _) = decisions(&config, restored, None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert!(events.is_empty());
+}
+
+/// Historical snapshots larger than the document limit can still supply bounded row patches.
+#[test]
+fn decision_feed_drains_oversized_history_after_the_tip_is_repaired() {
+    use crate::decision_ledger::DOCUMENT_LIMIT;
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let mut old = "x".repeat(DOCUMENT_LIMIT as usize);
+    old.push('\n');
+    fs::write(&log, &old).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "oversized base"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let go = "| D-2 | demo | GO routing demo:A |";
+    old.push_str(go);
+    old.push('\n');
+    fs::write(&log, &old).unwrap();
+    git(&["commit", "-qam", "small patch against oversized history"]);
+    let added = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, format!("{go}\n")).unwrap();
+    git(&["commit", "-qam", "remove the oversized material"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(20);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":added,"line":go}));
 }
 
 /// A repaired tip lets both sources drain the Git changes the tip still shows.

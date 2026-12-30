@@ -156,36 +156,6 @@ def test_verified_bundle_refuses_a_cached_origin_older_than_the_controller_tip(r
     assert 'cached origin differs' in record['reason']
 
 
-@pytest.mark.parametrize('controller_advanced', [False, True])
-def test_bundle_waiver_cannot_override_a_stale_cached_origin(repository, tmp_path, monkeypatch, controller_advanced):
-    from plangraph.keeper import evidence_decisions
-    from plangraph.spawner.base_fresh import admit_base
-
-    origin, repo = repository
-    old = advance(origin, repo)
-    git(repo, 'fetch', 'origin', 'main')
-    cached = git(repo, 'rev-parse', 'origin/main')
-    git(repo, 'checkout', '--detach', cached)
-    if controller_advanced:
-        upstream = tmp_path / 'upstream'
-        git(upstream, 'commit', '--allow-empty', '-m', 'controller advances again')
-        git(upstream, 'push', 'origin', 'HEAD:main')
-    tip = git(origin, 'rev-parse', 'main')
-    service, record, card, _ = _bundle_case(repo, tmp_path, monkeypatch, origin=tip)
-    git(repo, 'checkout', '--detach', old)
-
-    decisions = tmp_path / 'decisions.md'
-    decisions.write_text(f'| D-123 | date | Source: operator Waives: spawn-base:{old} Origin: {cached} |\n')
-    monkeypatch.setenv('PLANGRAPH_BASE_DECISIONS_FILE', str(decisions))
-    monkeypatch.setattr(evidence_decisions, 'read_decisions_origin', lambda path: path.read_text())
-    card['base_decision'] = 'D-123'
-
-    assert asyncio.run(admit_base(service, record, card)) == (not controller_advanced), record
-    if controller_advanced:
-        assert record['behind'] == 2
-        assert 'cached origin differs' in record['reason']
-
-
 @pytest.mark.parametrize('fault', [None, 'floor', 'destination', 'receipt', 'delta'])
 def test_native_review_uses_the_witnessed_floor_and_exact_destination(repository, fault):
     from copy import deepcopy

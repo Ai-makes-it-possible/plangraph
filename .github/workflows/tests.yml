@@ -1246,7 +1246,7 @@ jobs:
         --test keeper_define_check --test keeper_priority_range --test host_link_bridge --test hand_run
         --test keeper_events --test keeper_storage_schema --test keeper_placement_report
         --test keeper_commit_map --test keeper_commit_remap --test owner_web
-        --test keeper_decision_reads
+        --test keeper_decision_reads --test keeper_decision_rows --test decision_text
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -2057,6 +2057,12 @@ jobs:
       - name: Setup contract on Windows
         if: ${{ !cancelled() && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' plangraph-cli ')) }}
         run: cargo test --locked -p plangraph-cli --test setup_contract --no-fail-fast
+      - name: Protected decision admission on Windows
+        run: |
+          set -o pipefail
+          output=$(mktemp)
+          cargo test --locked -p plangraph-cli --test decision_text -- --exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver | tee "$output"
+          grep -Fx 'running 1 test' "$output"
       - name: Build the disk test projection helper
         if: needs.select.outputs.affected == 'true' && (needs.select.outputs.rust-packages == '' || contains(format(' {0} ', needs.select.outputs.rust-packages), ' pg-worker-core '))
         run: &windows-disk-test-helper |

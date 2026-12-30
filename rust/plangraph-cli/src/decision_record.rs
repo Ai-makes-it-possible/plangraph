@@ -90,7 +90,7 @@ pub(crate) fn one_line(label: &str, value: &str, go: bool) -> Result<(), String>
 fn recorded<'a>(log: &DecisionLog<'a>, id: u64) -> Vec<&'a str> {
     let start = format!("| D-{id} |");
     let strict: Vec<_> = log
-        .lines()
+        .visible_physical()
         .filter(|line| line.starts_with(&start))
         .collect();
     let historical = log.legacy_lines().filter(|line| line.starts_with(&start));

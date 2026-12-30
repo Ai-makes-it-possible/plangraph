@@ -59,10 +59,18 @@ pub(super) fn moved_signal(py: &Python) -> Result<Object<'_>> {
 unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     invoke(original, args, |py, original, args| {
         let adapter = args.tuple_at(0)?;
+        let decision = scoped(|scope| {
+            if scope.adapter == adapter.value as usize {
+                scope.decision.clone()
+            } else {
+                None
+            }
+        })
+        .flatten();
         if let Some(config) = ledger::config(&adapter)? {
             return match ledger::document(py, &config) {
                 Ok((head, text)) => {
-                    let Some(text) = decision_prose(py, &text)? else {
+                    let Some(text) = decision_prose_for(py, &text, decision.as_deref())? else {
                         return Ok(None);
                     };
                     scoped(|scope| {
@@ -91,7 +99,7 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
         }
         match read_at_a_commit(py, &adapter)? {
             Ok(Document { head, text, .. }) => {
-                let Some(text) = decision_prose(py, &text)? else {
+                let Some(text) = decision_prose_for(py, &text, decision.as_deref())? else {
                     scoped(|scope| scope.failed = strict.then_some(UNREAD));
                     return Ok(None);
                 };
@@ -110,22 +118,58 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
 }
 
 /// Preserve frozen row and header interpretation after validating the same pinned bytes.
-fn decision_prose<'py>(py: &'py Python, text: &Object<'py>) -> Result<Option<Object<'py>>> {
+fn decision_prose_for<'py>(
+    py: &'py Python,
+    text: &Object<'py>,
+    decision: Option<&str>,
+) -> Result<Option<Object<'py>>> {
     let text = py.decode(text)?;
-    match crate::decision_ledger::DecisionLog::parse(&text) {
-        Ok(log) if log.same_authority_tables() && log.retired() == log.legacy_retired() => {}
-        Ok(_) => {
-            eprintln!(
-                "keeper: historical and validated decisions disagree about a table or retirement"
-            );
-            return unreadable(py, UNREAD);
-        }
+    let log = match crate::decision_ledger::DecisionLog::parse(&text) {
+        Ok(log) => log,
         Err(reason) => {
             eprintln!("keeper: {reason}");
             return unreadable(py, UNREAD);
         }
+    };
+    let agreed = if let Some(id) = decision {
+        decision_agrees(py, &log, id)?
+    } else {
+        log.same_authority_tables() && log.retired() == log.legacy_retired()
+    };
+    if !agreed {
+        eprintln!("keeper: historical and validated decisions disagree or lack active authority");
+        return unreadable(py, UNREAD);
     }
     py.text(&text).map(Some)
+}
+
+/// Preserve the named row, its historical fields and its retirement in both readers.
+fn decision_agrees(
+    py: &Python,
+    log: &crate::decision_ledger::DecisionLog<'_>,
+    id: &str,
+) -> Result<bool> {
+    use crate::decision_ledger::{is_retired, self_retired};
+    use crate::keeper_policy::refresh_preview::decision_row::{named_fields, DecisionRowViews};
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let canonical = module
+        .attr("DecisionsAdapter")?
+        .method("_canonical", &[&py.text(id)?])?;
+    let Some(id): Option<String> = canonical.decode_json()? else {
+        return Ok(false);
+    };
+    let views = DecisionRowViews::parse(py, &module, log)?;
+    let Ok(line) = views.unique(&id) else {
+        return Ok(false);
+    };
+    if is_retired(&log.authorization_retired(), &id)
+        || self_retired(line.split('|').nth(3).unwrap_or_default())
+        || views.frozen_retired(py, &module, &canonical)?
+    {
+        return Ok(false);
+    }
+    Ok(named_fields(py, &module, log.raw(), &canonical)?
+        == named_fields(py, &module, &log.adapter_prose(), &canonical)?)
 }
 
 /// Note that the running verb took the document: only then does its commit ask for the head.

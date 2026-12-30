@@ -127,6 +127,7 @@ fn ledger_decisions(
     let bookmark = cursor["keeper"]
         .as_str()
         .or_else(|| cursor.as_str())
+        .or_else(|| cursor["git"].as_str())
         .unwrap_or(&config.decision_base);
     let mut events = Vec::new();
     let (since, imported): (u64, String) = if let Some(seq) = bookmark.strip_prefix("keeper:") {
@@ -158,7 +159,8 @@ fn ledger_decisions(
         )
         .is_err()
         {
-            let (drained, unseen, _) = decisions_through(config, bookmark, imported, deadline)?;
+            let (drained, unseen, _) =
+                decisions_through(config, bookmark, imported, &cursor, deadline)?;
             if drained != imported {
                 return Ok((drained, unseen, false));
             }
@@ -212,6 +214,7 @@ fn decisions(
     let bookmark = cursor["keeper"]
         .as_str()
         .or_else(|| cursor.as_str())
+        .or_else(|| cursor["git"].as_str())
         .unwrap_or(&config.decision_base);
     let since = if let Some(seq) = bookmark.strip_prefix("keeper:") {
         let mapping = rollback.ok_or("Keeper decision bookmark requires a rollback mapping")?;
@@ -223,24 +226,31 @@ fn decisions(
         bookmark
     };
     let tip = git(config, &["rev-parse", "refs/remotes/origin/main"], deadline)?;
-    decisions_through(config, since, tip.trim(), deadline)
+    decisions_through(config, since, tip.trim(), &cursor, deadline)
+}
+
+/// Tokenize a line the same way for history visibility and emitted observations.
+fn decision_words(line: &str) -> impl Iterator<Item = &str> {
+    line.split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
+}
+
+/// Check whether the role, principal or a watched item is named by the row.
+fn watches_decision(config: &Config, line: &str) -> bool {
+    decision_words(line).any(|word| {
+        word == config.role
+            || word == config.principal
+            || config.item_keys.iter().any(|key| word == key)
+    })
 }
 
 /// Project a decision line into an event for the role, principal, or a watched item.
 fn decision_event(config: &Config, bookmark: &str, line: &str) -> Option<Event> {
-    let words: Vec<_> = line
-        .split(|ch: char| ch.is_whitespace() || "|,();`".contains(ch))
-        .collect();
-    if !words.iter().any(|word| {
-        *word == config.role
-            || *word == config.principal
-            || config.item_keys.iter().any(|key| word == key)
-    }) {
+    if !watches_decision(config, line) {
         return None;
     }
-    let kind = if words.contains(&"GO") {
+    let kind = if decision_words(line).any(|word| word == "GO") {
         "go"
-    } else if words.iter().any(|word| word.eq_ignore_ascii_case("grant")) {
+    } else if decision_words(line).any(|word| word.eq_ignore_ascii_case("grant")) {
         "grant"
     } else {
         "decision"

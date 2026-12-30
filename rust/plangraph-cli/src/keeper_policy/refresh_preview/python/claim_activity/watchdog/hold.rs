@@ -43,7 +43,7 @@ fn expiry(py: &Python, log: &DecisionLog<'_>, claim: &Claim) -> Result<Option<i6
             .decode_json()?;
         latest_hold(py, &module, rows, &retired, claim)
     };
-    Ok(evaluate(log.raw())?.max(evaluate(&log.prose())?))
+    Ok(evaluate(log.raw())?.max(evaluate(&log.adapter_prose())?))
 }
 
 #[cfg(all(test, unix))]

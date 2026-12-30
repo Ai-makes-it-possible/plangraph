@@ -40,6 +40,22 @@ fn waiver_cases() -> Vec<(String, Option<&'static str>)> {
     vec![
         (row.clone(), None),
         (row.replace('\n', "\r\n"), None),
+        (
+            row.replace("D-42", &format!("D-{}42", "0".repeat(4298))),
+            None,
+        ),
+        (
+            row.replace("D-42", &format!("D-{}42", "0".repeat(4299))),
+            Some("unreadable"),
+        ),
+        (
+            format!("{row}~~~\r\n```\u{2028}| D-43 | demo | Withdraws D-42 |\r\n~~~\r\n"),
+            Some("withdrawn"),
+        ),
+        (
+            format!("{row}~~~\r\n```\u{2028}| D-43 | demo | Withdraws D-41 |\r\n~~~\r\n"),
+            None,
+        ),
         (String::new(), Some("empty")),
         (
             format!("| D-43 | demo | Withdraws D-42 |\n{row}"),
@@ -242,6 +258,10 @@ fn spawn_base_waiver_reads_keeper() {
             format!("{row}\n~~~\n```\u{2028}| D-042 | demo | Duplicate |\n~~~\n"),
             "ambiguous",
         ),
+        (
+            format!("{row}\r\n~~~\r\n```\u{2028}| D-43 | demo | Withdraws D-42 |\r\n~~~\r\n"),
+            "withdrawn",
+        ),
     ] {
         refused(
             keeper_reply(root.path(), document(&mixed, false), WAIVER_ARGS),
@@ -282,7 +302,6 @@ fn spawn_base_waiver_refuses_unreadable_sources() {
 #[test]
 fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
     use pyo3::{prelude::*, types::PyDict};
-    use sha2::{Digest, Sha256};
     const WORKER: &str = "PG_TEST_WAIVER_WORKER";
     if let Some(worker) = std::env::var_os(WORKER) {
         let authorized = std::env::var_os("PG_TEST_WAIVER_OPERATOR").is_some();
@@ -312,11 +331,11 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 if controller.is_some() {
                     record.set_item("role", "review")?;
                     let diff = PyDict::new(py);
-                    let base = std::env::var("PG_TEST_WAIVER_BASE").unwrap();
                     let cached = std::env::var("PG_TEST_WAIVER_CACHED").unwrap();
+                    let head = std::env::var("PG_TEST_WAIVER_REVIEW_HEAD").unwrap();
                     diff.set_item("repo", &worker)?;
-                    diff.set_item("base", base)?;
-                    diff.set_item("head", &cached)?;
+                    diff.set_item("base", &cached)?;
+                    diff.set_item("head", head)?;
                     card.set_item("diff_ref", &diff)?;
                     let conflict = PyDict::new(py);
                     conflict.set_item("return_value", false)?;
@@ -352,6 +371,14 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                         "D-42"
                     );
                     assert_eq!(record.contains("base_admitted")?, launch);
+                    if controller.is_some() {
+                        let call = lookup.getattr("call_args")?.getattr("args")?;
+                        assert_eq!(call.get_item(1)?.get_item("behind")?.extract::<usize>()?, 2);
+                        assert_eq!(
+                            record.get_item("base_sha")?.unwrap().extract::<String>()?,
+                            std::env::var("PG_TEST_WAIVER_CACHED").unwrap()
+                        );
+                    }
                 } else {
                     assert_eq!(
                         record.get_item("reason")?.unwrap().extract::<String>()?,
@@ -362,6 +389,10 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                         }
                     );
                     assert_eq!(record.get_item("exit_code")?.unwrap().extract::<i32>()?, 1);
+                    if controller_moved {
+                        assert_eq!(record.get_item("behind")?.unwrap().extract::<usize>()?, 2);
+                        assert!(!record.contains("base_admitted")?);
+                    }
                 }
             }
             Ok(())
@@ -371,17 +402,7 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
     }
     let dir = tempfile::tempdir().unwrap();
     let (worker, worker_origin) = data_repo(dir.path(), "more recent worker origin\n");
-    let head = |repo: &Path, reference: &str| {
-        let output = Command::new("git")
-            .current_dir(repo)
-            .args(["rev-parse", reference])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{output:?}");
-        String::from_utf8(output.stdout).unwrap().trim().to_owned()
-    };
-    let base = head(&worker, "HEAD");
-    let origin = head(&worker_origin, "refs/heads/main");
+    let base = fixture_git(&worker, &["rev-parse", "HEAD"]);
     let bin = Path::new(env!("CARGO_BIN_EXE_plangraph")).parent().unwrap();
     let path = std::env::join_paths(
         std::iter::once(bin.to_owned())
@@ -400,6 +421,10 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         let scenario = dir.path().join(case);
         fs::create_dir(&scenario).unwrap();
         let source = if case == "judge" { "judge" } else { "operator" };
+        if case == "cached-origin" {
+            advance_fixture_origin(&dir.path().join("data"), "second upstream commit");
+        }
+        let origin = fixture_git(&worker_origin, &["rev-parse", "refs/heads/main"]);
         let local = format!(
             "| D-42 | demo | Source: operator Waives: spawn-base:{base} Origin: {origin} |"
         );
@@ -444,61 +469,33 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
             }
         }
         if matches!(case, "cached-origin" | "controller-moved") {
-            let fetched = pg_worker_core::git_test_support::command(&worker)
-                .args([
+            fixture_git(&worker, &["checkout", "--detach", &base]);
+            fixture_git(
+                &worker,
+                &[
                     "fetch",
                     "origin",
                     "refs/heads/main:refs/remotes/origin/main",
-                ])
-                .output()
-                .unwrap();
-            assert!(fetched.status.success(), "{fetched:?}");
+                ],
+            );
+            assert_eq!(
+                fixture_git(
+                    &worker,
+                    &["rev-list", "--count", &format!("{base}..{origin}")]
+                ),
+                "2"
+            );
             let controller = if case == "controller-moved" {
-                let author = dir.path().join("data");
-                for args in [
-                    &["commit", "--allow-empty", "-m", "controller advances"][..],
-                    &["push", "origin", "HEAD:main"],
-                ] {
-                    let changed = pg_worker_core::git_test_support::command(&author)
-                        .args(args)
-                        .output()
-                        .unwrap();
-                    assert!(changed.status.success(), "{changed:?}");
-                }
+                advance_fixture_origin(&dir.path().join("data"), "controller advances");
                 // The worker still has the prior cached tip and the matching waiver.
-                head(&worker_origin, "refs/heads/main")
+                fixture_git(&worker_origin, &["rev-parse", "refs/heads/main"])
             } else {
                 origin.clone()
             };
-            let bundle = scenario.join("review.bundle");
-            for args in [
-                &["update-ref", "refs/review/base", &base][..],
-                &["update-ref", "refs/review/head", &origin],
-                &[
-                    "bundle",
-                    "create",
-                    bundle.to_str().unwrap(),
-                    "refs/review/base",
-                    "refs/review/head",
-                ],
-            ] {
-                let staged = pg_worker_core::git_test_support::command(&worker)
-                    .args(args)
-                    .output()
-                    .unwrap();
-                assert!(staged.status.success(), "{staged:?}");
-            }
-            let prompt = b"Review the synthetic decision-reader fixture.";
-            fs::write(scenario.join("prompt.txt"), prompt).unwrap();
-            let proof = json!({
-                "repo": worker, "base": base, "head": origin, "origin": controller,
-                "directory": scenario,
-                "sha256": format!("{:x}", Sha256::digest(fs::read(&bundle).unwrap())),
-                "prompt_sha256": format!("{:x}", Sha256::digest(prompt)),
-            });
+            let (head, proof) = review_bundle(&worker, &scenario, &origin, &controller);
             child
-                .env("PG_TEST_WAIVER_BASE", &base)
                 .env("PG_TEST_WAIVER_CACHED", &origin)
+                .env("PG_TEST_WAIVER_REVIEW_HEAD", head)
                 .env("PG_TEST_WAIVER_CONTROLLER", controller)
                 .env("PLANGRAPH_PLACED_HOST", "fixture")
                 .env("PLANGRAPH_REVIEW_BUNDLE_INPUT", proof.to_string());
@@ -516,6 +513,134 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         assert!(
             stdout.contains("test result: ok. 1 passed;"),
             "{case}: {stdout}"
+        );
+    }
+}
+
+/// Advance the controller without updating the detached worker's cached origin.
+fn advance_fixture_origin(author: &Path, message: &str) {
+    for args in [
+        &["commit", "--allow-empty", "-m", message][..],
+        &["push", "origin", "HEAD:main"],
+    ] {
+        fixture_git(author, args);
+    }
+}
+
+/// Run local Git only in an isolated fixture repository.
+fn fixture_git(repo: &Path, args: &[&str]) -> String {
+    let result = pg_worker_core::git_test_support::command(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success(), "{args:?}: {result:?}");
+    String::from_utf8(result.stdout).unwrap().trim().to_owned()
+}
+
+/// Stage and verify a review of the cached tip without advancing the worker checkout.
+fn review_bundle(
+    worker: &Path,
+    directory: &Path,
+    cached: &str,
+    controller: &str,
+) -> (String, Value) {
+    use sha2::{Digest, Sha256};
+    let head = fixture_git(
+        worker,
+        &[
+            "commit-tree",
+            &format!("{cached}^{{tree}}"),
+            "-p",
+            cached,
+            "-m",
+            "reviewed head",
+        ],
+    );
+    let bundle = directory.join("review.bundle");
+    let bundle_path = bundle.to_str().unwrap();
+    fixture_git(worker, &["update-ref", "refs/review/base", cached]);
+    fixture_git(worker, &["update-ref", "refs/review/head", &head]);
+    fixture_git(
+        worker,
+        &[
+            "bundle",
+            "create",
+            bundle_path,
+            "refs/review/base",
+            "refs/review/head",
+        ],
+    );
+    fixture_git(worker, &["bundle", "verify", bundle_path]);
+    let prompt = b"Review the synthetic decision-reader fixture.";
+    fs::write(directory.join("prompt.txt"), prompt).unwrap();
+    let proof = json!({
+        "repo": worker, "base": cached, "head": head, "origin": controller,
+        "directory": directory,
+        "sha256": format!("{:x}", Sha256::digest(fs::read(&bundle).unwrap())),
+        "prompt_sha256": format!("{:x}", Sha256::digest(prompt)),
+    });
+    (head, proof)
+}
+
+/// Validate both controller cases and their real protected waiver without a Python event loop.
+#[test]
+fn bundle_waiver_fixture_has_exact_cached_ancestry_and_protected_authority() {
+    let dir = tempfile::tempdir().unwrap();
+    let (worker, remote) = data_repo(dir.path(), "first upstream change\n");
+    let base = fixture_git(&worker, &["rev-parse", "HEAD"]);
+    fixture_git(&worker, &["checkout", "--detach", &base]);
+    let upstream = dir.path().join("data");
+    advance_fixture_origin(&upstream, "second upstream change");
+    fixture_git(
+        &worker,
+        &[
+            "fetch",
+            "origin",
+            "refs/heads/main:refs/remotes/origin/main",
+        ],
+    );
+    let cached = fixture_git(&worker, &["rev-parse", "refs/remotes/origin/main"]);
+    for advanced in [false, true] {
+        let scenario = dir
+            .path()
+            .join(if advanced { "advanced" } else { "unchanged" });
+        fs::create_dir(&scenario).unwrap();
+        if advanced {
+            advance_fixture_origin(&upstream, "controller moved independently");
+        }
+        let controller = fixture_git(&remote, &["rev-parse", "refs/heads/main"]);
+        assert_eq!(controller != cached, advanced);
+        let (review, proof) = review_bundle(&worker, &scenario, &cached, &controller);
+        assert_eq!(fixture_git(&worker, &["rev-parse", "HEAD"]), base);
+        assert_eq!(
+            fixture_git(&worker, &["rev-parse", "--abbrev-ref", "HEAD"]),
+            "HEAD"
+        );
+        assert_eq!(
+            fixture_git(
+                &worker,
+                &["rev-list", "--count", &format!("{base}..{cached}")]
+            ),
+            "2"
+        );
+        assert_eq!(
+            fixture_git(&worker, &["rev-parse", &format!("{review}^")]),
+            cached
+        );
+        assert_eq!(proof["origin"], controller);
+        let row = format!(
+            "| D-42 | demo | Source: operator Waives: spawn-base:{base} Origin: {cached} |"
+        );
+        let (authority, _) = data_repo_with_log(&scenario, WAIVER_LOG, &row);
+        let log = authority.join(WAIVER_LOG);
+        let settings = [("PLANGRAPH_BASE_DECISIONS_FILE", log.to_str().unwrap())];
+        waiver_result(
+            decision_cli(
+                &scenario,
+                &settings,
+                &["check-spawn-base", "D-42", &base, &cached],
+            ),
+            None,
         );
     }
 }

@@ -1,6 +1,6 @@
 //! Supersede open computed GO attempts once a fresh snapshot is pinned.
 use super::*;
-use crate::decision_ledger::DecisionLog;
+use crate::decision_ledger::{physical_body, DecisionLog};
 use std::collections::BTreeSet;
 
 /// Close old row PRs only when their committed decision names this train and repository.
@@ -66,7 +66,17 @@ pub(super) fn close(
 
 /// A missing or invalid historical document cannot establish ownership of an old row PR.
 fn historical_log(repo: &Path, commit: &str) -> Result<Option<String>, String> {
-    if git::out(repo, &["ls-tree", commit, "--", DECISIONS_LOG])?.is_empty() {
+    if git::out(
+        repo,
+        &[
+            "ls-tree",
+            "--format=%(objecttype)",
+            commit,
+            "--",
+            DECISIONS_LOG,
+        ],
+    )? != "blob"
+    {
         return Ok(None);
     }
     let bytes = git::bytes(
@@ -94,7 +104,7 @@ pub(super) fn publish_keeper(
     }
     revalidate()?;
     let decision = record()?;
-    if retired.contains(&decision) || historical.contains(&decision) {
+    if log.authorization_retired().contains(&decision) {
         return Err(format!("D-{decision} is withdrawn or superseded"));
     }
     Ok(decision)
@@ -206,7 +216,7 @@ fn owns_row(before: &str, after: &str, id: u64, evidence: &Evidence) -> bool {
     occurrences(before.raw(), id) == 0
         && occurrences(after.raw(), id) == 1
         && after
-            .lines()
+            .visible_physical()
             .filter(|line| line.starts_with(&prefix))
             .any(|row| {
                 row.split('|')
@@ -239,6 +249,8 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let row = rows::table_row(42, "fixture", &cell(&e, &["fixture:READY".into()]));
     let empty = "";
     assert!(owns_row(empty, &row, 42, &e));
+    assert!(owns_row(empty, &format!("preface\r\n{row}\r\n"), 42, &e));
+    assert!(!owns_row(empty, &format!("preface\u{2028}{row}\n"), 42, &e));
     assert!(!owns_row(&row, &row, 42, &e));
     assert!(!owns_row(&format!("~~~\n{row}\n~~~"), &row, 42, &e));
     assert!(!owns_row(
@@ -252,6 +264,25 @@ fn a_stale_branch_must_have_introduced_this_trains_go() {
     let mut foreign = e;
     foreign.repo = "elsewhere/repository".into();
     assert!(!owns_row(empty, &row, 42, &foreign));
+}
+
+/// A logical-line fragment cannot stand in for a published Git row.
+#[cfg(test)]
+#[test]
+fn computed_go_readback_requires_a_physical_row() {
+    let mut e = crate::land::go_verify_tests::green();
+    e.manifest = "a".repeat(64);
+    let statement = cell(&e, &["fixture:READY".into()]);
+    let row = rows::table_row(42, "fixture", &statement);
+    for separator in ['\u{2028}', '\u{85}', '\r'] {
+        let text = format!("Prose{separator}{row}\n");
+        assert_eq!(readback(&text, "fixture", &statement, &e).unwrap(), None);
+    }
+    let text = format!("Prose\r\n{row}\r\n");
+    assert_eq!(
+        readback(&text, "fixture", &statement, &e).unwrap(),
+        Some(42)
+    );
 }
 
 /// Reuse an unquoted active row and refuse to publish an identical retired GO.
@@ -295,21 +326,13 @@ fn find_go(
 ) -> Result<Option<u64>, String> {
     let mut found = None;
     let mut withdrawn = None;
-    for line in log
-        .raw()
-        .lines()
-        .filter(|line| exact_go(line, project, cell).is_some())
-    {
-        if !log
-            .lines()
-            .any(|visible| visible.as_ptr() == line.as_ptr() && visible == line)
-        {
-            return Err(
-                "go-publish: matching physical GO is not visible in the validated log".into(),
-            );
-        }
+    let legacy_logical = log.legacy_logical_retired();
+    if log.physical_lines().any(|(segment, visible)| {
+        !visible && exact_go(physical_body(segment), project, cell).is_some()
+    }) {
+        return Err("go-publish: matching physical GO is not visible in the validated log".into());
     }
-    for line in log.lines() {
+    for line in log.visible_physical() {
         let Some((id, decision)) = exact_go(line, project, cell) else {
             continue;
         };
@@ -318,7 +341,9 @@ fn find_go(
             .and_then(|id| id.parse().ok())
             .filter(|id| *id > 0)
             .ok_or("go-publish: invalid decision ID")?;
-        if retired.contains(&number) != historical.contains(&number) {
+        if retired.contains(&number) != historical.contains(&number)
+            || (legacy_logical.contains(&number) && !retired.contains(&number))
+        {
             return Err(format!(
                 "D-{number} is withdrawn or superseded in one decision view"
             ));

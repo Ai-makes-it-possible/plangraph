@@ -7,6 +7,7 @@ use std::{
     collections::BTreeMap, env, fs, io::ErrorKind, path::Path, process::Command, time::Duration,
 };
 
+const FROZEN_ID_DIGIT_LIMIT: usize = 4300;
 const LOG_ENV: &str = "PLANGRAPH_BASE_DECISIONS_FILE";
 const NULL_CONFIG: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
@@ -17,7 +18,10 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
     };
     let digits = id
         .strip_prefix("D-")
-        .filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))
+        .filter(|digits| {
+            digits.len() <= FROZEN_ID_DIGIT_LIMIT
+                && digits.bytes().all(|byte| byte.is_ascii_digit())
+        })
         .ok_or("spawn-base waiver requires a numeric D-ID")?;
     let number = digits
         .parse::<u64>()
@@ -140,30 +144,28 @@ fn authorize(
     if log.authorization_retired().contains(&number) || super::self_retired(cell) {
         return Err("decision row is withdrawn or superseded".into());
     }
-    {
-        let mut legacy = log.legacy_lines().filter(|line| {
-            line.strip_prefix("| D-")
-                .and_then(|line| line.split_once(" |"))
-                .is_some_and(|(id, _)| {
-                    !id.is_empty()
-                        && id.bytes().all(|byte| byte.is_ascii_digit())
-                        && id_key(id) == key
-                })
-        });
-        let original = legacy.next();
-        if legacy.next().is_some() {
+    let mut original = None;
+    for line in log.legacy_lines() {
+        // The frozen parser converts every visible numeric row before finding a waiver.
+        let Some(digits) = line
+            .strip_prefix("| D-")
+            .and_then(|line| line.split_once(" |"))
+            .map(|(digits, _)| digits)
+            .filter(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        else {
+            continue;
+        };
+        if digits.len() > FROZEN_ID_DIGIT_LIMIT {
+            return Err("legacy log has an unreadable decision ID".into());
+        }
+        if id_key(digits) == key && original.replace(line).is_some() {
             return Err("decision row is ambiguous in the legacy log".into());
         }
-        if !original.is_some_and(|original| std::ptr::eq(original, row)) {
-            return Err("decision row is missing or differs in the legacy log".into());
-        }
     }
-    // The old gate accepted only the numeric row syntax with a single space before the bar.
-    let id_field = row
-        .strip_prefix("| D-")
-        .and_then(|rest| rest.split_once(" |"));
-    if !id_field.is_some_and(|(digits, _)| digits.bytes().all(|byte| byte.is_ascii_digit())) {
-        return Err("decision row has an invalid ID cell".into());
+    if !original.is_some_and(|original| std::ptr::eq(original, row)) {
+        return Err("decision row is missing or differs in the legacy log".into());
     }
     if !has_marker(cell, "Source: operator") {
         return Err("decision cell lacks Source: operator".into());
@@ -180,6 +182,42 @@ fn authorize(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Python decodes every visible numeric row before it selects the requested waiver.
+    #[test]
+    fn waiver_preserves_the_frozen_decimal_digit_limit() {
+        let row = |id: &str| {
+            format!("| D-{id} | demo | Source: operator Waives: spawn-base:base Origin: tip |")
+        };
+        let authorized = |doc: &str| authorize(doc, "42", 42, "base", "tip");
+        let bounded = format!("{}42", "0".repeat(4298));
+        let over = format!("0{bounded}");
+        assert!(authorized(&row(&bounded)).is_ok());
+        assert!(authorized(&row(&over)).unwrap_err().contains("unreadable"));
+        let plain = row("42");
+        let unrelated = format!("{}43", "0".repeat(4299));
+        assert!(authorized(&format!("{plain}\n{}", row(&unrelated)))
+            .unwrap_err()
+            .contains("unreadable"));
+        assert!(authorized(&format!("{plain}\n~~~\n{}\n~~~", row(&unrelated))).is_ok());
+    }
+
+    /// Retirement uses the frozen waiver reader's logical boundaries for both sources.
+    #[test]
+    fn waiver_refuses_a_legacy_logical_withdrawal() {
+        let waiver = "| D-42 | demo | Source: operator Waives: spawn-base:base Origin: tip |";
+        for eol in ["\n", "\r\n"] {
+            for boundary in ['\u{2028}', '\u{85}', '\r'] {
+                let unrelated = format!("{waiver}{eol}~~~{eol}```{boundary}| D-43 | demo | Withdraws D-41 |{eol}~~~{eol}");
+                assert!(authorize(&unrelated, "42", 42, "base", "tip").is_ok());
+                let withdrawn = unrelated.replace("Withdraws D-41", "Withdraws D-42");
+                assert_eq!(
+                    authorize(&withdrawn, "42", 42, "base", "tip").unwrap_err(),
+                    "decision row is withdrawn or superseded"
+                );
+            }
+        }
+    }
 
     /// Explicit global config contributes only helper entries, without following includes.
     #[test]

@@ -791,6 +791,15 @@ directory so Rust and Python tests can use it during concurrent Cargo relinks.
 Affected merge-build tests use the same checkout-built spawner helper as fleet
 snapshot tests to launch the landing journal.
 
+The `rust-windows` job runs when `windows-required` and `rust` are both
+`true`. Inside that job, the protected decision admission step runs the
+`plangraph-cli` target `decision_text` with
+`--exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver`
+and requires the output line `running 1 test`.
+The PostgreSQL fixture jobs require `pytest-postgres` to be `true`. Their shared
+`FIXTURE_TARGETS` list includes `keeper_decision_rows` and `decision_text`
+in both fixture build paths and the Keeper integration run.
+
 ## Python dependencies
 
 GitHub Actions and the Dell jobs install wheels from `requirements-ci.txt`

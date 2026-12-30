@@ -25,7 +25,7 @@ fn broken_decision_prose_raises_origin_unreadable() {
     let log = py
         .text("~~~\n| D-42 | demo | Quoted decision. |\n")
         .unwrap();
-    assert!(decision_prose(&py, &log).unwrap().is_none());
+    assert!(decision_prose_for(&py, &log, None).unwrap().is_none());
     assert!(py.clear_if(&error));
 }
 
@@ -43,7 +43,7 @@ fn frozen_adapter_rejects_disputed_waiver_occurrences_and_headers() {
     let header = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
     let clean = format!("{header}{LOG}~~~\n{LOG}~~~\n");
     let original = py.text(&clean).unwrap();
-    let visible = decision_prose(&py, &original).unwrap().unwrap();
+    let visible = decision_prose_for(&py, &original, None).unwrap().unwrap();
     assert_eq!(py.decode(&visible).unwrap(), clean);
     for text in [
         format!("{header}{LOG}~~~\n```\n{LOG}~~~\n"),
@@ -51,12 +51,129 @@ fn frozen_adapter_rejects_disputed_waiver_occurrences_and_headers() {
         format!("~~~\n```\n{header}~~~\n"),
     ] {
         assert!(
-            decision_prose(&py, &py.text(&text).unwrap())
+            decision_prose_for(&py, &py.text(&text).unwrap(), None)
                 .unwrap()
                 .is_none(),
             "{text}"
         );
         assert!(py.clear_if(&unreadable));
+    }
+}
+
+/// Authorization depends on the requested waiver, including its header and withdrawals.
+#[test]
+fn frozen_waiver_ignores_only_unrelated_disagreement() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "frozen_waiver_ignores_only_unrelated_disagreement",
+    ) else {
+        return;
+    };
+    let module = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    let unreadable = module.attr("DecisionsOriginUnreadable").unwrap();
+    let header = "| id | project | decision | by | why |\n";
+    let conflicting = "| id | project | decision | note | why |\n";
+    let waiver = "| D-42 | demo | Waives: demo:A | operator | |\n";
+    let unrelated = format!(
+        "{header}{waiver}~~~\n```\n{conflicting}| D-43 | demo | Unrelated | fixture | |\n~~~\n"
+    );
+    let choose = |document: &str| {
+        decision_prose_for(&py, &py.text(document).unwrap(), Some("D-042")).unwrap()
+    };
+    let text = choose(&unrelated).unwrap();
+    assert_eq!(py.decode(&text).unwrap(), unrelated);
+    let none = py.module("builtins").unwrap().attr("None").unwrap();
+    let adapter = module.method("DecisionsAdapter", &[&none]).unwrap();
+    let id = py.text("D-042").unwrap();
+    let key = py.text("demo:A").unwrap();
+    assert!(py
+        .with(&adapter.method("snapshot", &[]).unwrap(), |_| {
+            adapter
+                .attr("_local")?
+                .attr("snapshot")?
+                .method("__setitem__", &[&py.text("text")?, &text])?;
+            adapter.method("waives", &[&id, &key])?.truth()
+        })
+        .unwrap());
+    for bad in [
+        format!("{header}{waiver}~~~\n```\u{2028}| D-042 | demo | Duplicate | fixture | |\n~~~\n"),
+        format!("~~~\n```\n~~~\n{header}{waiver}"),
+        format!("{header}~~~\n```\n{conflicting}```\n~~~\n{waiver}"),
+        format!(
+            "{header}{waiver}~~~\n```\u{2028}| D-43 | demo | Withdraws D-42 | fixture | |\n~~~\n"
+        ),
+        format!("{header}{waiver}~~~\n"),
+    ] {
+        assert!(choose(&bad).is_none(), "{bad}");
+        assert!(py.clear_if(&unreadable));
+    }
+}
+
+/// Both row views resolve the target, but only the historical By field names the operator.
+#[test]
+fn frozen_operator_field_disagreement_reaches_the_named_field_check() {
+    use crate::decision_ledger::DecisionLog;
+    use crate::keeper_policy::refresh_preview::decision_row::{named_fields, DecisionRowViews};
+
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "frozen_operator_field_disagreement_reaches_the_named_field_check",
+    ) else {
+        return;
+    };
+    let header = "| Id | Project | Decision | By | Why |";
+    let row = "| D-42 | other | Local decision. | fixture-holder | operator |";
+    let text = format!(
+        "{header}\n~~~\n```\n| Id | Project | Decision | Why | By |\n~~~\n```inline```\n{row}\n"
+    );
+    let log = DecisionLog::parse(&text).unwrap();
+    let module = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    let views = DecisionRowViews::parse(&py, &module, &log).unwrap();
+    assert_eq!(views.unique("D-42"), Ok(row));
+    let id = py.text("D-42").unwrap();
+    let read = |text: &str| named_fields(&py, &module, text, &id).unwrap();
+    assert_eq!(read(log.raw())["by"], "operator");
+    assert_eq!(read(&log.adapter_prose())["by"], "fixture-holder");
+    assert!(!decision_agrees(&py, &log, "D-42").unwrap());
+}
+
+/// Bind the scope only for verbs which use the one cited decision.
+#[test]
+fn scoped_decision_requests_keep_discovered_authorities_on_the_shared_path() {
+    use serde_json::json;
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "scoped_decision_requests_keep_discovered_authorities_on_the_shared_path",
+    ) else {
+        return;
+    };
+    for (verb, body, expected) in [
+        (
+            "waive_second_family",
+            json!({"decision_id":"D-42"}),
+            Some("D-42"),
+        ),
+        ("answer", json!({"decision_id":"D-42"}), Some("D-42")),
+        (
+            "add_evidence_router",
+            json!({"kind":"decision","ref":{"id":"D-42"}}),
+            Some("D-42"),
+        ),
+        (
+            "close_merged",
+            json!({"decision_id":"D-42","waive_seats":"D-42"}),
+            Some("D-42"),
+        ),
+        (
+            "close_merged",
+            json!({"decision_id":"D-42","waive_seats":"D-43"}),
+            None,
+        ),
+        ("apply_ops", json!({"ops":[]}), None),
+    ] {
+        let body = py.json(&body).unwrap();
+        let found = super::super::named_decision(&py, verb, &body).unwrap();
+        assert_eq!(found.as_deref(), expected, "{verb}");
     }
 }
 

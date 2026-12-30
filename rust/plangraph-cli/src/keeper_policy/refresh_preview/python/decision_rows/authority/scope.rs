@@ -81,7 +81,7 @@ pub(super) fn local_retirements(
         py, adapter, log,
     )?;
     let historical = py.text(log.raw())?;
-    let validated = py.text(&log.prose())?;
+    let validated = py.text(&log.adapter_prose())?;
     let reader = adapter.method("DecisionsAdapter", &[&builtins.attr("None")?])?;
     let runs = py.module("plangraph.keeper.store_runs")?;
     py.with(&reader.method("snapshot", &[])?, |_| {

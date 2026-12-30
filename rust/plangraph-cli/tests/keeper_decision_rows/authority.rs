@@ -1,9 +1,54 @@
 use super::*;
 
+/// The router's second-family waiver uses only its cited authority on the pinned import.
+#[test]
+fn a_keeper_waiver_ignores_unrelated_disagreement_without_widening_scope() {
+    let imported = format!(
+        "{HEADER}| D-42 | demo | Waives: demo:A | operator | |\n\
+         | D-43 | demo | Waives: demo:A | operator | |\n\
+         | D-44 | demo | Waives: demo:B | operator | |\n\
+         | D-45 | demo | Waives: demo:A | operator | |\n\
+         ~~~\n```\u{2028}| D-046 | demo | Withdraws D-43 | router | |\n\
+         | D-045 | demo | Duplicate example | router | |\n```\n~~~\n"
+    );
+    let (root, commit) = log_repo(imported.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &imported))) else {
+        return;
+    };
+    let mut item = daemon::lane("A");
+    item["review_tier"] = json!("high");
+    keeper.json(
+        "create_items",
+        Some(json!({"items":[item, goal("demo","A")]})),
+    );
+    keeper.json(
+        "apply_ops",
+        Some(json!({"ops":[{"op":"legacy_state","key":"demo:A","state":"claimed"}]})),
+    );
+    for (id, detail) in [
+        ("D-43", "could not read the decisions file"),
+        ("D-44", "does not name demo:A"),
+        ("D-45", "could not read the decisions file"),
+    ] {
+        keeper.refusal(
+            "waive_second_family",
+            json!({"key":"demo:A","decision_id":id}),
+            false,
+            400,
+            detail,
+        );
+    }
+    let result = keeper.json(
+        "waive_second_family",
+        Some(json!({"key":"demo:A","decision_id":"D-42"})),
+    );
+    assert_eq!(result["review_waiver"], "D-42");
+}
+
 /// An imported named By column still restricts a scoped writer when headers disagree.
 #[test]
 fn scoped_retirement_refuses_the_legacy_operator_header() {
-    let imported = format!("{HEADER}~~~\n```\n| Id | Project | Decision | Why | By |\n~~~\n```inline```\n| D-42 | other | Local decision. | fixture-holder | operator |\n");
+    let imported = format!("{HEADER}~~~\n```\n| Id | Project | Decision | Why | By |\n~~~\n```inline```\n| D-42 | other | Local decision. | fixture-holder | operator |\n| D-43 | other | Another local decision. | fixture-holder | fixture-holder |\n");
     let (root, commit) = log_repo(imported.as_bytes());
     let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &imported))) else {
         return;
@@ -18,6 +63,11 @@ fn scoped_retirement_refuses_the_legacy_operator_header() {
         "retirement of a decision outside",
     );
     assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 0);
+    let mut retirement = decision("Withdraws D-43.");
+    retirement["project"] = json!("other");
+    let response = keeper.call("decision_rows", Some(&retirement), None, true);
+    assert!(response.status().is_success(), "{:?}", response.status());
+    assert_eq!(keeper.json("decision_document?since=0", None)["seq"], 1);
 }
 
 /// The frozen parser must be able to read the row at the actual append boundary.
@@ -41,19 +91,19 @@ fn append_refuses_a_table_hidden_by_legacy_inline_backticks() {
 /// The authenticated decision proof and close route must both reject a historical duplicate.
 #[test]
 fn keeper_proofs_refuse_legacy_duplicates_in_mixed_fences() {
-    let initial = format!("{HEADER}| D-42 | demo | CLOSE demo:A | router | |\n");
+    let initial = format!("{HEADER}| D-9042 | demo | CLOSE demo:A | router | |\n");
     let (root, commit) = log_repo(initial.as_bytes());
     let Some(mut keeper) = ledger(root.path(), "keeper", Some((&commit, &initial))) else {
         return;
     };
     assert_eq!(
-        keeper.json("decision_document?router_decision=D-42", None)["router_decision"],
+        keeper.json("decision_document?router_decision=D-9042", None)["router_decision"],
         true
     );
-    claim_with_decision(&keeper, "A", "D-42");
+    claim_with_decision(&keeper, "A", "D-9042");
     // Restore a historical protected import that predated the dual-view checks.
     let imported =
-        format!("{initial}~~~\n```\u{2028}| D-042 | demo | CLOSE demo:A | router | |\n~~~\n");
+        format!("{initial}~~~\n```\u{2028}| D-09042 | demo | CLOSE demo:A | router | |\n~~~\n");
     let commit = protect(root.path(), &imported);
     let historical: i64 = keeper.admin.query_one(
         "INSERT INTO decision_imports (commit_sha,blob_sha256,line_count,next_id,imported_by,highest_seq)
@@ -70,12 +120,12 @@ fn keeper_proofs_refuse_legacy_duplicates_in_mixed_fences() {
             .unwrap();
     }
     assert_eq!(
-        keeper.json("decision_document?router_decision=D-42", None)["router_decision"],
+        keeper.json("decision_document?router_decision=D-9042", None)["router_decision"],
         false
     );
     let mut response = keeper.call(
         "close_on_decision",
-        Some(&json!({"key":"demo:A","decision_ref":"D-42"})),
+        Some(&json!({"key":"demo:A","decision_ref":"D-9042"})),
         None,
         false,
     );
@@ -92,6 +142,25 @@ fn keeper_proofs_refuse_legacy_duplicates_in_mixed_fences() {
             .contains("decision row missing"),
         "{body}"
     );
+}
+
+/// Attaching and using an exact close proof only depends on the cited row.
+#[test]
+fn a_keeper_close_uses_the_cited_row_amid_unrelated_fence_disagreement() {
+    let initial = format!(
+        "{HEADER}| D-9042 | demo | CLOSE demo:A | router | |\n         ~~~\n```\n| Id | Project | Decision | Why | By |\n         | D-9043 | demo | Unrelated example. | | fixture |\n~~~\n"
+    );
+    let (root, commit) = log_repo(initial.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &initial))) else {
+        return;
+    };
+    claim_with_decision(&keeper, "A", "D-9042");
+    let result = keeper.json(
+        "close_on_decision",
+        Some(json!({"key":"demo:A","decision_ref":"D-9042"})),
+    );
+    assert_eq!(result["state"], "done");
+    assert_eq!(result["decision_ref"], "D-9042");
 }
 
 /// A legacy ambiguous target remains unavailable to an L1 retirement.

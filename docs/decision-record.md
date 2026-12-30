@@ -43,7 +43,9 @@ the configured profile.
 
 The decision number must occur once outside quoted blocks. Its decision cell
 must carry `Source: operator`, `Waives: spawn-base:BASE` and `Origin: ORIGIN`
-with the exact commit IDs. A withdrawal, duplicate or missing row, incomplete
+with the exact commit IDs. The historical reader's logical line boundaries
+apply to withdrawals as well as waiver rows. Its 4,300-digit limit also applies
+to numeric decision IDs. A withdrawal, duplicate or missing row, incomplete
 document, unreadable source or scope mismatch exits nonzero with a reason on
 stderr. The command writes no decision text to stdout.
 
@@ -62,6 +64,10 @@ The values are refused, never escaped (exit 2): each is one line without `|`, `G
 `NO GO`; `--project` matches `[A-Za-z0-9._-]{1,64}`; `--why` may be empty. GO rows are
 written by the landing commands only. Before reserving an ID, the writer verifies
 that exactly one row with the requested cells will appear outside fences.
+Git GO collection, publication readback, and finish resume require a visible
+physical row. LF and CRLF both delimit physical Git rows. Unicode separators
+inside those rows still affect fence and withdrawal interpretation. Physical
+rows also retain their role in the conflict checks when a fence quotes them.
 
 ## Ids and repeated calls with the log source
 
@@ -158,6 +164,9 @@ preserve the exported table's structure. GO statements and GO-KEYS require
 written by an L1, the router's receipt has its own ID and author.
 Keeper-backed landing checks use the authenticated router approval for migration.
 OmniRoute accepts a Keeper decision ID only from the router or protected log history.
+Scoped Keeper document reads and sequence pages return a row only when the exact
+physical occurrence is visible in both readers and its project is in scope.
+Sequence pages advance across withheld rows and report their count.
 
 Keeper startup compares every byte of the protected log and the receipt digest
 with the document reconstructed through the receipt's saved sequence. Later Keeper

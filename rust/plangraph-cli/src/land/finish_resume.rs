@@ -47,7 +47,7 @@ pub(super) fn log_stage(
 ) -> Result<(u64, String, Stage), String> {
     let parsed = DecisionLog::parse(log)?;
     let retired = parsed.authorization_retired();
-    if let Some((decision, cell)) = find_row(parsed.active(&retired), f.pr, landed)? {
+    if let Some((decision, cell)) = find_visible_row(&parsed, &retired, f.pr, landed)? {
         return Ok((decision, cell, Stage::Merged));
     }
     let pending = pushed_row(host, &f.data_repo, f.pr, landed)?;
@@ -100,7 +100,8 @@ fn refuse_retired_cell(
     let Some(approval) = go_statement::finished_approval(cell, &landed.slug) else {
         return Ok(());
     };
-    for (line, _) in pg_worker_core::review_split::decision_segments(log.raw()) {
+    let logical = pg_worker_core::review_split::decision_segments(log.raw()).map(|(line, _)| line);
+    for line in log.raw().lines().chain(logical) {
         let Some((id, scope)) = decision_ledger::row_cells(line) else {
             continue;
         };
@@ -127,6 +128,23 @@ enum Pending {
     Absent,
     Malformed(u64),
     Usable(u64, String, Stage),
+}
+
+/// Check the physical reader's merge restriction before selecting a visible proof.
+fn find_visible_row(
+    log: &DecisionLog<'_>,
+    retired: &BTreeSet<u64>,
+    pr: u64,
+    landed: &Landed,
+) -> Result<Option<(u64, String)>, String> {
+    let legacy_retired = log.legacy_retired();
+    find_row(
+        log.physical_unretired(&legacy_retired)
+            .map(|(line, _)| line),
+        pr,
+        landed,
+    )?;
+    find_row(log.active_physical(retired), pr, landed)
 }
 
 /// Prefer a literal GO over a mapped GO and require proof of the verified merge.
@@ -191,11 +209,24 @@ fn pushed_row(
         return Ok(Pending::Absent);
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
+    let kind = host.run(git(
+        data_repo,
+        &[
+            "ls-tree",
+            "--format=%(objecttype)",
+            &sha,
+            "--",
+            DECISIONS_LOG,
+        ],
+    ))?;
+    if kind.trim() != "blob" {
+        return Ok(Pending::Malformed(id));
+    }
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
     let Ok(log) = DecisionLog::parse(&log) else {
         return Ok(Pending::Malformed(id));
     };
-    let (decision, cell) = find_row(log.active(&log.authorization_retired()), pr, landed)?
+    let (decision, cell) = find_visible_row(&log, &log.authorization_retired(), pr, landed)?
         .ok_or_else(|| {
             format!(
                 "{branch} carries no GO row for #{pr} at {}: remove it or finish by hand",
@@ -238,7 +269,7 @@ pub(in super::super) fn finish_keeper(
     let text = document()?;
     let log = DecisionLog::parse(&text)?;
     let retired = log.authorization_retired();
-    let found = find_row(log.active(&retired), f.pr, &landed)?;
+    let found = find_visible_row(&log, &retired, f.pr, &landed)?;
     let cell = found
         .as_ref()
         .map(|(_, cell)| cell.clone())

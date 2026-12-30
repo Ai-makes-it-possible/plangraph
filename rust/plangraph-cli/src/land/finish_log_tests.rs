@@ -1,5 +1,39 @@
 use super::*;
 
+/// Unicode separators inside prose cannot stand in for an already published GO.
+#[test]
+fn log_finish_publishes_instead_of_resuming_a_go_fragment() {
+    let fx = fixture();
+    let preview = finish(&args(&fx, false), &mut Fake::new()).unwrap();
+    let row = preview[1].strip_prefix("row: ").unwrap();
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}example\u{2028}{row}\n")
+    });
+    let mut host = Fake::new();
+    let report = finish(&args(&fx, true), &mut host).unwrap();
+    assert!(report[0].starts_with("APPLY D-7172 GO #1347"));
+    assert!(host.called(&["POST", "head=land/d7172-go-1347"]));
+    assert!(host.called(&["merge-close"]));
+}
+
+/// Quoting the selected physical row cannot erase its historical merge-proof refusal.
+#[test]
+fn log_finish_preserves_a_quoted_physical_merge_mismatch() {
+    let fx = fixture();
+    let preview = finish(&args(&fx, false), &mut Fake::new()).unwrap();
+    let row = preview[1].strip_prefix("row: ").unwrap();
+    let wrong = row.replace(MERGE, PREVIOUS);
+    assert_ne!(wrong, row);
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}~~~\n```\n{wrong}\n```\n~~~\n{row}\n")
+    });
+    let mut host = Fake::new();
+    assert!(finish(&args(&fx, true), &mut host)
+        .unwrap_err()
+        .contains("saved GO row merge mismatch"));
+    assert!(!host.called(&["merge-close"]));
+}
+
 #[test]
 fn log_finish_refuses_republication_of_a_quoted_withdrawn_go() {
     let fx = fixture();

@@ -98,7 +98,7 @@ fn migration_go_cell(
         py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)
     } else {
         let mut historical = named_fields(py, &module, document, &canonical)?;
-        let validated = named_fields(py, &module, &log.prose(), &canonical)?;
+        let validated = named_fields(py, &module, &log.adapter_prose(), &canonical)?;
         if historical != validated {
             return Err("migration GO has incompatible decision table headers".into());
         }

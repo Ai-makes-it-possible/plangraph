@@ -1,21 +1,25 @@
 //! Read a bounded page of history against a validated protected decision tip.
-use super::super::sources::{command_bytes_bounded, CAP};
-use super::{decision_event, git, sha, Config, Event, Observation, Result};
-use crate::decision_ledger::{row_cells, DecisionLog, DOCUMENT_LIMIT};
+use super::super::sources::{command_bytes_bounded, CAP, OUTPUT_LIMIT};
+use super::{decision_event, git, sha, watches_decision, Config, Event, Observation, Result};
+use crate::decision_ledger::{physical_body, row_cells, DecisionLog, DOCUMENT_LIMIT};
 use crate::land::finish_row::DECISIONS_LOG;
-use pg_worker_core::review_split::{decision_fence_marker, decision_segments};
-use serde_json::json;
-use std::{collections::HashMap, path::PathBuf, process::Command, sync::Mutex, time::Instant};
+use pg_worker_core::review_split::{
+    decision_fence_marker, decision_repair_prefix, decision_segments,
+};
+use serde_json::{json, Value};
+use std::{collections::BTreeMap, path::PathBuf, process::Command, sync::Mutex, time::Instant};
 
 /// Limit the full historical reads even when every patch is relevant.
 pub(super) const HISTORY_PAGE: usize = 4;
 static VERIFIED_TIP: Mutex<Option<(PathBuf, String)>> = Mutex::new(None);
+type Counts = BTreeMap<String, usize>;
 
 /// Project changes in visibility and checkpoint only completed commits.
 pub(super) fn decisions_through(
     config: &Config,
     since: &str,
     tip: &str,
+    bookmark: &Value,
     deadline: Instant,
 ) -> Result<Observation> {
     if !sha(since) {
@@ -32,10 +36,20 @@ pub(super) fn decisions_through(
     }
     git(
         config,
-        &["merge-base", "--is-ancestor", since, tip],
+        &[
+            "--no-replace-objects",
+            "merge-base",
+            "--is-ancestor",
+            since,
+            tip,
+        ],
         deadline,
     )?;
-    let bytes = decision_log(config, tip, deadline)?;
+    let Snapshot::Bytes(bytes) = decision_log(config, tip, deadline)? else {
+        return Err(
+            "protected decision tip lacks a readable blob within the document limit".into(),
+        );
+    };
     let text = std::str::from_utf8(&bytes).map_err(|_| "invalid source output")?;
     let log = DecisionLog::parse(text)?;
     if let Ok(mut pinned) = VERIFIED_TIP.lock() {
@@ -44,24 +58,35 @@ pub(super) fn decisions_through(
     if since == tip {
         return Ok((json!(tip), Vec::new(), false));
     }
-    let mut visible = HashMap::new();
-    let mut order = Vec::new();
-    for line in log.lines().filter(|line| row_cells(line).is_some()) {
-        *visible.entry(line).or_insert(0) += 1;
-        order.push(line);
-    }
+    let tip_rows: Vec<_> = interested(config, log.visible_physical()).collect();
+    let previous = if bookmark["git"] == since {
+        bookmark
+            .get("visible")
+            .map(|counts| {
+                serde_json::from_value(counts.clone())
+                    .map(|rows| Visibility {
+                        rows,
+                        damaged: true,
+                    })
+                    .map_err(|_| "invalid damaged decision bookmark")
+            })
+            .transpose()?
+    } else {
+        None
+    };
     let mut history = History {
         config,
         tip,
-        order,
-        visible,
-        previous: None,
+        tip_counts: count(tip_rows.iter().copied()),
+        tip_rows,
+        previous,
         deadline,
     };
     let range = format!("{since}..{tip}");
     let commits = git(
         config,
         &[
+            "--no-replace-objects",
             "rev-list",
             "--reverse",
             "--first-parent",
@@ -83,7 +108,7 @@ pub(super) fn decisions_through(
             }
             Ok(None) => {}
             Err(error) if error == "source timeout" && cursor != since => {
-                return Ok((json!(cursor), events, false));
+                return Ok((history.bookmark(cursor), events, false));
             }
             Err(error) => return Err(error),
         }
@@ -93,15 +118,47 @@ pub(super) fn decisions_through(
         }
     }
     let next = if commits.peek().is_none() {
-        tip
+        json!(tip)
     } else {
-        cursor
+        history.bookmark(cursor)
     };
-    Ok((json!(next), events, false))
+    Ok((next, events, false))
 }
 
-/// Read a pinned Git decision log with the decision document limit.
-fn decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<Vec<u8>> {
+enum Snapshot {
+    Missing,
+    Oversized,
+    Bytes(Vec<u8>),
+}
+
+/// Check the pinned entry and size before asking Git to emit the blob.
+fn decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<Snapshot> {
+    let entry = git(
+        config,
+        &[
+            "--no-replace-objects",
+            "ls-tree",
+            "-l",
+            commit,
+            "--",
+            DECISIONS_LOG,
+        ],
+        deadline,
+    )?;
+    let Some((info, _)) = entry.split_once('\t') else {
+        return Ok(Snapshot::Missing);
+    };
+    let mut fields = info.split_whitespace();
+    if fields.nth(1) != Some("blob") {
+        return Ok(Snapshot::Missing);
+    }
+    let size = fields
+        .nth(1)
+        .and_then(|size| size.parse::<u64>().ok())
+        .ok_or("invalid decision blob size")?;
+    if size > DOCUMENT_LIMIT {
+        return Ok(Snapshot::Oversized);
+    }
     let mut blob = Command::new("git");
     blob.current_dir(&config.data_repo).args([
         "--no-replace-objects",
@@ -109,27 +166,51 @@ fn decision_log(config: &Config, commit: &str, deadline: Instant) -> Result<Vec<
         "blob",
         &format!("{commit}:{DECISIONS_LOG}"),
     ]);
-    command_bytes_bounded(blob, deadline, DOCUMENT_LIMIT)
+    command_bytes_bounded(blob, deadline, DOCUMENT_LIMIT).map(Snapshot::Bytes)
 }
 
 #[derive(Default)]
-struct Patch<'a> {
+struct Patch {
     relevant: bool,
     deleted: bool,
-    changes: HashMap<&'a str, isize>,
+    changes: BTreeMap<String, isize>,
+}
+
+#[derive(Default)]
+struct Visibility {
+    rows: Counts,
+    damaged: bool,
 }
 
 struct History<'a> {
     config: &'a Config,
     tip: &'a str,
-    order: Vec<&'a str>,
-    visible: HashMap<&'a str, usize>,
-    previous: Option<HashMap<&'a str, usize>>,
+    tip_rows: Vec<&'a str>,
+    tip_counts: Counts,
+    previous: Option<Visibility>,
     deadline: Instant,
 }
 
-impl<'a> History<'a> {
-    fn patch(&self, commit: &str) -> Result<Patch<'a>> {
+/// Only complete rows that can emit an observation need visibility counts.
+fn interested<'a>(
+    config: &'a Config,
+    rows: impl Iterator<Item = &'a str> + 'a,
+) -> impl Iterator<Item = &'a str> + 'a {
+    rows.filter(|line| row_cells(line).is_some() && watches_decision(config, line))
+}
+
+/// Count repeated rows without confusing their physical occurrences.
+fn count<'a>(rows: impl Iterator<Item = &'a str>) -> Counts {
+    let mut counts = Counts::new();
+    for row in rows {
+        *counts.entry(row.to_owned()).or_default() += 1;
+    }
+    counts
+}
+
+impl History<'_> {
+    /// Read a bounded patch and recognize changed physical rows and logical fence markers.
+    fn patch(&self, commit: &str) -> Result<Patch> {
         let mut command = Command::new("git");
         command.current_dir(&self.config.data_repo).args([
             "--no-replace-objects",
@@ -146,62 +227,100 @@ impl<'a> History<'a> {
             "--",
             DECISIONS_LOG,
         ]);
-        let bytes = command_bytes_bounded(command, self.deadline, CAP)?;
+        let bytes = match command_bytes_bounded(command, self.deadline, CAP) {
+            Ok(bytes) => bytes,
+            Err(error) if error == OUTPUT_LIMIT => {
+                // Readable snapshots can still establish visibility without a full patch.
+                return Ok(Patch {
+                    relevant: true,
+                    ..Patch::default()
+                });
+            }
+            Err(error) => return Err(error),
+        };
         let mut patch = Patch::default();
         let mut in_hunk = false;
-        for line in bytes.split(|&byte| byte == b'\n') {
+        for line in bytes.split_inclusive(|&byte| byte == b'\n') {
             if line.starts_with(b"@@ ") {
                 in_hunk = true;
             } else if !in_hunk {
-                patch.deleted |= line == b"+++ /dev/null";
+                patch.deleted |= line.strip_suffix(b"\n") == Some(b"+++ /dev/null");
             } else if let Some((&sign @ (b'+' | b'-'), body)) = line.split_first() {
                 let Ok(changed) = std::str::from_utf8(body) else {
                     // Adding or removing an undecodable line can change source validity.
                     patch.relevant = true;
                     continue;
                 };
-                for (line, _) in decision_segments(changed) {
-                    patch.relevant |= decision_fence_marker(line).is_some();
-                    if let Some((&line, _)) = self.visible.get_key_value(line) {
-                        patch.relevant = true;
-                        *patch.changes.entry(line).or_default() +=
-                            if sign == b'+' { 1 } else { -1 };
-                    }
+                let line = physical_body(changed);
+                patch.relevant |=
+                    decision_segments(line).any(|(line, _)| decision_fence_marker(line).is_some());
+                if row_cells(line).is_some() && watches_decision(self.config, line) {
+                    patch.relevant = true;
+                    *patch.changes.entry(line.to_owned()).or_default() +=
+                        if sign == b'+' { 1 } else { -1 };
                 }
             }
         }
         Ok(patch)
     }
 
-    /// Compare an affected snapshot with its predecessor, retaining tip-visible rows only.
+    /// Save only extra visibility state that cannot be recovered from a readable bookmark.
+    fn bookmark(&self, cursor: &str) -> Value {
+        match &self.previous {
+            Some(previous) if previous.damaged => json!({"git": cursor, "visible":previous.rows}),
+            _ => json!(cursor),
+        }
+    }
+
+    /// Use each readable commit's own projection. Damaged history needs a tip-confirmed patch.
     fn observe(&mut self, cursor: &str, commit: &str) -> Result<Option<Vec<Event>>> {
         let patch = self.patch(commit)?;
         if !patch.relevant {
             return Ok(None);
         }
-        let before = if let Some(previous) = self.previous.take() {
-            previous
-        } else {
-            self.previous_visibility(cursor)?
-        };
-        let after = if commit == self.tip {
-            self.visible.clone()
-        } else if patch.deleted {
-            HashMap::new()
-        } else {
-            let current = decision_log(self.config, commit, self.deadline)?;
-            self.visible_counts(&current)
-                .unwrap_or_else(|| self.damaged_counts(&current, &before, &patch))
-        };
+        if self.previous.is_none() {
+            self.previous = Some(self.previous_visibility(cursor)?);
+        }
+        let before = &self
+            .previous
+            .as_ref()
+            .expect("history position loaded")
+            .rows;
+        let mut after = Visibility::default();
         let mut events = Vec::new();
-        // Use protected tip order, including the order of distinct rows in one commit.
-        let mut seen = HashMap::new();
-        for &line in &self.order {
-            if let Some(&count) = after.get(line) {
-                let ordinal = seen.entry(line).or_insert(0);
-                *ordinal += 1;
-                if *ordinal <= count.saturating_sub(before.get(line).copied().unwrap_or(0)) {
-                    events.extend(decision_event(self.config, commit, line));
+        if commit == self.tip {
+            self.visit_visible(
+                before,
+                self.tip_rows.iter().copied(),
+                &mut after.rows,
+                &mut events,
+                commit,
+            );
+        } else if !patch.deleted {
+            let snapshot = decision_log(self.config, commit, self.deadline)?;
+            let bytes = match &snapshot {
+                Snapshot::Bytes(bytes) => Some(bytes.as_slice()),
+                Snapshot::Oversized | Snapshot::Missing => None,
+            };
+            if let Some(log) = bytes.and_then(readable) {
+                let rows = interested(self.config, log.visible_physical());
+                self.visit_visible(before, rows, &mut after.rows, &mut events, commit);
+            } else if !matches!(snapshot, Snapshot::Missing) {
+                after.damaged = true;
+                after.rows = self.damaged_counts(bytes, before, &patch);
+                let mut reported = Counts::new();
+                for &row in &self.tip_rows {
+                    let seen = reported.entry(row.to_owned()).or_default();
+                    *seen += 1;
+                    let increase = after
+                        .rows
+                        .get(row)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_sub(before.get(row).copied().unwrap_or(0));
+                    if *seen <= increase {
+                        events.extend(decision_event(self.config, commit, row));
+                    }
                 }
             }
         }
@@ -209,69 +328,82 @@ impl<'a> History<'a> {
         Ok(Some(events))
     }
 
-    /// A missing historical file has no rows. Other Git failures remain read failures.
-    fn previous_visibility(&self, cursor: &str) -> Result<HashMap<&'a str, usize>> {
-        if git(
-            self.config,
-            &["ls-tree", cursor, "--", DECISIONS_LOG],
-            self.deadline,
-        )?
-        .is_empty()
-        {
-            return Ok(HashMap::new());
-        }
-        let bytes = decision_log(self.config, cursor, self.deadline)?;
-        if let Some(counts) = self.visible_counts(&bytes) {
-            return Ok(counts);
-        }
-        let prefix = std::str::from_utf8(&bytes).map_or_else(
-            |_| HashMap::new(),
-            |text| self.count(pg_worker_core::review_split::decision_repair_lines(text).flatten()),
-        );
-        let mut counts = self.damaged_counts(&bytes, &HashMap::new(), &self.patch(cursor)?);
-        for (line, count) in prefix {
-            let existing = counts.entry(line).or_default();
-            *existing = count.max(*existing);
-        }
-        Ok(counts)
-    }
-
-    fn visible_counts(&self, bytes: &[u8]) -> Option<HashMap<&'a str, usize>> {
-        let log = DecisionLog::parse(std::str::from_utf8(bytes).ok()?).ok()?;
-        Some(self.count(log.lines()))
-    }
-
-    fn count<'b>(&self, lines: impl Iterator<Item = &'b str>) -> HashMap<&'a str, usize> {
-        let mut counts = HashMap::new();
-        for line in lines {
-            if let Some((&line, &limit)) = self.visible.get_key_value(line) {
-                let count = counts.entry(line).or_insert(0);
-                *count = limit.min(*count + 1);
+    /// Maintain visible multiplicity in actual document order.
+    fn visit_visible<'a>(
+        &self,
+        before: &Counts,
+        rows: impl Iterator<Item = &'a str>,
+        after: &mut Counts,
+        events: &mut Vec<Event>,
+        commit: &str,
+    ) {
+        for row in rows {
+            let count = after.entry(row.to_owned()).or_default();
+            *count += 1;
+            if *count > before.get(row).copied().unwrap_or(0) {
+                events.extend(decision_event(self.config, commit, row));
             }
         }
-        counts
     }
 
-    /// Only a physical addition can introduce a row when historical visibility is unknown.
-    fn damaged_counts(
-        &self,
-        bytes: &[u8],
-        before: &HashMap<&'a str, usize>,
-        patch: &Patch<'a>,
-    ) -> HashMap<&'a str, usize> {
-        self.count(
-            bytes
-                .split(|&byte| byte == b'\n')
-                .filter_map(|line| std::str::from_utf8(line).ok())
-                .flat_map(|line| decision_segments(line).map(|(line, _)| line)),
-        )
-        .into_iter()
-        .filter_map(|(line, limit)| {
-            let prior = before.get(line).copied().unwrap_or(0);
-            let change = patch.changes.get(line).copied().unwrap_or(0).max(0);
-            let count = prior.saturating_add_signed(change).min(limit);
-            (count > 0).then_some((line, count))
+    /// Establish visibility at a legacy cursor that has no stored damaged-span state.
+    fn previous_visibility(&self, cursor: &str) -> Result<Visibility> {
+        let snapshot = decision_log(self.config, cursor, self.deadline)?;
+        let bytes = match &snapshot {
+            Snapshot::Missing => return Ok(Visibility::default()),
+            Snapshot::Bytes(bytes) => Some(bytes.as_slice()),
+            Snapshot::Oversized => None,
+        };
+        if let Some(log) = bytes.and_then(readable) {
+            return Ok(Visibility {
+                rows: count(interested(self.config, log.visible_physical())),
+                damaged: false,
+            });
+        }
+        let mut rows = self.damaged_counts(bytes, &Counts::new(), &self.patch(cursor)?);
+        if let Some(prefix) = bytes
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+            .and_then(decision_repair_prefix)
+        {
+            let log = DecisionLog::parse(prefix)?;
+            for (row, visible) in count(interested(self.config, log.visible_physical())) {
+                let current = rows.entry(row).or_default();
+                *current = (*current).max(visible);
+            }
+        }
+        Ok(Visibility {
+            rows,
+            damaged: true,
         })
-        .collect()
     }
+
+    /// Add only complete physical changes confirmed by the tip, carrying prior visibility forward.
+    fn damaged_counts(&self, bytes: Option<&[u8]>, before: &Counts, patch: &Patch) -> Counts {
+        let mut after = before.clone();
+        for (row, change) in &patch.changes {
+            if let Some(&limit) = self.tip_counts.get(row).filter(|_| *change > 0) {
+                let current = after.entry(row.to_owned()).or_default();
+                *current = (*current).max(current.saturating_add_signed(*change).min(limit));
+            }
+        }
+        if let Some(bytes) = bytes {
+            let physical = count(interested(
+                self.config,
+                bytes
+                    .split_inclusive(|&byte| byte == b'\n')
+                    .filter_map(|line| std::str::from_utf8(line).ok())
+                    .map(physical_body),
+            ));
+            after.retain(|row, known| {
+                *known = (*known).min(physical.get(row).copied().unwrap_or(0));
+                *known > 0
+            });
+        }
+        after
+    }
+}
+
+/// Only well-formed UTF-8 snapshots with a balanced fence can supply all visible rows.
+fn readable(bytes: &[u8]) -> Option<DecisionLog<'_>> {
+    DecisionLog::parse(std::str::from_utf8(bytes).ok()?).ok()
 }

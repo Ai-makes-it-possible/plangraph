@@ -46,9 +46,29 @@ impl<'a> DecisionRowViews<'a> {
         }
         Ok(Self {
             historical: parse(log.raw())?,
-            validated: parse(&log.prose())?,
+            validated: parse(&log.adapter_prose())?,
             shared,
         })
+    }
+
+    /// Preserve all retirement spellings supported by the original Python reader.
+    pub(in crate::keeper_policy::refresh_preview) fn frozen_retired(
+        &self,
+        py: &super::Python,
+        module: &super::Object<'_>,
+        id: &super::Object<'_>,
+    ) -> Result<bool> {
+        for rows in [&self.historical, &self.validated] {
+            let rows = py.json(&serde_json::to_value(rows).map_err(|error| error.to_string())?)?;
+            if module
+                .method("superseded_map", &[&rows])?
+                .method("get", &[id])?
+                .truth()?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Both readers must identify the same single row before it can authorize an action.
@@ -199,6 +219,11 @@ mod tests {
         let check = |text: &str| check_row(&py, &py.text(text).unwrap(), "D-42").unwrap();
         assert_eq!(
             check(row).unwrap().trim(),
+            "Feeder-Live: fixture fixture-revision"
+        );
+        let both_visible = format!("~~~\n```\nexample\n~~~\n```inline```\n{row}");
+        assert_eq!(
+            check(&both_visible).unwrap().trim(),
             "Feeder-Live: fixture fixture-revision"
         );
         let duplicate = format!("{row}\n~~~\n```\u{2028}| D-042 | demo | duplicate |\n~~~\n");

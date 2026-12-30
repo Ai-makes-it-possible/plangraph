@@ -223,6 +223,39 @@ fn windows_spawner_tests_prepare_pytest_and_a_staged_policy() {
     }
 }
 
+/// The native admission successor must run even when only the spawner is selected on Windows.
+#[test]
+fn decision_admission_regressions_keep_windows_and_postgres_selection() {
+    let workflow = workflow();
+    let windows = &workflow["jobs"]["rust-windows"];
+    let admission = steps(windows)
+        .into_iter()
+        .find(|step| step["name"] == "Protected decision admission on Windows")
+        .expect("missing Windows admission selection");
+    assert!(admission["if"].is_null());
+    let command = admission["run"].as_str().unwrap();
+    assert!(command.contains("cargo test --locked -p plangraph-cli --test decision_text"));
+    assert!(command.contains(
+        "--exact spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver"
+    ));
+    assert!(command.contains("grep -Fx 'running 1 test'"));
+
+    let fixtures = &workflow["jobs"]["postgres-fixtures"];
+    assert_eq!(
+        fixtures["env"]["FIXTURE_TARGETS"],
+        workflow["jobs"]["postgres-fixtures-build"]["env"]["FIXTURE_TARGETS"]
+    );
+    let targets = fixtures["env"]["FIXTURE_TARGETS"].as_str().unwrap();
+    for target in [
+        "decision_text",
+        "keeper_decision_rows",
+        "keeper_decision_reads",
+        "owner_web",
+    ] {
+        assert!(targets.contains(&format!("--test {target}")), "{target}");
+    }
+}
+
 /// Check setup and cache rules for each Rust job with both placement tiers.
 #[test]
 fn self_hosted_rust_jobs_use_local_target_and_skip_cache() {

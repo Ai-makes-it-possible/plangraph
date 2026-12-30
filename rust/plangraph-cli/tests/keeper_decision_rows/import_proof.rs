@@ -2,6 +2,60 @@
 use super::cutover::GRANT;
 use super::*;
 
+#[path = "../../src/land/go_publish_https_origin.rs"]
+mod https_origin;
+
+/// The daemon independently fetches and reads reservations from a private Git origin.
+#[test]
+fn daemon_import_reads_reservations_from_private_https_origin() {
+    if keeper_postgres::command().is_none() {
+        return;
+    }
+    let (root, head) = log_repo(HEADER.as_bytes());
+    let directory = root.path();
+    let repo = directory.join("data");
+    let bare = directory.join("fixture.git");
+    fs::rename(directory.join("origin.git"), &bare).unwrap();
+    git(&bare, &["update-ref", "refs/decision-ids/D-9150", &head]);
+    let origin = https_origin::Origin::start(directory);
+    git(&repo, &["remote", "set-url", "origin", &origin.url]);
+    git(
+        &repo,
+        &[
+            "config",
+            "--local",
+            "http.sslCAInfo",
+            directory.join("fixture.crt").to_str().unwrap(),
+        ],
+    );
+    let login = directory.join("fixture-login");
+    let (_, host) = origin.url.split_once("://").unwrap();
+    fs::write(
+        &login,
+        format!("https://fixture-user:fixture-password@{host}\n"),
+    )
+    .unwrap();
+    git(&repo, &["config", "--local", "credential.helper", ""]);
+    git(
+        &repo,
+        &[
+            "config",
+            "--local",
+            "--add",
+            "credential.helper",
+            &format!("store --file='{}'", login.display()),
+        ],
+    );
+
+    // Send directly to the daemon, with a floor below the reservation only it can observe.
+    let keeper = ledger(directory, "log", None).expect("managed PostgreSQL fixture");
+    let request = stage(&keeper, &head, HEADER);
+    assert_eq!(request["next_id"], 9001);
+    let receipt = keeper.json("decision_import", Some(request));
+    assert_eq!(receipt["next_id"], 9151);
+    assert_eq!(keeper.json("decision_document", None)["document"], HEADER);
+}
+
 /// Close the route itself for both import roles so no client-side preview can supply proof.
 pub(super) fn reject_unverified_imports() {
     let old = format!("{HEADER}| D-16 | demo | Stale | fixture | |\n");
