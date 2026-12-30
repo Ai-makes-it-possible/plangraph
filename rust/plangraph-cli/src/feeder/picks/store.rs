@@ -28,7 +28,7 @@ fn read(state: &Path) -> Result<Option<Sealed>, &'static str> {
 fn summary(pick: &Pick) -> Value {
     json!({
         "id":pick.id, "items":pick.items.iter().map(|item| &item.key).collect::<Vec<_>>(),
-        "wish":pick.wish, "reason":"eligible batch selected by the feeder",
+        "wish":pick.wish, "reason":pick.card["batch_reason"].as_str().unwrap_or("eligible batch selected by the feeder"),
         "made":pick.made, "valid_until":pick.valid_until,
     })
 }
@@ -169,12 +169,13 @@ mod tests {
             valid_until,
             wish: "WISH-WRITER".into(),
             card: json!({
-                "run_kind":"native-codex", "writer_cap":1,
+                "run_kind":"native-codex", "writer_cap":1, "batch_reason":"no-related-ready-item",
+                "item_keys":["demo:AAA-1"],
                 "batch_steps":{"base":"base commit","repo":"demo/project",
                     "origin":"https://example.invalid/demo/project",
                     "origin_urls":{"fetch":["https://example.invalid/demo/project"],
                                    "push":["https://example.invalid/demo/project"]},
-                    "writer_cap":1,"ci_class_command":"ci provider","train_join_command":"landing provider"},
+                    "writer_cap":1},
             }),
             brief: "writer brief".into(),
         }
@@ -260,7 +261,7 @@ mod tests {
         assert_ne!(next["id"], first["id"]);
         let change = |id, made, expires| {
             let mut candidate = pick(id, made, expires);
-            candidate.card["batch_steps"]["train_join_command"] = json!("new landing provider");
+            candidate.card["batch_steps"]["origin"] = json!("git@example.invalid:demo/project");
             candidate
         };
         let changed = publish_at(3701, 2, Ok(change)).pick;

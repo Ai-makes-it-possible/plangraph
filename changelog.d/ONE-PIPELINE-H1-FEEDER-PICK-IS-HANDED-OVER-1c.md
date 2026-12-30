@@ -1,0 +1,1 @@
+- Fix feeder trial selection to keep admitted single-item rosters, consider later eligible proposals, and validate landed scope and Git origin without legacy CI or train command pins.
