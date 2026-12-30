@@ -627,8 +627,9 @@ host with the `keeper` role checks the Keeper backup binary without a flag;
 receipt under the release lock and requires neither Cargo nor the build cache.
 It exits nonzero for a missing or stale receipt, an install in progress, or
 different binary bytes. For an older install with only the tree stamp, retry
-the authorized installer to build and republish the expected files. For live
-evidence, also record the configured unit and run the deployment smoke check.
+the authorized installer to build and republish the expected files. Fleet
+artifact readback supplies the host boot identifier for Keeper's installation
+watches. For live evidence, record the configured unit and run the deployment smoke check.
 
 
 The manifest-driven host deployment runs `host-sync --install-env` before enabling

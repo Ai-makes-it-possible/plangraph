@@ -1,9 +1,23 @@
 # Merge close: restarts and rewritten commit ids
 
-This page covers two things: how the scheduled merge jobs wait out a restart of
-the Keeper, and how the Keeper reads commit ids after a history rewrite. Restart
-the Keeper service (`plangraph keeper-policy serve-merge-refresh`) after you
-install a release.
+Restart the Keeper service (`plangraph keeper-policy serve-merge-refresh`)
+after installing a release. Scheduled merge jobs wait for Keeper to return.
+
+## Installation watches
+
+During apply, Keeper visits known watches and retries failed saves before
+paging through retained runs. The journal reports `install_watch` for saves
+and `install_watch_save_failed` for failures. Preview leaves receipts intact.
+Keeper withdraws prior proof and keeps readiness pending until Stage 2d binds
+the writer, reviewed head, PR and merge run, the pinned deployment scope is
+available, and controller-owned transport can carry the receipts.
+
+The reducer measures two hours of healthy observations, or 24 hours for core
+pipeline components. Activation, boot or long-running invocation changes and
+gaps over 20 minutes break continuity. A coverage revision can advance within
+the same activation. Observed failures survive host recovery and loss of
+landing authority. A verified empty scope records `no_install` with the
+selected landing's acceptance digest.
 
 ## Scheduled close during a refresh
 
