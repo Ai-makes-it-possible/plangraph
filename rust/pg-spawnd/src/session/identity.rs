@@ -42,6 +42,7 @@ pub(super) fn session_id(
     launched_ms: u128,
     cwd: &str,
     home: &Path,
+    require_job: bool,
 ) -> Result<Option<String>, String> {
     let short = background_job_id(stdout);
     let config = var("CLAUDE_CONFIG_DIR").map_or_else(|| home.join(".claude"), Into::into);
@@ -50,7 +51,17 @@ pub(super) fn session_id(
     if let Some(detail) = failed() {
         return Err(detail);
     }
-    if let Some(id) = UUID.find(stdout) {
+    if require_job && short.is_none() {
+        let mut ids = stdout
+            .lines()
+            .map(str::trim)
+            .filter(|id| super::request::valid_id(id));
+        return Ok(ids
+            .next()
+            .filter(|_| ids.next().is_none())
+            .map(str::to_owned));
+    }
+    if let Some(id) = UUID.find(stdout).filter(|_| !require_job) {
         return Ok(Some(id.as_str().into()));
     }
     let budget = var("FLEET_RESOLVE_BUDGET")
@@ -78,6 +89,20 @@ pub(super) fn session_id(
         .unwrap_or_default();
         if let Some(detail) = failed() {
             return Err(detail);
+        }
+        if require_job {
+            let session = job
+                .as_deref()
+                .and_then(|path| crate::record_file::read_json(path).ok())
+                .and_then(|state| {
+                    state["sessionId"]
+                        .as_str()
+                        .filter(|id| super::request::valid_id(id))
+                        .map(str::to_owned)
+                });
+            if session.is_some() {
+                return Ok(session);
+            }
         }
         if let Some(id) = find(&rows, short, name, launched_ms, &cwd) {
             return Ok(Some(id.into()));

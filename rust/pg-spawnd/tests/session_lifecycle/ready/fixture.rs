@@ -22,6 +22,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     let ready = "11111111-1111-1111-1111-111111111111";
     let peer = "22222222-2222-2222-2222-222222222222";
     let next = "33333333-3333-3333-3333-333333333333";
+    let unrelated = "44444444-4444-4444-4444-444444444444";
     let now = SystemTime::now();
     let ts = now.duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
     let quiet_since = now - Duration::from_secs(2400);
@@ -158,9 +159,30 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     if case == "after-marker" {
         old["startedAt"] = json!((ts * 1000.0) + 1.0);
     }
+    if matches!(case, "unrelated-successor" | "bound-ack") {
+        write(
+            &format!("{projects}/{unrelated}.jsonl"),
+            r#"{"type":"assistant"}"#,
+        );
+    }
+    if matches!(case, "corrupt-related-job" | "corrupt-unrelated-job") {
+        fs::create_dir_all(p(".claude/jobs/corrupt")).unwrap();
+        write(".claude/jobs/corrupt/state.json", "{");
+        if case == "corrupt-related-job" {
+            old["jobId"] = json!("corrupt");
+        }
+    }
+    if case == "spawn-unavailable" {
+        fs::create_dir_all(p(".qoder/entry")).unwrap();
+        std::os::unix::fs::symlink("claude", p(".qoder/entry/claude")).unwrap();
+    }
     if matches!(
         case,
-        "linked-busy" | "linked-by-session" | "linked-by-daemon" | "linked-by-saved-session"
+        "linked-busy"
+            | "linked-by-session"
+            | "linked-by-daemon"
+            | "linked-by-saved-session"
+            | "interactive-roster-unreadable"
     ) {
         old["id"] = json!(if case == "linked-busy" {
             "fixture-job"
@@ -178,6 +200,9 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
             let roster =
                 json!({"workers":{"fixture-job":{"pid":std::process::id(),"sessionId":peer}}});
             write(".claude/daemon/roster.json", &roster.to_string());
+        }
+        if case == "interactive-roster-unreadable" {
+            fs::create_dir_all(p(".claude/daemon/roster.json")).unwrap();
         }
         if case == "linked-by-saved-session" {
             fs::create_dir_all(p(&format!("{launch}/sessions"))).unwrap();
@@ -199,23 +224,36 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         busy["name"] = json!("renamed");
     }
     if case == "unreadable-daemon" {
-        fs::create_dir_all(p(".claude/daemon/roster.json")).unwrap();
+        fs::create_dir_all(p(".claude/daemon")).unwrap();
         busy.as_object_mut().unwrap().remove("status");
         busy["state"] = json!("working");
         busy["id"] = json!("fixture-job");
     }
-    let started = row(next, "build-0003", "idle");
+    let mut started = row(next, "build-0003", "idle");
+    started["kind"] = json!("background");
+    started["id"] = json!(&next[..8]);
+    started["cwd"] = json!(root.path());
+    started["startedAt"] = json!((ts * 1000.0) + 60_000.0);
+    let unrelated = row(unrelated, "other-0001", "idle");
     let blocker = row(next, "build-0003", "working");
     let claude = format!(
         r#"#!/bin/sh
 case "$1" in
 agents)
   case "{case}" in
-  child-busy|child-unknown|retry-baseline|retry-child-busy|retry-union|unreadable-daemon|lost-child)
+  child-busy|child-unknown|retry-baseline|retry-child-busy|retry-union|unreadable-daemon|lost-child|late-activity|late-row)
     for record in spawn-state/runs/*/record.json; do
       if [ -f "$record" ]; then
         case "{case}" in
-        child-busy|child-unknown|unreadable-daemon) : > busy ;;
+        child-busy|child-unknown) : > busy ;;
+        unreadable-daemon) /bin/mkdir -p .claude/daemon/roster.json; : > busy ;;
+        late-activity)
+          if [ -f registered ]; then printf 'working\n' >> '{projects}/{peer}.jsonl'; fi
+          : > registered ;;
+        late-row)
+          if [ -f scanned ]; then : > busy; fi
+          if [ -f registered ]; then : > scanned; fi
+          : > registered ;;
         *) : > registered ;;
         esac
       fi
@@ -237,6 +275,9 @@ agents)
     separator=,
   fi
   if [ -f blocker ]; then printf '%s%s' "$separator" '{blocker}'; separator=,; fi
+  case "{case}" in
+  unrelated-successor|bound-ack) printf '%s%s' "$separator" '{unrelated}'; separator=, ;;
+  esac
   if [ -f started ]; then printf '%s%s' "$separator" '{started}'; fi
   printf ']\n' ;;
 --bg)
@@ -244,6 +285,7 @@ agents)
   if [ ! -f launched ]; then first=true; fi
   printf '%s\n' "$@" >> launched
   if [ "{case}" = baseline-successor ]; then printf '%s\n' '{peer}'; exit 0; fi
+  if [ "{case}" = unrelated-successor ]; then printf '%s\n' '44444444-4444-4444-4444-444444444444'; exit 0; fi
   if [ "{case}" = lost-child ] && [ "$first" = true ]; then : > busy; kill -KILL "$PPID"; exit 3; fi
   if [ "{case}" = retry-busy ]; then : > busy; exit 3; fi
   if [ "{case}" = retry-child-busy ] && [ "$first" = true ]; then : > busy; exit 3; fi
@@ -255,7 +297,11 @@ agents)
   fi
   : > started
   printf '%s\n' '{{"type":"assistant"}}' > '{projects}/{next}.jsonl'
-  printf '%s\n' '{next}' ;;
+  if [ "{case}" = bound-ack ]; then
+    printf '%s\n' 'backgrounded 33333333' 'diagnostic 44444444-4444-4444-4444-444444444444'
+  else
+    printf '%s\n' '{next}'
+  fi ;;
 stop) printf '%s\n' "$2" >> stopped ;;
 esac
 "#

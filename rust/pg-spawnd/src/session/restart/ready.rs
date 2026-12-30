@@ -1,6 +1,6 @@
 //! Evidence and binding carried from direct ready to the actual local launch.
 
-mod evidence;
+pub(super) mod evidence;
 
 use super::{
     card,
@@ -13,7 +13,7 @@ use crate::{
     record_file::open_record,
     session::paths::{var, Paths},
 };
-use evidence::{peer_idle, unattended, Owner};
+use evidence::{peer_idle, Owner, QuietPeer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -153,6 +153,7 @@ pub(in crate::session) struct Guard {
 pub(in crate::session) struct PeerProof {
     pub(in crate::session) idle: Vec<String>,
     pub(super) live: Vec<String>,
+    pub(super) sessions: Vec<String>,
 }
 
 pub(super) struct Check<'a> {
@@ -162,6 +163,40 @@ pub(super) struct Check<'a> {
     pub(super) attendance: &'a Path,
     pub(super) local: &'a str,
     pub(super) role: &'a str,
+}
+
+struct Owners {
+    selected: Option<String>,
+    records: [Owner; 2],
+}
+
+impl Check<'_> {
+    fn owners(&self) -> Result<Owners, String> {
+        let current = launch_spec(self.state, self.role)
+            .filter(|spec| spec_host_is_local(spec, self.local))
+            .ok_or("ready launch target is no longer local")?;
+        let canonical = self
+            .state
+            .join("launch")
+            .join(format!("{}.json", self.role));
+        Ok(Owners {
+            selected: current["session_id"].as_str().map(str::to_owned),
+            records: [
+                Owner::read(&canonical)?,
+                Owner::read(&canonical.with_extension("pending.json"))?,
+            ],
+        })
+    }
+
+    fn live(&self, row: &Value) -> Result<bool, String> {
+        self.host.ready_live(row).map_err(|error| {
+            format!(
+                "live session {} of {} could not be ruled out: {error}",
+                session_id(row),
+                self.role
+            )
+        })
+    }
 }
 
 impl Guard {
@@ -180,57 +215,67 @@ impl Guard {
 
     /// Recheck all live peers, including previously admitted peers that changed names.
     pub(super) fn check(&mut self, check: &Check<'_>, rows: &[Value]) -> Result<PeerProof, String> {
-        let current = launch_spec(check.state, check.role)
-            .filter(|spec| spec_host_is_local(spec, check.local))
-            .ok_or("ready launch target is no longer local")?;
-        let record = current["session_id"].as_str();
-        let canonical = check
-            .state
-            .join("launch")
-            .join(format!("{}.json", check.role));
-        let committed = Owner::read(&canonical)?;
-        let pending = Owner::read(&canonical.with_extension("pending.json"))?;
+        self.sample(check, rows).map(|(proof, _)| proof)
+    }
+
+    fn sample(
+        &mut self,
+        check: &Check<'_>,
+        rows: &[Value],
+    ) -> Result<(PeerProof, Vec<QuietPeer>), String> {
+        let owners = check.owners()?;
         let outgoing = rows.iter().find(|r| session_id(r) == self.sid);
-        let mut idle = Vec::new();
+        let mut activity = Vec::new();
         for row in rows {
             let peer = session_id(row);
-            let is_recorded = committed.matches(row) || pending.matches(row);
+            let is_recorded = owners.records.iter().any(|owner| owner.matches(row));
             if peer == self.sid
                 || !(is_recorded
                     || self.admitted.iter().any(|id| id == peer)
-                    || in_role(row, check.role, record))
+                    || in_role(row, check.role, owners.selected.as_deref()))
             {
                 continue;
             }
-            let live = check.host.ready_live(row).map_err(|error| {
-                format!(
-                    "live session {peer} of {} could not be ruled out: {error}",
-                    check.role
-                )
-            })?;
-            if !live {
+            if !check.live(row)? {
                 continue;
             }
             let started = started_at(row);
             if is_recorded
-                || !outgoing.is_some_and(|own| older(row, own, check.role, record))
+                || !outgoing
+                    .is_some_and(|own| older(row, own, check.role, owners.selected.as_deref()))
                 || !(started > 0.0 && started < self.ready_at * 1000.0)
                 || !spec_host_is_local(row, check.local)
                 || row["status"] != "idle"
                 || matches!(row["state"].as_str(), Some("working" | "blocked"))
-                || peer_idle(check, row, peer).is_none()
             {
                 return Err(format!("live session {peer} of {}", check.role));
             }
-            idle.push(peer.to_owned());
+            activity.push(
+                peer_idle(check, row, peer)
+                    .ok_or_else(|| format!("live session {peer} of {}", check.role))?,
+            );
         }
-        check_leases(check.attendance, check.role, &idle)?;
+        revalidate(check, &activity)?;
+        let idle: Vec<_> = activity.iter().map(|peer| peer.id.clone()).collect();
         self.remember(&idle);
         let mut live = idle.clone();
         if outgoing.is_some_and(|row| check.host.live(row)) {
             live.push(self.sid.clone());
         }
-        Ok(PeerProof { idle, live })
+        let sessions = rows
+            .iter()
+            .map(session_id)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Ok((
+            PeerProof {
+                idle,
+                live,
+                sessions,
+            },
+            activity,
+        ))
     }
 
     /// Keep the IDs admitted by the child even if they are renamed before a retry.
@@ -247,7 +292,7 @@ impl Guard {
             || self
                 .admitted
                 .iter()
-                .chain(&proof.live)
+                .chain(&proof.sessions)
                 .any(|peer| peer == id)
     }
 
@@ -272,33 +317,63 @@ impl Guard {
             local: &local,
             role,
         };
-        let rows = host
-            .roster()
-            .map_err(|e| format!("agents roster unreadable: {e}"))?;
-        let proof = self.clone().check(&check, &rows)?;
+        let rows = || {
+            host.roster()
+                .map_err(|e| format!("agents roster unreadable: {e}"))
+        };
+        let mut guard = self.clone();
+        let before = guard.check(&check, &rows()?)?;
+        let sampled = rows()?;
+        let (mut proof, mut activity) = guard.sample(&check, &sampled)?;
+        let latest = rows()?;
+        proof.idle = evidence::recheck_rows(&check, &guard, &proof, &sampled, &latest)?;
+        activity.retain(|peer| proof.idle.contains(&peer.id));
+        for (previous, final_sample) in [
+            (before.live, &mut proof.live),
+            (before.sessions, &mut proof.sessions),
+        ] {
+            for id in previous {
+                if !final_sample.contains(&id) {
+                    final_sample.push(id);
+                }
+            }
+        }
+        for id in latest.iter().map(session_id).filter(|id| !id.is_empty()) {
+            if !proof.sessions.iter().any(|seen| seen == id) {
+                proof.sessions.push(id.to_owned());
+            }
+        }
         let receipt = self
             .receipt
             .as_deref()
             .ok_or("missing ready admission path")?;
         let wire = serde_json::to_string(&proof).map_err(|error| error.to_string())?;
         let saved = prompt::stage(receipt, &wire).map_err(|error| error.to_string())?;
-        check_leases(check.attendance, role, &proof.idle)?;
+        revalidate(&check, &activity)?;
         saved
             .persist(receipt)
             .map_err(|error| error.error.to_string())?;
         if let Err(error) = staged.persist(restart) {
-            let _ = fs::remove_file(receipt);
+            self.remove_receipt();
             return Err(unwritable(error.error));
         }
         Ok(proof)
     }
+
+    /// Clear the launch evidence only when no Claude process was created.
+    pub(in crate::session) fn remove_receipt(&self) {
+        if let Some(path) = &self.receipt {
+            let _ = fs::remove_file(path);
+        }
+    }
 }
 
-fn check_leases(dir: &Path, role: &str, idle: &[String]) -> Result<(), String> {
-    for peer in idle {
-        if unattended(dir, peer).is_none() {
+fn revalidate(check: &Check<'_>, activity: &[QuietPeer]) -> Result<(), String> {
+    for peer in activity {
+        if !peer.still_quiet(check.attendance) {
             return Err(format!(
-                "live session {peer} of {role} has unverified attendance"
+                "live session {} of {} changed during admission",
+                peer.id, check.role
             ));
         }
     }

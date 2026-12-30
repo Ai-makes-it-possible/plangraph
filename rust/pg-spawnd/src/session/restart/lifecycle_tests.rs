@@ -23,6 +23,7 @@ struct Fake {
     handoff_refusal: Option<&'static str>,
     stop_during_resume: Option<std::path::PathBuf>,
     renew_during_live: Option<(&'static str, std::path::PathBuf)>,
+    resume_during_live: Option<(&'static str, std::path::PathBuf)>,
     turns: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
     alerts: RefCell<Vec<String>>,
@@ -47,6 +48,7 @@ impl Fake {
             handoff_refusal: None,
             stop_during_resume: None,
             renew_during_live: None,
+            resume_during_live: None,
             turns: RefCell::new(turns),
             calls: RefCell::default(),
             alerts: RefCell::default(),
@@ -77,6 +79,11 @@ impl Host for Fake {
         row_is_live(&row, &workers, &|_| Some("7".to_owned()))
     }
     fn ready_live(&self, row: &Value) -> io::Result<bool> {
+        if let Some((id, transcript)) = &self.resume_during_live {
+            if row["sessionId"] == *id {
+                fs::write(transcript, r#"{"type":"assistant"}"#)?;
+            }
+        }
         if let Some((id, lease)) = &self.renew_during_live {
             if row["sessionId"] == *id {
                 let until = std::time::SystemTime::now()
@@ -984,3 +991,4 @@ fn required_live_session_alerts_once_at_31_minutes_with_pending_tool() {
 }
 
 mod more;
+mod peer_scan;

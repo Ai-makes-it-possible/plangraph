@@ -23,6 +23,7 @@ fn assert_refused(case: &str) {
             ("ready pair changed", 0)
         }
         "before-blocker" => ("live session 33333333", 0),
+        "interactive-roster-unreadable" => ("daemon roster unreadable", 0),
         "retry-busy" | "retry-child-busy" | "lost-child" => ("live session 22222222", 1),
         _ => ("live session 22222222", 0),
     };
@@ -60,6 +61,10 @@ ready_refusals! {
     ready_refuses_a_linked_transcript_found_by_session_id: "linked-by-session",
     ready_refuses_a_linked_transcript_found_by_saved_session: "linked-by-saved-session",
     ready_refuses_a_linked_transcript_found_by_daemon_worker: "linked-by-daemon",
+    ready_refuses_missing_daemon_evidence_for_a_live_interactive_peer: "interactive-roster-unreadable",
+    ready_refuses_a_corrupt_associated_job: "corrupt-related-job",
+    ready_rechecks_activity_at_the_child_boundary: "late-activity",
+    ready_refuses_a_peer_whose_row_turns_working_at_launch: "late-row",
     ready_retains_the_child_sample_when_the_launcher_disappears: "lost-child",
     ready_refuses_a_newer_peer: "newer",
     ready_refuses_a_working_peer: "working",
@@ -142,7 +147,16 @@ fn ready_preserves_the_cards_original_cutoff() {
 
 #[test]
 fn ready_rejects_a_successor_id_that_belongs_to_an_admitted_peer() {
-    let (out, root) = ready_fixture("baseline-successor");
+    assert_rejected_successor("baseline-successor");
+}
+
+#[test]
+fn ready_rejects_a_successor_id_that_belongs_to_an_unrelated_session() {
+    assert_rejected_successor("unrelated-successor");
+}
+
+fn assert_rejected_successor(case: &str) {
+    let (out, root) = ready_fixture(case);
     let launch = root.path().join(".local/state/routing/launch");
     assert!(root.path().join("launched").exists(), "{out:?}");
     assert!(!root.path().join("stopped").exists(), "{out:?}");
@@ -151,6 +165,34 @@ fn ready_rejects_a_successor_id_that_belongs_to_an_admitted_peer() {
         serde_json::from_slice(&fs::read(launch.join("build.json")).unwrap()).unwrap();
     assert_eq!(record["session_id"], "11111111-1111-1111-1111-111111111111");
     assert!(!out.status.success(), "{out:?}");
+}
+
+#[test]
+fn ready_confirms_the_job_acknowledgement_instead_of_a_diagnostic_id() {
+    let (out, _) = ready_fixture("bound-ack");
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains("successor 33333333"),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn ready_ignores_a_corrupt_unrelated_job() {
+    let (out, root) = ready_fixture("corrupt-unrelated-job");
+    assert!(out.status.success(), "{out:?}");
+    assert!(root.path().join("launched").exists(), "{out:?}");
+}
+
+#[test]
+fn ready_removes_pair_copies_when_claude_cannot_be_spawned() {
+    let (out, root) = ready_fixture("spawn-unavailable");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("launch executable unavailable"),
+        "{out:?}"
+    );
+    assert!(!root.path().join("launched").exists(), "{out:?}");
+    assert_no_ready_copies(root.path());
 }
 
 #[test]

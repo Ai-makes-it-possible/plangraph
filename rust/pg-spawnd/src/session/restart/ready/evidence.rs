@@ -1,9 +1,9 @@
-use super::Check;
+use super::{in_role, session_id, Check, Guard, Machine, PeerProof};
 use crate::record_file::open_record;
 use serde_json::Value;
 use std::{
     fs,
-    io::ErrorKind,
+    io::{self, ErrorKind},
     path::{Path, PathBuf},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -61,7 +61,7 @@ fn optional_file(path: &Path) -> Option<Option<fs::File>> {
 
 /// Read every job transcript identified by the roster, daemon or job state.
 fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<PathBuf>> {
-    let mut named = check.host.ready_jobs(row);
+    let mut named = check.host.ready_jobs(row).ok()?;
     if let Some(name) = row["name"]
         .as_str()
         .filter(|name| crate::session::paths::basename(name))
@@ -99,14 +99,23 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
         if entry.file_type().ok()?.is_file() {
             continue;
         }
-        let Some(file) = optional_file(&entry.path().join("state.json"))? else {
-            continue;
-        };
-        let state: serde_json::Map<String, Value> = serde_json::from_reader(file).ok()?;
         let matches = entry
             .file_name()
             .to_str()
             .is_some_and(|id| named.iter().any(|name| name == id));
+        let state = match optional_file(&entry.path().join("state.json")) {
+            Some(Some(file)) => {
+                serde_json::from_reader::<_, serde_json::Map<String, Value>>(file).ok()
+            }
+            Some(None) => continue,
+            None => None,
+        };
+        let Some(state) = state else {
+            if matches {
+                return None;
+            }
+            continue;
+        };
         if !matches && state.get("sessionId").and_then(Value::as_str) != Some(sid) {
             continue;
         }
@@ -122,7 +131,7 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
 }
 
 /// Check a fresh attendance lease, including the lease's publication time.
-pub(super) fn unattended(dir: &Path, id: &str) -> Option<()> {
+fn unattended(dir: &Path, id: &str) -> Option<()> {
     if let Some(file) = optional_file(&dir.join(format!("{id}.attended.json")))? {
         let issued = file
             .metadata()
@@ -144,20 +153,82 @@ pub(super) fn unattended(dir: &Path, id: &str) -> Option<()> {
     Some(())
 }
 
+/// A closing roster read catches work that resumed while transcript files were inspected.
+pub(super) fn recheck_rows(
+    check: &Check<'_>,
+    guard: &Guard,
+    proof: &PeerProof,
+    sampled: &[Value],
+    latest: &[Value],
+) -> Result<Vec<String>, String> {
+    let owners = check.owners()?;
+    let keys = [
+        "name",
+        "status",
+        "state",
+        "jobId",
+        "id",
+        "pid",
+        "procStart",
+        "startedAt",
+        "host",
+    ];
+    let mut idle = Vec::new();
+    for row in latest {
+        let id = session_id(row);
+        let recorded = owners.records.iter().any(|owner| owner.matches(row));
+        if id == guard.sid
+            || !(recorded
+                || guard.admitted.iter().any(|peer| peer == id)
+                || in_role(row, check.role, owners.selected.as_deref()))
+        {
+            continue;
+        }
+        let unchanged = sampled
+            .iter()
+            .any(|old| session_id(old) == id && keys.iter().all(|key| old[*key] == row[*key]));
+        if !recorded && unchanged && proof.idle.iter().any(|peer| peer == id) {
+            idle.push(id.to_owned());
+        } else if check.live(row)? {
+            return Err(format!(
+                "live session {id} of {} changed during admission",
+                check.role
+            ));
+        }
+    }
+    Ok(idle)
+}
+
+/// Keep the paths of the transcript copies so a later pass can check their current activity.
+pub(super) struct QuietPeer {
+    pub(super) id: String,
+    transcripts: Vec<PathBuf>,
+}
+
+impl QuietPeer {
+    pub(super) fn still_quiet(&self, attendance: &Path) -> bool {
+        self.transcripts
+            .iter()
+            .all(|path| open_record(path).ok().and_then(quiet).is_some())
+            && unattended(attendance, &self.id).is_some()
+    }
+}
+
+fn quiet(file: fs::File) -> Option<()> {
+    let quiet_since = SystemTime::now().checked_sub(Duration::from_secs(1800))?;
+    (file.metadata().ok()?.modified().ok()? < quiet_since).then_some(())
+}
+
 /// Require a quiet linked transcript or project copy and check every known copy.
-pub(super) fn peer_idle(check: &Check<'_>, row: &Value, id: &str) -> Option<()> {
+pub(super) fn peer_idle(check: &Check<'_>, row: &Value, id: &str) -> Option<QuietPeer> {
     if !crate::session::request::valid_id(id) {
         return None;
     }
     unattended(check.attendance, id)?;
     let transcript = format!("{id}.jsonl");
-    let quiet_since = SystemTime::now().checked_sub(Duration::from_secs(1800))?;
-    let quiet =
-        |file: fs::File| (file.metadata().ok()?.modified().ok()? < quiet_since).then_some(());
-    let mut found = false;
-    for path in linked_transcripts(check, row, id)? {
-        quiet(open_record(&path).ok()?)?;
-        found = true;
+    let mut transcripts = linked_transcripts(check, row, id)?;
+    for path in &transcripts {
+        quiet(open_record(path).ok()?)?;
     }
     match fs::read_dir(check.config.join("projects")) {
         Ok(entries) => {
@@ -166,14 +237,93 @@ pub(super) fn peer_idle(check: &Check<'_>, row: &Value, id: &str) -> Option<()> 
                 if entry.file_type().ok()?.is_file() {
                     continue;
                 }
-                if let Some(file) = optional_file(&entry.path().join(&transcript))? {
+                let path = entry.path().join(&transcript);
+                if let Some(file) = optional_file(&path)? {
                     quiet(file)?;
-                    found = true;
+                    transcripts.push(path);
                 }
             }
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(_) => return None,
     }
-    found.then_some(())
+    (!transcripts.is_empty()).then(|| QuietPeer {
+        id: id.to_owned(),
+        transcripts,
+    })
+}
+
+// The same strict daemon evidence applies to a background worker and to an interactive peer's
+// associated job. A missing roster is usable only when the watchdog can establish daemon absence.
+fn workers(machine: &Machine) -> io::Result<Value> {
+    #[cfg(target_os = "linux")]
+    {
+        use crate::session::restart::context_watch::daemon::{judge, Daemon};
+        let proc_root =
+            crate::session::paths::var("PLANGRAPH_PROC_ROOT").unwrap_or_else(|| "/proc".into());
+        match judge(&machine.daemon_roster(), Path::new(&proc_root)) {
+            Daemon::Workers(workers) => Ok(workers),
+            Daemon::Gone => Ok(Value::Null),
+            Daemon::Silent(reason) | Daemon::Broken(reason) => Err(io::Error::other(reason)),
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = machine;
+        Err(io::Error::other("cannot verify local Claude daemon"))
+    }
+}
+
+pub(in crate::session::restart) fn ready_live(machine: &Machine, row: &Value) -> io::Result<bool> {
+    use crate::session::restart::lifecycle::{session_rows, worker_for};
+    if !session_rows(std::slice::from_ref(row)) {
+        return Err(io::Error::other(
+            "agents roster row lacks identity or liveness",
+        ));
+    }
+    let interactive = row["status"]
+        .as_str()
+        .is_some_and(|status| !status.is_empty());
+    if row["state"] == "done"
+        || (!interactive && !matches!(row["state"].as_str(), Some("working" | "blocked")))
+    {
+        return Ok(false);
+    }
+    let workers = workers(machine)?;
+    let Some(process) = worker_for(row, &workers).or(interactive.then_some(row)) else {
+        return Ok(false);
+    };
+    let pid = process["pid"]
+        .as_i64()
+        .filter(|pid| *pid > 0)
+        .ok_or_else(|| io::Error::other("missing process id"))?;
+    match read_process_start(pid) {
+        Ok(found) => Ok(process["procStart"]
+            .as_str()
+            .is_none_or(|start| start.is_empty() || start == found)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Field 22 of the process stat file, with read failures distinct from a missing process.
+pub(in crate::session::restart) fn read_process_start(pid: i64) -> io::Result<String> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
+    stat.rsplit_once(')')
+        .and_then(|(_, after_name)| after_name.split_whitespace().nth(19))
+        .map(str::to_owned)
+        .ok_or_else(|| io::Error::other("malformed process stat"))
+}
+
+pub(in crate::session::restart) fn ready_jobs(
+    machine: &Machine,
+    row: &Value,
+) -> io::Result<Vec<String>> {
+    Ok(workers(machine)?
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, worker)| worker["sessionId"] == row["sessionId"])
+        .map(|(id, worker)| worker["jobId"].as_str().unwrap_or(id).to_owned())
+        .collect())
 }

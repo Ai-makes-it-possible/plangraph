@@ -4,10 +4,10 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{
-        read_json, row_is_live, session_rows, worker_for, worker_is_live, Ctx, Host, CONFIRM_S,
-    },
-    prompt, retire,
+    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
+    prompt,
+    ready::evidence,
+    retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
     successor::{self, Outcome},
@@ -27,15 +27,7 @@ const USAGE: &str =
 
 /// Field 22 of /proc/<pid>/stat, the process start time the daemon roster records.
 pub(super) fn process_start(pid: i64) -> Option<String> {
-    read_process_start(pid).ok()
-}
-
-fn read_process_start(pid: i64) -> io::Result<String> {
-    let stat = fs::read_to_string(format!("/proc/{pid}/stat"))?;
-    stat.rsplit_once(')')
-        .and_then(|(_, after_name)| after_name.split_whitespace().nth(19))
-        .map(str::to_owned)
-        .ok_or_else(|| io::Error::other("malformed process stat"))
+    evidence::read_process_start(pid).ok()
 }
 
 pub(super) struct Machine {
@@ -72,62 +64,11 @@ impl Host for Machine {
     }
 
     fn ready_live(&self, row: &Value) -> io::Result<bool> {
-        if !session_rows(std::slice::from_ref(row)) {
-            return Err(io::Error::other(
-                "agents roster row lacks identity or liveness",
-            ));
-        }
-        let interactive = row["status"]
-            .as_str()
-            .is_some_and(|status| !status.is_empty());
-        if row["state"] == "done"
-            || (!interactive && !matches!(row["state"].as_str(), Some("working" | "blocked")))
-        {
-            return Ok(false);
-        }
-        let workers = if interactive {
-            self.workers()
-        } else {
-            #[cfg(target_os = "linux")]
-            {
-                use super::context_watch::daemon::{judge, Daemon};
-                let proc_root = var("PLANGRAPH_PROC_ROOT").unwrap_or_else(|| "/proc".into());
-                match judge(&self.daemon_roster(), Path::new(&proc_root)) {
-                    Daemon::Workers(workers) => workers,
-                    Daemon::Gone => return Ok(false),
-                    Daemon::Silent(reason) | Daemon::Broken(reason) => {
-                        return Err(io::Error::other(reason))
-                    }
-                }
-            }
-            #[cfg(not(target_os = "linux"))]
-            return Err(io::Error::other("cannot verify local Claude daemon"));
-        };
-        let Some(process) = worker_for(row, &workers).or(interactive.then_some(row)) else {
-            return Ok(false);
-        };
-        let pid = process["pid"]
-            .as_i64()
-            .filter(|pid| *pid > 0)
-            .ok_or_else(|| io::Error::other("missing process id"))?;
-        match read_process_start(pid) {
-            Ok(found) => Ok(process["procStart"]
-                .as_str()
-                .is_none_or(|start| start.is_empty() || start == found)),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-            Err(error) => Err(error),
-        }
+        evidence::ready_live(self, row)
     }
 
-    fn ready_jobs(&self, row: &Value) -> Vec<String> {
-        let workers = self.workers();
-        workers
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter(|(_, worker)| worker["sessionId"] == row["sessionId"])
-            .map(|(id, worker)| worker["jobId"].as_str().unwrap_or(id).to_owned())
-            .collect()
+    fn ready_jobs(&self, row: &Value) -> io::Result<Vec<String>> {
+        evidence::ready_jobs(self, row)
     }
 
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {

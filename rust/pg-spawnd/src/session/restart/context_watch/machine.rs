@@ -18,6 +18,7 @@ use pg_worker_core::{host_command, host_policy_copy::FILENAME};
 use serde_json::Value;
 use std::{
     cell::RefCell,
+    fs,
     io::{self, Read},
     path::{Path, PathBuf},
     thread,
@@ -32,12 +33,25 @@ const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 pub(super) fn check_daemon_roster(path: &Path) -> io::Result<Value> {
     let read = || -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
-        crate::record_file::open_record(path)?.read_to_end(&mut bytes)?;
+        // A configured roster may be a symlink. The resolved target must still be regular.
+        let target = fs::canonicalize(path)?;
+        if !fs::metadata(&target)?.is_file() {
+            return Err(io::Error::other(
+                "daemon roster target is not a regular file",
+            ));
+        }
+        crate::record_file::open_record(&target)?.read_to_end(&mut bytes)?;
         Ok(bytes)
     };
     let bytes = match read() {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Value::Null),
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound
+                && fs::symlink_metadata(path)
+                    .is_err_and(|entry| entry.kind() == io::ErrorKind::NotFound) =>
+        {
+            return Ok(Value::Null);
+        }
         Err(error) => {
             return Err(io::Error::other(format!(
                 "daemon roster unreadable: {error}"

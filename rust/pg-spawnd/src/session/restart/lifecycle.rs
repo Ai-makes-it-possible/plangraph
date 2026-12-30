@@ -22,8 +22,8 @@ pub trait Host {
         Ok(self.live(row))
     }
     /// Job directories explicitly linked to this session by the daemon.
-    fn ready_jobs(&self, _row: &Value) -> Vec<String> {
-        Vec::new()
+    fn ready_jobs(&self, _row: &Value) -> io::Result<Vec<String>> {
+        Ok(Vec::new())
     }
     /// Run a command; (exit code, stdout).
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)>;

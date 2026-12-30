@@ -1,12 +1,13 @@
 //! The launch of one session on this host, after admission.
 
+mod ready;
+
 use super::{
     cargo_env, compose_batch, external_run, identity,
     paths::{io_text, normalize, read_text, resolve, shell_quote, var, Paths},
     policy::Admission,
     process, remote,
     request::{Request, ResumeIdentity},
-    restart::ready::REFUSED_LINE,
     resume_contract, settings, storage,
 };
 use pg_session_resume::agent::claude_fleet_disallowed_tools;
@@ -291,36 +292,14 @@ pub(super) fn local(
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
-    let ready = request
-        .restart
-        .as_ref()
-        .and_then(|restart| restart.ready.as_ref());
-    let peers = match ready
-        .map(|(guard, supplied)| guard.admit_local(paths, &args.role, supplied))
-        .transpose()
-    {
-        Ok(peers) => peers,
-        Err(reason) => {
-            writeln!(out, "{REFUSED_LINE}{reason}")?;
-            lifecycle.finish("failed", 2, Some("ready_launch_refused"))?;
-            log("refused", Some(&name));
-            return Ok(2);
-        }
+    let (output, peers) = match ready::run(request, paths, command) {
+        Ok(result) => result,
+        Err(failure) => return failure.report(lifecycle, admission, &name, out),
     };
-    let output = command.output();
     // A writer may be running after a successful launch, even if writing its result fails.
-    if output.as_ref().is_ok_and(|output| output.status.success()) {
+    if output.status.success() {
         claims.started();
     }
-    let output = match output {
-        Ok(output) => output,
-        Err(_) => {
-            lifecycle.finish("failed", 127, Some("launch_unavailable"))?;
-            log("failed", Some(&name));
-            eprintln!("fleet-launch: launch executable unavailable");
-            return Ok(2);
-        }
-    };
     let stdout = normalize(&String::from_utf8_lossy(&output.stdout));
     let stderr = normalize(&String::from_utf8_lossy(&output.stderr));
     write!(out, "{stdout}")?;
@@ -331,11 +310,18 @@ pub(super) fn local(
         lifecycle.finish("failed", code, Some("launch_failed"))?;
         return Ok(code);
     }
-    let sid = match identity::session_id(&stdout, &name, launched_ms, &args.cwd, &paths.home)
-        .and_then(|id| {
-            id.or_else(|| resume.map(|resume| resume.id.clone()))
-                .ok_or_else(|| identity::missing_session_detail(&stdout, &stderr).into())
-        }) {
+    let sid = match identity::session_id(
+        &stdout,
+        &name,
+        launched_ms,
+        &args.cwd,
+        &paths.home,
+        peers.is_some(),
+    )
+    .and_then(|id| {
+        id.or_else(|| resume.map(|resume| resume.id.clone()))
+            .ok_or_else(|| identity::missing_session_detail(&stdout, &stderr).into())
+    }) {
         Ok(sid) => sid,
         Err(detail) => {
             if let Some(job) = identity::background_job_id(&stdout) {
@@ -362,13 +348,9 @@ pub(super) fn local(
             return Ok(2);
         }
     };
-    if let (Some((guard, _)), Some(proof)) = (ready, peers.as_ref()) {
-        if guard.already_live(&sid, proof) {
-            let reason = format!("launcher returned pre-existing session {sid}");
-            writeln!(out, "{REFUSED_LINE}{reason}")?;
-            lifecycle.finish("failed", 2, Some(&reason))?;
-            log("refused", Some(&name));
-            return Ok(2);
+    if let Some(proof) = peers.as_ref() {
+        if let Err(failure) = ready::check_successor(request, proof, &sid) {
+            return failure.report(lifecycle, admission, &name, out);
         }
     }
     if !log("started", Some(&name))

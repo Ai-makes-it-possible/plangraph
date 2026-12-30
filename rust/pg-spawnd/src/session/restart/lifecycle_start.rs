@@ -173,6 +173,15 @@ fn attempt(
         .last()
         .map(|m| m[1].to_owned());
     let result = match (code, id) {
+        (0, Some(id))
+            if proof
+                .as_ref()
+                .is_some_and(|proof| proof.sessions.contains(&id)) =>
+        {
+            return Err(LaunchError::Refused(format!(
+                "launcher returned pre-existing session {id}"
+            )));
+        }
         (0, Some(id)) => Ok(id),
         (0, None) => Err(launch_error(
             "launch output has no started session id",
