@@ -33,6 +33,10 @@ fn timestamp() -> u64 {
 }
 
 pub(super) fn next_seq(state: &Path) -> io::Result<u64> {
+    next_seq_after(state, 0)
+}
+
+pub(super) fn next_seq_after(state: &Path, minimum: u64) -> io::Result<u64> {
     fs::create_dir_all(state)?;
     let mut file = OpenOptions::new()
         .read(true)
@@ -46,6 +50,7 @@ pub(super) fn next_seq(state: &Path) -> io::Result<u64> {
         .trim()
         .parse::<u64>()
         .unwrap_or(0)
+        .max(minimum)
         .checked_add(1)
         .ok_or_else(|| io::Error::other("session counter overflow"))?;
     file.set_len(0)?;
@@ -187,6 +192,17 @@ fn open_at(
 }
 
 pub(super) fn atomic_json<T: Serialize>(path: &Path, value: &T, prefix: &str) -> io::Result<()> {
+    stage_json(path, value, prefix)?
+        .persist(path)
+        .map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn stage_json<T: Serialize>(
+    path: &Path,
+    value: &T,
+    prefix: &str,
+) -> io::Result<tempfile::NamedTempFile> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::other("record directory missing"))?;
@@ -196,8 +212,7 @@ pub(super) fn atomic_json<T: Serialize>(path: &Path, value: &T, prefix: &str) ->
         .tempfile_in(parent)?;
     let fmt = serde_json::ser::PrettyFormatter::with_indent(b" ");
     value.serialize(&mut serde_json::Serializer::with_formatter(&mut file, fmt))?;
-    file.persist(path).map_err(|e| e.error)?;
-    Ok(())
+    Ok(file)
 }
 
 pub(super) fn record_path(request: &Request) -> PathBuf {
@@ -307,8 +322,20 @@ pub(super) fn publish(
     }
     spec["job_id"] = json!(sid.map(|id| &id[..8]));
     let path = record_path(request);
+    let session = paths.session_spec(name);
+    let ready = request
+        .restart
+        .as_ref()
+        .is_some_and(|restart| restart.ready.is_some());
+    if ready {
+        stage_json(&session, &spec, ".launch-")?
+            .persist_noclobber(&session)
+            .map_err(|e| e.error)?;
+    }
     atomic_json(&path, &spec, ".launch-")?;
-    atomic_json(&paths.session_spec(name), &spec, ".launch-")?;
+    if !ready {
+        atomic_json(&session, &spec, ".launch-")?;
+    }
     if path == request.spec_path {
         register_child(&paths.state, name, &spec);
     }

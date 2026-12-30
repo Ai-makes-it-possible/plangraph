@@ -22,8 +22,6 @@ struct Fake {
     ghost: RefCell<Option<&'static str>>,
     handoff_refusal: Option<&'static str>,
     stop_during_resume: Option<std::path::PathBuf>,
-    renew_during_live: Option<(&'static str, std::path::PathBuf)>,
-    resume_during_live: Option<(&'static str, std::path::PathBuf)>,
     turns: RefCell<Vec<String>>,
     calls: RefCell<Vec<String>>,
     alerts: RefCell<Vec<String>>,
@@ -47,8 +45,6 @@ impl Fake {
             ghost: RefCell::default(),
             handoff_refusal: None,
             stop_during_resume: None,
-            renew_during_live: None,
-            resume_during_live: None,
             turns: RefCell::new(turns),
             calls: RefCell::default(),
             alerts: RefCell::default(),
@@ -77,24 +73,6 @@ impl Host for Fake {
             row.clone()
         };
         row_is_live(&row, &workers, &|_| Some("7".to_owned()))
-    }
-    fn ready_live(&self, row: &Value) -> io::Result<bool> {
-        if let Some((id, transcript)) = &self.resume_during_live {
-            if row["sessionId"] == *id {
-                fs::write(transcript, r#"{"type":"assistant"}"#)?;
-            }
-        }
-        if let Some((id, lease)) = &self.renew_during_live {
-            if row["sessionId"] == *id {
-                let until = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_secs_f64()
-                    + 60.0;
-                fs::write(lease, json!({"until":until}).to_string())?;
-            }
-        }
-        Ok(self.live(row))
     }
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {
         self.calls.borrow_mut().push(argv.join(" "));

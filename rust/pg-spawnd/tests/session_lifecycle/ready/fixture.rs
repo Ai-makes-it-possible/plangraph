@@ -1,3 +1,6 @@
+#[path = "fixture/claude.rs"]
+mod claude;
+
 use std::{fs, process::Command};
 
 /// Exercise direct ready and its real evidence readers with a synthetic Claude process.
@@ -18,6 +21,27 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     }
     if case == "blocked-prompt" {
         fs::create_dir(p(&format!("{launch}/build.restart.md"))).unwrap();
+    }
+    if case == "spawn-unavailable" {
+        fs::write(
+            p(&format!("{launch}/build.restart.md")),
+            "previous restart prompt\n",
+        )
+        .unwrap();
+    }
+    if case == "reserved-launch-name" {
+        let sessions = p(&format!("{launch}/sessions"));
+        fs::create_dir_all(&sessions).unwrap();
+        fs::write(
+            sessions.join("build-0001.json"),
+            r#"{"session_id":"22222222-2222-2222-2222-222222222222"}"#,
+        )
+        .unwrap();
+        fs::write(
+            sessions.join("build-0003.json"),
+            r#"{"session_id":"saved"}"#,
+        )
+        .unwrap();
     }
     let ready = "11111111-1111-1111-1111-111111111111";
     let peer = "22222222-2222-2222-2222-222222222222";
@@ -76,6 +100,8 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
             | "aliased-card"
             | "retargeted-prompt"
             | "card-mtime"
+            | "missing-original-handoff"
+            | "missing-original-card"
     ) {
         marker["handoff_snapshot"] = json!("snapshot.md");
         marker["card_snapshot"] = json!("snapshot.card.md");
@@ -99,9 +125,17 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     };
     let mut spec = json!({"session_id": owner, "cwd": root.path(), "seq": 1,
         "prompt_file": p("handoff.md"), "model": "fixture", "effort": "medium",
-        "host": if case == "remote" {"fixture-remote"} else {"fixture-local"}});
-    if case == "aliased-card" {
+        "host": if matches!(case, "remote" | "remote-alone") {"fixture-remote"} else {"fixture-local"}});
+    if matches!(case, "aliased-card" | "missing-original-card") {
         spec["prompt_file"] = json!(p("handoff.card.md"));
+    }
+    if case.starts_with("missing-original-") {
+        let source = if case.ends_with("card") {
+            "handoff.card.md"
+        } else {
+            "handoff.md"
+        };
+        fs::remove_file(p(source)).unwrap();
     }
     if case == "retargeted-prompt" {
         write("ordinary.md", "ordinary");
@@ -159,11 +193,20 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     if case == "after-marker" {
         old["startedAt"] = json!((ts * 1000.0) + 1.0);
     }
-    if matches!(case, "unrelated-successor" | "bound-ack") {
+    if matches!(case, "unrelated-successor" | "bound-ack") || case.starts_with("stale-job-") {
         write(
             &format!("{projects}/{unrelated}.jsonl"),
             r#"{"type":"assistant"}"#,
         );
+    }
+    if matches!(case, "labeled-successor" | "roster-successor")
+        || case.starts_with("stale-job-")
+        || case.starts_with("identity-")
+    {
+        write(".local/state/routing/session-seq", "2");
+    }
+    if case.starts_with("stale-job-") {
+        super::write_stale_job(root.path(), unrelated, case, quiet_since);
     }
     if matches!(case, "corrupt-related-job" | "corrupt-unrelated-job") {
         fs::create_dir_all(p(".claude/jobs/corrupt")).unwrap();
@@ -175,6 +218,24 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     if case == "spawn-unavailable" {
         fs::create_dir_all(p(".qoder/entry")).unwrap();
         std::os::unix::fs::symlink("claude", p(".qoder/entry/claude")).unwrap();
+    }
+    if case == "missing-job-state" {
+        old["jobId"] = json!("fixture-job");
+        fs::create_dir_all(p(".claude/jobs/fixture-job")).unwrap();
+    }
+    if case == "late-link" {
+        old["jobId"] = json!("fixture-job");
+        fs::create_dir_all(p(".claude/jobs/fixture-job")).unwrap();
+        let quiet = p(&format!("{projects}/{peer}.jsonl"));
+        write(
+            ".claude/jobs/fixture-job/state.json",
+            &json!({"linkScanPath":quiet}).to_string(),
+        );
+        write(
+            "new-link.json",
+            &json!({"linkScanPath":p("new-link.jsonl")}).to_string(),
+        );
+        write("new-link.jsonl", "{}\n");
     }
     if matches!(
         case,
@@ -230,83 +291,54 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         busy["id"] = json!("fixture-job");
     }
     let mut started = row(next, "build-0003", "idle");
+    let successor = if case == "parent-baseline" {
+        unrelated
+    } else {
+        next
+    };
+    started["sessionId"] = json!(successor);
     started["kind"] = json!("background");
     started["id"] = json!(&next[..8]);
-    started["cwd"] = json!(root.path());
-    started["startedAt"] = json!((ts * 1000.0) + 60_000.0);
-    let unrelated = row(unrelated, "other-0001", "idle");
-    let blocker = row(next, "build-0003", "working");
-    let claude = format!(
-        r#"#!/bin/sh
-case "$1" in
-agents)
-  case "{case}" in
-  child-busy|child-unknown|retry-baseline|retry-child-busy|retry-union|unreadable-daemon|lost-child|late-activity|late-row)
-    for record in spawn-state/runs/*/record.json; do
-      if [ -f "$record" ]; then
-        case "{case}" in
-        child-busy|child-unknown) : > busy ;;
-        unreadable-daemon) /bin/mkdir -p .claude/daemon/roster.json; : > busy ;;
-        late-activity)
-          if [ -f registered ]; then printf 'working\n' >> '{projects}/{peer}.jsonl'; fi
-          : > registered ;;
-        late-row)
-          if [ -f scanned ]; then : > busy; fi
-          if [ -f registered ]; then : > scanned; fi
-          : > registered ;;
-        *) : > registered ;;
-        esac
-      fi
-    done
-    ;;
-  esac
-  printf '['
-  separator=
-  if [ ! -f stopped ]; then printf '%s' '{outgoing}'; separator=,; fi
-  show_peer=true
-  case "{case}" in
-  bad-card-alone) show_peer=false ;;
-  retry-baseline|retry-child-busy|lost-child) if [ ! -f registered ]; then show_peer=false; fi ;;
-  retry-union) if [ -f registered ] && [ ! -f launched ]; then show_peer=false; fi ;;
-  esac
-  if "$show_peer"; then
-    printf '%s' "$separator"
-    if [ -f busy ]; then printf '%s' '{busy}'; else printf '%s' '{old}'; fi
-    separator=,
-  fi
-  if [ -f blocker ]; then printf '%s%s' "$separator" '{blocker}'; separator=,; fi
-  case "{case}" in
-  unrelated-successor|bound-ack) printf '%s%s' "$separator" '{unrelated}'; separator=, ;;
-  esac
-  if [ -f started ]; then printf '%s%s' "$separator" '{started}'; fi
-  printf ']\n' ;;
---bg)
-  first=false
-  if [ ! -f launched ]; then first=true; fi
-  printf '%s\n' "$@" >> launched
-  if [ "{case}" = baseline-successor ]; then printf '%s\n' '{peer}'; exit 0; fi
-  if [ "{case}" = unrelated-successor ]; then printf '%s\n' '44444444-4444-4444-4444-444444444444'; exit 0; fi
-  if [ "{case}" = lost-child ] && [ "$first" = true ]; then : > busy; kill -KILL "$PPID"; exit 3; fi
-  if [ "{case}" = retry-busy ]; then : > busy; exit 3; fi
-  if [ "{case}" = retry-child-busy ] && [ "$first" = true ]; then : > busy; exit 3; fi
-  if [ "{case}" = retry-baseline ] && [ "$first" = true ]; then exit 3; fi
-  if [ "{case}" = retry-union ] && [ "$first" = true ]; then exit 3; fi
-  if [ "{case}" = stable-pair ]; then
-    printf 'replacement' > snapshot.md
-    printf 'replacement' > snapshot.card.md
-  fi
-  : > started
-  printf '%s\n' '{{"type":"assistant"}}' > '{projects}/{next}.jsonl'
-  if [ "{case}" = bound-ack ]; then
-    printf '%s\n' 'backgrounded 33333333' 'diagnostic 44444444-4444-4444-4444-444444444444'
-  else
-    printf '%s\n' '{next}'
-  fi ;;
-stop) printf '%s\n' "$2" >> stopped ;;
-esac
-"#
+    started["cwd"] = if case == "identity-other-checkout" {
+        json!(p("other"))
+    } else {
+        json!(root.path())
+    };
+    started.as_object_mut().unwrap().remove("startedAt");
+    let mut second = started.clone();
+    second["sessionId"] = json!(unrelated);
+    second["id"] = json!(&unrelated[..8]);
+    let mut second = second.to_string();
+    assert_eq!(second.pop(), Some('}'));
+    let mut started = started.to_string();
+    assert_eq!(started.pop(), Some('}'));
+    let unrelated = row(
+        if case == "identity-baseline" {
+            next
+        } else {
+            unrelated
+        },
+        "other-0001",
+        "idle",
     );
-    write_executable(p("claude"), claude);
+    let stale_ms = (ts * 1000.0) as u64 - 60_000;
+    let blocker = row(next, "build-0003", "working");
+    let claude = claude::Script {
+        case,
+        projects,
+        peer,
+        next,
+        successor,
+        started: &started,
+        second: &second,
+        outgoing: &outgoing,
+        old: &old,
+        busy: &busy,
+        blocker: &blocker,
+        unrelated: &unrelated,
+        stale_ms,
+    };
+    write_executable(p("claude"), claude.render());
     write_executable(p("ssh"), "#!/bin/sh\n: > ssh-called\nexit 1\n");
     if case == "moved-target" {
         fs::hard_link(exe, p("pg-spawnd-real")).unwrap();
@@ -329,7 +361,8 @@ esac
     };
     write_executable(p("plangraph"), format!("#!/bin/sh\n{inbox}\n"));
     fs::hard_link(exe, p("pg-spawnd")).unwrap();
-    let out = Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .env_clear()
         .env("HOME", root.path())
         .env("PATH", root.path())
@@ -340,8 +373,13 @@ esac
         .current_dir(root.path())
         .args(["-c", "umask 022; exec \"$@\"", "fixture"])
         .arg(p("pg-spawnd"))
-        .args(["session-lifecycle", "successor", "marker.json"])
-        .output()
-        .unwrap();
+        .args(["session-lifecycle", "successor", "marker.json"]);
+    if case.starts_with("identity-") {
+        command.env("FLEET_RESOLVE_BUDGET", "0.5");
+    }
+    if case == "reserved-launch-name" {
+        command.env("FLEET_SESSION_SEQ", "1");
+    }
+    let out = command.output().unwrap();
     (out, root)
 }

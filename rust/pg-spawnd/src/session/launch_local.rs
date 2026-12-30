@@ -148,6 +148,12 @@ pub(super) fn local(
         resume.seq
     } else if args.dry {
         0
+    } else if request
+        .restart
+        .as_ref()
+        .is_some_and(|restart| restart.ready.is_some())
+    {
+        ready::reserve_seq(paths, request)?
     } else if let Some(given) = var("FLEET_SESSION_SEQ")
         .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
         .and_then(|s| s.parse::<u64>().ok())
@@ -292,7 +298,7 @@ pub(super) fn local(
         .env("PATH", settings::tool_path(&paths.home))
         .env_remove("FLEET_FORWARDED")
         .env_remove("FLEET_DEFER_RECORD");
-    let (output, peers) = match ready::run(request, paths, command) {
+    let (output, peers, launched_ms) = match ready::run(request, paths, command, seq, launched_ms) {
         Ok(result) => result,
         Err(failure) => return failure.report(lifecycle, admission, &name, out),
     };
@@ -316,7 +322,7 @@ pub(super) fn local(
         launched_ms,
         &args.cwd,
         &paths.home,
-        peers.is_some(),
+        peers.as_ref().map(|proof| proof.sessions.as_slice()),
     )
     .and_then(|id| {
         id.or_else(|| resume.map(|resume| resume.id.clone()))
@@ -324,7 +330,7 @@ pub(super) fn local(
     }) {
         Ok(sid) => sid,
         Err(detail) => {
-            if let Some(job) = identity::background_job_id(&stdout) {
+            if let Some(job) = identity::background_job_id(&stdout).filter(|_| peers.is_none()) {
                 let stopped = process::capture(
                     Command::new(argv[0])
                         .args(["stop", job])

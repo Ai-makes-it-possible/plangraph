@@ -17,9 +17,9 @@ pub trait Host {
     fn roster(&self) -> io::Result<Vec<Value>>;
     /// Whether a roster row is a running session (see `row_is_live`).
     fn live(&self, row: &Value) -> bool;
-    /// Determine liveness for direct ready, where unreadable evidence blocks admission.
-    fn ready_live(&self, row: &Value) -> io::Result<bool> {
-        Ok(self.live(row))
+    /// Capture the live process identity for admission and any later roster gap.
+    fn ready_process(&self, row: &Value) -> io::Result<Option<ReadyProcess>> {
+        Ok(self.live(row).then_some(ReadyProcess::Unverified))
     }
     /// Job directories explicitly linked to this session by the daemon.
     fn ready_jobs(&self, _row: &Value) -> io::Result<Vec<String>> {
@@ -42,6 +42,11 @@ pub trait Host {
     fn alert(&self, line: &str);
     fn now(&self) -> f64;
     fn wait(&self, seconds: f64);
+}
+
+pub enum ReadyProcess {
+    Verified { pid: i64, start: String },
+    Unverified,
 }
 
 pub struct Ctx {

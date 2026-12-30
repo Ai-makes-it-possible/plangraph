@@ -3,7 +3,10 @@
 use super::super::{
     paths::Paths,
     policy::Admission,
-    restart::ready::{PeerProof, REFUSED_LINE},
+    restart::{
+        lifecycle::counter_of,
+        ready::{ready_name_available, PeerProof, REFUSED_LINE},
+    },
     storage, Request,
 };
 use crate::external_run::Registered;
@@ -16,6 +19,23 @@ pub(super) enum Failure {
     Refused(String),
     Spawn,
     Wait(io::Error),
+}
+
+pub(super) fn reserve_seq(paths: &Paths, request: &Request) -> io::Result<u64> {
+    let role = &request.args.role;
+    let rows = super::super::agent_roster()?;
+    let floor = rows
+        .iter()
+        .filter_map(|row| counter_of(row, role))
+        .chain(request.spec["seq"].as_u64())
+        .max()
+        .unwrap_or(0);
+    loop {
+        let seq = storage::next_seq_after(&paths.state, floor)?;
+        if ready_name_available(paths, role, seq, &rows)? {
+            return Ok(seq);
+        }
+    }
 }
 
 impl Failure {
@@ -50,7 +70,9 @@ pub(super) fn run(
     request: &Request,
     paths: &Paths,
     mut command: Command,
-) -> Result<(Output, Option<PeerProof>), Failure> {
+    seq: u64,
+    launched_ms: u128,
+) -> Result<(Output, Option<PeerProof>, u128), Failure> {
     let Some((guard, supplied)) = request
         .restart
         .as_ref()
@@ -58,19 +80,26 @@ pub(super) fn run(
     else {
         return command
             .output()
-            .map(|output| (output, None))
+            .map(|output| (output, None, launched_ms))
             .map_err(|_| Failure::Spawn);
     };
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
-    let proof = guard
-        .admit_local(paths, &request.args.role, supplied)
+    let (proof, published) = guard
+        .admit_local(paths, &request.args.role, seq, supplied)
         .map_err(Failure::Refused)?;
-    let child = command.spawn().map_err(|_| {
-        guard.remove_receipt();
-        Failure::Spawn
-    })?;
+    let launched_ms = storage::epoch_millis();
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(_) => {
+            match published.restore() {
+                Ok(()) => guard.remove_receipt(),
+                Err(error) => eprintln!("fleet-launch: restart prompt rollback failed: {error}"),
+            }
+            return Err(Failure::Spawn);
+        }
+    };
     let output = child.wait_with_output().map_err(Failure::Wait)?;
-    Ok((output, Some(proof)))
+    Ok((output, Some(proof), launched_ms))
 }
 
 pub(super) fn check_successor(

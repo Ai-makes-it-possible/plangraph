@@ -2,6 +2,8 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 #[path = "ready/fixture.rs"]
 mod fixture;
+#[path = "ready/late.rs"]
+mod late;
 use fixture::ready_fixture;
 
 /// An older live idle peer can remain running after a verified local successor starts.
@@ -23,6 +25,8 @@ fn assert_refused(case: &str) {
             ("ready pair changed", 0)
         }
         "before-blocker" => ("live session 33333333", 0),
+        "late-stop" => ("role deliberately stopped", 0),
+        "remote-alone" => ("ready launch target is no longer local", 0),
         "interactive-roster-unreadable" => ("daemon roster unreadable", 0),
         "retry-busy" | "retry-child-busy" | "lost-child" => ("live session 22222222", 1),
         _ => ("live session 22222222", 0),
@@ -155,7 +159,7 @@ fn ready_rejects_a_successor_id_that_belongs_to_an_unrelated_session() {
     assert_rejected_successor("unrelated-successor");
 }
 
-fn assert_rejected_successor(case: &str) {
+fn assert_rejected_successor(case: &str) -> (std::process::Output, tempfile::TempDir) {
     let (out, root) = ready_fixture(case);
     let launch = root.path().join(".local/state/routing/launch");
     assert!(root.path().join("launched").exists(), "{out:?}");
@@ -165,15 +169,94 @@ fn assert_rejected_successor(case: &str) {
         serde_json::from_slice(&fs::read(launch.join("build.json")).unwrap()).unwrap();
     assert_eq!(record["session_id"], "11111111-1111-1111-1111-111111111111");
     assert!(!out.status.success(), "{out:?}");
+    (out, root)
 }
 
 #[test]
 fn ready_confirms_the_job_acknowledgement_instead_of_a_diagnostic_id() {
-    let (out, _) = ready_fixture("bound-ack");
+    assert_confirmed_successor("bound-ack");
+}
+
+#[test]
+fn ready_accepts_a_labeled_successor_uuid() {
+    assert_confirmed_successor("labeled-successor");
+}
+
+#[test]
+fn ready_accepts_a_unique_fresh_roster_successor_without_a_job_acknowledgement() {
+    assert_confirmed_successor("roster-successor");
+    assert_confirmed_successor("identity-diagnostic");
+}
+
+#[test]
+fn ready_looks_past_stale_state_for_the_acknowledged_job() {
+    assert_confirmed_successor("stale-job-state");
+    assert_confirmed_successor("stale-job-failure");
+}
+
+fn write_stale_job(
+    root: &std::path::Path,
+    unrelated: &str,
+    case: &str,
+    modified: std::time::SystemTime,
+) {
+    let job = root.join(".claude/jobs/33333333");
+    fs::create_dir_all(&job).unwrap();
+    let file = fs::File::create(job.join("state.json")).unwrap();
+    let state = if case == "stale-job-failure" {
+        "failed"
+    } else {
+        "working"
+    };
+    let record = serde_json::json!({"sessionId":unrelated,"cwd":root.join("other"),"state":state});
+    serde_json::to_writer(&file, &record).unwrap();
+    file.set_modified(modified).unwrap();
+}
+
+#[test]
+fn ready_refuses_stale_and_prelaunch_roster_matches() {
+    for case in ["identity-stale", "identity-baseline"] {
+        assert_rejected_successor(case);
+    }
+}
+
+#[test]
+fn ready_refuses_ambiguous_roster_and_mixed_output_ids() {
+    for case in ["identity-ambiguous", "identity-mixed", "identity-mixed-job"] {
+        assert_rejected_successor(case);
+    }
+}
+
+#[test]
+fn ready_refuses_acknowledgements_with_a_mismatched_job_or_checkout() {
+    for case in ["identity-wrong-job", "identity-other-checkout"] {
+        assert_rejected_successor(case);
+    }
+}
+
+#[test]
+fn ready_continues_to_refuse_a_current_startup_failure() {
+    let (out, root) = assert_rejected_successor("identity-current-failure");
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("fixture startup failed"),
+        "{out:?}"
+    );
+    assert!(root
+        .path()
+        .join(".claude/jobs/33333333/state.json")
+        .exists());
+}
+
+fn assert_confirmed_successor(case: &str) {
+    let (out, root) = ready_fixture(case);
     assert!(out.status.success(), "{out:?}");
     assert!(
         String::from_utf8_lossy(&out.stdout).contains("successor 33333333"),
         "{out:?}"
+    );
+    assert_eq!(
+        fs::read_to_string(root.path().join("stopped")).unwrap(),
+        "11111111\n"
     );
 }
 
@@ -193,6 +276,13 @@ fn ready_removes_pair_copies_when_claude_cannot_be_spawned() {
     );
     assert!(!root.path().join("launched").exists(), "{out:?}");
     assert_no_ready_copies(root.path());
+    let previous = root
+        .path()
+        .join(".local/state/routing/launch/build.restart.md");
+    assert_eq!(
+        fs::read_to_string(previous).unwrap(),
+        "previous restart prompt\n"
+    );
 }
 
 #[test]

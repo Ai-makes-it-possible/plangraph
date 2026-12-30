@@ -4,7 +4,7 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, CONFIRM_S},
+    lifecycle::{read_json, row_is_live, worker_is_live, Ctx, Host, ReadyProcess, CONFIRM_S},
     prompt,
     ready::evidence,
     retire,
@@ -63,8 +63,8 @@ impl Host for Machine {
         row_is_live(row, &self.workers(), &process_start)
     }
 
-    fn ready_live(&self, row: &Value) -> io::Result<bool> {
-        evidence::ready_live(self, row)
+    fn ready_process(&self, row: &Value) -> io::Result<Option<ReadyProcess>> {
+        evidence::ready_process(self, row)
     }
 
     fn ready_jobs(&self, row: &Value) -> io::Result<Vec<String>> {

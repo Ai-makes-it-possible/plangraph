@@ -45,6 +45,23 @@ fn snapshot_prompt(
     pair: &Pair,
     frozen: &Pair,
 ) -> io::Result<tempfile::NamedTempFile> {
+    let root = Path::new("/");
+    let cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
+    let sources = [
+        (
+            resolved(&cwd, &marker["handoff"]),
+            &pair.handoff,
+            &frozen.handoff,
+        ),
+        (resolved(&cwd, &marker["card"]), &pair.card, &frozen.card),
+    ];
+    for (original, selected, verified) in &sources {
+        if path == *selected || original.as_deref() == Some(path) {
+            let mut text = String::new();
+            crate::record_file::open_record(verified)?.read_to_string(&mut text)?;
+            return super::prompt::stage(&frozen.handoff, &text);
+        }
+    }
     let mut file = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NONBLOCK)
@@ -53,18 +70,12 @@ fn snapshot_prompt(
     if !metadata.is_file() {
         return Err(io::Error::other("saved prompt is not a regular file"));
     }
-    let root = Path::new("/");
-    let cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
     let aliases = |candidate: &Path| {
-        path == candidate
-            || fs::metadata(candidate)
-                .is_ok_and(|found| found.dev() == metadata.dev() && found.ino() == metadata.ino())
+        fs::metadata(candidate)
+            .is_ok_and(|found| found.dev() == metadata.dev() && found.ino() == metadata.ino())
     };
-    for (key, selected, verified) in [
-        ("handoff", &pair.handoff, &frozen.handoff),
-        ("card", &pair.card, &frozen.card),
-    ] {
-        if aliases(selected) || resolved(&cwd, &marker[key]).as_deref().is_some_and(aliases) {
+    for (original, selected, verified) in sources {
+        if aliases(selected) || original.as_deref().is_some_and(aliases) {
             file = crate::record_file::open_record(verified)?;
             break;
         }
@@ -161,6 +172,14 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         };
     if let Err(why) = check_peers(&mut ready, &rows) {
         return Outcome::Skipped(why);
+    }
+    if marker["v"] == 2
+        && ctx.ready_config.is_some()
+        && spec
+            .as_ref()
+            .is_some_and(|spec| !spec_host_is_local(spec, &ctx.host))
+    {
+        return Outcome::Skipped("ready launch target is no longer local".to_owned());
     }
     let handoff = match &ready {
         Some((_, pair, _)) => Ok(pair.handoff.clone()),

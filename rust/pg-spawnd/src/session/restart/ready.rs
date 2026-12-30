@@ -1,25 +1,25 @@
 //! Evidence and binding carried from direct ready to the actual local launch.
 
+mod admit;
 pub(super) mod evidence;
+pub(in crate::session) use admit::ready_name_available;
 
 use super::{
     card,
     cli::Machine,
-    lifecycle::{in_role, launch_spec, session_id, spec_host_is_local, started_at, Host},
+    lifecycle::{
+        in_role, launch_spec, session_id, spec_host_is_local, started_at, Host, ReadyProcess,
+    },
     newer::older,
-    prompt,
 };
-use crate::{
-    record_file::open_record,
-    session::paths::{var, Paths},
-};
+use crate::record_file::open_record;
 use evidence::{peer_idle, Owner, QuietPeer};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{self, ErrorKind, Read, Write},
+    io::{ErrorKind, Read, Write},
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     time::SystemTime,
@@ -146,6 +146,8 @@ pub(in crate::session) struct Guard {
     sid: String,
     ready_at: f64,
     admitted: Vec<String>,
+    #[serde(default)]
+    observed: Vec<String>,
     pub(super) receipt: Option<PathBuf>,
 }
 
@@ -153,7 +155,7 @@ pub(in crate::session) struct Guard {
 pub(in crate::session) struct PeerProof {
     pub(in crate::session) idle: Vec<String>,
     pub(super) live: Vec<String>,
-    pub(super) sessions: Vec<String>,
+    pub(in crate::session) sessions: Vec<String>,
 }
 
 pub(super) struct Check<'a> {
@@ -188,8 +190,8 @@ impl Check<'_> {
         })
     }
 
-    fn live(&self, row: &Value) -> Result<bool, String> {
-        self.host.ready_live(row).map_err(|error| {
+    fn live(&self, row: &Value) -> Result<Option<ReadyProcess>, String> {
+        self.host.ready_process(row).map_err(|error| {
             format!(
                 "live session {} of {} could not be ruled out: {error}",
                 session_id(row),
@@ -209,6 +211,7 @@ impl Guard {
             sid: sid.into(),
             ready_at,
             admitted: Vec::new(),
+            observed: Vec::new(),
             receipt: None,
         })
     }
@@ -236,9 +239,9 @@ impl Guard {
             {
                 continue;
             }
-            if !check.live(row)? {
+            let Some(process) = check.live(row)? else {
                 continue;
-            }
+            };
             let started = started_at(row);
             if is_recorded
                 || !outgoing
@@ -251,7 +254,7 @@ impl Guard {
                 return Err(format!("live session {peer} of {}", check.role));
             }
             activity.push(
-                peer_idle(check, row, peer)
+                peer_idle(check, row, peer, process)
                     .ok_or_else(|| format!("live session {peer} of {}", check.role))?,
             );
         }
@@ -262,20 +265,23 @@ impl Guard {
         if outgoing.is_some_and(|row| check.host.live(row)) {
             live.push(self.sid.clone());
         }
-        let sessions = rows
-            .iter()
-            .map(session_id)
-            .filter(|id| !id.is_empty())
-            .map(str::to_owned)
-            .collect();
+        self.observe(rows);
         Ok((
             PeerProof {
                 idle,
                 live,
-                sessions,
+                sessions: self.observed.clone(),
             },
             activity,
         ))
+    }
+
+    fn observe(&mut self, rows: &[Value]) {
+        for id in rows.iter().map(session_id).filter(|id| !id.is_empty()) {
+            if !self.observed.iter().any(|seen| seen == id) {
+                self.observed.push(id.to_owned());
+            }
+        }
     }
 
     /// Keep the IDs admitted by the child even if they are renamed before a retry.
@@ -294,77 +300,6 @@ impl Guard {
                 .iter()
                 .chain(&proof.sessions)
                 .any(|peer| peer == id)
-    }
-
-    /// Recheck the local evidence and publish the staged prompt at the command boundary.
-    pub(in crate::session) fn admit_local(
-        &self,
-        paths: &Paths,
-        role: &str,
-        supplied: &str,
-    ) -> Result<PeerProof, String> {
-        let restart = prompt::restart_path(&paths.state, role);
-        let unwritable = |error: io::Error| format!("restart record unwritable: {error}");
-        let staged = prompt::stage(&restart, supplied).map_err(unwritable)?;
-        staged.as_file().sync_all().map_err(unwritable)?;
-        let host = Machine::new(paths.state.clone(), &paths.home);
-        let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
-        let check = Check {
-            host: &host,
-            state: &paths.state,
-            config: &host.config,
-            attendance: &card::attendance_dir(&paths.home),
-            local: &local,
-            role,
-        };
-        let rows = || {
-            host.roster()
-                .map_err(|e| format!("agents roster unreadable: {e}"))
-        };
-        let mut guard = self.clone();
-        let before = guard.check(&check, &rows()?)?;
-        let sampled = rows()?;
-        let (mut proof, mut activity) = guard.sample(&check, &sampled)?;
-        let latest = rows()?;
-        proof.idle = evidence::recheck_rows(&check, &guard, &proof, &sampled, &latest)?;
-        activity.retain(|peer| proof.idle.contains(&peer.id));
-        for (previous, final_sample) in [
-            (before.live, &mut proof.live),
-            (before.sessions, &mut proof.sessions),
-        ] {
-            for id in previous {
-                if !final_sample.contains(&id) {
-                    final_sample.push(id);
-                }
-            }
-        }
-        for id in latest.iter().map(session_id).filter(|id| !id.is_empty()) {
-            if !proof.sessions.iter().any(|seen| seen == id) {
-                proof.sessions.push(id.to_owned());
-            }
-        }
-        let receipt = self
-            .receipt
-            .as_deref()
-            .ok_or("missing ready admission path")?;
-        let wire = serde_json::to_string(&proof).map_err(|error| error.to_string())?;
-        let saved = prompt::stage(receipt, &wire).map_err(|error| error.to_string())?;
-        revalidate(&check, &activity)?;
-        saved
-            .persist(receipt)
-            .map_err(|error| error.error.to_string())?;
-        if let Err(error) = staged.persist(restart) {
-            self.remove_receipt();
-            return Err(unwritable(error.error));
-        }
-        Ok(proof)
-    }
-
-    /// Clear the launch evidence only when no Claude process was created.
-    pub(in crate::session) fn remove_receipt(&self) {
-        if let Some(path) = &self.receipt {
-            let _ = fs::remove_file(path);
-        }
     }
 }
 

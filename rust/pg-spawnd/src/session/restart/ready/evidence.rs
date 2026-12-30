@@ -1,5 +1,6 @@
 use super::{in_role, session_id, Check, Guard, Machine, PeerProof};
 use crate::record_file::open_record;
+use crate::session::restart::lifecycle::ReadyProcess;
 use serde_json::Value;
 use std::{
     fs,
@@ -61,7 +62,7 @@ fn optional_file(path: &Path) -> Option<Option<fs::File>> {
 
 /// Read every job transcript identified by the roster, daemon or job state.
 fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<PathBuf>> {
-    let mut named = check.host.ready_jobs(row).ok()?;
+    let mut required = check.host.ready_jobs(row).ok()?;
     if let Some(name) = row["name"]
         .as_str()
         .filter(|name| crate::session::paths::basename(name))
@@ -73,14 +74,25 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
         if let Some(file) = optional_file(&record)? {
             let session: Value = serde_json::from_reader(file).ok()?;
             if session["session_id"] == sid {
-                named.extend(session["job_id"].as_str().map(str::to_owned));
+                required.extend(
+                    session["job_id"]
+                        .as_str()
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned),
+                );
             }
         }
     }
+    required.extend(
+        row["jobId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned),
+    );
+    let mut named = required.clone();
     named.extend(
-        ["jobId", "id"]
-            .into_iter()
-            .filter_map(|key| row[key].as_str())
+        row["id"]
+            .as_str()
             .filter(|id| !id.is_empty())
             .map(str::to_owned),
     );
@@ -90,7 +102,9 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
     }
     let jobs = match fs::read_dir(check.config.join("jobs")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Some(Vec::new()),
+        Err(error) if error.kind() == ErrorKind::NotFound && required.is_empty() => {
+            return Some(Vec::new())
+        }
         Err(_) => return None,
     };
     let mut transcripts = Vec::new();
@@ -99,15 +113,16 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
         if entry.file_type().ok()?.is_file() {
             continue;
         }
-        let matches = entry
-            .file_name()
+        let basename = entry.file_name();
+        let matches = basename
             .to_str()
             .is_some_and(|id| named.iter().any(|name| name == id));
         let state = match optional_file(&entry.path().join("state.json")) {
             Some(Some(file)) => {
                 serde_json::from_reader::<_, serde_json::Map<String, Value>>(file).ok()
             }
-            Some(None) => continue,
+            Some(None) if !matches => continue,
+            Some(None) => return None,
             None => None,
         };
         let Some(state) = state else {
@@ -116,9 +131,14 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
             }
             continue;
         };
-        if !matches && state.get("sessionId").and_then(Value::as_str) != Some(sid) {
+        let reported = state.get("sessionId").and_then(Value::as_str);
+        if matches && reported.is_some_and(|session| session != sid) {
+            return None;
+        }
+        if !matches && reported != Some(sid) {
             continue;
         }
+        required.retain(|name| basename.to_str() != Some(name.as_str()));
         if let Some(link) = state.get("linkScanPath") {
             let link = PathBuf::from(link.as_str()?);
             if !link.is_absolute() || link.extension().is_none_or(|ext| ext != "jsonl") {
@@ -127,7 +147,7 @@ fn linked_transcripts(check: &Check<'_>, row: &Value, sid: &str) -> Option<Vec<P
             transcripts.push(link);
         }
     }
-    Some(transcripts)
+    required.is_empty().then_some(transcripts)
 }
 
 /// Check a fresh attendance lease, including the lease's publication time.
@@ -160,7 +180,8 @@ pub(super) fn recheck_rows(
     proof: &PeerProof,
     sampled: &[Value],
     latest: &[Value],
-) -> Result<Vec<String>, String> {
+    earlier: impl IntoIterator<Item = QuietPeer>,
+) -> Result<Vec<QuietPeer>, String> {
     let owners = check.owners()?;
     let keys = [
         "name",
@@ -173,7 +194,20 @@ pub(super) fn recheck_rows(
         "startedAt",
         "host",
     ];
-    let mut idle = Vec::new();
+    let mut activity = Vec::new();
+    for peer in earlier {
+        if !latest.iter().any(|row| session_id(row) == peer.id) {
+            let error = || {
+                format!(
+                    "live session {} of {} disappeared during admission",
+                    peer.id, check.role
+                )
+            };
+            if peer.process.still_running().map_err(|_| error())? {
+                return Err(error());
+            }
+        }
+    }
     for row in latest {
         let id = session_id(row);
         let recorded = owners.records.iter().any(|owner| owner.matches(row));
@@ -187,22 +221,31 @@ pub(super) fn recheck_rows(
         let unchanged = sampled
             .iter()
             .any(|old| session_id(old) == id && keys.iter().all(|key| old[*key] == row[*key]));
+        let Some(process) = check.live(row)? else {
+            continue;
+        };
         if !recorded && unchanged && proof.idle.iter().any(|peer| peer == id) {
-            idle.push(id.to_owned());
-        } else if check.live(row)? {
+            activity.push(peer_idle(check, row, id, process).ok_or_else(|| {
+                format!(
+                    "live session {id} of {} changed during admission",
+                    check.role
+                )
+            })?);
+        } else {
             return Err(format!(
                 "live session {id} of {} changed during admission",
                 check.role
             ));
         }
     }
-    Ok(idle)
+    Ok(activity)
 }
 
 /// Keep the paths of the transcript copies so a later pass can check their current activity.
 pub(super) struct QuietPeer {
     pub(super) id: String,
     transcripts: Vec<PathBuf>,
+    pub(super) process: ReadyProcess,
 }
 
 impl QuietPeer {
@@ -220,7 +263,12 @@ fn quiet(file: fs::File) -> Option<()> {
 }
 
 /// Require a quiet linked transcript or project copy and check every known copy.
-pub(super) fn peer_idle(check: &Check<'_>, row: &Value, id: &str) -> Option<QuietPeer> {
+pub(super) fn peer_idle(
+    check: &Check<'_>,
+    row: &Value,
+    id: &str,
+    process: ReadyProcess,
+) -> Option<QuietPeer> {
     if !crate::session::request::valid_id(id) {
         return None;
     }
@@ -250,6 +298,7 @@ pub(super) fn peer_idle(check: &Check<'_>, row: &Value, id: &str) -> Option<Quie
     (!transcripts.is_empty()).then(|| QuietPeer {
         id: id.to_owned(),
         transcripts,
+        process,
     })
 }
 
@@ -274,7 +323,10 @@ fn workers(machine: &Machine) -> io::Result<Value> {
     }
 }
 
-pub(in crate::session::restart) fn ready_live(machine: &Machine, row: &Value) -> io::Result<bool> {
+pub(in crate::session::restart) fn ready_process(
+    machine: &Machine,
+    row: &Value,
+) -> io::Result<Option<ReadyProcess>> {
     use crate::session::restart::lifecycle::{session_rows, worker_for};
     if !session_rows(std::slice::from_ref(row)) {
         return Err(io::Error::other(
@@ -287,11 +339,11 @@ pub(in crate::session::restart) fn ready_live(machine: &Machine, row: &Value) ->
     if row["state"] == "done"
         || (!interactive && !matches!(row["state"].as_str(), Some("working" | "blocked")))
     {
-        return Ok(false);
+        return Ok(None);
     }
     let workers = workers(machine)?;
     let Some(process) = worker_for(row, &workers).or(interactive.then_some(row)) else {
-        return Ok(false);
+        return Ok(None);
     };
     let pid = process["pid"]
         .as_i64()
@@ -300,9 +352,23 @@ pub(in crate::session::restart) fn ready_live(machine: &Machine, row: &Value) ->
     match read_process_start(pid) {
         Ok(found) => Ok(process["procStart"]
             .as_str()
-            .is_none_or(|start| start.is_empty() || start == found)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+            .is_none_or(|start| start.is_empty() || start == found)
+            .then_some(ReadyProcess::Verified { pid, start: found })),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
         Err(error) => Err(error),
+    }
+}
+
+impl ReadyProcess {
+    fn still_running(&self) -> io::Result<bool> {
+        match self {
+            Self::Verified { pid, start } => match read_process_start(*pid) {
+                Ok(found) => Ok(found == *start),
+                Err(error) if error.kind() == ErrorKind::NotFound => Ok(false),
+                Err(error) => Err(error),
+            },
+            Self::Unverified => Err(io::Error::other("missing process identity")),
+        }
     }
 }
 
