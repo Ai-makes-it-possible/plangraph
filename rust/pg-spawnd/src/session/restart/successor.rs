@@ -14,7 +14,8 @@ use serde_json::Value;
 use std::{
     cell::Cell,
     fs,
-    os::unix::fs::MetadataExt,
+    io::{self, Read},
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -37,21 +38,40 @@ fn resolved(base: &Path, value: &Value) -> Option<PathBuf> {
     })
 }
 
-/// The saved prompt can name the handoff itself, including through a filesystem alias.
-fn prompt_aliases_handoff(marker: &Value, spec: &Value, selected: &Path) -> bool {
+/// Snapshot the saved prompt from the descriptor whose identity is compared with the pair.
+fn snapshot_prompt(
+    path: &Path,
+    marker: &Value,
+    pair: &Pair,
+    frozen: &Pair,
+) -> io::Result<tempfile::NamedTempFile> {
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK)
+        .open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::other("saved prompt is not a regular file"));
+    }
     let root = Path::new("/");
-    let cwd = resolved(root, &spec["cwd"]).unwrap_or_else(|| root.to_owned());
-    let Some(prompt) = resolved(&cwd, &spec["prompt_file"]) else {
-        return false;
+    let cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
+    let aliases = |candidate: &Path| {
+        path == candidate
+            || fs::metadata(candidate)
+                .is_ok_and(|found| found.dev() == metadata.dev() && found.ino() == metadata.ino())
     };
-    let ready_cwd = resolved(root, &marker["cwd"]).unwrap_or_else(|| root.to_owned());
-    let original = resolved(&ready_cwd, &marker["handoff"]);
-    let identity = |path: &Path| fs::metadata(path).ok().map(|meta| (meta.dev(), meta.ino()));
-    let saved = identity(&prompt);
-    let alias = |handoff: &Path| {
-        prompt == handoff || saved.is_some_and(|saved| identity(handoff) == Some(saved))
-    };
-    alias(selected) || original.as_deref().is_some_and(alias)
+    for (key, selected, verified) in [
+        ("handoff", &pair.handoff, &frozen.handoff),
+        ("card", &pair.card, &frozen.card),
+    ] {
+        if aliases(selected) || resolved(&cwd, &marker[key]).as_deref().is_some_and(aliases) {
+            file = crate::record_file::open_record(verified)?;
+            break;
+        }
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    super::prompt::stage(&frozen.handoff, &text)
 }
 
 /// The handoff to start from once its bytes match the hash the marker recorded at ready:
@@ -186,9 +206,6 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         }
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
     }
-    let prompt_is_handoff = ready
-        .as_ref()
-        .is_some_and(|(_, pair, _)| prompt_aliases_handoff(&marker, &spec, &pair.handoff));
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
@@ -199,27 +216,43 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         },
         None => None,
     };
+    let _prompt = if let (Some((_, pair, _)), Some((frozen, _))) = (&ready, &frozen) {
+        let path = Path::new(spec["prompt_file"].as_str().expect("launch spec prompt"));
+        match snapshot_prompt(path, &marker, pair, frozen) {
+            Ok(staged) => {
+                spec["prompt_file"] = serde_json::json!(staged.path());
+                Some(staged)
+            }
+            Err(error) => {
+                return fail(
+                    host,
+                    &role,
+                    format!("restart prompt: original_unreadable: {error}"),
+                )
+            }
+        }
+    } else {
+        None
+    };
     if let Err(reason) = claim_stamp(&ctx.state, &role, &handoff, host.now()) {
         return Outcome::Skipped(reason);
     }
     let handoff = frozen
         .as_ref()
         .map_or(handoff.as_path(), |(pair, _)| &pair.handoff);
-    if prompt_is_handoff {
-        spec["prompt_file"] = serde_json::json!(handoff);
-    }
     let may_have_started = Cell::new(false);
-    let mut admit = |argv: &mut Vec<String>, before: &[String]| {
+    let mut admit = |argv: &mut Vec<String>, before: &[String], receipt: &Path| {
         let (check, _, guard) = ready.as_mut().expect("ready guard");
         guard.remember(before);
         let rows = host
             .roster()
             .map_err(|e| format!("agents roster unreadable: {e}"))?;
         let proof = guard.check(check, &rows)?;
-        let binding = Binding {
+        let mut binding = Binding {
             pair: frozen.as_ref().expect("verified pair").0.clone(),
             guard: guard.clone(),
         };
+        binding.guard.receipt = Some(receipt.into());
         let locator = serde_json::to_string(&binding).map_err(|error| error.to_string())?;
         argv.extend(["--card".into(), format!("{}{locator}", card::READY_CARD)]);
         Ok(proof.live)

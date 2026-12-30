@@ -1,7 +1,7 @@
 use super::{
     handoff_paths,
     lifecycle::sha256_of,
-    ready::{Binding, Guard},
+    ready::{Binding, Guard, PROOF_PREFIX},
 };
 use crate::session::{
     paths::{read_text, resolve, var, Paths},
@@ -40,6 +40,16 @@ fn bound(request: &Request, locator: &str) -> Result<Card, String> {
     let pair = binding.pair;
     if args.option("handoff").map(Path::new) != Some(pair.handoff.as_path()) {
         return Err("ready pair changed".into());
+    }
+    let receipt = binding.guard.receipt.as_deref().filter(|path| {
+        path.parent() == pair.handoff.parent()
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with(PROOF_PREFIX))
+    });
+    if receipt.is_none() {
+        return Err("invalid ready admission path".into());
     }
     pair.bytes(&args.role)?;
     Ok(Card {

@@ -21,6 +21,10 @@ pub trait Host {
     fn ready_live(&self, row: &Value) -> io::Result<bool> {
         Ok(self.live(row))
     }
+    /// Job directories explicitly linked to this session by the daemon.
+    fn ready_jobs(&self, _row: &Value) -> Vec<String> {
+        Vec::new()
+    }
     /// Run a command; (exit code, stdout).
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)>;
     /// Run a command; (exit code, stdout, stderr). Defaults to `run` with no stderr.
@@ -85,6 +89,16 @@ pub fn row_is_live(row: &Value, workers: &Value, start_of: &dyn Fn(i64) -> Optio
         return false;
     }
     worker_is_live(row, workers, start_of)
+}
+
+/// Whether a session row has an identity and a liveness field.
+pub(super) fn session_rows(rows: &[Value]) -> bool {
+    let says = |row: &Value, keys: &[&str]| {
+        keys.iter()
+            .any(|key| row[*key].as_str().is_some_and(|s| !s.is_empty()))
+    };
+    rows.iter()
+        .all(|row| says(row, &["sessionId", "id", "name"]) && says(row, &["status", "state"]))
 }
 
 /// Verify a session's process identity against the daemon roster or its interactive row.

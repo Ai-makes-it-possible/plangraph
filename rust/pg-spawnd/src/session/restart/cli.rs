@@ -4,7 +4,9 @@
 use super::revive;
 use super::{
     context_watch,
-    lifecycle::{read_json, row_is_live, worker_for, worker_is_live, Ctx, Host, CONFIRM_S},
+    lifecycle::{
+        read_json, row_is_live, session_rows, worker_for, worker_is_live, Ctx, Host, CONFIRM_S,
+    },
     prompt, retire,
     shutdown::{boot_resume, pre_shutdown, Resume},
     stalled,
@@ -70,6 +72,11 @@ impl Host for Machine {
     }
 
     fn ready_live(&self, row: &Value) -> io::Result<bool> {
+        if !session_rows(std::slice::from_ref(row)) {
+            return Err(io::Error::other(
+                "agents roster row lacks identity or liveness",
+            ));
+        }
         let interactive = row["status"]
             .as_str()
             .is_some_and(|status| !status.is_empty());
@@ -81,13 +88,20 @@ impl Host for Machine {
         let workers = if interactive {
             self.workers()
         } else {
-            let roster = crate::record_file::open_record(&self.daemon_roster())?;
-            let mut roster: Value = serde_json::from_reader(roster)?;
-            let workers = roster["workers"].take();
-            if !workers.is_object() {
-                return Err(io::Error::other("malformed daemon roster"));
+            #[cfg(target_os = "linux")]
+            {
+                use super::context_watch::daemon::{judge, Daemon};
+                let proc_root = var("PLANGRAPH_PROC_ROOT").unwrap_or_else(|| "/proc".into());
+                match judge(&self.daemon_roster(), Path::new(&proc_root)) {
+                    Daemon::Workers(workers) => workers,
+                    Daemon::Gone => return Ok(false),
+                    Daemon::Silent(reason) | Daemon::Broken(reason) => {
+                        return Err(io::Error::other(reason))
+                    }
+                }
             }
-            workers
+            #[cfg(not(target_os = "linux"))]
+            return Err(io::Error::other("cannot verify local Claude daemon"));
         };
         let Some(process) = worker_for(row, &workers).or(interactive.then_some(row)) else {
             return Ok(false);
@@ -103,6 +117,17 @@ impl Host for Machine {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
+    }
+
+    fn ready_jobs(&self, row: &Value) -> Vec<String> {
+        let workers = self.workers();
+        workers
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, worker)| worker["sessionId"] == row["sessionId"])
+            .map(|(id, worker)| worker["jobId"].as_str().unwrap_or(id).to_owned())
+            .collect()
     }
 
     fn run(&self, argv: &[String]) -> io::Result<(i32, String)> {

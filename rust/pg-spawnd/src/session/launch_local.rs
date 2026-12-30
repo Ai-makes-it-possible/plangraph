@@ -6,7 +6,7 @@ use super::{
     policy::Admission,
     process, remote,
     request::{Request, ResumeIdentity},
-    restart::ready::{PEERS_LINE, REFUSED_LINE},
+    restart::ready::REFUSED_LINE,
     resume_contract, settings, storage,
 };
 use pg_session_resume::agent::claude_fleet_disallowed_tools;
@@ -308,12 +308,9 @@ pub(super) fn local(
         }
     };
     let output = command.output();
-    // A writer may be running after a successful launch, even if writing the receipt fails.
+    // A writer may be running after a successful launch, even if writing its result fails.
     if output.as_ref().is_ok_and(|output| output.status.success()) {
         claims.started();
-    }
-    if let Some(peers) = peers {
-        writeln!(out, "{PEERS_LINE}{}", json!(peers))?;
     }
     let output = match output {
         Ok(output) => output,
@@ -365,6 +362,15 @@ pub(super) fn local(
             return Ok(2);
         }
     };
+    if let (Some((guard, _)), Some(proof)) = (ready, peers.as_ref()) {
+        if guard.already_live(&sid, proof) {
+            let reason = format!("launcher returned pre-existing session {sid}");
+            writeln!(out, "{REFUSED_LINE}{reason}")?;
+            lifecycle.finish("failed", 2, Some(&reason))?;
+            log("refused", Some(&name));
+            return Ok(2);
+        }
+    }
     if !log("started", Some(&name))
         && storage::ledger(admission, true, "started", Some(&name)).is_err()
     {

@@ -1,1 +1,1 @@
-- Direct ready handovers can start a local successor beside a verified older idle session and report the session left running. The launcher uses private copies of the verified pair, protects recorded owners, and checks peers and publishes the restart prompt before each local Claude start.
+- Direct ready handovers can start a local successor beside a verified older idle session. The launcher protects recorded owners, checks peers before every start and requires a new successor ID before promoting the launch record.
