@@ -104,6 +104,10 @@ If a competing launch takes the final place, the queued writer returns to
 placement. A Linux batch that acquires its own epochs returns them when
 registration refuses the launch.
 
+For a named pick, the native capacity check counts writers under the writer
+admission lock and caps the host at one place pending recent local success
+evidence from the registration caller. It also respects a lower sealed cap.
+
 Review seat admission refuses a saved route plan whose limit evidence is older than six hours
 (`seat_evidence_stale`); see [evidence age](spawner-leg-state.md#evidence-age).
 

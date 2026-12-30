@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 pub(super) mod discovery;
+pub mod pick;
 
 const PREFIX: &str = "attempt-";
 const VERB: &str = "feeder_backoff?fmt=json";
@@ -59,6 +60,11 @@ struct Attempt {
 }
 
 impl Attempt {
+    /// Named attempts use their booked run ID as the reservation identity.
+    fn named(&self) -> bool {
+        pg_worker_core::run::record::valid_run_id(&self.attempt)
+    }
+
     /// The one question every reader asks before it treats the launch as writer-free.
     fn may_run(&self) -> bool {
         !matches!(
@@ -237,11 +243,23 @@ pub(super) fn reserve(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
+    reserve_attempt(keeper, state, host, claims, end, &attempt)
+}
+
+/// Reserve this attempt against the granted Keeper epochs for its entire roster.
+fn reserve_attempt(
+    keeper: &dyn Transport,
+    state: &Path,
+    host: &str,
+    claims: &BTreeMap<String, u64>,
+    end: Option<Instant>,
+    attempt: &str,
+) -> Result<Vec<Value>, String> {
     // Saved first: a lost reply must still be recoverable after a restart.
     save(
         state,
         &Attempt {
-            attempt: attempt.clone(),
+            attempt: attempt.into(),
             members: claims.clone(),
             status: None,
             run_id: None,
@@ -250,6 +268,18 @@ pub(super) fn reserve(
             reason: String::new(),
         },
     )?;
+    request_reservation(keeper, state, host, claims, end, attempt)
+}
+
+/// Request or replay an unsent reservation using its saved identity.
+fn request_reservation(
+    keeper: &dyn Transport,
+    state: &Path,
+    host: &str,
+    claims: &BTreeMap<String, u64>,
+    end: Option<Instant>,
+    attempt: &str,
+) -> Result<Vec<Value>, String> {
     let reply = post(
         keeper,
         json!({"op":"reserve","attempt":attempt,"host":host,"members":members(claims)}),
@@ -269,7 +299,7 @@ pub(super) fn reserve(
         .filter(|rows| !rows.is_empty() && rows.iter().all(claimed))
         .cloned()
         .ok_or("keeper feeder_backoff reservation reply is incomplete")?;
-    let _ = std::fs::remove_file(path(state, &attempt));
+    let _ = std::fs::remove_file(path(state, attempt));
     Ok(refusals)
 }
 
@@ -285,7 +315,19 @@ pub(super) fn dispatch(
 ) -> io::Result<()> {
     let found = saved(state)
         .into_iter()
-        .find(|record| record.members == *claims && record.outcome.is_none());
+        .find(|record| !record.named() && record.members == *claims && record.outcome.is_none());
+    dispatch_attempt(keeper, state, found, status, end, may_own)
+}
+
+/// Take and persist the dispatch grant of the selected reservation.
+fn dispatch_attempt(
+    keeper: &dyn Transport,
+    state: &Path,
+    found: Option<Attempt>,
+    status: &str,
+    end: Option<Instant>,
+    may_own: &mut bool,
+) -> io::Result<()> {
     if found.as_ref().is_some_and(Attempt::may_run) {
         // Never asked twice: the first request keeps its status path.
         *may_own = true;
@@ -312,7 +354,7 @@ pub(super) fn dispatch(
         .map(|byte| format!("{byte:02x}"))
         .collect::<String>();
     let body = json!({"op":"dispatch","attempt":record.attempt,"status":digest,
-                      "members":members(claims)});
+                      "members":members(&record.members)});
     let reply = keeper.send(VERB, Some(body), end);
     let (answer, failure) = match reply {
         Ok(reply) if reply["dispatch"] == true => {
@@ -387,7 +429,9 @@ pub(super) fn abandon(
     end: Option<Instant>,
 ) {
     let found = saved(state).into_iter().find(|record| {
-        record.members == *claims && (record.outcome.is_none() || !record.may_run())
+        !record.named()
+            && record.members == *claims
+            && (record.outcome.is_none() || !record.may_run())
     });
     if let Some(record) = found {
         // A stored proof of failure outranks how the error reads after the launch cutoff.
@@ -406,9 +450,9 @@ pub(super) fn abandon(
 
 /// Keep the admitted run's identity with its attempt for reconciliation.
 pub(super) fn admitted(state: &Path, claims: &BTreeMap<String, u64>, run: &Value) {
-    let found = saved(state)
-        .into_iter()
-        .find(|record| record.members == *claims && record.may_run() && record.outcome.is_none());
+    let found = saved(state).into_iter().find(|record| {
+        !record.named() && record.members == *claims && record.may_run() && record.outcome.is_none()
+    });
     if let Some(mut record) = found {
         record.run_id = run["run_id"].as_str().map(str::to_owned);
         if let Err(error) = save(state, &record) {
@@ -491,6 +535,10 @@ pub(super) fn reconcile(
     for mut record in saved(state) {
         if record.outcome.is_some() {
             settle(keeper, state, &record, false, end);
+            continue;
+        }
+        // Native registration owns the outcome of a named attempt.
+        if record.named() {
             continue;
         }
         match proven_run(&record, runs) {

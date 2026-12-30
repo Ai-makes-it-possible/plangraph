@@ -78,6 +78,13 @@ The shared booking validator binds a sealed singleton card to its exact run
 and report path and requires one matching start journal entry. The validator
 is preparatory work for hand-start dispatch.
 
+The feeder takes its own lock before the native explicit-batch lock and drops
+the batch lock before spawning. Registration reauthorizes under that batch
+lock before recording native entry. An armed attempt can be replaced under
+the lock when there is no dispatch or claim evidence, and its original
+booking is archived. Native entry with uncertain evidence holds the attempt.
+Replay of a running owner requires the supervisor handoff acknowledgement.
+
 ## Activity boundaries
 
 The CLI crate exports `feeder::pick`, `admit`, `brief`, and `spawn`. The first
