@@ -835,8 +835,7 @@ A new native writer or batch-steps run gets its checkout at
 origin. A host that names work drives never falls back to the run folder or the
 temporary folder: when no drive can take the copy, the run is refused with
 `disk_low`. A host that names no work drive keeps the writer checkout in the
-run folder and the review copy in the temporary folder.
-On WSL, [work drive selection](operations/writer-work-drive-backing.md) checks both the guest mount and its backing volume.
+run folder and the review copy in the temporary folder. On WSL, [work drive selection](operations/writer-work-drive-backing.md) checks both the guest mount and its backing volume.
 
 The feeder and native starts use the same drive chooser. It applies the configured
 drive order to the eligible mounts. With no outstanding reservations, the start
