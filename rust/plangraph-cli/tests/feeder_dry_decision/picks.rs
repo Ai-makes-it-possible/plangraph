@@ -63,13 +63,7 @@ fn git(feeder: &Feeder, args: &[&str]) {
 /// Run the trial through the dry timer entry point using the regular fixture observations.
 fn trial(feeder: &Feeder) -> Command {
     let mut command = feeder.feed_command();
-    command
-        .args(["--dry-run", "--record-shadow", "--live-facts"])
-        .env("PYTHONDONTWRITEBYTECODE", "1")
-        .env(
-            "PYTHONPATH",
-            concat!(env!("CARGO_MANIFEST_DIR"), "/../../src"),
-        );
+    command.args(["--dry-run", "--record-shadow", "--live-facts"]);
     command
 }
 
@@ -78,6 +72,31 @@ fn response(command: &mut Command) -> Value {
     let output = command.output().unwrap();
     assert!(output.status.success(), "{output:?}");
     serde_json::from_slice(&output.stdout).unwrap()
+}
+
+/// A valid seal from an older trial format requires fresh selection.
+#[test]
+fn readback_rejects_an_old_trial_format() {
+    use pg_worker_core::run::chain_record_pick::{Pick, Sealed};
+
+    let feeder = trial_feeder();
+    let tick = response(&mut trial(&feeder));
+    assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
+    let path = feeder.at(STATE).join("waiting-pick");
+    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let mut pick: Pick = serde_json::from_value(saved["pick"].take()).unwrap();
+    pick.card["batch_steps"]
+        .as_object_mut()
+        .unwrap()
+        .remove("trial_format");
+    fs::write(
+        path,
+        serde_json::to_vec(&Sealed::new(chrono::Utc::now(), Ok(pick))).unwrap(),
+    )
+    .unwrap();
+    let read = response(feeder.feed_command().arg("--readback").args(FIXED_FACTS));
+    assert!(read["waiting_pick"].is_null(), "{read}");
+    assert_eq!(read["trial_reason"], "pick_reselection_required", "{read}");
 }
 
 /// The trial records the complete selection, and readback has no launch side effects.
@@ -120,7 +139,7 @@ fn trial_stores_and_shows_the_pinned_pick() {
         json!({
             "base":base.trim(), "batch_key":pick["id"], "repo":"demo/project",
             "origin":ORIGIN, "origin_urls":{"fetch":[ORIGIN],"push":[ORIGIN]},
-            "writer_cap":1,
+            "writer_cap":1, "trial_format":1,
         })
     );
     assert_eq!(

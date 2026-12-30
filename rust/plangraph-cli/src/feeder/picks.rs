@@ -24,6 +24,7 @@ mod store;
 pub(super) use store::waiting;
 
 const SINGLETON_REASON: &str = "no-related-ready-item";
+const TRIAL_FORMAT: u64 = 1;
 
 /// The ordinary tick, as already evaluated by Keeper, policy, and local admission.
 pub(super) struct Tick<'a> {
@@ -106,7 +107,7 @@ impl Draft<'_> {
         card["batch_steps"] = json!({
             "base":self.spec.commit, "batch_key":id, "repo":self.repository.path,
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
-            "writer_cap":card["writer_cap"],
+            "writer_cap":card["writer_cap"], "trial_format":TRIAL_FORMAT,
         });
         let trailer = launch_text::native_trailer(&card);
         let rules = self.rules.replace("{{writer_trailer}}", &trailer);
@@ -143,6 +144,7 @@ fn first_pick<'a>(
     decision: &'a Value,
     skipped: &mut Vec<Value>,
 ) -> Result<Draft<'a>, &'static str> {
+    checks::writer_room(decision)?;
     let end = selection_deadline();
     let inventory = Prerequisites::read(tick.snapshot).map_err(|_| "item_changed")?;
     let mut first_hold = None;
@@ -197,7 +199,7 @@ fn select<'a>(
         .as_str()
         .filter(|key| valid_item_key(key))
         .ok_or("item_changed")?;
-    let (row, item) = checks::pin_item(inventory, key)?;
+    let (row, item) = pin_item(inventory, key)?;
     let reviews = card["review_dir"]
         .as_str()
         .map(Path::new)
@@ -223,18 +225,14 @@ fn select<'a>(
         return Err("item_changed");
     }
     let (tree, spec) = spec::for_item(tick, row, &task.files, end)?;
-    checks::related_ready(tick, &task, &item, end)?;
-    let (repository, addresses) = lane_repo::checked_destination_before(
-        tick.repo,
-        "origin",
-        Some(end),
-        checks::validate_origin,
-    )
-    .map_err(|reason| match reason.as_str() {
-        "touches_secrets" => "touches_secrets",
-        "pick_origin_address_invalid" => "pick_origin_address_invalid",
-        _ => "pick_repository_unavailable",
-    })?;
+    checks::related_ready(tick, inventory, &task, &item, end)?;
+    let (repository, addresses) =
+        lane_repo::checked_destination_before(tick.repo, "origin", Some(end), validate_origin)
+            .map_err(|reason| match reason.as_str() {
+                "touches_secrets" => "touches_secrets",
+                "pick_origin_address_invalid" => "pick_origin_address_invalid",
+                _ => "pick_repository_unavailable",
+            })?;
     lane_repo::check_batch_origin(
         &repository,
         &repository.path,
@@ -274,6 +272,45 @@ fn select<'a>(
     })
 }
 
+/// Check the named item in the snapshot even if Keeper omitted it from the ready list.
+fn pin_item<'a>(
+    inventory: &Prerequisites<'a>,
+    key: &str,
+) -> Result<(&'a Value, Item), &'static str> {
+    let row = inventory.member(key).ok_or("item_changed")?;
+    if matches!(
+        row["state"].as_str(),
+        Some("claimed" | "running" | "in_review")
+    ) || row["claimed_by"]
+        .as_str()
+        .is_some_and(|name| !name.is_empty())
+    {
+        return Err("item_claimed");
+    }
+    if row["operator"] == true
+        || row["operator"] == 1
+        || row["waits_on_operator"] == true
+        || !inventory.parked(row).is_empty()
+    {
+        return Err("waits_for_owner");
+    }
+    if !matches!(row["state"].as_str(), Some("open" | "ready")) {
+        return Err("item_changed");
+    }
+    let revision = row["updated_at"]
+        .as_str()
+        .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
+        .ok_or("item_changed")?;
+    Ok((
+        row,
+        Item {
+            key: key.into(),
+            epoch: row["epoch"].as_u64().ok_or("item_changed")?,
+            revision: revision.into(),
+        },
+    ))
+}
+
 /// Resolve the explicit link through the Keeper's owner-wish register.
 fn wish(inventory: &Prerequisites<'_>, row: &Value) -> Option<String> {
     let key = row["wish"]
@@ -295,4 +332,54 @@ fn wish(inventory: &Prerequisites<'_>, row: &Value) -> Option<String> {
     };
     let refs = inventory.member("plangraph:OWNER-WISHES")?["depends_on"].as_array()?;
     (refs.iter().any(|entry| entry == &key) && inventory.member(&key).is_some()).then_some(key)
+}
+
+/// Permit Git's conventional SSH user while refusing credentials in every effective address.
+fn validate_origin(address: &str) -> Result<(), &'static str> {
+    if address.chars().any(char::is_control) {
+        return Err("pick_origin_address_invalid");
+    }
+    if Path::new(address).is_absolute()
+        || matches!(
+            address.as_bytes(),
+            [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', ..]
+        )
+    {
+        return Ok(());
+    }
+    if let Some((_, rest)) = address.split_once("://") {
+        let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
+        let authority = rest.split('/').next().unwrap_or_default();
+        let authority = if url.scheme() == "ssh" && url.username() == "git" {
+            authority.strip_prefix("git@").unwrap_or(authority)
+        } else {
+            authority
+        };
+        if authority.contains('@')
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return Err("touches_secrets");
+        }
+        if !matches!(url.scheme(), "https" | "http" | "ssh" | "git" | "file") {
+            return Err("pick_origin_address_invalid");
+        }
+    } else if let Some((authority, path)) = address
+        .split_once(':')
+        .filter(|(authority, _)| !authority.contains(['/', '\\']))
+    {
+        if authority
+            .strip_prefix("git@")
+            .unwrap_or(authority)
+            .contains('@')
+            || path.contains(['?', '#'])
+        {
+            return Err("touches_secrets");
+        }
+        if path.starts_with(':') {
+            return Err("pick_origin_address_invalid");
+        }
+    }
+    Ok(())
 }

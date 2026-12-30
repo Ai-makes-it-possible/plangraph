@@ -1,48 +1,18 @@
 //! Validate the sealed pick against Keeper and repository authority.
 
-use super::{select, selection_deadline, Item, Pick, Prerequisites, Tick, Transport};
+use super::{pin_item, select, selection_deadline, Item, Pick, Prerequisites, Tick, Transport};
 use crate::feeder::{form, selection, specs, Task};
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use serde_json::Value;
-use std::{path::Path, time::Instant};
+use std::time::Instant;
 
-/// Check the named item in the snapshot even if Keeper omitted it from the ready list.
-pub(super) fn pin_item<'a>(
-    inventory: &Prerequisites<'a>,
-    key: &str,
-) -> Result<(&'a Value, Item), &'static str> {
-    let row = inventory.member(key).ok_or("item_changed")?;
-    if matches!(
-        row["state"].as_str(),
-        Some("claimed" | "running" | "in_review")
-    ) || row["claimed_by"]
-        .as_str()
-        .is_some_and(|name| !name.is_empty())
-    {
-        return Err("item_claimed");
+/// Check the measured local occupancy against the trial's one-writer cap.
+pub(super) fn writer_room(decision: &Value) -> Result<(), &'static str> {
+    match decision["capacity"]["running_writers"].as_u64() {
+        Some(0) => Ok(()),
+        Some(_) => Err("trial_writer_cap"),
+        None => Err("trial_writer_capacity_unavailable"),
     }
-    if row["operator"] == true
-        || row["operator"] == 1
-        || row["waits_on_operator"] == true
-        || !inventory.parked(row).is_empty()
-    {
-        return Err("waits_for_owner");
-    }
-    if !matches!(row["state"].as_str(), Some("open" | "ready")) {
-        return Err("item_changed");
-    }
-    let revision = row["updated_at"]
-        .as_str()
-        .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
-        .ok_or("item_changed")?;
-    Ok((
-        row,
-        Item {
-            key: key.into(),
-            epoch: row["epoch"].as_u64().ok_or("item_changed")?,
-            revision: revision.into(),
-        },
-    ))
 }
 
 struct BoundedKeeper<'a>(&'a dyn Transport, Instant);
@@ -57,6 +27,7 @@ impl Transport for BoundedKeeper<'_> {
 /// Verify that the ordinary short-batch exception applies to the complete Keeper ready list.
 pub(super) fn related_ready(
     tick: &Tick<'_>,
+    inventory: &Prerequisites<'_>,
     task: &Task,
     item: &Item,
     end: Instant,
@@ -65,16 +36,30 @@ pub(super) fn related_ready(
     let (project, _) = item.key.split_once(':').ok_or("item_changed")?;
     let keeper = BoundedKeeper(tick.keeper, end);
     let mut ready = form::ready_for_project(&keeper, project).map_err(unavailable)?;
+    let raw_count = ready["items"].as_array().map(Vec::len);
     selection::prepare_prerequisites(&mut ready, tick.snapshot, project).map_err(unavailable)?;
     let rows = ready["items"]
         .as_array()
         .ok_or("trial_related_ready_unavailable")?;
+    if raw_count != Some(rows.len()) {
+        return Err("trial_related_ready_changed");
+    }
     if !rows.iter().any(|row| {
         row["key"] == item.key && row["epoch"] == item.epoch && row["updated_at"] == item.revision
     }) {
         return Err("item_changed");
     }
     for row in rows {
+        let prior = row["key"]
+            .as_str()
+            .and_then(|key| inventory.member(key))
+            .ok_or("trial_related_ready_changed")?;
+        if ["epoch", "updated_at", "state"]
+            .iter()
+            .any(|&field| row[field] != prior[field])
+        {
+            return Err("trial_related_ready_changed");
+        }
         selection::decode_task(row).map_err(unavailable)?;
     }
     let eligible = selection::eligible(&ready, &[]).ok_or("trial_related_ready_unavailable")?;
@@ -102,13 +87,36 @@ pub(in crate::feeder) fn rebuild(
     decision: &Value,
     pick: &Pick,
 ) -> Result<(), String> {
+    while_current(
+        pick,
+        || Utc::now().timestamp(),
+        || compare(tick, decision, pick),
+    )
+}
+
+/// Fence both ends of validation with the half-open window in the sealed record.
+fn while_current(
+    pick: &Pick,
+    now: impl Fn() -> i64,
+    validate: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let current = || {
+        (pick.made..pick.valid_until)
+            .contains(&now())
+            .then_some(())
+            .ok_or_else(|| "pick_expired".into())
+    };
+    current()?;
+    validate()?;
+    current()
+}
+
+/// Compare the named item and its proposal before producing a successful validation.
+fn compare(tick: &Tick<'_>, decision: &Value, pick: &Pick) -> Result<(), String> {
     let end = selection_deadline();
     let [item] = pick.items.as_slice() else {
         return Err("trial_roster_not_singleton".into());
     };
-    if !(pick.made..pick.valid_until).contains(&Utc::now().timestamp()) {
-        return Err("pick_expired".into());
-    }
     let inventory = Prerequisites::read(tick.snapshot)?;
     let (_, current) = pin_item(&inventory, &item.key).map_err(|reason| {
         if reason == "waits_for_owner" {
@@ -146,7 +154,8 @@ pub(in crate::feeder) fn rebuild(
                     .as_array()
                     .is_some_and(|keys| keys.iter().any(|key| key == &item.key))
         })
-        .ok_or_else(refused)?;
+        .ok_or("pick_not_proposed")?;
+    writer_room(decision)?;
     let live =
         select(tick, &inventory, proposal, end)?.pick(pick.id.clone(), pick.made, pick.valid_until);
     let changed: Vec<_> = [
@@ -165,62 +174,13 @@ pub(in crate::feeder) fn rebuild(
     Ok(())
 }
 
-/// Permit Git's conventional SSH user while refusing credentials in every effective address.
-pub(super) fn validate_origin(address: &str) -> Result<(), &'static str> {
-    if address.chars().any(char::is_control) {
-        return Err("pick_origin_address_invalid");
-    }
-    if Path::new(address).is_absolute()
-        || matches!(
-            address.as_bytes(),
-            [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', ..]
-        )
-    {
-        return Ok(());
-    }
-    if let Some((_, rest)) = address.split_once("://") {
-        let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
-        let authority = rest.split('/').next().unwrap_or_default();
-        let authority = if url.scheme() == "ssh" && url.username() == "git" {
-            authority.strip_prefix("git@").unwrap_or(authority)
-        } else {
-            authority
-        };
-        if authority.contains('@')
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("touches_secrets");
-        }
-        if !matches!(url.scheme(), "https" | "http" | "ssh" | "git" | "file") {
-            return Err("pick_origin_address_invalid");
-        }
-    } else if let Some((authority, path)) = address
-        .split_once(':')
-        .filter(|(authority, _)| !authority.contains(['/', '\\']))
-    {
-        if authority
-            .strip_prefix("git@")
-            .unwrap_or(authority)
-            .contains('@')
-            || path.contains(['?', '#'])
-        {
-            return Err("touches_secrets");
-        }
-        if path.starts_with(':') {
-            return Err("pick_origin_address_invalid");
-        }
-    }
-    Ok(())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::feeder::{Env, Policy};
     use pg_worker_core::run::chain_record_pick::Spec;
     use serde_json::json;
+    use std::path::Path;
 
     struct NoReads;
 
@@ -256,20 +216,28 @@ mod tests {
             brief: String::new(),
         };
         let ready = json!({"items":[]});
-        let decision = json!({"decision":"idle","reason":"no_eligible_item"});
-        for (edits, reason) in [
-            (json!({"state":"claimed"}), "item_claimed"),
-            (json!({"epoch":11}), "item_epoch_changed"),
+        for (edits, would_spawn, reason) in [
+            (json!({"state":"claimed"}), false, "item_claimed"),
+            (json!({"epoch":11}), false, "item_epoch_changed"),
             (
                 json!({"updated_at":"2026-01-01T00:00:01Z"}),
+                false,
                 "item_revision_changed",
             ),
             (
                 json!({"prerequisites_reviewed":true,"prerequisites":[{"kind":"owner_data","input_id":"fixture","owner":"fixture","resolution":null}]}),
+                false,
                 "prerequisites: prerequisite_unresolved",
             ),
-            (json!({}), "no_eligible_item"),
+            (json!({}), false, "no_eligible_item"),
+            (json!({}), true, "pick_not_proposed"),
         ] {
+            let decision = if would_spawn {
+                json!({"decision":"would_spawn","reason":"eligible",
+                       "would_start":[{"item_key":"demo:OTHER"}]})
+            } else {
+                json!({"decision":"idle","reason":"no_eligible_item"})
+            };
             let mut item = json!({"key":key,"state":"open","epoch":10,"updated_at":revision});
             item.as_object_mut()
                 .unwrap()
@@ -286,5 +254,18 @@ mod tests {
             };
             assert_eq!(rebuild(&tick, &decision, &pick).unwrap_err(), reason);
         }
+        let clock = std::cell::Cell::new(now);
+        assert_eq!(
+            while_current(
+                &pick,
+                || clock.get(),
+                || {
+                    clock.set(pick.valid_until);
+                    Ok(())
+                }
+            )
+            .unwrap_err(),
+            "pick_expired"
+        );
     }
 }

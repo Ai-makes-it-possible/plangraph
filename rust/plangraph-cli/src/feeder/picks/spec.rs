@@ -4,9 +4,8 @@ use super::super::specs;
 use super::Tick;
 use crate::spec::prerequisite_git::{Inventory, Source};
 use pg_worker_core::run::chain_record_pick::{content_digest, Spec};
-use pyo3::{prelude::*, types::PyList};
 use serde_json::{json, Value};
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::LazyLock, time::Instant};
 
 /// Require the Keeper card and pin the complete packet to the locally landed revision.
 pub(super) fn for_item(
@@ -42,6 +41,7 @@ pub(super) fn for_item(
     let commit = source.tip().map_err(|_| "spec_not_on_main")?;
     let tree = Inventory::read(tick.repo, &commit, end).map_err(|_| "spec_not_on_main")?;
     let spec = pin(tick.repo, &tree, commit, row, files, tags)?;
+    check_paths(files, end)?;
     Ok((tree, spec))
 }
 
@@ -78,22 +78,7 @@ fn pin(
         }
     }
     let parsed = pg_worker_core::test_postgres::parse_card(&card).map_err(|_| "item_changed")?;
-    let headings = spec
-        .lines()
-        .map(|line| {
-            let spaces = line.len() - line.trim_start_matches(' ').len();
-            if spaces <= 3 {
-                &line[spaces..]
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>()
-        .join("\n");
-    if specs::has_open_question(&headings)
-        || specs::has_open_question(&with_setext_headings(&headings))
-        || specs::open_approvals(&parsed)
-    {
+    if specs::has_open_question(&question_blocks(&spec)) || specs::open_approvals(&parsed) {
         return Err("waits_for_owner");
     }
     if specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")? != files {
@@ -115,7 +100,6 @@ fn pin(
     for tag in tags {
         check_risk(tag.ok_or("item_risk_unreadable")?)?;
     }
-    check_paths(repo, tree, files)?;
     let digest = content_digest(json!({(path.clone()):spec, (card_path):card,
         (format!("docs/specs/{stem}.tree.tsv")):tsv}));
     Ok(Spec {
@@ -131,24 +115,69 @@ fn matches_landed(path: &Path, landed: &str) -> bool {
         && std::fs::read_to_string(path).is_ok_and(|content| content == landed)
 }
 
-/// Feed Setext headings through the feeder's existing question and answer rules.
-fn with_setext_headings(spec: &str) -> String {
-    let mut lines = spec.lines().peekable();
-    let mut normalized = String::with_capacity(spec.len());
-    while let Some(line) = lines.next() {
-        if !line.is_empty() && !line.starts_with([' ', '\t', '#', '>', '`', '~']) {
-            if let Some(marker) = lines.peek().map(|line| line.trim_end()).filter(|marker| {
-                marker.starts_with(['-', '='])
-                    && marker.bytes().all(|byte| byte == marker.as_bytes()[0])
-            }) {
-                normalized.push_str(if marker.starts_with('=') { "# " } else { "## " });
-                lines.next();
-            }
+/// Normalize block headings once while keeping fenced and indented code out of heading recognition.
+fn question_blocks(spec: &str) -> String {
+    let mut output = String::with_capacity(spec.len());
+    let mut paragraph = Vec::new();
+    let mut fence = None;
+    let flush = |output: &mut String, paragraph: &mut Vec<&str>| {
+        for line in paragraph.drain(..) {
+            output.push_str(line);
+            output.push('\n');
         }
-        normalized.push_str(line);
-        normalized.push('\n');
+    };
+    for raw in spec.lines().chain([""]) {
+        let line = raw.trim_start_matches(' ');
+        let indented = raw.len() - line.len() >= 4 || line.starts_with('\t');
+        let marker = line.as_bytes().first().copied();
+        let width = marker
+            .filter(|&byte| matches!(byte, b'`' | b'~' | b'=' | b'-'))
+            .map_or(0, |byte| {
+                line.bytes().take_while(|&next| next == byte).count()
+            });
+        let rest = &line[width..];
+        if let Some((delimiter, minimum)) = fence {
+            if !indented && marker == delimiter && width >= minimum && rest.trim().is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if !indented
+            && width >= 3
+            && matches!(marker, Some(b'`' | b'~'))
+            && (marker == Some(b'~') || !rest.contains('`'))
+        {
+            flush(&mut output, &mut paragraph);
+            output.push_str("code block\n");
+            fence = Some((marker, width));
+        } else if !indented
+            && !paragraph.is_empty()
+            && matches!(marker, Some(b'=' | b'-'))
+            && rest.trim().is_empty()
+        {
+            output.push_str(if marker == Some(b'=') { "# " } else { "## " });
+            output.push_str(&paragraph.join(" "));
+            output.push('\n');
+            paragraph.clear();
+        } else if indented
+            || line.is_empty()
+            || line.starts_with(['#', '>'])
+            || ["- ", "+ ", "* "]
+                .iter()
+                .any(|&prefix| line.starts_with(prefix))
+        {
+            flush(&mut output, &mut paragraph);
+            output.push_str(if indented && !line.trim().is_empty() {
+                "code block"
+            } else {
+                line
+            });
+            output.push('\n');
+        } else {
+            paragraph.push(line);
+        }
     }
-    normalized
+    output
 }
 
 /// Hold the owner-sensitive categories the trial may never take automatically.
@@ -163,75 +192,57 @@ fn check_risk(tag: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Apply the planner's shared path policy plus the trial's extra access and operations boundaries.
-fn check_paths(repo: &Path, tree: &Inventory, files: &[String]) -> Result<(), &'static str> {
-    let checkout = repo.join("src");
-    let local = checkout.join("plangraph").is_dir();
-    if local {
-        for relative in [
-            "src/plangraph/routing_support/risk.py",
-            "src/plangraph/config/improve_protected_paths.json",
-        ] {
-            let landed = tree
-                .file(Path::new(relative))
-                .map_err(|_| "pick_risk_classifier_unavailable")?;
-            if !matches_landed(&repo.join(relative), &landed) {
-                return Err("pick_risk_classifier_unavailable");
-            }
+static PATH_HOLDS: LazyLock<Option<regex::RegexSet>> = LazyLock::new(|| {
+    let mut rules: Vec<String> = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../src/plangraph/config/improve_protected_paths.json"
+    )))
+    .ok()?;
+    rules.extend(
+        [
+            r"(?:^|/)src/plangraph/keeper/",
+            r"(?:^|/)keeper[^/]*/(?:api|server|service)[^/]*$",
+            r"(?:^|/)[^/]*gateway[^/]*(?:/|\.[a-z]+$)",
+            r"(?:^|/)(?:deployment|deploy|deployments)/[^/]+$",
+            r"(?:^|/)setup/[^/]+\.(?:sh|ps1|py|toml|ya?ml)$",
+            r"(?:^|/)rust/plangraph-cli/src/setup_artifact[^/]*\.rs$",
+            r"(?:^|/)(?:sandbox|privileged)[^/]*\.(?:py|rs|sh)$",
+            r"(?:^|/)rust/(?:pg-jail/src/[^/]+|pg-spawnd/src/native_writer_sandbox[^/]*|worker-core/src/host_readiness[^/]*)\.rs$",
+            r"(?:^|/)keeper/(?:[^/]+/)*(?:schema(?:\.[^./]*)?|engine[^/]*)$",
+            r"(?:^|/)schema/(?:[^/]+/)*[^/]+\.sql$",
+            r"(?:^|/)\.github/workflows/",
+            r"(?:^|/)(?:(?:setup|bootstrap)(?:\.[^./]*)?|install[^/]*\.(?:ps1|sh))$",
+            r"\.(?:service|socket|timer|target|mount|automount|path|slice|scope|swap)$",
+        ]
+        .map(str::to_owned),
+    );
+    regex::RegexSet::new(rules).ok()
+});
+
+/// Check the complete filename, including extensions, against the trial's owner boundaries.
+fn check_paths(files: &[String], end: Instant) -> Result<(), &'static str> {
+    for file in files {
+        let spelling = file.trim().replace('\\', "/");
+        let path = super::super::scope::normalized(&spelling)
+            .ok_or("item_risk_unreadable")?
+            .to_lowercase();
+        for token in path.split(|c: char| !c.is_ascii_alphanumeric()) {
+            check_risk(match token {
+                "token" | "tokens" | "credential" | "crypto" => "secrets",
+                "security" | "policy" => "auth",
+                "deploy" | "live" | "systemd" | "migrations" => "live-step",
+                _ => token,
+            })?;
         }
-    }
-    let (tags, high_risk) = Python::attach(|py| -> PyResult<_> {
-        let sys = py.import("sys")?;
-        let paths = sys.getattr("path")?.cast_into::<PyList>()?;
-        if local {
-            paths.insert(0, checkout.to_string_lossy().as_ref())?;
+        let rules = PATH_HOLDS
+            .as_ref()
+            .ok_or("pick_risk_classifier_unavailable")?;
+        if rules.is_match(&path) {
+            return Err("waits_for_owner");
         }
-        let bytecode = sys.getattr("dont_write_bytecode")?;
-        sys.setattr("dont_write_bytecode", true)?;
-        let classified = (|| -> PyResult<_> {
-            let policy = py.import("plangraph.routing_support.risk")?;
-            let tags = policy
-                .call_method1("propose_risk_tags", (files.to_vec(),))?
-                .extract::<Vec<String>>()?;
-            let high = policy.getattr("is_high_risk_path")?;
-            for file in files {
-                if high.call1((file,))?.extract::<bool>()? {
-                    return Ok((tags, true));
-                }
-            }
-            Ok((tags, false))
-        })();
-        sys.setattr("dont_write_bytecode", bytecode)?;
-        if local {
-            paths.del_item(0)?;
+        if Instant::now() >= end {
+            return Err("tick_budget");
         }
-        classified
-    })
-    .map_err(|_| "pick_risk_classifier_unavailable")?;
-    for tag in &tags {
-        check_risk(tag)?;
-    }
-    for path in files {
-        for token in path
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-        {
-            if matches!(
-                token,
-                "authz"
-                    | "access"
-                    | "network"
-                    | "firewall"
-                    | "permission"
-                    | "permissions"
-                    | "sudoers"
-            ) {
-                check_risk(token)?;
-            }
-        }
-    }
-    if high_risk {
-        return Err("waits_for_owner");
     }
     Ok(())
 }
