@@ -179,6 +179,7 @@ The native supervisor samples CPU under the drive reservation lock before choosi
 publishing the start. A CPU refusal leaves the drive cursors and checkout directories in place.
 It carries the launch's status path so a feeder tick can settle a queue continuation as capacity
 and return the start budget.
+Native writers also check [backing space](operations/writer-work-drive-backing.md) before choosing a configured work drive.
 
 Before a tick that may start a writer counts the places, it asks `pg-spawnd reconcile-supervisors`
 for each record that says `running` and has no end, as the listing did: a run whose supervisor has
