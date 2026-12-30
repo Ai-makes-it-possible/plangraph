@@ -3,6 +3,9 @@ use pg_worker_core::run::chain_record::{self, Admission, Common, Item, Receipt};
 use serde_json::Map;
 use std::{fs, process::Command};
 
+#[path = "review_tests.rs"]
+mod review;
+
 const OWNER: &str = "fixture-owner";
 const OTHER: &str = "fixture-other";
 const RUN: &str = "run-fixture";
@@ -59,7 +62,11 @@ fn record_path(state: &Path, run: &str) -> PathBuf {
 
 /// Publish a synthetic admitted origin through the ordinary registration storage helper.
 fn register(state: &Path, host: &str, run: &str, generation: u64) {
-    let mut origin = record(host, run, generation);
+    register_origin(state, run, record(host, run, generation));
+}
+
+/// Save the admitted origin without assuming that the native receipt has a generation.
+fn register_origin(state: &Path, run: &str, mut origin: Value) {
     origin["origin_receipt"] = json!(true);
     let path = record_path(state, run);
     crate::records::save_initial_receipt(state, path.parent().unwrap(), &origin, QUERY_BUDGET)
@@ -72,19 +79,53 @@ fn poll(
     sources: &[(&str, &Path)],
     mut observe: impl FnMut(&BTreeMap<String, u64>),
 ) -> View {
+    poll_with_settlement(
+        state,
+        sources,
+        |cursors, _| {
+            observe(cursors);
+            Ok(())
+        },
+        |_, _| {},
+    )
+}
+
+/// Inject transport outcomes without replacing collection, settlement or journal reads.
+fn poll_with_settlement(
+    state: &Path,
+    sources: &[(&str, &Path)],
+    mut before_query: impl FnMut(&BTreeMap<String, u64>, Duration) -> Result<(), String>,
+    settle: impl FnOnce(&View, Duration),
+) -> View {
     let directory = state.join("run-lifecycle");
     ensure_private_dir(&directory).unwrap();
     let _guard = lock(&directory).unwrap().unwrap();
-    collect_with_query(state, &directory, QUERY_BUDGET, true, |cursors, _| {
-        observe(cursors);
-        Ok(sources
-            .iter()
-            .map(|(host, source)| {
-                let cursor = cursors.get(*host).copied().unwrap_or_default();
-                ((*host).into(), lifecycle::page(source, cursor).unwrap())
-            })
-            .collect::<Map<_, _>>())
-    })
+    collect_with_query(
+        state,
+        &directory,
+        QUERY_BUDGET,
+        true,
+        settle,
+        |cursors, budget| {
+            before_query(cursors, budget)?;
+            Ok(sources
+                .iter()
+                .map(|(host, source)| {
+                    let cursor = cursors.get(*host).copied().unwrap_or_default();
+                    ((*host).into(), lifecycle::page(source, cursor).unwrap())
+                })
+                .collect::<Map<_, _>>())
+        },
+    )
+}
+
+/// Publish enough journal entries to exercise the second page without chain steps.
+fn fill_history(state: &Path, host: &str) {
+    let run = "run-filler";
+    let path = record_path(state, run);
+    for generation in 1..=100 {
+        lifecycle::publish(state, &path, &record(host, run, generation)).unwrap();
+    }
 }
 
 #[test]
@@ -230,11 +271,7 @@ fn replay_window_is_bounded_and_reaches_later_registrations() {
     let controller = tempfile::tempdir().unwrap();
     let state = controller.path();
     publish_owner(owner.path(), OWNER, RUN, 1);
-    let filler = "run-filler";
-    let path = record_path(owner.path(), filler);
-    for generation in 1..=100 {
-        lifecycle::publish(owner.path(), &path, &record(OWNER, filler, generation)).unwrap();
-    }
+    fill_history(owner.path(), OWNER);
     let later = "run-later";
     let expected = publish_owner(owner.path(), OWNER, later, 1);
     let sources = [(OWNER, owner.path())];

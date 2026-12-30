@@ -5,7 +5,7 @@ use pg_worker_core::run::{
     chain_record, lifecycle, record::run_dir, review_signal::is_origin_copy,
 };
 use serde_json::Value;
-use std::{collections::BTreeSet, io, path::Path};
+use std::{collections::BTreeSet, io, path::Path, time::Instant};
 
 /// Check a historical writer row against newer observations before trusting its chain.
 fn superseded(row: &Value, run: &str, owner: &Owner, forward: &[Value]) -> bool {
@@ -36,7 +36,7 @@ pub(super) fn import_row(
     host: &str,
     row: &Value,
     observed: (&Owner, &[Value]),
-    replay: bool,
+    replay: Option<Instant>,
 ) -> Result<bool, String> {
     let Some(files) = row["chain"].as_object().filter(|files| !files.is_empty()) else {
         return Ok(false);
@@ -48,7 +48,7 @@ pub(super) fn import_row(
         return Ok(false);
     };
     let controller = is_origin_copy(row);
-    if replay && controller {
+    if replay.is_some() && controller {
         return Ok(false);
     }
     let stale = !controller && superseded(row, run, observed.0, observed.1);
@@ -81,18 +81,21 @@ pub(super) fn import_row(
                 && !stale
                 && same_generation(row, local)
                 && !older(row, local)
-                && (!replay || same_replay_binding(row, local))
+                && (replay.is_none() || same_replay_binding(row, local))
                 && owner_label(local, &BTreeSet::from([host.into()])).is_some()
         };
         if authorised {
             for (file, data) in files {
+                if replay.is_some_and(|deadline| Instant::now() >= deadline) {
+                    return Err(io::Error::other("chain replay budget elapsed"));
+                }
                 chain_record::import(state, run, host, file, data, controller)
                     .map_err(|error| io::Error::other(format!("{file}: {error}")))?;
             }
         }
         Ok(())
     };
-    if replay {
+    if replay.is_some() {
         // Registration and round changes publish under the journal lock.
         lifecycle::try_inspect(state, &path, import).map(|_| ())
     } else {

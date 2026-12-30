@@ -26,6 +26,8 @@ struct Projection {
     snapshot: Snapshot,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     chain_replay: Replay,
+    #[serde(default)]
+    replay_initialized: bool,
 }
 
 /// One finite sweep per host; missed rows become the starting point of the next sweep.
@@ -77,12 +79,13 @@ impl Projection {
     }
 }
 
-/// Publish forward progress and replay positions together, at most one replay query per poll.
+/// Publish forward pages and settle receipts before spending a separate budget on replay.
 pub(super) fn collect_with_query(
     state: &Path,
     directory: &Path,
     budget: Duration,
     daemon: bool,
+    settle: impl FnOnce(&View, Duration),
     mut query: impl FnMut(&Cursors, Duration) -> Result<Pages, String>,
 ) -> View {
     let path = directory.join(if daemon {
@@ -97,10 +100,19 @@ pub(super) fn collect_with_query(
         projection.chain_replay.clear();
         projection.snapshot.imports_tracked = true;
     }
+    if daemon && !projection.replay_initialized {
+        // Earlier daemons advanced past missing origins without recording a replay position.
+        for (host, owner) in &projection.snapshot.hosts {
+            if owner.cursor > 0 {
+                projection.chain_replay.insert(host.clone(), Window::new(1));
+            }
+        }
+        projection.replay_initialized = true;
+    }
+    let deferred: BTreeSet<_> = projection.chain_replay.keys().cloned().collect();
     let started = Instant::now();
     let mut rejected = BTreeSet::new();
     let mut changed = false;
-    let mut first_query = true;
     loop {
         let remaining = budget.saturating_sub(started.elapsed());
         if remaining.is_zero() {
@@ -108,26 +120,15 @@ pub(super) fn collect_with_query(
         }
         let snapshot = &mut projection.snapshot;
         let replay = &mut projection.chain_replay;
-        let cursors: Cursors = snapshot
-            .hosts
-            .iter()
-            .map(|(host, owner)| (host.clone(), owner.cursor))
-            .collect();
-        let more = match query(&cursors, remaining) {
+        let more = match query(&cursors(snapshot), remaining) {
             Ok(output) => {
                 snapshot.error = None;
-                let remaining = budget.saturating_sub(started.elapsed());
-                let recovery = if first_query && !remaining.is_zero() {
-                    query_replay(&mut query, &cursors, replay, &output, remaining)
-                } else {
-                    Pages::new()
-                };
                 let (pending, advanced) = apply_pages(
                     state,
                     snapshot,
                     &output,
                     &mut rejected,
-                    daemon.then_some((replay, &recovery)),
+                    daemon.then_some(replay),
                 );
                 changed |= advanced;
                 pending
@@ -146,7 +147,6 @@ pub(super) fn collect_with_query(
                 false
             }
         };
-        first_query = false;
         if let Err(error) = publish(directory, &path, &projection) {
             let detail = format!("owner projection could not be saved: {error}");
             eprintln!("owner projection alarm: {detail}");
@@ -157,7 +157,36 @@ pub(super) fn collect_with_query(
             break;
         }
     }
-    View::from_snapshot(projection.snapshot)
+    let view = View::from_snapshot(projection.snapshot);
+    settle(&view, budget.saturating_sub(started.elapsed()));
+    if view.snapshot.error.is_none()
+        && !deferred.is_empty()
+        && !budget.is_zero()
+        && replay_history(
+            state,
+            &view,
+            &mut projection.chain_replay,
+            &deferred,
+            budget / 3,
+            &mut query,
+        )
+    {
+        projection.snapshot = view.snapshot;
+        if let Err(error) = publish(directory, &path, &projection) {
+            eprintln!("owner projection alarm: replay position could not be saved: {error}");
+        }
+        return View::from_snapshot(projection.snapshot);
+    }
+    view
+}
+
+/// Build the trusted transport's request from the forward watermarks.
+fn cursors(snapshot: &Snapshot) -> Cursors {
+    snapshot
+        .hosts
+        .iter()
+        .map(|(host, owner)| (host.clone(), owner.cursor))
+        .collect()
 }
 
 /// Commit the replay positions in the same projection file as the forward cursors.
@@ -170,46 +199,98 @@ fn publish(directory: &Path, path: &Path, projection: &Projection) -> io::Result
     atomic_write_private(path, &serde_json::to_vec(projection)?)
 }
 
-/// Ask the same trusted route for one historical page per eligible host.
-fn query_replay(
-    query: &mut impl FnMut(&Cursors, Duration) -> Result<Pages, String>,
-    cursors: &Cursors,
-    replay: &Replay,
-    forward: &Pages,
+/// Replay bounded history after the ordinary poll and settlement have finished.
+fn replay_history(
+    state: &Path,
+    view: &View,
+    replay: &mut Replay,
+    deferred: &BTreeSet<String>,
     budget: Duration,
-) -> Pages {
-    let mut request = cursors.clone();
-    let mut eligible = BTreeSet::new();
-    for (host, window) in replay {
-        if forward
-            .get(host)
-            .is_some_and(|page| page["next_cursor"].is_u64())
-            && request.get_mut(host).is_some_and(|cursor| {
-                let through = window.through.unwrap_or(*cursor);
-                if window.cursor < through && through <= *cursor {
-                    *cursor = window.cursor;
-                    true
-                } else {
-                    false
-                }
-            })
-        {
-            eligible.insert(host.as_str());
+    query: &mut impl FnMut(&Cursors, Duration) -> Result<Pages, String>,
+) -> bool {
+    let deadline = Instant::now() + budget;
+    let forward = cursors(&view.snapshot);
+    let mut request = forward.clone();
+    for host in deferred.intersection(&view.current) {
+        if let Some(window) = replay.get(host) {
+            let cursor = request.get_mut(host).expect("current host has a cursor");
+            if window.cursor < window.through.unwrap_or(*cursor) {
+                *cursor = window.cursor;
+            }
         }
     }
-    if eligible.is_empty() {
-        return Pages::new();
+    if request == forward {
+        return false;
     }
-    match query(&request, budget) {
-        Ok(mut pages) => {
-            pages.retain(|host, _| eligible.contains(host.as_str()));
-            pages
-        }
+    let mut pages = match query(&request, budget) {
+        Ok(pages) => pages,
         Err(error) => {
             eprintln!("owner projection alarm: chain replay query: {error}");
-            Pages::new()
+            return false;
         }
-    }
+    };
+    pages.retain(|host, _| request.get(host) != forward.get(host));
+    // The owner reads current files even on old rows. Require the watermark at
+    // that read to match the forward view, using a later query for partial pages.
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let confirmation = if !remaining.is_zero() && pages.values().any(|page| page["more"] == true) {
+        query(&forward, remaining).unwrap_or_default()
+    } else {
+        Pages::new()
+    };
+    let mut progress = false;
+    replay.retain(|host, window| {
+        let Some(page) = pages.get(host) else {
+            return true;
+        };
+        let owner = &view.snapshot.hosts[host];
+        let check = Owner {
+            cursor: window.cursor,
+            ..Owner::default()
+        };
+        let Some((rows, next, more)) = check.checked_page(page) else {
+            return true;
+        };
+        let unchanged = if more {
+            next < owner.cursor
+                && confirmation.get(host).is_some_and(|page| {
+                    owner
+                        .checked_page(page)
+                        .is_some_and(|(rows, _, more)| rows.is_empty() && !more)
+                })
+        } else {
+            next == owner.cursor
+        };
+        if !unchanged {
+            return true;
+        }
+        let through = *window.through.get_or_insert(owner.cursor);
+        for row in rows.iter().take_while(|row| sequence(row) <= through) {
+            if Instant::now() >= deadline {
+                break;
+            }
+            let seq = sequence(row);
+            match import_row(state, host, row, (owner, &[]), Some(deadline)) {
+                Ok(true) => window.remember(seq),
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("owner projection alarm: {host} chain replay: {error}");
+                    window.remember(seq);
+                }
+            }
+            window.cursor = seq;
+            progress = true;
+        }
+        if window.cursor < through {
+            true
+        } else if let Some(seq) = window.missed {
+            *window = Window::new(seq);
+            true
+        } else {
+            false
+        }
+    });
+    progress
 }
 
 /// Track each host's imports and freshness independently of other hosts.
@@ -218,13 +299,13 @@ fn apply_pages(
     snapshot: &mut Snapshot,
     hosts: &Pages,
     rejected: &mut BTreeSet<String>,
-    mut recovery: Option<(&mut Replay, &Pages)>,
+    mut replay: Option<&mut Replay>,
 ) -> (bool, bool) {
     let now = chrono::Utc::now().timestamp();
     let mut more = false;
     let mut changed = false;
     snapshot.hosts.retain(|host, _| hosts.contains_key(host));
-    if let Some((replay, _)) = &mut recovery {
+    if let Some(replay) = &mut replay {
         replay.retain(|host, _| hosts.contains_key(host));
     }
     for (host, page) in hosts.iter().filter(|(host, _)| valid_label(host)) {
@@ -235,22 +316,15 @@ fn apply_pages(
         let Some((rows, _, _)) = owner.checked_page(page) else {
             owner.current_at = None;
             rejected.insert(host.clone());
-            if recovery.is_some() {
+            if replay.is_some() {
                 eprintln!(
                     "owner projection alarm: {host} did not return a contiguous lifecycle page"
                 );
             }
             continue;
         };
-        if let Some((replay, pages)) = &mut recovery {
-            match apply_chain(
-                state,
-                host,
-                owner,
-                rows,
-                replay.get(host).copied(),
-                pages.get(host),
-            ) {
+        if let Some(replay) = &mut replay {
+            match apply_chain(state, host, owner, rows, replay.get(host).copied()) {
                 Ok(Some(window)) => {
                     replay.insert(host.clone(), window);
                 }
@@ -286,32 +360,9 @@ fn apply_chain(
     owner: &Owner,
     rows: &[Value],
     mut replay: Option<Window>,
-    historical: Option<&Value>,
 ) -> Result<Option<Window>, String> {
-    if let Some((window, page)) = replay.as_mut().zip(historical) {
-        let check = Owner {
-            cursor: window.cursor,
-            ..Owner::default()
-        };
-        if let Some((history, next, _)) = check.checked_page(page) {
-            let through = window.through.unwrap_or(owner.cursor);
-            for row in history.iter().take_while(|row| sequence(row) <= through) {
-                if import_row(state, host, row, (owner, rows), true)? {
-                    window.remember(sequence(row));
-                }
-            }
-            if next < through {
-                window.cursor = next;
-                window.through = Some(through);
-            } else if let Some(seq) = window.missed {
-                *window = Window::new(seq);
-            } else {
-                replay = None;
-            }
-        }
-    }
     for row in rows {
-        if import_row(state, host, row, (owner, rows), false)? {
+        if import_row(state, host, row, (owner, rows), None)? {
             let seq = sequence(row);
             let window = replay.get_or_insert_with(|| Window::new(seq));
             if window.through.is_some_and(|through| seq > through) {
@@ -341,6 +392,6 @@ pub(super) fn apply(
         snapshot,
         hosts,
         rejected,
-        daemon.then_some((&mut Replay::new(), &Pages::new())),
+        daemon.then_some(&mut Replay::new()),
     )
 }

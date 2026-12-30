@@ -73,13 +73,12 @@ impl Poller {
             };
             while !stopping.load(Ordering::Acquire) {
                 let started = Instant::now();
-                let view = collect(&state, &directory, QUERY_BUDGET, true);
-                let local_open = settle_mirrors(
-                    &state,
-                    &view,
-                    QUERY_BUDGET.saturating_sub(started.elapsed()),
-                );
-                thread::park_timeout(poll_interval(local_open, &view));
+                let mut local_open = false;
+                let view = collect(&state, &directory, QUERY_BUDGET, true, |view, budget| {
+                    local_open = settle_mirrors(&state, view, budget);
+                });
+                let extra = started.elapsed().saturating_sub(QUERY_BUDGET);
+                thread::park_timeout(poll_interval(local_open, &view).saturating_sub(extra));
             }
         });
         POLL_THREADS
@@ -145,7 +144,7 @@ impl View {
         };
         if !budget.is_zero() {
             match lock(&directory) {
-                Ok(Some(_guard)) => return collect(state, &directory, budget, false),
+                Ok(Some(_guard)) => return collect(state, &directory, budget, false, |_, _| {}),
                 Ok(None) => {}
                 Err(error) => {
                     return Self::from_snapshot(Snapshot {
@@ -216,10 +215,21 @@ fn load(path: &Path) -> Snapshot {
 }
 
 /// Pull adapter pages through the shared daemon and standalone collection path.
-fn collect(state: &Path, directory: &Path, budget: Duration, daemon: bool) -> View {
-    collect_with_query(state, directory, budget, daemon, |cursors, remaining| {
-        query(state, cursors, remaining)
-    })
+fn collect(
+    state: &Path,
+    directory: &Path,
+    budget: Duration,
+    daemon: bool,
+    settle: impl FnOnce(&View, Duration),
+) -> View {
+    collect_with_query(
+        state,
+        directory,
+        budget,
+        daemon,
+        settle,
+        |cursors, remaining| query(state, cursors, remaining),
+    )
 }
 
 /// Settle local copies and check whether any local record still needs polling.
