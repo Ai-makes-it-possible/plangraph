@@ -10,7 +10,7 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-use turn_result::{turn_result, Failure};
+use turn_result::{turn_result_at, Failure};
 
 #[path = "native_writer_turn_retry.rs"]
 pub(super) mod retry;
@@ -128,6 +128,10 @@ pub(super) fn execute_bound(
     prompt: &str,
     named: Option<NamedTurn<'_>>,
 ) -> Result<String, String> {
+    #[cfg(all(test, unix))]
+    if let Some(fixture) = tests::NAMED_FIXTURE.get() {
+        return tests::execute_fixture(host, session, prompt, named, fixture);
+    }
     execute_transport(
         host,
         session,
@@ -135,20 +139,12 @@ pub(super) fn execute_bound(
         || host.free()?.require(2),
         preflight,
         named,
+        |host, codex, session, directory| host.writer_command(codex, session, directory),
     )
 }
 
-/// Preflight a turn before launching it and check the disk floor while the child runs.
 #[cfg(test)]
-pub(super) fn execute_with_disk_guard(
-    host: &Host,
-    session: Option<&str>,
-    prompt: &str,
-    disk_guard: impl Fn() -> Result<(), String>,
-    probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
-) -> Result<String, String> {
-    execute_transport(host, session, prompt, disk_guard, probe, None)
-}
+pub(super) use tests::execute_with_disk_guard;
 
 fn execute_transport(
     host: &Host,
@@ -157,6 +153,7 @@ fn execute_transport(
     disk_guard: impl Fn() -> Result<(), String>,
     probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
     named: Option<NamedTurn<'_>>,
+    command_for: fn(&Host, &Path, Option<&str>, &Path) -> Result<Command, String>,
 ) -> Result<String, String> {
     let directory = host
         .record_path
@@ -164,7 +161,7 @@ fn execute_transport(
         .ok_or("record directory missing")?;
     let retry = named
         .map(|scope| {
-            Retry::open(
+            Retry::read(
                 directory,
                 &host.run_id,
                 scope.recover,
@@ -207,9 +204,7 @@ fn execute_transport(
             })
         })
         .transpose()?;
-    if retry.is_none() {
-        clear_hook_refusals(host)?;
-    }
+    clear_hook_refusals(host)?;
     #[cfg(test)]
     if let Some(argv) = stand_in {
         return super::test_seam::run_turn_stand_in(host, &argv, session);
@@ -217,13 +212,14 @@ fn execute_transport(
     // The caller PATH recorded at admission selects Codex for every launch and resume.
     let codex = crate::native_writer_tool::resolve(host.tool_path.as_ref(), &host.cwd)?;
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
-    let mut command = host.writer_command(&codex, session, directory)?;
+    let mut command = command_for(host, &codex, session, directory)?;
     let pin = host.cargo_build()?;
-    let mut capture = retry
-        .as_ref()
-        .map(|(_, retry)| {
-            retry.verify_capture_scope(&command, &host.cwd)?;
-            retry.capture()
+    let mut capture = None;
+    let retry = retry
+        .map(|(scope, retry)| {
+            let lock = retry.lock(&command, &host.cwd)?;
+            capture = Some(retry.capture()?);
+            Ok::<_, String>((scope, retry, lock))
         })
         .transpose()?;
     probe(host, &codex, &command)?;
@@ -264,17 +260,18 @@ fn execute_transport(
         }
     }
     pin.revalidate().map_err(|e| e.to_string())?;
-    let reservation = retry
-        .map(|(scope, retry)| {
-            let reservation = retry.arm(&mut *scope.verify)?;
-            clear_hook_refusals(host)?;
-            Ok::<_, String>((scope.verify, reservation))
-        })
-        .transpose()?;
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let result = (|| -> Result<String, Failure> {
+    let guarded = retry.is_some();
+    let mut child = None;
+    let launch = || {
+        let reservation = retry
+            .map(|(scope, retry, lock)| {
+                let reservation = retry.arm(lock, &mut *scope.verify)?;
+                Ok::<_, String>((scope.verify, reservation))
+            })
+            .transpose()?;
+        let process = child.insert(command.spawn().map_err(|e| e.to_string())?);
         let status = loop {
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            if let Some(status) = process.try_wait().map_err(|e| e.to_string())? {
                 break status;
             }
             disk_guard()?;
@@ -283,19 +280,26 @@ fn execute_transport(
             }
             std::thread::sleep(Duration::from_secs(1));
         };
-        if let Some(capture) = capture.as_mut() {
-            return turn_result(
-                capture.reader().map_err(|e| e.to_string())?,
-                status,
-                session,
-            );
-        }
-        let mut log = fs::File::open(&log_path).map_err(|e| e.to_string())?;
-        log.seek(SeekFrom::Start(log_start))
-            .map_err(|e| e.to_string())?;
-        turn_result(BufReader::new(log), status, session)
-    })();
-    if result.is_err() {
+        let result = if let Some(capture) = capture.as_mut() {
+            capture.mirror(&mut log).map_err(|e| e.to_string())?;
+            capture.result(status, session)
+        } else {
+            let mut log = fs::File::open(&log_path).map_err(|e| e.to_string())?;
+            log.seek(SeekFrom::Start(log_start))
+                .map_err(|e| e.to_string())?;
+            turn_result_at(BufReader::new(log), status, session, None::<fn(u64) -> i64>)
+        };
+        Ok((reservation, result))
+    };
+    let outcome = if guarded {
+        crate::gitconfig_guard::turn::guard(&host.cwd, launch)
+    } else {
+        launch()
+    };
+    if let Some(child) = child
+        .as_mut()
+        .filter(|_| !matches!(outcome, Ok((_, Ok(_)))))
+    {
         #[cfg(unix)]
         unsafe {
             libc::killpg(child.id() as i32, libc::SIGKILL);
@@ -303,8 +307,16 @@ fn execute_transport(
         let _ = child.kill();
         let _ = child.wait();
     }
-    if let Some(mut capture) = capture {
-        capture.mirror(&mut log).map_err(|e| e.to_string())?;
+    let (reservation, result) =
+        outcome.map_err(|error| match capture.take().map(retry::Capture::retain) {
+            Some(Ok(path)) => format!(
+                "{error}; private writer output retained at {}",
+                path.display()
+            ),
+            Some(Err(retain)) => format!("{error}; sync retained writer output: {retain}"),
+            None => error,
+        })?;
+    if let Some(capture) = capture {
         if let (
             Some((verify, reservation)),
             Err(Failure::Quota {
@@ -321,7 +333,7 @@ fn execute_transport(
             }
         }
     }
-    result.map_err(|failure| failure.to_string())
+    result.map_err(Failure::reason)
 }
 
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
@@ -383,118 +395,6 @@ mod retry_tests;
 #[path = "native_writer_turn_state_tests.rs"]
 mod retry_state_tests;
 
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn batch_fix_writer_preflight_also_fences_legacy_and_resumed_turns() {
-        for session in [None, Some("fixture")] {
-            let dir = tempfile::tempdir().unwrap();
-            let (mut host, _, _) = fixture_host(&dir);
-            let run = host.record_path.parent().unwrap();
-            fs::create_dir(run).unwrap();
-            fs::write(
-                &host.record_path,
-                json!({"cargo_build": pg_worker_core::cargo_build_target::Placement::legacy(dir.path().join("target"))})
-                    .to_string(),
-            ).unwrap();
-            pg_worker_core::executable_test_support::write_private_executable(
-                dir.path().join("codex"),
-                "#!/bin/sh\necho launched\nexit 17\n",
-            );
-            host.tool_path = std::env::join_paths(
-                std::iter::once(dir.path().to_path_buf())
-                    .chain(std::env::split_paths(&host.tool_path)),
-            )
-            .unwrap()
-            .into_string()
-            .unwrap();
-            let error = execute_with_disk_guard(
-                &host,
-                session,
-                "fixture",
-                || Ok(()),
-                |_, _, _| Err("preflight_approval: fixture".into()),
-            )
-            .unwrap_err();
-            assert_eq!(error, "preflight_approval: fixture");
-            assert!(!fs::read_to_string(run.join("native.log"))
-                .unwrap()
-                .contains("launched"));
-        }
-    }
-    use crate::native_writer_host::sandbox_tests::fixture_host;
-    use serde_json::json;
-
-    #[test]
-    fn native_preflight_rejects_interactive_approval_before_launching() {
-        let dir = tempfile::tempdir().unwrap();
-        let (host, _, _) = fixture_host(&dir);
-        fs::write(
-            dir.path().join("config.toml"),
-            "approval_policy = \"on-request\"\n",
-        )
-        .unwrap();
-        let mut writer = Command::new("fixture-no-model");
-        writer.env("CODEX_HOME", dir.path());
-        let refusal = preflight(&host, Path::new("fixture-no-model"), &writer).unwrap_err();
-        assert!(refusal.starts_with("preflight_approval:"), "{refusal}");
-    }
-
-    /// The sandbox process sees an existing leased target, or the turn stops before launching.
-    #[test]
-    fn native_turn_creates_cargo_target_before_starting_codex() {
-        use pg_worker_core::cargo_build_target::Placement;
-
-        for blocked in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let (mut host, _, _) = fixture_host(&dir);
-            let run = host.record_path.parent().unwrap();
-            fs::create_dir(run).unwrap();
-            let parent = dir.path().join("admitted");
-            let target = parent.join("target");
-            if blocked {
-                fs::write(&parent, "").unwrap();
-            } else {
-                fs::create_dir(&parent).unwrap();
-            }
-            fs::write(
-                &host.record_path,
-                json!({"cargo_build": Placement::legacy(target.clone())}).to_string(),
-            )
-            .unwrap();
-            pg_worker_core::executable_test_support::write_executable(
-                dir.path().join("codex"),
-                "#!/bin/sh\necho launched\n[ -d \"$CARGO_TARGET_DIR\" ] || exit 9\nprintf '%s\\n' '{\"type\":\"thread.started\",\"thread_id\":\"fixture\"}' '{\"type\":\"turn.completed\"}'\n",
-            );
-            pg_worker_core::executable_test_support::write_executable(
-                dir.path().join("df"),
-                "#!/bin/sh\necho 'fixture 10485760 0 10485760 0% /'\n",
-            );
-            host.tool_path = std::env::join_paths(
-                std::iter::once(dir.path().to_path_buf())
-                    .chain(std::env::split_paths(&host.tool_path)),
-            )
-            .unwrap()
-            .into_string()
-            .unwrap();
-            let result = execute_with_disk_guard(
-                &host,
-                None,
-                "fixture",
-                || host.free()?.require(2),
-                |_, _, _| Ok(()),
-            );
-            if blocked {
-                let error = result.unwrap_err();
-                assert_eq!(error.lines().count(), 1, "{error}");
-                assert!(!fs::read_to_string(run.join("native.log"))
-                    .unwrap()
-                    .contains("launched"));
-            } else {
-                assert_eq!(result.as_deref(), Ok("fixture"), "{result:?}");
-            }
-        }
-    }
-}
+#[cfg(test)]
+#[path = "native_writer_turn_transport_tests.rs"]
+mod tests;

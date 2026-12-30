@@ -1,9 +1,10 @@
 //! Interpret the events emitted by one Codex process.
 use super::retry::valid_session;
 use crate::native_writer::quota::{self, Limit};
+use chrono::{Datelike, Local};
 use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use serde_json::Value;
-use std::{fmt, io::BufRead, process::ExitStatus};
+use std::{io::BufRead, process::ExitStatus};
 
 #[derive(Debug)]
 pub(super) struct Interruption {
@@ -26,31 +27,59 @@ impl From<String> for Failure {
     }
 }
 
-impl fmt::Display for Failure {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Failure {
+    pub(super) fn reason(self) -> String {
         match self {
-            Self::Other(reason) => formatter.write_str(reason),
-            Self::Quota { limit, .. } => formatter.write_str(&limit.error()),
+            Self::Other(reason) => reason,
+            Self::Quota { limit, .. } => limit.error(),
         }
     }
 }
 
 fn provider_limit(message: &str) -> bool {
+    let message = message.trim();
     let message = message.strip_prefix("ERROR: ").unwrap_or(message);
     message.starts_with("You've hit your usage limit.")
         || message.starts_with("You’ve hit your usage limit.")
 }
 
-fn quota_event(line: &str, message: &Value) -> Option<Limit> {
-    message.as_str().filter(|message| provider_limit(message))?;
-    quota::from_log_line(line)
+fn quota_event(message: &Value) -> Option<Limit> {
+    quota::classify(message.as_str().filter(|message| provider_limit(message))?)
+}
+
+fn reset_at(limit: &Limit, observed: i64) -> Option<i64> {
+    let (stamp, epoch) = quota::wall_clock_reset(&limit.line, observed as f64)?;
+    if !limit.line.trim_end_matches('.').ends_with(stamp) {
+        return None;
+    }
+    let local = chrono::DateTime::from_timestamp(observed, 0)?.with_timezone(&Local);
+    let epoch = epoch.or_else(|| {
+        let (date, clock) = stamp.split_at(stamp[..stamp.find(':')?].rfind(' ')?);
+        if local.month() != 12
+            || !date.to_ascii_lowercase().starts_with("jan")
+            || date.split_whitespace().count() != 2
+        {
+            return None;
+        }
+        let with_year = format!("try again at {date} {}{clock}", local.year() + 1);
+        quota::wall_clock_reset(&with_year, observed as f64)?.1
+    })?;
+    let reset = chrono::DateTime::from_timestamp(epoch, 0)?.with_timezone(&Local);
+    (epoch > observed
+        && reset
+            .naive_local()
+            .and_local_timezone(Local)
+            .single()
+            .is_some())
+    .then_some(epoch)
 }
 
 /// Only a canonical terminal failure on a started, identified turn can authorize retry.
-pub(super) fn turn_result(
-    log: impl BufRead,
+pub(super) fn turn_result_at(
+    mut log: impl BufRead,
     status: ExitStatus,
     session: Option<&str>,
+    observed: Option<impl Fn(u64) -> i64>,
 ) -> Result<String, Failure> {
     let mut completed = false;
     let mut started = false;
@@ -59,12 +88,25 @@ pub(super) fn turn_result(
     let mut working_shell = false;
     let mut sandbox_error = None;
     let mut quota = None;
+    let mut terminal_at = None;
     let mut thread_id = session.map(str::to_owned);
-    for line in log.lines() {
-        let line = line.map_err(|error| error.to_string())?;
+    let mut offset = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let bytes = log
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?;
+        if bytes == 0 {
+            break;
+        }
+        offset += bytes as u64;
         let Ok(event) = serde_json::from_str::<Value>(&line) else {
             if let Some(error) = bwrap_start_failure(&line) {
                 sandbox_error = Some(sandbox_unavailable(error));
+            }
+            if provider_limit(&line) && quota.is_none() {
+                quota = quota::from_log_line(&line);
             }
             continue;
         };
@@ -92,16 +134,23 @@ pub(super) fn turn_result(
             Some("turn.started") => {
                 ambiguous |= started || failed || completed;
                 started = true;
-                quota = None;
             }
             Some("turn.completed") => completed = true,
             Some("turn.failed") => {
                 ambiguous |= failed || completed;
                 failed = true;
-                quota = quota_event(&line, &event["error"]["message"]);
+                if let Some(limit) = quota_event(&event["error"]["message"]) {
+                    quota = Some(limit);
+                    terminal_at = observed.as_ref().map(|observe| {
+                        event["timestamp"]
+                            .as_str()
+                            .and_then(|stamp| chrono::DateTime::parse_from_rfc3339(stamp).ok())
+                            .map_or_else(|| observe(offset), |stamp| stamp.timestamp())
+                    });
+                }
             }
-            Some("error") if !started && !failed => {
-                quota = quota_event(&line, &event["message"]);
+            Some("error") if quota.is_none() => {
+                quota = quota_event(&event["message"]);
             }
             _ => {}
         }
@@ -109,33 +158,22 @@ pub(super) fn turn_result(
     if let Some(error) = sandbox_error.filter(|_| !working_shell) {
         return Err(error.into());
     }
-    if !status.success() {
-        if let Some(limit) = quota.filter(|_| !completed && !ambiguous && status.code().is_some()) {
-            let interruption = thread_id
-                .filter(|id| started && failed && valid_session(id))
-                .zip(limit.reset_epoch.filter(|_| {
-                    limit
-                        .reset
-                        .as_deref()
-                        .is_some_and(|stamp| limit.line.trim_end_matches('.').ends_with(stamp))
-                }))
-                .filter(|(_, retry_at)| {
-                    chrono::DateTime::from_timestamp(*retry_at, 0).is_some_and(|time| {
-                        time > chrono::Utc::now()
-                            && time
-                                .with_timezone(&chrono::Local)
-                                .naive_local()
-                                .and_local_timezone(chrono::Local)
-                                .single()
-                                .is_some()
-                    })
-                })
-                .map(|(session, retry_at)| Interruption { session, retry_at });
-            return Err(Failure::Quota {
-                limit,
-                interruption,
-            });
+    let eligible =
+        observed.is_none() || (!ambiguous && !status.success() && status.code().is_some());
+    if let Some(mut limit) = quota.filter(|_| !completed && eligible) {
+        let interruption = thread_id
+            .filter(|id| started && failed && valid_session(id))
+            .zip(terminal_at.and_then(|at| reset_at(&limit, at)))
+            .map(|(session, retry_at)| Interruption { session, retry_at });
+        if let Some(stop) = &interruption {
+            limit.reset_epoch = Some(stop.retry_at);
         }
+        return Err(Failure::Quota {
+            limit,
+            interruption,
+        });
+    }
+    if !status.success() {
         return Err(format!("codex failed: {status}").into());
     }
     if !completed || failed {

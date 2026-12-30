@@ -1,4 +1,4 @@
-use super::{retry::*, turn_result::*};
+use super::{retry::*, retry_tests::turn_result, turn_result::*};
 use serde_json::json;
 use std::{fs, io::Write, os::unix::process::ExitStatusExt, path::Path, process::ExitStatus};
 
@@ -6,6 +6,27 @@ const RUN: &str = "run-fixture";
 const SESSION: &str = "01234567-89ab-4cde-8f01-0123456789ab";
 const OTHER_SESSION: &str = "98765432-10ab-4cde-8f01-0123456789ab";
 const PROVIDER: &str = "You've hit your usage limit. Try again at Jan 1st, 2099 8:24 PM.";
+
+struct FixtureRetry(Retry, pg_worker_core::lockfile::LockGuard);
+impl FixtureRetry {
+    fn open(run: &Path, id: &str, recover: bool, now: i64) -> Result<Self, String> {
+        let retry = Retry::read(run, id, recover, now)?;
+        let mut command = std::process::Command::new("fixture");
+        command.arg("sandbox_workspace_write.writable_roots=[]");
+        let lock = retry.lock(&command, run)?;
+        Ok(Self(retry, lock))
+    }
+    fn arm(self, verify: impl FnOnce() -> Result<Binding, String>) -> Result<Armed, String> {
+        self.0.arm(self.1, verify)
+    }
+}
+
+impl std::ops::Deref for FixtureRetry {
+    type Target = Retry;
+    fn deref(&self) -> &Retry {
+        &self.0
+    }
+}
 
 fn log(session: &str, message: &str) -> String {
     format!(
@@ -71,7 +92,51 @@ fn native_writer_turn_retry_requires_a_proven_incomplete_turn() {
     }
 }
 
-fn binding() -> Binding {
+#[test]
+fn native_writer_reset_uses_the_report_time_across_midnight_and_new_year() {
+    use chrono::{Local, TimeZone};
+    let before = Local
+        .with_ymd_and_hms(2025, 12, 31, 23, 55, 0)
+        .single()
+        .unwrap();
+    let reset = Local
+        .with_ymd_and_hms(2026, 1, 1, 0, 5, 0)
+        .single()
+        .unwrap();
+    for stamp in ["12:05 AM", "Jan 1st, 12:05 AM"] {
+        let output = log(
+            SESSION,
+            &format!("You've hit your usage limit. Try again at {stamp}."),
+        );
+        let result = turn_result_at(
+            output.as_bytes(),
+            ExitStatus::from_raw(256),
+            None,
+            Some(|_| before.timestamp()),
+        );
+        let Err(Failure::Quota {
+            interruption: Some(stop),
+            ..
+        }) = result
+        else {
+            panic!("{result:?}");
+        };
+        assert_eq!(stop.retry_at, reset.timestamp());
+    }
+}
+
+#[test]
+fn native_writer_rejects_a_writable_retry_root_before_opening_the_lock() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let run = seed(dir.path());
+    let retry = Retry::read(&run, RUN, false, 1).unwrap();
+    let mut command = std::process::Command::new("fixture");
+    command.arg("sandbox_workspace_write.writable_roots=[]");
+    assert!(retry.lock(&command, dir.path()).is_err());
+    assert!(!dir.path().join("writer-retries").exists());
+}
+
+pub(super) fn binding() -> Binding {
     Binding {
         write: WriteIdentity {
             run_id: RUN.into(),
@@ -85,8 +150,8 @@ fn binding() -> Binding {
 }
 
 fn seed(root: &Path) -> std::path::PathBuf {
-    let run = root.join(RUN);
-    fs::create_dir(&run).unwrap();
+    let run = root.join("runs").join(RUN);
+    fs::create_dir_all(&run).unwrap();
     fs::write(run.join("record.json"), "existing run checkpoint").unwrap();
     fs::write(run.join("worktree.patch"), "partial work").unwrap();
     run
@@ -94,7 +159,7 @@ fn seed(root: &Path) -> std::path::PathBuf {
 
 #[test]
 fn native_writer_turn_retry_ignores_quota_text_planted_in_the_run_log() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
     let mut public = fs::OpenOptions::new()
         .create_new(true)
@@ -102,7 +167,7 @@ fn native_writer_turn_retry_ignores_quota_text_planted_in_the_run_log() {
         .open(run.join("native.log"))
         .unwrap();
     public.write_all(log(SESSION, PROVIDER).as_bytes()).unwrap();
-    let retry = Retry::open(&run, RUN, false, 1).unwrap();
+    let retry = FixtureRetry::open(&run, RUN, false, 1).unwrap();
     let mut capture = retry.capture().unwrap();
     let ordinary = log(SESSION, "fixture refusal");
     capture
@@ -112,7 +177,7 @@ fn native_writer_turn_retry_ignores_quota_text_planted_in_the_run_log() {
         .unwrap();
     capture.mirror(&mut public).unwrap();
     assert!(matches!(
-        turn_result(capture.reader().unwrap(), ExitStatus::from_raw(256), None),
+        capture.result(ExitStatus::from_raw(256), None),
         Err(Failure::Other(_))
     ));
     assert!(fs::read_to_string(run.join("native.log"))
@@ -131,7 +196,7 @@ fn park(run: &Path) -> (Binding, i64) {
         panic!("expected a parkable interruption");
     };
     let before = binding();
-    let retry = Retry::open(run, RUN, false, stop.retry_at - 1).unwrap();
+    let retry = FixtureRetry::open(run, RUN, false, stop.retry_at - 1).unwrap();
     let capture = retry.capture().unwrap();
     capture
         .writer()
@@ -149,15 +214,18 @@ fn park(run: &Path) -> (Binding, i64) {
 
 #[test]
 fn native_writer_turn_retry_survives_restart_and_leaves_work_in_place() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
-    let state = dir.path().join(format!("{RUN}.writer-turn-v1.json"));
+    let state = dir
+        .path()
+        .join("writer-retries")
+        .join(format!("{RUN}.writer-turn-v1.json"));
     let parked = fs::read(&state).unwrap();
-    assert!(Retry::open(&run, RUN, true, reset - 1).is_err());
-    assert!(Retry::open(&run, RUN, false, reset).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, reset - 1).is_err());
+    assert!(FixtureRetry::open(&run, RUN, false, reset).is_err());
     assert_eq!(fs::read(&state).unwrap(), parked);
-    let recovery = Retry::open(&run, RUN, true, reset).unwrap();
+    let recovery = FixtureRetry::open(&run, RUN, true, reset).unwrap();
     assert_eq!(recovery.session(), Some(SESSION));
     let capture = recovery.capture().unwrap();
     let reserved = recovery.arm(|| Ok(binding)).unwrap();
@@ -169,8 +237,8 @@ fn native_writer_turn_retry_survives_restart_and_leaves_work_in_place() {
             capture
         )
         .unwrap());
-    assert!(Retry::open(&run, RUN, true, reset + 10).is_err());
-    assert!(Retry::open(&run, RUN, false, reset + 10).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, reset + 10).is_err());
+    assert!(FixtureRetry::open(&run, RUN, false, reset + 10).is_err());
     assert_eq!(
         fs::read_to_string(run.join("record.json")).unwrap(),
         "existing run checkpoint"
@@ -191,14 +259,14 @@ fn native_writer_turn_retry_survives_restart_and_leaves_work_in_place() {
 
 #[test]
 fn native_writer_turn_retry_two_contenders_cannot_both_launch() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
     let barrier = std::sync::Barrier::new(2);
     std::thread::scope(|scope| {
         let try_launch = || {
             barrier.wait();
-            Retry::open(&run, RUN, true, reset)
+            FixtureRetry::open(&run, RUN, true, reset)
                 .and_then(|retry| retry.arm(|| Ok(binding.clone())))
                 .is_ok()
         };
@@ -212,16 +280,16 @@ fn native_writer_turn_retry_two_contenders_cannot_both_launch() {
             1
         );
     });
-    assert!(Retry::open(&run, RUN, true, reset + 1).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, reset + 1).is_err());
 }
 
 #[test]
 fn native_writer_turn_retry_refuses_stale_missing_or_changed_inputs() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
     for reason in ["original claim is missing", "original claim is stale"] {
-        assert!(Retry::open(&run, RUN, true, reset)
+        assert!(FixtureRetry::open(&run, RUN, true, reset)
             .unwrap()
             .arm(|| Err(reason.into()))
             .is_err());
@@ -236,12 +304,12 @@ fn native_writer_turn_retry_refuses_stale_missing_or_changed_inputs() {
     for field in fields {
         let mut changed = binding.clone();
         *field(&mut changed) = "a".repeat(64);
-        assert!(Retry::open(&run, RUN, true, reset)
+        assert!(FixtureRetry::open(&run, RUN, true, reset)
             .unwrap()
             .arm(|| Ok(changed))
             .is_err());
     }
-    assert!(Retry::open(&run, RUN, true, reset)
+    assert!(FixtureRetry::open(&run, RUN, true, reset)
         .unwrap()
         .arm(|| Ok(binding))
         .is_ok());
@@ -249,28 +317,33 @@ fn native_writer_turn_retry_refuses_stale_missing_or_changed_inputs() {
 
 #[test]
 fn native_writer_turn_retry_refuses_uncertain_or_invalid_state() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
-    assert!(Retry::open(&run, RUN, true, 10).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, 10).is_err());
     drop(
-        Retry::open(&run, RUN, false, 10)
+        FixtureRetry::open(&run, RUN, false, 10)
             .unwrap()
             .arm(|| Ok(binding()))
             .unwrap(),
     );
-    assert!(Retry::open(&run, RUN, false, 10).is_err());
-    assert!(Retry::open(&run, RUN, true, 10).is_err());
-    let state = dir.path().join(format!("{RUN}.writer-turn-v1.json"));
+    assert!(FixtureRetry::open(&run, RUN, false, 10).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, 10).is_err());
+    let state = dir
+        .path()
+        .join("writer-retries")
+        .join(format!("{RUN}.writer-turn-v1.json"));
     fs::write(&state, "bad record").unwrap();
-    assert!(Retry::open(&run, RUN, false, 10).is_err());
-    assert!(Retry::open(&run, RUN, true, 10).is_err());
-    let dir = tempfile::tempdir().unwrap();
+    assert!(FixtureRetry::open(&run, RUN, false, 10).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, 10).is_err());
+    let dir = tempfile::tempdir_in(".").unwrap();
     let run = seed(dir.path());
     let (_, reset) = park(&run);
     fs::write(
-        dir.path().join(format!("{RUN}.writer-turn-v1.log")),
+        dir.path()
+            .join("writer-retries")
+            .join(format!("{RUN}.writer-turn-v1.log")),
         "short",
     )
     .unwrap();
-    assert!(Retry::open(&run, RUN, true, reset).is_err());
+    assert!(FixtureRetry::open(&run, RUN, true, reset).is_err());
 }

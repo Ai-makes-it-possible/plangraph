@@ -2,14 +2,18 @@
 use pg_spawnd::record_file::{open_record, read_bytes, ReadError};
 use pg_worker_core::{
     lockfile::{self, LockGuard},
-    run::{record::valid_run_id, record_io::atomic_write_private},
+    run::{
+        record::valid_run_id,
+        record_io::{atomic_write_private_in_existing_dir, ensure_private_dir},
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs::File,
     io::{self, BufReader, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, ExitStatus},
+    time::Duration,
 };
 
 /// The named batch supplies these from its live claim and immutable write inputs.
@@ -112,23 +116,50 @@ enum State {
 
 fn save(path: &Path, state: &State) -> Result<(), String> {
     let bytes = serde_json::to_vec(state).map_err(|err| err.to_string())?;
-    atomic_write_private(path, &bytes).map_err(|err| format!("save writer retry: {err}"))
+    atomic_write_private_in_existing_dir(path, &bytes)
+        .and_then(|()| sync_parent(path))
+        .map_err(|err| format!("save writer retry: {err}"))
 }
 
-fn state_parent<'a>(directory: &'a Path, run_id: &str) -> Result<&'a Path, String> {
-    let parent = directory.parent().ok_or("writer has no run state root")?;
+fn sync_parent(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        File::open(
+            path.parent()
+                .ok_or_else(|| io::Error::other("missing retry parent"))?,
+        )?
+        .sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "durable writer retry requires directory sync",
+        ))
+    }
+}
+
+fn state_parent(directory: &Path, run_id: &str) -> Result<PathBuf, String> {
+    let parent = directory
+        .parent()
+        .filter(|parent| parent.ends_with("runs"))
+        .and_then(Path::parent)
+        .ok_or("writer has no run state root")?;
     if !valid_run_id(run_id) || directory.file_name().and_then(|part| part.to_str()) != Some(run_id)
     {
         return Err("writer retry requires the owning named run directory".into());
     }
-    // The child can write its own run directory. Keep launch authority in its parent.
-    Ok(parent)
+    Ok(parent
+        .canonicalize()
+        .map_err(|error| error.to_string())?
+        .join("writer-retries"))
 }
 
 pub(super) struct Retry {
     path: PathBuf,
     run_id: String,
-    _lock: LockGuard,
+    snapshot: Option<Vec<u8>>,
     parked: Option<Park>,
 }
 
@@ -136,6 +167,7 @@ pub(super) struct Retry {
 pub(super) struct Capture {
     file: tempfile::NamedTempFile,
     mirrored: u64,
+    observations: Vec<(u64, i64)>,
 }
 
 impl Capture {
@@ -146,20 +178,48 @@ impl Capture {
     pub(super) fn mirror(&mut self, log: &mut File) -> io::Result<()> {
         let source = self.file.as_file_mut();
         source.seek(SeekFrom::Start(self.mirrored))?;
-        let available = source.metadata()?.len().saturating_sub(self.mirrored);
-        self.mirrored += io::copy(&mut source.take(available), log)?;
+        let meta = source.metadata()?;
+        let available = meta.len().saturating_sub(self.mirrored);
+        if available != 0 {
+            self.observations.push((
+                meta.len(),
+                chrono::DateTime::<chrono::Utc>::from(meta.modified()?).timestamp(),
+            ));
+            self.mirrored += io::copy(&mut source.take(available), log)?;
+        }
         Ok(())
     }
 
-    pub(super) fn reader(&mut self) -> io::Result<BufReader<&mut File>> {
-        self.file.as_file_mut().rewind()?;
-        Ok(BufReader::new(self.file.as_file_mut()))
+    pub(super) fn result(
+        &mut self,
+        status: ExitStatus,
+        session: Option<&str>,
+    ) -> Result<String, super::turn_result::Failure> {
+        let file = self.file.as_file_mut();
+        file.rewind().map_err(|error| error.to_string())?;
+        let observed = |offset| {
+            self.observations[self.observations.partition_point(|(end, _)| *end < offset)].1
+        };
+        super::turn_result::turn_result_at(
+            BufReader::new(file.take(self.mirrored)),
+            status,
+            session,
+            Some(observed),
+        )
+    }
+
+    pub(super) fn retain(self) -> Result<PathBuf, String> {
+        let (file, path) = self.file.keep().map_err(|error| error.to_string())?;
+        file.sync_all()
+            .and_then(|()| sync_parent(&path))
+            .map_err(|error| error.to_string())?;
+        Ok(path)
     }
 }
 
 impl Retry {
-    /// Load the reservation under its lock. An absent or uncertain reservation cannot be recovered.
-    pub(super) fn open(
+    /// Read the session before preparing its command. Recheck these bytes under the launch lock.
+    pub(super) fn read(
         directory: &Path,
         run_id: &str,
         recover: bool,
@@ -167,11 +227,8 @@ impl Retry {
     ) -> Result<Self, String> {
         let parent = state_parent(directory, run_id)?;
         let path = parent.join(format!("{run_id}.writer-turn-v1.json"));
-        let lock = lockfile::try_lock(&parent.join(format!("{run_id}.writer-turn-v1.lock")))
-            .map_err(|err| format!("writer retry lock: {err}"))?
-            .ok_or("writer retry is already owned")?;
-        let parked = match read_bytes(&path) {
-            Err(ReadError::Missing) if !recover => None,
+        let (snapshot, parked) = match read_bytes(&path) {
+            Err(ReadError::Missing) if !recover => (None, None),
             Err(ReadError::Missing) => return Err("no parked writer turn to recover".into()),
             Err(ReadError::Invalid) => return Err("invalid writer retry state".into()),
             Ok(bytes) => {
@@ -187,7 +244,7 @@ impl Retry {
                         if log.len() != park.log_bytes {
                             return Err("parked writer log length changed".into());
                         }
-                        Some(park)
+                        (Some(bytes), Some(park))
                     }
                     State::Reserved { .. } | State::Spent(_) => {
                         return Err("writer launch reserved; reconcile the existing turn".into());
@@ -198,7 +255,7 @@ impl Retry {
         Ok(Self {
             path,
             run_id: run_id.into(),
-            _lock: lock,
+            snapshot,
             parked,
         })
     }
@@ -208,9 +265,13 @@ impl Retry {
     }
 
     /// Refuse configurations where the writer can edit its own continuation authority.
-    pub(super) fn verify_capture_scope(&self, command: &Command, cwd: &Path) -> Result<(), String> {
+    pub(super) fn lock(&self, command: &Command, cwd: &Path) -> Result<LockGuard, String> {
         let parent = self.path.parent().ok_or("writer has no run state root")?;
-        let parent = parent.canonicalize().map_err(|error| error.to_string())?;
+        match parent.symlink_metadata() {
+            Ok(meta) if meta.is_dir() => (),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            _ => return Err("named writer retry directory is invalid".into()),
+        }
         let setting = command
             .get_args()
             .find_map(|arg| {
@@ -234,7 +295,16 @@ impl Retry {
                 _ => {}
             }
         }
-        Ok(())
+        ensure_private_dir(parent)
+            .and_then(|()| sync_parent(parent))
+            .map_err(|err| err.to_string())?;
+        let lock = lockfile::lock_private(&self.path.with_extension("lock"), Duration::ZERO)
+            .map_err(|err| format!("writer retry lock: {err}"))?;
+        let current = read_bytes(&self.path);
+        if current.as_deref() != self.snapshot.as_deref().ok_or(&ReadError::Missing) {
+            return Err("writer retry state changed while preparing the command".into());
+        }
+        Ok(lock)
     }
 
     pub(super) fn capture(&self) -> Result<Capture, String> {
@@ -243,12 +313,17 @@ impl Retry {
             .prefix(&format!("{}.writer-turn-", self.run_id))
             .tempfile_in(parent)
             .map_err(|err| format!("capture named writer turn: {err}"))?;
-        Ok(Capture { file, mirrored: 0 })
+        Ok(Capture {
+            file,
+            mirrored: 0,
+            observations: Vec::new(),
+        })
     }
 
     /// Consume launch authority before spawning. A lost reply cannot buy a second turn.
     pub(super) fn arm(
         self,
+        lock: LockGuard,
         verify: impl FnOnce() -> Result<Binding, String>,
     ) -> Result<Armed, String> {
         let current = verify()?;
@@ -270,7 +345,7 @@ impl Retry {
         save(&self.path, &state)?;
         Ok(Armed {
             path: self.path,
-            _lock: self._lock,
+            _lock: lock,
             original,
         })
     }

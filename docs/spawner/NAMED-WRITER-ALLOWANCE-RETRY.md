@@ -14,16 +14,17 @@ or after the recorded reset in the same session. The transport durably spends
 the single recovery before launching it. A crash after either reservation leaves
 the run for reconciliation and keeps its work and evidence intact.
 
-The retry record and original interruption stream live beside the named run
-directory, outside the child's writable roots. The run's ordinary log still
-receives the turn output.
+The host stores retry records and private streams in `writer-retries`, beside
+`runs` and outside the child's writable roots. A Git config guard must pass
+before a turn can park. If mirroring to the run log fails, the host retains
+the private stream for reconciliation. Named retry requires a host with
+supported directory sync.
 
 ## Batch runner handoff
 
 The coordinator needs to wire the named transport at
 `native_batch_steps_actions.rs::Actions::write` through the existing turn
-bookkeeping in `native_writer_timing.rs::execute_one_turn` and the Git config
-guard in `native_writer_host.rs::Host::execute`. Pass a `NamedTurn` to
+bookkeeping in `native_writer_timing.rs::execute_one_turn`. Pass a `NamedTurn` to
 `native_writer_session.rs::execute_bound`. Supply a trusted verifier for the
 original ordered selection and claim, the exact saved write checkpoint, and a
 worktree snapshot that covers HEAD, the index, and the contents and types of
