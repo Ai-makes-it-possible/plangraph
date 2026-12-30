@@ -101,6 +101,12 @@ pub(super) fn pin(
     })
 }
 
+struct QuestionListItem {
+    indent: usize,
+    marker: char,
+    shallowest_heading: Option<usize>,
+}
+
 /// Normalize the landed packet's headings for the shared open-question policy.
 fn question_blocks(spec: &str) -> String {
     static ITEM: LazyLock<regex::Regex> =
@@ -108,9 +114,8 @@ fn question_blocks(spec: &str) -> String {
     static BREAK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$").unwrap()
     });
-    static BLOCK: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:>|#{1,6}(?:[ \t]|$)|~{3,}|`{3,}[^`]*$)").unwrap()
-    });
+    static BLOCK: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^(?:>|#{1,6}(?:[ \t]|$)|~{3,}|`{3,}[^`]*$)").unwrap());
     // A URI or email autolink can start a paragraph and have text after it.
     static AUTOLINK: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(concat!(
@@ -124,10 +129,12 @@ fn question_blocks(spec: &str) -> String {
     let mut output = String::with_capacity(spec.len());
     let mut paragraph: Option<(usize, bool)> = None;
     let mut fence = None;
-    let mut lists: Vec<(usize, char)> = Vec::new();
+    let mut lists: Vec<QuestionListItem> = Vec::new();
     let mut trust_fences = true;
+    let mut previous_blank = false;
     for raw in spec.lines() {
         let (mut column, mut line) = block_indent(raw, 0);
+        let after_blank = std::mem::replace(&mut previous_blank, line.is_empty());
         if let Some((delimiter, minimum, container)) = fence {
             if line.is_empty() || column >= container {
                 let rest = line.trim_start_matches(delimiter);
@@ -138,12 +145,12 @@ fn question_blocks(spec: &str) -> String {
             }
             fence = None; // A nonblank outdent ends the list's fence before this line.
         }
-        let remaining = lists.partition_point(|&(indent, _)| column >= indent);
+        let remaining = lists.partition_point(|item| column >= item.indent);
         if !line.is_empty() && remaining < lists.len() {
-            let parent = lists[..remaining].last().map_or(0, |&(indent, _)| indent);
+            let parent = lists[..remaining].last().map_or(0, |item| item.indent);
             let item_interrupts = ITEM.find(line).is_some_and(|item| {
                 let marker = item.as_str().trim_end();
-                marker.ends_with(lists[remaining].1)
+                marker.ends_with(lists[remaining].marker)
                     || list_interrupts_paragraph(marker, &line[item.end()..])
             });
             let block_interrupts = BLOCK.is_match(line)
@@ -159,10 +166,21 @@ fn question_blocks(spec: &str) -> String {
                 output.push('\n');
                 continue;
             }
+            // Close only headings in the departing items, at a depth that
+            // leaves an enclosing question section open.
+            if let Some(depth) = lists[remaining..]
+                .iter()
+                .filter_map(|item| item.shallowest_heading)
+                .min()
+                .filter(|_| after_blank && trust_fences)
+            {
+                output.push_str(&"#".repeat(depth));
+                output.push('\n');
+            }
             lists.truncate(remaining);
             paragraph = None;
         }
-        let mut container = lists.last().map_or(0, |&(indent, _)| indent);
+        let mut container = lists.last().map_or(0, |item| item.indent);
         while column < container + 4 && !BREAK.is_match(line) {
             let Some(item) = ITEM.find(line) else { break };
             let marker = item.as_str().trim_end();
@@ -177,7 +195,11 @@ fn question_blocks(spec: &str) -> String {
             } else {
                 next
             };
-            lists.push((container, marker.chars().last().unwrap()));
+            lists.push(QuestionListItem {
+                indent: container,
+                marker: marker.chars().last().unwrap(),
+                shallowest_heading: None,
+            });
             paragraph = None;
             column = next;
             line = content;
@@ -208,32 +230,47 @@ fn question_blocks(spec: &str) -> String {
                 // Keep a list title in the surrounding section's answer.
                 output.push_str(&title);
             }
-            output.push_str(&"######".repeat(lists.len()));
-            output.push_str(if marker == Some('=') { "# " } else { "## " });
+            let level = if marker == Some('=') { 1 } else { 2 };
+            output.push_str(&list_heading_prefix(&mut lists, level));
+            output.push_str(if level == 1 { "# " } else { "## " });
             output.push_str(&title.split_whitespace().collect::<Vec<_>>().join(" "));
             output.push('\n');
         } else {
             // Raw HTML can change block boundaries. Keep scanning heading-shaped lines
             // conservatively after a possible HTML block.
-            trust_fences &= !line.starts_with('<') || AUTOLINK.is_match(line);
+            let starts_with_angle = line.starts_with('<');
+            let autolink = starts_with_angle && AUTOLINK.is_match(line);
+            trust_fences &= !starts_with_angle || autolink;
             if atx && !lists.is_empty() {
                 // Keep the title as answer text before marking the deeper heading.
                 output.push_str("- ");
                 output.push_str(line);
                 output.push('\n');
-                output.push_str(&"######".repeat(lists.len()));
+                output.push_str(&list_heading_prefix(&mut lists, width));
             }
-            paragraph =
-                (!line.is_empty() && !line.starts_with(['#', '>', '<']) && !BREAK.is_match(line))
-                    .then(|| {
-                        let (start, table) = paragraph.unwrap_or((output.len(), false));
-                        (start, table || pipe_table_delimiter(line))
-                    });
+            paragraph = (!line.is_empty()
+                && !line.starts_with(['#', '>'])
+                && (!starts_with_angle || autolink && !lists.is_empty())
+                && !BREAK.is_match(line))
+            .then(|| {
+                let (start, table) = paragraph.unwrap_or((output.len(), false));
+                (start, table || pipe_table_delimiter(line))
+            });
             output.push_str(line);
             output.push('\n');
         }
     }
     output
+}
+
+/// Project a list heading and remember the shallowest depth its item can open.
+fn list_heading_prefix(lists: &mut [QuestionListItem], level: usize) -> String {
+    let offset = 6 * lists.len();
+    if let Some(item) = lists.last_mut() {
+        let depth = offset + level;
+        item.shallowest_heading = Some(item.shallowest_heading.map_or(depth, |old| old.min(depth)));
+    }
+    "#".repeat(offset)
 }
 
 /// Whether a list marker can start a new list inside an open paragraph.

@@ -101,36 +101,8 @@ fn trial_with_landed_body(body: &str) -> Value {
     tick
 }
 
-/// Hold questions in tables and lists through the timer's landed-packet gate.
-#[test]
-fn trial_holds_questions_in_tables_and_lists() {
-    for body in [
-        "## Open questions\n\n| Question | Answer |\n| --- | --- |\n| Which host? | Pending |\n---",
-        "## Open questions\n\nQuestion | Answer\n:--- | ---:\nWhich host? | Pending\n---",
-        "## Examples\n\n- Example\ncontinued\n\n  ~~~\n  sample\n## Open questions\n\nWhich host?",
-        "## Open questions\n\n- ### Which host?",
-        "## Open questions\n\n- Which host?\n  -----------",
-    ] {
-        let tick = trial_with_landed_body(body);
-        assert_eq!(tick["trial_reason"], "waits_for_owner", "{body}: {tick}");
-        assert!(tick["waiting_pick"].is_null(), "{body}: {tick}");
-    }
-}
-
-/// Keep an eligible pick when an autolink precedes a fenced Markdown example.
-#[test]
-fn trial_preserves_a_fenced_example_after_an_autolink() {
-    for link in [
-        "<https://example.invalid>",
-        "<fixture@example.invalid>",
-        "<https://example.invalid> is the fixture URL.",
-    ] {
-        let tick = trial_with_landed_body(&format!(
-            "## Examples\n\n{link}\n\n```markdown\n\nOpen questions\n--------------\nWhich host?\n```"
-        ));
-        assert!(tick["waiting_pick"]["id"].is_string(), "{link}: {tick}");
-    }
-}
+#[path = "picks/landed_packet.rs"]
+mod landed_packet;
 
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
