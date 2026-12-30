@@ -17,6 +17,8 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
+const DIGEST_BINDING: &str = "PLANGRAPH_READY_DIGEST";
+
 pub(super) enum Failure {
     Refused(String),
     Spawn,
@@ -80,12 +82,17 @@ pub(super) fn run(
     reserved: &[Value],
     launched_ms: u128,
 ) -> Result<(Output, Option<PeerProof>, u128), Failure> {
+    command.env_remove("PLANGRAPH_READY_DIGEST_FILE");
     let Some((guard, supplied)) = request.ready() else {
         return command
+            .env_remove(DIGEST_BINDING)
             .output()
             .map(|output| (output, None, launched_ms))
             .map_err(|_| Failure::Spawn);
     };
+    let card = &request.restart.as_ref().expect("verified ready pair").card;
+    let digest = serde_json::json!([request.args.role, guard.predecessor(), card]);
+    command.env(DIGEST_BINDING, digest.to_string());
     command.stdout(Stdio::piped()).stderr(Stdio::piped());
     let (mut proof, published) = guard
         .admit_local(paths, &request.args.role, seq, supplied, reserved)

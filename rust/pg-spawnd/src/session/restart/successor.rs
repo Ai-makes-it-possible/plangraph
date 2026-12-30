@@ -5,10 +5,11 @@
 use super::{
     card,
     lifecycle::{
-        claim_stamp, launch_spec, lock_role, other_live, own_role, read_json, role_stopped,
-        session_id, sha256_of, spec_host_is_local, start_role, stop_verified, Ctx, Host, LockError,
+        claim_stamp, launch_spec, lock_role, other_live, outgoing_job, outgoing_process, own_role,
+        read_json, retire_ready, role_stopped, session_id, sha256_of, spec_host_is_local,
+        start_role, stop_verified, Ctx, Host, LockError,
     },
-    ready::{Binding, Check, Guard, Pair, PeerProof, BINDING_PREFIX},
+    ready::{digest, Binding, Check, Guard, Pair, PeerProof, BINDING_PREFIX},
 };
 use serde_json::Value;
 use std::{
@@ -225,20 +226,39 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
         return Outcome::Skipped("role deliberately stopped".to_owned());
     }
     // Under the lock the roster is read again: a launcher that held it before may have started one.
-    match host.roster() {
+    let retirement = match host.roster() {
         Ok(rows) => {
             if let Err(why) = check_peers(&mut ready, &rows) {
                 return Outcome::Skipped(why);
             }
+            if ready.is_some() {
+                let job = match outgoing_job(&ctx.state, &role, sid, &rows) {
+                    Ok(job) => job.unwrap_or_else(|| sid.chars().take(8).collect()),
+                    Err(reason) => return fail(host, &role, reason),
+                };
+                let process = outgoing_process(host, &rows, sid, &job);
+                Some((job, process))
+            } else {
+                None
+            }
         }
         Err(e) => return fail(host, &role, format!("agents roster unreadable: {e}")),
-    }
+    };
     if let Err(reason) = host.handoff_check() {
         return fail(host, &role, reason);
     }
     let frozen = match &ready {
         Some((_, pair, _)) => match pair.freeze(&ctx.state, &role) {
-            Ok(frozen) => Some(frozen),
+            Ok(frozen) => {
+                if let Err(error) = digest::stage(&role, sid, &frozen.0.card) {
+                    return fail(
+                        host,
+                        &role,
+                        format!("ready digest binding unwritable: {error}"),
+                    );
+                }
+                Some(frozen)
+            }
             Err(reason) => return fail(host, &role, reason),
         },
         None => None,
@@ -306,9 +326,22 @@ pub fn run(host: &dyn Host, ctx: &Ctx, marker_path: &Path) -> Outcome {
             }
             // The ready session has handed the role over; the watchdog stops it too, but a
             // session that stays live (an interactive one) is reported.
-            if !stop_verified(host, sid) {
+            let stopped = if let (Some((job, process)), Some((pair, _))) = (&retirement, &frozen) {
+                let stopped = retire_ready(host, sid, job, process.as_ref());
+                if stopped {
+                    if let Err(error) = digest::record_stop(&pair.card, sid) {
+                        host.alert(&format!(
+                            "ready successor {role}: cannot record predecessor exit: {error}"
+                        ));
+                    }
+                }
+                stopped
+            } else {
+                stop_verified(host, sid)
+            };
+            if !stopped {
                 host.alert(&format!(
-                    "ready successor {role}: session {sid} is still live after the stop"
+                    "ready successor {role}: could not verify exit of session {sid} after the stop"
                 ));
             }
             Outcome::Started(started.id)

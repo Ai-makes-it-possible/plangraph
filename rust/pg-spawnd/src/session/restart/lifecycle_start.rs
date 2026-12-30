@@ -2,10 +2,11 @@
 
 use super::super::{
     prompt,
-    ready::{observe, pending_job, PeerProof, PROOF_PREFIX, REFUSED_LINE},
+    ready::{observe, PeerProof, PROOF_PREFIX, REFUSED_LINE},
 };
 use super::{
-    in_role, launch_spec, promote_pending, release_stamp, session_id, stop, Ctx, Host, STARTED,
+    confirmation::confirm, in_role, launch_spec, promote_pending, ready_exit, release_stamp,
+    session_id, stop, Ctx, Host, STARTED,
 };
 use serde_json::Value;
 use std::{cell::Cell, fs, path::Path};
@@ -229,23 +230,6 @@ pub(in crate::session::restart) fn launch(
     .result
 }
 
-/// Waits until the session has an assistant turn and a live agents row; false at the deadline.
-pub fn confirm(host: &dyn Host, ctx: &Ctx, id: &str) -> bool {
-    let deadline = host.now() + ctx.confirm_s;
-    loop {
-        let live = host
-            .roster()
-            .is_ok_and(|rows| rows.iter().any(|r| session_id(r) == id && host.live(r)));
-        if live && host.assistant_turn(id) {
-            return true;
-        }
-        if host.now() >= deadline {
-            return false;
-        }
-        host.wait(ctx.step_s);
-    }
-}
-
 /// Starts the role and proves it ran; a start that is not proven in time is stopped
 /// and retried once. Returns the proven session id, or why none was.
 pub(in crate::session::restart) fn start_role(
@@ -315,23 +299,44 @@ pub(in crate::session::restart) fn start_role(
                 release_stamp(&ctx.state, role);
                 return Err(format!("launcher returned pre-existing session {id}"));
             }
-            Ok(id) if confirm(host, ctx, &id) => {
-                let promoted = promote_pending(&ctx.state, role, &id, ready.is_some());
-                if ready.is_some() {
-                    promoted?;
-                }
-                return Ok(Started { id, peers });
-            }
             Ok(id) => {
+                let launch = if ready.is_some() {
+                    Some(ready_exit::pending_job(&ctx.state, role, &id).ok_or(
+                        "launch record promotion: pending successor has no verified launch evidence",
+                    )?)
+                } else {
+                    None
+                };
+                if confirm(
+                    host,
+                    ctx,
+                    &id,
+                    launch.as_ref().map(|(job, since)| (job.as_str(), *since)),
+                ) {
+                    let promoted = promote_pending(&ctx.state, role, &id, ready.is_some());
+                    if ready.is_some() {
+                        promoted?;
+                    }
+                    return Ok(Started { id, peers });
+                }
                 last = format!(
                     "session {id} showed no assistant turn and live row in {} s",
                     ctx.confirm_s
                 );
-                // An unproven start must not stay beside its retry.
-                let job = ready
-                    .as_ref()
-                    .and_then(|_| pending_job(&ctx.state, role, &id));
-                stop(host, job.as_deref().unwrap_or(&id));
+                if ready.is_some() {
+                    let exited =
+                        launch.is_some_and(|(job, _)| ready_exit::verify_stopped(host, &id, &job));
+                    if !exited {
+                        return Err(format!(
+                            "{last}; successor exit could not be verified, no retry"
+                        ));
+                    }
+                    previous.sessions.insert(id);
+                    previous.acknowledged = false;
+                    previous.may_have_started = false;
+                } else {
+                    stop(host, &id);
+                }
             }
             Err(error) => {
                 minimal = error.starts_with("launcher exit");

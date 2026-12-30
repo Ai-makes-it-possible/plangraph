@@ -364,6 +364,10 @@ pub(super) fn local(
     }
     writeln!(out, "fleet-launch: session {name}")?;
     lifecycle.save("session_id", json!(sid))?;
+    if peers.is_some() {
+        lifecycle.save("background_job_id", json!(identity.job))?;
+    }
+    let same_session = resume.is_some_and(|resume| resume.id.eq_ignore_ascii_case(sid));
     let spec = storage::publish(
         request,
         paths,
@@ -376,7 +380,7 @@ pub(super) fn local(
         },
         &name,
         seq,
-        (&lifecycle, &identity),
+        (&lifecycle, &identity, same_session, launched_ms),
     )?;
     settings.follow_collector(&paths.home, sid, Path::new(&args.cwd));
     storage::setup(paths, &spec, caps, request.worker, sid, &name)?;

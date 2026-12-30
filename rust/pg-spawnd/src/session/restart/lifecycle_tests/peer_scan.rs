@@ -5,12 +5,22 @@ struct DuringScan {
     host: Fake,
     changed: std::path::PathBuf,
     content: String,
+    process: Option<ReadyProcess>,
+    change_on: usize,
+    scans: std::cell::Cell<usize>,
 }
 
 impl Host for DuringScan {
     fn ready_process(&self, row: &Value) -> io::Result<Option<ReadyProcess>> {
         if row["sessionId"] == NEW2 {
-            fs::write(&self.changed, &self.content)?;
+            let scan = self.scans.get() + 1;
+            self.scans.set(scan);
+            if scan == self.change_on {
+                fs::write(&self.changed, &self.content)?;
+            }
+        }
+        if row["sessionId"] == NEW1 && self.process.is_some() {
+            return Ok(self.process.clone());
         }
         self.host.ready_process(row)
     }
@@ -86,6 +96,9 @@ fn assert_ready_refuses_when_a_peer_changes_during_the_scan(renew: bool) {
         host: Fake::new(rows.clone(), vec![], vec![]),
         changed,
         content,
+        process: None,
+        change_on: 1,
+        scans: Default::default(),
     };
     let check = Check {
         host: &host,
@@ -98,3 +111,104 @@ fn assert_ready_refuses_when_a_peer_changes_during_the_scan(renew: bool) {
     let result = Guard::new(OLD, 10.0, 11.0).unwrap().check(&check, &rows);
     assert!(result.err().is_some_and(|why| why.contains(NEW1)));
 }
+
+#[test]
+fn ready_rediscovers_a_job_link_changed_during_the_peer_scan() {
+    for scan in [1, 2] {
+        assert_link_change_blocks(scan);
+    }
+}
+
+fn assert_link_change_blocks(scan: usize) {
+    use crate::session::restart::ready::{Check, Guard};
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path());
+    let ctx = ctx(dir.path());
+    let projects = dir.path().join("projects/work");
+    let job = dir.path().join("jobs/22222222");
+    fs::create_dir_all(&projects).unwrap();
+    fs::create_dir_all(&job).unwrap();
+    let quiet = projects.join(format!("{NEW1}.jsonl"));
+    for path in [&quiet, &projects.join(format!("{NEW2}.jsonl"))] {
+        fs::File::create(path)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+    }
+    let active = dir.path().join("active.jsonl");
+    fs::write(&active, "new activity").unwrap();
+    let changed = job.join("state.json");
+    fs::write(
+        &changed,
+        json!({"sessionId":NEW1, "linkScanPath":quiet}).to_string(),
+    )
+    .unwrap();
+    let rows = vec![
+        row(OLD, "routing-0003", None, 3),
+        row(NEW1, "routing-0001", None, 1),
+        row(NEW2, "routing-0002", None, 2),
+    ];
+    let host = DuringScan {
+        host: Fake::new(rows.clone(), vec![], vec![]),
+        changed,
+        content: json!({"sessionId":NEW1, "linkScanPath":active}).to_string(),
+        process: None,
+        change_on: scan,
+        scans: Default::default(),
+    };
+    let check = Check {
+        host: &host,
+        state: &ctx.state,
+        config: dir.path(),
+        attendance: dir.path(),
+        local: "box",
+        role: "routing",
+    };
+    let result = Guard::new(OLD, 10.0, 11.0).unwrap().check(&check, &rows);
+    assert!(result.err().is_some_and(|why| why.contains(NEW1)));
+}
+
+#[test]
+fn ready_refuses_a_replacement_process_with_the_same_idle_roster_row() {
+    use crate::session::restart::ready::{Check, Guard};
+    let dir = tempfile::tempdir().unwrap();
+    setup(dir.path());
+    let ctx = ctx(dir.path());
+    let projects = dir.path().join("projects/work");
+    fs::create_dir_all(&projects).unwrap();
+    fs::File::create(projects.join(format!("{NEW1}.jsonl")))
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    let rows = vec![
+        row(OLD, "routing-0003", None, 3),
+        row(NEW1, "routing-0001", None, 1),
+    ];
+    let mut guard = Guard::new(OLD, 10.0, 11.0).unwrap();
+    for (pid, admitted) in [(i32::MAX, true), (i32::MAX - 1, false)] {
+        let host = DuringScan {
+            host: Fake::new(rows.clone(), vec![], vec![]),
+            changed: dir.path().join("unused"),
+            content: String::new(),
+            process: Some(ReadyProcess::Verified {
+                pid: i64::from(pid),
+                start: "7".into(),
+            }),
+            change_on: 1,
+            scans: Default::default(),
+        };
+        let check = Check {
+            host: &host,
+            state: &ctx.state,
+            config: dir.path(),
+            attendance: dir.path(),
+            local: "box",
+            role: "routing",
+        };
+        let result = guard.check(&check, &rows);
+        assert_eq!(result.is_ok(), admitted, "{:?}", result.err());
+    }
+}
+
+#[path = "guarded_retry.rs"]
+mod guarded_retry;

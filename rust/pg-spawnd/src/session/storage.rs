@@ -1,8 +1,10 @@
 use super::{
+    identity::Resolved,
     paths::{basename, io_text, resolve, var, Paths},
     policy::{attended_window, Admission},
     Caps, Request,
 };
+use crate::external_run::Registered;
 use pg_worker_core::run::record_io::atomic_write_private;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -265,7 +267,7 @@ pub(super) fn publish(
     settings: ClaudeLaunchSettings<'_>,
     name: &str,
     seq: u64,
-    (lifecycle, identity): (&crate::external_run::Registered, &super::identity::Resolved),
+    (lifecycle, identity, same_session, launched_ms): (&Registered, &Resolved, bool, u128),
 ) -> io::Result<Value> {
     let args = &request.args;
     let mut spec = request.spec.clone();
@@ -325,14 +327,12 @@ pub(super) fn publish(
     let session = paths.session_spec(name);
     let ready = request.ready();
     if let Some((guard, _)) = ready {
-        guard.record(&mut spec);
+        guard.record(&mut spec, launched_ms);
         stage_json(&session, &spec, ".launch-")?
             .persist_noclobber(&session)
             .map_err(|e| e.error)?;
     } else {
-        spec.as_object_mut()
-            .unwrap()
-            .remove("predecessor_session_id");
+        super::restart::ready::retain_predecessor(&request.spec, &mut spec, same_session);
     }
     atomic_json(&path, &spec, ".launch-")?;
     if ready.is_none() {

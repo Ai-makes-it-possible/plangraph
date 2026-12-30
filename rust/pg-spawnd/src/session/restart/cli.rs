@@ -5,8 +5,7 @@ use super::revive;
 use super::{
     context_watch,
     lifecycle::{
-        read_json, real_assistant_row, row_is_live, worker_is_live, Ctx, Host, ReadyProcess,
-        CONFIRM_S,
+        confirmation, read_json, row_is_live, worker_is_live, Ctx, Host, ReadyProcess, CONFIRM_S,
     },
     prompt,
     ready::evidence,
@@ -18,8 +17,7 @@ use super::{
 use crate::session::{agent_roster, paths::var, process};
 use serde_json::Value;
 use std::{
-    fs,
-    io::{self, BufRead},
+    fs, io,
     path::{Path, PathBuf},
     process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -126,17 +124,18 @@ impl Host for Machine {
     }
 
     fn assistant_turn(&self, session_id: &str) -> bool {
-        let Ok(projects) = fs::read_dir(self.config.join("projects")) else {
-            return false;
-        };
-        projects.flatten().any(|dir| {
-            fs::File::open(dir.path().join(format!("{session_id}.jsonl"))).is_ok_and(|f| {
-                io::BufReader::new(f)
-                    .lines()
-                    .map_while(Result::ok)
-                    .any(|line| real_assistant_row(&line))
-            })
-        })
+        confirmation::project_turn(&self.config, session_id, confirmation::real_assistant_row)
+    }
+
+    fn assistant_turn_for_job(&self, session_id: &str, launch: Option<(&str, u64)>) -> bool {
+        match launch {
+            Some((job, since)) => confirmation::ready_turn(&self.config, session_id, job, since),
+            None => confirmation::project_turn(
+                &self.config,
+                session_id,
+                confirmation::substantive_assistant_row,
+            ),
+        }
     }
 
     fn alert(&self, line: &str) {

@@ -247,8 +247,11 @@ The `== Deployment` section prints one line, `deploy-not-live N` with the count 
 or `deploy-not-live unknown` when the fleet's deploy record cannot be read.
 The digest reads [messages for the successor](SESSION-LIFECYCLE.md#messages-the-successor-must-see)
 using fleet launch records in `ROUTING_STATE_DIR`. For a ready handover,
-`predecessor_session_id` identifies the outgoing session even if another
-session has a higher number. Without that field, the digest uses session
+use the digest command in the startup prompt. It binds the outgoing session
+to its verified card before the launch record appears. Repeat a preview
+after the outgoing session stops to pick up late messages. In the launch
+record, `predecessor_session_id` identifies the outgoing session even if
+another session has a higher number. Without that field, the digest uses session
 numbers. If only a snapshot of the card survives and the original write
 time is unknown, the digest keeps the messages without a time cutoff.
 [`handoff-check`](fleet-sync.md#handoff-check) also reads the card header

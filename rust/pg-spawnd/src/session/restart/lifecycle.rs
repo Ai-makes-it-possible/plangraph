@@ -33,6 +33,9 @@ pub trait Host {
     }
     /// Whether the session's transcript holds an assistant turn.
     fn assistant_turn(&self, session_id: &str) -> bool;
+    fn assistant_turn_for_job(&self, session_id: &str, _launch: Option<(&str, u64)>) -> bool {
+        self.assistant_turn(session_id)
+    }
     /// Admit a handoff against the current oversight inbox.
     /// Whether the owner typed into the session within `window_s` seconds.
     fn attended(&self, _session_id: &str, _window_s: u64) -> bool {
@@ -265,16 +268,6 @@ pub(super) fn promote_pending(
     Ok(())
 }
 
-/// Synthetic assistant rows report an error or sidechain event instead of a completed turn.
-pub(super) fn real_assistant_row(line: &str) -> bool {
-    serde_json::from_str::<Value>(line).is_ok_and(|row| {
-        row["type"] == "assistant"
-            && row["isSidechain"] != true
-            && row["isApiErrorMessage"] != true
-            && row["message"]["model"] != "<synthetic>"
-    })
-}
-
 /// The launch spec of a role when it names a model, an effort and a prompt file.
 pub fn launch_spec(state: &Path, role: &str) -> Option<Value> {
     let spec =
@@ -367,7 +360,11 @@ pub fn stop(host: &dyn Host, session_id: &str) {
 /// short wait. `claude stop` ends daemon background jobs only, so an interactive session
 /// stays and the caller reports it.
 pub fn stop_verified(host: &dyn Host, session_id: &str) -> bool {
-    stop(host, session_id);
+    stop_job_verified(host, session_id, session_id)
+}
+
+pub(super) fn stop_job_verified(host: &dyn Host, session_id: &str, job: &str) -> bool {
+    stop(host, job);
     let deadline = host.now() + STOP_WAIT_S;
     loop {
         match host.roster() {
@@ -391,8 +388,13 @@ pub fn stop_verified(host: &dyn Host, session_id: &str) -> bool {
 /// Longest wait for a stopped session to leave the roster.
 const STOP_WAIT_S: f64 = 5.0;
 
+#[path = "lifecycle_confirmation.rs"]
+pub(super) mod confirmation;
+#[path = "lifecycle_ready_exit.rs"]
+mod ready_exit;
 #[path = "lifecycle_start.rs"]
 mod start;
+pub(super) use ready_exit::{outgoing_job, outgoing_process, retire_ready};
 #[cfg(test)]
 pub(super) use start::launch;
 pub(super) use start::{start_role, Admit};

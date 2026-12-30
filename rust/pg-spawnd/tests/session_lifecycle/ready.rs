@@ -2,6 +2,8 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 #[path = "ready/fixture.rs"]
 mod fixture;
+#[path = "ready/handover.rs"]
+mod handover;
 #[path = "ready/late.rs"]
 mod late;
 use fixture::ready_fixture;

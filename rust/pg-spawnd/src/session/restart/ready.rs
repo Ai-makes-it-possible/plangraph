@@ -1,8 +1,14 @@
 //! Evidence and binding carried from direct ready to the actual local launch.
 
 mod admit;
+pub(super) mod digest;
 pub(super) mod evidence;
+mod pair;
+mod process;
+mod replacement;
+mod witness;
 pub(in crate::session) use admit::ready_name_available;
+pub(super) use pair::Pair;
 
 use super::{
     card,
@@ -12,131 +18,18 @@ use super::{
     },
     newer::older,
 };
-use crate::record_file::open_record;
-use evidence::{peer_idle, Owner, QuietPeer};
-use pg_worker_core::run::record_io::private_temp_dir;
+use evidence::{peer_idle, revalidate, Owner};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
-    io::{ErrorKind, Read, Write},
-    os::unix::fs::OpenOptionsExt,
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 pub(in crate::session) const REFUSED_LINE: &str = "fleet-launch: ready refused: ";
 pub(super) const PROOF_PREFIX: &str = ".ready-admission-";
 pub(super) const BINDING_PREFIX: &str = ".ready-binding-";
 pub(super) const FROZEN_PREFIX: &str = "ready-";
-
-#[derive(Clone, Deserialize, Serialize)]
-pub(super) struct Pair {
-    pub(super) handoff: PathBuf,
-    pub(super) card: PathBuf,
-    handoff_hash: String,
-    card_hash: String,
-    #[serde(skip)]
-    original_card_time: Option<SystemTime>,
-}
-
-impl Pair {
-    /// Select two verified snapshots or two verified originals from the same marker.
-    pub(super) fn select(marker: &Value, role: &str) -> Result<Self, String> {
-        let select = || {
-            let cwd = Path::new(marker["cwd"].as_str()?);
-            let handoff_hash = marker["handoff_sha256"].as_str()?;
-            let card_hash = marker["card_sha256"].as_str()?;
-            let original_card_time = marker["card"]
-                .as_str()
-                .and_then(|card| checked_file(&cwd.join(card), card_hash))
-                .map(|(_, modified)| modified);
-            for (handoff, card) in [("handoff_snapshot", "card_snapshot"), ("handoff", "card")] {
-                if let (Some(handoff), Some(card)) =
-                    (marker[handoff].as_str(), marker[card].as_str())
-                {
-                    let pair = Self {
-                        handoff: cwd.join(handoff),
-                        card: cwd.join(card),
-                        handoff_hash: handoff_hash.into(),
-                        card_hash: card_hash.into(),
-                        original_card_time,
-                    };
-                    if pair.bytes(role).is_ok() {
-                        return Some(pair);
-                    }
-                }
-            }
-            None
-        };
-        select().ok_or_else(|| "ready pair changed or incomplete".to_owned())
-    }
-
-    /// Read and check the bytes as one input, including the card's role.
-    pub(super) fn bytes(&self, role: &str) -> Result<(Vec<u8>, Vec<u8>, SystemTime), String> {
-        let pair = checked_file(&self.handoff, &self.handoff_hash)
-            .zip(checked_file(&self.card, &self.card_hash))
-            .filter(|(_, (bytes, _))| {
-                std::str::from_utf8(bytes)
-                    .is_ok_and(|text| card::matches_role(role, &self.card, text))
-            })
-            .map(|((handoff, _), (card, modified))| (handoff, card, modified));
-        pair.ok_or_else(|| "ready pair changed or unreadable".to_owned())
-    }
-
-    /// Keep both checked bytes in a private directory unique to this launch.
-    pub(super) fn freeze(
-        &self,
-        state: &Path,
-        role: &str,
-    ) -> Result<(Self, tempfile::TempDir), String> {
-        let (handoff, card, card_time) = self.bytes(role)?;
-        let card_time = self
-            .original_card_time
-            .map_or(SystemTime::UNIX_EPOCH, |old| old.min(card_time));
-        let save = || -> std::io::Result<_> {
-            let dir = private_temp_dir(&state.join("launch"), FROZEN_PREFIX, "")?;
-            if !crate::session::paths::basename(role) {
-                return Err(ErrorKind::InvalidInput.into());
-            }
-            let handoff_path = dir.path().join(format!("{role}.md"));
-            let card_path = handoff_path.with_extension("card.md");
-            for (path, bytes) in [(&handoff_path, handoff), (&card_path, card)] {
-                let mut file = fs::OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .mode(0o600)
-                    .open(path)?;
-                file.write_all(&bytes)?;
-                if path == &card_path {
-                    file.set_modified(card_time)?;
-                }
-            }
-            Ok((
-                Self {
-                    handoff: handoff_path,
-                    card: card_path,
-                    handoff_hash: self.handoff_hash.clone(),
-                    card_hash: self.card_hash.clone(),
-                    original_card_time: None,
-                },
-                dir,
-            ))
-        };
-        save().map_err(|error| format!("ready pair unwritable: {error}"))
-    }
-}
-
-/// Read the timestamp from the same verified file as its bytes.
-fn checked_file(path: &Path, want: &str) -> Option<(Vec<u8>, SystemTime)> {
-    let mut bytes = Vec::new();
-    let mut file = open_record(path).ok()?;
-    file.read_to_end(&mut bytes).ok()?;
-    let modified = file.metadata().ok()?.modified().ok()?;
-    (format!("{:x}", Sha256::digest(&bytes)) == want).then_some((bytes, modified))
-}
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Binding {
@@ -299,6 +192,15 @@ impl Guard {
             .is_some_and(|old| Some(old) != current.as_ref())
         {
             self.check_exited(check.role, peer)?;
+            if current
+                .as_ref()
+                .is_some_and(|process| !replacement::qualifies(process, row, self.ready_at))
+            {
+                return Err(format!(
+                    "live session {peer} of {} lacks eligibility evidence for its replacement process",
+                    check.role
+                ));
+            }
         }
         Ok(current)
     }
@@ -332,8 +234,10 @@ impl Guard {
     }
 
     /// Persist the ready predecessor and a durable prompt source when a verified copy supplied it.
-    pub(in crate::session) fn record(&self, spec: &mut Value) {
+    pub(in crate::session) fn record(&self, spec: &mut Value, launched_ms: u128) {
         spec["predecessor_session_id"] = Value::String(self.sid.clone());
+        spec["predecessor_card"] = spec["card"].clone();
+        spec["ready_launched_ms"] = serde_json::json!(launched_ms);
         if let Some(path) = &self.prompt_source {
             spec["prompt_file"] = serde_json::json!(path);
         }
@@ -341,6 +245,35 @@ impl Guard {
 
     pub(in crate::session) fn already_live(&self, id: &str, proof: &PeerProof) -> bool {
         id.eq_ignore_ascii_case(&self.sid) || proof.sessions.contains(&id.to_ascii_lowercase())
+    }
+
+    pub(in crate::session) fn predecessor(&self) -> &str {
+        &self.sid
+    }
+}
+
+/// Retain the ready pair for the same session even when its resume selects another card.
+pub(in crate::session) fn retain_predecessor(
+    previous: &Value,
+    spec: &mut Value,
+    same_session: bool,
+) {
+    if !same_session {
+        let fields = spec.as_object_mut().expect("launch spec object");
+        fields.remove("predecessor_session_id");
+        fields.remove("predecessor_card");
+        fields.remove("ready_launched_ms");
+    } else if previous["predecessor_session_id"].is_string()
+        && previous.get("predecessor_card").is_none()
+    {
+        spec["predecessor_card"] = previous["card"].as_str().map_or_else(
+            || {
+                serde_json::json!(previous["handoff"]
+                    .as_str()
+                    .map(|path| Path::new(path).with_extension("card.md")))
+            },
+            |path| serde_json::json!(path),
+        );
     }
 }
 
@@ -352,26 +285,4 @@ pub(super) fn observe(seen: &mut BTreeSet<String>, rows: &[Value]) {
             .filter(|id| !id.is_empty())
             .map(str::to_ascii_lowercase),
     );
-}
-
-/// Look up the daemon job published for the particular child being retried.
-pub(super) fn pending_job(state: &Path, role: &str, id: &str) -> Option<String> {
-    let pending = state.join("launch").join(format!("{role}.pending.json"));
-    let record = crate::record_file::read_json(&pending).ok()?;
-    if record["session_id"] != id {
-        return None;
-    }
-    record["job_id"].as_str().map(str::to_owned)
-}
-
-fn revalidate(check: &Check<'_>, activity: &[QuietPeer]) -> Result<(), String> {
-    for peer in activity {
-        if !peer.still_quiet(check.attendance) {
-            return Err(format!(
-                "live session {} of {} changed during admission",
-                peer.id, check.role
-            ));
-        }
-    }
-    Ok(())
 }

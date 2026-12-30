@@ -194,6 +194,6 @@ fn ready_can_handover_twice_after_recovering_a_removed_prompt_source() {
     );
     assert_eq!(
         fs::read_to_string(root.path().join("stopped")).unwrap(),
-        "11111111\n33333333\n"
+        "11111111\nabcd1234\n"
     );
 }

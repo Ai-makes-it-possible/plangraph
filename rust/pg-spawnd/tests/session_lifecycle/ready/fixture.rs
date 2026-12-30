@@ -10,7 +10,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     use pg_worker_core::executable_test_support::write_executable;
     use serde_json::json;
     use sha2::{Digest, Sha256};
-    use std::time::{Duration, SystemTime, UNIX_EPOCH};
+    use std::time::{Duration, UNIX_EPOCH};
 
     let exe = std::path::Path::new(env!("CARGO_BIN_EXE_pg-spawnd"));
     let root = tempfile::tempdir_in(exe.parent().unwrap()).unwrap();
@@ -49,7 +49,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     let peer = "22222222-2222-2222-2222-222222222222";
     let next = "33333333-3333-3333-3333-333333333333";
     let unrelated = "44444444-4444-4444-4444-444444444444";
-    let now = SystemTime::now();
+    let now = repair::ready_time(case);
     let ts = now.duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
     let quiet_since = now - Duration::from_secs(2400);
     let lease = match case {
@@ -58,9 +58,10 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         "attended" => Some(json!({"until": ts + 120.0}).to_string()),
         _ => Some(json!({"until": ts - 120.0}).to_string()),
     };
+    let answer = r#"{"type":"assistant","message":{"content":"answer"}}"#;
     let transcript = match case {
         "unreadable-transcript" => None,
-        "baseline-successor" => Some("{\"type\":\"assistant\"}\n".to_owned()),
+        "baseline-successor" => Some(format!("{answer}\n")),
         _ => Some("{}\n".to_owned()),
     };
     for (path, body) in [
@@ -80,6 +81,10 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     let hash = |text: &str| format!("{:x}", Sha256::digest(text));
     let card = repair::card(case);
     let write = |path: &str, text: &str| fs::write(p(path), text).unwrap();
+    if case == "linked-confirmation" {
+        let state = json!({"sessionId": next, "linkScanPath": p("linked.jsonl")});
+        write("linked-job.json", &format!("{state}\n"));
+    }
     write("handoff.md", "checked");
     write("handoff.card.md", card);
     if case != "missing-mcp" {
@@ -189,7 +194,8 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         "retry-busy" | "retry-child-busy" | "lost-child" => ("build-0001", "idle", "renamed"),
         _ => ("build-0001", "idle", "build-0001"),
     };
-    let outgoing = row(ready, "build-0002", "idle");
+    let mut outgoing = row(ready, "build-0002", "idle");
+    repair::digest_worker(case, root.path(), &mut outgoing, ready);
     let mut old = row(peer, name, status);
     let stranded_worker = repair::closing_worker(case, root.path(), peer, &mut old);
     repair::set_previous_process(case, root.path(), &mut old);
@@ -200,10 +206,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         old["startedAt"] = json!((ts * 1000.0) + 1.0);
     }
     if matches!(case, "unrelated-successor" | "bound-ack") || case.starts_with("stale-job-") {
-        write(
-            &format!("{projects}/{unrelated}.jsonl"),
-            r#"{"type":"assistant"}"#,
-        );
+        write(&format!("{projects}/{unrelated}.jsonl"), answer);
     }
     if matches!(case, "labeled-successor" | "roster-successor")
         || case.starts_with("stale-job-")
@@ -310,6 +313,9 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     };
     started.as_object_mut().unwrap().remove("startedAt");
     let mut second = started.clone();
+    if case == "two-handoffs" {
+        second.as_object_mut().unwrap().remove("jobId");
+    }
     second["sessionId"] = json!(unrelated);
     second["id"] = json!(&unrelated[..8]);
     let mut second = second.to_string();
@@ -355,6 +361,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
     let inbox = match case {
         "before-busy" => ": > busy",
         "before-blocker" => ": > blocker",
+        "symlink-originals-changed" => "printf 'replacement' > target.md",
         "changed-card" => "printf 'replacement' > handoff.card.md",
         "changed-handoff" | "aliased-prompt" => "printf 'replacement' > handoff.md",
         "aliased-card" => "printf 'replacement' > handoff.card.md",
@@ -368,6 +375,7 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         _ => ":",
     };
     write_executable(p("plangraph"), format!("#!/bin/sh\n{inbox}\n"));
+    repair::prepare_review_case(case, root.path(), next, ready);
     fs::hard_link(exe, p("pg-spawnd")).unwrap();
     let mut command = repair::command(root.path(), case == "permissive-umask");
     command.args(["session-lifecycle", "successor", "marker.json"]);
@@ -382,14 +390,11 @@ pub(super) fn ready_fixture(case: &str) -> (std::process::Output, tempfile::Temp
         let _ = worker.kill();
         worker.wait().unwrap();
     }
-    if case == "two-handoffs" {
-        return (
-            repair::second_handover(command, out, root.path(), marker, next),
-            root,
-        );
-    }
-    if case == "ordinary-respawn" {
-        return (repair::ordinary_respawn(out, root.path()), root);
-    }
+    let out = match case {
+        "two-handoffs" => repair::second_handover(command, out, root.path(), marker, next),
+        "ordinary-respawn" => repair::ordinary_respawn(out, root.path()),
+        "numbered-resume" => repair::numbered_resume(out, root.path()),
+        _ => out,
+    };
     (out, root)
 }

@@ -31,6 +31,8 @@ created since admission to confirm a new start. If an acknowledged
 launch fails identity resolution and the job may still be running, the
 launcher stops without retrying. The outgoing session stays available until
 the successor gives a real answer and the launcher saves its verified record.
+For a guarded launch, the assistant message must carry the successor's
+session ID and a timestamp at or after the launch, even in a linked transcript.
 If saving the record fails, the handover stops and reports the error.
 
 The config file is selected by `$PLANGRAPH_SESSIONS_CONFIG`, defaulting to

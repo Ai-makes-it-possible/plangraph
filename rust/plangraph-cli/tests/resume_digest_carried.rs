@@ -364,3 +364,6 @@ fn the_digest_waits_for_a_predecessor_that_is_still_running() {
     assert!(carried.contains("sent-while-stopping"), "{carried}");
     assert!(!carried.contains("still running"), "{carried}");
 }
+
+#[path = "resume_digest_carried/ready.rs"]
+mod ready;

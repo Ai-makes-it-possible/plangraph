@@ -37,6 +37,7 @@ impl Script<'_> {
             r#"#!/bin/sh
 case "$1" in
 agents)
+  if [ "${{FIXTURE_RUN_DIGEST-}}" = 1 ]; then : > digest-polled-agents; fi
   case "{case}" in
   child-busy|child-unknown|retry-baseline|retry-child-busy|retry-union|identity-retry-observed|unreadable-daemon|lost-child|late-activity|late-row|late-new-transcript|late-link|late-vanished|late-stop|closing-unmapped|closing-remapped-fallback)
     for record in spawn-state/runs/*/record.json; do
@@ -145,9 +146,18 @@ agents)
         /bin/mkdir .local/state/routing/launch/build.json
         : > altered-pending
       fi ;;
-    assistant-answers-later)
+    assistant-answers-later|linked-confirmation)
       if [ -f confirmation-sampled ]; then
-        printf '%s\n' '{{"type":"assistant","message":{{"model":"fixture","content":[{{"type":"text","text":"answer"}}]}}}}' >> '{projects}/{successor}.jsonl'
+        stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+        printf '{{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{{"content":"answer"}}}}\n' '{successor}' "$stamp" >> '{projects}/{successor}.jsonl'
+        : > real-turn
+      fi
+      : > confirmation-sampled ;;
+    linked-stale-answer|linked-wrong-session|linked-old-same-session)
+      if [ ! -f real-turn ] && [ -f confirmation-sampled ]; then
+        stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+        printf '{{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{{"content":"fresh answer"}}}}\n' '{next}' "$stamp" > fresh-answer.jsonl
+        /bin/mv fresh-linked-job.json .claude/jobs/33333333/state.json
         : > real-turn
       fi
       : > confirmation-sampled ;;
@@ -158,6 +168,27 @@ agents)
   first=false
   if [ ! -f launched ]; then first=true; fi
   printf '%s\n' "$@" >> launched
+  if [ "{case}" = digest-at-spawn ]; then
+    printf '%s\n' "${{PLANGRAPH_READY_DIGEST-}}" > digest-binding
+    for record in .local/state/routing/launch/build.pending.json .local/state/routing/launch/sessions/build-*.json; do
+      if [ -e "$record" ]; then : > digest-already-published; fi
+    done
+    /bin/cat .local/state/routing/launch/ready-*/build.card.md > digest-card-at-spawn || exit 3
+  fi
+  if [ "{case}" = digest-daemon ]; then
+    for prompt do :; done
+    command=$(printf '%s\n' "$prompt" | /bin/sed -n '1s/.*Run `\(.*\)` first.*/\1/p')
+    printf '%s\n' "$command" > daemon-command
+    for record in .local/state/routing/launch/build*.json .local/state/routing/launch/sessions/build-*.json; do
+      if [ -f "$record" ] && /bin/grep -Fq '{successor}' "$record"; then : > digest-already-published; fi
+    done
+    /usr/bin/env -i HOME="$HOME" PATH="$PATH" GIT_OPTIONAL_LOCKS=0 GIT_CEILING_DIRECTORIES="${{HOME%/*}}" /bin/sh -c "$command" > daemon-digest
+  fi
+  if [ "{case}" = numbered-record-collision ]; then
+    while [ "$#" -gt 1 ] && [ "$1" != -n ]; do shift; done
+    /bin/mkdir -p .local/state/routing/launch/sessions
+    printf '%s\n' 'reserved by a concurrent writer' > ".local/state/routing/launch/sessions/$2.json"
+  fi
   if [ "{case}" = permissive-umask ]; then
     for previous in .local/state/routing/launch/.tmp*/previous; do
       if [ -f "$previous" ]; then
@@ -194,7 +225,8 @@ agents)
   printf '%s\n' "$start_ms" > start-ms
   if [ "{case}" = two-handoffs ] && [ "$first" = false ]; then
     printf '%s,"startedAt":%s}}\n' '{second}' "$start_ms" > started
-    printf '%s\n' '{{"type":"assistant"}}' > '{projects}/44444444-4444-4444-4444-444444444444.jsonl'
+    stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+    printf '{{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{{"content":"answer"}}}}\n' '44444444-4444-4444-4444-444444444444' "$stamp" > '{projects}/44444444-4444-4444-4444-444444444444.jsonl'
     printf '%s\n' '44444444-4444-4444-4444-444444444444'
     exit 0
   fi
@@ -205,12 +237,18 @@ agents)
     printf '%s,"name":"%s","startedAt":%s}}\n' '{started}' "$requested" "$start_ms" > started
   elif [ "{case}" = identity-job-start-fresh ] || [ "{case}" = identity-job-start-missing ] || [ "{case}" = identity-job-start-stale ]; then
     printf '%s}}\n' '{started}' > started
+  elif [ "{case}" = identity-job-start-null ]; then
+    printf '%s,"startedAt":null}}\n' '{started}' > started
   else
     printf '%s,"startedAt":%s}}\n' '{started}' "$start_ms" > started
   fi
-  printf '%s\n' '{{"type":"assistant"}}' > '{projects}/{successor}.jsonl'
+  stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+  turn=$(printf '{{"type":"assistant","sessionId":"%s","timestamp":"%s","message":{{"content":"answer"}}}}' '{successor}' "$stamp")
+  case "{case}" in linked-confirmation|linked-stale-answer|linked-wrong-session|linked-old-same-session) ;; *)
+    printf '%s\n' "$turn" > '{projects}/{successor}.jsonl'
+  esac
   if [ "{case}" = assistant-answers-later ]; then
-    printf '%s\n' '{{"type":"assistant","isApiErrorMessage":true}}' '{{"type":"assistant","message":{{"model":"<synthetic>"}}}}' > '{projects}/{successor}.jsonl'
+    printf '%s\n' '{{"type":"assistant","isApiErrorMessage":true}}' '{{"type":"assistant","message":{{"model":"<synthetic>"}}}}' '{{"type":"assistant"}}' > '{projects}/{successor}.jsonl'
   fi
   case "{case}" in
   bound-ack) printf '%s\n' 'Backgrounded (33333333)' 'diagnostic 44444444-4444-4444-4444-444444444444' ;;
@@ -219,8 +257,21 @@ agents)
   identity-mixed) printf 'Session ID: %s\nSession ID: %s\n' '{next}' '44444444-4444-4444-4444-444444444444' ;;
   identity-mixed-job) printf 'backgrounded 33333333\nSession ID: %s\n' '44444444-4444-4444-4444-444444444444' ;;
   identity-wrong-job) printf '%s\n' 'backgrounded 99999999' ;;
-  identity-distinct-job) printf '%s\n' 'backgrounded abcd1234' ;;
-  identity-job-start-fresh|identity-job-start-missing|identity-job-start-stale)
+  identity-distinct-job|numbered-record-collision|two-handoffs) printf '%s\n' 'backgrounded abcd1234' ;;
+  linked-confirmation)
+    /bin/mkdir -p .claude/jobs/33333333
+    /bin/cat linked-job.json > .claude/jobs/33333333/state.json
+    printf '%s\n' "$turn" > linked.jsonl
+    printf '%s\n' 'backgrounded 33333333' ;;
+  linked-stale-answer|linked-wrong-session|linked-old-same-session)
+    if [ "{case}" = linked-wrong-session ]; then
+      stamp=$(/bin/date -u +%Y-%m-%dT%H:%M:%S.%3NZ)
+      printf '{{"type":"assistant","sessionId":"11111111-1111-1111-1111-111111111111","timestamp":"%s","message":{{"content":"recent predecessor answer"}}}}\n' "$stamp" > predecessor-transcript.jsonl
+    fi
+    /bin/mkdir -p .claude/jobs/33333333
+    /bin/cat linked-job.json > .claude/jobs/33333333/state.json
+    printf '%s\n' 'backgrounded 33333333' ;;
+  identity-job-start-fresh|identity-job-start-missing|identity-job-start-stale|identity-job-start-null)
     if [ "{case}" != identity-job-start-missing ]; then
       /bin/mkdir -p .claude/jobs/33333333
       printf '{{"state":"working","sessionId":"%s","jobId":"33333333","cwd":"%s"}}\n' '{next}' "$PWD" > .claude/jobs/33333333/state.json
@@ -239,6 +290,16 @@ agents)
   *) printf '%s\n' '{successor}' ;;
   esac ;;
 stop)
+  if [ "{case}" = digest-daemon ]; then
+    IFS= read -r worker < daemon-worker
+    /bin/cat daemon-late-order >> '{projects}/11111111-1111-1111-1111-111111111111.jsonl'
+    kill "$worker" || exit 4
+    for poll in 1 2 3 4 5 6 7 8 9 10; do
+      if [ -f daemon-worker-exited ]; then break; fi
+      /bin/sleep .05
+    done
+    printf '{{"workers":{{}}}}\n' > .claude/daemon/roster.json
+  fi
   if [ -f real-turn ]; then : > stopped-after-real; fi
   printf '%s\n' "$2" >> stopped ;;
 esac

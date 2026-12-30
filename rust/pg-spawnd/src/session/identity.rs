@@ -243,10 +243,10 @@ fn find_ready(
             return None;
         }
         let fresh = match row.get("startedAt") {
-            Some(start) => start
+            Some(start) if !start.is_null() => start
                 .as_f64()
                 .is_some_and(|ms| (launched_ms as f64..=observed_ms as f64).contains(&ms)),
-            None => state
+            _ => state
                 .zip(ack.job)
                 .is_some_and(|(state, job)| state.proves_start(job, id, cwd)),
         };
