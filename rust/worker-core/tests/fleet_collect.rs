@@ -189,6 +189,7 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     }
     let host = |id, transport| writer_host(&state, id, transport);
     let mut wsl = host("heather", "ssh");
+    wsl["state_dir"] = json!(home.path().join("peer-state"));
     wsl["wsl_distro"] = json!("Fixture");
     wsl["ssh_target"] = json!("heather");
     wsl["aliases"] = json!(["return-alias"]);
@@ -250,40 +251,22 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let legacy_peer = serde_json::to_value(observed("heather", at)).unwrap();
     let mut peer_with_disk = legacy_peer.clone();
     peer_with_disk["state_disk_free_bytes"] = json!(125_u64 << 30);
-    let peer_path = home.path().join("peer.json");
-    fs::write(&peer_path, peer_with_disk.to_string()).unwrap();
-    pg_worker_core::executable_test_support::write_executable(
-        bin.join("ssh"),
-        r#"#!/bin/sh
-case "$6" in
-    heather)
-        if [ "$7" = 'exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json' ]; then
-            exec /bin/cat "$HOME/keeper.json"
-        fi
-        if [ "$7" = 'exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather' ]; then exec /bin/cat "$HOME/peer.json"; fi
-        [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec sh -c" ] || exit 9
-        case "${13}" in
-            '"exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json"') exec /bin/cat "$HOME/keeper.json" ;;
-            '"exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather"') exec /bin/cat "$HOME/peer.json" ;;
-        esac
-        exit 9
-        ;;
-    juniper) exec /bin/sleep 30 ;;
-    *) exit 9 ;;
-esac
-"#,
-    );
-    let sample = || {
+    let peer_path = fixtures::setup_peer_receiver(home.path(), &wsl);
+    fixtures::fake_peer_ssh(&bin);
+    let sample = |transport: &str, generation: &str| {
         Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
             .env_clear()
             .env("HOME", home.path())
             .env("PLANGRAPH_SPAWN_STATE", &state)
             .env("PATH", &bin)
+            .env("FIXTURE_TRANSPORT", transport)
+            .env("FIXTURE_GENERATION", generation)
+            .env("FIXTURE_RECEIVER", env!("CARGO_BIN_EXE_pg-fleet-series"))
             .arg("sample")
             .output()
             .unwrap()
     };
-    let reply = sample();
+    let reply = sample("wsl", "current");
     assert!(reply.status.success(), "{reply:?}");
     let output = String::from_utf8(reply.stdout).unwrap();
     let lines: Vec<serde_json::Value> = output
@@ -315,12 +298,14 @@ esac
     assert_eq!(request["demand"]["mem_mb"], 8192);
     assert_eq!(request["hosts"][0]["placement_open"], false);
     assert_eq!(request["hosts"][0]["running_writers"], 1);
+    assert_eq!(request["hosts"][1]["running_writers"], 1);
     assert_eq!(request["hosts"][0]["work_free_bytes"], 300_u64 << 30);
     assert_eq!(
         request["hosts"][1]["work_free_bytes"],
         serde_json::Value::Null
     );
     fixtures::assert_disk_observations(&state, &request, &local);
+    let peer_load = request["hosts"][1]["load1"].as_f64();
     let choice = admission::decide(&serde_json::from_value(request).unwrap()).unwrap();
     assert!(
         choice.refusals.iter().any(|r| r.host == "heather"
@@ -332,8 +317,8 @@ esac
         .unwrap()
         .pop()
         .unwrap();
-    assert_eq!(row.ts, at);
-    assert_eq!(row.cpu_load, Some(2.0));
+    assert_eq!(row.ts, lines[1]["reading_at"].as_u64().unwrap());
+    assert_eq!(row.cpu_load, peer_load);
     let down = fleet_series::read(&state.join("fleet/juniper.ndjson"))
         .unwrap()
         .pop()
@@ -348,10 +333,11 @@ esac
         .unwrap()
         .remove("wsl_distro");
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
-    let posix = sample();
+    let posix = sample("posix", "current");
     assert!(posix.status.success(), "{posix:?}");
     let stdout = String::from_utf8(posix.stdout).unwrap();
     let peer: serde_json::Value = serde_json::from_str(stdout.lines().nth(1).unwrap()).unwrap();
+    assert_eq!(peer["collected"], true, "{peer}");
     let refusal = peer["readiness_refusal"].as_str().unwrap();
     assert!(refusal.contains("doctor: failed"), "{refusal}");
 
@@ -360,8 +346,10 @@ esac
         report("heather", true, json!([])).to_string(),
     )
     .unwrap();
+    assert!(!peer_path.exists(), "observe wrote the timer snapshot");
+    fs::write(&peer_path, peer_with_disk.to_string()).unwrap();
     let peer_reading = || {
-        let reply = sample();
+        let reply = sample("posix", "legacy");
         assert!(reply.status.success(), "{reply:?}");
         let request: serde_json::Value = serde_json::from_slice(
             &fs::read(state.join("placement-shadow/implement.json")).unwrap(),
@@ -391,7 +379,7 @@ esac
     fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
     fs::remove_file(state.join("fleet/local.json")).unwrap();
     fs::create_dir(state.join("fleet/local.json")).unwrap();
-    let failed = sample();
+    let failed = sample("posix", "current");
     assert!(!failed.status.success(), "{failed:?}");
     let outage: serde_json::Value = serde_json::from_slice(&failed.stdout).unwrap();
     assert_eq!(outage["collected"], false);

@@ -2,8 +2,10 @@
 
 `pg-fleet-series sample` runs once a minute on each worker and publishes its
 single local probe at `fleet/local.json` in its registry state directory.
-Peers read that file through the registry's existing SSH route and WSL hop,
-with a six-second bound per remote read. An unreadable host gets an outage row.
+Peers request `pg-fleet-series observe HOST-ID` over the registry's SSH or WSL
+route. The SSH request has five seconds and the remote command has four.
+Older receivers can serve a current timer snapshot within the same SSH budget.
+An unavailable or stale observation gets an outage row.
 
 The collector atomically replaces private `<state>/fleet/<host>.ndjson` under
 the host lock. It retains up to 1,440 minute rows and 4 MiB per host. Readers
@@ -35,9 +37,9 @@ still comes from the host-ready report for those roles. Older snapshots and
 unavailable disk measurements carry no state filesystem size.
 
 A readiness refusal retains its original reason and leaves disk headroom absent.
-The collector rechecks readiness using the round's final timestamp after peer
-reads finish. A failed filesystem probe leaves the byte and percentage readings
-absent while the physical CPU and memory observations remain available.
+The collector rechecks readiness after writing history and immediately before
+replacing the placement request. A failed filesystem probe leaves the byte and
+percentage readings absent while the physical CPU and memory observations remain available.
 When the collector receives an unavailable or stale observation, it records an
 `observation_error` and publishes no resource measurements for that host.
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected

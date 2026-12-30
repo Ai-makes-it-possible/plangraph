@@ -1,8 +1,5 @@
 //! Publish the shared placement request after the fleet histories have settled.
-use crate::{
-    admission::{host_ready_age, Demand, HostReading, RunClass},
-    run::record_io::atomic_write_private_checked,
-};
+use crate::admission::{host_ready_age, shadow::write_writer_checked, Demand, HostReading};
 use serde_json::{json, Value};
 use std::{cell::Cell, io, path::Path, time::Duration};
 
@@ -78,7 +75,6 @@ pub(super) fn write(
     demand: Demand,
     hosts: &mut [CollectedHost],
 ) -> io::Result<()> {
-    let path = state.join("placement-shadow/implement.json");
     let mut now = clock();
     loop {
         hosts.iter_mut().for_each(|host| host.refuse_expired(now));
@@ -86,11 +82,8 @@ pub(super) fn write(
             .iter()
             .map(CollectedHost::wire_reading)
             .collect::<Result<Vec<_>, _>>()?;
-        let bytes = serde_json::to_vec(&json!({
-            "now": now.as_secs(), "class": RunClass::Writer, "demand": demand, "hosts": rows
-        }))?;
         let expired_at = Cell::new(None);
-        let result = atomic_write_private_checked(&path, &bytes, &|| {
+        let result = write_writer_checked(state, now.as_secs(), demand, &rows, &|| {
             let at = clock();
             if hosts.iter().any(|host| host.readiness_age(at).is_err()) {
                 expired_at.set(Some(at));

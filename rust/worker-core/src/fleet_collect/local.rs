@@ -1,4 +1,4 @@
-//! Take the local minute reading once and publish it for bounded SSH reads from peers.
+//! Measure the local host for the minute timer and read-only SSH observations.
 use super::{Observation, Rss, Snapshot};
 use crate::{
     admission::source::swap_in_rate,
@@ -18,6 +18,7 @@ use std::{
     collections::BTreeSet,
     fs, io,
     path::{Path, PathBuf},
+    time::Duration,
 };
 
 /// Name the peer file separately from the replicated per-host histories.
@@ -30,6 +31,20 @@ pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapsh
     collect_local_with(registry, state, disk_space)
 }
 
+/// Prefer a completed timer reading, or measure without taking its lock or writing state.
+pub fn observe_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
+    let path = snapshot_path(registry.self_host());
+    let prior = match prior_snapshot(registry.self_host(), &path) {
+        Some(row) if current_minute(&row) => return Ok(row),
+        prior => prior,
+    };
+    let measured = measure(registry, state, &path, prior, disk_space);
+    if let Some(completed) = prior_snapshot(registry.self_host(), &path).filter(current_minute) {
+        return Ok(completed);
+    }
+    measured
+}
+
 /// Store the probe and both disk readings from a single measurement of the snapshot directory.
 fn collect_local_with(
     registry: &HostRegistry,
@@ -40,34 +55,49 @@ fn collect_local_with(
     let path = snapshot_path(host);
     let dir = path.parent().expect("snapshot parent");
     ensure_private_dir(dir)?;
-    let _guard = crate::lockfile::try_lock(&path.with_extension("lock"))
-        .map_err(io::Error::other)?
-        .ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::WouldBlock,
-                "local observation already running",
-            )
-        })?;
-    let proc = Path::new("/proc");
-    let prior: Option<Snapshot> = read_json(&path)
-        .ok()
-        .and_then(|v| serde_json::from_value(v).ok());
-    let now = super::now();
-    let prior = match prior.filter(|prior| prior.observation.probe.host_id == host.id) {
-        Some(row)
-            if row.observation.probe.ts_ms / 1000 <= now
-                && row.observation.probe.ts_ms / 60_000 == now / 60 =>
-        {
-            return Ok(row);
-        }
+    let _guard = crate::lockfile::lock_for(&path.with_extension("lock"), Duration::from_secs(3))
+        .map_err(io::Error::other)?;
+    let prior = prior_snapshot(host, &path);
+    let prior = match prior {
+        Some(row) if current_minute(&row) => return Ok(row),
         prior => prior,
     };
-    let probe = host_probe::probe(&host.id).map_err(io::Error::other)?;
+    let row = measure(registry, state, &path, prior, measure_disk)?;
+    atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
+    Ok(row)
+}
+
+/// Read a complete snapshot for this receiver's exact identity.
+fn prior_snapshot(host: &HostEntry, path: &Path) -> Option<Snapshot> {
+    read_json(path)
+        .ok()
+        .and_then(|v| serde_json::from_value::<Snapshot>(v).ok())
+        .filter(|row| row.observation.probe.host_id == host.id)
+}
+
+/// Use a completed snapshot from the current minute without renewing its timestamp.
+fn current_minute(row: &Snapshot) -> bool {
+    let now = super::now();
+    row.observation.probe.ts_ms / 1000 <= now && row.observation.probe.ts_ms / 60_000 == now / 60
+}
+
+/// Sample physical resources and occupancy without modifying the receiver's state.
+fn measure(
+    registry: &HostRegistry,
+    state: &Path,
+    path: &Path,
+    prior: Option<Snapshot>,
+    measure_disk: impl FnOnce(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Snapshot> {
+    let proc = Path::new("/proc");
+    let probe = host_probe::probe(&registry.self_host().id).map_err(io::Error::other)?;
     let swap_in_pages_per_s = prior
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let disk = measure_disk(dir).and_then(DiskSpace::validate).ok();
+    let disk = measure_disk(path.parent().expect("snapshot parent"))
+        .and_then(DiskSpace::validate)
+        .ok();
     let observation = Observation {
         probe,
         swap_in_pages_per_s,
@@ -85,12 +115,10 @@ fn collect_local_with(
             }),
         top_rss: top_rss(proc),
     };
-    let row = Snapshot {
+    Ok(Snapshot {
         observation,
         state_disk_free_bytes: disk.map(|s| s.free),
-    };
-    atomic_write_private(&path, &serde_json::to_vec(&row)?)?;
-    Ok(row)
+    })
 }
 
 /// Read the configured filesystem once and retain its exact values in both fleet projections.

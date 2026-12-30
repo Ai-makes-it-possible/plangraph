@@ -23,18 +23,26 @@ collector keeps both the observation identity and the report identity intact.
 
 ## Peer observation command
 
-`pg-fleet-series observe HOST-ID` serves a local observation for the registry's
-own canonical ID using its registered state directory. The collector invokes
-this command when it requests a peer reading. The receiver uses the same local
-sampler as `pg-fleet-series sample` and may reuse an observation from its
-current minute with its original timestamp. A request that arrives in a later
-minute measures locally again.
+`pg-fleet-series observe HOST-ID` serves an observation for the registry's own
+canonical ID. Both commands use the same effective run inventory, honoring
+`PLANGRAPH_SPAWN_STATE` then `XDG_STATE_HOME` before the default state path.
+When a variable is absent from the process, the receiver checks the corresponding
+key on its own registry entry. Use the same overrides for the timer and SSH
+receiver when the inventory lives outside the default path.
+
+The receiver can reuse the timer's current-minute observation with its original
+timestamp. With no current snapshot it measures in memory, without taking the
+timer's snapshot lock or creating files. The timer owns snapshot publication
+and can wait up to three seconds for another timer to finish its write.
 
 Both peer observation and controller reads use a five-second limit for the SSH
 call and a four-second process limit on the destination, including inside a WSL
 guest. The destination must have `/usr/bin/timeout` and, for an observation,
-`~/.local/bin/pg-fleet-series` with the `observe` command. An unsupported or
-unavailable destination produces a refusal for that read.
+`~/.local/bin/pg-fleet-series` with the `observe` command. If the executable is
+absent or reports the older sample-only usage, the collector reads the timer
+snapshot within the same caller deadline. The ordinary identity and freshness
+checks still apply to that snapshot. A failed, malformed or timed-out observation
+from a supported receiver produces a refusal.
 
 ## Placement request freshness
 

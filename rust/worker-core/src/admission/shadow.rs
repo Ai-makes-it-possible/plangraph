@@ -25,11 +25,23 @@ pub fn write_writer(
     demand: Demand,
     hosts: &[HostReading],
 ) -> io::Result<()> {
+    write_writer_checked(state, now, demand, hosts, &|| Ok(()))
+}
+
+/// Write the shared request and allow a final evidence check before the atomic rename.
+pub(crate) fn write_writer_checked(
+    state: &Path,
+    now: u64,
+    demand: Demand,
+    hosts: &[impl serde::Serialize],
+    check: &dyn Fn() -> io::Result<()>,
+) -> io::Result<()> {
     let value =
         serde_json::json!({"now":now,"class":RunClass::Writer,"demand":demand,"hosts":hosts});
-    crate::run::record_io::atomic_write_private(
+    crate::run::record_io::atomic_write_private_checked(
         &path(state, "implement"),
         &serde_json::to_vec(&value)?,
+        check,
     )
 }
 

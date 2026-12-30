@@ -1,5 +1,84 @@
 use pg_worker_core::{fleet_collect::Observation, host_probe::HostProbe};
 
+/// Configure an isolated real receiver and its timer's compatibility snapshot.
+#[cfg(target_os = "linux")]
+pub(super) fn setup_peer_receiver(
+    home: &std::path::Path,
+    receiver: &serde_json::Value,
+) -> std::path::PathBuf {
+    use serde_json::json;
+    use std::fs;
+    let config = home.join("peer/.config/plangraph");
+    let snapshot = home.join("peer-state/fleet/local.json");
+    fs::create_dir_all(&config).unwrap();
+    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+    let inventory = home.join("peer-inventory");
+    let run = inventory.join("runs/run-fixture");
+    fs::create_dir_all(&run).unwrap();
+    fs::write(
+        run.join("record.json"),
+        json!({
+            "run_id":"run-fixture","host":"heather","role":"implement","status":"running"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let mut receiver = receiver.clone();
+    receiver["env"] = json!({"PLANGRAPH_SPAWN_STATE":inventory});
+    fs::write(
+        config.join("hosts.json"),
+        json!({
+            "version": 1, "self": "heather", "hosts": [receiver],
+        })
+        .to_string(),
+    )
+    .unwrap();
+    snapshot
+}
+
+/// Assert the chosen transport and exercise the current receiver or the old command contract.
+#[cfg(target_os = "linux")]
+pub(super) fn fake_peer_ssh(bin: &std::path::Path) {
+    pg_worker_core::executable_test_support::write_executable(
+        bin.join("ssh"),
+        r#"#!/bin/sh
+case "$6" in
+    heather)
+        case "$FIXTURE_TRANSPORT" in
+            wsl)
+                [ "$#" = 13 ] || exit 9
+                [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec sh -c" ] || exit 9
+                case "${13}" in
+                    \"*\") request=${13#\"}; request=${request%\"} ;;
+                    *) exit 9 ;;
+                esac
+                ;;
+            posix) [ "$#" = 7 ] || exit 9; request=$7 ;;
+            *) exit 9 ;;
+        esac
+        case "$request" in
+            'exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json')
+                exec /bin/cat "$HOME/keeper.json" ;;
+            'exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather')
+                case "$FIXTURE_GENERATION" in
+                    legacy) printf '%s\n' 'pg-fleet-series: usage: pg-fleet-series sample' >&2; exit 1 ;;
+                    current) exec /usr/bin/env -i HOME="$HOME/peer" "$FIXTURE_RECEIVER" observe heather ;;
+                    *) exit 9 ;;
+                esac
+                ;;
+            "exec /usr/bin/timeout --signal=KILL 4s cat -- '$HOME/peer-state/fleet/local.json'")
+                [ "$FIXTURE_GENERATION" = legacy ] || exit 9
+                exec /bin/cat "$HOME/peer-state/fleet/local.json" ;;
+            *) exit 9 ;;
+        esac
+        ;;
+    juniper) exec /bin/sleep 30 ;;
+    *) exit 9 ;;
+esac
+"#,
+    );
+}
+
 /// Publish at the readiness boundary and after a peer advances the round past it.
 #[test]
 fn publisher_rechecks_readiness_after_peer_reads() {

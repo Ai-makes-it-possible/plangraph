@@ -17,7 +17,14 @@ fn run() -> io::Result<()> {
     }
     let target = match args.as_slice() {
         [command] if command.to_str() == Some("sample") => None,
-        [command, target] if command.to_str() == Some("observe") => Some(target),
+        [command, target]
+            if command.to_str() == Some("observe")
+                && target
+                    .to_str()
+                    .is_some_and(fleet_collect::valid_observer_id) =>
+        {
+            Some(target)
+        }
         _ => {
             return Err(io::Error::other(
                 "usage: pg-fleet-series sample | observe HOST-ID",
@@ -42,11 +49,13 @@ fn run() -> io::Result<()> {
             return Err(io::Error::other("collector registry identity mismatch"));
         }
     }
+    let state = fleet_collect::state_path(&home, |key| {
+        env::var_os(key).or_else(|| local.env.get(key).map(|value| value.as_str().into()))
+    });
     if let Some(target) = target {
-        let sample = observe(&registry, target, fleet_collect::collect_local)?;
+        let sample = observe(&registry, &state, target, fleet_collect::observe_local)?;
         return serde_json::to_writer(io::stdout().lock(), &sample).map_err(io::Error::other);
     }
-    let state = fleet_collect::state_path(&home, |key| env::var_os(key));
     let sample = fleet_collect::collect_local(&registry, &state);
     let local_error = sample.as_ref().err().map(ToString::to_string);
     // Publish the local measurement before beginning remote reads.
@@ -71,9 +80,10 @@ fn run() -> io::Result<()> {
     local_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
 }
 
-/// Measure only this receiver and use its configured state directory for occupancy.
+/// Measure only this receiver using the same effective inventory root as the timer.
 fn observe(
     registry: &HostRegistry,
+    state: &Path,
     target: &OsStr,
     collect: impl FnOnce(&HostRegistry, &Path) -> io::Result<fleet_collect::Snapshot>,
 ) -> io::Result<fleet_collect::Snapshot> {
@@ -81,7 +91,7 @@ fn observe(
     if target.to_str() != Some(local.id.as_str()) {
         return Err(io::Error::other("collector registry identity mismatch"));
     }
-    collect(registry, Path::new(&local.state_dir))
+    collect(registry, state)
 }
 
 /// Report sampler failures to the unit journal and give systemd a failing exit status.
@@ -112,8 +122,9 @@ fn observer_measures_the_registered_receiver_only() {
         .to_string(),
     )
     .unwrap();
+    let inventory = state.path().join("effective");
     for target in ["fern-alias", "cedar", "FERN"] {
-        let refused = observe(&registry, OsStr::new(target), |_, _| {
+        let refused = observe(&registry, &inventory, OsStr::new(target), |_, _| {
             panic!("refused identity reached the local sampler")
         });
         assert_eq!(
@@ -121,14 +132,19 @@ fn observer_measures_the_registered_receiver_only() {
             "collector registry identity mismatch"
         );
     }
-    let sample = observe(&registry, OsStr::new("fern"), |registry, directory| {
-        assert_eq!(registry.self_host().id, "fern");
-        assert_eq!(directory, state.path());
-        let row = json!({"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
+    let sample = observe(
+        &registry,
+        &inventory,
+        OsStr::new("fern"),
+        |registry, directory| {
+            assert_eq!(registry.self_host().id, "fern");
+            assert_eq!(directory, inventory);
+            let row = json!({"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
             "mem_available_mb":1,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1234567},
             "runs":0,"ready":0,"sessions":[],"top_rss":[],"state_disk_free_bytes":25});
-        Ok(serde_json::from_value(row).unwrap())
-    })
+            Ok(serde_json::from_value(row).unwrap())
+        },
+    )
     .unwrap();
     let row = serde_json::to_value(sample).unwrap();
     assert_eq!(row["probe"]["host_id"], "fern");

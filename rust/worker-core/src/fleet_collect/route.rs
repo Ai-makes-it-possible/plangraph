@@ -1,9 +1,14 @@
 //! Collect observations and read published readiness over the registry's SSH and WSL routes.
-use super::{has_deploy_role, CheckedReadiness, Observation, Readiness, Snapshot};
+use super::{
+    has_deploy_role, local::snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot,
+};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
-    hosts::{valid_id, HostEntry, HostRegistry, Os},
+    hosts::{
+        names::{registry_names, same_host},
+        valid_id, HostEntry, HostRegistry, Os,
+    },
     run::record_file::{read_json, ReadError},
 };
 use chrono::{DateTime, Utc};
@@ -20,13 +25,54 @@ const READ_LIMIT: Duration = Duration::from_secs(5);
 const REMOTE_TIMEOUT: &str = "exec /usr/bin/timeout --signal=KILL 4s";
 const CONTROLLER: &str = "PG_FLEET_READY_CONTROLLER";
 
+/// Validate the canonical name that can be passed to the observe subcommand.
+pub fn valid_observer_id(id: &str) -> bool {
+    valid_id(id)
+}
+
 /// Request a current local observation through the peer's existing route.
 pub fn peer(registry: &HostRegistry, host: &HostEntry) -> io::Result<Snapshot> {
-    if !valid_id(&host.id) {
+    if !valid_observer_id(&host.id) {
         return Err(io::Error::other("invalid peer identity"));
     }
+    let deadline = Instant::now() + READ_LIMIT;
     let request = format!("~/.local/bin/pg-fleet-series observe {}", host.id);
-    parse_snapshot(&read_ssh(registry, host, &request)?)
+    let mut command = bounded_ssh_command(registry, host, &request)?;
+    let result = host_command::capture_before(&mut command, READ_LIMIT, Some(deadline))?;
+    if result.status.success() {
+        return parse_snapshot(&result.stdout);
+    }
+    match result.status.code() {
+        Some(127) => legacy_snapshot(registry, host, deadline),
+        Some(1)
+            if result
+                .stderr
+                .ends_with(b"pg-fleet-series: usage: pg-fleet-series sample\n") =>
+        {
+            legacy_snapshot(registry, host, deadline)
+        }
+        _ => Err(io::Error::other("command failed")),
+    }
+}
+
+/// During rollout, read an older receiver's timer snapshot within the original budget.
+fn legacy_snapshot(
+    registry: &HostRegistry,
+    host: &HostEntry,
+    deadline: Instant,
+) -> io::Result<Snapshot> {
+    let path = snapshot_path(host);
+    let path = path
+        .to_str()
+        .filter(|path| path.starts_with('/'))
+        .ok_or_else(|| io::Error::other("invalid peer snapshot path"))?;
+    if host.wsl_distro.is_some() && !host_command::valid_wsl_path(path) {
+        return Err(io::Error::other("invalid WSL snapshot path"));
+    }
+    let request = format!("cat -- '{}'", path.replace('\'', "'\\''"));
+    let mut command = bounded_ssh_command(registry, host, &request)?;
+    let bytes = host_command::output_before(&mut command, READ_LIMIT, Some(deadline))?;
+    parse_snapshot(&bytes)
 }
 
 /// Decode typed fields separately so an out-of-range number has a schema location.
@@ -155,6 +201,7 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
         .ok_or_else(|| io::Error::other("no SSH route"))?;
     let endpoint = ssh_endpoint(&route);
     let local_target = local.ssh_target.as_deref().map(ssh_endpoint);
+    let names = registry_names(registry);
     if endpoint
         .split('.')
         .next()
@@ -169,10 +216,8 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
                     .to_ipv4_mapped()
                     .is_some_and(|ip| ip.is_loopback() || ip.is_unspecified())
         })
-        || registry
-            .resolve(endpoint)
-            .is_some_and(|entry| entry.id == local.id)
-        || local_target.is_some_and(|target| endpoint.eq_ignore_ascii_case(target))
+        || same_host(endpoint, &local.id, &names)
+        || local_target.is_some_and(|target| same_host(endpoint, target, &names))
     {
         return Err(io::Error::other("refusing self SSH"));
     }
@@ -196,6 +241,16 @@ fn ssh_endpoint(route: &str) -> &str {
 /// Bound the SSH call and the far-side command, including inside the WSL guest.
 fn read_ssh(registry: &HostRegistry, host: &HostEntry, request: &str) -> io::Result<Vec<u8>> {
     let deadline = Instant::now() + READ_LIMIT;
+    let mut command = bounded_ssh_command(registry, host, request)?;
+    host_command::output_before(&mut command, READ_LIMIT, Some(deadline))
+}
+
+/// Build the same remotely bounded command for native SSH and WSL routes.
+fn bounded_ssh_command(
+    registry: &HostRegistry,
+    host: &HostEntry,
+    request: &str,
+) -> io::Result<std::process::Command> {
     let mut command = ssh_command(registry, host)?;
     let script = format!("{REMOTE_TIMEOUT} {request}");
     if host.wsl_distro.is_some() {
@@ -203,7 +258,7 @@ fn read_ssh(registry: &HostRegistry, host: &HostEntry, request: &str) -> io::Res
     } else {
         command.arg(script);
     }
-    host_command::output_before(&mut command, READ_LIMIT, Some(deadline))
+    Ok(command)
 }
 
 /// Retain only readiness fields that the shared chooser actually uses as evidence.
@@ -331,60 +386,6 @@ fn local_readiness_uses_the_sweep_verdict_and_disk_fields() {
         readiness(home.path(), &registry, host).unwrap_err(),
         "local: host-ready identity mismatch; controller: refusing self SSH"
     );
-}
-
-/// Keep the diagnostic on the disk field when a valid JSON number exceeds its range.
-#[cfg(test)]
-#[test]
-fn out_of_range_disk_is_a_schema_error() {
-    let bytes = br#"{"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
-        "mem_available_mb":1,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1000},
-        "runs":0,"ready":0,"sessions":[],"top_rss":[],"state_disk_free_bytes":1e400}"#;
-    assert_eq!(
-        parse_snapshot(bytes).unwrap_err().to_string(),
-        "invalid peer snapshot schema at state_disk_free_bytes"
-    );
-}
-
-/// Fractional readiness must expire between validation and publication in the same second.
-#[cfg(test)]
-#[test]
-fn publisher_refuses_same_second_expiry() {
-    use serde_json::json;
-    let state = tempfile::tempdir().unwrap();
-    let registry = HostRegistry::from_json_str(
-        &json!({"version":1,"self":"fern","hosts":[{
-            "id":"fern","aliases":[],"os":"linux","transport":"local","roles":["implement"],
-            "state_dir":state.path(),"warmup":{"warmup_s":1,"ramp_mb":{}},
-            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
-            "session_mb":1,"repos":{}
-        }]})
-        .to_string(),
-    )
-    .unwrap();
-    let validated = DateTime::from_timestamp(1600, 50_000_000).unwrap();
-    let published = Duration::new(1600, 900_000_000);
-    let checked = DateTime::from_timestamp(1000, 100_000_000).unwrap();
-    let report =
-        json!({"host":"fern","ok":true,"checked_at":checked.to_rfc3339(),"disk_free_gb":2});
-    let snapshot = json!({"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
-        "mem_available_mb":1,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1600000},
-        "runs":0,"ready":0,"sessions":[],"top_rss":[],"state_disk_free_bytes":100});
-    super::publish_checked(
-        state.path(),
-        &registry,
-        || published,
-        |_| Ok(serde_json::from_value::<Snapshot>(snapshot.clone()).unwrap()),
-        |host| parse_ready(&report, host, validated).map_err(|error| error.to_string()),
-    )
-    .unwrap();
-    let request = read_json(&state.path().join("placement-shadow/implement.json")).unwrap();
-    let published_host = &request["hosts"][0];
-    assert!(
-        published_host["state_disk_free_bytes"].is_null(),
-        "{request}"
-    );
-    assert!(published_host["work_free_bytes"].is_null(), "{request}");
 }
 
 #[cfg(test)]

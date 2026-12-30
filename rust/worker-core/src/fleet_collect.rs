@@ -3,8 +3,8 @@ mod local;
 mod publication;
 mod route;
 
-pub use local::collect_local;
-pub use route::{peer, readiness};
+pub use local::{collect_local, observe_local};
+pub use route::{peer, readiness, valid_observer_id};
 
 use self::publication::CollectedHost;
 use crate::{

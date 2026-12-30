@@ -24,17 +24,100 @@ fn version_works_without_host_configuration() {
     );
     assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
     for args in [
+        &[][..],
         &["unknown"][..],
         &["--version", "extra"],
         &["sample", "extra"],
+        &["observe"],
+        &["observe", "fern", "extra"],
+        &["observe", ""],
+        &["observe", "--version"],
+        &["observe", "../fern"],
     ] {
         let output = run(args);
         assert_eq!(output.status.code(), Some(1), "{output:?}");
         assert_eq!(
             output.stderr,
-            b"pg-fleet-series: usage: pg-fleet-series sample\n"
+            b"pg-fleet-series: usage: pg-fleet-series sample | observe HOST-ID\n"
         );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
     }
+}
+
+/// Peer requests can measure together without holding the timer's publication lock.
+#[cfg(target_os = "linux")]
+#[test]
+fn observer_uses_effective_inventory_without_blocking_the_timer() {
+    use std::{
+        fs,
+        process::{Command, Stdio},
+        time::Duration,
+    };
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("registry-state");
+    let effective = home.path().join("state-override");
+    let config = home.path().join(".config/plangraph");
+    let run = effective.join("runs/run-occupied");
+    let snapshot = state.join("fleet/local.json");
+    for dir in [&config, &run, &state.join("fleet")] {
+        fs::create_dir_all(dir).unwrap();
+    }
+    fs::write(
+        run.join("record.json"),
+        json!({
+            "run_id":"run-occupied","host":"fern","role":"implement","status":"running"
+        })
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(config.join("hosts.json"), json!({
+        "version":1,"self":"fern","hosts":[{
+            "id":"fern","aliases":[],"os":"linux","transport":"local","roles":["implement"],
+            "state_dir":state,"warmup":{"warmup_s":1,"ramp_mb":{}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "session_mb":1,"repos":{}
+        }]
+    }).to_string()).unwrap();
+    let command = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"));
+        command
+            .env_clear()
+            .env("HOME", home.path())
+            .env("PLANGRAPH_SPAWN_STATE", &effective);
+        command
+    };
+    let lock = pg_worker_core::lockfile::try_lock(&snapshot.with_extension("lock"))
+        .unwrap()
+        .unwrap();
+    let observe = || command().args(["observe", "fern"]).output().unwrap();
+    std::thread::scope(|scope| {
+        let first = scope.spawn(observe);
+        let second = observe();
+        for reply in [first.join().unwrap(), second] {
+            assert!(reply.status.success(), "{reply:?}");
+            let row: serde_json::Value = serde_json::from_slice(&reply.stdout).unwrap();
+            assert_eq!(row["probe"]["host_id"], "fern");
+            assert_eq!(row["running_writers"], 1);
+        }
+    });
+    assert!(!snapshot.exists());
+    assert_eq!(fs::read_dir(state.join("fleet")).unwrap().count(), 1);
+
+    let mut timer = command()
+        .arg("sample")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    let early = timer.try_wait().unwrap();
+    drop(lock);
+    let reply = timer.wait_with_output().unwrap();
+    assert!(early.is_none(), "{reply:?}");
+    assert!(reply.status.success(), "{reply:?}");
+    let row: serde_json::Value = serde_json::from_slice(&fs::read(snapshot).unwrap()).unwrap();
+    assert_eq!(row["running_writers"], 1);
 }
 
 fn sample(t: u64, oom: u64, sessions: &[&str]) -> Sample {

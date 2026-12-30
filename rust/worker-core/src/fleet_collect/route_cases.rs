@@ -155,7 +155,12 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     );
 
     local["env"][CONTROLLER] = json!("CEDAR-ALIAS");
-    for target in ["fixture@fern-alias", "127.0.0.1", "[::1]"] {
+    for target in [
+        "fixture@fern-alias",
+        "fixture@FERN-ALIAS.example.invalid.",
+        "127.0.0.1",
+        "[::1]",
+    ] {
         first["ssh_target"] = json!(target);
         assert_eq!(
             choose(&[local.clone(), first.clone()]).unwrap_err(),
@@ -238,4 +243,56 @@ fn publication_retains_precision_and_refuses_expiry_during_writes() {
             assert_eq!(row["readiness_refusal"], "unknown: readiness 601 s old");
         }
     }
+}
+
+/// Keep the diagnostic on the disk field when a valid JSON number exceeds its range.
+#[test]
+fn out_of_range_disk_is_a_schema_error() {
+    let bytes = br#"{"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
+        "mem_available_mb":1,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1000},
+        "runs":0,"ready":0,"sessions":[],"top_rss":[],"state_disk_free_bytes":1e400}"#;
+    assert_eq!(
+        parse_snapshot(bytes).unwrap_err().to_string(),
+        "invalid peer snapshot schema at state_disk_free_bytes"
+    );
+}
+
+/// Fractional readiness must expire between validation and publication in the same second.
+#[test]
+fn publisher_refuses_same_second_expiry() {
+    use serde_json::json;
+    let state = tempfile::tempdir().unwrap();
+    let registry = HostRegistry::from_json_str(
+        &json!({"version":1,"self":"fern","hosts":[{
+            "id":"fern","aliases":[],"os":"linux","transport":"local","roles":["implement"],
+            "state_dir":state.path(),"warmup":{"warmup_s":1,"ramp_mb":{}},
+            "caps":{"max_runs":4,"max_writers":4,"max_seats":0,"max_sessions":1,"mem_floor_mb":1024},
+            "session_mb":1,"repos":{}
+        }]})
+        .to_string(),
+    )
+    .unwrap();
+    let validated = DateTime::from_timestamp(1600, 50_000_000).unwrap();
+    let published = Duration::new(1600, 900_000_000);
+    let checked = DateTime::from_timestamp(1000, 100_000_000).unwrap();
+    let report =
+        json!({"host":"fern","ok":true,"checked_at":checked.to_rfc3339(),"disk_free_gb":2});
+    let snapshot = json!({"probe":{"host_id":"fern","os":"linux","mem_total_mb":1,
+        "mem_available_mb":1,"swap_total_mb":0,"swap_free_mb":0,"cpus":1,"ts_ms":1600000},
+        "runs":0,"ready":0,"sessions":[],"top_rss":[],"state_disk_free_bytes":100});
+    publish_checked(
+        state.path(),
+        &registry,
+        || published,
+        |_| Ok(serde_json::from_value::<Snapshot>(snapshot.clone()).unwrap()),
+        |host| parse_ready(&report, host, validated).map_err(|error| error.to_string()),
+    )
+    .unwrap();
+    let request = read_json(&state.path().join("placement-shadow/implement.json")).unwrap();
+    let published_host = &request["hosts"][0];
+    assert!(
+        published_host["state_disk_free_bytes"].is_null(),
+        "{request}"
+    );
+    assert!(published_host["work_free_bytes"].is_null(), "{request}");
 }
