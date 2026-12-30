@@ -1,1 +1,1 @@
-- Add an opt-in host-readiness command that checks a disposable read-denial marker and a readable control inside the proposed native Codex writer permissions profile.
+- Add an opt-in host-readiness probe that requires a config-directory permission denial and a readable control, reports supplemental marker evidence separately, and confines the probe environment.

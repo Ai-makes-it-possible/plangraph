@@ -1,8 +1,4 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{fs, path::PathBuf, process::Command};
 
 const READINESS: &str = env!("CARGO_BIN_EXE_pg-host-readiness");
 const CODEX: &str = env!("CARGO_BIN_EXE_readiness_probe_fixture");
@@ -78,72 +74,68 @@ impl Fixture {
                     "real-codex"
                 },
             )
-            .env("PG_CONFIG", "selected-reader")
+            .env("PG_CONFIG", self.project.join("selected-reader"))
             .env(ENABLE, "1")
             .current_dir(self.root.path());
         command
     }
 
     /// Invoke the installed explicit readiness entry point.
-    fn explicit(&self, boundary: &Path) -> Command {
+    fn explicit(&self) -> Command {
         let mut command = self.command(READINESS);
         command
             .args(["--credential-probe", "--codex", CODEX, "--project"])
             .arg(&self.project)
             .arg("--scratch-root")
             .arg(self.root.path())
-            .env("FIXTURE_BOUNDARY", boundary)
-            .env("FIXTURE_PROJECT", &self.project);
+            .env("OPENAI_API_KEY", "synthetic-provider-key")
+            .env("PG_KEEPER_TOKEN", "synthetic-keeper-token");
         command
+    }
+
+    /// Select stand-in behavior using a file in the fixture checkout.
+    fn behavior(&self, value: &str) {
+        fs::write(self.project.join("fixture-behavior"), value).unwrap();
+    }
+
+    /// Configure a second directory denial in the same synthetic site.
+    fn supplemental_marker(&self) -> PathBuf {
+        let dir = self.root.path().join("plangraph-denial-probe");
+        fs::create_dir_all(&dir).unwrap();
+        let site = self.config.join("site.toml");
+        let mut text = fs::read_to_string(&site).unwrap();
+        text.push_str("\n[sandbox]\nadditional_read_bans = ['~/plangraph-denial-probe']\n");
+        fs::write(site, text).unwrap();
+        dir.join("marker")
     }
 }
 
-/// The whole config directory rule covers an unlisted marker, with a readable control.
+/// The explicit route drops parent sentinels and distinguishes denied-read evidence from tool failure.
 #[test]
-fn explicit_probe_checks_read_outcomes_and_marker_identity() {
+fn explicit_probe_refuses_readable_markers_and_unavailable_evidence() {
     let fixture = Fixture::new();
+    fs::write(&fixture.marker, MARKER).unwrap();
     for (behavior, reason) in [
-        ("denied", ""),
-        ("readable", "did not refuse"),
-        ("control", "readable control"),
-        ("removed", "marker was removed, unreadable or replaced"),
-        ("replaced", "marker was removed, unreadable or replaced"),
+        ("readable", "Codex did not refuse the config marker read"),
+        ("unsupported", "credential sandbox evidence unavailable"),
     ] {
-        fs::write(&fixture.marker, MARKER).unwrap();
-        let output = fixture
-            .explicit(&fixture.config)
-            .env("FIXTURE_BEHAVIOR", behavior)
-            .output()
-            .unwrap();
-        assert_eq!(
-            output.status.success(),
-            reason.is_empty(),
+        fixture.behavior(behavior);
+        let output = fixture.explicit().output().unwrap();
+        assert!(!output.status.success(), "{behavior}: {output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
             "{behavior}: {output:?}"
         );
-        if reason.is_empty() {
-            assert_eq!(
-                output.stdout,
-                b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n"
-            );
-        } else {
-            assert!(
-                String::from_utf8_lossy(&output.stderr).contains(reason),
-                "{output:?}"
-            );
-        }
     }
-    assert!(!fixture
-        .explicit(&fixture.config)
-        .env_remove(ENABLE)
-        .output()
-        .unwrap()
-        .status
-        .success());
-    let output = fixture
-        .explicit(&fixture.config)
-        .arg("--json")
-        .output()
-        .unwrap();
+    let output = fixture.explicit().env_remove(ENABLE).output().unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("requires PLANGRAPH_NATIVE_WRITER_READ_DENIAL=1"),
+        "{output:?}"
+    );
+    let output = fixture.explicit().arg("--json").output().unwrap();
     assert!(!output.status.success());
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("--json"),
@@ -151,32 +143,43 @@ fn explicit_probe_checks_read_outcomes_and_marker_identity() {
     );
 }
 
-/// A configured marker is required only in the explicit command.
+/// Missing marker or control inputs never produce a denial witness.
 #[test]
-fn ordinary_sandbox_and_checkout_probes_ignore_missing_configured_marker() {
+fn missing_inputs_are_not_accepted_as_denial_evidence() {
     let fixture = Fixture::new();
-    let boundary = fixture.root.path().join("plangraph-denial-probe");
-    let policy = fixture.root.path().join("probe-site.toml");
-    fs::create_dir(&boundary).unwrap();
-    fs::write(&policy, "[keeper.profiles.reader]\ntoken_file = 'principal-stand-in'\n[sandbox]\nadditional_read_bans = ['~/plangraph-denial-probe']\n").unwrap();
-    let explicit = || {
-        let mut command = fixture.explicit(&boundary);
-        command.env("PLANGRAPH_SITE_CONFIG", &policy);
-        command
+    let control = fixture.root.path().join("control");
+    let run = || {
+        fixture
+            .command(READINESS)
+            .arg("--child-read-denial")
+            .arg(&control)
+            .arg(&fixture.marker)
+            .output()
+            .unwrap()
     };
-    let output = explicit().output().unwrap();
-    assert!(!output.status.success());
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("marker"),
-        "{output:?}"
-    );
-    fs::write(boundary.join("marker"), MARKER).unwrap();
-    let output = explicit()
-        .env("FIXTURE_BEHAVIOR", "denied")
-        .output()
-        .unwrap();
-    assert!(output.status.success(), "{output:?}");
-    fs::remove_file(boundary.join("marker")).unwrap();
+    for (control_present, reason) in [
+        (false, "credential probe could not read control"),
+        (true, "config marker denial evidence unsupported"),
+    ] {
+        if control_present {
+            fs::write(&control, b"public stand-in\n").unwrap();
+        }
+        let output = run();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains(reason),
+            "{output:?}"
+        );
+    }
+}
+
+/// Ordinary probes work without either marker. The supplemental marker cannot satisfy the config check.
+#[test]
+fn supplemental_marker_cannot_replace_config_marker() {
+    let fixture = Fixture::new();
+    let supplemental = fixture.supplemental_marker();
+    let policy = fixture.config.join("site.toml");
     let output = fixture
         .command(CODEX)
         .args(["ordinary", READINESS])
@@ -185,6 +188,84 @@ fn ordinary_sandbox_and_checkout_probes_ignore_missing_configured_marker() {
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
+
+    fs::write(supplemental, MARKER).unwrap();
+    let output = fixture
+        .explicit()
+        .env("PLANGRAPH_SITE_CONFIG", &policy)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("requires the disposable config marker"),
+        "{output:?}"
+    );
+}
+
+/// Exercise real kernel denial using the same Landlock binary that Linux CI supplies to worker-core.
+#[cfg(target_os = "linux")]
+#[test]
+fn explicit_probe_observes_jail_denials_and_rejects_post_read_changes() {
+    let Some(jail) = std::env::var_os("PG_JAIL_BIN") else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "CI requires PG_JAIL_BIN and Landlock"
+        );
+        eprintln!("skipped: PG_JAIL_BIN unset (CI unset)");
+        return;
+    };
+    let fixture = Fixture::new();
+    fs::write(fixture.project.join("fixture-jail"), jail.to_str().unwrap()).unwrap();
+    fixture.behavior("denied");
+    fs::write(&fixture.marker, MARKER).unwrap();
+    let config_only = b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n";
+    let output = fixture.explicit().output().unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(output.stdout, config_only);
+    assert_eq!(fs::read(&fixture.marker).unwrap(), MARKER);
+
+    let supplemental = fixture.supplemental_marker();
+    fs::write(&supplemental, MARKER).unwrap();
+    for (behavior, reason) in [
+        ("denied", ""),
+        (
+            "supplemental-readable",
+            "Codex did not refuse the supplemental marker read",
+        ),
+        (
+            "removed",
+            "config marker was removed, unreadable or replaced",
+        ),
+        (
+            "replaced",
+            "config marker was removed, unreadable or replaced",
+        ),
+    ] {
+        fs::write(&fixture.marker, MARKER).unwrap();
+        fixture.behavior(behavior);
+        let output = fixture.explicit().output().unwrap();
+        assert_eq!(
+            output.status.success(),
+            reason.is_empty(),
+            "{behavior}: {output:?}"
+        );
+        if reason.is_empty() {
+            let mut expected = config_only.to_vec();
+            expected.extend_from_slice(
+                b"SUPPLEMENTAL-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n",
+            );
+            assert_eq!(output.stdout, expected);
+            assert_eq!(fs::read(&fixture.marker).unwrap(), MARKER);
+            assert_eq!(fs::read(&supplemental).unwrap(), MARKER);
+        } else {
+            assert!(output.stdout.is_empty(), "{output:?}");
+            assert!(
+                String::from_utf8_lossy(&output.stderr).contains(reason),
+                "{behavior}: {output:?}"
+            );
+        }
+    }
 }
 
 /// Both a selected missing source and a dangling default source refuse before launch.
@@ -201,7 +282,7 @@ fn refuses_unresolved_site_policy() {
             "{output:?}"
         );
     };
-    let mut selected = fixture.explicit(&fixture.config);
+    let mut selected = fixture.explicit();
     selected.env("PLANGRAPH_SITE_CONFIG", &missing);
     check(selected);
     #[cfg(unix)]
@@ -209,12 +290,12 @@ fn refuses_unresolved_site_policy() {
         let default = fixture.config.join("site.toml");
         fs::remove_file(&default).unwrap();
         std::os::unix::fs::symlink(&missing, &default).unwrap();
-        check(fixture.explicit(&fixture.config));
+        check(fixture.explicit());
         fs::remove_file(default).unwrap();
         let dangling = fixture.root.path().join("dangling-selector");
         std::os::unix::fs::symlink(&missing, &dangling).unwrap();
         let output = fixture
-            .explicit(&fixture.config)
+            .explicit()
             .env("PG_TOKEN_FILE", dangling)
             .output()
             .unwrap();

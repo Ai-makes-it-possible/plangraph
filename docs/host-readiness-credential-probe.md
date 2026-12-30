@@ -29,23 +29,32 @@ additional_read_bans = ["~/plangraph-denial-probe"]
 ```
 
 Additional paths must be absolute or start with `~/`. A configured directory
-named `plangraph-denial-probe` supplies the marker in place of the default
-location. Keep this probe policy in a separate public file selected only for
-the command until the shared site parser accepts the sandbox section.
+named `plangraph-denial-probe` outside the default marker location supplies
+a supplemental marker with the same contents. The config marker is required
+for every invocation. Keep this probe policy in a separate public file selected
+only for the command until the shared site parser accepts the sandbox section.
 
 The profile covers the whole default and XDG Plangraph config directories,
 known Keeper paths, the files named by `PG_CONFIG` and `PG_TOKEN_FILE`, Keeper
 principal file paths from the selected policy, and the default and effective
 Codex authentication paths. It includes the original and canonical forms of
 configured paths. Relative launch paths, including `CODEX_HOME`, resolve from
-the selected checkout. The child receives the marker and a separate readable
-control as probe input.
+the selected checkout. The launcher uses the worker check environment allowlist
+and supplies the selected home and Codex home. The child receives paths to the
+markers and a separate readable control.
 
-Exit zero and `CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED` record
-the marker denial, the successful control read, and the unchanged marker
-outside the sandbox. A missing marker, unresolved policy, failed sandbox, or
-failed observation gives a nonzero exit. Clean up the marker and its directory
-after recording the result.
+`CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED` records an explicit
+permission denial inside the config boundary. A configured supplemental
+marker has its own `SUPPLEMENTAL-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED`
+line. Exit zero requires every configured observation and stable host-side
+file identities and contents. An absent marker inside the sandbox is
+unsupported evidence and exits nonzero. A profile rejection or a launcher
+that cannot supply the witness also exits nonzero. Clean up the disposable
+markers after recording the result.
+
+The Linux test fixture uses the existing CI Landlock helper to exercise real
+permission denials against synthetic files. The approved-host run supplies
+the evidence for the installed Codex profile.
 
 Runtime writer integration and approved-host proof of authenticated SSH
 transport under the profile are separate follow-up work.

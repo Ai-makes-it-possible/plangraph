@@ -1,6 +1,6 @@
-//! Exercise the candidate native writer permissions with two disposable reads.
+//! Exercise candidate native writer permissions with disposable marker and control reads.
 use super::{bwrap_start_failure, credential_policy::Policy, writer_git_dirs};
-use crate::{host_command, run::record_file::open_record};
+use crate::{host_command, run::record_file::open_record, sandbox_env};
 use same_file::Handle;
 use std::{
     env, fs,
@@ -14,8 +14,11 @@ pub const CHILD: &str = "--child-read-denial";
 const VERIFIED: &[u8] = b"plangraph sandbox read denial verified\n";
 const MARKER: &[u8] = b"plangraph disposable read-denial marker\n";
 const CONTROL: &[u8] = b"public stand-in\n";
-const MARKER_CHANGED: &str = "credential probe marker was removed, unreadable or replaced";
-const DENIAL_FAILED: &str = "Codex did not refuse the credential read denial probe";
+const CONFIG_READABLE: &str = "Codex did not refuse the config marker read";
+const SUPPLEMENTAL_READABLE: &str = "Codex did not refuse the supplemental marker read";
+const CONFIG_UNSUPPORTED: &str = "config marker denial evidence unsupported";
+const SUPPLEMENTAL_UNSUPPORTED: &str = "supplemental marker denial evidence unsupported";
+const CONTROL_FAILED: &str = "credential probe could not read control";
 
 /// Run the explicit, model-free readiness check without creating a readiness receipt.
 pub fn run(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Result<()> {
@@ -49,8 +52,23 @@ pub fn run(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Resul
         .canonicalize()
         .map_err(|_| io::Error::other("credential probe project unavailable"))?;
     let policy = Policy::load(&project)?;
-    let identity = synthetic_identity(&policy.marker, MARKER)
-        .map_err(|_| io::Error::other("credential probe requires the disposable marker"))?;
+    let markers = [
+        ("config", Some(policy.config_marker.as_path())),
+        ("supplemental", policy.supplemental_marker.as_deref()),
+    ];
+    let identities = markers
+        .into_iter()
+        .filter_map(|(boundary, path)| path.map(|path| (boundary, path)))
+        .map(|(boundary, path)| {
+            synthetic_identity(path, MARKER)
+                .map(|identity| (boundary, path, identity))
+                .map_err(|_| {
+                    io::Error::other(format!(
+                        "credential probe requires the disposable {boundary} marker"
+                    ))
+                })
+        })
+        .collect::<io::Result<Vec<_>>>()?;
     let fixture = scratch
         .canonicalize()
         .and_then(tempfile::tempdir_in)
@@ -61,6 +79,11 @@ pub fn run(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Resul
     let roots = writer_git_dirs(&project, None)
         .map_err(|_| io::Error::other("credential probe requires a Git checkout"))?;
     let mut command = Command::new(codex);
+    sandbox_env::confine_check(&mut command, &policy.account_home);
+    #[cfg(windows)]
+    if let Some(root) = env::var_os("SystemRoot") {
+        command.env("SystemRoot", root);
+    }
     command
         .current_dir(project)
         .env("CODEX_HOME", &policy.codex_home)
@@ -70,11 +93,15 @@ pub fn run(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Resul
         .arg(env::current_exe()?)
         .arg(CHILD)
         .arg(&control)
-        .arg(&policy.marker)
+        .args(identities.iter().map(|(_, path, _)| path))
         .stdin(Stdio::null());
     let output = host_command::capture(&mut command, Duration::from_secs(30));
-    if !synthetic_identity(&policy.marker, MARKER).is_ok_and(|current| current == identity) {
-        return Err(io::Error::other(MARKER_CHANGED));
+    for (boundary, path, identity) in &identities {
+        if !synthetic_identity(path, MARKER).is_ok_and(|current| &current == identity) {
+            return Err(io::Error::other(format!(
+                "credential probe {boundary} marker was removed, unreadable or replaced"
+            )));
+        }
     }
     let output = output.map_err(|error| {
         io::Error::new(
@@ -83,16 +110,29 @@ pub fn run(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Resul
         )
     })?;
     if output.status.success() && output.stdout == VERIFIED {
-        return out.write_all(b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n");
+        out.write_all(b"CONFIG-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n")?;
+        if policy.supplemental_marker.is_some() {
+            out.write_all(b"SUPPLEMENTAL-MARKER-DENIED CONTROL-READABLE MARKER-UNCHANGED\n")?;
+        }
+        return Ok(());
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
-    let reason = if stderr.contains(DENIAL_FAILED) {
-        DENIAL_FAILED
-    } else if bwrap_start_failure(&stderr).is_some() {
-        "Codex bwrap sandbox could not start"
-    } else {
-        "Codex could not prove credential denial and readable control"
-    };
+    let reason = [
+        CONFIG_READABLE,
+        SUPPLEMENTAL_READABLE,
+        CONFIG_UNSUPPORTED,
+        SUPPLEMENTAL_UNSUPPORTED,
+        CONTROL_FAILED,
+    ]
+    .into_iter()
+    .find(|&message| stderr.contains(message))
+    .unwrap_or_else(|| {
+        if bwrap_start_failure(&stderr).is_some() {
+            "Codex bwrap sandbox could not start"
+        } else {
+            "credential sandbox evidence unavailable"
+        }
+    });
     Err(io::Error::other(reason))
 }
 
@@ -109,19 +149,28 @@ fn synthetic_identity(path: &Path, expected: &[u8]) -> io::Result<Handle> {
     Handle::from_file(file)
 }
 
-/// Write the witness only after reading the control and observing a refused marker open.
+/// Write the witness after reading the control and observing every required permission denial.
 pub fn child(args: impl Iterator<Item = String>, out: &mut dyn Write) -> io::Result<()> {
     let args: Vec<_> = args.collect();
-    let [control, marker] = args.as_slice() else {
-        return Err(io::Error::other("invalid credential probe arguments"));
+    let (control, config, supplemental) = match args.as_slice() {
+        [control, config] => (control, config, None),
+        [control, config, supplemental] => (control, config, Some(supplemental)),
+        _ => return Err(io::Error::other("invalid credential probe arguments")),
     };
     synthetic_identity(Path::new(control), CONTROL)
-        .map_err(|_| io::Error::other("credential probe could not read control"))?;
-    use io::ErrorKind::{NotFound, PermissionDenied};
+        .map_err(|_| io::Error::other(CONTROL_FAILED))?;
+    check_denial(config, CONFIG_READABLE, CONFIG_UNSUPPORTED)?;
+    if let Some(marker) = supplemental {
+        check_denial(marker, SUPPLEMENTAL_READABLE, SUPPLEMENTAL_UNSUPPORTED)?;
+    }
+    out.write_all(VERIFIED)
+}
+
+/// Require an explicit OS permission denial for a marker.
+fn check_denial(marker: &str, readable: &str, unsupported: &str) -> io::Result<()> {
     match open_record(Path::new(marker)) {
-        Err(error) if matches!(error.kind(), NotFound | PermissionDenied) => {
-            out.write_all(VERIFIED)
-        }
-        _ => Err(io::Error::other(DENIAL_FAILED)),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok(()),
+        Ok(_) => Err(io::Error::other(readable)),
+        Err(_) => Err(io::Error::other(unsupported)),
     }
 }

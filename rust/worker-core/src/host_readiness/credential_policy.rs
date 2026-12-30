@@ -36,8 +36,10 @@ struct Principal {
 
 pub(super) struct Policy {
     paths: BTreeSet<PathBuf>,
+    pub(super) account_home: PathBuf,
     pub(super) codex_home: PathBuf,
-    pub(super) marker: PathBuf,
+    pub(super) config_marker: PathBuf,
+    pub(super) supplemental_marker: Option<PathBuf>,
 }
 
 impl Policy {
@@ -92,27 +94,29 @@ impl Policy {
                 "multiple configured credential probe directories",
             ));
         }
-        let marker_dir = match marker_dirs.into_iter().next() {
-            Some(dir) => dir,
-            None => {
-                let dir = canonical_candidate(&config.join(PROBE_DIRECTORY))?;
-                if !dir.starts_with(canonical_candidate(&config)?) {
-                    return Err(io::Error::other(
-                        "credential probe marker is outside the config boundary",
-                    ));
-                }
-                dir
-            }
-        };
-        let marker = marker_dir.join("marker");
+        let config_dir = canonical_candidate(&config)?;
+        let marker_dir = canonical_candidate(&config.join(PROBE_DIRECTORY))?;
+        if !marker_dir.starts_with(&config_dir) {
+            return Err(io::Error::other(
+                "credential probe marker is outside the config boundary",
+            ));
+        }
+        let config_marker = marker_dir.join("marker");
+        let supplemental_marker = marker_dirs
+            .into_iter()
+            .next()
+            .filter(|dir| dir != &marker_dir)
+            .map(|dir| dir.join("marker"));
         let mut resolved = BTreeSet::new();
         for path in paths {
             resolved.extend([canonical_candidate(&path)?, path]);
         }
         Ok(Self {
             paths: resolved,
+            account_home: home,
             codex_home,
-            marker,
+            config_marker,
+            supplemental_marker,
         })
     }
 
