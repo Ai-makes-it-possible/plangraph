@@ -1,0 +1,1 @@
+- Isolate the remote prompt session fixture from host Cargo placement and verify both pytest workers share one checkout CLI build.
