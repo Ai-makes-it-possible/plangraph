@@ -1,5 +1,9 @@
 use super::adapters::{release_claim, Transport};
 use super::sources::read_json;
+use pg_worker_core::{
+    admission::{writer_capacity_reason, CPU_LOAD, CPU_SHORT},
+    run::record::valid_run_id,
+};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -169,21 +173,103 @@ pub(super) fn write_admission(
     crate::atomic::write(path, receipt.to_string().as_bytes())
 }
 
+/// Match an unreserved terminal receiver to the original card and the feeder's pending epochs.
+fn receiver_refused(path: &Path, receipt: &Value, run: &Value, epochs: &Value) -> bool {
+    let Ok(card) = pg_worker_core::run::record_file::read_json(&path.with_file_name("card.json"))
+    else {
+        return false;
+    };
+    let Some(members) = roster(&receipt["item_keys"], &receipt["item_key"]) else {
+        return false;
+    };
+    let code = run["reason"].as_str().and_then(writer_capacity_reason);
+    let exit = match code {
+        Some(CPU_LOAD | CPU_SHORT) => 3,
+        Some(_) => 8,
+        None => return false,
+    };
+    let Some(status) = card["writer_status_path"]
+        .as_str()
+        .filter(|path| !path.is_empty())
+    else {
+        return false;
+    };
+    matches!(
+        receipt["status"].as_str(),
+        Some("queued" | "running" | "unknown")
+    ) && run["run_id"].as_str().is_some_and(valid_run_id)
+        && run["status"] == "refused"
+        && run["run_kind"] == "native-codex"
+        && run["origin_receipt"] != true
+        && run["overflow_remote"] != true
+        && run["reason"] == run["error"]
+        && run["exit_code"] == exit
+        && run["ended"].is_number()
+        && proven_end(run)
+        && [
+            "pid",
+            "pid_start",
+            "supervisor_pid",
+            "session_id",
+            "batch_steps_file",
+            "cargo_build",
+            "drive_reservation",
+        ]
+        .into_iter()
+        .all(|field| run[field].is_null())
+        && run["writer_status_path"] == status
+        && run["role"] == "implement"
+        && roster(&run["item_keys"], &run["item_key"]).as_ref() == Some(&members)
+        && roster(&card["item_keys"], &card["item_key"]).as_ref() == Some(&members)
+        && run["receiver_capacity_refused"] == card["claim_epochs"]
+        && card["claim_epochs"].as_object().is_some_and(|original| {
+            original.len() == members.len()
+                && original.iter().all(|(key, epoch)| {
+                    members.contains(key.as_str()) && epoch.as_u64().is_some_and(|epoch| epoch > 0)
+                })
+        })
+        && epochs.as_object().is_some_and(|pending| {
+            pending
+                .iter()
+                .all(|(key, epoch)| card["claim_epochs"].get(key) == Some(epoch))
+        })
+}
+
 /// Decide whether a terminal run's association can be pruned. A failed Keeper request
 /// leaves that claim in the receipt for the next tick.
-fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Transport) -> bool {
+fn terminal_settled(
+    path: &Path,
+    receipt: &Value,
+    run: &Value,
+    handoff: bool,
+    keeper: &impl Transport,
+) -> bool {
     let Some(epochs) = receipt.get("claim_epochs") else {
         // Legacy receipts identify the run but do not authorize any epoch release.
         return true;
     };
-    if run["status"] != "failed"
+    let capacity = !run["receiver_capacity_refused"].is_null()
+        || (run["status"] == "refused"
+            && (handoff
+                || run["reason"]
+                    .as_str()
+                    .and_then(writer_capacity_reason)
+                    .is_some()));
+    if handoff && !proven_end(run) {
+        return false;
+    }
+    if capacity {
+        if !receiver_refused(path, receipt, run, epochs) {
+            return false;
+        }
+    } else if handoff
+        || run["status"] != "failed"
         || !run["reason"]
             .as_str()
             .is_some_and(|reason| reason.starts_with("no_commit:"))
     {
         return true;
-    }
-    if run["role"] != "implement" || !run["ended"].is_number() || run["exit_code"] != 7 {
+    } else if run["role"] != "implement" || !run["ended"].is_number() || run["exit_code"] != 7 {
         return false;
     }
 
@@ -210,7 +296,7 @@ fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Tra
             }
         }
     });
-    if claims.is_empty() {
+    if claims.is_empty() && !capacity {
         return true;
     }
     if claims.len() < total && write_admission(path, receipt, &claims).is_err() {
@@ -218,8 +304,46 @@ fn terminal_settled(path: &Path, receipt: &Value, run: &Value, keeper: &impl Tra
             "feeder claim cleanup: could not save progress for {}",
             run["run_id"]
         );
+        return false;
     }
-    false
+    claims.is_empty()
+}
+
+/// Read exactly one row for a run. Duplicate observations cannot prove which result owns it.
+fn unique_run<'a>(runs: &'a [Value], id: &str) -> Option<&'a Value> {
+    let mut same = runs.iter().filter(|run| run["run_id"] == id);
+    let first = same.next()?;
+    same.next().is_none().then_some(first)
+}
+
+/// A completed queue hands off to its one named receiver, which can still be starting.
+fn terminal_run<'a>(receipt: &Value, runs: &'a [Value]) -> Option<(&'a Value, bool)> {
+    let id = receipt["run_id"].as_str().filter(|id| !id.is_empty())?;
+    let mut run = unique_run(runs, id)?;
+    let handoff = receipt["status"] == "queued"
+        && receipt["run_kind"] == "native-codex"
+        && run["status"] == "completed";
+    if handoff {
+        let members = roster(&receipt["item_keys"], &receipt["item_key"])?;
+        if run["role"] != "implement"
+            || run["run_kind"] != "native-codex"
+            || !run["ended"].is_number()
+            || !run["queue_position"].is_u64()
+            || !run["continuation_run_id"].is_null()
+            || roster(&run["item_keys"], &run["item_key"]).as_ref() != Some(&members)
+        {
+            return None;
+        }
+        let child = continuation(run).ok()??;
+        if child == id || !valid_run_id(id) || !valid_run_id(child) {
+            return None;
+        }
+        run = unique_run(runs, child)?;
+    }
+    run["status"]
+        .as_str()
+        .is_some_and(pg_worker_core::run::record::releases_ownership)
+        .then_some((run, handoff))
 }
 
 /// The receipt files of the launches `state` holds.
@@ -250,19 +374,8 @@ pub(super) fn associations(
         let Ok(receipt) = read_json(&path) else {
             continue;
         };
-        let terminal = receipt["run_id"]
-            .as_str()
-            .filter(|id| !id.is_empty())
-            .and_then(|id| {
-                runs.iter().find(|run| {
-                    run["run_id"] == id
-                        && run["status"]
-                            .as_str()
-                            .is_some_and(pg_worker_core::run::record::releases_ownership)
-                })
-            });
-        if let Some(run) = terminal {
-            if !read_only && terminal_settled(&path, &receipt, run, keeper) {
+        if let Some((run, handoff)) = terminal_run(&receipt, runs) {
+            if !read_only && terminal_settled(&path, &receipt, run, handoff, keeper) {
                 let _ = fs::remove_file(&path);
             }
         } else {
@@ -271,6 +384,10 @@ pub(super) fn associations(
     }
     Ok(found)
 }
+
+#[cfg(test)]
+#[path = "receiver_refusal_tests.rs"]
+mod receiver_refusal_tests;
 
 #[cfg(test)]
 mod tests {

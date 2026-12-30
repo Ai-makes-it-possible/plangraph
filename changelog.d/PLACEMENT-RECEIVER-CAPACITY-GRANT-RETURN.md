@@ -1,0 +1,1 @@
+- Return the original Keeper grants when native writer startup records a proven capacity refusal before reserving drives. A deferred batch takeover gets a fresh, bounded grant-return window.

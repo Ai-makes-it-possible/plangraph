@@ -431,7 +431,7 @@ fn admitted_batch_steps_resumes_before_the_first_saved_step() {
     batch_steps_under_pressure(true, true);
 }
 
-/// Taking over a deferred admission requires its first CPU sample.
+/// A deferred takeover samples CPU and returns grants even after its registration cutoff.
 #[test]
 fn deferred_batch_steps_takeover_checks_cpu() {
     batch_steps_under_pressure(true, false);
@@ -488,11 +488,14 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
     );
     let path = fixture.request().with_file_name("record.json");
     let mut record: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    record.as_object_mut().unwrap().remove("batch_steps_file");
-    record["registration_work_deadline_ns"] = json!(u64::try_from(
-        std::time::Duration::from_secs_f64(admission_cutoff::local_cutoff(60.0)).as_nanos()
-    )
-    .unwrap());
+    for field in ["batch_steps_file", "cargo_build", "cwd"] {
+        record.as_object_mut().unwrap().remove(field);
+    }
+    record["registration_work_deadline_ns"] = json!(if recover && !sampled {
+        1
+    } else {
+        (admission_cutoff::local_cutoff(60.0) * 1e9) as u64
+    });
     let mut child = Command::new("sh")
         .args(["-c", "read -r line || :"])
         .stdin(std::process::Stdio::piped())
@@ -567,11 +570,6 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
         assert_eq!(refused["status"], "refused", "{refused}");
         assert_eq!(refused["exit_code"], 2, "{refused}");
         assert!(!fixture.steps().exists());
-        let releases = fs::read_to_string(token.with_extension("released"))
-            .unwrap_or_else(|error| panic!("{error}: {activation:?}"));
-        let mut grants: Vec<_> = releases.lines().collect();
-        grants.sort_unstable();
-        assert_eq!(grants, ["demo:ONE:7", "demo:TWO:8"]);
         let admission =
             chain_record::read::<chain_record::Admission>(fixture.root(), "run-fixture")
                 .unwrap()
@@ -589,6 +587,11 @@ printf '{"key":"%s","state":"claimed","claimed_by":"fixture-claimant","epoch":%s
             String::from_utf8_lossy(&replay.stderr).contains("cpu_short:"),
             "{replay:?}"
         );
+        let releases = fs::read_to_string(token.with_extension("released"))
+            .unwrap_or_else(|error| panic!("{error}: {activation:?}"));
+        let mut grants: Vec<_> = releases.lines().collect();
+        grants.sort_unstable();
+        assert_eq!(grants, ["demo:ONE:7", "demo:TWO:8"]);
         return;
     }
     let steps: serde_json::Value = serde_json::from_slice(

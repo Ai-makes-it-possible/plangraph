@@ -1,8 +1,14 @@
 use super::{native_writer, writer_effort, Driver, Host, WRITER_EFFORT};
+use pg_worker_core::admission::writer_capacity_reason;
 use pg_worker_core::cargo_build_target::{self, Placement};
-use pg_worker_core::run::record::valid_run_id;
+use pg_worker_core::run::{
+    lifecycle,
+    record::{run_dir, valid_run_id},
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+pub(super) const UNCONFIRMED_CAPACITY_REFUSAL: &str = "native capacity refusal unconfirmed:";
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "native_writer_resume_supervisor_tests.rs"]
@@ -188,6 +194,9 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
+    if let Some(fields) = record.as_object_mut() {
+        fields.remove("receiver_capacity_refused");
+    }
     crate::records::bind_writer_paths(&mut record, &request["card"]);
     record["native_request_sha256"] = json!(request_digest);
     let directory = record_path.parent().ok_or("record directory missing")?;
@@ -208,14 +217,25 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
     if let Err(reason) =
         super::start_drives::reserve_drives(state, &record_path, &mut record, pin, default, true)
     {
-        if crate::native_writer_cpu::reason(&reason).is_some() {
-            refuse_start(
-                record,
-                &record_path,
-                crate::native_writer_cpu::EXIT_CODE,
-                reason.clone(),
-            )?;
+        if drive_start_uncertain(&reason) || !record["pid"].is_null() {
             return Err(reason);
+        }
+        if writer_capacity_reason(&reason).is_some() {
+            let cpu = crate::native_writer_cpu::reason(&reason).is_some();
+            let code = if cpu {
+                crate::native_writer_cpu::EXIT_CODE
+            } else {
+                8
+            };
+            refuse_receiver(
+                &record_path,
+                Path::new(request_path),
+                &request["card"],
+                record,
+                code,
+                &reason,
+            )?;
+            return if cpu { Err(reason) } else { Ok(()) };
         }
         return refuse_start(record, &record_path, 8, reason);
     }
@@ -227,10 +247,106 @@ fn refuse_card(mut record: Value, record_path: &Path, reason: String) -> Result<
     refuse_start(record, record_path, 5, reason)
 }
 
+/// A cancellation or failed reservation readback gives no authority to end the current owner.
+pub(super) fn drive_start_uncertain(reason: &str) -> bool {
+    matches!(
+        reason,
+        "native startup cancelled" | "writer drive reservation is no longer active"
+    ) || reason.starts_with("disk_low: could not publish writer drive reservation:")
+        || reason.starts_with(UNCONFIRMED_CAPACITY_REFUSAL)
+}
+
+/// A startup snapshot has no active writer or published reservation.
+pub(super) fn unreserved(record: &Value) -> bool {
+    [
+        "pid",
+        "pid_start",
+        "session_id",
+        "batch_steps_file",
+        "cargo_build",
+        "drive_reservation",
+    ]
+    .into_iter()
+    .all(|field| record[field].is_null())
+}
+
+/// Bind receiver evidence to the saved run and the exact grants its admitted card supplied.
+fn refuse_receiver(
+    path: &Path,
+    request_path: &Path,
+    card: &Value,
+    record: Value,
+    code: i32,
+    reason: &str,
+) -> Result<(), String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    let id = record["run_id"].as_str().ok_or("invalid receiver run ID")?;
+    let state = path.ancestors().nth(3).ok_or("receiver state missing")?;
+    let expected = run_dir(state, id).map_err(|error| error.to_string())?;
+    if path != expected.join("record.json")
+        || !request_path.canonicalize().is_ok_and(|file| {
+            expected
+                .canonicalize()
+                .is_ok_and(|dir| file == dir.join("native-request.json"))
+        })
+    {
+        return Err("native receiver request does not name its saved run".into());
+    }
+    let saved = match read_json(path) {
+        Ok(saved) => saved,
+        Err(ReadError::Missing) => return refuse_start(record, path, code, reason.into()),
+        Err(ReadError::Invalid) => return Err("receiver admission record unreadable".into()),
+    };
+    let same = |fields: &[&str]| fields.iter().all(|&field| record[field] == saved[field]);
+    if !matches!(saved["status"].as_str(), Some("queued" | "running"))
+        || !saved["started"].is_number()
+        || !saved["ended"].is_null()
+        || !unreserved(&saved)
+        || !saved["supervisor_pid"].is_null()
+        || saved["origin_receipt"] == true
+        || saved["overflow_remote"] == true
+        || !same(&["run_id", "run_kind", "role", "started"])
+        || !same(&["repo", "host", "item_key", "item_keys"])
+    {
+        return Err("receiver admission changed before capacity refusal".into());
+    }
+    let mut refused = start_refusal(saved.clone(), path, code, reason.into())?;
+    refused
+        .as_object_mut()
+        .unwrap()
+        .remove("receiver_capacity_refused");
+    crate::records::bind_writer_paths(&mut refused, card);
+    refused["native_request_sha256"] = record["native_request_sha256"].clone();
+    if saved["role"] == "implement"
+        && saved["run_kind"] == "native-codex"
+        && card["lane_admitted"] == true
+        && card["item_keys"] == saved["item_keys"]
+    {
+        if let Ok(Some(epochs)) = pg_spawnd::lane_claim::supplied(card) {
+            refused["receiver_capacity_refused"] = json!(epochs);
+        }
+    }
+    publish_bound_refusal(state, path, &saved, &refused)
+}
+
+/// Publish a terminal receipt only while the admitted startup snapshot is still current.
+pub(super) fn publish_bound_refusal(
+    state: &Path,
+    path: &Path,
+    before: &Value,
+    after: &Value,
+) -> Result<(), String> {
+    lifecycle::publish_recovered(state, path, before, after).map_err(|error| error.to_string())?;
+    if read_record(path)? != *after {
+        return Err("receiver admission changed before capacity refusal".into());
+    }
+    Ok(())
+}
+
 /// Publish the end of a run that was refused before its writer started, so that its record
 /// holds no room.
 pub(super) fn refuse_start(
-    mut record: Value,
+    record: Value,
     record_path: &Path,
     exit_code: i32,
     reason: String,
@@ -239,6 +355,17 @@ pub(super) fn refuse_start(
         .ancestors()
         .nth(3)
         .ok_or("record_path has no state root")?;
+    let record = start_refusal(record, record_path, exit_code, reason)?;
+    lifecycle::publish(state, record_path, &record).map_err(|error| error.to_string())
+}
+
+/// Build the terminal record for a writer refused before startup.
+pub(super) fn start_refusal(
+    mut record: Value,
+    record_path: &Path,
+    exit_code: i32,
+    reason: String,
+) -> Result<Value, String> {
     // A run that already has a worktree keeps it: a later resume looks for it there.
     if !record["cwd"].is_string() {
         record["cwd"] = json!(record_path
@@ -254,8 +381,7 @@ pub(super) fn refuse_start(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs_f64());
-    pg_worker_core::run::lifecycle::publish(state, record_path, &record)
-        .map_err(|error| error.to_string())
+    Ok(record)
 }
 
 /// Resume an ordinary writer from its verified request and saved placement.

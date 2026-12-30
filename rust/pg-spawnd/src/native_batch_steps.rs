@@ -5,6 +5,7 @@ use super::{
     commands, output, Driver, Host,
 };
 use pg_spawnd::batch_steps_cli::{self, Admitted, Args};
+use pg_worker_core::admission::writer_capacity_reason;
 use pg_worker_core::run::{
     chain_record::{self, Admission, Step},
     record::{run_dir, valid_run_id},
@@ -16,6 +17,7 @@ use std::{
     io::{Read, Write},
     path::{Path, PathBuf},
     process::Command,
+    time::{Duration, Instant},
 };
 
 pub(crate) fn execute(argv: &[String], out: &mut dyn Write) -> Result<(), String> {
@@ -72,16 +74,14 @@ pub(crate) fn start_registered(request: &Value, path: &Path) -> Result<(), Strin
     drop(gate);
     let result = registered_steps(request, &path, &state, directory);
     if let Err(error) = &result {
+        if commands::drive_start_uncertain(error) || writer_capacity_reason(error).is_some() {
+            return result;
+        }
         // A launch error before the runner takes over still belongs to the returned run.
-        let code = if crate::native_writer_cpu::reason(error).is_some() {
-            crate::native_writer_cpu::BATCH_EXIT_CODE
-        } else {
-            6
-        };
         if let Ok(_owner) = crate::writer_control::supervisor_guard(&record_path) {
             let current = commands::read_record(&record_path)?;
             if current["status"] == "running" && current["ended"].is_null() {
-                commands::refuse_start(current, &record_path, code, error.clone())?;
+                commands::refuse_start(current, &record_path, 6, error.clone())?;
             }
         }
     } else {
@@ -359,8 +359,20 @@ fn validate_identity(
         {
             Ok(())
         }
+        None if saved_capacity_refusal(record).is_some() => Ok(()),
         None => Err("native run has already started outside batch-steps".into()),
     }
+}
+
+/// Replay a durable refusal without reentering reservation or touching its claims.
+fn saved_capacity_refusal(record: &Value) -> Option<&str> {
+    let reason = record["reason"].as_str()?;
+    (record["status"] == "refused"
+        && record["ended"].is_number()
+        && record["error"] == reason
+        && commands::unreserved(record)
+        && writer_capacity_reason(reason).is_some())
+    .then_some(reason)
 }
 
 /// Find the request only under the configured state's real local run directory.
@@ -421,6 +433,9 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         return Err("writer awaits its supervisor".into());
     }
     validate_identity(&request, &record, id, args, &path)?;
+    if let Some(reason) = saved_capacity_refusal(&record) {
+        return Err(reason.into());
+    }
 
     let card = &request["card"];
     let pins = &card["batch_steps"];
@@ -562,14 +577,13 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
             default,
             sample_cpu,
         ) {
-            if crate::native_writer_cpu::reason(&reason).is_some() {
-                crate::lane_admit::fail_supervisor_start(
-                    &state,
-                    &path,
-                    &record,
-                    &reason,
-                    crate::lane_admit::supervisor_rollback_deadline(&record),
-                );
+            if commands::drive_start_uncertain(&reason) || !record["pid"].is_null() {
+                return Err(reason);
+            }
+            if launched && writer_capacity_reason(&reason).is_some() {
+                settle_capacity_refusal(&state, &path, &record, card, args, &reason).map_err(
+                    |error| format!("{} {error}", commands::UNCONFIRMED_CAPACITY_REFUSAL),
+                )?;
             } else {
                 commands::refuse_start(record, &path, 8, reason.clone())?;
             }
@@ -622,6 +636,48 @@ fn admit(args: &Args) -> Result<(Admitted, Actions), String> {
         },
         actions,
     ))
+}
+
+/// End the bound, unreserved startup before returning the launcher's original grants.
+fn settle_capacity_refusal(
+    state: &Path,
+    path: &Path,
+    record: &Value,
+    card: &Value,
+    args: &Args,
+    reason: &str,
+) -> Result<(), String> {
+    let id = text(record, "run_id")?;
+    if record["role"] != "implement"
+        || record["status"] != "running"
+        || !record["ended"].is_null()
+        || !commands::unreserved(record)
+        || !chain_record::owned(state, id, false)
+            .get(Admission::FILE)
+            .is_some_and(|receipt| receipt["state"] == "admitted")
+    {
+        return Err("no active local batch admission without a reservation".into());
+    }
+    let refusal = commands::start_refusal(
+        record.clone(),
+        path,
+        crate::native_writer_cpu::BATCH_EXIT_CODE,
+        reason.into(),
+    )?;
+    commands::publish_bound_refusal(state, path, record, &refusal)?;
+    // Drive admission is a new operation after handoff, including after a deferred takeover.
+    let deadline = Instant::now() + Duration::from_secs(45);
+    if let Err(error) = crate::native_writer_host::abort_batch_launch(
+        state,
+        id,
+        card,
+        &args.items,
+        reason,
+        deadline,
+    ) {
+        eprintln!("batch grant return for {id}: {error}");
+    }
+    Ok(())
 }
 
 /// Identify the old local admission whose run may be finalized without releasing its epochs.

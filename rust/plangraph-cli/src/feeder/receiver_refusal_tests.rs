@@ -1,0 +1,139 @@
+//! Settlement through the feeder's production launch association reader.
+use super::*;
+use std::{cell::RefCell, collections::VecDeque};
+
+#[derive(Default)]
+struct Keeper {
+    calls: RefCell<Vec<Value>>,
+    results: RefCell<VecDeque<Result<Value, String>>>,
+}
+
+impl Transport for Keeper {
+    /// Record the exact grant returned by the production feeder.
+    fn call(&self, verb: &str, body: Option<Value>) -> Result<Value, String> {
+        assert_eq!(verb, "release?fmt=json");
+        self.calls.borrow_mut().push(body.unwrap());
+        self.results.borrow_mut().pop_front().unwrap()
+    }
+}
+
+/// The queued receipt, its matching receiver, and the exact original launch card.
+fn launch() -> (tempfile::TempDir, PathBuf, Value, Value) {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("launch-fixture");
+    fs::create_dir(&dir).unwrap();
+    let receipt = dir.join("receipt.json");
+    let claims = BTreeMap::from([("demo:ONE".into(), 17), ("demo:TWO".into(), 25)]);
+    let queue = json!({"run_id":"run-queue", "status":"queued", "queue_position":1,
+        "role":"implement", "run_kind":"native-codex", "item_key":"demo:ONE",
+        "item_keys":["demo:ONE", "demo:TWO"]});
+    write_admission(&receipt, &queue, &claims).unwrap();
+    let mut card = queue.clone();
+    card["writer_status_path"] = json!("/fixture/status.txt");
+    card["claim_epochs"] = json!(claims);
+    fs::write(dir.join("card.json"), card.to_string()).unwrap();
+    let mut handoff = queue;
+    handoff["status"] = json!("completed");
+    handoff["ended"] = json!(2.0);
+    handoff["child_run_id"] = json!("run-receiver");
+    let run = json!({"run_id":"run-receiver", "role":"implement", "run_kind":"native-codex",
+        "item_key":"demo:ONE", "item_keys":["demo:ONE", "demo:TWO"],
+        "writer_status_path":card["writer_status_path"], "status":"refused", "ended":3.0,
+        "exit_code":3, "reason":"cpu_load: fixture", "error":"cpu_load: fixture",
+        "receiver_capacity_refused":claims});
+    (root, receipt, handoff, run)
+}
+
+/// A queued handoff retains the unsettled epoch and drops both acknowledged and stale grants.
+#[test]
+fn receiver_refusal_returns_original_epochs_and_retries_only_uncertain_ones() {
+    let (root, receipt, handoff, run) = launch();
+    let keeper = Keeper {
+        results: RefCell::new(VecDeque::from([
+            Err("item_refused:epoch_stale".into()),
+            Err("keeper unavailable".into()),
+            Ok(json!({})),
+        ])),
+        ..Keeper::default()
+    };
+    let rows = [handoff, run];
+    assert_eq!(super::super::backoff::classify(&rows[1]).0, "capacity");
+    associations(root.path(), &rows, true, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty());
+    associations(root.path(), &rows, false, &keeper).unwrap();
+    assert_eq!(
+        read_json(&receipt).unwrap()["claim_epochs"],
+        json!({"demo:TWO":25})
+    );
+    associations(root.path(), &rows, false, &keeper).unwrap();
+    associations(root.path(), &rows, false, &keeper).unwrap();
+    assert!(!receipt.exists());
+    assert_eq!(
+        *keeper.calls.borrow(),
+        [
+            json!({"key":"demo:ONE","epoch":17}),
+            json!({"key":"demo:TWO","epoch":25}),
+            json!({"key":"demo:TWO","epoch":25})
+        ]
+    );
+}
+
+/// Preserve durable claims when the queue's terminal child is unreadable or fails a proof check.
+#[test]
+fn receiver_refusal_rejects_ambiguous_and_forged_evidence() {
+    let (root, receipt, handoff, run) = launch();
+    let keeper = Keeper::default();
+    let original = fs::read(&receipt).unwrap();
+    for rows in [
+        vec![handoff.clone()],
+        vec![handoff.clone(), run.clone(), run.clone()],
+    ] {
+        associations(root.path(), &rows, false, &keeper).unwrap();
+        assert_eq!(fs::read(&receipt).unwrap(), original);
+    }
+    for (field, value) in [
+        ("run_id", json!("run-other")),
+        ("role", json!("review")),
+        ("status", json!("running")),
+        ("status", json!("cancelled")),
+        ("ended", Value::Null),
+        ("exit_code", json!(8)),
+        ("writer_status_path", json!("/fixture/another-launch.txt")),
+        ("item_keys", json!(["demo:ONE", "demo:THREE"])),
+        ("reason", json!("disk_low: unproven")),
+        ("receiver_capacity_refused", json!(true)),
+        (
+            "receiver_capacity_refused",
+            json!({"demo:ONE":18, "demo:TWO":25}),
+        ),
+        ("cargo_build", json!({})),
+        ("drive_reservation", json!({})),
+        ("pid", json!(12)),
+        ("origin_receipt", json!(true)),
+        ("survivors", json!([12])),
+        ("continuation_run_id", json!("run-other")),
+    ] {
+        let mut bad = run.clone();
+        bad[field] = value;
+        associations(root.path(), &[handoff.clone(), bad], false, &keeper).unwrap();
+        assert_eq!(fs::read(&receipt).unwrap(), original, "{field}");
+    }
+    assert!(keeper.calls.borrow().is_empty());
+}
+
+/// An acknowledged receiver receipt can be settled directly without an invented queue link.
+#[test]
+fn receiver_refusal_settles_a_direct_admission() {
+    let (root, receipt, _, run) = launch();
+    let mut admitted = read_json(&receipt).unwrap();
+    admitted["run_id"] = run["run_id"].clone();
+    admitted["status"] = json!("running");
+    fs::write(&receipt, admitted.to_string()).unwrap();
+    let keeper = Keeper {
+        results: RefCell::new(VecDeque::from([Ok(json!({})), Ok(json!({}))])),
+        ..Keeper::default()
+    };
+    associations(root.path(), &[run], false, &keeper).unwrap();
+    assert_eq!(keeper.calls.borrow().len(), 2);
+    assert!(!receipt.exists());
+}
