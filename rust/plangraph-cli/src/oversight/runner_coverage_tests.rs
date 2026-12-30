@@ -1,6 +1,5 @@
 use super::{
-    refresh_incident_ownership, run_checks, run_checks_with, CheckState, RedCoverage, RunReport,
-    Runtime, INCIDENT_OWNERS,
+    refresh_incident_ownership, run_checks, CheckState, RedCoverage, Runtime, INCIDENT_OWNERS,
 };
 use crate::oversight::{
     checks::{self, Observation},
@@ -11,10 +10,10 @@ use crate::oversight::{
     probe_fake::FakeProbe,
 };
 use serde_json::{json, Value};
-use std::{fs, path::Path, sync::Arc, time::Duration};
+use std::{fs, sync::Arc, time::Duration};
 
 /// Run a scheduled or forced health check with a fixture response.
-fn health_runtime(store: &Store, config: Config, body: Option<&str>) -> Arc<Runtime> {
+pub(super) fn health_runtime(store: &Store, config: Config, body: Option<&str>) -> Arc<Runtime> {
     let mut probe = FakeProbe::default();
     if let Some(body) = body {
         probe
@@ -31,7 +30,7 @@ fn health_runtime(store: &Store, config: Config, body: Option<&str>) -> Arc<Runt
     })
 }
 
-fn run_health(
+pub(super) fn run_health(
     store: &Store,
     config: Config,
     now: i64,
@@ -49,114 +48,6 @@ fn run_health(
         .unwrap(),
     )
     .unwrap()
-}
-
-const CHECKPOINT_FAULT: &str = "fixture checkpoint write failed";
-
-fn run_with_checkpoint_fault(
-    store: &Store,
-    config: Config,
-    now: i64,
-    body: Option<&str>,
-    failed: &Path,
-) -> Result<RunReport, String> {
-    run_checks_with(
-        &FakeClock(now),
-        health_runtime(store, config, body),
-        store,
-        None,
-        Duration::from_secs(1),
-        |path, state| {
-            if path == failed {
-                return Err(CHECKPOINT_FAULT.into());
-            }
-            write_json(path, state)
-        },
-    )
-}
-
-fn seed_mature_checkpoint(path: &Path, at: i64, period: i64) {
-    write_json(path, &json!({
-        "last_run": at, "blind": 0, "data": null,
-        "red_coverage": {"last_red": at, "period": period, "covered_seconds": 86_400, "unowned": true}
-    })).unwrap();
-}
-
-#[test]
-fn checkpoint_write_failure_on_not_due_check_leaves_scheduled_pass_running() {
-    let home = tempfile::tempdir().unwrap();
-    let store = Store::new(home.path());
-    let at = 100_000;
-    let period = 3600;
-    let path = store.root.join("state/disk.free.json");
-    seed_mature_checkpoint(&path, at, period);
-    let mut config = fixture_config("disk.free", period * 2, "").unwrap();
-    config
-        .check
-        .extend(fixture_config("keeper.health", period, "").unwrap().check);
-
-    let report = run_with_checkpoint_fault(
-        &store,
-        config,
-        at + 1,
-        Some(r#"{"status":"failed"}"#),
-        &path,
-    )
-    .expect("a checkpoint reset must not abort the scheduled pass");
-    assert_eq!(report.checked, 1);
-    assert!(report.errors["disk.free"].contains(CHECKPOINT_FAULT));
-    assert!(report.deletion_candidates.is_empty());
-    let heartbeat: Value = read_json(&store.root.join("heartbeat.json"))
-        .unwrap()
-        .unwrap();
-    assert_eq!(heartbeat["at"], json!(super::timestamp(at + 1)));
-    assert!(store
-        .read()
-        .unwrap()
-        .list("overseer", at + 1)
-        .iter()
-        .any(|row| row.check == "keeper.health" && row.is_open()));
-    let ledger = fs::read_to_string(store.root.join("runs.jsonl")).unwrap();
-    let last: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
-    assert_eq!(last["checked"], 1);
-
-    // Reverting the period makes the surviving checkpoint look fresh again.
-    let stale: Value = read_json(&path).unwrap().unwrap();
-    assert_eq!(stale["red_coverage"]["covered_seconds"], 86_400);
-    let restored = fixture_config("disk.free", period, "").unwrap();
-    let report = run_health(&store, restored, at + 2, None, None);
-    assert_eq!(report["checked"], 0);
-    assert!(report["deletion_candidates"].is_null());
-}
-
-#[test]
-fn checkpoint_write_failure_on_break_prevents_red_retry_credit() {
-    let period = 3600;
-    let at = 100_000;
-    let config = || fixture_config("keeper.health", period, "").unwrap();
-    for body in [Some(r#"{"status":"ok"}"#), None] {
-        let home = tempfile::tempdir().unwrap();
-        let store = Store::new(home.path());
-        let path = store.root.join("state/keeper.health.json");
-        seed_mature_checkpoint(&path, at, period);
-
-        let broken = run_with_checkpoint_fault(&store, config(), at + period, body, &path);
-        let stale: Value = read_json(&path).unwrap().unwrap();
-        assert_eq!(stale["red_coverage"]["covered_seconds"], 86_400);
-        let retry = run_health(
-            &store,
-            config(),
-            at + period + 1,
-            Some(r#"{"status":"failed"}"#),
-            None,
-        );
-        assert_eq!(retry["checked"], 1);
-        assert!(retry["deletion_candidates"].is_null(), "{retry}");
-        let resampled: Value = read_json(&path).unwrap().unwrap();
-        assert_eq!(resampled["red_coverage"]["covered_seconds"], 0);
-        let broken = broken.expect("a failed save must leave a durable coverage break");
-        assert!(broken.errors["keeper.health"].contains(CHECKPOINT_FAULT));
-    }
 }
 
 /// A disabled check's damaged checkpoint must not stop the active check or heartbeat.

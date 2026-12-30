@@ -22,6 +22,10 @@ use std::time::{Duration, Instant};
 #[path = "runner_coverage_tests.rs"]
 mod coverage_tests;
 
+#[cfg(test)]
+#[path = "runner_checkpoint_tests.rs"]
+mod checkpoint_tests;
+
 const DELETION_COVERAGE_SECONDS: i64 = 86_400;
 const INCIDENT_OWNERS: &str = "v1/snapshot?fmt=json&open=1&fields=state,incidents&blocks=items";
 
@@ -171,6 +175,25 @@ impl RedCoverage {
 }
 
 impl CheckState {
+    /// A diagnostic can disprove continuity without advancing the checkpoint's schedule.
+    fn invalidate_forced_coverage(
+        &mut self,
+        check: &Check,
+        now: i64,
+        observation: Option<&Observation>,
+    ) -> bool {
+        let invalid = self.red_coverage.as_ref().is_some_and(|coverage| {
+            coverage.elapsed(now, check.period).is_none()
+                || self.last_run.is_some_and(|last| now < last)
+                || observation.and_then(|observation| RedCoverage::qualifies(check, observation))
+                    != Some(coverage.unowned)
+        });
+        if invalid {
+            self.red_coverage = None;
+        }
+        invalid
+    }
+
     fn deletion_candidate(&self, check: &Check, now: i64) -> Option<DeletionCandidate> {
         let coverage = self.red_coverage.as_ref()?;
         (coverage.unowned
@@ -280,9 +303,9 @@ pub(super) fn run_checks(
     forced: Option<&str>,
     timeout: Duration,
 ) -> Result<RunReport, String> {
-    run_checks_with(clock, runtime, store, forced, timeout, |path, state| {
-        write_json(path, state)
-    })
+    run_checks_with(
+        clock, runtime, store, forced, timeout, write_json, write_json,
+    )
 }
 
 fn run_checks_with(
@@ -292,6 +315,7 @@ fn run_checks_with(
     forced: Option<&str>,
     timeout: Duration,
     write_checkpoint: impl Fn(&Path, &CheckState) -> Result<(), String>,
+    write_heartbeat: impl Fn(&Path, &Heartbeat) -> Result<(), String>,
 ) -> Result<RunReport, String> {
     private_dirs(&store.root)?;
     // The half-hour service and independent watcher can be started on the same minute.
@@ -347,7 +371,6 @@ fn run_checks_with(
     };
     let mut checkpoints = BTreeMap::new();
     let mut replaced_coverage = BTreeSet::new();
-    let (sender, receiver) = mpsc::channel();
     for check in &runtime.config.check {
         if check.period == 0
             || !forced.map_or_else(|| eligible.contains(&check.id), |id| id == check.id)
@@ -365,8 +388,7 @@ fn run_checks_with(
                 || heartbeat.pending_coverage_writes.contains(&check.id)
                 || (!due && prior.period != check.period)
         });
-        if state.red_coverage.is_some() && (reset || (due && forced != Some(checks::HOST_LOAD_ID)))
-        {
+        if state.red_coverage.is_some() && (reset || due) {
             replaced_coverage.insert(check.id.clone());
         }
         if reset {
@@ -379,6 +401,41 @@ fn run_checks_with(
                 deletion_candidates.extend(state.deletion_candidate(check, now));
             }
             continue;
+        }
+        pending.insert(&check.id, (check, path, state, reset, false));
+    }
+
+    // Fence old red coverage before any evaluator can observe a break. If the heartbeat
+    // cannot carry the fence, save the coverage reset in the affected checkpoint itself.
+    replaced_coverage.retain(|id| !heartbeat.pending_coverage_writes.contains(id));
+    heartbeat
+        .pending_coverage_writes
+        .extend(replaced_coverage.iter().cloned());
+    let fence_failed = !replaced_coverage.is_empty()
+        && write_heartbeat(&heartbeat_path, &heartbeat)
+            .inspect_err(|error| {
+                checkpoint_error(
+                    &mut cleanup_errors,
+                    "heartbeat",
+                    "coverage fence write failed",
+                    error,
+                );
+            })
+            .is_err();
+
+    let (sender, receiver) = mpsc::channel();
+    pending.retain(|id, (check, path, state, _, started)| {
+        if fence_failed && replaced_coverage.contains(*id) {
+            state.red_coverage = None;
+            if let Err(error) = write_checkpoint(path, state) {
+                checkpoint_error(
+                    &mut cleanup_errors,
+                    id,
+                    "coverage reset write failed",
+                    &error,
+                );
+                return false;
+            }
         }
         let sender = sender.clone();
         let runtime = Arc::clone(&runtime);
@@ -410,20 +467,14 @@ fn run_checks_with(
             .unwrap_or_else(|_| Err("evaluator panicked".into()));
             let _ = sender.send((owns_check.id, result));
         };
-        let spawn = std::thread::Builder::new()
+        *started = std::thread::Builder::new()
             .name("oversight-check".into())
-            .spawn(task);
-        pending.insert(&check.id, (check, path, state, spawn.is_ok()));
-    }
+            .spawn(task)
+            .is_ok();
+        true
+    });
     drop(sender);
     let results = receive_results(receiver, began + timeout);
-    // Persist the barrier before touching the old checkpoints. A failed write or an
-    // interrupted pass can otherwise let the next observation inherit stale credit.
-    let previous_writes = heartbeat.pending_coverage_writes.len();
-    heartbeat.pending_coverage_writes.extend(replaced_coverage);
-    if heartbeat.pending_coverage_writes.len() != previous_writes {
-        write_json(&heartbeat_path, &heartbeat)?;
-    }
     let mut report = RunReport {
         at,
         host: runtime.host.clone(),
@@ -441,8 +492,9 @@ fn run_checks_with(
     let default_blind = Check::meta_blind();
     let blind = blind_check(&runtime.config, &default_blind);
     store.edit(|inbox| {
-        for (id, (check, path, mut prior, started)) in pending {
+        for (id, (check, path, mut prior, reset, started)) in pending {
             let result = results.get(id.as_str());
+            let observation = result.and_then(|result| result.as_ref().ok());
             // A forced `host.load` is a diagnostic: it reads the scheduled baseline and changes
             // neither it, the schedule nor any finding.
             if forced.is_some() && id == checks::HOST_LOAD_ID {
@@ -458,6 +510,11 @@ fn run_checks_with(
                     report.blind += 1;
                     let safe = one_line(&pg_worker_core::redact::redact(&reason), 150);
                     report.errors.insert(id.clone(), safe);
+                }
+                if prior.invalidate_forced_coverage(check, now, observation) || reset {
+                    checkpoints.insert(id, (path, prior));
+                } else {
+                    heartbeat.pending_coverage_writes.remove(id);
                 }
                 continue;
             }
@@ -525,7 +582,6 @@ fn run_checks_with(
             if let Some(data) = new_state {
                 prior.data = data;
             }
-            let observation = result.and_then(|result| result.as_ref().ok());
             if forced.is_none() {
                 let previous = prior
                     .red_coverage
@@ -537,14 +593,8 @@ fn run_checks_with(
                 report
                     .deletion_candidates
                     .extend(prior.deletion_candidate(check, now));
-            } else if prior.red_coverage.as_ref().is_some_and(|coverage| {
-                coverage.elapsed(now, check.period).is_none()
-                    || prior.last_run.is_some_and(|last| now < last)
-                    || observation
-                        .and_then(|observation| RedCoverage::qualifies(check, observation))
-                        != Some(coverage.unowned)
-            }) {
-                prior.red_coverage = None;
+            } else {
+                prior.invalidate_forced_coverage(check, now, observation);
             }
             heartbeat.checks.insert(
                 id.clone(),
@@ -591,16 +641,7 @@ fn run_checks_with(
     })?;
     for (id, (path, state)) in checkpoints {
         if let Err(error) = write_checkpoint(&path, &state) {
-            let safe = one_line(&pg_worker_core::redact::redact(&error), 100);
-            let error = format!("checkpoint write failed: {safe}");
-            report
-                .errors
-                .entry(id.clone())
-                .and_modify(|reason| {
-                    reason.push_str(". ");
-                    reason.push_str(&error);
-                })
-                .or_insert(error);
+            checkpoint_error(&mut report.errors, id, "checkpoint write failed", &error);
             report
                 .deletion_candidates
                 .retain(|candidate| &candidate.check != id);
@@ -616,8 +657,21 @@ fn run_checks_with(
     heartbeat.at = Some(timestamp(clock.now()));
     heartbeat.host.clone_from(&runtime.host);
     heartbeat.runner_version = env!("CARGO_PKG_VERSION").into();
-    write_json(&heartbeat_path, &heartbeat)?;
+    write_heartbeat(&heartbeat_path, &heartbeat)?;
     Ok(report)
+}
+
+fn checkpoint_error(errors: &mut BTreeMap<String, String>, id: &str, action: &str, error: &str) {
+    let safe = one_line(&pg_worker_core::redact::redact(error), 100);
+    let message = format!("{action}: {safe}");
+    eprintln!("OVERSIGHT {id}: {message}");
+    errors
+        .entry(id.into())
+        .and_modify(|reason| {
+            reason.push_str(". ");
+            reason.push_str(&message);
+        })
+        .or_insert(message);
 }
 
 /// The check that evaluator and delivery failures are filed under.

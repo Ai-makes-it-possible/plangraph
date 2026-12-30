@@ -143,8 +143,9 @@ Main admission and CI Watch measure inactivity from the latest valid job or step
 completion in that attempt, using the attempt start when there is no such completion.
 They ignore missing, invalid, future and pre-attempt completion times. T is twice the
 median duration of the last 20 green push runs, with a 30-minute minimum. A
-progressing rerun keeps an otherwise green main pending, including a scheduled
-baseline rerun on a fast-forwarded tip. Before reserving a cancellation, CI Watch
+progressing rerun keeps an otherwise green main pending. A first scheduled
+baseline reaching T since start also keeps main pending on full and fast-forwarded
+tips while it continues to progress. Before reserving a cancellation, CI Watch
 refreshes the jobs and reads the workflow again to confirm the same attempt is
 still unfinished. Before reserving a rerun, it confirms the blocking attempt's
 number and completed status in a single workflow reply.

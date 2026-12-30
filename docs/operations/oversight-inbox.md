@@ -65,10 +65,11 @@ one check period plus one runner tick apart, and each interval earns at
 most one period. Green, incomplete or failed observations, longer gaps,
 period changes, a scheduled pass observing a check is disabled, removed or
 inapplicable, and clock reversal break coverage. Checkpoint write failures
-are recorded in the run report while other checks continue and the heartbeat
-is renewed. A failed save cannot carry old red coverage into the next sample.
-Forced reads add no coverage and clear stale coverage when they
-no longer confirm red. Resolve a candidate through an
+appear in the runner diagnostics and run report while other checks continue.
+If the heartbeat cannot record the coverage break, the runner saves the affected
+reset directly before sampling. Findings and checkpoints from the pass are saved
+before attempting heartbeat renewal. Forced reads add no coverage and clear stale
+coverage when they no longer confirm red. Resolve a candidate through an
 audited registry edit that assigns ownership or removes the check.
 
 To inspect one signal, run `plangraph oversight run --check ID`.

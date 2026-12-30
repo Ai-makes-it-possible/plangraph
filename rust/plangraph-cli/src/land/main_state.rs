@@ -464,12 +464,15 @@ pub fn evaluate_for(
     }
 }
 
-/// Whether the latest attempt is still active, including the first attempt when it gates this tip.
+/// A first scheduled attempt can stay neutral until it reaches the original start-age bound.
 fn unfinished_attempt(run: &Run, now: i64, t: i64, include_first: bool) -> bool {
     run.attempts
         .iter()
         .max_by_key(|attempt| attempt.number)
-        .is_some_and(|latest| (include_first || latest.number > 1) && !done(latest, now, t))
+        .is_some_and(|latest| {
+            let baseline_due = run.event == "schedule" && now.saturating_sub(latest.started) >= t;
+            (include_first || latest.number > 1 || baseline_due) && !done(latest, now, t)
+        })
 }
 
 /// Keep idle schedules, which ran only select and ci-gate, out of the main verdict.

@@ -42,6 +42,8 @@ token and deadline for [settings proposals](settings-page.md#edit-a-setting), in
   Main admission uses the [CI Watch inactivity rule](ci-watch.md#main-freeze-handler-and-batch-failures)
   to decide when an unfinished attempt stalls.
   A rerun that is still making progress keeps an otherwise green tip pending.
+  The same applies to the first scheduled baseline once its elapsed time
+  reaches the inactivity interval, including on a fast-forwarded tip.
 
 - **Resolution by request** (`resolve.rs`, conflict note V12 to V15): the append rules of the keeper's resolve events as
   a state machine. A request (unique per build position, deadline 30 minutes) has at most one open submission; a

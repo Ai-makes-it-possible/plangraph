@@ -349,6 +349,50 @@ fn a_hung_first_scheduled_attempt_blocks_at_the_bound() {
 }
 
 #[test]
+fn scheduled_attempt_one_blocks_full_and_fast_admission_after_the_original_bound() {
+    let started = 150;
+    let progress = started + T;
+    for mut runs in [
+        vec![green_run(1, "push")],
+        vec![
+            fast_run(1, "success", 100),
+            full_attempt(5, 1, Some("success"), 50),
+        ],
+    ] {
+        let mut baseline = attempt(
+            1,
+            "in_progress",
+            None,
+            started,
+            "hosted",
+            vec![job("rust", "failure")],
+        );
+        baseline.completion_times = vec![progress];
+        runs.push(run(2, "schedule", vec![baseline]));
+
+        let verdict = state(&runs, progress + 1);
+        assert_eq!(verdict, State::Pending, "fast push: {}", runs[0].fast);
+        assert_eq!(admit(&verdict, None), Err("main_pending"));
+        assert_eq!(
+            admit(&verdict, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending")
+        );
+        assert!(matches!(state(&runs, progress + T), State::Red { blocking }
+            if blocking[0].run == 2 && blocking[0].attempt == 1 && blocking[0].stalled));
+
+        let baseline = &mut runs.last_mut().unwrap().attempts[0];
+        baseline.status = "completed".into();
+        baseline.conclusion = Some("failure".into());
+        assert!(matches!(state(&runs, progress + 1), State::Red { blocking }
+            if blocking[0].run == 2 && !blocking[0].stalled));
+        let baseline = &mut runs.last_mut().unwrap().attempts[0];
+        baseline.conclusion = Some("success".into());
+        baseline.jobs = green_jobs("hosted");
+        assert_eq!(admit(&state(&runs, progress + 1), None), Ok(()));
+    }
+}
+
+#[test]
 fn a_startup_failure_is_a_workflow_entry_cleared_only_by_a_complete_green_attempt() {
     let failed = attempt(1, "completed", Some("startup_failure"), 0, "hosted", vec![]);
     let r = run(1, "push", vec![failed.clone()]);
