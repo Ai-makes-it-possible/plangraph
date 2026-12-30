@@ -73,6 +73,7 @@ src/plangraph/keeper/errors.py
 src/plangraph/keeper/schema_pg.py
 # spawnd tests import the package.
 src/plangraph/__init__.py
+src/plangraph/_loaded_identity.py
 # spawnd tests patch its projection binary.
 src/plangraph/fleet_snapshot.py
 # pg-hook prod_audit_detached installs and runs the detached HEAD audit.

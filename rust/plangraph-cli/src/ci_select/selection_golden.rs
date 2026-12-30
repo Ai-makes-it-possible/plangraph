@@ -42,6 +42,7 @@ fn ci_select_selection_golden() {
                 | "docs/operations/spawner-disk-admission.md"
                 | "docs/spawner-operations.md"
                 | "src/plangraph/config/improve_protected_paths.json"
+                | "src/plangraph/_loaded_identity.py"
                 | "src/plangraph/fleet_sync/__main__.py"
                 | "src/plangraph/fleet_sync/genconfig.py"
                 | "tests/_split_ci_environment.py"

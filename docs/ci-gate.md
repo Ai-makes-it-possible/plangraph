@@ -365,8 +365,10 @@ store modules used by apply-batch and GO verification, and the apply-batch
 entry point and its atomic and transport helpers.
 The workflow test that audits Python inputs uses the `plangraph` binary from its Cargo
 build or nextest archive, keeping the audit independent of any Cargo build at runtime.
-Changes to the remote prompt test, its shared CLI fixture, or the pytest deadline hooks
-select Rust CI for the entry test that checks build sharing during pytest setup.
+Changes to the remote prompt test, the shared CLI fixture, or the pytest deadline hooks
+select Rust CI. The entry harness isolates pytest session setup with synthetic placement inputs
+and a recording placement double. It verifies successful setup from both workers, zero placement
+calls, and one checkout CLI build shared under the lease.
 A change to `catalog/review-leg-limits.json` selects Rust checks because
 `pg-worker-core` embeds that catalog.
 Changes to `tests/fixtures/go_row_prefixes.json` select Rust checks for the
