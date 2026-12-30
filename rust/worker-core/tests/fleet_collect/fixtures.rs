@@ -161,7 +161,7 @@ pub(super) fn assert_disk_observations(
     assert_eq!(refused["state_disk_free_bytes"], serde_json::Value::Null);
     assert_eq!(
         refused["readiness_refusal"],
-        "local: host-ready identity mismatch; keeper: failed readiness: disk.mount: floor; doctor: failed"
+        "local: host-ready identity mismatch; controller: failed readiness: disk.mount: floor; doctor: failed"
     );
     assert!(refused["observation_error"].is_null());
     assert_eq!(
@@ -205,6 +205,11 @@ pub(super) fn assert_peer_diagnostics(
     bad_disk["state_disk_free_bytes"] = serde_json::json!("fixture payload");
     check(
         &bad_disk.to_string(),
+        "invalid peer snapshot schema at state_disk_free_bytes",
+    );
+    let out_of_range = bad_disk.to_string().replace("\"fixture payload\"", "1e400");
+    check(
+        &out_of_range,
         "invalid peer snapshot schema at state_disk_free_bytes",
     );
     let mut missing_probe = legacy.clone();

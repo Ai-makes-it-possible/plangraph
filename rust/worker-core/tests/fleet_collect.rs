@@ -191,10 +191,11 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let mut wsl = host("heather", "ssh");
     wsl["wsl_distro"] = json!("Fixture");
     wsl["ssh_target"] = json!("heather");
-    wsl["env"] = json!({"PG_HOST_ROLES":"keeper"});
+    wsl["aliases"] = json!(["return-alias"]);
     wsl["warmup"]["ramp_mb"]["implement"] = json!(8192);
     let mut local = host("fern", "local");
     local["aliases"] = json!(["fern-box"]);
+    local["env"] = json!({"PG_FLEET_READY_CONTROLLER":"RETURN-ALIAS"});
     local["writer_places"] = json!(1);
     fs::write(
         config.join("hosts.json"),
@@ -205,7 +206,7 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     .unwrap();
     let ready_dir = home.path().join(".local/state/plangraph/host-ready");
     fs::create_dir_all(&ready_dir).unwrap();
-    let checked_at = chrono::DateTime::from_timestamp(at as i64 - 130, 0).unwrap();
+    let checked_at = chrono::DateTime::from_timestamp(at as i64 - 130, 123_000_000).unwrap();
     let report = |host, ok, failures| {
         json!({"host":host,"ok":ok,"checked_at":checked_at.to_rfc3339(),"reachable":true,
             "failures":failures,"sandbox_ok":true,"tools_ok":true,"disk_free_gb":300,
@@ -256,20 +257,16 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
         r#"#!/bin/sh
 case "$6" in
     heather)
-        if [ "$7" = 'exec cat -- ~/.local/state/plangraph/host-ready/heather.json' ]; then
+        if [ "$7" = 'exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json' ]; then
             exec /bin/cat "$HOME/keeper.json"
         fi
-        if [ "$7" = "cat -- '$HOME/state/fleet/local.json'" ]; then exec /bin/cat "$HOME/peer.json"; fi
-        case "${11}" in
-            sh)
-                [ "${12}" = "-c" ] || exit 9
-                [ "${13}" = '"exec cat -- ~/.local/state/plangraph/host-ready/heather.json"' ] || exit 9
-                exec /bin/cat "$HOME/keeper.json"
-                ;;
+        if [ "$7" = 'exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather' ]; then exec /bin/cat "$HOME/peer.json"; fi
+        [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec sh -c" ] || exit 9
+        case "${13}" in
+            '"exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json"') exec /bin/cat "$HOME/keeper.json" ;;
+            '"exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather"') exec /bin/cat "$HOME/peer.json" ;;
         esac
-        [ "$7 $8 $9 ${10} ${11} ${12}" = "wsl.exe --distribution Fixture --exec cat --" ] || exit 9
-        [ "${13}" = "$HOME/state/fleet/local.json" ] || exit 9
-        exec /bin/cat "$HOME/peer.json"
+        exit 9
         ;;
     juniper) exec /bin/sleep 30 ;;
     *) exit 9 ;;
@@ -359,7 +356,7 @@ esac
     assert!(refusal.contains("doctor: failed"), "{refusal}");
 
     fs::write(
-        ready_dir.join("heather.json"),
+        home.path().join("keeper.json"),
         report("heather", true, json!([])).to_string(),
     )
     .unwrap();
@@ -373,6 +370,10 @@ esac
         request["hosts"][1].clone()
     };
     let healthy = peer_reading();
+    assert_eq!(healthy["host"], "heather");
+    let capabilities = &healthy["capabilities"];
+    assert_eq!(capabilities["checked_at"], checked_at.timestamp());
+    assert_eq!(capabilities["checked_at_subsec_nanos"], 123_000_000);
     assert_eq!(healthy["state_disk_free_bytes"], 125_u64 << 30);
     assert_eq!(healthy["work_free_bytes"], 300_u64 << 30);
     assert_eq!(healthy["cargo_free_bytes"], 200_u64 << 30);

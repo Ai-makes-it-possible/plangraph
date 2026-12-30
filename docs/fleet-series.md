@@ -43,3 +43,6 @@ When the collector receives an unavailable or stale observation, it records an
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected
 schema and report a structural location without including payload values.
 Observations retain their measurement times through same-minute reuse and peer collection.
+
+See [Fleet readiness return route](fleet-readiness-return-route.md) for controller
+selection, peer observations and the final readiness check before publication.
