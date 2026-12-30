@@ -1,15 +1,21 @@
 //! Codex turn transport and private follow-up briefs on the writer host.
 use super::Host;
-use pg_worker_core::host_readiness::{bwrap_start_failure, sandbox_unavailable};
 use pg_worker_core::writer_publish::COMMIT_REFUSAL;
+use retry::{NamedTurn, Retry};
 use serde_json::Value;
 use std::{
     fs,
-    io::{BufRead, BufReader, Seek, SeekFrom, Write},
+    io::{BufReader, Seek, SeekFrom, Write},
     path::Path,
     process::{Command, Stdio},
     time::Duration,
 };
+use turn_result::{turn_result, Failure};
+
+#[path = "native_writer_turn_retry.rs"]
+pub(super) mod retry;
+#[path = "native_writer_turn_result.rs"]
+mod turn_result;
 
 pub(super) const LANGUAGE_BASE_ENV: &str = "PG_WRITER_LANGUAGE_BASE";
 pub(super) const LANGUAGE_REFUSAL_ENV: &str = "PG_WRITER_LANGUAGE_REFUSAL";
@@ -112,10 +118,28 @@ fn follow_up_payload(
 
 /// Run a turn under the live host disk stop floor.
 pub(super) fn execute(host: &Host, session: Option<&str>, prompt: &str) -> Result<String, String> {
-    execute_with_disk_guard(host, session, prompt, || host.free()?.require(2), preflight)
+    execute_bound(host, session, prompt, None)
+}
+
+/// Run a named write or its explicitly requested recovery through the existing Codex transport.
+pub(super) fn execute_bound(
+    host: &Host,
+    session: Option<&str>,
+    prompt: &str,
+    named: Option<NamedTurn<'_>>,
+) -> Result<String, String> {
+    execute_transport(
+        host,
+        session,
+        prompt,
+        || host.free()?.require(2),
+        preflight,
+        named,
+    )
 }
 
 /// Preflight a turn before launching it and check the disk floor while the child runs.
+#[cfg(test)]
 pub(super) fn execute_with_disk_guard(
     host: &Host,
     session: Option<&str>,
@@ -123,19 +147,54 @@ pub(super) fn execute_with_disk_guard(
     disk_guard: impl Fn() -> Result<(), String>,
     probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
 ) -> Result<String, String> {
+    execute_transport(host, session, prompt, disk_guard, probe, None)
+}
+
+fn execute_transport(
+    host: &Host,
+    session: Option<&str>,
+    prompt: &str,
+    disk_guard: impl Fn() -> Result<(), String>,
+    probe: impl FnOnce(&Host, &Path, &Command) -> Result<(), String>,
+    named: Option<NamedTurn<'_>>,
+) -> Result<String, String> {
     let directory = host
         .record_path
         .parent()
         .ok_or("record directory missing")?;
+    let retry = named
+        .map(|scope| {
+            Retry::open(
+                directory,
+                &host.run_id,
+                scope.recover,
+                chrono::Utc::now().timestamp(),
+            )
+            .map(|retry| (scope, retry))
+        })
+        .transpose()?;
+    let pinned = retry
+        .as_ref()
+        .and_then(|(_, retry)| retry.session())
+        .map(str::to_owned);
+    if retry.is_some() && session.is_some_and(|id| pinned.as_deref() != Some(id)) {
+        return Err("named writer turn cannot choose another session".into());
+    }
+    let session = pinned.as_deref().or(session);
+    let prompt = if pinned.is_some() {
+        "Continue the interrupted write in this session. Inspect the existing work and resume from the saved progress. Finish the original assignment and its required checks."
+    } else {
+        prompt
+    };
     // The run's log exists for every turn asked for, also one refused while taking its leases.
     let log_path = directory.join("native.log");
-    let log = fs::OpenOptions::new()
+    let mut log = fs::OpenOptions::new()
         .create(true)
         .append(true)
         .open(&log_path)
         .map_err(|e| e.to_string())?;
     #[cfg(test)]
-    let stand_in = super::test_seam::turn();
+    let stand_in = retry.is_none().then(super::test_seam::turn).flatten();
     #[cfg(test)]
     let use_real_turn = stand_in.is_none();
     #[cfg(not(test))]
@@ -148,7 +207,9 @@ pub(super) fn execute_with_disk_guard(
             })
         })
         .transpose()?;
-    clear_hook_refusals(host)?;
+    if retry.is_none() {
+        clear_hook_refusals(host)?;
+    }
     #[cfg(test)]
     if let Some(argv) = stand_in {
         return super::test_seam::run_turn_stand_in(host, &argv, session);
@@ -158,10 +219,22 @@ pub(super) fn execute_with_disk_guard(
     let log_start = log.metadata().map_err(|e| e.to_string())?.len();
     let mut command = host.writer_command(&codex, session, directory)?;
     let pin = host.cargo_build()?;
+    let mut capture = retry
+        .as_ref()
+        .map(|(_, retry)| {
+            retry.verify_capture_scope(&command, &host.cwd)?;
+            retry.capture()
+        })
+        .transpose()?;
     probe(host, &codex, &command)?;
+    let stream = match &capture {
+        Some(capture) => capture.writer(),
+        None => log.try_clone(),
+    }
+    .map_err(|e| e.to_string())?;
     command
-        .stdout(log.try_clone().map_err(|e| e.to_string())?)
-        .stderr(log);
+        .stderr(stream.try_clone().map_err(|e| e.to_string())?)
+        .stdout(stream);
     let payload = follow_up_payload(host, directory, session, prompt)?;
     let mut input = tempfile::tempfile_in(directory).map_err(|e| e.to_string())?;
     input
@@ -191,68 +264,36 @@ pub(super) fn execute_with_disk_guard(
         }
     }
     pin.revalidate().map_err(|e| e.to_string())?;
+    let reservation = retry
+        .map(|(scope, retry)| {
+            let reservation = retry.arm(&mut *scope.verify)?;
+            clear_hook_refusals(host)?;
+            Ok::<_, String>((scope.verify, reservation))
+        })
+        .transpose()?;
     let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let result = (|| {
+    let result = (|| -> Result<String, Failure> {
         let status = loop {
             if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
                 break status;
             }
             disk_guard()?;
+            if let Some(capture) = capture.as_mut() {
+                capture.mirror(&mut log).map_err(|e| e.to_string())?;
+            }
             std::thread::sleep(Duration::from_secs(1));
         };
+        if let Some(capture) = capture.as_mut() {
+            return turn_result(
+                capture.reader().map_err(|e| e.to_string())?,
+                status,
+                session,
+            );
+        }
         let mut log = fs::File::open(&log_path).map_err(|e| e.to_string())?;
         log.seek(SeekFrom::Start(log_start))
             .map_err(|e| e.to_string())?;
-        let mut completed = false;
-        let mut working_shell = false;
-        let mut sandbox_error = None;
-        let mut quota = None;
-        let mut thread_id = session.map(str::to_owned);
-        for line in BufReader::new(log).lines() {
-            let line = line.map_err(|e| e.to_string())?;
-            quota = quota.or_else(|| crate::native_writer::quota::from_log_line(&line));
-            let Ok(event) = serde_json::from_str::<Value>(&line) else {
-                if let Some(error) = bwrap_start_failure(&line) {
-                    sandbox_error = Some(sandbox_unavailable(error));
-                }
-                continue;
-            };
-            let item = &event["item"];
-            if event["type"] == "item.completed" && item["type"] == "command_execution" {
-                if item["exit_code"].as_i64() == Some(0) {
-                    working_shell = true;
-                } else if let Some(error) = item["aggregated_output"]
-                    .as_str()
-                    .and_then(bwrap_start_failure)
-                {
-                    sandbox_error = Some(sandbox_unavailable(error));
-                }
-            }
-            if event["type"] == "turn.completed" {
-                completed = true;
-            }
-            if event["type"] == "thread.started" {
-                thread_id = event["thread_id"].as_str().map(str::to_owned);
-            }
-        }
-        if let Some(error) = sandbox_error.filter(|_| !working_shell) {
-            return Err(error);
-        }
-        // A usage limit ends the turn with an error; a turn that completed is not one.
-        if let Some(limit) = quota.filter(|_| !completed) {
-            return Err(limit.error());
-        }
-        if !status.success() {
-            return Err(format!("codex failed: {status}"));
-        }
-        if !completed {
-            return Err("codex ended without a result line".into());
-        }
-        let actual = thread_id.ok_or("codex did not report a session id")?;
-        if session.is_some_and(|expected| expected != actual) {
-            return Err("codex reported a different session during resume".into());
-        }
-        Ok(actual)
+        turn_result(BufReader::new(log), status, session)
     })();
     if result.is_err() {
         #[cfg(unix)]
@@ -262,7 +303,25 @@ pub(super) fn execute_with_disk_guard(
         let _ = child.kill();
         let _ = child.wait();
     }
-    result
+    if let Some(mut capture) = capture {
+        capture.mirror(&mut log).map_err(|e| e.to_string())?;
+        if let (
+            Some((verify, reservation)),
+            Err(Failure::Quota {
+                limit,
+                interruption: Some(stop),
+            }),
+        ) = (reservation, &result)
+        {
+            let parked = reservation
+                .park(verify, stop.session.clone(), stop.retry_at, capture)
+                .map_err(|reason| format!("{} Cannot park writer: {reason}", limit.error()))?;
+            if parked {
+                return Err(retry::wait_reason(stop.retry_at));
+            }
+        }
+    }
+    result.map_err(|failure| failure.to_string())
 }
 
 /// Test the resolved Codex executable and its sandbox in the actual writer checkout.
@@ -315,6 +374,14 @@ fn preflight(host: &Host, codex: &Path, writer: &Command) -> Result<(), String> 
         .unwrap_or("preflight_shell: native preflight process failed")
         .to_owned())
 }
+
+#[cfg(all(test, unix))]
+#[path = "native_writer_turn_retry_tests.rs"]
+mod retry_tests;
+
+#[cfg(all(test, unix))]
+#[path = "native_writer_turn_state_tests.rs"]
+mod retry_state_tests;
 
 #[cfg(all(test, unix))]
 mod tests {
