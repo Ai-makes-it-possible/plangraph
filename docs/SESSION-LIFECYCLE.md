@@ -279,8 +279,10 @@ For a session of this computer the pass:
 
 A recycle waits when the role is recorded on an unknown computer, or when a session of the role
 that is not older (higher counter, else later start, or named by the launch record) may live
-elsewhere. Any other live session of the role on this computer, older or newer, holds the
-successor back. A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
+elsewhere. Any other live local peer holds a watchdog successor back. Direct `ready` can leave
+an older local peer running after over 30 minutes of transcript inactivity and verified absence
+of attendance. It names those peers, rechecks them before each attempt and uses the hashed pair.
+A handoff is tried three times an hour, then one alert asks for a relaunch by hand.
 
 The pass decides only about sessions of this computer, so each computer needs its own pass. It
 does not check stalled flows or writers or forward messages, and `watch-stalled` stays a

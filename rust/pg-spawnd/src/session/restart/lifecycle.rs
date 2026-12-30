@@ -46,6 +46,8 @@ pub struct Ctx {
     pub step_s: f64,
     /// This machine's fleet host name; a role placed on another host is not ours to start.
     pub host: String,
+    /// Transcript root for an explicit CLI ready handover.
+    pub ready_config: Option<PathBuf>,
 }
 
 /// Whether a launch spec places the role on `local`: no host, or a host the placement code calls local.

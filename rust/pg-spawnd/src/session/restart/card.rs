@@ -16,8 +16,48 @@ pub(super) struct Card {
     pub handoff: PathBuf,
 }
 
+// The private card locator is recognised only by a deferred lifecycle launch.
+pub(super) const READY_CARD: &str = "ready-pair:";
+
+/// Accept the explicitly bound pair and require the target to still be local.
+fn bound(request: &Request, locator: &str) -> Result<Card, String> {
+    let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
+    let args = &request.args;
+    if !super::lifecycle::spec_host_is_local(&request.spec, &local)
+        || args
+            .option("host")
+            .is_some_and(|name| !crate::session::placement::name_is_local(&local, name))
+    {
+        return Err("ready launch target is no longer local".into());
+    }
+    let (card_hash, tail) = locator.split_once(':').ok_or("ready pair changed")?;
+    let (handoff_hash, path) = tail.split_once(':').ok_or("ready pair changed")?;
+    let card = Card {
+        path: path.into(),
+        handoff: args.option("handoff").unwrap_or_default().into(),
+    };
+    let same_role = read_text(&card.path).ok().is_some_and(|text| {
+        let (session, _) = card_header(&text).unwrap_or_default();
+        belongs(&args.role, &card.path, session)
+    });
+    if !same_role
+        || sha256_of(&card.path).as_deref() != Some(card_hash)
+        || sha256_of(&card.handoff).as_deref() != Some(handoff_hash)
+    {
+        return Err("ready pair changed".into());
+    }
+    Ok(card)
+}
+
 pub(super) fn newest(request: &Request, paths: &Paths) -> Result<Option<Card>, String> {
     let args = &request.args;
+    if let Some(locator) = args
+        .option("card")
+        .and_then(|card| card.strip_prefix(READY_CARD))
+        .filter(|_| var("FLEET_DEFER_RECORD").as_deref() == Some("1"))
+    {
+        return bound(request, locator).map(Some);
+    }
     let cwd = Path::new(&args.cwd);
     let absolute = |s: &str| absolute(cwd, &paths.home, s);
     let ready = ready_marker(&request.spec, paths);
@@ -180,10 +220,13 @@ fn ready_marker(spec: &Value, paths: &Paths) -> Value {
 pub(super) fn guard_dir(home: &Path) -> PathBuf {
     var("AUTOOS_CTX_STATE")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            var("XDG_STATE_HOME")
-                .map(PathBuf::from)
-                .unwrap_or_else(|| home.join(".local/state"))
-                .join("autoos/ctx-guard")
-        })
+        .unwrap_or_else(|| attendance_dir(home))
+}
+
+/// Read leases where the attendance hook publishes them.
+pub(super) fn attendance_dir(home: &Path) -> PathBuf {
+    var("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home.join(".local/state"))
+        .join("autoos/ctx-guard")
 }

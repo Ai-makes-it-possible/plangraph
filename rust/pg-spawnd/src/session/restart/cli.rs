@@ -233,6 +233,8 @@ pub fn main(args: &[String], ops: &Path) -> i32 {
     let local = var("FLEET_LOCAL_HOST").unwrap_or_else(crate::session::local_hostname);
     let ctx = Ctx {
         host: local,
+        ready_config: matches!(args, [command, _] if command == "successor")
+            .then(|| config.clone()),
         state: state.clone(),
         launcher: vec![exe, "session".to_owned()],
         confirm_s: CONFIRM_S,

@@ -37,6 +37,7 @@ pub fn launch(
     spec: &Value,
     handoff: &Path,
     minimal: bool,
+    admit: impl FnOnce(&mut Vec<String>) -> Result<(), String>,
 ) -> Result<String, String> {
     let restart = ctx.state.join("launch").join(format!("{role}.restart.md"));
     let original = match &spec["prompt_file"] {
@@ -65,6 +66,7 @@ pub fn launch(
             argv.extend([flag.to_owned(), value.to_owned()]);
         }
     }
+    admit(&mut argv)?;
     let (code, stdout, stderr) = host
         .run_captured(&argv)
         .map_err(|e| launch_error(&format!("launch failed: {e}"), &argv, ""))?;
@@ -131,6 +133,7 @@ pub fn start_role(
     role: &str,
     spec: &Value,
     handoff: &Path,
+    mut admit: impl FnMut(&mut Vec<String>) -> Result<(), String>,
 ) -> Result<String, String> {
     let mut last = String::new();
     // Sessions of the role live before the first launch; any other id that shows up later
@@ -151,7 +154,9 @@ pub fn start_role(
     // A launcher refusal is deterministic: the retry starts from the handoff alone.
     let mut minimal = false;
     for attempt in 0..2 {
-        match launch(host, ctx, role, spec, handoff, minimal) {
+        let mut refused = false;
+        let check = |argv: &mut Vec<String>| admit(argv).inspect_err(|_| refused = true);
+        match launch(host, ctx, role, spec, handoff, minimal, check) {
             Ok(id) if confirm(host, ctx, &id) => {
                 promote_pending(&ctx.state, role, &id);
                 return Ok(id);
@@ -163,6 +168,10 @@ pub fn start_role(
                 );
                 // An unproven start must not stay beside its retry: one live session per role.
                 stop(host, &id);
+            }
+            Err(error) if refused => {
+                release_stamp(&ctx.state, role);
+                return Err(error);
             }
             Err(error) => {
                 minimal = error.starts_with("launcher exit");

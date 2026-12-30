@@ -1,0 +1,1 @@
+- Direct ready handovers can start a local successor beside a verified older idle session and report the session left running. The launcher checks both ready hashes and checks peer activity again before each attempt.
