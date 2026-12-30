@@ -95,6 +95,9 @@ fn inbox_source_authority_routes_ack_to_emitter_instead_of_mirror_cache() {
     store_finding(&emitter.root, &row);
     let mut mirror = row.clone();
     mirror.touch();
+    let emitter_target = authority_fixture_target("fixture-emitter", &["fixture-emitter-alias"]);
+    super::inbox_ack::inspection::save(&store, "overseer", [(&emitter_target, &row)].into_iter())
+        .unwrap();
     write_json(
         &store.root.join("collect/overseer/fixture-mirror.json"),
         &[mirror],
@@ -112,8 +115,9 @@ fn inbox_source_authority_routes_ack_to_emitter_instead_of_mirror_cache() {
             ])
         },
         |target, _| authority_fixture_listing(target, std::slice::from_ref(&row)),
-        |target, role, id, _| {
+        |target, role, id, opening, _| {
             assert_eq!(target.id, "fixture-emitter");
+            assert_eq!(opening, super::inbox_ack::Opening::from(&row));
             emitter.edit(|inbox| inbox.ack(id, role, 200, Some("fixture:ACK"), None, None))
         },
     )
@@ -163,6 +167,8 @@ fn inbox_source_authority_refuses_local_ack_when_foreign_emitter_is_unreachable(
     assert!(lines
         .iter()
         .any(|line| line.contains(&row.id) && line.contains("count=5")));
+    super::inbox_ack::inspection::save(&store, "overseer", [(&targets[0], &newer)].into_iter())
+        .unwrap();
     let result = acknowledge(
         &store,
         (&local, 200),
@@ -170,7 +176,7 @@ fn inbox_source_authority_refuses_local_ack_when_foreign_emitter_is_unreachable(
         &[("--item", "fixture:ACK")].into(),
         || Ok(vec![target()]),
         |_, _| Err("fixture emitter unavailable".into()),
-        |_, _, _, _| panic!("no emitter verified the finding"),
+        |_, _, _, _, _| panic!("no emitter verified the finding"),
     );
     assert!(result.is_err());
     assert!(store
@@ -214,11 +220,12 @@ fn inbox_source_authority_applies_fixed_revision_from_live_emitter() {
             ("--fix", "0123456789abcdef0123456789abcdef01234567"),
             ("--host", "fixture-emitter"),
             ("--local-only", ""),
+            ("--opening", "0:100"),
         ]
         .into(),
         || panic!("a pinned ack stays on its emitter"),
         |_, _| panic!("a pinned ack needs no lookup"),
-        |_, _, _, _| panic!("a pinned ack cannot forward"),
+        |_, _, _, _, _| panic!("a pinned ack cannot forward"),
     )
     .unwrap();
     let emitted = emitter.read().unwrap();
@@ -262,6 +269,8 @@ fn inbox_source_authority_qualifies_colliding_ids_by_emitter() {
     store_finding(&store.root, &row);
     store_finding(&emitter.root, &other);
     write_json(&remote().cache_path(&store, "overseer"), &[&other]).unwrap();
+    super::inbox_ack::inspection::save(&store, "overseer", [(&remote(), &other)].into_iter())
+        .unwrap();
     let ack = |host| {
         let mut flags = std::collections::BTreeMap::from([("--item", "fixture:ACK")]);
         if let Some(host) = host {
@@ -274,8 +283,9 @@ fn inbox_source_authority_qualifies_colliding_ids_by_emitter() {
             &flags,
             || Ok(vec![remote()]),
             |_, _| panic!("the fixture already has the remote routing hint"),
-            |target, role, id, _| {
+            |target, role, id, opening, _| {
                 assert_eq!(target.id, "fixture-remote");
+                assert_eq!(opening, super::inbox_ack::Opening::from(&other));
                 emitter.edit(|inbox| inbox.ack(id, role, 200, Some("fixture:ACK"), None, None))
             },
         )
@@ -342,11 +352,12 @@ fn inbox_source_authority_pinned_receiver_rejects_migrated_rows() {
                 ("--item", "fixture:ACK"),
                 ("--host", asserted_host),
                 ("--local-only", ""),
+                ("--opening", "0:100"),
             ]
             .into(),
             || panic!("a pinned write cannot look up other hosts"),
             |_, _| panic!("a pinned write cannot fetch other inboxes"),
-            |_, _, _, _| panic!("a pinned write cannot forward"),
+            |_, _, _, _, _| panic!("a pinned write cannot forward"),
         );
         assert!(result.is_err());
         assert!(store

@@ -319,6 +319,8 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         "{other}"
     );
 
+    super::inbox_ack::inspection::save(&local, "overseer", [(&targets()[0], &newest)].into_iter())
+        .unwrap();
     acknowledge(
         &local,
         (&local_host, 400),
@@ -326,8 +328,9 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         &[("--item", "fixture:ACK")].into(),
         || Ok(Vec::from(targets())),
         |_, _| panic!("the collector already cached the exact constituent"),
-        |target, role, id, flags| {
+        |target, role, id, opening, flags| {
             assert_eq!(target.id, "fixture-a");
+            assert_eq!(opening, super::inbox_ack::Opening::from(&newest));
             remote.edit(|inbox| inbox.ack(id, role, 400, flags.get("--item").copied(), None, None))
         },
     )

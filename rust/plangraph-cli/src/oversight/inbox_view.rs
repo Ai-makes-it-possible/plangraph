@@ -3,6 +3,7 @@ use super::clock::Clock;
 use super::config::{Config, RegistryOwner};
 use super::finding::{self, Finding};
 use super::inbox::{self, Inbox, SourceAuthority, Store};
+use super::inbox_ack::{inspection, Opening};
 use super::runner::{self, runner_line};
 use super::{checks, collect, explicit_host_label, load_config, options, USAGE};
 use std::collections::{BTreeMap, HashMap};
@@ -90,16 +91,43 @@ pub(super) fn command(
     let mut rows = inbox_rows(&inbox, &remote, target, now);
     let open_only = role.contains_key("--open");
     let actionable = role.contains_key("--actionable");
+    let config = (!role.contains_key("--json"))
+        .then(|| load_config(env).ok())
+        .flatten();
+    let ownership = InboxOwnership::new(config.as_ref(), &local, &targets, &remote);
+    if all_hosts {
+        rows = inbox::reconcile_copies(rows, |row| ownership.authority(row));
+    }
+    let inspected: Vec<_> = rows
+        .iter()
+        .copied()
+        .filter_map(|row| {
+            let verified = ownership
+                .collected
+                .get(&std::ptr::from_ref(row))
+                .is_some_and(|(source, _)| *source == SourceAuthority::Current);
+            let printed =
+                role.contains_key("--json") || row.check != checks::ready::ID || row.is_open();
+            if verified
+                && printed
+                && inbox::reportable(row)
+                && inbox::visible(row, open_only, actionable)
+            {
+                targets
+                    .iter()
+                    .find(|emitter| emitter.answers_to(&row.host))
+                    .map(|emitter| (emitter, row))
+            } else {
+                None
+            }
+        })
+        .collect();
     if role.contains_key("--json") {
-        if all_hosts {
-            let ownership = InboxOwnership::new(None, &local, &targets, &remote);
-            rows = inbox::reconcile_copies(rows, |row| ownership.authority(row));
-        }
         rows.retain(|row| {
             (reconcile || inbox::reportable(row)) && inbox::visible(row, open_only, actionable)
         });
         let exported;
-        if export_coverage {
+        let rows = if export_coverage {
             let config = load_config(env).ok();
             exported = rows
                 .iter()
@@ -112,8 +140,10 @@ pub(super) fn command(
                     exported
                 })
                 .collect::<Vec<_>>();
-            rows = exported.iter().collect();
-        }
+            exported.iter().collect()
+        } else {
+            rows
+        };
         let (json, next) = if let Some(after) = after {
             collect::pages::encode(rows, after)?
         } else {
@@ -130,10 +160,13 @@ pub(super) fn command(
             println!("{}{next}", collect::pages::NEXT);
         }
     } else {
-        let config = load_config(env).ok();
-        let ownership = InboxOwnership::new(config.as_ref(), &local, &targets, &remote);
         for line in inbox_text(rows, &ownership, now, open_only, actionable) {
             println!("{line}");
+        }
+    }
+    if all_hosts {
+        if let Err(error) = inspection::save(store, target, inspected.into_iter()) {
+            eprintln!("oversight: cannot record inspected openings: {error}");
         }
     }
     Ok(())
@@ -305,6 +338,7 @@ pub(super) fn inbox_text(
             row.status()
         );
         let host = finding::one_line(&row.host, 160);
+        line.push_str(&format!(" opening={}", Opening::from(row)));
         if row.is_open() {
             let registry = ownership.for_row(row);
             let (mapped_role, mapped_item) = registry.fields();

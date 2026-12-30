@@ -1,5 +1,8 @@
 use super::{fs, oversight_command};
 
+#[path = "ack_opening.rs"]
+mod ack_opening;
+
 fn fixture_host(id: &str, aliases: &[&str]) -> serde_json::Value {
     serde_json::json!({
         "id":id,"aliases":aliases,"transport":"ssh","os":"linux","state_dir":"/fixture/state",
@@ -118,6 +121,8 @@ fn inbox_runner_reply_preserves_explicit_identity_over_inventory() {
                 "--host",
                 "fixture-target",
                 "--local-only",
+                "--opening",
+                "0:0",
                 "--item",
                 "fixture:PINNED",
             ])

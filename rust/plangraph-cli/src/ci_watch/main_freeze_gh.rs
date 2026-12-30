@@ -37,14 +37,20 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
         let status = workflow["status"].as_str().ok_or("run without status")?;
         Ok((latest, status == "completed"))
     }
-    /// Bracket progress samples with workflow identity and check again after the final job read.
+    /// Verify workflow identity around the stall decision and sample jobs again at the boundary.
     fn still_stalled(&mut self, run: u64, number: u32, bound_t: i64) -> Result<bool> {
         let attempt = GhSource::attempt(self.gh, run, number)?;
         if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
             return Ok(false);
         }
         let attempt = GhSource::attempt(self.gh, run, number)?;
-        Ok(self.attempts(run)? == (number, false) && stalled(&attempt, system_now(), bound_t))
+        if self.attempts(run)? != (number, false) || !stalled(&attempt, system_now(), bound_t) {
+            return Ok(false);
+        }
+        // Cancellation accepts a run ID, with no attempt or progress precondition. End on
+        // a pinned job sample so progress during the workflow read is visible before reservation.
+        let final_sample = GhSource::attempt(self.gh, run, number)?;
+        Ok(stalled(&final_sample, system_now(), bound_t))
     }
     /// Use the workflow's latest conclusion without consulting a separately pinned attempt.
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {

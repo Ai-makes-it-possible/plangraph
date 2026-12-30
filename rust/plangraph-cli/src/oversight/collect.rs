@@ -1,7 +1,7 @@
 use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, reconcile_copies, write_json, Reading, SourceAuthority, Store};
-use pg_worker_core::host_command::{output, ssh, wsl_exec};
+use pg_worker_core::host_command::{ssh, wsl_exec};
 use pg_worker_core::hosts::{same_name, HostEntry, HostRegistry};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -278,50 +278,6 @@ pub(super) fn remote_command(target: &Target) -> Result<Command, String> {
     }
     command.arg("oversight");
     Ok(command)
-}
-
-/// Send an acknowledgement to the host that owns the finding.
-pub(super) fn remote_ack(
-    target: &Target,
-    role: &str,
-    id: &str,
-    flags: &std::collections::BTreeMap<&str, &str>,
-) -> Result<(), String> {
-    if !valid_id(id) || !valid_id(role) {
-        return Err("invalid inbox role or finding identifier".into());
-    }
-    let mut command = remote_command(target)?;
-    command.args([
-        "ack",
-        id,
-        "--role",
-        role,
-        "--host",
-        &target.id,
-        "--local-only",
-    ]);
-    for flag in ["--item", "--lesson", "--fix"] {
-        if let Some(value) = flags.get(flag) {
-            if value.is_empty()
-                || !value
-                    .bytes()
-                    .all(|ch| ch.is_ascii_alphanumeric() || b"-_.:".contains(&ch))
-            {
-                return Err("invalid acknowledgement key or SHA".into());
-            }
-            command.args([flag, value]);
-        }
-    }
-    let reply = output(&mut command, REMOTE_TIMEOUT)
-        .map_err(|e| format!("remote acknowledgement failed: {e}"))?;
-    if String::from_utf8_lossy(&reply)
-        .lines()
-        .any(|line| line == format!("ACK {id}"))
-    {
-        Ok(())
-    } else {
-        Err("remote emitter did not confirm the acknowledgement".into())
-    }
 }
 
 /// Verify a remote runner summary and its role-scoped findings. The reply is another host's

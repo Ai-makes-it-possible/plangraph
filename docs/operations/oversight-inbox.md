@@ -56,12 +56,19 @@ that ownership available to other open findings for the same cause.
 
 Use `plangraph oversight ack ID --item KEY` to link a finding to the item
 tracking its fix. When IDs collide, use `--host HOST` with the emitting host
-label shown on the row. An acknowledgment for a remote finding succeeds
-after the registered emitter confirms the update. If the emitter is
-unreachable, the command reports a failure. Remote acknowledgment requires
-an emitter running the version that supports emitter-pinned acknowledgments.
-The actionable view
-continues to show any other unacknowledged findings for the cause. The full inbox retains
+label shown on the row. For a remote finding, first inspect the opening
+in the fleet inbox. If the collector could not save the view, refresh it
+or supply both `--host HOST` and `--opening OPENING` for the opening you
+inspected. Discovering the emitter alone does not select an opening.
+The emitter checks the opening time and reopen count under the inbox
+write lock and confirms the same opening before acknowledgment succeeds.
+If the finding reopened, refresh the inbox and inspect the new opening
+before acknowledging it or recording a fix. An unreachable emitter or a
+reply without opening confirmation also causes the command to fail.
+Upgrade emitters before using remote acknowledgment from a newer collector.
+
+The actionable view continues to show other unacknowledged findings for
+the cause. The full inbox retains
 the acknowledgment and continues to record whether the signal persists
 or recovers. `inbox --json` returns the individual finding records for
 collection and acknowledgment routing. After recovery, use

@@ -115,7 +115,7 @@ fn cached_remote_finding_retains_the_host_for_acknowledgement() {
     let target = super::inbox_ack::cached_target(&local, "overseer", id, &targets, |_| true)
         .unwrap()
         .unwrap();
-    assert_eq!(target.id, "fixture");
+    assert_eq!(target.target.id, "fixture");
 }
 
 /// A corrupt or unwritable per-host cache leaves the rest of the collection available.
@@ -174,7 +174,7 @@ fn one_cache_failure_does_not_abort_collection() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(found.id, "broken-write");
+    assert_eq!(found.target.id, "broken-write");
 }
 
 /// Collection and acknowledgement use the same guest command prefix.

@@ -32,7 +32,7 @@ mod schedule_tests;
 use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
 use inbox::Store;
-use inbox_ack::acknowledge;
+use inbox_ack::{acknowledge, remote_ack};
 use inbox_view::{inbox_text, InboxOwnership};
 use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
@@ -187,7 +187,14 @@ fn command(
             let (id, args) = args.split_first().ok_or(USAGE)?;
             let flags = options(
                 args,
-                &["--item", "--lesson", "--fix", "--role", "--host"],
+                &[
+                    "--item",
+                    "--lesson",
+                    "--fix",
+                    "--role",
+                    "--host",
+                    "--opening",
+                ],
                 &["--local-only"],
             )?;
             let local = collect::local_target(&config_dir, host);
@@ -196,16 +203,20 @@ fn command(
             {
                 return Err("explicit host identity conflicts with the local inventory".into());
             }
-            acknowledge(
+            let opening = acknowledge(
                 &store,
                 (&local, clock.now()),
                 id,
                 &flags,
                 || collect::targets(&config_dir),
                 collect::remote,
-                collect::remote_ack,
+                remote_ack,
             )?;
-            println!("ACK {id}");
+            if flags.contains_key("--local-only") {
+                println!("{}", opening.confirmation(id));
+            } else {
+                println!("ACK {id}");
+            }
         }
         _ => return Err(USAGE.into()),
     }

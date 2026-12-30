@@ -1,6 +1,4 @@
-use super::{
-    refresh_incident_ownership, run_checks, CheckState, RedCoverage, Runtime, INCIDENT_OWNERS,
-};
+use super::{run_checks, RedCoverage, Runtime};
 use crate::oversight::{
     checks::{self, Observation},
     clock::FakeClock,
@@ -261,69 +259,17 @@ fn removed_or_inapplicable_checks_restart_red_coverage() {
 
 /// Keep the historical key, but only a live item's unmatched opening can suppress a candidate.
 #[test]
-fn a_closed_incident_is_history_and_no_longer_owns_red_coverage() {
+fn unverified_historical_ownership_cannot_earn_red_coverage() {
     let id = checks::always_failing::ID;
     let config = fixture_config(id, 3600, "").unwrap();
     let check = &config.check[0];
     let mut signal = Signal::new("fixture", Severity::Warn, "fixture failure");
     signal.evidence = json!({"item": "fixture:OLD"});
-    let mut observation = Observation {
+    let observation = Observation {
         signals: vec![signal],
         data: Value::Null,
         complete: true,
         blind: None,
     };
     assert_eq!(RedCoverage::qualifies(check, &observation), None);
-
-    let mut probe = FakeProbe::default();
-    let prior = RedCoverage {
-        last_red: 86_400,
-        period: 3600,
-        covered_seconds: 86_400,
-        unowned: false,
-    };
-    let started = json!({"text":"Always failing fixture on fixture-host:\nStarted"});
-    let ended = json!({"text":"Always failing ended fixture on fixture-host:\nRecovered"});
-    let other = json!({"text":"Always failing another subject on fixture-host:"});
-    for (state, incidents, owner) in [
-        (
-            "open",
-            vec![started.clone(), other.clone()],
-            json!("fixture:OLD"),
-        ),
-        ("done", vec![started.clone()], Value::Null),
-        (
-            "open",
-            vec![started.clone(), ended.clone(), other],
-            Value::Null,
-        ),
-        ("open", vec![ended, started], json!("fixture:OLD")),
-        ("open", Vec::new(), Value::Null),
-    ] {
-        probe.http.insert(
-            INCIDENT_OWNERS.into(),
-            json!({"items": [{"key":"fixture:OLD", "state":state, "incidents":incidents}]})
-                .to_string()
-                .into_bytes(),
-        );
-        refresh_incident_ownership(&probe, id, "fixture-host", &mut observation);
-        assert_eq!(observation.signals[0].evidence["item"], "fixture:OLD");
-        assert_eq!(observation.signals[0].evidence["current_item"], owner);
-        let checkpoint = CheckState {
-            red_coverage: RedCoverage::observe(Some(&prior), check, 90_000, &observation),
-            ..CheckState::default()
-        };
-        assert_eq!(
-            checkpoint.deletion_candidate(check, 90_000).is_some(),
-            owner.is_null()
-        );
-    }
-
-    observation.signals[0].evidence = json!({"item": "fixture:OLD"});
-    refresh_incident_ownership(&FakeProbe::default(), id, "fixture-host", &mut observation);
-    assert_eq!(
-        observation.blind.as_deref(),
-        Some("current incident ownership unavailable")
-    );
-    assert!(RedCoverage::observe(Some(&prior), check, 90_000, &observation).is_none());
 }
