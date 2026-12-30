@@ -1,5 +1,5 @@
 //! Measure the local host for the minute timer and read-only SSH observations.
-use super::{Observation, Rss, Snapshot};
+use super::{current_minute, snapshot_path, Observation, Rss, Snapshot};
 use crate::{
     admission::source::swap_in_rate,
     disk_runtime::{disk_space, DiskSpace},
@@ -14,35 +14,30 @@ use crate::{
         record_io::{atomic_write_private, ensure_private_dir},
     },
 };
-use std::{
-    collections::BTreeSet,
-    fs, io,
-    path::{Path, PathBuf},
-    time::Duration,
-};
-
-/// Name the peer file separately from the replicated per-host histories.
-pub(super) fn snapshot_path(host: &HostEntry) -> PathBuf {
-    Path::new(&host.state_dir).join("fleet/local.json")
-}
+use std::{collections::BTreeSet, fs, io, path::Path, time::Duration};
 
 /// Measure the local host once and publish the reading without waiting for any peer.
 pub fn collect_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
     collect_local_with(registry, state, disk_space)
 }
 
-/// Prefer a completed timer reading, or measure without taking its lock or writing state.
+/// Give the timer a bounded window to share one reading before measuring in memory.
 pub fn observe_local(registry: &HostRegistry, state: &Path) -> io::Result<Snapshot> {
-    let path = snapshot_path(registry.self_host());
-    let prior = match prior_snapshot(registry.self_host(), &path) {
+    let host = registry.self_host();
+    let path = snapshot_path(host);
+    let mut prior = prior_snapshot(host, &path);
+    if !prior.as_ref().is_some_and(current_minute) {
+        std::thread::sleep(Duration::from_millis(1500));
+        prior = prior_snapshot(host, &path);
+    }
+    let prior = match prior {
         Some(row) if current_minute(&row) => return Ok(row),
         prior => prior,
     };
     let measured = measure(registry, state, &path, prior, disk_space);
-    if let Some(completed) = prior_snapshot(registry.self_host(), &path).filter(current_minute) {
-        return Ok(completed);
-    }
-    measured
+    prior_snapshot(host, &path)
+        .filter(current_minute)
+        .map_or(measured, Ok)
 }
 
 /// Store the probe and both disk readings from a single measurement of the snapshot directory.
@@ -57,8 +52,7 @@ fn collect_local_with(
     ensure_private_dir(dir)?;
     let _guard = crate::lockfile::lock_for(&path.with_extension("lock"), Duration::from_secs(3))
         .map_err(io::Error::other)?;
-    let prior = prior_snapshot(host, &path);
-    let prior = match prior {
+    let prior = match prior_snapshot(host, &path) {
         Some(row) if current_minute(&row) => return Ok(row),
         prior => prior,
     };
@@ -75,12 +69,6 @@ fn prior_snapshot(host: &HostEntry, path: &Path) -> Option<Snapshot> {
         .filter(|row| row.observation.probe.host_id == host.id)
 }
 
-/// Use a completed snapshot from the current minute without renewing its timestamp.
-fn current_minute(row: &Snapshot) -> bool {
-    let now = super::now();
-    row.observation.probe.ts_ms / 1000 <= now && row.observation.probe.ts_ms / 60_000 == now / 60
-}
-
 /// Sample physical resources and occupancy without modifying the receiver's state.
 fn measure(
     registry: &HostRegistry,
@@ -95,9 +83,14 @@ fn measure(
         .as_ref()
         .and_then(|prior| swap_in_rate(&prior.observation.probe, &probe));
     let counts = run_counts(state, registry)?;
-    let disk = measure_disk(path.parent().expect("snapshot parent"))
-        .and_then(DiskSpace::validate)
-        .ok();
+    let dir = path.parent().expect("snapshot parent");
+    let dir = match fs::metadata(dir) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Path::new(&registry.self_host().state_dir)
+        }
+        _ => dir,
+    };
+    let disk = measure_disk(dir).and_then(DiskSpace::validate).ok();
     let observation = Observation {
         probe,
         swap_in_pages_per_s,
@@ -222,7 +215,10 @@ fn run_counts(state: &Path, registry: &HostRegistry) -> io::Result<RunCounts> {
     let mut counts = RunCounts::default();
     let entries = match fs::read_dir(state.join("runs")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(counts),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            counts.inventory_error = Some("runs directory missing".into());
+            return Ok(counts);
+        }
         Err(error) => return Err(error),
     };
     for entry in entries {

@@ -24,23 +24,24 @@ collector keeps both the observation identity and the report identity intact.
 ## Peer observation command
 
 `pg-fleet-series observe HOST-ID` serves an observation for the registry's own
-canonical ID. Both commands use the same effective run inventory, honoring
-`PLANGRAPH_SPAWN_STATE` then `XDG_STATE_HOME` before the default state path.
-When a variable is absent from the process, the receiver checks the corresponding
-key on its own registry entry. Use the same overrides for the timer and SSH
-receiver when the inventory lives outside the default path.
+canonical ID. Both commands read the state overrides in the same
+`~/.config/plangraph/plangraph.env` used by the timer and feeder.
+`PLANGRAPH_SPAWN_STATE` takes precedence over `XDG_STATE_HOME` and the default.
+For direct invocations, pass the same process overrides to both commands.
+Conflicting roots, duplicate file overrides and relative roots are refused.
+The timer publishes histories and placement under the feeder's state root.
 
-The receiver can reuse the timer's current-minute observation with its original
-timestamp. With no current snapshot it measures in memory, without taking the
-timer's snapshot lock or creating files. The timer owns snapshot publication
-and can wait up to three seconds for another timer to finish its write.
+The receiver gives the timer up to 1.5 seconds to share its current-minute
+snapshot and returns a completed reading with its original timestamp. If the
+timer has yet to publish, the receiver measures in memory. The timer owns the
+snapshot and can wait up to three seconds for another timer to finish writing.
 
 Both peer observation and controller reads use a five-second limit for the SSH
 call and a four-second process limit on the destination, including inside a WSL
 guest. The destination must have `/usr/bin/timeout` and, for an observation,
 `~/.local/bin/pg-fleet-series` with the `observe` command. If the executable is
 absent or reports the older sample-only usage, the collector reads the timer
-snapshot within the same caller deadline. The ordinary identity and freshness
+snapshot on the same connection within both deadlines. The ordinary identity and freshness
 checks still apply to that snapshot. A failed, malformed or timed-out observation
 from a supported receiver produces a refusal.
 

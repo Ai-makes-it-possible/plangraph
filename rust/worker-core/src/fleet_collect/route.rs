@@ -1,7 +1,5 @@
 //! Collect observations and read published readiness over the registry's SSH and WSL routes.
-use super::{
-    has_deploy_role, local::snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot,
-};
+use super::{has_deploy_role, snapshot_path, CheckedReadiness, Observation, Readiness, Snapshot};
 use crate::{
     admission::{check_host_ready, Capabilities, HostReadyError},
     host_command,
@@ -35,44 +33,30 @@ pub fn peer(registry: &HostRegistry, host: &HostEntry) -> io::Result<Snapshot> {
     if !valid_observer_id(&host.id) {
         return Err(io::Error::other("invalid peer identity"));
     }
-    let deadline = Instant::now() + READ_LIMIT;
-    let request = format!("~/.local/bin/pg-fleet-series observe {}", host.id);
-    let mut command = bounded_ssh_command(registry, host, &request)?;
-    let result = host_command::capture_before(&mut command, READ_LIMIT, Some(deadline))?;
-    if result.status.success() {
-        return parse_snapshot(&result.stdout);
-    }
-    match result.status.code() {
-        Some(127) => legacy_snapshot(registry, host, deadline),
-        Some(1)
-            if result
-                .stderr
-                .ends_with(b"pg-fleet-series: usage: pg-fleet-series sample\n") =>
-        {
-            legacy_snapshot(registry, host, deadline)
-        }
-        _ => Err(io::Error::other("command failed")),
-    }
-}
-
-/// During rollout, read an older receiver's timer snapshot within the original budget.
-fn legacy_snapshot(
-    registry: &HostRegistry,
-    host: &HostEntry,
-    deadline: Instant,
-) -> io::Result<Snapshot> {
     let path = snapshot_path(host);
-    let path = path
+    let fallback = path
         .to_str()
         .filter(|path| path.starts_with('/'))
-        .ok_or_else(|| io::Error::other("invalid peer snapshot path"))?;
-    if host.wsl_distro.is_some() && !host_command::valid_wsl_path(path) {
-        return Err(io::Error::other("invalid WSL snapshot path"));
-    }
-    let request = format!("cat -- '{}'", path.replace('\'', "'\\''"));
-    let mut command = bounded_ssh_command(registry, host, &request)?;
-    let bytes = host_command::output_before(&mut command, READ_LIMIT, Some(deadline))?;
-    parse_snapshot(&bytes)
+        .filter(|path| host.wsl_distro.is_none() || host_command::valid_wsl_path(path))
+        .map_or_else(
+            || "exit 1".into(),
+            |path| format!("exec cat -- {}", shell_word(path)),
+        );
+    // Keep the observation's stdout and test the old usage message on stderr.
+    let script = format!(
+        "exec 3>&1; diagnostic=$(~/.local/bin/pg-fleet-series observe {} 2>&1 >&3); \
+         case $?/$diagnostic in 0/*) exit 0;; \
+         127/*|1/*'pg-fleet-series: usage: pg-fleet-series sample') {fallback};; \
+         *) exit 1;; esac",
+        host.id
+    );
+    let request = format!("sh -c {}", shell_word(&script));
+    parse_snapshot(&read_ssh(registry, host, &request)?)
+}
+
+/// Quote one POSIX shell word, including paths containing apostrophes.
+fn shell_word(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "'\\''"))
 }
 
 /// Decode typed fields separately so an out-of-range number has a schema location.
@@ -202,7 +186,11 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
     let endpoint = ssh_endpoint(&route);
     let local_target = local.ssh_target.as_deref().map(ssh_endpoint);
     let names = registry_names(registry);
-    if endpoint
+    let same_endpoint = same_host(endpoint, &local.id, &names)
+        || local_target.is_some_and(|target| same_host(endpoint, target, &names));
+    let different_guest = same_endpoint
+        && matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b)) if !a.eq_ignore_ascii_case(b));
+    let loopback = endpoint
         .split('.')
         .next()
         .is_some_and(|label| label.eq_ignore_ascii_case("localhost"))
@@ -215,10 +203,8 @@ fn ssh_command(registry: &HostRegistry, host: &HostEntry) -> io::Result<std::pro
                 || ip
                     .to_ipv4_mapped()
                     .is_some_and(|ip| ip.is_loopback() || ip.is_unspecified())
-        })
-        || same_host(endpoint, &local.id, &names)
-        || local_target.is_some_and(|target| same_host(endpoint, target, &names))
-    {
+        });
+    if loopback || (same_endpoint && !different_guest) {
         return Err(io::Error::other("refusing self SSH"));
     }
     let mut command = host_command::ssh(&route)?;

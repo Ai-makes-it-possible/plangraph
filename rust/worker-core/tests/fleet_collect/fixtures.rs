@@ -11,8 +11,28 @@ pub(super) fn setup_peer_receiver(
     let config = home.join("peer/.config/plangraph");
     let snapshot = home.join("peer-state/fleet/local.json");
     fs::create_dir_all(&config).unwrap();
-    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
-    let inventory = home.join("peer-inventory");
+    fs::create_dir_all(home.join("peer-state")).unwrap();
+    for generation in ["peer", "legacy", "slow"] {
+        fs::create_dir_all(home.join(generation).join(".local/bin")).unwrap();
+    }
+    std::os::unix::fs::symlink(
+        env!("CARGO_BIN_EXE_pg-fleet-series"),
+        home.join("peer/.local/bin/pg-fleet-series"),
+    )
+    .unwrap();
+    pg_worker_core::executable_test_support::write_executable(
+        home.join("legacy/.local/bin/pg-fleet-series"),
+        "#!/bin/sh\nprintf '%s\\n' 'pg-fleet-series: usage: pg-fleet-series sample' >&2\nexit 1\n",
+    );
+    pg_worker_core::executable_test_support::write_executable(
+        home.join("slow/.local/bin/pg-fleet-series"),
+        "#!/bin/sh\nexec /bin/sleep 30\n",
+    );
+    let ready = home.join("peer/.local/state/plangraph/host-ready");
+    fs::create_dir_all(&ready).unwrap();
+    std::os::unix::fs::symlink(home.join("keeper.json"), ready.join("heather.json")).unwrap();
+    let state_home = home.join("peer-inventory");
+    let inventory = state_home.join("plangraph");
     let run = inventory.join("runs/run-fixture");
     fs::create_dir_all(&run).unwrap();
     fs::write(
@@ -23,8 +43,11 @@ pub(super) fn setup_peer_receiver(
         .to_string(),
     )
     .unwrap();
-    let mut receiver = receiver.clone();
-    receiver["env"] = json!({"PLANGRAPH_SPAWN_STATE":inventory});
+    fs::write(
+        config.join("plangraph.env"),
+        format!("XDG_STATE_HOME=\"{}\"\n", state_home.display()),
+    )
+    .unwrap();
     fs::write(
         config.join("hosts.json"),
         json!({
@@ -34,6 +57,30 @@ pub(super) fn setup_peer_receiver(
     )
     .unwrap();
     snapshot
+}
+
+/// Refuse an SSH-only spawn root that would hide the occupied inventory in the shared XDG root.
+#[cfg(target_os = "linux")]
+#[test]
+fn observer_refuses_a_process_spawn_override_of_the_shared_xdg_root() {
+    let home = tempfile::tempdir().unwrap();
+    let receiver = super::writer_host(&home.path().join("peer-state"), "heather", "local");
+    setup_peer_receiver(home.path(), &receiver);
+    let idle = home.path().join("idle");
+    std::fs::create_dir_all(idle.join("runs")).unwrap();
+    let reply = std::process::Command::new(env!("CARGO_BIN_EXE_pg-fleet-series"))
+        .env_clear()
+        .env("HOME", home.path().join("peer"))
+        .env("PLANGRAPH_SPAWN_STATE", idle)
+        .args(["observe", "heather"])
+        .output()
+        .unwrap();
+    assert_eq!(reply.status.code(), Some(1), "{reply:?}");
+    assert_eq!(
+        reply.stderr,
+        b"pg-fleet-series: ambiguous plangraph.env inventory\n"
+    );
+    assert!(reply.stdout.is_empty(), "{reply:?}");
 }
 
 /// Assert the chosen transport and exercise the current receiver or the old command contract.
@@ -57,26 +104,62 @@ case "$6" in
             *) exit 9 ;;
         esac
         case "$request" in
-            'exec /usr/bin/timeout --signal=KILL 4s cat -- ~/.local/state/plangraph/host-ready/heather.json')
-                exec /bin/cat "$HOME/keeper.json" ;;
-            'exec /usr/bin/timeout --signal=KILL 4s ~/.local/bin/pg-fleet-series observe heather')
+            *host-ready/heather.json*) guest=peer ;;
+            *)
+                printf '%s\n' connect >> "$HOME/peer-reads"
                 case "$FIXTURE_GENERATION" in
-                    legacy) printf '%s\n' 'pg-fleet-series: usage: pg-fleet-series sample' >&2; exit 1 ;;
-                    current) exec /usr/bin/env -i HOME="$HOME/peer" "$FIXTURE_RECEIVER" observe heather ;;
+                    current) guest=peer ;;
+                    legacy|slow) guest=$FIXTURE_GENERATION ;;
                     *) exit 9 ;;
                 esac
                 ;;
-            "exec /usr/bin/timeout --signal=KILL 4s cat -- '$HOME/peer-state/fleet/local.json'")
-                [ "$FIXTURE_GENERATION" = legacy ] || exit 9
-                exec /bin/cat "$HOME/peer-state/fleet/local.json" ;;
-            *) exit 9 ;;
         esac
+        exec /usr/bin/env -i HOME="$HOME/$guest" PATH=/usr/bin:/bin /bin/sh -c "$request"
         ;;
     juniper) exec /bin/sleep 30 ;;
     *) exit 9 ;;
 esac
 "#,
     );
+}
+
+/// Exercise one-connection WSL fallback and the far-side timeout, independently of SSH expiry.
+#[cfg(target_os = "linux")]
+pub(super) fn assert_wsl_rollout(
+    home: &std::path::Path,
+    snapshot: &std::path::Path,
+    row: &serde_json::Value,
+    sample: impl Fn(&str, &str) -> std::process::Output,
+) {
+    use std::fs;
+    fs::create_dir_all(snapshot.parent().unwrap()).unwrap();
+    fs::write(snapshot, row.to_string()).unwrap();
+    let reads = || {
+        fs::read_to_string(home.join("peer-reads"))
+            .unwrap()
+            .lines()
+            .count()
+    };
+    let before = reads();
+    let peer_summary = |generation| {
+        let result = sample("wsl", generation);
+        assert!(result.status.success(), "{result:?}");
+        let output = String::from_utf8(result.stdout).unwrap();
+        serde_json::from_str::<serde_json::Value>(output.lines().nth(1).unwrap()).unwrap()
+    };
+    let legacy = peer_summary("legacy");
+    assert_eq!(legacy["collected"], true, "{legacy}");
+    assert_eq!(
+        legacy["reading_at"],
+        row["probe"]["ts_ms"].as_u64().unwrap() / 1000
+    );
+    assert_eq!(reads(), before + 1);
+
+    // A caller-side cutoff has the distinct reason "command timed out".
+    let slow = peer_summary("slow");
+    assert_eq!(slow["reason"], "command failed", "{slow}");
+    assert_eq!(reads(), before + 2);
+    fs::remove_file(snapshot).unwrap();
 }
 
 /// Publish at the readiness boundary and after a peer advances the round past it.

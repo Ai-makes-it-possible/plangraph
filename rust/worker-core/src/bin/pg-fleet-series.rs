@@ -2,7 +2,7 @@
 use pg_worker_core::{fleet_collect, host_projection::config_dir, hosts::HostRegistry};
 use std::{
     env,
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
     process::ExitCode,
@@ -49,9 +49,7 @@ fn run() -> io::Result<()> {
             return Err(io::Error::other("collector registry identity mismatch"));
         }
     }
-    let state = fleet_collect::state_path(&home, |key| {
-        env::var_os(key).or_else(|| local.env.get(key).map(|value| value.as_str().into()))
-    });
+    let state = inventory_state(&home)?;
     if let Some(target) = target {
         let sample = observe(&registry, &state, target, fleet_collect::observe_local)?;
         return serde_json::to_writer(io::stdout().lock(), &sample).map_err(io::Error::other);
@@ -78,6 +76,50 @@ fn run() -> io::Result<()> {
         |host| fleet_collect::readiness(&home, &registry, host),
     )?;
     local_error.map_or(Ok(()), |error| Err(io::Error::other(error)))
+}
+
+/// Resolve the feeder's process and unit-file state settings without sourcing a shell.
+fn inventory_state(home: &Path) -> io::Result<PathBuf> {
+    use pg_worker_core::run::record_file::{read_bytes, ReadError};
+    let invalid = || io::Error::other("ambiguous plangraph.env inventory");
+    let text = match read_bytes(&home.join(".config/plangraph/plangraph.env")) {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| invalid())?,
+        Err(ReadError::Missing) => String::new(),
+        Err(ReadError::Invalid) => return Err(invalid()),
+    };
+    let mut values = std::collections::BTreeMap::new();
+    for line in text.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (key, raw) = line.split_once('=').ok_or_else(invalid)?;
+        let raw = raw.trim();
+        if key.trim() != key
+            || key.starts_with("export ")
+            || raw.ends_with('\\')
+            || raw.ends_with("\\\"")
+            || raw.contains('\0')
+            || (raw.starts_with(['\'', '"'])
+                && (raw.len() < 2 || raw.as_bytes().first() != raw.as_bytes().last()))
+        {
+            return Err(invalid());
+        }
+        let mut parsed =
+            pg_worker_core::remote_steps::parse_env_file(line).map_err(|_| invalid())?;
+        let (key, value) = parsed.pop().ok_or_else(invalid)?;
+        if matches!(key.as_str(), "PLANGRAPH_SPAWN_STATE" | "XDG_STATE_HOME")
+            && (value.contains(['\\', '\'', '"']) || values.insert(key, value).is_some())
+        {
+            return Err(invalid());
+        }
+    }
+    let configured = |key: &str| values.get(key).map(|value| OsString::from(value.as_str()));
+    let state = fleet_collect::state_path(home, |key| env::var_os(key).or_else(|| configured(key)));
+    let unit_state = fleet_collect::state_path(home, configured);
+    if !state.is_absolute() || (!values.is_empty() && state != unit_state) {
+        return Err(invalid());
+    }
+    Ok(state)
 }
 
 /// Measure only this receiver using the same effective inventory root as the timer.

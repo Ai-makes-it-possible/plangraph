@@ -30,7 +30,8 @@ while the physical probe and counts from readable records remain available.
 ## Live receiver observations
 
 The minute snapshot records `state_disk_free_bytes` when the filesystem probe for
-`fleet/local.json` succeeds. The same probe supplies the history row's disk-used
+`fleet/local.json` succeeds. Before the fleet directory exists, the observer
+probes the registered state directory. The same probe supplies the history row's disk-used
 percentage. The placement request carries these measured bytes when the host
 observation is current and readiness succeeds. Its work and Cargo headroom
 still comes from the host-ready report for those roles. Older snapshots and
@@ -44,7 +45,8 @@ When the collector receives an unavailable or stale observation, it records an
 `observation_error` and publishes no resource measurements for that host.
 Peer snapshot errors distinguish invalid JSON from fields that fail the expected
 schema and report a structural location without including payload values.
-Observations retain their measurement times through same-minute reuse and peer collection.
+Observations retain their measurement times. A same-minute retry replaces the
+history row with the observation used in its placement request.
 
 See [Fleet readiness return route](fleet-readiness-return-route.md) for controller
 selection, peer observations and the final readiness check before publication.

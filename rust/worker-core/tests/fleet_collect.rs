@@ -70,23 +70,31 @@ fn publishes_one_observation_to_bounded_private_history_and_shadow() {
     let rows = fleet_series::read(&path).unwrap();
     assert_eq!(rows.len(), HISTORY_SAMPLES);
     assert_eq!(rows[0].ts, 120);
-    let row = rows.last().unwrap();
+    assert_eq!(rows.last().unwrap().ts, now);
     fleet_collect::publish(
         state.path(),
         &registry,
         || now + 1,
-        |host| Ok(observed(&host.id, now + 1)),
+        |host| {
+            let mut retry = observed(&host.id, now + 1);
+            retry.probe.mem_available_mb += 1;
+            Ok(retry)
+        },
         ready,
     )
     .unwrap();
-    assert_eq!(fleet_series::read(&path).unwrap().last().unwrap().ts, now);
+    let rows = fleet_series::read(&path).unwrap();
+    assert_eq!(rows.len(), HISTORY_SAMPLES);
+    let row = rows.last().unwrap();
+    assert_eq!(row.ts, now + 1);
+    assert_eq!(row.mem_avail_mb, Some(16001));
     let request =
         admission::shadow::read(state.path(), "implement", now + 1, || Ok(registry.clone()))
             .unwrap()
             .unwrap();
     assert_eq!(request.class, RunClass::Writer);
     let reading = &request.hosts[0];
-    assert_eq!(row.ts + 1, reading.ts);
+    assert_eq!(row.ts, reading.ts);
     assert_eq!(row.cpu_load, reading.load1);
     assert_eq!(row.cores, reading.cpus.unwrap());
     assert_eq!(row.mem_avail_mb, reading.mem_available_mb);
@@ -261,7 +269,6 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
             .env("PATH", &bin)
             .env("FIXTURE_TRANSPORT", transport)
             .env("FIXTURE_GENERATION", generation)
-            .env("FIXTURE_RECEIVER", env!("CARGO_BIN_EXE_pg-fleet-series"))
             .arg("sample")
             .output()
             .unwrap()
@@ -328,6 +335,9 @@ fn sample_command_uses_registry_wsl_hop_and_bounds_a_slow_read() {
     let mut registry: serde_json::Value =
         serde_json::from_slice(&fs::read(config.join("hosts.json")).unwrap()).unwrap();
     registry["hosts"].as_array_mut().unwrap().truncate(2);
+    fs::write(config.join("hosts.json"), registry.to_string()).unwrap();
+    assert!(!peer_path.exists(), "observe wrote the timer snapshot");
+    fixtures::assert_wsl_rollout(home.path(), &peer_path, &peer_with_disk, sample);
     registry["hosts"][1]
         .as_object_mut()
         .unwrap()

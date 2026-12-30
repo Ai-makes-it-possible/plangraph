@@ -178,6 +178,36 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     assert!(HostRegistry::from_json_str(&ambiguous.to_string()).is_err());
 }
 
+/// Compare the distribution as well as the Windows SSH endpoint for both routes.
+#[test]
+fn distinct_wsl_guests_can_share_a_windows_endpoint() {
+    let state = tempfile::tempdir().unwrap();
+    let mut local = entry(state.path(), "fern", "ssh");
+    local["ssh_target"] = json!("fixture@windows-box");
+    local["wsl_distro"] = json!("FixtureA");
+    local["env"][CONTROLLER] = json!("cedar");
+    let mut peer = entry(state.path(), "cedar", "ssh");
+    peer["ssh_target"] = json!("fixture@WINDOWS-BOX.example.invalid.");
+    peer["wsl_distro"] = json!("FixtureB");
+    let distinct = registry(&[local.clone(), peer.clone()]);
+    assert!(ssh_command(&distinct, &distinct.hosts[1]).is_ok());
+    assert_eq!(controller(&distinct).unwrap().id, "cedar");
+
+    peer["wsl_distro"] = json!("fixturea");
+    let same = registry(&[local.clone(), peer.clone()]);
+    assert_eq!(
+        ssh_command(&same, &same.hosts[1]).unwrap_err().to_string(),
+        "refusing self SSH"
+    );
+    assert_eq!(controller(&same).unwrap_err(), "refusing self SSH");
+
+    local["ssh_target"] = json!("127.0.0.1");
+    peer["ssh_target"] = json!("127.0.0.1");
+    peer["wsl_distro"] = json!("FixtureB");
+    let loopback = registry(&[local, peer]);
+    assert_eq!(controller(&loopback).unwrap_err(), "refusing self SSH");
+}
+
 /// Recheck after history sync and directly before request rename, preserving fresh evidence.
 #[test]
 fn publication_retains_precision_and_refuses_expiry_during_writes() {

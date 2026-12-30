@@ -32,7 +32,8 @@ candidates recorded under a former computer name share the count and placement h
 
 `pg-fleet-series.timer` publishes a private writer request at
 `placement-shadow/implement.json` in the spawner state directory. It combines
-the minute probes with the existing local or Keeper `host-ready` evidence.
+the minute probes with `host-ready` evidence from the local host or the
+[registered readiness controller](fleet-readiness-return-route.md#controller-selection).
 The request uses the same CPU, RAM and swap readings as fleet history.
 The common writer checks sweep freshness again immediately before replacing the
 request. The readiness timestamp retains its original fractional part.
