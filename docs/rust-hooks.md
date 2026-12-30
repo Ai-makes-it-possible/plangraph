@@ -247,6 +247,9 @@ push, the worker verifies the run owns the worktree and compares both hooks
 with the staged installer. It accepts a version 1 pair only for replacement.
 Refresh requires the commit gate and pre-push script to match the protected
 base. Missing hooks or an unsafe installation stop publication.
+A version 2 hook refuses a version 1 CLI before building policy. Check the
+CLI on the push host if the hook reports a version mismatch.
+
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.
 
