@@ -103,12 +103,12 @@ raises `oversight.blind`. An error count above zero opens a cache finding.
 Workers collect the same line through `plangraph-sccache-check.timer` every five
 minutes. Oversight uses that interval to check whether the timer is late.
 
-For a cross-worktree trial, prepare two clean checkouts of the same head on the
-build drive. Set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to
-their absolute paths, then from `rust/` run
+For a cross-worktree trial on an idle host, set `PG_CACHE_CHECKOUT_FIRST` and `PG_CACHE_CHECKOUT_SECOND` to the absolute paths of two clean checkouts of the same head on the build drive. From `rust/` run
 `cargo test -p plangraph-cli --test sccache measure_sccache_across_worktrees -- --ignored --nocapture`.
-Keep the output with both build exit statuses, times, target sizes and cache
-counter differences. Run on an idle host to attribute those differences to the trial.
+Keep both exit statuses, times, target sizes and cache counter differences with the output.
+
+For a controlled comparison, reserve an exclusive build slot on the approved host. Register pinned tools, clean checkouts, workloads, a dependency snapshot and load and disk thresholds in a JSON manifest. Set `PG_CARGO_REUSE_MANIFEST` to its path before running the ignored `controlled_lane::measure_cargo_reuse_controlled_lane` test.
+Keep the sample journal and paired summaries with the manifest. Attach deployed writer and seat receipts separately.
 
 The CLI workflow fixtures use `shlex` as a dev dependency to verify the
 quoting of pytest node IDs in `PYTEST_ADDOPTS`.

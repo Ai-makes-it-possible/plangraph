@@ -1,0 +1,1 @@
+- Add an isolated Cargo reuse comparison that retains unsuccessful samples and summarizes paired elapsed times across complete blocks.
