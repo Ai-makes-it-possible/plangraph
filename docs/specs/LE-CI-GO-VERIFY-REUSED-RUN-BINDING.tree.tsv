@@ -1,0 +1,17 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/ci_select/dispatch.rs	write	yes	E1	Extend trusted dispatch verification for an explicit source and destination head (changed)
+rust/plangraph-cli/src/ci_select/dispatch_tests.rs	write	yes	E1	Replay protected source proof and destination bindings (changed)
+rust/plangraph-cli/src/ci_select/command.rs	write	yes	E1	Expose a read-only proof mode without changing suite selection (changed, replace in place)
+docs/ci-gate.md	write	yes	E1	Document the caller contract (changed, replace in place)
+capabilities.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.toml	write	yes	E1	Declare the behavior and link its docs (new, one fragment)
+changelog.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.md	write	yes	E1	Record the operator-visible change (new, one fragment)
+rust/plangraph-cli/src/land/go_verify.rs	write	yes	E2	Extend the scoped production or fixture boundary (changed)
+rust/plangraph-cli/src/land/go_collect.rs	write	yes	E2	Extend the scoped production or fixture boundary (changed)
+rust/plangraph-cli/src/land/go_verify_tests.rs	write	yes	E2	Cover GO reuse, negative bindings and row output (changed)
+rust/plangraph-cli/src/land/go_collect_tests.rs	write	yes	E2	Drive forged and valid collected receipt cases (changed)
+rust/plangraph-cli/src/land/go_publish.rs	write	yes	E2	Read and publish the paired binding (changed)
+rust/plangraph-cli/src/land/finish_row.rs	write	yes	E2	Render both heads on reused GO (changed)
+rust/plangraph-cli/src/ci_select/gate.rs	write	yes	E1	Bind receipt to the existing trusted reuse path (changed)
+.github/workflows/tests.yml	write	yes	E1	Publish authorized full reuse receipt (changed, gated)
+rust/plangraph-cli/src/land/ci_full.rs	read	yes	E1	Base entry point or shared contract
+rust/plangraph-cli/src/ci_select/selection.rs	read	yes	E1	Base and fetched-main caller or contract

@@ -1,0 +1,36 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE:
+    outcome: "Automatic and manual merge-evidence closes require an item’s authored surviving delivery on a trusted lane or done-criteria path."
+    read_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/claim/spec_gate.rs"
+      - "rust/plangraph-cli/src/keeper_policy/spec_gate.rs"
+      - "rust/plangraph-cli/src/keeper_policy/deploy_snapshot/topology.rs"
+      - "src/plangraph/keeper/store_input.py"
+      - "rust/plangraph-cli/src/spec/packet.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/classify.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery.rs"
+      - "docs/keeper-operations.md"
+      - "capabilities.d/LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE.toml"
+      - "changelog.d/LE-MERGE-CLOSE-DONE-WITHOUT-DELIVERED-CODE.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/claim_landings.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/delivery/manual.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/report.rs"
+      - "rust/plangraph-cli/src/spec/prerequisite_git.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/scope/tests/delivery/trailers/manual.rs"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=keeper_policy::refresh_preview::scope::tests::scoped_preview_pages_only_current_eligible_keys_and_reuses_prefetch)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=keeper_policy::refresh_preview::scope::tests::delivery::manual_rejects_unrelated_plan_item_trailers)'"
+    heldout_check: null
+    window_class: null
+    risk_tags: []
+    estimate_tokens: 32000

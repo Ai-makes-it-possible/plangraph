@@ -1,0 +1,46 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":true}
+cards:
+  ITEM-CAN-WAIT-FOR-A-DATE:
+    outcome: "An optional UTC start date gates Keeper readiness, claims and feeder starts, and appears in show, snapshots and the plan page."
+    read_set:
+      - "src/plangraph/keeper/store_context.py"
+      - "src/plangraph/keeper/store_worker_helpers.py"
+      - "src/plangraph/keeper/store_create.py"
+      - "rust/plangraph-cli/src/feeder/form.rs"
+      - "rust/plangraph-cli/src/feeder/selection.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/deployment/startup.rs"
+      - "src/plangraph/keeper/importer.py"
+      - "rust/plangraph-cli/src/feeder/picks.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/spawner_claims.rs"
+    write_set:
+      - "rust/plangraph-cli/src/keeper_deployment_schema.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/write.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/client.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment_graph/not_before.rs"
+      - "docs-map.d/5aafc85299b0cf87c7c46ee9e52c16880f631c04c78dda81fd30a4b96fa50d09.map"
+      - "rust/plangraph-cli/tests/keeper_merge_refresh/deployment/native.rs"
+      - "docs/KEEPER.md"
+      - "capabilities.d/ITEM-CAN-WAIT-FOR-A-DATE.toml"
+      - "changelog.d/ITEM-CAN-WAIT-FOR-A-DATE.md"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment/read.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/deployment.rs"
+      - "rust/plangraph-cli/src/keeper_policy/refresh_preview/python/snapshot_cache/projection.rs"
+      - "rust/plangraph-cli/src/feeder/runtime/reads.rs"
+      - "rust/plangraph-cli/tests/feeder_dry_decision/picks.rs"
+      - "ui/src/data/plan.ts"
+      - "ui/src/pages/ItemDetails.tsx"
+    exports: []
+    forbid_paths:
+      - ".github/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "test -n \"$PLANGRAPH_TEST_PG_DSN\" && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=keeper_merge_refresh) & (test(=deployment::native::deployed_edge_gates_ready_and_claim_through_native_verbs) | test(=deployment::native::deployed_edge_gates_ready_and_claim_yaml_roundtrip))' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=feeder_dry_decision) & test(=picks::date_holds_explain_feeder_exclusions)'"
+    heldout_check: null
+    window_class: null
+    risk_tags:
+      - "migration"
+      - "public-contract"
+    estimate_tokens: 37500
