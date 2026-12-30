@@ -1,6 +1,13 @@
 //! Candidate locations and fields carried by a batch rehome.
 use super::{resolve, text_work, Fields, Object, Projection, Python, Result};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Moves keep the item ID, so only keys with the same ID can become aliases of each other.
+pub(super) type Aliases = BTreeMap<String, BTreeMap<String, Locations>>;
+
+fn item_id(key: &str) -> &str {
+    key.split_once(':').map_or(key, |(_, id)| id)
+}
 
 /// Reachable keys and the latest possible move, which gets first chance at lookup time.
 #[derive(Clone)]
@@ -9,7 +16,34 @@ pub(super) struct Locations {
     pub(super) preferred: String,
 }
 
+impl Locations {
+    fn single(key: &str) -> Self {
+        Self {
+            keys: BTreeSet::from([key.to_owned()]),
+            preferred: key.to_owned(),
+        }
+    }
+}
+
 impl Projection {
+    fn candidates(&self, key: &str) -> Option<&Locations> {
+        self.locations.get(item_id(key))?.get(key)
+    }
+
+    /// Charge for copying the keys that this operation can reach.
+    pub(super) fn locations(&mut self, key: &str) -> Option<Locations> {
+        let units = self
+            .candidates(key)
+            .map_or(text_work(key.len()), |locations| {
+                locations.keys.iter().map(|key| text_work(key.len())).sum()
+            });
+        self.spend(units).then(|| {
+            self.candidates(key)
+                .cloned()
+                .unwrap_or_else(|| Locations::single(key))
+        })
+    }
+
     /// Add a move when the stored snapshot leaves the destination available.
     pub(super) fn rehome<'py>(
         &mut self,
@@ -44,23 +78,29 @@ impl Projection {
             if !self.spend(association_count) {
                 return Ok(());
             }
-            moved.merge(&self.rows[&key].fields);
+            let fields = &self.rows[&key].fields;
+            moved.merge(fields);
+            if key == locations.preferred {
+                moved.current = fields.current;
+            }
             sources.insert(key);
         }
         if sources.is_empty() || !self.spend(moved.len()) {
             return Ok(());
         }
-        let alias_work = self
-            .locations
-            .values()
-            .map(|possible| possible.keys.len())
-            .sum::<usize>();
-        if !self.spend(
-            alias_work + ((self.locations.len() + sources.len()) * text_work(destination.len())),
-        ) {
+        let id = item_id(&destination);
+        let units = self.locations.get(id).map_or(0, |aliases| {
+            aliases
+                .values()
+                .map(|possible| possible.keys.len())
+                .sum::<usize>()
+                + aliases.len() * text_work(destination.len())
+        });
+        if !self.spend(units + sources.len() * text_work(destination.len())) {
             return Ok(());
         }
-        for possible in self.locations.values_mut() {
+        let aliases = self.locations.entry(id.to_owned()).or_default();
+        for possible in aliases.values_mut() {
             if !possible.keys.is_disjoint(&sources) {
                 possible.keys.insert(destination.clone());
                 if sources.contains(&possible.preferred) {
@@ -69,21 +109,19 @@ impl Projection {
             }
         }
         for source in sources {
-            let possible = self
-                .locations
+            let possible = aliases
                 .entry(source.clone())
-                .or_insert_with(|| Locations {
-                    keys: BTreeSet::from([source.clone()]),
-                    preferred: source,
-                });
+                .or_insert_with(|| Locations::single(&source));
             possible.keys.insert(destination.clone());
             possible.preferred.clone_from(&destination);
         }
-        self.rows
+        let arrived = &mut self
+            .rows
             .get_mut(&destination)
             .expect("loaded destination")
-            .fields
-            .merge(&moved);
+            .fields;
+        arrived.merge(&moved);
+        arrived.current = moved.current;
         Ok(())
     }
 }

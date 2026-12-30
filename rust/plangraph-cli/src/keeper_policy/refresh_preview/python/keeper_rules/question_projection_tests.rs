@@ -15,7 +15,7 @@ unsafe extern "C" fn identity(original: Raw, args: Raw) -> Raw {
 }
 
 /// A Store stub with only the methods needed by preflight and the question edit hook.
-fn store<'py>(py: &'py Python, rows: &Value) -> Object<'py> {
+pub(super) fn store<'py>(py: &'py Python, rows: &Value) -> Object<'py> {
     let store = py
         .module("types")
         .unwrap()
@@ -43,7 +43,7 @@ fn set_rows<'py>(py: &'py Python, store: &Object<'py>, rows: &Value) {
 }
 
 /// A complete question whose reference is interpreted in its current project.
-fn question() -> Value {
+pub(super) fn question() -> Value {
     json!({"kind":"question", "title":"Before?", "description":description(7),
            "choices":{"options":[{"id":"a","label":"A","consequence":"One."},
                                  {"id":"b","label":"B","consequence":"Two."}],
@@ -52,7 +52,12 @@ fn question() -> Value {
 
 /// A description carrying an unqualified pull request.
 fn description(number: u64) -> String {
-    format!("Why: ask.\nHow: pick.\n\nDecision parts:\nRef: #{number}\nLive: no")
+    written_ref(&format!("#{number}"))
+}
+
+/// A question description referring to one external fact.
+pub(super) fn written_ref(reference: &str) -> String {
+    format!("Why: ask.\nHow: pick.\n\nDecision parts:\nRef: {reference}\nLive: no")
 }
 
 /// The rehome declared in each batch fixture.
@@ -61,7 +66,7 @@ fn rehome() -> Value {
 }
 
 /// An edit addressed through the question's original key.
-fn edit(fields: Value) -> Value {
+pub(super) fn edit(fields: Value) -> Value {
     json!({"op":"edit", "key":"demo:Q", "fields":fields})
 }
 
@@ -304,4 +309,79 @@ fn projection_regression_uses_the_store_selected_scope() {
         .unwrap()
         .into_lookups();
     assert_eq!(wanted.into_keys().collect::<Vec<_>>(), [pull("demo", 7)]);
+}
+
+/// After a description changes, the current document can open despite a stalled old decision.
+#[test]
+fn followup_old_decision_leaves_current_document_time() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "followup_old_decision_leaves_current_document_time",
+    ) else {
+        return;
+    };
+    let mut row = question();
+    row["description"] = json!(written_ref("D-7"));
+    let store = store(&py, &json!({"demo:Q":row}));
+    let document = Reference::Document {
+        repo: "demo".into(),
+        path: "doc.md".into(),
+    };
+    let old = Reference::Decision("D-7".into());
+    let ops = [
+        edit(json!({"description":written_ref("doc:doc.md")})),
+        edit(json!({"title":"After?"})),
+    ];
+    let (wanted, incomplete) = project(&py, &store, &ops).unwrap().into_lookups();
+    let start = Instant::now();
+    let clock = Cell::new(start);
+    let mut decision_windows = Vec::new();
+    let seen = read_observations(
+        wanted.clone(),
+        incomplete,
+        start + LOOKUP_BUDGET,
+        || clock.get(),
+        |reference, limit| {
+            if *reference == old {
+                decision_windows.push(limit - clock.get());
+                clock.set(limit);
+                return Ok(None);
+            }
+            Ok(Some(clock.get() < limit))
+        },
+    )
+    .unwrap();
+    assert_eq!(seen.get(&document), Some(&Some(true)));
+    assert_eq!(wanted.get(&old), Some(&false));
+    assert_eq!(wanted.get(&document), Some(&true));
+    assert_eq!(decision_windows, [Duration::from_secs(1)]);
+}
+
+/// Independent lane moves leave enough work to plan a later question edit.
+#[test]
+fn followup_independent_rehomes_leave_question_budget() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "followup_independent_rehomes_leave_question_budget",
+    ) else {
+        return;
+    };
+    let mut rows = json!({"demo:Q":question()});
+    let mut ops = Vec::new();
+    for index in 0..220 {
+        let key = format!("demo:L{index}");
+        rows[&key] = json!({"kind":"lane"});
+        ops.push(json!({"op":"rehome", "key":key, "new_project":"else"}));
+    }
+    ops.push(edit(json!({"description":written_ref("doc:doc.md")})));
+    let store = store(&py, &rows);
+    let (wanted, incomplete) = project(&py, &store, &ops).unwrap().into_lookups();
+    assert!(
+        !incomplete
+            && wanted.contains_key(&Reference::Document {
+                repo: "demo".into(),
+                path: "doc.md".into()
+            }),
+        "question lookup omitted after unrelated rehomes"
+    );
 }

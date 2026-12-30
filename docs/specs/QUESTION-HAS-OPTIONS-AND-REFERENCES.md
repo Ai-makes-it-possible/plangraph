@@ -34,7 +34,7 @@ Preserve `choices.refs`, the shared question rules, old-question reporting and t
 
 ## Tests
 
-- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::keeper_rules::question_tests::refused_create_does_not_poison_a_later_rehomed_question. Asserts B1's result. Use an unqualified PR that exists in the destination alone. The create rolls back and rehome plus edit pass. A successful create and a genuinely missing applicable reference exercise the opposite outcomes.
+- X1. E1, changed. cargo target plangraph-cli::keeper_policy::refresh_preview::python::keeper_rules::question_tests::batch::refused_create_does_not_poison_a_later_rehomed_question. Asserts B1's result. Use an unqualified PR that exists in the destination alone. The create rolls back and rehome plus edit pass. A successful create and a genuinely missing applicable reference exercise the opposite outcomes.
 
 ## Non-goals
 

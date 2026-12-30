@@ -46,7 +46,7 @@ impl Observed {
     }
 }
 
-/// What one request may spend on git lookups, below the 15 s a caller waits for a create.
+/// What one request may spend on external lookups, below the 15 s a caller waits for a create.
 const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
 const MAX_REFS: usize = 10;
 const MAX_REF_CHARS: usize = 200;
@@ -96,10 +96,8 @@ fn gaps<'py>(
                     cut |= found.is_none();
                     Ok(*found == Some(true))
                 }
-                // A batch holds the writer, so it runs no git here.
-                None if !matches!(outside, Reference::Decision(_))
-                    && store.attr_or_none("_batch")?.truth()? =>
-                {
+                // A batch holds the writer and can only use the facts collected in preflight.
+                None if store.attr_or_none("_batch")?.truth()? => {
                     projection_cut |= observed.incomplete;
                     Ok(false)
                 }

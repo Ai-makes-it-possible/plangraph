@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "question_projection_moves.rs"]
 mod moves;
-use moves::Locations;
+use moves::{Aliases, Locations};
 
 /// Bound candidate associations and reference expansion under the shared request lock.
 const PROJECTION_WORK: usize = 65_536;
@@ -38,6 +38,7 @@ fn groups_for(
 #[derive(Default)]
 struct Fields {
     question: bool,
+    current: Option<CurrentFields>,
     descriptions: BTreeSet<RefGroup>,
     choices: BTreeSet<RefGroup>,
     can_use_description: bool,
@@ -52,6 +53,7 @@ impl Fields {
     /// Retain possible fields from a row that could arrive here.
     fn merge(&mut self, other: &Self) {
         self.question |= other.question;
+        self.current = self.current.or(other.current);
         self.descriptions.extend(&other.descriptions);
         self.choices.extend(&other.choices);
         self.can_use_description |= other.can_use_description;
@@ -67,6 +69,19 @@ impl Fields {
     }
 }
 
+/// The fields if the preceding operations at this key all succeeded.
+#[derive(Clone, Copy)]
+struct CurrentFields {
+    description: RefGroup,
+    choices: Option<RefGroup>,
+}
+
+impl CurrentFields {
+    fn reference_group(self) -> RefGroup {
+        self.choices.unwrap_or(self.description)
+    }
+}
+
 /// Fields that may occupy a key and whether a stored row already occupies it.
 #[derive(Default)]
 struct Row {
@@ -78,7 +93,7 @@ struct Row {
 pub(super) struct Projection {
     groups: Vec<BTreeSet<Reference>>,
     rows: BTreeMap<String, Row>,
-    locations: BTreeMap<String, Locations>,
+    locations: Aliases,
     emitted: BTreeMap<String, BTreeMap<RefGroup, bool>>,
     wanted: BTreeMap<Reference, bool>,
     left: usize,
@@ -139,12 +154,17 @@ impl Projection {
 
     /// Read the reference-bearing fields of a sent or stored row.
     fn fields(&mut self, row: &Value) -> Fields {
+        let current = CurrentFields {
+            description: self.description(&row["description"]),
+            choices: self.choices(&row["choices"]),
+        };
         let mut fields = Fields {
             question: covers(row),
-            descriptions: BTreeSet::from([self.description(&row["description"])]),
+            current: Some(current),
+            descriptions: BTreeSet::from([current.description]),
             ..Fields::default()
         };
-        fields.remember_choices(self.choices(&row["choices"]));
+        fields.remember_choices(current.choices);
         fields
     }
 
@@ -159,6 +179,7 @@ impl Projection {
         state.stored = Some(fields.is_some());
         if let Some(fields) = fields {
             state.fields.merge(&fields);
+            state.fields.current = fields.current;
         }
         Ok(())
     }
@@ -218,14 +239,8 @@ impl Projection {
     fn create(&mut self, key: String, row: &Value) {
         let fields = self.fields(row);
         if fields.question {
-            for &group in &fields.choices {
-                self.emit(&key, group, true);
-            }
-            if fields.can_use_description {
-                for &group in &fields.descriptions {
-                    self.emit(&key, group, true);
-                }
-            }
+            let current = fields.current.expect("parsed create fields");
+            self.emit(&key, current.reference_group(), true);
         }
         self.rows.entry(key).or_default().fields.merge(&fields);
     }
@@ -253,26 +268,36 @@ impl Projection {
             }
             self.load(py, store, key)?;
             let fields = &mut self.rows.get_mut(key).expect("loaded edit key").fields;
-            if fields.len() == 0 {
+            let Some(previous) = fields.current else {
                 continue;
-            }
+            };
             let mut row = std::mem::take(fields);
+            let current = CurrentFields {
+                description: description.unwrap_or(previous.description),
+                choices: choices.unwrap_or(previous.choices),
+            };
             if row.question {
+                let preferred = (*key == locations.preferred).then(|| current.reference_group());
                 let use_description =
                     choices.map_or(row.can_use_description, |choice| choice.is_none());
                 let descriptions = groups_for(description.map(Some), &row.descriptions);
-                for group in groups_for(choices, &row.choices).chain(
+                let history = groups_for(choices, &row.choices).chain(
                     use_description
                         .then_some(descriptions)
                         .into_iter()
                         .flatten(),
-                ) {
-                    self.emit(key, group, *key == locations.preferred);
+                );
+                for group in preferred
+                    .into_iter()
+                    .chain(history.filter(|group| Some(*group) != preferred))
+                {
+                    self.emit(key, group, Some(group) == preferred);
                     if self.incomplete {
                         break;
                     }
                 }
             }
+            row.current = Some(current);
             row.descriptions.extend(description);
             if let Some(choices) = choices {
                 row.remember_choices(choices);
@@ -351,23 +376,9 @@ pub(super) fn project_with_work<'py>(
             continue;
         };
         let key = resolve(py, store, key)?;
-        let scope_work = projection
-            .locations
-            .get(&key)
-            .map_or(text_work(key.len()), |locations| {
-                locations.keys.iter().map(|key| text_work(key.len())).sum()
-            });
-        if !projection.spend(scope_work) {
+        let Some(locations) = projection.locations(&key) else {
             break;
-        }
-        let locations = projection
-            .locations
-            .get(&key)
-            .cloned()
-            .unwrap_or_else(|| Locations {
-                keys: BTreeSet::from([key.clone()]),
-                preferred: key.clone(),
-            });
+        };
         if kind == "rehome" {
             if let (Some(project), Some((_, id))) =
                 (op["new_project"].as_str(), key.split_once(':'))

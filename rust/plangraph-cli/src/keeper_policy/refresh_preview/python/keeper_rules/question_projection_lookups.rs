@@ -22,9 +22,6 @@ fn unlocked<'py, T>(
     store: &Object<'py>,
     work: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
-    if store.attr_or_none("_batch")?.truth()? {
-        return work(); // The batch holds the writer; its references were read before.
-    }
     let audit = AUDIT_FIELDS
         .iter()
         .map(|name| store.attr_or_none(name))
@@ -97,18 +94,33 @@ pub(super) fn opens_outside<'py>(
             }
             let id = py.text(id)?;
             unlocked(py, store, || {
-                match adapter
-                    .attr("has")?
-                    .call_preserving_error(&[&id], || Ok(()))?
-                {
-                    Some(found) => found.truth(),
-                    None => {
-                        py.clear_exception(); // An unreadable log opens nothing.
-                        Ok(false)
-                    }
+                let timing = py.module("plangraph.keeper.timing")?;
+                let seconds = deadline
+                    .saturating_duration_since(Instant::now())
+                    .as_secs_f64();
+                let seconds = timing.method("io_timeout", &[&py.json(&seconds)?])?;
+                if !seconds.truth()? {
+                    return Ok(None);
                 }
+                let budget = timing.method("io_budget", &[&seconds])?;
+                py.with(&budget, |_| {
+                    let found = match adapter
+                        .attr("has")?
+                        .call_preserving_error(&[&id], || Ok(()))?
+                    {
+                        Some(found) => found.truth()?,
+                        None => {
+                            py.clear_exception(); // An unreadable log opens nothing.
+                            false
+                        }
+                    };
+                    if timing.method("io_timeout", &[&py.int(1)?])?.truth()? {
+                        Ok(Some(found))
+                    } else {
+                        Ok(None)
+                    }
+                })
             })
-            .map(Some)
         }
         Reference::Document { repo, path } => {
             let Some((checkout, branch)) = repository(py, store, repo)? else {
@@ -158,7 +170,7 @@ fn allowance(now: Instant, deadline: Instant, pending: usize) -> Instant {
     now + left / shares
 }
 
-/// Try preferred scopes first, and reserve a window for the remaining possible scopes.
+/// Try current fields in preferred scopes first, and leave time for possible rollbacks.
 pub(super) fn read_observations(
     wanted: BTreeMap<Reference, bool>,
     incomplete: bool,
@@ -166,30 +178,39 @@ pub(super) fn read_observations(
     clock: impl Fn() -> Instant,
     mut open: impl FnMut(&Reference, Instant) -> Result<Option<bool>>,
 ) -> Result<Observed> {
+    const SPECULATIVE_DECISION_WINDOW: Duration = Duration::from_secs(1);
+    let speculative_decision = |reference: &Reference, preferred: bool| {
+        !preferred && matches!(reference, Reference::Decision(_))
+    };
     let mut pending: Vec<_> = wanted.into_iter().collect();
     pending.sort_by_key(|(reference, preferred)| {
-        (!matches!(reference, Reference::Decision(_)), !preferred)
+        (!preferred, speculative_decision(reference, *preferred))
     });
-    let mut remaining = pending
-        .iter()
-        .filter(|(reference, _)| !matches!(reference, Reference::Decision(_)))
-        .count();
+    let count = pending.len();
     let mut observed = BTreeMap::new();
     let mut retry = Vec::new();
-    for (reference, _) in pending {
-        if matches!(reference, Reference::Decision(_)) {
-            observed.insert(reference.clone(), open(&reference, deadline)?);
-            continue;
-        }
+    let mut first_preferred_pull = true;
+    for (index, (reference, preferred)) in pending.into_iter().enumerate() {
         let now = clock();
-        let window = allowance(now, deadline, remaining);
-        remaining -= 1;
+        let speculative = speculative_decision(&reference, preferred);
+        let share = allowance(now, deadline, count - index);
+        let window = if speculative {
+            share.min(now + SPECULATIVE_DECISION_WINDOW)
+        } else if preferred
+            && matches!(reference, Reference::Pull { .. })
+            && std::mem::take(&mut first_preferred_pull)
+        {
+            // Give at least one applicable PR a usable window even when several are openable.
+            share.max(now + deadline.saturating_duration_since(now) * 2 / 3)
+        } else {
+            share
+        };
         let found = if now < deadline {
             open(&reference, window)?
         } else {
             None
         };
-        if found.is_none() && window < deadline {
+        if found.is_none() && window < deadline && !speculative {
             retry.push(reference);
         } else {
             observed.insert(reference, found);
@@ -207,4 +228,101 @@ pub(super) fn read_observations(
         observed.insert(reference, found);
     }
     Ok(Observed::from_reads(observed, incomplete))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{
+        check_edit,
+        projection::project_with_work,
+        projection_tests::{edit, question, store, written_ref},
+    };
+    use super::*;
+    use crate::keeper_policy::refresh_preview::daemon::test_support::interpreter_for;
+    use serde_json::json;
+    use std::cell::Cell;
+
+    /// Even a decision that would open must use an observation once the batch takes the writer.
+    #[test]
+    fn followup_omitted_decision_never_calls_adapter_under_writer() {
+        let Some(py) = interpreter_for(
+            module_path!(),
+            "followup_omitted_decision_never_calls_adapter_under_writer",
+        ) else {
+            return;
+        };
+        let mut row = question();
+        row["description"] = json!(written_ref("D-7"));
+        let store = store(&py, &json!({"demo:Q":row}));
+        let adapter = py
+            .module("types")
+            .unwrap()
+            .method("SimpleNamespace", &[])
+            .unwrap();
+        let yes = py.json(&json!(true)).unwrap();
+        let has = py
+            .module("unittest.mock")
+            .unwrap()
+            .attr("Mock")
+            .unwrap()
+            .call(&[], &[("return_value", &yes)])
+            .unwrap();
+        adapter.set("has", &has).unwrap();
+        store
+            .set("_adapter", &py.select_page(&adapter).unwrap())
+            .unwrap();
+        let op = edit(json!({"title":"After?"}));
+        let (wanted, incomplete) = project_with_work(&py, &store, std::slice::from_ref(&op), 0)
+            .unwrap()
+            .into_lookups();
+        assert!(wanted.is_empty() && incomplete);
+        let observed = Observed::from_reads(BTreeMap::new(), incomplete);
+        let fields = op["fields"].as_object().unwrap();
+        let calls = || {
+            has.attr("call_count")
+                .unwrap()
+                .decode_json::<usize>()
+                .unwrap()
+        };
+        if check_edit(&py, &store, "demo:Q", &row, fields, &observed).unwrap() {
+            panic!(
+                "decision-only edit accepted with {} adapter calls under the writer",
+                calls()
+            );
+        }
+        let refusal = py.exception_summary().unwrap();
+        assert_eq!(calls(), 0, "decision adapter called under the writer");
+        assert!(refusal.contains("send a smaller batch"));
+        store
+            .set("_batch", &py.json(&json!(false)).unwrap())
+            .unwrap();
+        assert!(check_edit(&py, &store, "demo:Q", &row, fields, &Observed::new()).unwrap());
+        assert_eq!(calls(), 1);
+    }
+
+    /// Two applicable PRs taking five seconds each can still open one reference.
+    #[test]
+    fn followup_preferred_pull_gets_a_usable_window() {
+        let pull = |number| Reference::Pull {
+            repo: "demo".into(),
+            number,
+        };
+        let start = Instant::now();
+        let clock = Cell::new(start);
+        let deadline = start + Duration::from_secs(8);
+        let seen = read_observations(
+            BTreeMap::from([(pull(7), true), (pull(8), true)]),
+            false,
+            deadline,
+            || clock.get(),
+            |_, limit| {
+                assert!(limit <= deadline);
+                let completion = clock.get() + Duration::from_secs(5);
+                clock.set(completion.min(limit));
+                Ok((completion <= limit).then_some(true))
+            },
+        )
+        .unwrap();
+        assert_eq!(seen.get(&pull(7)), Some(&Some(true)));
+    }
 }
