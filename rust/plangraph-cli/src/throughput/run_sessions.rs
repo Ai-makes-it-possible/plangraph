@@ -2,7 +2,7 @@
 use super::{
     runs::{Inputs, NativeSessions},
     sources::{Source, State},
-    Env,
+    Arrival, Env,
 };
 use pg_worker_core::resource_history::harness::{self, Coverage, Inbox, Observation};
 use serde_json::Value;
@@ -14,6 +14,7 @@ use std::{
 #[derive(Default)]
 pub(super) struct Sessions {
     pub rows: Vec<Observation>,
+    pub(super) unresolved_native: Vec<Observation>,
     pub unknown: usize,
     pub skipped: u64,
     pub coverage: BTreeMap<String, Coverage>,
@@ -115,6 +116,13 @@ fn select(
             {
                 sessions.rows.push(row);
             }
+            None if row.session.tokens.is_some()
+                && native
+                    .get(&id)
+                    .is_some_and(|evidence| evidence.time && !evidence.usage) =>
+            {
+                sessions.unresolved_native.push(row);
+            }
             None if native
                 .get(&id)
                 .is_some_and(|evidence| evidence.time || evidence.usage) => {}
@@ -126,11 +134,49 @@ fn select(
     sessions
 }
 
+/// Match unresolved token evidence to a native acceptance for this repository's landed history.
+pub(super) fn storage_rows<'a>(
+    db: &rusqlite::Connection,
+    repo: &str,
+    inputs: &'a Inputs,
+    (arrivals, trains): (&[Arrival], &[Arrival]),
+) -> rusqlite::Result<(Vec<&'a Observation>, usize)> {
+    let Some(sessions) = &inputs.sessions else {
+        return Ok((Vec::new(), 0));
+    };
+    let mut rows: Vec<_> = sessions.rows.iter().collect();
+    if sessions.unresolved_native.is_empty() {
+        return Ok((rows, sessions.unknown));
+    }
+    let accepted = arrivals
+        .iter()
+        .chain(trains)
+        .flat_map(|arrival| inputs.accepted_parts(arrival))
+        .flat_map(|(_, part)| part.sessions)
+        .collect::<BTreeSet<_>>();
+    let mut already_bound = db.prepare(
+        "SELECT EXISTS(SELECT 1 FROM throughput_harness_session WHERE repo=?1 AND session_id=?2)",
+    )?;
+    let mut unknown = sessions.unknown;
+    for row in &sessions.unresolved_native {
+        let id = &row.session.id;
+        if accepted.contains(id)
+            || already_bound.query_row(rusqlite::params![repo, id], |row| row.get(0))?
+        {
+            rows.push(row);
+        } else {
+            unknown += 1;
+        }
+    }
+    Ok((rows, unknown))
+}
+
 /// Persist ingestion gaps and run-record errors alongside the source's availability.
 pub(super) fn store_coverage(
     db: &rusqlite::Connection,
     repo: &str,
     inputs: &Inputs,
+    unknown: usize,
 ) -> rusqlite::Result<()> {
     use rusqlite::params;
     if let Some(sessions) = &inputs.sessions {
@@ -139,7 +185,7 @@ pub(super) fn store_coverage(
         db.execute(
             "INSERT INTO throughput_harness_coverage VALUES(?1,?2,?3,?4)
              ON CONFLICT DO UPDATE SET unknown=excluded.unknown,skipped=excluded.skipped,gaps=excluded.gaps",
-            params![repo, sessions.unknown, sessions.skipped.min(i64::MAX as u64), coverage],
+            params![repo, unknown, sessions.skipped.min(i64::MAX as u64), coverage],
         )?;
     } else {
         db.execute(

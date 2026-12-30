@@ -45,6 +45,12 @@ CREATE TABLE IF NOT EXISTS throughput_writer_hourly (
     running INTEGER NOT NULL, measured INTEGER NOT NULL, active INTEGER NOT NULL,
     PRIMARY KEY(repo,bucket,host)
 );
+CREATE TABLE IF NOT EXISTS throughput_native_writer_attempt_hourly (
+    repo TEXT NOT NULL COLLATE NOCASE, bucket INTEGER NOT NULL, host TEXT NOT NULL,
+    run_tag TEXT NOT NULL, started INTEGER NOT NULL, running INTEGER NOT NULL,
+    measured INTEGER NOT NULL, active INTEGER NOT NULL,
+    PRIMARY KEY(repo,bucket,host,run_tag,started)
+);
 CREATE TABLE IF NOT EXISTS throughput_quota_window (
     repo TEXT NOT NULL, bucket INTEGER NOT NULL, through INTEGER NOT NULL, provider TEXT NOT NULL,
     account TEXT NOT NULL, window TEXT NOT NULL, reset INTEGER, remaining REAL,
@@ -236,8 +242,14 @@ impl Db {
         }
         Self::migrate_legacy(&transaction).map_err(database_error)?;
         let now = chrono::Utc::now().timestamp();
-        let writer_hours =
-            super::session_store::store(&transaction, repo, now, inputs).map_err(database_error)?;
+        let writer_hours = super::session_store::store_with_landings(
+            &transaction,
+            repo,
+            now,
+            inputs,
+            (arrivals, trains),
+        )
+        .map_err(database_error)?;
         Self::write_hours(
             &transaction,
             repo,
@@ -355,12 +367,8 @@ impl Db {
             for arrival in set {
                 let parts = inputs.accepted_parts(arrival);
                 if let Some(heads) = &arrival.part_heads {
-                    // The history shows as many part heads as the lander recorded parts, or nothing is attributed.
-                    if arrival.parts != Some(heads.len()) || heads.is_empty() {
-                        continue;
-                    }
                     // Complete only when every part head has its accepted review.
-                    if parts.len() == heads.len() {
+                    if !heads.is_empty() && parts.len() == heads.len() {
                         joined.execute(params![repo, arrival.sha])?;
                     }
                 }

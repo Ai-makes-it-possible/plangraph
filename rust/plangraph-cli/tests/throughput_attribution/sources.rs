@@ -5,6 +5,69 @@ use std::{fs, process::Command};
 
 const WINDOW: [&str; 2] = ["2026-11-21T11:00:00Z", "2026-11-21T12:00:00Z"];
 
+/// A timed native match can supply unscoped transcript tokens after an accepted landing proves ownership.
+#[test]
+fn collection_requires_a_landing_to_attribute_unresolved_native_tokens() {
+    use pg_worker_core::resource_history::harness::{self, Inbox, Session, Tokens};
+    let queue = Queue::new();
+    let start = chrono::DateTime::parse_from_rfc3339(WINDOW[0])
+        .unwrap()
+        .timestamp();
+    let session = Session {
+        id: harness::session_tag("fixture writer"),
+        started: Some(start - 100),
+        last: Some(start - 20),
+        ended: Some(start - 20),
+        role: Some("implement".into()),
+        model: Some("fixture-model".into()),
+        tokens: Some(Tokens {
+            total: 8,
+            ..Tokens::default()
+        }),
+        ..Session::default()
+    };
+    Inbox::record(
+        &queue.path(harness::INBOX),
+        &[json!({
+            "host":"fixture-node","readable":true,
+            (harness::SOURCE):{"records":[session],"complete":true}
+        })],
+        start,
+    )
+    .unwrap();
+    fs::create_dir_all(queue.path("runs/fixture")).unwrap();
+    fs::write(
+        queue.path("runs/fixture/record.json"),
+        json!({
+            "run_id":"fixture-run","run_kind":"native-codex","session_id":"fixture writer",
+            "started":start-100,"ended":start-20,"host":"fixture-node",
+            "final_head":queue.merge_head,
+            "review":{"head":queue.merge_head,"verdict":"ACCEPT","accepted_at":start}
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let runs = [("PLANGRAPH_THROUGHPUT_RUNS", "runs")];
+    let later = ["2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z"];
+    collect(&queue, later, &runs);
+    assert_eq!(
+        sum(&queue, "SELECT count(*) FROM throughput_harness_session"),
+        0
+    );
+    collect(&queue, WINDOW, &runs);
+    assert_eq!(
+        sum(
+            &queue,
+            "SELECT coalesce(sum(tokens),0) FROM throughput_accept_part"
+        ),
+        8
+    );
+    assert_eq!(
+        sum(&queue, "SELECT count(*) FROM throughput_harness_session"),
+        1
+    );
+}
+
 /// Run one collection with extra settings; it must succeed.
 fn collect(queue: &Queue, window: [&str; 2], env: &[(&str, &str)]) -> Value {
     let mut command: Command = queue.cli();

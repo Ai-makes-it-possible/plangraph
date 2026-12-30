@@ -216,7 +216,7 @@ fn collect(
     if rebuilt || offers_rebuilt {
         snapshot.errors += 1;
         snapshot.reason = Some("checkpoint_rebuilt");
-    } else if roles.is_none() {
+    } else if roles.as_ref().is_none_or(checkout::Roles::incomplete) {
         snapshot.reason = Some("roles_unavailable");
     }
     let mut page = snapshot.page(roles.as_ref(), now, &mut offers);

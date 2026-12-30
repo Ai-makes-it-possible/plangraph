@@ -204,7 +204,10 @@ pub(super) fn resolve(
 }
 
 #[derive(Default)]
-pub(crate) struct Roles(BTreeMap<String, RoleEvidence>);
+pub(crate) struct Roles {
+    records: BTreeMap<String, RoleEvidence>,
+    incomplete: bool,
+}
 
 #[derive(Default)]
 struct RoleEvidence {
@@ -215,6 +218,21 @@ struct RoleEvidence {
 }
 
 impl Roles {
+    /// A missing directory has no role records. A failed read can hide a recorded role.
+    pub(crate) fn limit_inference(&mut self, state: &Path, failed: &Value) {
+        self.incomplete = failed.as_array().into_iter().flatten().any(|failure| {
+            let Some(source @ ("runs" | "sessions")) = failure["source"].as_str() else {
+                return false;
+            };
+            failure["reason"] != "missing" || state.join(source).is_dir()
+        });
+    }
+
+    /// Whether unread role records can make branch attribution ambiguous.
+    pub(super) fn incomplete(&self) -> bool {
+        self.incomplete
+    }
+
     /// Record session evidence as the agent inventory reads each run.
     pub(crate) fn observe(&mut self, run: &Value) {
         let Some(id) = run["session_id"]
@@ -243,7 +261,7 @@ impl Roles {
                 .filter(|at| *at >= 0.0)
                 .map(|at| (at * 1000.0) as i64)
         });
-        let current = self.0.entry(session_tag(id)).or_default();
+        let current = self.records.entry(session_tag(id)).or_default();
         current.writer_seen |= writer_role(role);
         if current.role.is_empty()
             || (at, role, item) > (current.at, current.role.as_str(), current.item.as_deref())
@@ -256,13 +274,15 @@ impl Roles {
 
     /// Recorded evidence outranks branch inference and preserves any earlier writer role.
     pub(crate) fn apply(&self, row: &mut Session) {
-        if let Some(evidence) = self.0.get(&row.id) {
+        if let Some(evidence) = self.records.get(&row.id) {
             row.role = Some(evidence.role.clone());
             row.role_at = Some(evidence.at.unwrap_or_default());
             row.writer_seen = evidence.writer_seen;
             if evidence.item.is_some() {
                 row.item.clone_from(&evidence.item);
             }
+        } else if self.incomplete {
+            row.branch = None;
         } else if row.branch.is_some() {
             row.role = Some("implement".into());
         }

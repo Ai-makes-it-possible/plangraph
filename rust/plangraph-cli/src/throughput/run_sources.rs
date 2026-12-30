@@ -7,7 +7,7 @@ use super::{
 };
 use crate::feeder::quota::{observed, stamp_ns};
 use serde_json::Value;
-use std::{fs, path::Path};
+use std::{collections::BTreeMap, fs, path::Path};
 
 impl Inputs {
     /// Load readable tick inputs and retain coverage gaps alongside their measurements.
@@ -116,6 +116,42 @@ pub(super) fn read_record(
         }
     }
     Ok(Some((id, record)))
+}
+
+/// Return the complete single-model measurement that can replace transcript usage.
+pub(super) fn native_usage(run: &Value) -> Option<(&str, u64)> {
+    let rows = run["throughput_attempts"].as_array()?;
+    let model = rows.first()?["model"]
+        .as_str()
+        .filter(|model| !model.is_empty())?;
+    let tokens = rows.iter().try_fold(0u64, |total, row| {
+        if row["model"] != model {
+            return None;
+        }
+        total.checked_add(row["tokens"].as_u64()?)
+    })?;
+    i64::try_from(tokens).ok()?;
+    Some((model, tokens))
+}
+
+/// Use the latest record for each attempt start, including a running attempt up to the cutoff.
+pub(super) fn writer_intervals(run: &Value, cutoff: i64) -> BTreeMap<i64, i64> {
+    let mut attempts = BTreeMap::new();
+    for attempt in run["throughput_attempts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .chain(std::iter::once(run))
+    {
+        if let Some(start) = seconds(&attempt["started"]) {
+            let end = seconds(&attempt["ended"])
+                .or_else(|| (attempt["status"] == "running").then_some(cutoff));
+            if let Some(end) = end {
+                attempts.insert(start, end);
+            }
+        }
+    }
+    attempts
 }
 
 #[cfg(test)]

@@ -29,7 +29,7 @@ fn request(
     ssh: &str,
     config: &Value,
     timeout: Duration,
-    receipts: bool,
+    private: bool,
 ) -> io::Result<(Command, Option<String>)> {
     let Some(src) = config["spawner_src"].as_str() else {
         return Err(io::Error::other("no spawner_src"));
@@ -46,7 +46,7 @@ fn request(
         }
         line += &format!("PLANGRAPH_AGENTS_TIMEOUT_S={waits} ");
         line += "pg-spawnd agents-view --json --local";
-        if receipts {
+        if private {
             line += " ";
             line += SSH_OPTION;
         }
@@ -69,7 +69,7 @@ fn request(
         .args(["pg-spawnd", "steps"]);
     // The step is the program of the step runner itself, whatever PATH the environment file sets.
     let mut argv = vec!["/proc/self/exe", "agents-view", "--json", "--local"];
-    if receipts {
+    if private {
         argv.push(SSH_OPTION);
     }
     argv.extend(state.into_iter().flat_map(|state| ["--state", state]));
@@ -82,18 +82,19 @@ fn request(
         "steps":[{"argv":argv,"env":env}]});
     Ok((command, Some(plan.to_string())))
 }
-/// Ask for private readings when they can be bound to the registry. Older peers can omit them.
+/// Ask for private telemetry on controller collection, allowing older peers to omit it.
 pub(super) fn ask(
     host: &str,
     ssh: &str,
     config: &Value,
     timeout: Duration,
     registry: Option<&HostRegistry>,
+    private: bool,
 ) -> (Value, Note, Duration) {
     let start = Instant::now();
-    let first = ask_once(host, ssh, config, timeout, registry, registry.is_some());
+    let first = ask_once(host, ssh, config, timeout, registry, private);
     let left = timeout.saturating_sub(start.elapsed());
-    if registry.is_some()
+    if private
         && !left.is_zero()
         && first.0["reason"] == "invalid_response"
         && first.1.as_ref().is_some_and(|(_, text)| {
@@ -115,14 +116,14 @@ fn ask_once(
     config: &Value,
     timeout: Duration,
     registry: Option<&HostRegistry>,
-    receipts: bool,
+    private: bool,
 ) -> (Value, Note, Duration) {
     let start = Instant::now();
     let failed = |reason, event: &str, text: String| {
         let note = Some((event.to_owned(), text));
         (unavailable(host, reason), note, start.elapsed())
     };
-    let (mut command, input) = match request(ssh, config, timeout, receipts) {
+    let (mut command, input) = match request(ssh, config, timeout, private) {
         Ok(request) => request,
         Err(error) => {
             return failed("invalid_response", "no command for it", error.to_string());

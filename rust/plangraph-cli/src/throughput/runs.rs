@@ -1,4 +1,8 @@
-use super::{read_input, timestamp, Arrival, Env};
+use super::{
+    read_input,
+    run_sources::{native_usage, writer_intervals},
+    timestamp, Arrival, Env,
+};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -31,13 +35,6 @@ pub(super) fn writer_record(run: &Value) -> bool {
         .is_none_or(pg_worker_core::resource_history::harness::writer_role)
 }
 
-/// Recognize measured token counts, including zero.
-fn native_usage(run: &Value) -> bool {
-    run["throughput_attempts"]
-        .as_array()
-        .is_some_and(|rows| rows.iter().any(|row| row["tokens"].as_u64().is_some()))
-}
-
 #[derive(Default)]
 pub(super) struct WriterTime {
     pub running: i64,
@@ -50,8 +47,7 @@ pub(super) struct Accepted<'a> {
     pub commits: u64,
     pub model: Option<&'a str>,
     pub tokens: Option<u64>,
-    sessions: Vec<String>,
-    allow_fallback: bool,
+    pub(super) sessions: Vec<String>,
 }
 
 impl Accepted<'_> {
@@ -66,7 +62,7 @@ impl Accepted<'_> {
         train: bool,
     ) -> rusqlite::Result<()> {
         use rusqlite::params;
-        let fallback = if self.allow_fallback && !has_native_acceptance(db, repo, head)? {
+        let fallback = if self.tokens.is_none() && !has_native_acceptance(db, repo, head)? {
             super::session_store::accepted_usage(db, repo, head, &self.sessions)?
         } else {
             None
@@ -156,10 +152,10 @@ impl Inputs {
         let mut native = NativeSessions::new();
         for run in self.writers().filter(|run| writer_record(run)) {
             let time = run["host"].is_string()
-                && super::database_hours::writer_intervals(run, now)
+                && writer_intervals(run, now)
                     .iter()
                     .any(|(start, stop)| start < stop);
-            let usage = native_usage(run);
+            let usage = native_usage(run).is_some();
             for id in super::run_sessions::session_tags(run) {
                 let evidence = native.entry(id).or_default();
                 evidence.time |= time;
@@ -271,11 +267,9 @@ impl Inputs {
                 });
                 match read {
                     Ok(Some((id, mut record))) => {
-                        if let Some(prior) = inputs
-                            .records
-                            .get(&id)
-                            .filter(|prior| native_usage(prior) && !native_usage(&record))
-                        {
+                        if let Some(prior) = inputs.records.get(&id).filter(|prior| {
+                            native_usage(prior).is_some() && native_usage(&record).is_none()
+                        }) {
                             record["throughput_attempts"] = prior["throughput_attempts"].clone();
                         }
                         inputs.records.insert(id, record);
@@ -302,6 +296,14 @@ impl Inputs {
     /// One acceptance per verified included part: every ACCEPT of a writer's final head that is a commit the
     /// arrival made reachable, joined to that head, with the commits only that part brought.
     pub fn accepted_parts(&self, arrival: &Arrival) -> Vec<(String, Accepted<'_>)> {
+        // A train without a proved head for each recorded part cannot attribute those parts.
+        if arrival
+            .part_heads
+            .as_ref()
+            .is_some_and(|heads| heads.is_empty() || arrival.parts != Some(heads.len()))
+        {
+            return Vec::new();
+        }
         let mut found: BTreeMap<&str, Accepted<'_>> = BTreeMap::new();
         for run in self.writers().filter(|run| writer_record(run)) {
             let review = &run["review"];
@@ -327,23 +329,13 @@ impl Inputs {
             let Some(wait) = arrival.at.checked_sub(at).filter(|wait| *wait >= 0) else {
                 continue;
             };
-            let usage = run["throughput_attempts"].as_array();
-            let model = usage.and_then(|rows| rows.first()?.get("model")?.as_str());
-            let tokens = usage.zip(model).and_then(|(rows, model)| {
-                rows.iter().try_fold(0_u64, |total, row| {
-                    if row["model"] != model {
-                        return None;
-                    }
-                    total.checked_add(row["tokens"].as_u64()?)
-                })
-            });
+            let usage = native_usage(run);
             let candidate = Accepted {
                 seconds: wait,
                 commits: 0,
-                model,
-                tokens,
+                model: usage.map(|(model, _)| model),
+                tokens: usage.map(|(_, tokens)| tokens),
                 sessions: super::run_sessions::session_tags(run).collect(),
-                allow_fallback: !native_usage(run),
             };
             match found.get(head) {
                 Some(best) if best.seconds <= wait => {}

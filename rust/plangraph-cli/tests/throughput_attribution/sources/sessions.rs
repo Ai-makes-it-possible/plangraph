@@ -1,6 +1,5 @@
 use super::*;
 use pg_worker_core::resource_history::harness::{self, Coverage, Inbox, Page, Session, Tokens};
-
 /// The normal collector records the private page and counts its malformed lines.
 #[test]
 fn collection_stores_private_harness_sessions_and_coverage() {
@@ -207,19 +206,34 @@ fn collection_claims_transcript_usage_once_across_accepted_parts() {
         )
         .unwrap();
     }
-    fs::write(
-        queue.path("runs/second/ledger.jsonl"),
-        "{\"model\":\"fixture-model\"}\n",
-    )
-    .unwrap();
     let runs = [("PLANGRAPH_THROUGHPUT_RUNS", "runs")];
-    for window in [["2026-11-21T11:00:00Z", "2026-11-21T11:15:00Z"], WINDOW] {
+    for (window, second) in [
+        (
+            ["2026-11-21T11:00:00Z", "2026-11-21T11:15:00Z"],
+            json!({"model":"fixture-model"}),
+        ),
+        (WINDOW, json!({"model":"other-model","tokens":5})),
+        (WINDOW, json!({"model":"fixture-model","tokens":i64::MAX})),
+    ] {
+        let first = json!({"model":"fixture-model","tokens":4});
+        fs::write(
+            queue.path("runs/second/ledger.jsonl"),
+            format!("{first}\n{second}\n"),
+        )
+        .unwrap();
         let output = collect(&queue, window, &runs);
         assert!(!output.to_string().contains("fixture writer"));
         assert_eq!(
             sum(
                 &queue,
                 "SELECT coalesce(sum(tokens),0) FROM throughput_accept_part"
+            ),
+            8
+        );
+        assert_eq!(
+            sum(
+                &queue,
+                "SELECT sum(CAST(tokens AS INTEGER)) FROM throughput_harness_daily"
             ),
             8
         );
@@ -279,6 +293,75 @@ fn collection_rebuilds_legacy_session_rollups_on_repository_move() {
     );
 }
 
+/// Publish a single synthetic observation with its controller receipt time.
+fn offer(queue: &Queue, session: &Session, at: i64) {
+    Inbox::record(
+        &queue.path(harness::INBOX),
+        &[json!({
+            "host":"fixture-node","readable":true,
+            (harness::SOURCE):{"records":[session],"complete":true}
+        })],
+        at,
+    )
+    .unwrap();
+}
+
+/// Partial native expiry leaves historical timings intact over multiple harness recomputations.
+#[test]
+fn collection_keeps_expired_native_writer_time_on_harness_replay() {
+    let queue = Queue::new();
+    let start = chrono::DateTime::parse_from_rfc3339(WINDOW[0])
+        .unwrap()
+        .timestamp();
+    let native = |number: i64, duration: i64| {
+        let path = queue.path(&format!("runs/{number}"));
+        fs::create_dir_all(&path).unwrap();
+        let at = start + 100 * number;
+        fs::write(path.join("record.json"), json!({
+            "run_id":format!("fixture-{number}"),"run_kind":"native-codex","host":"fixture-node",
+            "started":at,"ended":at+duration,
+            "writer_turns":[{"started":at,"ended":at+duration/2}]
+        }).to_string()).unwrap();
+    };
+    native(1, 30);
+    native(2, 60);
+    let now = chrono::Utc::now().timestamp();
+    let mut session = Session {
+        id: harness::session_tag("fixture hand"),
+        repository: harness::repository_tag("github.com", REPO),
+        started: Some(start + 5),
+        last: Some(start + 55),
+        ended: Some(start + 55),
+        role: Some("implement".into()),
+        ..Session::default()
+    };
+    let totals = || {
+        ["running", "measured", "active"].map(|column| {
+            sum(
+                &queue,
+                &format!("SELECT sum({column}) FROM throughput_writer_hourly"),
+            )
+        })
+    };
+    let runs = [("PLANGRAPH_THROUGHPUT_RUNS", "runs")];
+    let later = ["2026-11-21T12:00:00Z", "2026-11-21T13:00:00Z"];
+    offer(&queue, &session, now - 2);
+    collect(&queue, WINDOW, &runs);
+    assert_eq!(totals(), [140, 90, 45]);
+    fs::remove_file(queue.path("runs/2/record.json")).unwrap();
+    session.started = Some(start + 3);
+    offer(&queue, &session, now - 1);
+    collect(&queue, later, &runs);
+    assert_eq!(totals(), [142, 90, 45]);
+    native(3, 14);
+    session.started = Some(start + 1);
+    offer(&queue, &session, now);
+    for window in [later, WINDOW] {
+        collect(&queue, window, &runs);
+        assert_eq!(totals(), [158, 104, 52]);
+    }
+}
+
 /// Observed writer time excludes the gap after a close and before the first resumed event.
 #[test]
 fn collection_excludes_observed_reopen_gap_from_writer_time() {
@@ -286,7 +369,6 @@ fn collection_excludes_observed_reopen_gap_from_writer_time() {
     let start = chrono::DateTime::parse_from_rfc3339(WINDOW[0])
         .unwrap()
         .timestamp();
-    let now = chrono::Utc::now().timestamp();
     let mut session = Session {
         id: harness::session_tag("fixture writer"),
         repository: harness::repository_tag("github.com", REPO),
@@ -296,33 +378,20 @@ fn collection_excludes_observed_reopen_gap_from_writer_time() {
         role: Some("implement".into()),
         ..Session::default()
     };
-    let offer = |session: &Session, at| {
-        Inbox::record(
-            &queue.path(harness::INBOX),
-            &[json!({
-                "host":"fixture-node","readable":true,
-                (harness::SOURCE):{"records":[session],"complete":true}
-            })],
-            at,
-        )
-        .unwrap();
-    };
-    offer(&session, now - 2);
-    collect(&queue, WINDOW, &[]);
+    let running = || sum(&queue, "SELECT sum(running) FROM throughput_writer_hourly");
+    for observed in [start + 55, start + 56] {
+        offer(&queue, &session, observed);
+        collect(&queue, WINDOW, &[]);
+        assert_eq!(running(), 50);
+    }
     session.last = Some(start + 7210);
     session.ended = None;
-    offer(&session, now - 1);
+    offer(&queue, &session, start + 7210);
     let window = ["2026-11-21T12:00:00Z", "2026-11-21T14:00:00Z"];
     collect(&queue, window, &[]);
-    assert_eq!(
-        sum(&queue, "SELECT sum(running) FROM throughput_writer_hourly"),
-        50
-    );
+    assert_eq!(running(), 50);
     session.last = Some(start + 7230);
-    offer(&session, now);
+    offer(&queue, &session, start + 7230);
     collect(&queue, window, &[]);
-    assert_eq!(
-        sum(&queue, "SELECT sum(running) FROM throughput_writer_hourly"),
-        70
-    );
+    assert_eq!(running(), 70);
 }

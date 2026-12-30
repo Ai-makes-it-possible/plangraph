@@ -260,18 +260,20 @@ fn day(at: i64) -> i64 {
 }
 
 /// Store the observations and native coverage in the collector's transaction.
-pub(super) fn store(
+pub(super) fn store_with_landings(
     db: &Connection,
     repo: &str,
     now: i64,
     inputs: &Inputs,
+    arrivals: (&[super::Arrival], &[super::Arrival]),
 ) -> rusqlite::Result<BTreeSet<i64>> {
     prepare_schema(db)?;
-    super::run_sessions::store_coverage(db, repo, inputs)?;
+    let (observations, unknown) = super::run_sessions::storage_rows(db, repo, inputs, arrivals)?;
+    super::run_sessions::store_coverage(db, repo, inputs, unknown)?;
     let mut days = BTreeSet::new();
     let mut hours = BTreeSet::new();
     let mut native = inputs.native_sessions.clone();
-    for row in inputs.sessions.iter().flat_map(|sessions| &sessions.rows) {
+    for row in observations {
         let id = &row.session.id;
         let evidence = native.remove(id).unwrap_or_default();
         write_session(
@@ -392,5 +394,7 @@ pub(super) fn accepted_usage(
     Ok(None)
 }
 
+#[cfg(test)]
+pub(super) use tests::store;
 #[cfg(test)]
 mod tests;

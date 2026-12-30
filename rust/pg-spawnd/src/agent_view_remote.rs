@@ -114,17 +114,18 @@ fn remote_with_registry(
     config: &Value,
     timeout: Duration,
     registry: Option<&HostRegistry>,
+    private: bool,
 ) -> Value {
     let Some(ssh) = config["ssh"].as_str().filter(|s| !s.is_empty()) else {
         return unavailable(host, "no_route");
     };
     let start = Instant::now();
-    let (mut answer, mut note, ran) = ask(host, ssh, config, timeout, registry);
+    let (mut answer, mut note, ran) = ask(host, ssh, config, timeout, registry, private);
     let left = timeout.saturating_sub(start.elapsed());
     // A guest counts its limit in whole seconds: less than one would be no limit.
     if answer["reason"] == "ssh_failed" && ran < FAST_FAILURE && left >= Duration::from_secs(1) {
         let first = note.take();
-        (answer, note, _) = ask(host, ssh, config, left, registry);
+        (answer, note, _) = ask(host, ssh, config, left, registry, private);
         if note.is_none() {
             let second = match answer["reason"].as_str() {
                 None => "answered".to_owned(),
@@ -189,12 +190,18 @@ pub(super) struct Computer {
     hostname: String,
     registry: Option<HostRegistry>,
     admission: Option<HostRegistry>,
+    private_replies: bool,
 }
 
 impl Computer {
     /// The name the registry beside the hosts file gives this computer (`self`); without a
     /// usable registry its host name.
-    pub(super) fn read(config: &Path, hostname: String, admission: Option<HostRegistry>) -> Self {
+    pub(super) fn read(
+        config: &Path,
+        hostname: String,
+        admission: Option<HostRegistry>,
+        private_replies: bool,
+    ) -> Self {
         let registry = HostRegistry::load(&config.with_file_name("hosts.json")).ok();
         let saved = registry.as_ref().map(|registry| registry.self_host.clone());
         Self {
@@ -202,6 +209,7 @@ impl Computer {
             hostname,
             registry,
             admission,
+            private_replies,
         }
     }
 
@@ -226,9 +234,12 @@ impl Computer {
 /// Every other configured host, collected; `None` when there is no host configuration.
 pub(super) fn configured_hosts(config: &Path, me: &Computer) -> Option<Vec<Value>> {
     let registry = me.admission.clone();
+    let private = me.private_replies;
     hosts_from(
         read(config).map(|config| me.others(config)),
-        move |host, cfg, timeout| remote_with_registry(host, cfg, timeout, registry.as_ref()),
+        move |host, cfg, timeout| {
+            remote_with_registry(host, cfg, timeout, registry.as_ref(), private)
+        },
     )
 }
 /// A `--local` run does not reach other hosts: it lists each configured host as unknown
@@ -354,7 +365,7 @@ pub(super) fn carry(data: &mut Value, previous: &Value) {
 
 #[cfg(test)]
 pub(super) fn remote(host: &str, config: &Value, timeout: Duration) -> Value {
-    remote_with_registry(host, config, timeout, None)
+    remote_with_registry(host, config, timeout, None, false)
 }
 
 #[cfg(test)]

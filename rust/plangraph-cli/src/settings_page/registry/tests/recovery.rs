@@ -164,7 +164,7 @@ fn registry_recovery_does_not_compare_a_different_invalid_registry() {
     let entry = host("near", &[], json!({}));
     fixture.home(
         ".config/plangraph/hosts.json",
-        &configured(&[entry.clone()]),
+        &configured(std::slice::from_ref(&entry)),
     );
     let mut invalid = entry;
     invalid["unexpected"] = true.into();

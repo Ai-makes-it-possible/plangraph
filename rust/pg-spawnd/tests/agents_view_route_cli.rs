@@ -227,39 +227,7 @@ fn a_host_without_a_wsl_distribution_gets_one_shell_line() {
     assert_eq!(fs::read(home.path().join("stdin")).unwrap(), b"");
 }
 
-#[test]
-fn old_peers_still_answer_without_the_private_option() {
-    let answer = json!({"hosts":[{"readable":true,"agents":[],"resources":{}}]});
-    let script = format!(
-        r#"case "$*" in *wsl.exe*) request=$(cat);; *) request=$*;; esac
-case "$request" in
-  *--settings-receipts*) touch "$HOME/asked-for-receipts"; printf 'unknown or duplicate flag\n' >&2; exit 2;;
-esac
-printf '%s' '{answer}'"#
-    );
-    for distro in [Value::Null, json!("Ubuntu")] {
-        let home = tempfile::tempdir().unwrap();
-        let entry = json!({"ssh":"far.invalid","spawner_src":"/srv/tree","wsl_distro":distro});
-        let near = json!({"id":"near","aliases":[],"transport":"local","os":"linux",
-            "state_dir":"/var/empty","caps":{"max_runs":1,"max_writers":1,
-                "max_seats":1,"max_sessions":1,"mem_floor_mb":512},
-            "warmup":{"warmup_s":1,"ramp_mb":{}},"session_mb":128,"roles":["implement"],"repos":{}});
-        let mut far = near.clone();
-        far["id"] = "far".into();
-        put(
-            home.path(),
-            ".config/plangraph/hosts.json",
-            json!({"version":1,"self":"near","hosts":[near,far]}),
-        );
-        let (view, _) = collect(home.path(), &script, &entry, &["--write"]);
-        assert_eq!(view["hosts"][1]["readable"], true, "{view}");
-        assert!(home.path().join("asked-for-receipts").exists());
-        let bytes = fs::read(home.path().join(".local/state/plangraph/agents-view.json")).unwrap();
-        let stored: Value = serde_json::from_slice(&bytes).unwrap();
-        let loads = stored["settings_loads"].as_object();
-        assert!(loads.into_iter().flatten().all(|(host, _)| host == "near"));
-    }
-}
+include!("agents_view_route_cli/private_replies.rs");
 
 /// The Windows shell joins the words, so the helper refuses a guest PATH with a space.
 #[test]

@@ -2,12 +2,71 @@ use super::*;
 use crate::throughput::run_sessions::Sessions;
 use pg_worker_core::resource_history::harness::{Observation, Session, Tokens};
 
+/// Store fixture observations without supplying any proof from landings.
+pub(in crate::throughput) fn store(
+    db: &Connection,
+    repo: &str,
+    now: i64,
+    inputs: &Inputs,
+) -> rusqlite::Result<BTreeSet<i64>> {
+    store_with_landings(db, repo, now, inputs, (&[], &[]))
+}
+
 /// Collect fixture observations through the same store as the CLI.
 fn collect(db: &Connection, repo: &str, now: i64, sessions: &mut Sessions) {
     let mut inputs = Inputs::default();
     let _ = inputs.sessions.insert(std::mem::take(sessions));
     store(db, repo, now, &inputs).unwrap();
     *sessions = inputs.sessions.take().unwrap();
+}
+
+/// A closed reread adds no pause, and delayed receipt of a continuation keeps its measured time.
+#[test]
+fn telemetry_sessions_distinguishes_reread_continuation_and_resume() {
+    let db = Connection::open_in_memory().unwrap();
+    let repo = "fixture/repo";
+    let hour = super::super::HOUR;
+    let resumed = 120 + hour + 10;
+    let mut sessions = Sessions {
+        rows: vec![Observation {
+            host: "fixture-node".into(),
+            observed: 0,
+            writer_seen: true,
+            session: Session {
+                id: "fixture-session".into(),
+                started: Some(5),
+                role: Some("implement".into()),
+                ..Session::default()
+            },
+        }],
+        ..Sessions::default()
+    };
+    for (last, clock, settled, pauses) in [
+        (100, 100 + hour, true, "[]".to_owned()),
+        (100, 101 + hour, true, "[]".to_owned()),
+        (120, 120 + hour, true, "[]".to_owned()),
+        (
+            resumed,
+            121 + hour + 10,
+            false,
+            format!("[[120,{resumed}]]"),
+        ),
+        (
+            resumed + 20,
+            resumed + 20 + hour,
+            true,
+            format!("[[120,{resumed}]]"),
+        ),
+    ] {
+        sessions.rows[0].observed = clock;
+        sessions.rows[0].session.last = Some(last);
+        collect(&db, repo, clock, &mut sessions);
+        let stored = db.query_row(
+            "SELECT summary->>'$.projection.settled', summary->'$.projection.pauses' FROM throughput_harness_session",
+            [], |row| Ok((row.get::<_,bool>(0)?,row.get::<_,String>(1)?)),
+        ).unwrap();
+        assert_eq!(stored, (settled, pauses), "event {last} at {clock}");
+    }
 }
 
 /// A repository key move rebuilds daily collisions from all surviving observations.

@@ -154,12 +154,13 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
     let remote_registry = (!local && writing)
         .then(|| HostRegistry::load(&admission).ok())
         .flatten();
-    let me = Computer::read(&config, host, remote_registry);
+    let me = Computer::read(&config, host, remote_registry, writing);
     // The measurement runs while the rows are collected, here and on the other hosts.
     let measurement = super::agent_view_measure::start(&state, private || writing);
-    let sessions = super::agent_view_harness::start(&home, now as i64);
+    let sessions =
+        (private || writing).then(|| super::agent_view_harness::start(&home, now as i64));
     let running = super::agent_view_processes::running(&home);
-    let (own, roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
+    let (own, mut roles) = inventory::collect(&home, &state, &me.name, now, Some(running));
     let mut hosts = vec![own];
     let listed = std::thread::scope(|scope| {
         // Only a run that lists the configured hosts reads the configuration, once.
@@ -170,7 +171,10 @@ pub(crate) fn execute(args: Vec<String>, out: &mut dyn Write) -> Result<(), Stri
                 writing.then(|| local_run_hosts(&config, &me))
             }
         });
-        hosts[0][harness::SOURCE] = json!(sessions(roles));
+        if let Some(sessions) = sessions {
+            roles.limit_inference(&state, &hosts[0]["failed_sources"]);
+            hosts[0][harness::SOURCE] = json!(sessions(roles));
+        }
         let (numbers, drive, late) = measurement.finish();
         super::agent_view_resources::enter(&mut hosts[0], numbers, drive, late);
         hosts[0]["last_contact_at"] = json!(stamp(clock()?)?);

@@ -1,12 +1,12 @@
 //! Hourly rows of one collection, and the hours that have no item count yet.
 use super::{
     database::{check_landing_schema, database_error, query, table_exists, Db},
+    run_sources::writer_intervals,
     runs::{seconds, writer_record, Inputs, WriterTime},
     Hour, HOUR,
 };
-use pg_worker_core::resource_history::harness::Session;
-use rusqlite::{params, Connection, OpenFlags, TransactionBehavior};
-use serde_json::Value;
+use pg_worker_core::resource_history::harness::{session_tag, Session};
+use rusqlite::{params, Connection, OpenFlags, Statement, TransactionBehavior};
 use std::collections::{BTreeMap, BTreeSet};
 
 impl Db {
@@ -138,17 +138,17 @@ fn overlap(start: i64, end: i64, hour: i64, cutoff: i64) -> i64 {
         .max(0)
 }
 
-/// Exclude the gap between a settled observation and the earliest known event after reopening.
+/// Infer a gap only if the old session was already closed at the next event.
 pub(super) fn record_pause(
     pauses: &mut Vec<[i64; 2]>,
     previous: &Session,
     next: &Session,
     now: i64,
 ) {
-    let Some(last) = previous.closed_at(now) else {
+    let Some(resumed) = next.last.filter(|at| *at <= now) else {
         return;
     };
-    let Some(resumed) = next.last.filter(|at| *at > last) else {
+    let Some(last) = previous.closed_at(resumed).filter(|at| *at < resumed) else {
         return;
     };
     let resumed = next
@@ -162,38 +162,28 @@ pub(super) fn record_pause(
     }
 }
 
-/// Use the latest record for each attempt start, including a running attempt up to the cutoff.
-pub(super) fn writer_intervals(run: &Value, cutoff: i64) -> BTreeMap<i64, i64> {
-    let mut attempts = BTreeMap::new();
-    for attempt in run["throughput_attempts"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(run))
-    {
-        if let Some(start) = seconds(&attempt["started"]) {
-            let end = seconds(&attempt["ended"])
-                .or_else(|| (attempt["status"] == "running").then_some(cutoff));
-            if let Some(end) = end {
-                attempts.insert(start, end);
-            }
-        }
-    }
-    attempts
-}
-
 impl Inputs {
-    /// Aggregate existing native writer intervals and measured active turns.
-    pub fn writer_time(&self, hour: i64, cutoff: i64) -> BTreeMap<&str, WriterTime> {
-        let mut hosts: BTreeMap<&str, WriterTime> = BTreeMap::new();
+    /// Save each observed native attempt so an expiring record cannot remove its hours.
+    fn write_native_attempts(
+        &self,
+        upsert: &mut Statement<'_>,
+        repo: &str,
+        hour: i64,
+        cutoff: i64,
+    ) -> rusqlite::Result<BTreeMap<String, WriterTime>> {
+        let mut hosts = BTreeMap::new();
         for run in self.writers().filter(|run| writer_record(run)) {
-            let Some(host) = run["host"].as_str() else {
+            let (Some(host), Some(id)) = (run["host"].as_str(), run["run_id"].as_str()) else {
                 continue;
             };
-            let time = hosts.entry(host).or_default();
+            hosts.entry(host.to_owned()).or_default();
+            let id = session_tag(id);
             for (start, end) in writer_intervals(run, cutoff) {
                 let duration = overlap(start, end, hour, cutoff);
-                time.running += duration;
+                if duration == 0 {
+                    continue;
+                }
+                let mut time = WriterTime::default();
                 if let Some(turns) = run["writer_turns"].as_array() {
                     let mut observed = false;
                     let active = turns
@@ -209,13 +199,23 @@ impl Inputs {
                         })
                         .sum::<i64>();
                     if observed {
-                        time.measured += duration;
-                        time.active += active.min(duration);
+                        time.measured = duration;
+                        time.active = active.min(duration);
                     }
                 }
+                upsert.execute(params![
+                    repo,
+                    hour,
+                    host,
+                    id,
+                    start,
+                    duration,
+                    time.measured,
+                    time.active
+                ])?;
             }
         }
-        hosts
+        Ok(hosts)
     }
 }
 
@@ -237,6 +237,16 @@ fn write_writer_hours(
            ON h.repo=w.repo COLLATE NOCASE AND h.bucket=w.bucket AND h.host=w.host
          WHERE w.repo COLLATE NOCASE=?1 AND w.bucket=?2",
     )?;
+    let mut native = db.prepare(
+        "INSERT INTO throughput_native_writer_attempt_hourly VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+         ON CONFLICT DO UPDATE SET running=excluded.running,
+             measured=CASE WHEN excluded.measured>0 THEN excluded.measured ELSE min(measured,excluded.running) END,
+             active=CASE WHEN excluded.measured>0 THEN excluded.active ELSE min(active,excluded.running) END",
+    )?;
+    let mut native_totals = db.prepare(
+        "SELECT host,sum(running),sum(measured),sum(active) FROM throughput_native_writer_attempt_hourly
+         WHERE repo=?1 AND bucket=?2 GROUP BY host",
+    )?;
     let mut sessions = db.prepare(
         "SELECT host,summary->>'role',summary->>'started',
                 coalesce(summary->>'ended',summary->>'last') AS stopped,
@@ -256,11 +266,9 @@ fn write_writer_hours(
     )?;
     for bucket in hours {
         let through = watermarks.query_row(params![repo, bucket], |row| row.get::<_, i64>(0))?;
-        let mut hosts: BTreeMap<String, WriterTime> = inputs
-            .writer_time(bucket, through)
-            .into_iter()
-            .map(|(host, time)| (host.to_owned(), time))
-            .collect();
+        let prior_native = native_times(&mut native_totals, repo, bucket)?;
+        let mut hosts = inputs.write_native_attempts(&mut native, repo, bucket, through)?;
+        hosts.extend(native_times(&mut native_totals, repo, bucket)?);
         let mut harness = BTreeMap::<String, i64>::new();
         let mut observed = sessions.query(params![
             repo,
@@ -305,12 +313,24 @@ fn write_writer_hours(
                 measured: row.get(2)?,
                 active: row.get(3)?,
             };
+            let keyed = prior_native.get(&host);
+            // A legacy subtotal can overlap the keyed measurements. Treat it as a floor
+            // only while it exceeds the evidence already stored under attempt identities.
+            let floor = if keyed.is_none_or(|time| {
+                baseline.running > time.running
+                    || baseline.measured > time.measured
+                    || baseline.active > time.active
+            }) {
+                baseline
+            } else {
+                WriterTime::default()
+            };
             if let Some(time) = hosts.get_mut(&host) {
-                if time.running == 0 {
-                    *time = baseline;
-                }
-            } else if previous_harness == 0 || baseline.running > 0 || harness.contains_key(&host) {
-                hosts.insert(host, baseline);
+                time.running = time.running.max(floor.running);
+                time.measured = time.measured.max(floor.measured);
+                time.active = time.active.max(floor.active);
+            } else if previous_harness == 0 || floor.running > 0 || harness.contains_key(&host) {
+                hosts.insert(host, floor);
             } else {
                 retire.push(host);
             }
@@ -348,4 +368,24 @@ fn write_writer_hours(
         }
     }
     Ok(())
+}
+
+/// Sum retained native attempts per host for one measured hour.
+fn native_times(
+    query: &mut Statement<'_>,
+    repo: &str,
+    bucket: i64,
+) -> rusqlite::Result<BTreeMap<String, WriterTime>> {
+    query
+        .query_map(params![repo, bucket], |row| {
+            Ok((
+                row.get(0)?,
+                WriterTime {
+                    running: row.get(1)?,
+                    measured: row.get(2)?,
+                    active: row.get(3)?,
+                },
+            ))
+        })?
+        .collect()
 }
