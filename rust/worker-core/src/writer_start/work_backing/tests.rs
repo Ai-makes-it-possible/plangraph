@@ -2,6 +2,8 @@ use super::*;
 use crate::writer_start::{select_work_drive, Intent, Unbuilt};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod repair;
+
 const GB: u64 = 1_000_000_000;
 const FIRST: &str = "/first";
 const SECOND: &str = "/second";
@@ -15,6 +17,7 @@ struct Fixture {
     outer: [DiskSpace; 2],
     direct: bool,
     unavailable: bool,
+    wrong_attachment: bool,
     changed: Option<&'static str>,
     identity: Arc<AtomicU64>,
     percent: Option<u8>,
@@ -28,6 +31,7 @@ impl Default for Fixture {
             outer: [space(300, 1000), space(250, 1000)],
             direct: false,
             unavailable: false,
+            wrong_attachment: false,
             changed: None,
             identity: Arc::default(),
             percent: Some(25),
@@ -70,7 +74,24 @@ impl Volumes for Fixture {
                 "fixture has no backing file",
             ));
         }
-        Ok(file.to_owned())
+        match file.to_str().unwrap() {
+            r"Q:\first.vhdx" => Ok(OUTER_FIRST.into()),
+            r"Q:\second.vhdx" => Ok(OUTER_SECOND.into()),
+            _ => Ok(file.to_owned()),
+        }
+    }
+
+    /// A guest can keep its mount path while the attachment changes.
+    fn verify_attachment(&self, mount: &Path, file: &Path, _: Instant) -> io::Result<()> {
+        let expected = if mount == Path::new(FIRST) && !self.wrong_attachment {
+            OUTER_FIRST
+        } else {
+            OUTER_SECOND
+        };
+        if file != Path::new(expected) {
+            return Err(io::Error::other("work drive attachment does not match"));
+        }
+        Ok(())
     }
 
     /// Read the Windows volume holding this VHDX.

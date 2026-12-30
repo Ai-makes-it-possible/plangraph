@@ -27,6 +27,9 @@ pub use settings::{configured, sample_final, DriveLimits};
 mod targets;
 pub(crate) use targets::owning_mount;
 pub use targets::Targets;
+#[path = "disk_hygiene_drive_windows.rs"]
+mod windows;
+pub(crate) use windows::windows_volume_at;
 
 impl DriveLimits {
     fn thresholds(&self) -> Thresholds {

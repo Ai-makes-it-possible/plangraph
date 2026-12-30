@@ -1,10 +1,12 @@
 # Backing space for native writer work drives
 
-When a receiving writer selects a configured work drive on WSL, it verifies the worktree root on the guest mount and reads the Windows volume containing the exact VHDX bound to that mount in the local host profile. A work drive mounted directly as a Windows filesystem uses its own reading. Missing bindings, failed reads, expired observations, and identity changes during sampling make a candidate ineligible.
+Native starts use guest-space admission while backing checks are staged. The staged preview uses the local host profile and requires a trusted live attachment verifier before reading a sparse disk's Windows backing volume. A profile entry alone supplies the expected VHDX path. Windows volume evidence must identify DrvFS, including for 9p mounts.
 
-The guest and backing filesystems each meet the drive's byte floor, percentage rule, and start demand using their own capacity. Most-free selection compares the smaller available byte count. Ordered selection can skip a full backing volume, and pinned work selection still checks only the first drive. Round robin advances through eligible drives under its existing cursor lock. Until writer records carry backing volume identities, each unfinished writer contributes once to the demand on each possible backing volume. Guest demand still uses the writer's checkout and build mount.
+In the staged check, the guest and its backing each meet their own byte floor, percentage rule, and start demand. Most-free selection compares the smaller available byte count. Ordered selection can skip a full backing volume, and pinned work selection checks only its configured drive. Each unfinished writer contributes once to demand on each potential Windows volume, including direct Windows work mounts.
 
 ## Remaining receiver checks
+
+Before enabling the guard, verify live attachments for every configured sparse work mount using a trusted host source. Compare the live guest attachment to the exact resolved profile VHDX. An unverified or mismatched attachment cannot participate in backed placement.
 
 - In `rust/pg-spawnd/src/native_start_drives.rs::start_drives_with`, pass the default checkout path into receiving admission on hosts without configured work mounts, so the actual filesystem of that path can be verified.
 - In `rust/pg-spawnd/src/native_start_drives.rs::reserve_drives_with`, recheck the selected identities and current space after the checkout path is prepared and immediately before `run::lifecycle::publish` while the writer admission lock is held. Publication is the point to retain backing observations for later starts and coordinate cursor advancement with success.

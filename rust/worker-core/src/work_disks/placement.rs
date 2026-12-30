@@ -8,7 +8,7 @@ use super::{
     worktree_root, CheckoutKind, DiskSpace, FreeShare, MixedMountRefusal, Selection,
     DRIVE_VARIABLES, MIN_FREE_BYTES,
 };
-use crate::host_profile::drive_policy::{Choice, DrivePolicy};
+use crate::host_profile::drive_policy::{check_drive_freshness, Choice, DrivePolicy};
 use std::{
     env,
     ffi::OsStr,
@@ -22,6 +22,7 @@ use std::{
 pub(crate) struct DriveSpace {
     pub(crate) guest: DiskSpace,
     pub(crate) backing: Option<DiskSpace>,
+    pub(crate) windows_guest: bool,
     pub(crate) expires: Option<Instant>,
 }
 
@@ -31,6 +32,7 @@ impl From<DiskSpace> for DriveSpace {
         Self {
             guest,
             backing: None,
+            windows_guest: false,
             expires: None,
         }
     }
@@ -49,13 +51,7 @@ impl DriveSpace {
 
     /// Refuse an observation that has aged out while visiting candidates.
     pub(super) fn ensure_current(self) -> io::Result<()> {
-        if self.expires.is_some_and(|end| Instant::now() >= end) {
-            return Err(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "work drive sampling deadline expired",
-            ));
-        }
-        Ok(())
+        check_drive_freshness(self.expires)
     }
 }
 
@@ -115,6 +111,13 @@ pub(crate) fn select_with_policy<'a, S: Into<DriveSpace>>(
             break;
         }
     }
+    for (mount, space) in mounts.iter().zip(&mut spaces) {
+        if let Some(Err(error)) = space.map(DriveSpace::ensure_current) {
+            *space = None;
+            unreadable = true;
+            failures.push(format!("{}: {error}", mount.display()));
+        }
+    }
     let free: Vec<_> = spaces
         .iter()
         .map(|space| space.map(|space| space.effective().free))
@@ -124,7 +127,7 @@ pub(crate) fn select_with_policy<'a, S: Into<DriveSpace>>(
         .flatten()
         .filter_map(|space| space.expires)
         .min();
-    crate::cleanup_policy::in_time(end)?;
+    check_drive_freshness(end)?;
     let index = match policy {
         Some(policy) => policy.select(&free, role, end)?,
         None => Selection::MostFree.choose(&free, 0),

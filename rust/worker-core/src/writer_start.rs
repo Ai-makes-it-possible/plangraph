@@ -212,12 +212,47 @@ fn next_start_with_work(
 /// and mounts.
 pub fn take_drives(unbuilt: &[Unbuilt], pin: Option<&Placement>, host: &str) -> io::Result<Drives> {
     let lookup = |key: &str| std::env::var_os(key);
-    #[cfg(target_os = "linux")]
-    let sample = work_backing::local_sampler();
-    #[cfg(not(target_os = "linux"))]
-    let sample = |path: &Path| work_disks::mounted_space(path).map(Into::into);
-    let probe = system_probe();
-    next_start_with_work(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
+    next_start(
+        &lookup,
+        unbuilt,
+        pin,
+        host,
+        Intent::Take,
+        work_disks::mounted_space,
+        &system_probe(),
+    )
+    .map_err(disk_refusal)
+}
+
+/// Preview staged work backing without taking a cursor turn or admitting a writer.
+///
+/// The caller must verify the live attachment from trusted host evidence. It receives
+/// the exact guest mount, the canonical VHDX path and the deadline for that check.
+#[cfg(target_os = "linux")]
+pub fn preview_work_backing(
+    unbuilt: &[Unbuilt],
+    verify_attachment: impl Fn(&Path, &Path, std::time::Instant) -> io::Result<()>
+        + Clone
+        + Send
+        + 'static,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    let lookup = |key: &str| std::env::var_os(key);
+    select_work_drive(
+        &lookup,
+        unbuilt,
+        Intent::Ask,
+        work_backing::local_sampler(verify_attachment),
+    )
+}
+
+/// Preserve disk refusal classification without replacing an existing structured refusal.
+fn disk_refusal(error: io::Error) -> io::Error {
+    let detail = error.to_string();
+    if detail.starts_with("disk_low:") {
+        error
+    } else {
+        io::Error::new(error.kind(), format!("disk_low: {detail}"))
+    }
 }
 
 /// The work drive half of [`next_start`]: its worktree root and free space.
@@ -255,7 +290,11 @@ fn select_work_drive(
         &choice,
         |mount| {
             let space = sample(mount)?;
-            let writers = writers_on(unbuilt, &work, mount, Role::Work);
+            let writers = if space.windows_guest {
+                unbuilt.len()
+            } else {
+                writers_on(unbuilt, &work, mount, Role::Work)
+            };
             work_disks::placement_space(space.guest, writers)?;
             if let Some(backing) = space.backing {
                 // Run records do not yet retain backing identities. Each unfinished writer
@@ -267,6 +306,7 @@ fn select_work_drive(
             Ok(space)
         },
     )
+    .map_err(disk_refusal)
 }
 
 /// The work drives a host lists.

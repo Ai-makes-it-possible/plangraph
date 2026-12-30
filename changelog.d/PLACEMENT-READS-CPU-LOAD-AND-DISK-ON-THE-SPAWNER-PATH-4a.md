@@ -1,1 +1,1 @@
-- Skip configured native writer work drives whose WSL backing volume cannot meet the drive's free-space requirements.
+- Stage native writer WSL backing checks in a preview that requires a verified live attachment.
