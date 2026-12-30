@@ -55,3 +55,91 @@ fn native_writer_ordinary_failure_quoting_quota_is_not_an_allowance_stop() {
     let result = turn_result(log.as_bytes(), ExitStatus::from_raw(1 << 8), None);
     assert_eq!(result.unwrap_err().reason(), "codex failed: exit status: 1");
 }
+
+#[test]
+fn native_writer_legacy_keeps_the_first_quota_diagnostic() {
+    let message = "Error: You've hit your usage limit. Try again at Jan 2nd, 2099 8:24 PM.";
+    for first in [
+        message.to_owned(),
+        serde_json::json!({"type":"error", "message":message}).to_string(),
+    ] {
+        let output = format!(
+            "{first}\n{{\"type\":\"turn.started\"}}\n{}\n",
+            serde_json::json!({"type":"turn.failed", "error":{"message":"You've hit your usage limit."}})
+        );
+        let result = turn_result_at(
+            output.as_bytes(),
+            ExitStatus::from_raw(256),
+            None,
+            None::<fn(u64) -> i64>,
+        );
+        let Err(Failure::Quota {
+            limit,
+            interruption: None,
+        }) = result
+        else {
+            panic!("{result:?}");
+        };
+        assert_eq!(
+            limit,
+            crate::native_writer::quota::classify(message).unwrap()
+        );
+    }
+}
+
+#[test]
+fn native_writer_legacy_accepts_the_route_codex_error_prefix() {
+    let message = "Error: You've hit your usage limit. Try again later.";
+    let result = turn_result_at(
+        message.as_bytes(),
+        ExitStatus::from_raw(256),
+        None,
+        None::<fn(u64) -> i64>,
+    );
+    assert!(matches!(
+        result,
+        Err(Failure::Quota {
+            interruption: None,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn native_writer_terminal_reset_survives_a_long_message_and_same_minute() {
+    use chrono::{Local, TimeZone};
+    let observed = Local
+        .with_ymd_and_hms(2025, 12, 31, 12, 5, 20)
+        .single()
+        .unwrap();
+    let message = format!(
+        "You've hit your usage limit. {} Try again at 12:05 PM.",
+        "x".repeat(350)
+    );
+    let diagnostic = "You've hit your usage limit. Try again at Jan 2nd, 2099 8:24 PM.";
+    let output = format!(
+        "{}\n{}\n{}\n{}\n",
+        serde_json::json!({"type":"thread.started", "thread_id":"01234567-89ab-4cde-8f01-0123456789ab"}),
+        serde_json::json!({"type":"turn.started"}),
+        serde_json::json!({"type":"error", "message":diagnostic}),
+        serde_json::json!({"type":"turn.failed", "error":{"message":message}})
+    );
+    let result = turn_result_at(
+        output.as_bytes(),
+        ExitStatus::from_raw(256),
+        None,
+        Some(|_| observed.timestamp()),
+    );
+    let Err(Failure::Quota {
+        interruption: Some(stop),
+        limit,
+    }) = result
+    else {
+        panic!("{result:?}");
+    };
+    assert_eq!(stop.retry_at, observed.timestamp());
+    assert_eq!(
+        limit,
+        crate::native_writer::quota::classify(diagnostic).unwrap()
+    );
+}

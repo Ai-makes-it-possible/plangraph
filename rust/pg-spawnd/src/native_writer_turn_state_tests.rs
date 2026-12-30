@@ -17,7 +17,7 @@ impl FixtureRetry {
         Ok(Self(retry, lock))
     }
     fn arm(self, verify: impl FnOnce() -> Result<Binding, String>) -> Result<Armed, String> {
-        self.0.arm(self.1, verify)
+        self.0.arm(self.1, verify, || Ok(()))
     }
 }
 
@@ -127,7 +127,7 @@ fn native_writer_reset_uses_the_report_time_across_midnight_and_new_year() {
 
 #[test]
 fn native_writer_rejects_a_writable_retry_root_before_opening_the_lock() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let retry = Retry::read(&run, RUN, false, 1).unwrap();
     let mut command = std::process::Command::new("fixture");
@@ -159,7 +159,7 @@ fn seed(root: &Path) -> std::path::PathBuf {
 
 #[test]
 fn native_writer_turn_retry_ignores_quota_text_planted_in_the_run_log() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let mut public = fs::OpenOptions::new()
         .create_new(true)
@@ -214,7 +214,7 @@ fn park(run: &Path) -> (Binding, i64) {
 
 #[test]
 fn native_writer_turn_retry_survives_restart_and_leaves_work_in_place() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
     let state = dir
@@ -259,7 +259,7 @@ fn native_writer_turn_retry_survives_restart_and_leaves_work_in_place() {
 
 #[test]
 fn native_writer_turn_retry_two_contenders_cannot_both_launch() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
     let barrier = std::sync::Barrier::new(2);
@@ -285,7 +285,7 @@ fn native_writer_turn_retry_two_contenders_cannot_both_launch() {
 
 #[test]
 fn native_writer_turn_retry_refuses_stale_missing_or_changed_inputs() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let (binding, reset) = park(&run);
     for reason in ["original claim is missing", "original claim is stale"] {
@@ -317,7 +317,7 @@ fn native_writer_turn_retry_refuses_stale_missing_or_changed_inputs() {
 
 #[test]
 fn native_writer_turn_retry_refuses_uncertain_or_invalid_state() {
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     assert!(FixtureRetry::open(&run, RUN, true, 10).is_err());
     drop(
@@ -335,7 +335,7 @@ fn native_writer_turn_retry_refuses_uncertain_or_invalid_state() {
     fs::write(&state, "bad record").unwrap();
     assert!(FixtureRetry::open(&run, RUN, false, 10).is_err());
     assert!(FixtureRetry::open(&run, RUN, true, 10).is_err());
-    let dir = tempfile::tempdir_in(".").unwrap();
+    let dir = super::tests::retry_fixture_dir();
     let run = seed(dir.path());
     let (_, reset) = park(&run);
     fs::write(
@@ -346,4 +346,38 @@ fn native_writer_turn_retry_refuses_uncertain_or_invalid_state() {
     )
     .unwrap();
     assert!(FixtureRetry::open(&run, RUN, true, reset).is_err());
+}
+
+#[test]
+fn native_writer_rejected_claim_leaves_receipts_and_keeps_park_failure_capture() {
+    let dir = super::tests::retry_fixture_dir();
+    let run = seed(dir.path());
+    let receipt = run.join("receipt");
+    fs::write(&receipt, "earlier turn").unwrap();
+    let retry = FixtureRetry::open(&run, RUN, false, 1).unwrap();
+    let failed = retry.0.arm(
+        retry.1,
+        || Err("stale claim".into()),
+        || fs::remove_file(&receipt).map_err(|error| error.to_string()),
+    );
+    assert!(failed.is_err());
+    assert!(receipt.is_file());
+    let retry = FixtureRetry::open(&run, RUN, false, 1).unwrap();
+    let capture = retry.capture().unwrap();
+    capture
+        .writer()
+        .unwrap()
+        .write_all(b"private evidence")
+        .unwrap();
+    let reserved = retry.arm(|| Ok(binding())).unwrap();
+    let error = reserved
+        .park(|| Err("expired claim".into()), SESSION.into(), 10, capture)
+        .unwrap_err();
+    assert!(error.contains("expired claim"));
+    assert!(fs::read_dir(dir.path().join("writer-retries"))
+        .unwrap()
+        .flatten()
+        .any(|entry| {
+            fs::read(entry.path()).is_ok_and(|contents| contents == b"private evidence")
+        }));
 }

@@ -76,24 +76,29 @@ fn named_transport_child() {
 }
 
 #[cfg(unix)]
+pub(super) fn retry_fixture_dir() -> tempfile::TempDir {
+    let temp = std::env::temp_dir();
+    let temp = temp.canonicalize().unwrap_or(temp);
+    let slash_tmp = Path::new("/tmp").canonicalize().ok();
+    // The retry guard treats both temporary roots as writable by the child.
+    ["/var/tmp", "/dev/shm"]
+        .into_iter()
+        .filter_map(|path| Path::new(path).canonicalize().ok())
+        .filter(|path| {
+            !path.starts_with(&temp)
+                && !slash_tmp.as_ref().is_some_and(|tmp| path.starts_with(tmp))
+                && !path.ancestors().any(|part| part.join(".git").exists())
+        })
+        .find_map(|path| tempfile::tempdir_in(path).ok())
+        .expect("an isolated temporary directory outside the writer's writable roots")
+}
+
+#[cfg(unix)]
 #[test]
 fn named_transport_parks_and_launches_exactly_one_saved_session() {
     const ROOT: &str = "PG_NAMED_TRANSPORT_TEST_ROOT";
     let Some(root) = std::env::var_os(ROOT) else {
-        let temp = std::env::temp_dir();
-        let temp = temp.canonicalize().unwrap_or(temp);
-        let slash_tmp = Path::new("/tmp").canonicalize().ok();
-        // The retry guard treats both temporary roots as writable by the child.
-        let root = ["/var/tmp", "/dev/shm"]
-            .into_iter()
-            .filter_map(|path| Path::new(path).canonicalize().ok())
-            .filter(|path| {
-                !path.starts_with(&temp)
-                    && !slash_tmp.as_ref().is_some_and(|tmp| path.starts_with(tmp))
-                    && !path.ancestors().any(|part| part.join(".git").exists())
-            })
-            .find_map(|path| tempfile::tempdir_in(path).ok())
-            .expect("an isolated temporary directory outside the writer's writable roots");
+        let root = retry_fixture_dir();
         let test = std::thread::current();
         let mut command = Command::new(std::env::current_exe().unwrap());
         command.env_clear();

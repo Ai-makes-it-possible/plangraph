@@ -204,7 +204,9 @@ fn execute_transport(
             })
         })
         .transpose()?;
-    clear_hook_refusals(host)?;
+    if retry.is_none() {
+        clear_hook_refusals(host)?;
+    }
     #[cfg(test)]
     if let Some(argv) = stand_in {
         return super::test_seam::run_turn_stand_in(host, &argv, session);
@@ -265,13 +267,14 @@ fn execute_transport(
     let launch = || {
         let reservation = retry
             .map(|(scope, retry, lock)| {
-                let reservation = retry.arm(lock, &mut *scope.verify)?;
+                let reservation =
+                    retry.arm(lock, &mut *scope.verify, || clear_hook_refusals(host))?;
                 Ok::<_, String>((scope.verify, reservation))
             })
             .transpose()?;
         let process = child.insert(command.spawn().map_err(|e| e.to_string())?);
         let status = loop {
-            if let Some(status) = process.try_wait().map_err(|e| e.to_string())? {
+            if let Some(status) = retry::poll(process, guarded).map_err(|e| e.to_string())? {
                 break status;
             }
             disk_guard()?;
@@ -296,41 +299,35 @@ fn execute_transport(
     } else {
         launch()
     };
-    if let Some(child) = child
-        .as_mut()
-        .filter(|_| !matches!(outcome, Ok((_, Ok(_)))))
-    {
-        #[cfg(unix)]
-        unsafe {
-            libc::killpg(child.id() as i32, libc::SIGKILL);
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-    let (reservation, result) =
-        outcome.map_err(|error| match capture.take().map(retry::Capture::retain) {
-            Some(Ok(path)) => format!(
-                "{error}; private writer output retained at {}",
-                path.display()
-            ),
-            Some(Err(retain)) => format!("{error}; sync retained writer output: {retain}"),
-            None => error,
-        })?;
-    if let Some(capture) = capture {
-        if let (
-            Some((verify, reservation)),
-            Err(Failure::Quota {
-                limit,
-                interruption: Some(stop),
-            }),
-        ) = (reservation, &result)
+    if let Some(child) = child.as_mut() {
+        if !matches!(outcome, Ok((_, Ok(_)))) && (!guarded || matches!(child.try_wait(), Ok(None)))
         {
-            let parked = reservation
-                .park(verify, stop.session.clone(), stop.retry_at, capture)
-                .map_err(|reason| format!("{} Cannot park writer: {reason}", limit.error()))?;
-            if parked {
-                return Err(retry::wait_reason(stop.retry_at));
+            #[cfg(unix)]
+            unsafe {
+                libc::killpg(child.id() as i32, libc::SIGKILL);
             }
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+    let (reservation, result) = outcome.map_err(|error| match capture.take() {
+        Some(capture) => capture.reconcile(&error),
+        None => error,
+    })?;
+    if let (
+        Some(capture),
+        Some((verify, reservation)),
+        Err(Failure::Quota {
+            limit,
+            interruption: Some(stop),
+        }),
+    ) = (capture, reservation, &result)
+    {
+        let parked = reservation
+            .park(verify, stop.session.clone(), stop.retry_at, capture)
+            .map_err(|reason| format!("{} Cannot park writer: {reason}", limit.error()))?;
+        if parked {
+            return Err(retry::wait_reason(stop.retry_at));
         }
     }
     result.map_err(Failure::reason)
