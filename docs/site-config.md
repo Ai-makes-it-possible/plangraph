@@ -104,14 +104,18 @@ must_not_grow = ["/example/shared"]
 Use existing absolute directories or paths starting with `~/`. The
 `must_not_grow` list contains the mount paths whose contents must not grow.
 The [work places component](setup-components.md#work-places) validates the
-declaration before general setup starts repairs. Its dry-run checks that the
-settings file and its parent directories are safe to write.
+declaration before general setup starts repairs. An unreadable site file or
+malformed work-place declaration stops setup. Dry-run verifies the settings
+directory and the lock path when it finds assignments to add. A satisfied
+file can be checked or applied from a read-only directory.
 
-Place the build root outside the hand-writer root and keep the hand-writer
-root separate from managed worktrees. Setup checks the Cargo target and its
-pool against the named and resolved boundaries, including nested mounts. With
-configured build mounts, the Cargo resolver's current choice must match
-`build_root`.
+Place the Cargo target and its pool outside hand-writer scan roots. Keep
+the hand-writer root separate from sweep roots and checkout roots in the
+local host registry. For interactive builds, the spawner, and the shipped
+host-sync service, setup checks every writable build mount against the
+exclusion boundaries. The site build root must be among the usable targets
+when mounts are configured. Current disk pressure and free space are
+evaluated when a build runs.
 
 An empty operator cleaner list disables hand-writer scanning. Cargo expands
 operator targets starting with `~/`. Setup reports `no-placement-reader` for

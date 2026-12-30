@@ -1,11 +1,35 @@
 #![cfg(target_os = "linux")]
 
+#[path = "../src/setup_work_places_test_fixture.rs"]
+mod fixture;
+use fixture::{check_rows, refused, result, Fixture};
 use plangraph_cli::env;
 use std::{fs, path::Path, process::Command};
 
 /// The setup CLI projects the site roots once and diagnoses unsafe or missing settings by host.
 #[test]
 fn work_places_are_installed_from_site_and_operator_values_are_kept() {
+    const READBACK: &str = "PG_TEST_SETUP_WORK_PLACES_HOME";
+    if let Some(home) = std::env::var_os(READBACK) {
+        let home = Path::new(&home);
+        let target = home.join("build");
+        let output = pg_worker_core::rust_build::RustBuild::defaults()
+            .env_for_directory(home, None, &Default::default(), |sample| {
+                assert_eq!(sample, target);
+                Ok(pg_worker_core::disk_runtime::DiskSpace {
+                    free: 80 << 30,
+                    total: 100 << 30,
+                })
+            })
+            .unwrap();
+        for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
+            assert!(
+                output.contains(&format!("{key}={}", target.display())),
+                "{output:?}"
+            );
+        }
+        return;
+    }
     let fixture = Fixture::new();
     let home = fixture.home.path();
     let (settings, writers, build) = (&fixture.settings, &fixture.writers, &fixture.build);
@@ -13,38 +37,23 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
     fs::create_dir(&blocked).unwrap();
     fs::remove_dir(build).unwrap();
     fs::remove_file(home.join("site.toml")).unwrap();
-    let run = |mode| {
-        if mode == "dry-run" {
-            result(&mut fixture.preview())
-        } else {
-            result(&mut fixture.cli(&["setup", mode, "--component", "work-places"]))
-        }
-    };
-    let write_site = |target: &Path| fixture.site(target, &[&blocked]);
-    let (code, rows) = run("check");
-    assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("fixture-host") && rows.contains("missing-site-value"),
-        "{rows}"
+    refused(
+        &mut fixture.component("check"),
+        "fixture-host PLANGRAPH_HAND_WRITER_ROOT missing-site-value",
     );
+    let write_site = |target: &Path| fixture.site(target, &[&blocked]);
     write_site(build);
-    let (code, rows) = run("dry-run");
-    assert_eq!(code, 1, "{rows}");
-    assert!(!rows.contains("would-add"), "{rows}");
-    let (code, rows) = run("check");
-    assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("fixture-host") && rows.contains("missing-directory"),
-        "{rows}"
+    refused(&mut fixture.preview(), "missing-directory");
+    refused(
+        &mut fixture.component("check"),
+        "fixture-host PLANGRAPH_CARGO_TARGET_DIR missing-directory",
     );
     let denied = blocked.join("build");
     fs::create_dir(&denied).unwrap();
     write_site(&denied);
-    let (code, rows) = run("apply");
-    assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("fixture-host") && rows.contains("must-not-grow"),
-        "{rows}"
+    refused(
+        &mut fixture.component("apply"),
+        "fixture-host PLANGRAPH_CARGO_TARGET_DIR must-not-grow",
     );
     assert!(!settings.exists());
 
@@ -60,47 +69,34 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
         format!("PLANGRAPH_CARGO_TARGET_DIR={}\n", other.display()),
     )
     .unwrap();
-    let (code, rows) = run("apply");
-    assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("PLANGRAPH_CARGO_TARGET_DIR operator-value"),
-        "{rows}"
+    refused(
+        &mut fixture.component("apply"),
+        "PLANGRAPH_CARGO_TARGET_DIR operator-value",
     );
     let partial = env::parse(&fs::read_to_string(settings).unwrap()).unwrap();
     assert!(!partial.contains_key("PLANGRAPH_CARGO_TARGET_DIR"));
     fs::remove_file(&plangraph).unwrap();
-    assert_eq!(run("apply").0, 0);
+    assert_eq!(result(&mut fixture.component("apply")).0, 0);
     let original = fs::read_to_string(settings).unwrap();
-    let installed = env::parse(&original).unwrap();
     assert_eq!(
-        installed["PLANGRAPH_HAND_WRITER_ROOT"],
-        writers.to_str().unwrap()
+        env::parse(&original).unwrap(),
+        env::parse(&fixture.installed()).unwrap()
     );
-    assert_eq!(
-        installed["PLANGRAPH_HAND_WRITER_ROOTS"],
-        writers.to_str().unwrap()
-    );
-    assert_eq!(
-        installed["PLANGRAPH_CARGO_TARGET_DIR"],
-        build.to_str().unwrap()
-    );
-    let output = Command::new(env!("CARGO_BIN_EXE_plangraph"))
-        .args(["rust-build", "env"])
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "work_places_are_installed_from_site_and_operator_values_are_kept",
+        ])
         .env_clear()
         .env("HOME", home)
-        .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1")
+        .env(READBACK, home)
         .current_dir(writers)
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
-    let exported = String::from_utf8(output.stdout).unwrap();
-    for key in ["CARGO_TARGET_DIR", "CARGO_BUILD_BUILD_DIR"] {
-        let expected = format!("{key}={}", build.display());
-        assert!(exported.lines().any(|line| line == expected), "{exported}");
-    }
-    assert_eq!(run("apply").0, 0);
+    assert_eq!(result(&mut fixture.component("apply")).0, 0);
     assert_eq!(fs::read_to_string(settings).unwrap(), original);
-    assert_eq!(run("check").0, 0);
+    assert_eq!(result(&mut fixture.component("check")).0, 0);
 
     let disk_service = config.join("disk-hygiene-service.env");
     fs::write(
@@ -108,100 +104,19 @@ fn work_places_are_installed_from_site_and_operator_values_are_kept() {
         format!("PLANGRAPH_HAND_WRITER_ROOTS={}\n", other.display()),
     )
     .unwrap();
-    let (code, rows) = run("check");
-    assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("PLANGRAPH_HAND_WRITER_ROOTS operator-value"),
-        "{rows}"
+    refused(
+        &mut fixture.component("check"),
+        "PLANGRAPH_HAND_WRITER_ROOTS operator-value",
     );
     fs::remove_file(&disk_service).unwrap();
 
     let override_text = original.replace(build.to_str().unwrap(), denied.to_str().unwrap());
     fs::write(settings, &override_text).unwrap();
-    let (code, rows) = run("apply");
+    let (code, rows) = result(&mut fixture.component("apply"));
     assert_eq!(code, 1, "{rows}");
-    assert!(
-        rows.contains("PLANGRAPH_CARGO_TARGET_DIR") && rows.contains("kept"),
-        "{rows}"
-    );
-    assert!(rows.contains("must-not-grow"), "{rows}");
+    check_rows(&rows, "PLANGRAPH_CARGO_TARGET_DIR kept");
+    check_rows(&rows, "must-not-grow");
     assert_eq!(fs::read_to_string(settings).unwrap(), override_text);
-}
-
-struct Fixture {
-    home: tempfile::TempDir,
-    writers: std::path::PathBuf,
-    build: std::path::PathBuf,
-    settings: std::path::PathBuf,
-}
-
-impl Fixture {
-    /// Make an isolated home with an initially usable site declaration.
-    fn new() -> Self {
-        let home = tempfile::tempdir().unwrap();
-        let writers = home.path().join("writers");
-        let build = home.path().join("build");
-        let settings = home.path().join(".config/plangraph/hand-writer-reaper.env");
-        for directory in [&writers, &build] {
-            fs::create_dir(directory).unwrap();
-        }
-        let fixture = Self {
-            home,
-            writers,
-            build,
-            settings,
-        };
-        fixture.site(&fixture.build, &[]);
-        fixture
-    }
-
-    /// Change only the site build choice and exclusion boundaries.
-    fn site(&self, build: &Path, blocked: &[&Path]) {
-        fs::write(
-            self.home.path().join("site.toml"),
-            format!(
-                "[work_places]\nhand_writer_root = {:?}\nbuild_root = {build:?}\nmust_not_grow = {blocked:?}\n",
-                self.writers,
-            ),
-        ).unwrap();
-    }
-
-    /// Spawn the binary with fixture paths and no inherited configuration.
-    fn cli(&self, args: &[&str]) -> Command {
-        let home = self.home.path();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_plangraph"));
-        command
-            .args(args)
-            .env_clear()
-            .current_dir(home)
-            .env("HOME", home)
-            .env("PATH", home)
-            .env("PLANGRAPH_HOST_NAME", "fixture-host")
-            .env("PLANGRAPH_SITE_CONFIG", home.join("site.toml"));
-        command
-    }
-
-    /// Preview the same writer that explicit apply uses.
-    fn preview(&self) -> Command {
-        self.cli(&["setup", "apply", "--component", "work-places", "--dry-run"])
-    }
-}
-
-/// Return the CLI status and diagnostics without consulting the operator's configuration.
-fn result(command: &mut Command) -> (i32, String) {
-    let output = command.output().unwrap();
-    (
-        output.status.code().unwrap(),
-        String::from_utf8(output.stdout).unwrap(),
-    )
-}
-
-/// Verify the exact refusal and the absence of any promised additions.
-fn refused(command: &mut Command, diagnostic: &str) {
-    let (code, rows) = result(command);
-    assert_eq!(code, 1, "{rows}");
-    assert!(rows.contains(diagnostic), "{rows}");
-    assert!(!rows.contains("would-add"), "{rows}");
 }
 
 /// A successful dry-run reports proposals and leaves the home untouched.
@@ -210,14 +125,8 @@ fn dry_run_previews_without_writing_and_names_unwired_checkout_setting() {
     let fixture = Fixture::new();
     let (code, rows) = result(&mut fixture.preview());
     assert_eq!(code, 0, "{rows}");
-    assert!(
-        rows.contains("PLANGRAPH_CARGO_TARGET_DIR would-add"),
-        "{rows}"
-    );
-    assert!(
-        rows.contains("PLANGRAPH_HAND_WRITER_ROOT no-placement-reader"),
-        "{rows}"
-    );
+    check_rows(&rows, "PLANGRAPH_CARGO_TARGET_DIR would-add");
+    check_rows(&rows, "PLANGRAPH_HAND_WRITER_ROOT no-placement-reader");
     assert!(!fixture.home.path().join(".config").exists());
 }
 
@@ -253,8 +162,7 @@ fn preserved_values_use_consumer_path_semantics() {
         fs::create_dir(fixture.home.path().join("operator")).unwrap();
         fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
         fs::write(&fixture.settings, saved).unwrap();
-        let (code, rows) =
-            result(&mut fixture.cli(&["setup", "apply", "--component", "work-places"]));
+        let (code, rows) = result(&mut fixture.component("apply"));
         assert_eq!(code, 1, "{rows}");
         let installed = fs::read_to_string(&fixture.settings).unwrap();
         assert!(installed.contains(missing), "{rows}");
@@ -296,12 +204,74 @@ fn mounted_build_placement_must_match_site_target() {
     .unwrap();
     refused(&mut fixture.preview(), "build-placement-unavailable");
     refused(
-        fixture
-            .preview()
-            .env("PG_TEST_BUILD_MOUNT", &mounted)
-            .env("PLANGRAPH_DISK_MIN_FREE_PERCENT", "1"),
+        fixture.preview().env("PG_TEST_BUILD_MOUNT", &mounted),
         "effective-build-root-differs",
     );
+}
+
+/// Setup checks the release unit's mount list and ignores a temporary writer hold.
+#[test]
+fn checks_release_mounts_without_writer_admission() {
+    let fixture = Fixture::new();
+    let state = fixture.home.path().join("state");
+    use pg_worker_core::disk_pressure::{record, Limits};
+    record(&state, 1, [(7, 0)].into(), Limits::new(1, 2, 3).unwrap()).unwrap();
+    let (code, rows) = result(fixture.preview().env("PLANGRAPH_SPAWN_STATE", &state));
+    assert_eq!(code, 0, "{rows}");
+    let config = fixture.settings.parent().unwrap();
+    fs::create_dir_all(config).unwrap();
+    fs::write(
+        config.join("host-sync.env"),
+        format!("PLANGRAPH_BUILD_MOUNTS={}\n", fixture.build.display()),
+    )
+    .unwrap();
+    refused(
+        &mut fixture.preview(),
+        "plangraph-host-sync build-placement-unavailable",
+    );
+}
+
+/// A missing default requires a writable directory and safe lock. An installed file needs neither lock access nor writes.
+#[test]
+fn setup_write_prerequisites_apply_only_to_additions() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let lock = fixture.settings.with_extension("env.plangraph-lock");
+    let victim = fixture.home.path().join("untouched");
+    fs::write(&victim, b"fixture").unwrap();
+    std::os::unix::fs::symlink(&victim, &lock).unwrap();
+    let (code, rows) = result(&mut fixture.preview());
+    assert_eq!(code, 2, "{rows}");
+    check_rows(&rows, "invalid-settings-lock");
+    assert!(!rows.contains("would-add"), "{rows}");
+    fs::write(&fixture.settings, fixture.installed()).unwrap();
+    let (code, rows) = result(&mut fixture.component("apply"));
+    assert_eq!(code, 0, "{rows}");
+    check_rows(&rows, "skipped");
+    assert_eq!(fs::read_link(lock).unwrap(), victim);
+    assert_eq!(
+        fs::read_to_string(&fixture.settings).unwrap(),
+        fixture.installed()
+    );
+}
+
+/// The pool itself is an output root, and registry seat roots are managed worktrees.
+#[test]
+fn rejects_pool_and_registry_seat_overlap() {
+    let mut fixture = Fixture::new();
+    fixture.writers = fixture.build.with_file_name("build-pool");
+    fs::create_dir(&fixture.writers).unwrap();
+    fixture.site(&fixture.build, &[]);
+    refused(&mut fixture.preview(), "cargo-inside-writer-root");
+
+    let fixture = Fixture::new();
+    fixture.registry(serde_json::json!({"example": {
+        "root": fixture.home.path().join("checkout"),
+        "worktrees_root": fixture.writers.join("seats"),
+        "remote": "origin", "import_roots": [], "cache_env": {}
+    }}));
+    fs::create_dir(fixture.writers.join("seats")).unwrap();
+    refused(&mut fixture.preview(), "managed-worktree-overlap");
 }
 
 /// A hand-writer root must not swallow managed worktrees.
@@ -323,46 +293,55 @@ fn hand_writer_root_cannot_enclose_managed_worktrees() {
     );
 }
 
-/// Full setup validates the applicable site section before it proposes any repair.
+/// Validate recognizable work-place declarations before full setup proposes repairs.
 #[test]
-fn general_setup_preflights_only_applicable_work_places() {
+fn general_setup_refuses_unreadable_site_and_broken_header() {
     let fixture = Fixture::new();
-    let config = fixture.settings.parent().unwrap();
-    fs::create_dir_all(config).unwrap();
-    fs::write(config.join("hosts.json"), serde_json::json!({
-        "version": 1, "self": "fixture-host", "hosts": [{
-            "id": "fixture-host", "aliases": [], "transport": "local", "os": "linux",
-            "state_dir": fixture.home.path().join("state"),
-            "caps": {"max_runs": 1, "max_writers": 1, "max_seats": 1, "max_sessions": 1, "mem_floor_mb": 1024},
-            "warmup": {"warmup_s": 1, "ramp_mb": {}}, "session_mb": 1024,
-            "roles": [], "repos": {}
-        }]
-    }).to_string()).unwrap();
+    fixture.registry(serde_json::json!({}));
     let site = fixture.home.path().join("site.toml");
-    fs::remove_file(&site).unwrap();
     let run = || result(&mut fixture.cli(&["setup", "apply", "--dry-run"]));
+    fs::remove_file(&site).unwrap();
     let absent = run();
-    assert!(absent.1.contains("rust-build"), "{absent:?}");
+    check_rows(&absent.1, "rust-build");
     fs::write(&site, "[unrelated]\nvalue = [\n").unwrap();
     assert_eq!(run(), absent);
-    for key in ["[work_places]\nbuild_root", "work_places.build_root"] {
-        fs::write(&site, format!("{key} = [\n")).unwrap();
+
+    let assert_invalid = || {
         let (code, rows) = run();
         assert_eq!(code, 1, "{rows}");
-        assert!(rows.contains("invalid-site-config"), "{rows}");
+        check_rows(&rows, "invalid-site-config");
         assert!(!rows.contains("rust-build"), "{rows}");
+    };
+    fs::remove_file(&site).unwrap();
+    fs::create_dir(&site).unwrap();
+    assert_invalid();
+    fs::remove_dir(&site).unwrap();
+    for broken in [
+        "[work_places",
+        "[work_places]\nbuild_root = [",
+        "work_places.build_root = [",
+    ] {
+        fs::write(&site, broken).unwrap();
+        assert_invalid();
     }
 }
 
 /// A locked merge must report different values that arrive after preflight.
 #[test]
 fn concurrent_operator_value_is_not_reported_as_success() {
+    for changes_mounts in [false, true] {
+        concurrent_place_change(changes_mounts);
+    }
+}
+
+/// Hold the atomic writer's fixture lock until setup has finished preflight.
+fn concurrent_place_change(changes_mounts: bool) {
     let fixture = Fixture::new();
     fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
     let lock = plangraph_cli::atomic::lock(&fixture.settings).unwrap();
     let lock_path = fixture.settings.with_extension("env.plangraph-lock");
     let child = fixture
-        .cli(&["setup", "apply", "--component", "work-places"])
+        .component("apply")
         .stdout(std::process::Stdio::piped())
         .spawn()
         .unwrap();
@@ -382,10 +361,18 @@ fn concurrent_operator_value_is_not_reported_as_success() {
         }
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
-    let competing = format!(
-        "PLANGRAPH_HAND_WRITER_ROOT={}\nPLANGRAPH_HAND_WRITER_ROOTS={}\nPLANGRAPH_CARGO_TARGET_DIR={}\n",
-        fixture.writers.display(), fixture.writers.display(), fixture.home.path().display()
-    );
+    let competing = if changes_mounts {
+        format!(
+            "{}PLANGRAPH_BUILD_MOUNTS={}\n",
+            fixture.installed(),
+            fixture.build.display()
+        )
+    } else {
+        fixture.installed().replace(
+            fixture.build.to_str().unwrap(),
+            fixture.home.path().to_str().unwrap(),
+        )
+    };
     fs::write(&fixture.settings, &competing).unwrap();
     drop(lock);
     let output = child.wait_with_output().unwrap();
