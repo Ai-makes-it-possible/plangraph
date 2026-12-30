@@ -207,7 +207,8 @@ fn fixture_receipt_refuses_wrong_run_and_conflicting_publication() {
     );
     let original = chain_dir(state.path(), RUN);
     for file in [Admission::FILE, chain_record::Pick::FILE] {
-        fs::copy(original.join(file), other.join(file)).unwrap();
+        let bytes = fs::read(original.join(file)).unwrap();
+        fs::write(other.join(file), bytes).unwrap();
     }
     let error = chain_record::read::<Admission>(state.path(), OTHER_RUN).unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::InvalidData);
