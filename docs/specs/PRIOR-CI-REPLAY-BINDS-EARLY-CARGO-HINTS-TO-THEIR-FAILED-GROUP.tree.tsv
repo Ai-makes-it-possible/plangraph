@@ -1,0 +1,13 @@
+path	disposition	required	row IDs	label
+rust/plangraph-cli/src/land/prior_ci/replay.rs	write	yes	E1	named, run_with, reported and private parsing helpers (changed) / 8500 tokens
+rust/plangraph-cli/src/land/prior_ci/replay_tests.rs	write	yes	E1	affected_worker_replays_every_failed_case_from_one_target and parser cases (changed) / 5000 tokens
+rust/plangraph-cli/src/land/prior_ci_tests.rs	write	yes	E2	History, record_with and run_with regression fixtures (changed) / 8500 tokens
+docs/landing-train.md	write	yes	E2	Replay earlier CI failures, accepted ordering and refusal conditions (changed) / 1500 tokens
+changelog.d/PRIOR-CI-REPLAY-BINDS-EARLY-CARGO-HINTS-TO-THEIR-FAILED-GROUP.md	write	yes	E2	Document earlier Cargo hint handling and retained refusals (new) / 500 tokens
+rust/plangraph-cli/src/fast_check_red.rs	read	yes	E1	RustFailures::observe and cargo_target
+rust/plangraph-cli/src/ci_watch/logs.rs	read	yes	E1	named_failures
+rust/plangraph-cli/src/ci_watch/train_reds.rs	read	yes	E1	rust_case and valid_node
+rust/plangraph-cli/src/land/prior_ci.rs	read	yes	E2	record_with, receipt and require_receipt
+rust/plangraph-cli/src/land/prior_ci/history.rs	read	yes	E2	unresolved
+rust/plangraph-cli/src/land/prior_ci/coverage_tests.rs	read	yes	E2	a_history_change_during_the_replay_publishes_no_receipt
+rust/plangraph-cli/src/ci_watch/github.rs	read	yes	E1	Github::failed_log pinned fallback

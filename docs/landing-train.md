@@ -341,17 +341,25 @@ before it was created, and in earlier attempts of the same run. A green run
 without the whole matrix, and a successful job in an otherwise red run, clear
 nothing.
 
-The replay needs a job with exactly one step that did not pass, and that step
-failed. It runs the named failed tests, and each must report that it ran and
-passed: an ignored, skipped or missing test refuses. A failed Windows job
-without a named test runs the pinned Cargo `check`, `build`, `clippy` or `fmt`
-command of its step; a `cargo test` step without a named test has no replay,
-and neither has a step whose name the workflow uses twice. The `ci-gate` job
-whose only failed step is `Gate` follows the other failed jobs of its attempt.
-Any other job, such as a lint failure, a second failed step or an expired log,
-gets no receipt: the error says why, and only a full green run clears it.
+Replay requires a uniquely identified failed step in each job. If a full log
+cannot identify that step, replay fetches its output from the pinned run and
+attempt. Empty, partial, mixed or conflicting evidence blocks the entire
+selection before any check runs. A Cargo rerun hint may precede or follow the
+failed summary of its binary. An early hint requires a matching Cargo Running
+target, and the summary count, case names and any final failed-target list must
+agree. Captured child output cannot establish another failed case.
 
-One run of the command replays all open jobs, each distinct check once, in a
+Each selected test must report its own pass. Rust replay requires a successful
+nextest command and a PASS record for the exact binary and case. An ignored,
+skipped, missing or moved test without matching proof leaves the job open. A
+failed Windows job with complete step evidence and no named test can run the
+pinned Cargo `check`, `build`, `clippy` or `fmt` command of its step. The
+`ci-gate` job follows other failed jobs of its attempt when its step inventory
+is complete and `Gate` is the sole unpassed step. The refusal identifies the
+job that could not be replayed. Only a verified full green run can clear a job
+that lacks exact replay evidence.
+
+One run of the command replays all open jobs, each distinct check once per platform, in a
 disposable checkout. The Linux checks and the Windows jobs must all pass on the
 same head; the routed Windows call allows each of its checks the full budget
 and one more for the remote fetch and checkout.
