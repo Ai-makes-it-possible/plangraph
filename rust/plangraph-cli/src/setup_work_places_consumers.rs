@@ -1,5 +1,7 @@
 //! Setup's view of the settings read by the shipped units and interactive builds.
 use super::{paths::same_directory, read_optional, KEYS, SWEEP_ROOTS};
+#[path = "setup_work_places_release.rs"]
+mod release;
 #[path = "setup_work_places_site_keys.rs"]
 mod site_keys;
 use crate::{
@@ -33,6 +35,7 @@ pub(super) struct Consumer {
     pub values: BTreeMap<String, String>,
     pub builds: bool,
     interactive: bool,
+    release_checkout: Option<PathBuf>,
 }
 
 impl Consumer {
@@ -174,7 +177,8 @@ fn registry_path(home: &Path, value: &str) -> PathBuf {
 pub(super) fn consumer_settings(
     home: &Path,
     saved: &BTreeMap<String, String>,
-) -> Result<Vec<Consumer>, String> {
+) -> Result<Vec<Consumer>, (String, &'static str)> {
+    let unreadable = |name: &str| (name.to_owned(), "unreadable-settings");
     let relevant = |path: &Path| {
         let text = read_optional(path)?;
         text.lines()
@@ -191,6 +195,7 @@ pub(super) fn consumer_settings(
                                 | WORKTREE_MOUNTS
                                 | EXPLICIT_TARGET
                                 | "XDG_CONFIG_HOME"
+                                | "PG_HOST_ROLES"
                         )
                 })
             })
@@ -204,13 +209,14 @@ pub(super) fn consumer_settings(
         .map_or_else(|| config.join("plangraph.env"), PathBuf::from);
     let mut cli = read_optional(&cli_path)
         .and_then(|text| crate::env::parse(&text).map_err(|_| ()))
-        .map_err(|_| "plangraph.env".to_owned())?;
+        .map_err(|_| unreadable("plangraph.env"))?;
     cli.extend(saved.clone());
     let mut consumers = vec![Consumer {
         name: super::BUILD,
         values: cli,
         builds: true,
         interactive: true,
+        release_checkout: None,
     }];
     for (name, unit, builds) in [
         (
@@ -244,27 +250,41 @@ pub(super) fn consumer_settings(
         for (file, optional) in environment_files(unit) {
             let path = config.join(file);
             if name == RELEASE && !optional {
-                configured &= path.try_exists().map_err(|_| file.to_owned())?;
+                configured &= path.try_exists().map_err(|_| unreadable(file))?;
             }
             if file == "hand-writer-reaper.env" {
                 values.extend(saved.clone());
             } else {
-                values.extend(relevant(&path).map_err(|_| file.to_owned())?);
+                values.extend(relevant(&path).map_err(|_| unreadable(file))?);
             }
         }
-        consumers.push(Consumer {
+        let mut consumer = Consumer {
             name,
             values,
             builds: builds && configured,
             interactive: false,
-        });
+            release_checkout: None,
+        };
+        if name == RELEASE && configured {
+            let xdg = consumer.value("XDG_CONFIG_HOME");
+            let config_dir = config_dir_with_xdg(home, xdg.as_deref());
+            let policy = release::ReleasePolicy::read(&config_dir.join("host-sync.json"))
+                .map_err(|_| (RELEASE.into(), "invalid-release-build-config"))?;
+            if let Some(policy) = policy {
+                let roles = consumer.values.get("PG_HOST_ROLES").map(String::as_str);
+                consumer.builds = !policy
+                    .uses_build_host(&config_dir, roles)
+                    .map_err(|_| (RELEASE.into(), "invalid-build-host-release"))?;
+                consumer.release_checkout = Some(policy.repo);
+            }
+        }
+        consumers.push(consumer);
     }
     Ok(consumers)
 }
 
 /// Check host-sync's explicit Cargo target against a possible release placement.
 pub(super) fn check_release_target(
-    home: &Path,
     consumer: &Consumer,
     primary: &Path,
 ) -> Result<(), &'static str> {
@@ -273,27 +293,11 @@ pub(super) fn check_release_target(
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
         .ok_or("release-cargo-target-missing")?;
-    let xdg = consumer.value("XDG_CONFIG_HOME");
-    let config = config_dir_with_xdg(home, xdg.as_deref()).join("host-sync.json");
-    let text = super::read_optional(&config).map_err(|_| "invalid-release-build-config")?;
-    let checkout = if text.is_empty() {
-        None
-    } else {
-        let policy: serde_json::Value =
-            serde_json::from_str(&text).map_err(|_| "invalid-release-build-config")?;
-        Some(
-            policy["repo"]
-                .as_str()
-                .map(PathBuf::from)
-                .filter(|repo| repo.is_absolute())
-                .ok_or("invalid-release-build-config")?,
-        )
-    };
+    let checkout = consumer.release_checkout.as_deref();
     let explicit = if configured.is_absolute() {
         configured
     } else {
         checkout
-            .as_ref()
             .ok_or("release-cargo-target-unresolved")?
             .join("rust")
             .join(configured)
@@ -301,7 +305,7 @@ pub(super) fn check_release_target(
     let explicit =
         resolve_release_target(&explicit).map_err(|_| "release-cargo-target-unresolved")?;
     if let Some(checkout) = checkout {
-        return require_writer_target(&checkout, Some(explicit.as_os_str()), primary)
+        return require_writer_target(checkout, Some(explicit.as_os_str()), primary)
             .map(drop)
             .map_err(|_| "release-cargo-target-differs");
     }

@@ -1,5 +1,7 @@
 //! Offline homes and commands for the work-place integration tests.
 use std::{fs, path::Path, process::Command};
+#[path = "setup_work_places_release_tests.rs"]
+mod release_tests;
 
 pub(super) struct Fixture {
     pub(super) home: tempfile::TempDir,

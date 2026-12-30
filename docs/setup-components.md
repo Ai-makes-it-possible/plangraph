@@ -79,10 +79,11 @@ top-level work-place declaration stops general setup before it makes other
 repairs. A `work_places` key inside an unrelated table does not select this
 component.
 
-Full setup rechecks work places after completing the other repairs. A
-configured host-sync service must name its release build target in
-`CARGO_TARGET_DIR`. Setup checks pinned mount order and native pool paths
-without measuring free space for a build.
+Full setup rechecks work places after completing the other repairs.
+A host-sync service that builds releases locally must set `CARGO_TARGET_DIR`.
+When setup verifies a complete release from `build_host`, host-sync can
+install it without a local Cargo target. Setup checks pinned mount order
+and native pool paths without measuring free space for a build.
 Setup reports new overrides when it rechecks the settings under the lock.
 Setup compares the settings file with its locked snapshot just before
 replacement and stops if it detects a change. An editor that ignores the

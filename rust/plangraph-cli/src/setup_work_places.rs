@@ -98,8 +98,8 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
     };
     let consumers = match consumer_settings(home, &settings) {
         Ok(settings) => settings,
-        Err(file) => {
-            report(&mut rows, &file, "unreadable-settings");
+        Err((key, status)) => {
+            report(&mut rows, &key, status);
             return Err((2, rows));
         }
     };

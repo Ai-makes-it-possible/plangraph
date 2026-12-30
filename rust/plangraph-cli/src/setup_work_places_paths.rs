@@ -129,7 +129,7 @@ pub(super) fn check_consumer(
 ) -> Result<(), &'static str> {
     let validate = |primary: &Path| match consumer.name {
         NATIVE => check_native_pool(primary),
-        RELEASE => check_release_target(home, consumer, primary),
+        RELEASE => check_release_target(consumer, primary),
         _ => Ok(()),
     };
     if host.build_mounts.is_some() || host.requires_mounts {
