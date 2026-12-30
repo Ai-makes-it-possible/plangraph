@@ -123,7 +123,11 @@ pub fn run_selected(
     let code = fleet_code.max(file_code).max(path_code);
     #[cfg(target_os = "linux")]
     let code = {
-        let (code_places, places_rows) = work_places::finish(home, mode, places);
+        let (code_places, places_rows) = if mode == Mode::Apply {
+            work_places::run_general(home, mode)
+        } else {
+            work_places::finish(home, mode, places)
+        };
         rows.extend(places_rows);
         code.max(code_places)
     };

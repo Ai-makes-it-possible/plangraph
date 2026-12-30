@@ -7,11 +7,11 @@ mod consumers;
 mod paths;
 use consumers::{consumer_settings, host_places, site_places};
 use paths::{
-    check_boundary, check_build, check_output, check_write_target, cleaner_directory,
+    check_boundary, check_consumer, check_output, check_write_target, cleaner_directory,
     cleaner_roots, legacy_target,
 };
 use pg_worker_core::work_disks::{self, WORKTREE_MOUNTS};
-use pg_worker_core::{cargo_build_target::BUILD_MOUNTS, writer_start};
+use pg_worker_core::writer_start;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -40,11 +40,23 @@ pub(super) struct Pending {
     report: Report,
     settings: BTreeMap<String, String>,
     defaults: BTreeMap<&'static str, String>,
+    selected: bool,
 }
 
 /// Apply, preview or inspect the explicitly selected component.
 pub(super) fn run(home: &Path, mode: Mode) -> Report {
-    prepare(home, mode, true).map_or_else(|report| report, |pending| finish(home, mode, pending))
+    run_for_scope(home, mode, true)
+}
+
+/// Re-read applicable work places after general setup finishes its other repairs.
+pub(super) fn run_general(home: &Path, mode: Mode) -> Report {
+    run_for_scope(home, mode, false)
+}
+
+/// Validate against the current inputs before dispatching the settings writer.
+fn run_for_scope(home: &Path, mode: Mode, selected: bool) -> Report {
+    prepare(home, mode, selected)
+        .map_or_else(|report| report, |pending| finish(home, mode, pending))
 }
 
 /// Validate work places before the general setup dispatch can perform repairs.
@@ -223,21 +235,14 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
         report(&mut rows, BUILD, status);
         return Err((1, rows));
     }
+    let layout = paths::BuildLayout {
+        site,
+        default: defaults.get(BUILD).map(String::as_str),
+        blocked: &blocked,
+        cleaners: &cleaners,
+    };
     for (consumer, host) in hosts {
-        let mounts = host
-            .build_mounts
-            .or_else(|| consumer.value(BUILD_MOUNTS))
-            .filter(|value| !value.is_empty());
-        let result = if mounts.is_some() || host.requires_mounts {
-            check_build(site, mounts.as_deref(), &blocked, &cleaners, &probe)
-        } else {
-            let target = consumer
-                .value(BUILD)
-                .or_else(|| defaults.get(BUILD).map(Into::into));
-            legacy_target(home, target.as_deref(), &blocked)
-                .and_then(|path| check_output(&path, &blocked, &cleaners, &probe))
-        };
-        if let Err(status) = result {
+        if let Err(status) = check_consumer(home, consumer, &host, &layout, &probe) {
             report(&mut rows, consumer.name, status);
             code = 1;
             safe = false;
@@ -257,6 +262,7 @@ pub(super) fn prepare(home: &Path, mode: Mode, selected: bool) -> Result<Option<
         report: (code, rows),
         settings,
         defaults,
+        selected,
     }))
 }
 
@@ -267,6 +273,7 @@ pub(super) fn finish(home: &Path, mode: Mode, pending: Option<Pending>) -> Repor
         report: (mut code, mut rows),
         settings,
         defaults,
+        selected,
     }) = pending
     else {
         return (0, Vec::new());
@@ -298,12 +305,21 @@ pub(super) fn finish(home: &Path, mode: Mode, pending: Option<Pending>) -> Repor
         };
         let compare = |current: &BTreeMap<String, String>| {
             let mut expected = settings;
+            let mut missing = BTreeMap::new();
             for (key, value) in defaults {
                 if current.get(key) == Some(&value) {
                     expected.insert(key.into(), value);
+                } else {
+                    missing.insert(key, value);
                 }
             }
-            if &expected == current {
+            if &expected != current {
+                return Err("settings-changed".into());
+            }
+            // The shared file is locked here. Revalidate the site, registry and all consumer
+            // environments before publishing the assignments computed before taking the lock.
+            if matches!(prepare(home, Mode::Check, selected), Ok(Some(plan)) if plan.defaults == missing)
+            {
                 Ok(())
             } else {
                 Err("settings-changed".into())

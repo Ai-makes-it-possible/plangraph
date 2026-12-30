@@ -213,22 +213,39 @@ fn mounted_build_placement_must_match_site_target() {
 #[test]
 fn checks_release_mounts_without_writer_admission() {
     let fixture = Fixture::new();
-    let state = fixture.home.path().join("state");
-    use pg_worker_core::disk_pressure::{record, Limits};
+    let state = fixture.home.path().join(".local/state/plangraph");
+    use pg_worker_core::disk_pressure::{record, require_capacity, Limits};
     record(&state, 1, [(7, 0)].into(), Limits::new(1, 2, 3).unwrap()).unwrap();
-    let (code, rows) = result(fixture.preview().env("PLANGRAPH_SPAWN_STATE", &state));
-    assert_eq!(code, 0, "{rows}");
+    assert_eq!(
+        require_capacity(&state).unwrap_err().kind(),
+        std::io::ErrorKind::StorageFull
+    );
     let config = fixture.settings.parent().unwrap();
+    let primary = fixture.build.join("plangraph/cargo-target");
+    fs::create_dir_all(&primary).unwrap();
+    fixture.site(&primary, &[]);
     fs::create_dir_all(config).unwrap();
     fs::write(
         config.join("host-sync.env"),
-        format!("PLANGRAPH_BUILD_MOUNTS={}\n", fixture.build.display()),
+        format!(
+            "PLANGRAPH_BUILD_MOUNTS={}\nCARGO_TARGET_DIR={}\nPLANGRAPH_SPAWN_STATE={}\n",
+            fixture.build.display(),
+            primary.display(),
+            state.display()
+        ),
     )
     .unwrap();
     refused(
         &mut fixture.preview(),
         "plangraph-host-sync build-placement-unavailable",
     );
+    let (code, rows) = result(
+        fixture
+            .preview()
+            .env("PG_TEST_BUILD_MOUNT", &fixture.build)
+            .env("PLANGRAPH_SPAWN_STATE", &state),
+    );
+    assert_eq!(code, 0, "{rows}");
 }
 
 /// A missing default requires a writable directory and safe lock. An installed file needs neither lock access nor writes.
@@ -305,7 +322,6 @@ fn general_setup_refuses_unreadable_site_and_broken_header() {
     check_rows(&absent.1, "rust-build");
     fs::write(&site, "[unrelated]\nvalue = [\n").unwrap();
     assert_eq!(run(), absent);
-
     let assert_invalid = || {
         let (code, rows) = run();
         assert_eq!(code, 1, "{rows}");
@@ -318,69 +334,12 @@ fn general_setup_refuses_unreadable_site_and_broken_header() {
     fs::remove_dir(&site).unwrap();
     for broken in [
         "[work_places",
+        "[\"work_places",
+        "['work_places",
         "[work_places]\nbuild_root = [",
         "work_places.build_root = [",
     ] {
         fs::write(&site, broken).unwrap();
         assert_invalid();
     }
-}
-
-/// A locked merge must report different values that arrive after preflight.
-#[test]
-fn concurrent_operator_value_is_not_reported_as_success() {
-    for changes_mounts in [false, true] {
-        concurrent_place_change(changes_mounts);
-    }
-}
-
-/// Hold the atomic writer's fixture lock until setup has finished preflight.
-fn concurrent_place_change(changes_mounts: bool) {
-    let fixture = Fixture::new();
-    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
-    let lock = plangraph_cli::atomic::lock(&fixture.settings).unwrap();
-    let lock_path = fixture.settings.with_extension("env.plangraph-lock");
-    let child = fixture
-        .component("apply")
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    let fds = format!("/proc/{}/fd", child.id());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    let saw_lock = loop {
-        if fs::read_dir(&fds)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .any(|fd| fs::read_link(fd.path()).is_ok_and(|path| path == lock_path))
-        {
-            break true;
-        }
-        if std::time::Instant::now() >= deadline {
-            break false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
-    let competing = if changes_mounts {
-        format!(
-            "{}PLANGRAPH_BUILD_MOUNTS={}\n",
-            fixture.installed(),
-            fixture.build.display()
-        )
-    } else {
-        fixture.installed().replace(
-            fixture.build.to_str().unwrap(),
-            fixture.home.path().to_str().unwrap(),
-        )
-    };
-    fs::write(&fixture.settings, &competing).unwrap();
-    drop(lock);
-    let output = child.wait_with_output().unwrap();
-    assert!(saw_lock, "setup never opened the fixture lock: {output:?}");
-    assert!(!output.status.success(), "{output:?}");
-    assert!(
-        String::from_utf8_lossy(&output.stdout).contains("settings-changed"),
-        "{output:?}"
-    );
-    assert_eq!(fs::read_to_string(&fixture.settings).unwrap(), competing);
 }

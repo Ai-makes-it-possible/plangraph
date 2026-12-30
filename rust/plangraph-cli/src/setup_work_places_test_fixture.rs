@@ -109,3 +109,225 @@ pub(super) fn refused(command: &mut Command, diagnostic: &str) {
     assert!(rows.contains(diagnostic), "{rows}");
     assert!(!rows.contains("would-add"), "{rows}");
 }
+
+/// A fixture package probe changes the release target after the initial work-place check.
+#[test]
+fn full_apply_revalidates_release_override() {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let fixture = Fixture::new();
+    fixture.registry(serde_json::json!({}));
+    let service = fixture.settings.with_file_name("host-sync.env");
+    fs::write(
+        &service,
+        format!(
+            "CARGO_TARGET_DIR={}\nPLANGRAPH_CARGO_TARGET_DIR={}\n",
+            fixture.build.display(),
+            fixture.build.display()
+        ),
+    )
+    .unwrap();
+    let operator = fixture.home.path().join("operator");
+    fs::create_dir(&operator).unwrap();
+    let mut probe = fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o700)
+        .open(fixture.home.path().join("dpkg-query"))
+        .unwrap();
+    probe.write_all(b"#!/bin/sh\nprintf 'CARGO_TARGET_DIR=%s\\nPLANGRAPH_CARGO_TARGET_DIR=%s\\n' \"$RELEASE_OVERRIDE\" \"$RELEASE_OVERRIDE\" > \"$HOME/.config/plangraph/host-sync.env\"\nexit 2\n").unwrap();
+    drop(probe);
+    let (_, rows) = result(
+        fixture
+            .cli(&["setup", "apply"])
+            .env("RELEASE_OVERRIDE", &operator),
+    );
+    let release = fs::read_to_string(service).unwrap();
+    assert!(release.contains(operator.to_str().unwrap()), "{rows}");
+    check_rows(&rows, "rust-build");
+    let shared = fs::read_to_string(&fixture.settings).unwrap();
+    assert!(shared.contains("PLANGRAPH_HAND_WRITER_ROOTS="), "{rows}");
+    assert!(
+        !shared.contains("PLANGRAPH_CARGO_TARGET_DIR="),
+        "{rows}\n{shared}"
+    );
+}
+
+/// A configured release must name the same explicit target Cargo placement will use.
+#[test]
+fn checks_release_explicit_cargo_target() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let service = fixture.settings.with_file_name("host-sync.env");
+    fs::write(&service, "").unwrap();
+    refused(&mut fixture.preview(), "release-cargo-target-missing");
+    fs::write(
+        &service,
+        format!("CARGO_TARGET_DIR={}\n", fixture.writers.display()),
+    )
+    .unwrap();
+    refused(&mut fixture.preview(), "release-cargo-target-differs");
+    fs::write(
+        &service,
+        format!("CARGO_TARGET_DIR={}\n", fixture.build.display()),
+    )
+    .unwrap();
+    assert_eq!(result(&mut fixture.preview()).0, 0);
+}
+
+/// Omit defaults if an explicit operator target disappeared.
+#[test]
+fn refuses_missing_operator_build_directory() {
+    let fixture = Fixture::new();
+    let missing = fixture.build.join("missing");
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let existing = format!("PLANGRAPH_CARGO_TARGET_DIR={}\n", missing.display());
+    fs::write(&fixture.settings, &existing).unwrap();
+    refused(
+        &mut fixture.component("apply"),
+        "PLANGRAPH_CARGO_TARGET_DIR missing-directory",
+    );
+    assert_eq!(fs::read_to_string(&fixture.settings).unwrap(), existing);
+}
+
+/// A profile can name managed worktrees before any unit file contains its mount list.
+#[test]
+fn rejects_profile_worktree_root_overlap() {
+    use pg_worker_core::host_profile::HostProfile;
+    let fixture = Fixture::new();
+    let checkout = fixture.home.path().join("checkout");
+    fixture.registry(serde_json::json!({"plangraph": {
+        "root": checkout, "worktrees_root": fixture.home.path().join("seats"),
+        "remote": "origin", "import_roots": [], "cache_env": {}
+    }}));
+    let profile = HostProfile::path_in(&checkout, "fixture-host");
+    fs::create_dir_all(profile.parent().unwrap()).unwrap();
+    fs::write(
+        &profile,
+        format!(
+            "host = 'fixture-host'\n[[drives]]\npath = {:?}\nroles = ['worktree']\norder = 1\n",
+            fixture.writers
+        ),
+    )
+    .unwrap();
+    refused(&mut fixture.preview(), "managed-worktree-overlap");
+}
+
+/// The lock guard must reject a second hard link before proposing any additions.
+#[test]
+fn dry_run_and_apply_reject_hardlinked_lock() {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let other = fixture.home.path().join("other");
+    fs::write(&other, "fixture").unwrap();
+    fs::hard_link(
+        &other,
+        fixture.settings.with_extension("env.plangraph-lock"),
+    )
+    .unwrap();
+    for mut command in [fixture.preview(), fixture.component("apply")] {
+        let (code, rows) = result(&mut command);
+        assert_eq!(code, 2, "{rows}");
+        check_rows(&rows, "invalid-settings-lock");
+        assert!(!rows.contains("would-add"), "{rows}");
+        assert!(!fixture.settings.exists());
+    }
+    assert_eq!(fs::read_to_string(other).unwrap(), "fixture");
+}
+
+/// A locked merge must report different values that arrive after preflight.
+#[test]
+fn concurrent_operator_value_is_not_reported_as_success() {
+    for change in [Change::Target, Change::Mounts, Change::Release] {
+        concurrent_place_change(change);
+    }
+}
+
+enum Change {
+    Target,
+    Mounts,
+    Release,
+}
+
+/// Hold the atomic writer's fixture lock until setup has finished preflight.
+fn concurrent_place_change(change: Change) {
+    let fixture = Fixture::new();
+    fs::create_dir_all(fixture.settings.parent().unwrap()).unwrap();
+    let lock = plangraph_cli::atomic::lock(&fixture.settings).unwrap();
+    let lock_path = fixture.settings.with_extension("env.plangraph-lock");
+    let child = fixture
+        .component("apply")
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let fds = format!("/proc/{}/fd", child.id());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let saw_lock = loop {
+        if fs::read_dir(&fds)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|fd| fs::read_link(fd.path()).is_ok_and(|path| path == lock_path))
+        {
+            break true;
+        }
+        if std::time::Instant::now() >= deadline {
+            break false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let competing = match change {
+        Change::Mounts => Some(format!(
+            "{}PLANGRAPH_BUILD_MOUNTS={}\n",
+            fixture.installed(),
+            fixture.build.display()
+        )),
+        Change::Target => Some(fixture.installed().replace(
+            fixture.build.to_str().unwrap(),
+            fixture.home.path().to_str().unwrap(),
+        )),
+        Change::Release => {
+            let operator = fixture.home.path().join("operator");
+            fs::create_dir(&operator).unwrap();
+            fs::write(
+                fixture.settings.with_file_name("host-sync.env"),
+                format!(
+                    "CARGO_TARGET_DIR={}\nPLANGRAPH_CARGO_TARGET_DIR={}\n",
+                    operator.display(),
+                    operator.display()
+                ),
+            )
+            .unwrap();
+            None
+        }
+    };
+    if let Some(competing) = &competing {
+        fs::write(&fixture.settings, competing).unwrap();
+    }
+    drop(lock);
+    let output = child.wait_with_output().unwrap();
+    assert!(saw_lock, "setup never opened the fixture lock: {output:?}");
+    assert!(!output.status.success(), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("settings-changed"),
+        "{output:?}"
+    );
+    assert_eq!(fs::read_to_string(&fixture.settings).ok(), competing);
+}
+
+/// A generated pinned policy takes precedence over the legacy fallback order.
+#[test]
+fn configured_pinned_policy_forbids_fallback() {
+    let fixture = Fixture::new();
+    let missing = fixture.home.path().join("detached");
+    let primary = fixture.build.join("plangraph/cargo-target");
+    fs::create_dir_all(&primary).unwrap();
+    fixture.site(&primary, &[]);
+    let mounts = std::env::join_paths([&missing, &fixture.build]).unwrap();
+    let mut command = fixture.preview();
+    command
+        .env("PG_TEST_BUILD_MOUNT", &fixture.build)
+        .env("PLANGRAPH_BUILD_MOUNTS", mounts)
+        .env("PLANGRAPH_BUILD_MOUNT_SELECTION", "ordered")
+        .env("PLANGRAPH_BUILD_DRIVE_POLICY", "pinned:0:0");
+    refused(&mut command, "build-placement-unavailable");
+}

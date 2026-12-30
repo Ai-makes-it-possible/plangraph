@@ -105,17 +105,23 @@ Use existing absolute directories or paths starting with `~/`. The
 `must_not_grow` list contains the mount paths whose contents must not grow.
 The [work places component](setup-components.md#work-places) validates the
 declaration before general setup starts repairs. An unreadable site file or
-malformed work-place declaration stops setup. Dry-run verifies the settings
-directory and the lock path when it finds assignments to add. A satisfied
+malformed work-place declaration stops setup. General apply reads the site
+and consumer settings again after other repairs, and setup revalidates
+pending assignments while holding the settings lock. Dry-run verifies the
+settings directory and lock path when it finds assignments to add. A satisfied
 file can be checked or applied from a read-only directory.
 
 Place the Cargo target and its pool outside hand-writer scan roots. Keep
-the hand-writer root separate from sweep roots and checkout roots in the
-local host registry. For interactive builds, the spawner, and the shipped
-host-sync service, setup checks every writable build mount against the
-exclusion boundaries. The site build root must be among the usable targets
-when mounts are configured. Current disk pressure and free space are
-evaluated when a build runs.
+the hand-writer root separate from sweep roots, checkout roots in the
+local host registry, and worktree mount roots from the local profile. For
+interactive builds, the spawner, and the shipped host-sync service, setup
+checks candidate build mounts against the exclusion boundaries. The site
+build root must be among the usable targets
+when mounts are configured. A pinned list uses its first mount. The native
+spawner needs a real Cargo pool directory. When `host-sync.env` exists, its
+`CARGO_TARGET_DIR` must match the release service's possible placements.
+Explicit `PLANGRAPH_CARGO_TARGET_DIR` overrides must already be directories.
+Current disk pressure and free space are evaluated when a build runs.
 
 An empty operator cleaner list disables hand-writer scanning. Cargo expands
 operator targets starting with `~/`. Setup reports `no-placement-reader` for

@@ -1,13 +1,18 @@
 //! Work-place checks using the Cargo, cleanup and worktree placement readers.
+use super::consumers::{check_release_target, Consumer, HostPlaces, NATIVE, RELEASE};
 use pg_worker_core::{
     automatic_reap::{overlaps_hand_writer_root, validate_hand_writer_root},
     cargo_build_target::{self, MountProbe},
     cargo_cache::{shared_target_from, under_roots},
-    cargo_pool, work_disks, writer_start,
+    cargo_pool,
+    host_profile::Selection,
+    work_disks, writer_start,
 };
 use std::{
     env,
     ffi::OsStr,
+    fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
 };
 
@@ -60,6 +65,9 @@ pub(super) fn legacy_target(
     if !primary.is_absolute() {
         return Err("checkout-relative-build-target");
     }
+    if value.is_some() && !primary.is_dir() {
+        return Err("missing-directory");
+    }
     cargo_build_target::native_directory(&primary).map_err(|_| "build-placement-unavailable")?;
     let placement = cargo_build_target::resolve_with(
         None,
@@ -104,22 +112,85 @@ pub(super) fn check_output(
     Ok(())
 }
 
-/// Verify every writable build candidate without sampling capacity or admitting a run.
-pub(super) fn check_build(
-    site: &Path,
-    mounts: Option<&OsStr>,
-    blocked: &[PathBuf],
-    cleaners: &[&Path],
+pub(super) struct BuildLayout<'a> {
+    pub site: &'a Path,
+    pub default: Option<&'a str>,
+    pub blocked: &'a [PathBuf],
+    pub cleaners: &'a [&'a Path],
+}
+
+/// Validate the build layouts that a consumer's selection rule can use.
+pub(super) fn check_consumer(
+    home: &Path,
+    consumer: &Consumer,
+    host: &HostPlaces,
+    layout: &BuildLayout<'_>,
     probe: &impl MountProbe,
 ) -> Result<(), &'static str> {
+    let validate = |primary: &Path| match consumer.name {
+        NATIVE => check_native_pool(primary),
+        RELEASE => check_release_target(home, consumer, primary),
+        _ => Ok(()),
+    };
+    if host.build_mounts.is_some() || host.requires_mounts {
+        check_build(
+            layout,
+            host.build_mounts.as_deref(),
+            host.selection,
+            probe,
+            validate,
+        )
+    } else {
+        let target = consumer
+            .value(super::BUILD)
+            .or_else(|| layout.default.map(Into::into));
+        let primary = legacy_target(home, target.as_deref(), layout.blocked)?;
+        check_output(&primary, layout.blocked, layout.cleaners, probe)?;
+        validate(&primary)
+    }
+}
+
+/// Compare resolved paths even when the Cargo directories have yet to be created.
+pub(super) fn same_directory(left: &Path, right: &Path) -> bool {
+    under_roots(left, &[right]) && under_roots(right, &[left])
+}
+
+/// The native spawner requires a real per-run pool, even for an otherwise valid mount.
+fn check_native_pool(primary: &Path) -> Result<(), &'static str> {
+    cargo_pool::try_pool_slots(primary)
+        .map(drop)
+        .map_err(|_| "invalid-native-cargo-pool")
+}
+
+/// Verify every possible build candidate without sampling capacity or admitting a run.
+fn check_build(
+    layout: &BuildLayout<'_>,
+    mounts: Option<&OsStr>,
+    selection: Selection,
+    probe: &impl MountProbe,
+    validate: impl Fn(&Path) -> Result<(), &'static str>,
+) -> Result<(), &'static str> {
+    let pinned = if selection == Selection::Pinned {
+        Some(
+            mounts
+                .and_then(|value| env::split_paths(value).next())
+                .ok_or("build-placement-unavailable")?,
+        )
+    } else {
+        None
+    };
     let (roots, _) = work_disks::build_inventory_with(mounts, probe);
     let mut matches_site = false;
     let mut usable = false;
-    for root in roots.into_iter().filter(|root| root.writable) {
+    for root in roots
+        .into_iter()
+        .filter(|root| root.writable && pinned.as_ref().is_none_or(|mount| mount == &root.mount))
+    {
         usable = true;
-        check_boundary(&root.mount, blocked, false)?;
-        check_output(&root.primary, blocked, cleaners, probe)?;
-        matches_site |= under_roots(&root.primary, &[site]) && under_roots(site, &[&root.primary]);
+        check_boundary(&root.mount, layout.blocked, false)?;
+        check_output(&root.primary, layout.blocked, layout.cleaners, probe)?;
+        validate(&root.primary)?;
+        matches_site |= same_directory(&root.primary, layout.site);
     }
     if !usable {
         return Err("build-placement-unavailable");
@@ -143,10 +214,24 @@ pub(super) fn check_write_target(path: &Path, probe: &impl MountProbe) -> Result
     // This component's fixed .env target uses the atomic writer's adjacent lock.
     let lock = path.with_extension("env.plangraph-lock");
     crate::atomic::regular(&lock).map_err(|_| "invalid-settings-lock")?;
-    if lock.is_file() && !probe.writable(&lock, false) {
-        return Err("invalid-settings-lock");
+    match fs::symlink_metadata(&lock) {
+        Ok(metadata) => {
+            // Match the atomic writer's fd check without opening or modifying the lock.
+            // SAFETY: geteuid only reads the current effective identity.
+            let owner = unsafe { libc::geteuid() };
+            if metadata.is_file()
+                && metadata.nlink() == 1
+                && metadata.uid() == owner
+                && probe.writable(&lock, false)
+            {
+                Ok(())
+            } else {
+                Err("invalid-settings-lock")
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(_) => Err("invalid-settings-lock"),
     }
-    Ok(())
 }
 
 #[cfg(test)]
@@ -192,15 +277,71 @@ mod tests {
             writable: true,
         };
         let primary = first.join("plangraph/cargo-target");
+        let layout = BuildLayout {
+            site: &primary,
+            default: None,
+            blocked: &[],
+            cleaners: &[],
+        };
+        let check = |layout| {
+            check_build(layout, Some(&mounts), Selection::MostFree, &probe, |_| {
+                Ok(())
+            })
+        };
+        assert_eq!(check(&layout), Ok(()));
+        let blocked = [alternate];
         assert_eq!(
-            check_build(&primary, Some(&mounts), &[], &[], &probe),
-            Ok(())
-        );
-        assert_eq!(
-            check_build(&primary, Some(&mounts), &[alternate], &[], &probe),
+            check(&BuildLayout {
+                blocked: &blocked,
+                ..layout
+            }),
             Err("must-not-grow")
         );
     }
+
+    /// A pinned list cannot advance to a different mount, even when it is writable.
+    #[test]
+    fn refuses_pinned_fallback_without_sampling() {
+        let home = tempfile::tempdir().unwrap();
+        let detached = home.path().join("detached");
+        let mounted = home.path().join("mounted");
+        fs::create_dir(&detached).unwrap();
+        fs::create_dir(&mounted).unwrap();
+        let mounts = env::join_paths([&detached, &mounted]).unwrap();
+        let probe = FixtureProbe {
+            mounts: vec![mounted.clone()],
+            writable: true,
+        };
+        let site = mounted.join("plangraph/cargo-target");
+        let layout = BuildLayout {
+            site: &site,
+            default: None,
+            blocked: &[],
+            cleaners: &[],
+        };
+        let check = |selection| check_build(&layout, Some(&mounts), selection, &probe, |_| Ok(()));
+        assert_eq!(check(Selection::Ordered), Ok(()));
+        assert_eq!(check(Selection::Pinned), Err("build-placement-unavailable"));
+    }
+
+    /// Release layout can support relocations, but native slots need a real pool.
+    #[test]
+    fn native_pool_refuses_symlink_layout() {
+        let home = tempfile::tempdir().unwrap();
+        let primary = home.path().join("build");
+        let pool = cargo_pool::pool_root(&primary).unwrap();
+        assert_eq!(check_native_pool(&primary), Ok(()));
+        fs::create_dir(&pool).unwrap();
+        assert_eq!(check_native_pool(&primary), Ok(()));
+        let moved = home.path().join("moved");
+        fs::rename(&pool, &moved).unwrap();
+        std::os::unix::fs::symlink(moved, pool).unwrap();
+        assert_eq!(
+            check_native_pool(&primary),
+            Err("invalid-native-cargo-pool")
+        );
+    }
+
     /// A dry-run must refuse an unwritable parent without creating the settings or a lock.
     #[test]
     fn preflight_refuses_unwritable_settings_parent() {

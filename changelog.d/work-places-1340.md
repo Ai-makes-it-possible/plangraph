@@ -5,3 +5,6 @@ Reject unreadable site files and malformed work-place declarations before
 setup repairs. Check writable Cargo mount layouts for the shipped build
 services without measuring start capacity, include registry seat roots,
 and preserve read-only setups whose work-place settings are complete.
+Revalidate work-place inputs after other setup repairs and under the
+settings lock. Check host-sync's explicit Cargo target, pinned selection,
+native pools, profile worktree roots, and lock identity before publishing.
