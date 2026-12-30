@@ -272,7 +272,8 @@ pub(super) fn append_table_headers<'a>(log: &DecisionLog<'a>) -> Option<[&'a str
             let lines = decision_segments(&log.raw()[..end]).map(|(line, _)| line);
             let [historical_header, historical_separator] = legacy_decision_prose(lines)
                 .fold([None, None], |[_, last], line| [last, Some(line)]);
-            return (historical_separator == Some(separator))
+            return historical_separator
+                .is_some_and(|line| std::ptr::eq(line, separator))
                 .then_some([header, historical_header?]);
         }
         let line = if prose {

@@ -183,11 +183,15 @@ fn verify(args: &[String]) -> Result<String, String> {
     }
     let sources = kind.sources(Path::new(root));
     let mut readable = false;
+    let mut unreadable = None;
     for source in &sources {
-        match kind.lookup(source, reference)? {
-            Some(true) => return Ok("GO-VERIFIED".into()),
-            Some(false) => readable = true,
-            None => {}
+        match kind.lookup(source, reference) {
+            Ok(Some(true)) => return Ok("GO-VERIFIED".into()),
+            Ok(Some(false)) => readable = true,
+            Ok(None) => {}
+            Err(reason) => {
+                unreadable.get_or_insert(reason);
+            }
         }
     }
     let detail = if readable {
@@ -200,8 +204,9 @@ fn verify(args: &[String]) -> Result<String, String> {
         .map(|path| path.display().to_string())
         .collect::<Vec<_>>()
         .join(", ");
+    let diagnostic = unreadable.map_or_else(String::new, |reason| format!("\n  {reason}"));
     Err(format!(
-        "{tool}: {flag} {reference:?} {detail} (fleet rule D-825).\n  searched: {searched}\n  If this machine cannot read the approving artefact, pass {offline_flag} to log it as unverified."
+        "{tool}: {flag} {reference:?} {detail} (fleet rule D-825).\n  searched: {searched}{diagnostic}\n  If this machine cannot read the approving artefact, pass {offline_flag} to log it as unverified."
     ))
 }
 

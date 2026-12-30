@@ -86,7 +86,7 @@ pub fn changelog_line(decision: u64, project: &str, go: &Go) -> String {
 pub fn insert_row(log: &str, row: &str) -> Result<String, String> {
     let parsed = crate::decision_ledger::DecisionLog::parse(log)?;
     let (separator, visible) = parsed
-        .physical_lines()
+        .shared_physical_lines()
         .find(|(line, _)| line.starts_with("|---"))
         .ok_or_else(|| format!("{DECISIONS_LOG} has no decision table"))?;
     if !visible || !separator.ends_with('\n') {

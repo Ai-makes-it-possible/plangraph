@@ -109,20 +109,23 @@ unsafe extern "C" fn document(original: Raw, args: Raw, keywords: Raw) -> Raw {
     })
 }
 
-/// Supply validated prose or raise the adapter's unreadable-source error.
+/// Preserve frozen row and header interpretation after validating the same pinned bytes.
 fn decision_prose<'py>(py: &'py Python, text: &Object<'py>) -> Result<Option<Object<'py>>> {
     let text = py.decode(text)?;
-    let mut prose = match crate::decision_ledger::DecisionLog::parse(&text) {
-        Ok(log) => log.prose(),
+    match crate::decision_ledger::DecisionLog::parse(&text) {
+        Ok(log) if log.same_authority_tables() && log.retired() == log.legacy_retired() => {}
+        Ok(_) => {
+            eprintln!(
+                "keeper: historical and validated decisions disagree about a table or retirement"
+            );
+            return unreadable(py, UNREAD);
+        }
         Err(reason) => {
             eprintln!("keeper: {reason}");
             return unreadable(py, UNREAD);
         }
-    };
-    if text.ends_with('\n') {
-        prose.push('\n');
     }
-    py.text(&prose).map(Some)
+    py.text(&text).map(Some)
 }
 
 /// Note that the running verb took the document: only then does its commit ask for the head.

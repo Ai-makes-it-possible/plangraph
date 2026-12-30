@@ -15,7 +15,7 @@ from the Keeper and accepts `--data-repo` for compatibility.
 Pass IDs, such as `D-209`, to print only those rows, once each in document order.
 ID matching ignores leading zeros and compares letter suffixes exactly. The
 output preserves the original row bytes and delimiters. The command requires
-UTF-8 without NUL or carriage returns, including CRLF. Stderr warns about
+UTF-8 with LF line endings and rejects NUL and carriage returns. Stderr warns about
 retirement for numeric IDs when a later decision uses `Supersedes`, `Corrects`,
 `Withdraws` or `Replaces` followed by the ID, or when the selected row opens with
 the corresponding `… by D-ID` form. A missing or ambiguous ID, a partial document
@@ -194,11 +194,13 @@ writers still paused. Enable it again and verify a fresh import before selecting
 `keeper`.
 
 If the stored base has an unclosed fence and saved rows, the router can import
-a repaired protected log that changes only fence delimiters from the unclosed
-fence onward. Keep the saved rows visible, byte-identical and in their stored
-order at the table boundary. A successful import verifies the complete rebuilt
-log and keeps the saved rows'
-sequences and authorship.
+a repaired protected log that changes only actual fence delimiters from the
+unclosed fence onward. Every existing table line must keep its visibility in
+both readers. If the repair would change the effect of an existing row, get
+the operator's disposition and record any approved effect as a new row.
+Keep the saved rows visible, byte-identical and in their stored order at the
+table boundary. A successful import verifies the complete rebuilt log and
+keeps the saved rows' sequences and authorship.
 
 The Keeper and every Rust reader that parses the stored decision document refuse
 it if a code fence is left open. Imports validate the whole document before

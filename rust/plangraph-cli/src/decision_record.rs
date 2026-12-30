@@ -89,9 +89,28 @@ pub(crate) fn one_line(label: &str, value: &str, go: bool) -> Result<(), String>
 /// The unquoted lines of the log that record D-`id`.
 fn recorded<'a>(log: &DecisionLog<'a>, id: u64) -> Vec<&'a str> {
     let start = format!("| D-{id} |");
-    log.lines()
+    let strict: Vec<_> = log
+        .lines()
         .filter(|line| line.starts_with(&start))
-        .collect()
+        .collect();
+    let historical = log.legacy_lines().filter(|line| line.starts_with(&start));
+    if strict
+        .iter()
+        .copied()
+        .map(|line| line.as_bytes().as_ptr_range())
+        .eq(historical.map(|line| line.as_bytes().as_ptr_range()))
+    {
+        strict
+    } else {
+        Vec::new()
+    }
+}
+
+/// A reservation survives quotation, numeric padding and parser disagreement.
+fn reserved(log: &str, id: u64) -> bool {
+    pg_worker_core::review_split::decision_segments(log).any(|(line, _)| {
+        crate::decision_ledger::row_cells(line).is_some_and(|(number, _)| number.parse() == Ok(id))
+    })
 }
 
 /// Whether the log records D-`id` once, with exactly the cells of this request.
@@ -160,7 +179,7 @@ fn publish(
     if holds(&parsed, id, request) {
         return Ok(Attempt::OnMain(repo.landed_in(id)?));
     }
-    if !recorded(&parsed, id).is_empty() {
+    if reserved(&log, id) {
         return Ok(Attempt::Again("main holds the id with another text".into()));
     }
     let expected = with_row(&log, id, request)?;

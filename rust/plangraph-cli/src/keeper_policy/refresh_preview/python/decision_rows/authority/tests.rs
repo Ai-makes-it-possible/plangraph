@@ -98,6 +98,12 @@ fn append_boundary_must_exist_in_both_decision_views() {
     let hidden = format!("```inline```\u{2028}preface\n{table}");
     let hidden = DecisionLog::parse(&hidden).unwrap();
     assert!(append_table_headers(&hidden).is_none());
+    let stale_separator = format!(
+        "Preface\u{2028}{}\u{2028}|---|---|---|---|---|\u{2028}```inline```\n{table}",
+        table.lines().next().unwrap()
+    );
+    let stale_separator = DecisionLog::parse(&stale_separator).unwrap();
+    assert!(append_table_headers(&stale_separator).is_none());
 }
 
 /// The append path refuses a broken source before reading receipts or allocating a second GO.

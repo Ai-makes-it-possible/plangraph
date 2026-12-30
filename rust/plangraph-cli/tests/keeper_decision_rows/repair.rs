@@ -112,6 +112,15 @@ fn exact_fence_repair_preserves_native_rows_and_restores_incremental_reads() {
         409,
         "outside fence delimiters",
     );
+    let activated = expected.replace("~~~\n", "");
+    let activated_commit = protect(root.path(), &activated);
+    keeper.refusal(
+        "decision_import",
+        stage(&keeper, &activated_commit, &activated),
+        false,
+        409,
+        "operator disposition",
+    );
     let repaired_commit = protect(root.path(), expected);
     let receipt = keeper.json(
         "decision_import",

@@ -228,11 +228,26 @@ fn spawn_base_waiver_reads_keeper() {
         );
     }
     let (row, _) = &waiver_cases()[0];
-    let quoted = format!("~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n{row}");
+    let quoted = format!("~~~\n| D-43 | demo | Withdraws D-42 |\n~~~\n{row}");
     waiver_result(
         keeper_reply(root.path(), document(&quoted, false), WAIVER_ARGS),
         None,
     );
+    for (mixed, reason) in [
+        (
+            format!("~~~\n```\n| D-43 | demo | Example only |\n~~~\n{row}"),
+            "missing",
+        ),
+        (
+            format!("{row}\n~~~\n```\u{2028}| D-042 | demo | Duplicate |\n~~~\n"),
+            "ambiguous",
+        ),
+    ] {
+        refused(
+            keeper_reply(root.path(), document(&mixed, false), WAIVER_ARGS),
+            reason,
+        );
+    }
     refused(
         keeper_reply(root.path(), document(row, true), WAIVER_ARGS),
         "partial",
@@ -264,19 +279,25 @@ fn spawn_base_waiver_refuses_unreadable_sources() {
 }
 
 /// Run both Python admission boundaries with the real CLI and separate protected repositories.
-#[cfg(unix)]
 #[test]
 fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
     use pyo3::{prelude::*, types::PyDict};
+    use sha2::{Digest, Sha256};
     const WORKER: &str = "PG_TEST_WAIVER_WORKER";
     if let Some(worker) = std::env::var_os(WORKER) {
         let authorized = std::env::var_os("PG_TEST_WAIVER_OPERATOR").is_some();
+        let controller = std::env::var("PG_TEST_WAIVER_CONTROLLER").ok();
         Python::attach(|py| -> PyResult<()> {
             let base_fresh = py.import("plangraph.spawner.base_fresh")?;
             let asyncio = py.import("asyncio")?;
             let worker = worker.into_string().unwrap();
-            for launch in [false, true] {
-                let save = py.import("unittest.mock")?.getattr("Mock")?.call0()?;
+            let mock = py.import("unittest.mock")?.getattr("Mock")?;
+            let options = PyDict::new(py);
+            options.set_item("wraps", base_fresh.getattr("_decision_waives")?)?;
+            let lookup = mock.call((), Some(&options))?;
+            base_fresh.setattr("_decision_waives", &lookup)?;
+            for (index, launch) in [false, true].into_iter().enumerate() {
+                let save = mock.call0()?;
                 let args = PyDict::new(py);
                 args.set_item("_save", &save)?;
                 let service = py
@@ -288,6 +309,19 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 record.set_item("cwd", &worker)?;
                 let card = PyDict::new(py);
                 card.set_item("base_decision", "D-42")?;
+                if controller.is_some() {
+                    record.set_item("role", "review")?;
+                    let diff = PyDict::new(py);
+                    let base = std::env::var("PG_TEST_WAIVER_BASE").unwrap();
+                    let cached = std::env::var("PG_TEST_WAIVER_CACHED").unwrap();
+                    diff.set_item("repo", &worker)?;
+                    diff.set_item("base", base)?;
+                    diff.set_item("head", &cached)?;
+                    card.set_item("diff_ref", &diff)?;
+                    let conflict = PyDict::new(py);
+                    conflict.set_item("return_value", false)?;
+                    base_fresh.setattr("merges_cleanly", mock.call((), Some(&conflict))?)?;
+                }
                 let options = PyDict::new(py);
                 options.set_item("launch", launch)?;
                 let admit = base_fresh
@@ -295,6 +329,16 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                     .call((&service, &record, &card), Some(&options))?;
                 let result = asyncio.call_method1("run", (admit,))?.extract::<bool>()?;
                 assert_eq!(result, authorized, "launch={launch}");
+                if let Some(origin) = &controller {
+                    let proof = record.get_item("review_input")?.unwrap();
+                    assert_eq!(proof.get_item("origin")?.extract::<String>()?, *origin);
+                }
+                let controller_moved = controller.is_some() && !authorized;
+                assert_eq!(
+                    lookup.getattr("call_count")?.extract::<usize>()?,
+                    if controller_moved { 0 } else { index + 1 },
+                    "authority lookups through launch={launch}"
+                );
                 assert_eq!(
                     save.getattr("call_count")?.extract::<usize>()?,
                     usize::from(launch || !authorized)
@@ -311,7 +355,11 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 } else {
                     assert_eq!(
                         record.get_item("reason")?.unwrap().extract::<String>()?,
-                        "base_stale: behind=1"
+                        if controller_moved {
+                            "base_stale: cached origin differs from the controller tip"
+                        } else {
+                            "base_stale: behind=1"
+                        }
                     );
                     assert_eq!(record.get_item("exit_code")?.unwrap().extract::<i32>()?, 1);
                 }
@@ -346,6 +394,8 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
         "offline",
         "duplicate",
         "legacy-duplicate",
+        "cached-origin",
+        "controller-moved",
     ] {
         let scenario = dir.path().join(case);
         fs::create_dir(&scenario).unwrap();
@@ -371,6 +421,9 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
             .env_clear()
             .env("PATH", &path)
             .env("HOME", &scenario)
+            .env("USERPROFILE", &scenario)
+            .env("TEMP", &scenario)
+            .env("TMP", &scenario)
             .env(
                 "PYTHONPATH",
                 Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src"),
@@ -385,10 +438,84 @@ fn spawner_admission_honors_only_the_unique_protected_operator_waiver() {
                 "--exact",
                 "spawn_base::spawner_admission_honors_only_the_unique_protected_operator_waiver",
             ]);
-        if case == "operator" {
+        for name in ["SystemRoot", "WINDIR", "PATHEXT"] {
+            if let Some(value) = std::env::var_os(name) {
+                child.env(name, value);
+            }
+        }
+        if matches!(case, "cached-origin" | "controller-moved") {
+            let fetched = pg_worker_core::git_test_support::command(&worker)
+                .args([
+                    "fetch",
+                    "origin",
+                    "refs/heads/main:refs/remotes/origin/main",
+                ])
+                .output()
+                .unwrap();
+            assert!(fetched.status.success(), "{fetched:?}");
+            let controller = if case == "controller-moved" {
+                let author = dir.path().join("data");
+                for args in [
+                    &["commit", "--allow-empty", "-m", "controller advances"][..],
+                    &["push", "origin", "HEAD:main"],
+                ] {
+                    let changed = pg_worker_core::git_test_support::command(&author)
+                        .args(args)
+                        .output()
+                        .unwrap();
+                    assert!(changed.status.success(), "{changed:?}");
+                }
+                // The worker still has the prior cached tip and the matching waiver.
+                head(&worker_origin, "refs/heads/main")
+            } else {
+                origin.clone()
+            };
+            let bundle = scenario.join("review.bundle");
+            for args in [
+                &["update-ref", "refs/review/base", &base][..],
+                &["update-ref", "refs/review/head", &origin],
+                &[
+                    "bundle",
+                    "create",
+                    bundle.to_str().unwrap(),
+                    "refs/review/base",
+                    "refs/review/head",
+                ],
+            ] {
+                let staged = pg_worker_core::git_test_support::command(&worker)
+                    .args(args)
+                    .output()
+                    .unwrap();
+                assert!(staged.status.success(), "{staged:?}");
+            }
+            let prompt = b"Review the synthetic decision-reader fixture.";
+            fs::write(scenario.join("prompt.txt"), prompt).unwrap();
+            let proof = json!({
+                "repo": worker, "base": base, "head": origin, "origin": controller,
+                "directory": scenario,
+                "sha256": format!("{:x}", Sha256::digest(fs::read(&bundle).unwrap())),
+                "prompt_sha256": format!("{:x}", Sha256::digest(prompt)),
+            });
+            child
+                .env("PG_TEST_WAIVER_BASE", &base)
+                .env("PG_TEST_WAIVER_CACHED", &origin)
+                .env("PG_TEST_WAIVER_CONTROLLER", controller)
+                .env("PLANGRAPH_PLACED_HOST", "fixture")
+                .env("PLANGRAPH_REVIEW_BUNDLE_INPUT", proof.to_string());
+        }
+        if matches!(case, "operator" | "cached-origin") {
             child.env("PG_TEST_WAIVER_OPERATOR", "1");
         }
         let output = child.output().unwrap();
         assert!(output.status.success(), "{case}: {output:?}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            stdout.lines().any(|line| line == "running 1 test"),
+            "{case}: {stdout}"
+        );
+        assert!(
+            stdout.contains("test result: ok. 1 passed;"),
+            "{case}: {stdout}"
+        );
     }
 }

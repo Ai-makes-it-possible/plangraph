@@ -29,6 +29,37 @@ fn broken_decision_prose_raises_origin_unreadable() {
     assert!(py.clear_if(&error));
 }
 
+/// Frozen waiver lookups only see the original document when both readers agree.
+#[test]
+fn frozen_adapter_rejects_disputed_waiver_occurrences_and_headers() {
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "frozen_adapter_rejects_disputed_waiver_occurrences_and_headers",
+    ) else {
+        return;
+    };
+    let module = py.module("plangraph.keeper.evidence_decisions").unwrap();
+    let unreadable = module.attr("DecisionsOriginUnreadable").unwrap();
+    let header = "| id | project | decision | by | why |\n|---|---|---|---|---|\n";
+    let clean = format!("{header}{LOG}~~~\n{LOG}~~~\n");
+    let original = py.text(&clean).unwrap();
+    let visible = decision_prose(&py, &original).unwrap().unwrap();
+    assert_eq!(py.decode(&visible).unwrap(), clean);
+    for text in [
+        format!("{header}{LOG}~~~\n```\n{LOG}~~~\n"),
+        format!("~~~\n```\n~~~\n{header}{LOG}"),
+        format!("~~~\n```\n{header}~~~\n"),
+    ] {
+        assert!(
+            decision_prose(&py, &py.text(&text).unwrap())
+                .unwrap()
+                .is_none(),
+            "{text}"
+        );
+        assert!(py.clear_if(&unreadable));
+    }
+}
+
 /// An unclosed fence in the protected blob is reported as a proof refusal.
 #[test]
 fn protected_import_refuses_an_unclosed_decision_fence() {

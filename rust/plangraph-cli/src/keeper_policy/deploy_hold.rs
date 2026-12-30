@@ -62,9 +62,9 @@ fn row(line: &str) -> Option<(u64, &str, &str)> {
 }
 
 /// A table ends at the first line that is not a row of it, including quoted lines.
-fn rows<'a>(log: &'a DecisionLog<'a>) -> impl Iterator<Item = (u64, &'a str, bool)> + 'a {
+fn rows<'a>(lines: impl Iterator<Item = &'a str>) -> impl Iterator<Item = (u64, &'a str, bool)> {
     let mut columns = None;
-    log.lines().filter_map(move |line| {
+    lines.filter_map(move |line| {
         let body = line.trim_start_matches(' ');
         if line.len() - body.len() >= 4 || !body.starts_with('|') {
             columns = None;
@@ -212,16 +212,27 @@ pub fn lookup(
     let Some(host) = registry.resolve(host).filter(|_| !retired_unit(unit)) else {
         return Disposition::NotHeld;
     };
-    let retired = log.retired();
-    let rows: Vec<_> = rows(&log).collect();
-    let mut count = BTreeMap::<u64, usize>::new();
-    for &(id, _, _) in &rows {
-        *count.entry(id).or_default() += 1;
-    }
-    rows.into_iter()
-        // A number that two rows carry is not one decision.
-        .filter(|(id, _, tabled)| *tabled && !retired.contains(id) && count[id] == 1)
-        .flat_map(|(id, cell, _)| fields(cell).into_iter().map(move |field| (id, field)))
+    let strict_retired = log.retired();
+    let legacy_retired = log.legacy_retired();
+    let eligible = |rows: Vec<(u64, &str, bool)>| {
+        let mut count = BTreeMap::<u64, usize>::new();
+        for &(id, _, _) in &rows {
+            *count.entry(id).or_default() += 1;
+        }
+        rows.into_iter()
+            .filter(|(id, _, tabled)| {
+                *tabled
+                    && count[id] == 1
+                    && !(strict_retired.contains(id) && legacy_retired.contains(id))
+            })
+            .flat_map(|(id, cell, _)| fields(cell).into_iter().map(move |field| (id, field)))
+            .collect::<Vec<_>>()
+    };
+    let legacy = pg_worker_core::review_split::legacy_decision_projection(log.raw().lines())
+        .map(Option::unwrap_or_default);
+    eligible(rows(log.lines()).collect())
+        .into_iter()
+        .chain(eligible(rows(legacy).collect()))
         .filter(|(_, field)| {
             field.unit == unit
                 && field.until.is_none_or(|last| today <= last)

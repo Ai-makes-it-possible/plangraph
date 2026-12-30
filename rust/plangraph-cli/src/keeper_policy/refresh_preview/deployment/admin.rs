@@ -1,6 +1,6 @@
 //! Protected Keeper schema administration and backup verification.
 use super::super as refresh;
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 mod database;
 pub(super) use database::{backup_database, MigrationDatabase};
 use database::{connection_field, redact_connection};
@@ -58,6 +58,90 @@ fn exception_line(printed: &str) -> Option<&str> {
 /// The class of the first exception, without the message.
 fn exception_class(printed: &str) -> Option<String> {
     exception_line(printed).map(|line| line.split(':').next().unwrap_or_default().to_owned())
+}
+
+/// Bind the declaration to one active row and preserve both header interpretations.
+fn migration_go_cell(
+    py: &refresh::Python,
+    document: &str,
+    decision: &refresh::Object<'_>,
+    ledger: Option<&refresh::Object<'_>>,
+    slug: &str,
+) -> refresh::Result<String> {
+    let log = crate::decision_ledger::DecisionLog::parse(document)?;
+    let module = py.module("plangraph.keeper.evidence_decisions")?;
+    let canonical = module
+        .attr("DecisionsAdapter")?
+        .method("_canonical", &[decision])?;
+    let id: Option<String> = canonical.decode_json()?;
+    let id = id.ok_or("migration GO must identify one protected decision")?;
+    let number = id
+        .strip_prefix("D-")
+        .and_then(|digits| digits.parse().ok())
+        .ok_or("migration GO must identify one protected decision")?;
+    if log.authorization_retired().contains(&number) {
+        return Err("migration GO has been superseded or withdrawn".into());
+    }
+    use refresh::decision_row::{named_fields, DecisionRowViews};
+    let views = DecisionRowViews::parse(py, &module, &log)?;
+    let line = views
+        .unique(&id)
+        .map_err(|_| "migration GO must identify one protected decision")?;
+    if let Some(conn) = ledger {
+        require_router_author(py, conn, number, line)?;
+        let project = slug.rsplit('/').next().unwrap_or(slug);
+        if !crate::decision_ledger::row_cells(line)
+            .is_some_and(|(_, scope)| scope == slug || scope == project)
+        {
+            return Err("migration GO must belong to the repository project".into());
+        }
+        py.decode(&module.method("_decision_cell", &[&py.text(line)?])?)
+    } else {
+        let mut historical = named_fields(py, &module, document, &canonical)?;
+        let validated = named_fields(py, &module, &log.prose(), &canonical)?;
+        if historical != validated {
+            return Err("migration GO has incompatible decision table headers".into());
+        }
+        historical
+            .remove("decision")
+            .ok_or_else(|| "migration GO must identify one protected decision".into())
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn migration_go_requires_agreed_identity_headers_and_retirement() {
+    use refresh::daemon::test_support::interpreter_for;
+    let Some(py) = interpreter_for(
+        module_path!(),
+        "migration_go_requires_agreed_identity_headers_and_retirement",
+    ) else {
+        return;
+    };
+    let id = py.text("D-42").unwrap();
+    let choose = |text: &str| migration_go_cell(&py, text, &id, None, "fixture/demo");
+    let header = "| id | project | Decision | By |\n";
+    let row = "| D-42 | demo | GO for fixture migration | router |\n";
+    assert_eq!(
+        choose(&format!("{header}{row}")).unwrap(),
+        "GO for fixture migration"
+    );
+    let shadowed_header =
+        format!("{header}~~~\n```\n| id | project | Decision | Why |\n```\n~~~\n{row}");
+    assert_eq!(
+        choose(&shadowed_header).unwrap_err(),
+        "migration GO has incompatible decision table headers"
+    );
+    let duplicate = format!("{header}{row}~~~\n```\n{row}~~~\n");
+    assert_eq!(
+        choose(&duplicate).unwrap_err(),
+        "migration GO must identify one protected decision"
+    );
+    let retired = format!("{header}{row}~~~\n```\n| D-43 | demo | Withdraws D-42 |\n~~~\n");
+    assert_eq!(
+        choose(&retired).unwrap_err(),
+        "migration GO has been superseded or withdrawn"
+    );
 }
 
 /// Require the authenticated author of the selected native GO to have the router role.
@@ -154,45 +238,7 @@ pub(crate) fn migrate(
             .attr("_document")?
             .call(&[], &[("_strict", &py.int(1)?)])?;
         let document = py.decode(&raw)?;
-        let log = crate::decision_ledger::DecisionLog::parse(&document)?;
-        decisions
-            .attr("_local")?
-            .attr("snapshot")?
-            .method("__setitem__", &[&py.text("text")?, &py.text(&log.prose())?])?;
-        let rows = decisions.method("_rows_strict", &[])?;
-        let canonical = decisions.method("_canonical", &[&decision])?;
-        let id: Option<String> = canonical.decode_json()?;
-        let id = id.ok_or("migration GO must identify one protected decision")?;
-        let number = id
-            .strip_prefix("D-")
-            .and_then(|digits| digits.parse().ok())
-            .ok_or("migration GO must identify one protected decision")?;
-        if log.retired().contains(&number) {
-            return Err("migration GO has been superseded or withdrawn".into());
-        }
-        let cell = if let Some(conn) = ledger {
-            let rows: BTreeMap<String, Vec<String>> = rows.decode_json()?;
-            let Some([line]) = rows.get(&id).map(Vec::as_slice) else {
-                return Err("migration GO must identify one protected decision".into());
-            };
-            require_router_author(&py, conn, number, line)?;
-            let project = slug.rsplit('/').next().unwrap_or(slug);
-            if !crate::decision_ledger::row_cells(line)
-                .is_some_and(|(_, scope)| scope == slug || scope == project)
-            {
-                return Err("migration GO must belong to the repository project".into());
-            }
-            py.decode(
-                &py.module("plangraph.keeper.evidence_decisions")?
-                    .method("_decision_cell", &[&py.text(line)?])?,
-            )?
-        } else {
-            let mut fields: BTreeMap<String, String> =
-                decisions.method("fields", &[&decision])?.decode_json()?;
-            fields
-                .remove("decision")
-                .ok_or("migration GO must identify one protected decision")?
-        };
+        let cell = migration_go_cell(&py, &document, &decision, ledger, slug)?;
         crate::land::migration_declaration(cell.trim(), slug, pr, head, LATEST)
     };
     if !from_ledger {

@@ -15,11 +15,17 @@ pub(super) fn command(command: Command, deadline: Instant) -> Result<String> {
 }
 
 /// Read a source command with its own output limit.
-pub(super) fn command_bounded(
+pub(super) fn command_bounded(command: Command, deadline: Instant, limit: u64) -> Result<String> {
+    String::from_utf8(command_bytes_bounded(command, deadline, limit)?)
+        .map_err(|_| "invalid source output".into())
+}
+
+/// Read original bytes when only parts of a historical source can be decoded.
+pub(super) fn command_bytes_bounded(
     mut command: Command,
     deadline: Instant,
     limit: u64,
-) -> Result<String> {
+) -> Result<Vec<u8>> {
     let buffer = tempfile::tempfile().map_err(|_| "cannot create source buffer")?;
     let mut read = buffer
         .try_clone()
@@ -44,14 +50,14 @@ pub(super) fn command_bounded(
     }
     read.seek(SeekFrom::Start(0))
         .map_err(|_| "source seek failed")?;
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     read.take(limit + 1)
-        .read_to_string(&mut text)
+        .read_to_end(&mut bytes)
         .map_err(|_| "invalid source output")?;
-    if text.len() as u64 > limit {
+    if bytes.len() as u64 > limit {
         return Err("source output exceeds limit".into());
     }
-    Ok(text)
+    Ok(bytes)
 }
 
 #[derive(Deserialize)]

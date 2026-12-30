@@ -263,9 +263,27 @@ fn decision_hold_fails_closed_on_unclosed_fences() {
         }
     }
     assert_eq!(
-        read_text(&format!("~~~\n```\n{}~~~\n", book(&hold)), KEEPER, UNIT),
+        read_text(&format!("~~~\n{}~~~\n", book(&hold)), KEEPER, UNIT),
         Disposition::NotHeld
     );
+}
+
+#[test]
+fn decision_hold_preserves_a_legacy_only_hold_and_disputed_retirement() {
+    let hold = row(10, &format!("Deploy-Hold: host={KEEPER} unit={UNIT}"));
+    for log in [
+        format!("~~~\n```\n{}~~~\n", book(&hold)),
+        format!(
+            "{}~~~\n```\n{}~~~\n",
+            book(&hold),
+            row(11, "Withdraws D-10")
+        ),
+    ] {
+        assert!(matches!(
+            read_text(&log, KEEPER, UNIT),
+            Disposition::Held(VerifiedHold { decision, .. }) if decision == "D-10"
+        ));
+    }
 }
 
 /// A duplicate, retirement or later closed example cannot lift an unreadable hold.

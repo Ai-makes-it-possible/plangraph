@@ -11,6 +11,19 @@ use std::time::Duration;
 const LOG: &str =
     "# Decisions log\n\n| id | project | decision | by | why |\n|---|---|---|---|---|\n| D-7170 | plangraph | old row | operator |  |\n";
 
+#[test]
+fn decision_record_refuses_a_legacy_hidden_table_before_reservation() {
+    let fx = Fixture::new(&format!("~~~\n```\n~~~\n{LOG}"));
+    let before = git(&fx.origin(), &["show-ref"]);
+    let (code, report) = record(&fx.request("fixture"), &mut fx.host());
+    assert_ne!(code, 0, "{report}");
+    assert_eq!(git(&fx.origin(), &["show-ref"]), before);
+
+    let safe = Fixture::new(&format!("~~~\nexample\n~~~\n{LOG}"));
+    let (code, report) = record(&safe.request("fixture"), &mut safe.host());
+    assert_eq!(code, 0, "{report}");
+}
+
 fn git(dir: &Path, args: &[&str]) -> String {
     let mut command = git_command(dir);
     let out = command.arg("-C").arg(dir).args(args).output().unwrap();

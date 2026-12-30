@@ -1,5 +1,5 @@
 //! The data repository of `decision record`: its log, the reserved ids and its own branches.
-use super::{holds, recorded, with_row, Request};
+use super::{holds, reserved, with_row, Request};
 use crate::land::finish_row::{self as rows, DECISIONS_LOG};
 use crate::{decision_ledger::DecisionLog, land::finish::Host};
 use std::collections::BTreeMap;
@@ -67,20 +67,20 @@ impl Repo<'_> {
         for _ in 0..50 {
             let log = self.main_log()?;
             let parsed = DecisionLog::parse(&log)?;
-            let reserved = self.reservations()?;
+            let reservations = self.reservations()?;
             let mine = || {
-                reserved
+                reservations
                     .iter()
                     .filter(|(_, digest)| **digest == own)
                     .map(|(id, _)| *id)
             };
             let kept = mine()
                 .find(|id| holds(&parsed, *id, request))
-                .or_else(|| mine().rfind(|id| recorded(&parsed, *id).is_empty()));
+                .or_else(|| mine().rfind(|id| !reserved(&log, *id)));
             if let Some(id) = kept {
                 return Ok(id);
             }
-            let highest = match reserved.keys().next_back() {
+            let highest = match reservations.keys().next_back() {
                 Some(id) => id.checked_add(1).ok_or("the reserved ids are exhausted")?,
                 None => 0,
             };

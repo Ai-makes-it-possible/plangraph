@@ -57,6 +57,28 @@ fn run_references_must_be_single_safe_path_components() {
 }
 
 #[test]
+fn later_verified_decision_survives_an_unreadable_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("docs")).unwrap();
+    fs::write(
+        root.join("docs/decisions-log.md"),
+        "~~~\n| D-42 | example |\n",
+    )
+    .unwrap();
+    fs::write(root.join("DECISIONS.md"), "| D-43 | demo | approved |\n").unwrap();
+    let verified = verify(root, "D-43", false);
+    assert!(verified.status.success(), "{verified:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&verified.stdout).trim(),
+        "GO-VERIFIED"
+    );
+    let refused = verify(root, "D-42", false);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("unclosed code fence"));
+}
+
+#[test]
 fn proof_requires_an_exact_artefact_or_explicit_offline_choice() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

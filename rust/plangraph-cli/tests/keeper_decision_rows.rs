@@ -390,3 +390,20 @@ fn a_scoped_reader_sees_only_its_projects() {
         "| D-9 | other | visible | holder | why |\n"
     );
 }
+
+/// A second byte-identical physical row must be withheld when only the strict view sees it.
+#[test]
+fn a_scoped_reader_withholds_the_exact_legacy_hidden_occurrence() {
+    let row = "| D-9 | other | shared row | holder | why |\n";
+    let log = format!("{HEADER}{row}~~~\n```\n~~~\n{row}");
+    let (root, commit) = log_repo(log.as_bytes());
+    let Some(keeper) = ledger(root.path(), "keeper", Some((&commit, &log))) else {
+        return;
+    };
+    let mut reply = keeper.call("decision_document", None, None, true);
+    assert_eq!(reply.status(), 200);
+    let value: Value = reply.body_mut().read_json().unwrap();
+    assert_eq!(value["partial"], true);
+    assert_eq!(value["withheld"], 1);
+    assert_eq!(value["document"], row);
+}

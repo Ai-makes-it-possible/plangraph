@@ -309,13 +309,20 @@ pub fn unquoted_lines(text: &str) -> impl Iterator<Item = &str> {
 pub fn legacy_decision_prose<'a>(
     lines: impl Iterator<Item = &'a str>,
 ) -> impl Iterator<Item = &'a str> {
+    legacy_decision_projection(lines).flatten()
+}
+
+/// Project the frozen fence toggle while retaining each original line position.
+pub fn legacy_decision_projection<'a>(
+    lines: impl Iterator<Item = &'a str>,
+) -> impl Iterator<Item = Option<&'a str>> {
     let mut fenced = false;
-    lines.filter(move |line| {
+    lines.map(move |line| {
         if fence_marker(line).is_some() {
             fenced = !fenced;
-            return false;
+            return None;
         }
-        !fenced && !line.starts_with("    ") && !line.starts_with('\t')
+        (!fenced && !line.starts_with("    ") && !line.starts_with('\t')).then_some(line)
     })
 }
 
@@ -370,6 +377,13 @@ pub fn decision_delimiters(text: &str) -> impl Iterator<Item = &str> {
         .filter_map(|(kind, (_, segment))| {
             matches!(kind, Ok(FenceLine::Delimiter)).then_some(segment)
         })
+}
+
+/// Compare visibility in a damaged base during repair. An unclosed fence still quotes its body.
+pub fn decision_repair_lines(text: &str) -> impl Iterator<Item = Option<&str>> {
+    decision_projection(text)
+        .map_while(Result::ok)
+        .map(FenceLine::prose)
 }
 
 /// Return the original bytes preceding an unclosed decision fence, if there is one.

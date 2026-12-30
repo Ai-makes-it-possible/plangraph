@@ -9,26 +9,45 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Compare the frozen parser on the original and validated projections of one pinned document.
-pub(in crate::keeper_policy::refresh_preview) struct DecisionRowViews {
+pub(in crate::keeper_policy::refresh_preview) struct DecisionRowViews<'a> {
     historical: BTreeMap<String, Vec<String>>,
     validated: BTreeMap<String, Vec<String>>,
+    shared: BTreeMap<String, Vec<&'a str>>,
 }
 
-impl DecisionRowViews {
+impl<'a> DecisionRowViews<'a> {
     /// Delegate row syntax and canonical IDs to the existing evidence parser.
     pub(in crate::keeper_policy::refresh_preview) fn parse(
         py: &super::Python,
         module: &super::Object<'_>,
-        log: &DecisionLog<'_>,
+        log: &DecisionLog<'a>,
     ) -> Result<Self> {
         let parse = |text: &str| {
             module
                 .method("parse_rows", &[&py.text(text)?])?
                 .decode_json()
         };
+        let mut shared = BTreeMap::<String, Vec<&str>>::new();
+        for line in log.shared_lines() {
+            if let Some((digits, _)) = line
+                .strip_prefix("| D-")
+                .and_then(|rest| rest.split_once(" |"))
+            {
+                if !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()) {
+                    let normalized = digits.trim_start_matches('0');
+                    let number = if normalized.is_empty() {
+                        "0"
+                    } else {
+                        normalized
+                    };
+                    shared.entry(format!("D-{number}")).or_default().push(line);
+                }
+            }
+        }
         Ok(Self {
             historical: parse(log.raw())?,
             validated: parse(&log.prose())?,
+            shared,
         })
     }
 
@@ -40,12 +59,53 @@ impl DecisionRowViews {
         let historical = self.historical.get(id).map_or(&[][..], Vec::as_slice);
         let validated = self.validated.get(id).map_or(&[][..], Vec::as_slice);
         match (historical, validated) {
-            ([original], [visible]) if original == visible => Ok(visible),
+            ([original], [visible])
+                if original == visible
+                    && self
+                        .shared
+                        .get(id)
+                        .is_some_and(|shared| shared.as_slice() == [visible.as_str()]) =>
+            {
+                Ok(visible)
+            }
             _ if historical.len() > 1 || validated.len() > 1 => Err("decision_ambiguous"),
             ([], _) | (_, []) => Err("decision_missing"),
             _ => Err("decision_ambiguous"),
         }
     }
+
+    /// Preserve a frozen multi-row grant only when the complete occurrence list agrees.
+    pub(in crate::keeper_policy::refresh_preview) fn agreed_rows(
+        &self,
+        id: &str,
+    ) -> Option<&[String]> {
+        let historical = self.historical.get(id)?;
+        let validated = self.validated.get(id)?;
+        (historical == validated
+            && self
+                .shared
+                .get(id)
+                .is_some_and(|shared| shared == validated))
+        .then_some(validated.as_slice())
+    }
+}
+
+/// Ask the frozen named-column reader to interpret one supplied snapshot.
+pub(in crate::keeper_policy::refresh_preview) fn named_fields(
+    py: &super::Python,
+    module: &super::Object<'_>,
+    text: &str,
+    id: &super::Object<'_>,
+) -> Result<BTreeMap<String, String>> {
+    let none = py.module("builtins")?.attr("None")?;
+    let reader = module.method("DecisionsAdapter", &[&none])?;
+    py.with(&reader.method("snapshot", &[])?, |_| {
+        reader
+            .attr("_local")?
+            .attr("snapshot")?
+            .method("__setitem__", &[&py.text("text")?, &py.text(text)?])?;
+        reader.method("fields", &[id])?.decode_json()
+    })
 }
 
 /// The decision cell of `id` as `{"cell":...}`, or `{"held":...}` naming why it decides nothing.

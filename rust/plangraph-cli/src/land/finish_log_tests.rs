@@ -1,5 +1,53 @@
 use super::*;
 
+#[test]
+fn log_finish_refuses_republication_of_a_quoted_withdrawn_go() {
+    let fx = fixture();
+    let preview = finish(&args(&fx, false), &mut Fake::new()).unwrap();
+    let row = preview[1].strip_prefix("row: ").unwrap();
+    land_on_main(&fx, row::DECISIONS_LOG, |log| {
+        format!("{log}~~~\n{row}\n~~~\n| D-7172 | plangraph | Withdraws D-7171. |\n")
+    });
+    let refs = sh_git(&fx.origin, &["show-ref"]);
+    let mut host = Fake::new();
+    assert_eq!(
+        finish(&args(&fx, true), &mut host).unwrap_err(),
+        "D-7171 is withdrawn or superseded"
+    );
+    assert_eq!(sh_git(&fx.origin, &["show-ref"]), refs);
+    assert!(!host.called(&["merge-close"]));
+}
+
+#[test]
+fn log_finish_replaces_an_unreadable_pending_branch_above_its_reservation() {
+    let fx = fixture();
+    let mut first = Fake::new();
+    first.data_checks = Outcome::Timeout {
+        detail: "leave the row pending".into(),
+    };
+    assert!(finish(&args(&fx, true), &mut first).is_err());
+    sh_git(&fx.data, &["fetch", "-q", "origin", BRANCH]);
+    sh_git(&fx.data, &["switch", "-q", "--detach", "FETCH_HEAD"]);
+    let path = fx.data.join(row::DECISIONS_LOG);
+    let valid = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("{valid}~~~\n")).unwrap();
+    sh_git(&fx.data, &["commit", "-qam", "break the pending document"]);
+    sh_git(
+        &fx.data,
+        &["push", "-q", "origin", &format!("HEAD:{BRANCH}")],
+    );
+    let broken = sh_git(&fx.origin, &["rev-parse", &format!("refs/heads/{BRANCH}")]);
+    let mut retry = Fake::new();
+    let report = finish(&args(&fx, true), &mut retry).unwrap();
+    assert!(report[0].starts_with("APPLY D-7172 GO #1347"));
+    assert!(retry.called(&["POST", "head=land/d7172-go-1347"]));
+    assert!(!retry.called(&["PATCH"]));
+    assert_eq!(
+        sh_git(&fx.origin, &["rev-parse", &format!("refs/heads/{BRANCH}")]),
+        broken
+    );
+}
+
 /// A new note cannot restore a withdrawn GO, while a different head can be approved.
 #[test]
 fn log_finish_refuses_withdrawal_list_without_a_correction() {

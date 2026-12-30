@@ -229,6 +229,24 @@ impl<'a> DecisionLog<'a> {
         self.lines.iter().copied()
     }
 
+    /// The frozen reader's visible logical occurrences in their original byte order.
+    pub(crate) fn legacy_lines(&self) -> impl Iterator<Item = &'a str> {
+        pg_worker_core::review_split::legacy_decision_prose(
+            decision_segments(self.raw).map(|(line, _)| line),
+        )
+    }
+
+    /// A frozen adapter can receive raw bytes only when both views agree on table occurrences.
+    pub(crate) fn same_authority_tables(&self) -> bool {
+        let tables = |line: &&str| line.contains('|');
+        let byte_range = |line: &str| line.as_bytes().as_ptr_range();
+        self.legacy_lines().filter(tables).map(byte_range).eq(self
+            .lines()
+            .filter(tables)
+            .filter(|line| !line.starts_with("    ") && !line.starts_with('\t'))
+            .map(byte_range))
+    }
+
     /// Original bytes for restrictions that must also see quoted or legacy rows.
     pub(crate) fn raw(&self) -> &'a str {
         self.raw
@@ -256,6 +274,36 @@ impl<'a> DecisionLog<'a> {
                 physical,
                 first.is_some_and(|(line, segment)| !line.is_empty() && segment == physical),
             )
+        })
+    }
+
+    /// Match strict lines to frozen lines by their occurrence in the original document.
+    pub(crate) fn shared_lines(&self) -> impl Iterator<Item = &'a str> + '_ {
+        let mut legacy = self.legacy_lines().peekable();
+        self.lines().filter(move |line| {
+            while legacy
+                .peek()
+                .is_some_and(|item| item.as_ptr() < line.as_ptr())
+            {
+                legacy.next();
+            }
+            legacy.peek().is_some_and(|item| std::ptr::eq(*item, *line))
+        })
+    }
+
+    /// Require both parsers to see the exact LF-delimited occurrence, even for repeated bytes.
+    pub(crate) fn shared_physical_lines(&self) -> impl Iterator<Item = (&'a str, bool)> + '_ {
+        let mut legacy = self.legacy_lines().peekable();
+        self.physical_lines().map(move |(segment, strict)| {
+            let line = segment.strip_suffix('\n').unwrap_or(segment);
+            while legacy
+                .peek()
+                .is_some_and(|item| item.as_ptr() < line.as_ptr())
+            {
+                legacy.next();
+            }
+            let historical = legacy.peek().is_some_and(|item| std::ptr::eq(*item, line));
+            (segment, strict && historical)
         })
     }
 

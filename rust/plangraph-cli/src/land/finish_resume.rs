@@ -50,8 +50,9 @@ pub(super) fn log_stage(
     if let Some((decision, cell)) = find_row(parsed.active(&retired), f.pr, landed)? {
         return Ok((decision, cell, Stage::Merged));
     }
-    let stale = if let Some((decision, cell, stage)) = pushed_row(host, &f.data_repo, f.pr, landed)?
-    {
+    let pending = pushed_row(host, &f.data_repo, f.pr, landed)?;
+    let mut floor = 1;
+    let stale = if let Pending::Usable(decision, cell, stage) = pending {
         refuse_retired_cell(&parsed, &retired, landed, &cell)?;
         match stage {
             Stage::Pushed { branch, .. } if taken(log, changelog, decision) => {
@@ -63,13 +64,21 @@ pub(super) fn log_stage(
             stage => return Ok((decision, cell, stage)),
         }
     } else {
+        if let Pending::Malformed(id) = pending {
+            if retired.contains(&id) {
+                return Err(format!("D-{id} is withdrawn or superseded"));
+            }
+            floor = id
+                .checked_add(1)
+                .ok_or("pending GO branch exhausted the decision ID range")?;
+        }
         None
     };
     let time = host.time();
     let go = landed.go(f, &time);
     let cell = row::go_cell(&go);
     refuse_retired_cell(&parsed, &retired, landed, &cell)?;
-    let decision = row::next_decision(&[log, changelog]);
+    let decision = row::next_decision(&[log, changelog]).max(floor);
     let stage = Stage::New {
         table_row: row::table_row(decision, &landed.project, &cell),
         line: row::changelog_line(decision, &landed.project, &go),
@@ -91,7 +100,7 @@ fn refuse_retired_cell(
     let Some(approval) = go_statement::finished_approval(cell, &landed.slug) else {
         return Ok(());
     };
-    for line in log.lines() {
+    for (line, _) in pg_worker_core::review_split::decision_segments(log.raw()) {
         let Some((id, scope)) = decision_ledger::row_cells(line) else {
             continue;
         };
@@ -111,6 +120,13 @@ fn refuse_retired_cell(
         }
     }
     Ok(())
+}
+
+/// A malformed draft reserves its branch number but supplies no approval or close authority.
+enum Pending {
+    Absent,
+    Malformed(u64),
+    Usable(u64, String, Stage),
 }
 
 /// Prefer a literal GO over a mapped GO and require proof of the verified merge.
@@ -151,12 +167,12 @@ pub(super) fn find_row<'a>(
 
 /// The newest `land/d<n>-go-<pr>` branch on the data repository's origin and its commit, with the
 /// row it carries for the exact PR head and merge.
-pub(super) fn pushed_row(
+fn pushed_row(
     host: &mut dyn Host,
     data_repo: &Path,
     pr: u64,
     landed: &Landed,
-) -> Result<Option<(u64, String, Stage)>, String> {
+) -> Result<Pending, String> {
     let refs = host.run(git(data_repo, &["ls-remote", "--heads", "origin"]))?;
     let name = Regex::new(&format!(r"^refs/heads/(land/d(\d+)-go-{pr})$")).expect("static regex");
     let newest = refs
@@ -171,12 +187,14 @@ pub(super) fn pushed_row(
             ))
         })
         .max_by_key(|(id, _, _)| *id);
-    let Some((_, branch, sha)) = newest else {
-        return Ok(None);
+    let Some((id, branch, sha)) = newest else {
+        return Ok(Pending::Absent);
     };
     host.run(git(data_repo, &["fetch", "-q", "origin", &branch]))?;
     let log = host.run(git(data_repo, &["show", &format!("{sha}:{DECISIONS_LOG}")]))?;
-    let log = DecisionLog::parse(&log).map_err(|reason| format!("{branch} at {sha}: {reason}"))?;
+    let Ok(log) = DecisionLog::parse(&log) else {
+        return Ok(Pending::Malformed(id));
+    };
     let (decision, cell) = find_row(log.active(&log.authorization_retired()), pr, landed)?
         .ok_or_else(|| {
             format!(
@@ -184,7 +202,11 @@ pub(super) fn pushed_row(
                 landed.head
             )
         })?;
-    Ok(Some((decision, cell, Stage::Pushed { branch, head: sha })))
+    Ok(Pending::Usable(
+        decision,
+        cell,
+        Stage::Pushed { branch, head: sha },
+    ))
 }
 
 /// Whether the decisions log or changelog on main already holds decision `id` (the pushed row

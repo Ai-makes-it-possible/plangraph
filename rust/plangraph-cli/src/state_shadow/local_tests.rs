@@ -106,6 +106,70 @@ fn decision_feed_delivers_a_row_when_fence_only_changes_make_it_visible() {
         .is_empty());
 }
 
+#[test]
+fn decision_feed_attributes_quoted_row_to_the_valid_visibility_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    let row = "| D-2 | demo | GO routing demo:A |";
+    fs::write(&log, format!("~~~\n{row}\n~~~\n")).unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "quoted"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, format!("~~~\n{row}\n")).unwrap();
+    git(&["commit", "-qam", "remove only the closer"]);
+    let damaged = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, format!("{row}\n")).unwrap();
+    git(&["commit", "-qam", "make the row visible"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    for bookmark in [&base, &damaged] {
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let (cursor, events, _) = decisions(&config, json!(bookmark), None, deadline).unwrap();
+        assert_eq!(cursor, tip);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].data, json!({"commit":tip,"line":row}));
+    }
+}
+
+#[test]
+fn decision_feed_drains_an_undecodable_historical_snapshot() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = super::super::fixture(dir.path());
+    let git = |args: &[&str]| fixture_git(dir.path(), args).trim().to_owned();
+    git(&["init", "-qb", "main"]);
+    let path = crate::land::finish_row::DECISIONS_LOG;
+    let log = dir.path().join(path);
+    fs::create_dir_all(log.parent().unwrap()).unwrap();
+    fs::write(&log, b"\xff\n").unwrap();
+    git(&["add", path]);
+    git(&["commit", "-qm", "invalid historical byte"]);
+    let base = git(&["rev-parse", "HEAD"]);
+    let row = "| D-2 | demo | GO routing demo:A |";
+    let mut bytes = b"\xff\n".to_vec();
+    bytes.extend_from_slice(format!("{row}\n").as_bytes());
+    fs::write(&log, bytes).unwrap();
+    git(&["commit", "-qam", "add a valid LF row"]);
+    let added = git(&["rev-parse", "HEAD"]);
+    fs::write(&log, format!("{row}\n")).unwrap();
+    git(&["commit", "-qam", "remove the invalid byte"]);
+    let tip = git(&["rev-parse", "HEAD"]);
+    git(&["update-ref", "refs/remotes/origin/main", &tip]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let (cursor, events, _) = decisions(&config, json!(base), None, deadline).unwrap();
+    assert_eq!(cursor, tip);
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].data, json!({"commit":added,"line":row}));
+    assert!(decisions(&config, json!(added), None, deadline)
+        .unwrap()
+        .1
+        .is_empty());
+}
+
 /// A large page returns completed observations and resumes at the next commit.
 #[test]
 fn decision_feed_checkpoints_a_bounded_history_page() {

@@ -1,6 +1,8 @@
 //! Rebase a malformed import while keeping its saved decision rows and their provenance.
 use crate::decision_ledger::DecisionLog;
-use pg_worker_core::review_split::decision_delimiters;
+use pg_worker_core::review_split::{
+    decision_delimiters, decision_repair_lines, decision_segments, legacy_decision_projection,
+};
 
 /// Change only base fence delimiters and keep the exact saved row block at the table boundary.
 pub(super) fn base<'a>(
@@ -31,7 +33,7 @@ pub(super) fn base<'a>(
     DecisionLog::parse(&repaired)?;
     let mut offset = 0;
     let saved_end = candidate.len() - suffix.len();
-    for (line, visible) in DecisionLog::parse(candidate)?.physical_lines() {
+    for (line, visible) in DecisionLog::parse(candidate)?.shared_physical_lines() {
         if offset >= saved_end {
             break;
         }
@@ -40,7 +42,22 @@ pub(super) fn base<'a>(
         }
         offset += line.len();
     }
+    if !authority_occurrences(old_base).eq(authority_occurrences(&repaired)) {
+        return Err("decision fence repair changes base table visibility; operator disposition is required before importing changed decision effects".into());
+    }
     Ok(repaired)
+}
+
+/// Compare both visibility bits in the original order of the retained table occurrences.
+fn authority_occurrences(text: &str) -> impl Iterator<Item = (&str, bool, bool)> {
+    let lines = || decision_segments(text).map(|(line, _)| line);
+    lines()
+        .zip(decision_repair_lines(text))
+        .zip(legacy_decision_projection(lines()))
+        .filter_map(|((line, strict), legacy)| {
+            line.contains('|')
+                .then_some((line, strict.is_some(), legacy.is_some()))
+        })
 }
 
 /// The first physical table separator defines the insertion point in the stored base.
@@ -104,6 +121,10 @@ mod tests {
         assert!(repair(&candidate.replace("Native", "Edited")).is_err());
         let injected = candidate.replace("~~~\n", &format!("~~~\u{2028}{older}\n"));
         assert!(repair(&injected).is_err());
+        let activated = format!("{header}{saved}\n{older}\n");
+        assert!(repair(&activated)
+            .unwrap_err()
+            .contains("operator disposition"));
         let hidden = format!("~~~\n{header}{saved}\n{older}\n~~~\n");
         let bad = base(&broken, "", &hidden, [saved].into_iter()).unwrap_err();
         assert!(

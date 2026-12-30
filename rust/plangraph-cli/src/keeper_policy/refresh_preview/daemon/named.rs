@@ -114,17 +114,15 @@ pub(super) fn authorize_at(
         let log = DecisionLog::parse(&text)?;
         let policy = py.module("plangraph.keeper.evidence_decisions")?;
         let canonical = adapter.method("_canonical", &[&decision])?;
-        let lines: Option<Vec<String>> = policy
-            .method("parse_rows", &[&py.text(&log.prose())?])?
-            .method("get", &[&canonical])?
-            .decode_json()?;
-        let Some(lines) = lines else {
-            return Err("merge_close_decision_unrecorded".into());
-        };
-        if is_retired(&log.retired(), &py.decode(&canonical)?) {
+        let canonical: String = py.decode(&canonical)?;
+        if is_retired(&log.authorization_retired(), &canonical) {
             return Err("merge_close_decision_superseded".into());
         }
-        let granted = close_scope(py, &policy, &lines)?;
+        let views = super::super::decision_row::DecisionRowViews::parse(py, &policy, &log)?;
+        let lines = views
+            .agreed_rows(&canonical)
+            .ok_or("merge_close_decision_unrecorded")?;
+        let granted = close_scope(py, &policy, lines)?;
         for key in keys {
             if !granted.method("__contains__", &[&py.text(key)?])?.truth()? {
                 return Err(format!("merge_close_decision_scope_mismatch: {key}"));

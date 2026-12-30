@@ -318,7 +318,7 @@ unsafe extern "C" fn read(original: Raw, args: Raw, kwargs: Raw) -> Raw {
                 let scoped = if full {
                     whole
                 } else {
-                    log.physical_lines()
+                    log.shared_physical_lines()
                         .filter_map(|(segment, prose)| {
                             let line = segment.strip_suffix('\n').unwrap_or(segment);
                             allowed(line, prose).then_some(segment)

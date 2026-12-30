@@ -83,6 +83,35 @@ fn publication_refuses_rewritten_decisions_main() {
     );
     assert!(decision_snapshot(root).is_err());
     assert_eq!(g(root, &["rev-parse", "refs/remotes/origin/main"]), first);
+
+    let waiver_snapshot =
+        crate::land::go_publish_snapshot::decision_snapshot_at(root, DECISIONS_LOG, true, |args| {
+            crate::decision_ledger::transfer::data_origin_bytes(
+                root,
+                args,
+                std::time::Duration::from_secs(10),
+            )
+        })
+        .unwrap();
+    assert_eq!(waiver_snapshot.0, rewritten);
+    assert!(waiver_snapshot.1.contains("rewritten"));
+}
+
+/// A local replacement object cannot supply bytes for the remote's protected commit.
+#[test]
+fn publication_reads_the_original_protected_object() {
+    let fx = Fx::new();
+    let root = fx.path();
+    let base = fx.base();
+    std::fs::create_dir_all(root.join("router/docs")).unwrap();
+    let original = "| D-41 | fixture | original |\n";
+    let main = fx.commit(&base, DECISIONS_LOG, original);
+    std::fs::create_dir_all(root.join("router/docs")).unwrap();
+    let replacement = fx.commit(&base, DECISIONS_LOG, "| D-42 | fixture | substitute |\n");
+    g(root, &["remote", "add", "origin", "."]);
+    g(root, &["update-ref", "refs/heads/main", &main]);
+    g(root, &["replace", &main, &replacement]);
+    assert_eq!(decision_snapshot(root).unwrap(), (main, original.into()));
 }
 
 /// Start a row on old main, then merge the newer protected decisions main into the row branch.

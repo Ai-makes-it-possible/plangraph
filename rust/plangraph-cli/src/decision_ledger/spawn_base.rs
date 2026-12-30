@@ -29,7 +29,7 @@ pub(super) fn run(env: &BTreeMap<String, String>, args: &[String]) -> Result<(),
             Source::Log => protected_log(env)?,
             Source::Keeper => read_document(&home, env)?,
         };
-        authorize(&document, id_key(digits), number, base, origin, authority)
+        authorize(&document, id_key(digits), number, base, origin)
     };
     check().map_err(|reason| format!("{id} spawn-base waiver refused: {reason}"))
 }
@@ -66,7 +66,7 @@ fn protected_log(env: &BTreeMap<String, String>) -> Result<String, String> {
     #[cfg(windows)]
     let relative = &relative.replace('\\', "/");
     let credentials = global_credentials(env.get("GIT_CONFIG_GLOBAL").map(String::as_str));
-    decision_snapshot_at(&root, relative, |args| {
+    decision_snapshot_at(&root, relative, true, |args| {
         let mut git = remote_auth::git_command(&root, None);
         host_command::isolate_git(&mut git);
         git.env("GIT_CONFIG_NOSYSTEM", "1")
@@ -121,7 +121,6 @@ fn authorize(
     number: u64,
     base: &str,
     origin: &str,
-    authority: Source,
 ) -> Result<(), String> {
     if document.trim().is_empty() {
         return Err("decision document is empty".into());
@@ -138,29 +137,24 @@ fn authorize(
         return Err("decision row is ambiguous".into());
     }
     let cell = row.split('|').nth(3).unwrap_or_default();
-    if log.retired().contains(&number)
-        || (authority == Source::Log && log.legacy_retired().contains(&number))
-        || super::self_retired(cell)
-    {
+    if log.authorization_retired().contains(&number) || super::self_retired(cell) {
         return Err("decision row is withdrawn or superseded".into());
     }
-    if authority == Source::Log {
-        use pg_worker_core::review_split::{decision_segments, legacy_decision_prose};
-        let mut legacy = legacy_decision_prose(decision_segments(document).map(|(line, _)| line))
-            .filter(|line| {
-                line.strip_prefix("| D-")
-                    .and_then(|line| line.split_once(" |"))
-                    .is_some_and(|(id, _)| {
-                        !id.is_empty()
-                            && id.bytes().all(|byte| byte.is_ascii_digit())
-                            && id_key(id) == key
-                    })
-            });
+    {
+        let mut legacy = log.legacy_lines().filter(|line| {
+            line.strip_prefix("| D-")
+                .and_then(|line| line.split_once(" |"))
+                .is_some_and(|(id, _)| {
+                    !id.is_empty()
+                        && id.bytes().all(|byte| byte.is_ascii_digit())
+                        && id_key(id) == key
+                })
+        });
         let original = legacy.next();
         if legacy.next().is_some() {
             return Err("decision row is ambiguous in the legacy log".into());
         }
-        if original != Some(row) {
+        if !original.is_some_and(|original| std::ptr::eq(original, row)) {
             return Err("decision row is missing or differs in the legacy log".into());
         }
     }
