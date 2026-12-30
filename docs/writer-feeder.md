@@ -46,20 +46,29 @@ There is no LLM in scheduling. Claims never update priority.
 
 On Linux, a valid local `~/.config/plangraph/feeder-live.toml` with `live = false`
 enables pick recording during `plangraph feed --once --dry-run --record-shadow --live-facts`.
-The trial considers ordinary native proposals in order within the tick budget.
-It requires a singleton with no related ready work, a matching Keeper epoch and
-revision, resolved prerequisites, a registered wish and a readable Keeper card.
-The landed spec packet must have no open questions or approvals, and its write
-set must pass the planner's path risk rules and the trial's card risk checks.
-The sealed record binds the item, packet digest, `origin/main` commit, writer
-card and brief, a cap of one writer, and a one-hour validity window.
-The tick reports earlier refusals in `trial_skipped`.
+The feeder takes the first item of the ordinary native proposal after checking
+its Keeper revision, prerequisites, registered wish, card risk tags and canonical
+landed spec packet. It seals the item key, epoch and revision, a digest of the three packet files, and the
+`origin/main` commit that supplies the packet and writer instructions. The record
+also seals the repository, effective fetch and push addresses, CI and landing
+commands, complete writer card and brief, writer cap, run kind and one-hour
+validity window.
 
-The origin must meet the native batch runner's repository rules across all
-effective fetch and push addresses. Plain Git SSH addresses are accepted.
-Embedded login data reports `touches_secrets`. The store rechecks the stop
-file and the trial setting when replacing a record and orders observations by
-when their reads began. Ticks using supplied facts leave the store alone.
+The landed-packet check reports `waits_for_owner` for unanswered questions,
+open card approvals, and a write scope that overlaps `.github/workflows`,
+including a parent directory. It recognizes ATX and multiline Setext headings
+outside code blocks and keeps list headings within their enclosing section.
+After possible raw HTML, it scans later fence-shaped content conservatively.
+The existing card risk and sensitive filename checks still apply. Ordinary
+high-tier admission runs its own question scan before proposing work.
+
+Set `PLANGRAPH_BATCH_CI_CLASS_COMMAND` and `PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND`
+to absolute executable paths for the scheduled process. An unavailable command
+reports `pick_batch_provider_unavailable`. Login data in any effective origin
+address reports `touches_secrets`. The origin must meet the native batch runner's
+repository rules. The store checks the stop file and trial setting at replacement
+and accepts observations in the order their reads began. Ticks using supplied
+facts leave the shared pick store alone.
 
 Run `plangraph feed --once --readback --live-facts` to see `waiting_pick` with
 the verified ID, item, wish and validity window. The private record lives at

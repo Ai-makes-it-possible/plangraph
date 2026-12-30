@@ -28,7 +28,7 @@ fn read(state: &Path) -> Result<Option<Sealed>, &'static str> {
 fn summary(pick: &Pick) -> Value {
     json!({
         "id":pick.id, "items":pick.items.iter().map(|item| &item.key).collect::<Vec<_>>(),
-        "wish":pick.wish, "reason":pick.card["batch_reason"].as_str().unwrap_or("eligible batch selected by the feeder"),
+        "wish":pick.wish, "reason":"eligible batch selected by the feeder",
         "made":pick.made, "valid_until":pick.valid_until,
     })
 }
@@ -41,20 +41,14 @@ pub(in crate::feeder) struct Waiting {
 impl Waiting {
     /// Expose either the eligible pick or the reason it is held or withdrawn.
     fn report(record: Option<&Sealed>, at: i64, off: bool) -> Self {
-        let current = record.and_then(|row| row.pick.as_ref());
-        let current_format =
-            |pick: &Pick| pick.card["batch_steps"]["trial_format"] == super::TRIAL_FORMAT;
         let reason = if off {
             Some("kill_switch".into())
-        } else if current.is_some_and(|pick| !current_format(pick)) {
-            Some("pick_reselection_required".into())
         } else {
             record.and_then(|row| row.reason.clone())
         };
-        let pick = current
-            .filter(|pick| {
-                !off && current_format(pick) && (pick.made..pick.valid_until).contains(&at)
-            })
+        let pick = record
+            .and_then(|row| row.pick.as_ref())
+            .filter(|pick| !off && (pick.made..pick.valid_until).contains(&at))
             .map_or(Value::Null, summary);
         Self { pick, reason }
     }
@@ -175,13 +169,12 @@ mod tests {
             valid_until,
             wish: "WISH-WRITER".into(),
             card: json!({
-                "run_kind":"native-codex", "writer_cap":1, "batch_reason":"no-related-ready-item",
-                "item_keys":["demo:AAA-1"],
+                "run_kind":"native-codex", "writer_cap":1,
                 "batch_steps":{"base":"base commit","repo":"demo/project",
                     "origin":"https://example.invalid/demo/project",
                     "origin_urls":{"fetch":["https://example.invalid/demo/project"],
                                    "push":["https://example.invalid/demo/project"]},
-                    "writer_cap":1,"trial_format":super::super::TRIAL_FORMAT},
+                    "writer_cap":1,"ci_class_command":"ci provider","train_join_command":"landing provider"},
             }),
             brief: "writer brief".into(),
         }
@@ -230,7 +223,7 @@ mod tests {
         let path = state.path().join(WAITING);
         let original: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         let variants = mutations(&original);
-        assert_eq!(variants.len(), 25);
+        assert_eq!(variants.len(), 24);
         for changed in variants {
             fs::write(&path, changed.to_string()).unwrap();
             assert_eq!(
@@ -267,7 +260,7 @@ mod tests {
         assert_ne!(next["id"], first["id"]);
         let change = |id, made, expires| {
             let mut candidate = pick(id, made, expires);
-            candidate.card["batch_steps"]["origin"] = json!("git@example.invalid:demo/project");
+            candidate.card["batch_steps"]["train_join_command"] = json!("new landing provider");
             candidate
         };
         let changed = publish_at(3701, 2, Ok(change)).pick;

@@ -1,11 +1,13 @@
-//! Seal an eligible singleton from the ordinary dry decision.
+//! Select one item from the ordinary dry decision and seal its dispatch inputs.
 
 use super::{
     deadline::work_deadline, launch_text, live::Setting, selection::Prerequisites, Env, Policy,
     Transport,
 };
+use crate::spec::prerequisite_git::{Inventory, Source};
 use chrono::{DateTime, Utc};
 use pg_worker_core::{
+    env_check::can_execute,
     lane_repo::{self, RemoteUrls, RepoId},
     run::{
         chain_record_pick::{Item, Pick, Spec},
@@ -18,13 +20,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) mod checks;
 mod spec;
 mod store;
 pub(super) use store::waiting;
-
-const SINGLETON_REASON: &str = "no-related-ready-item";
-const TRIAL_FORMAT: u64 = 1;
 
 /// The ordinary tick, as already evaluated by Keeper, policy, and local admission.
 pub(super) struct Tick<'a> {
@@ -54,11 +52,10 @@ pub(super) fn observe(
     decision["waiting_pick"] = Value::Null;
     let reason =
         pg_worker_core::redact::redact(decision["reason"].as_str().unwrap_or("trial_no_selection"));
-    let mut skipped = Vec::new();
     let selection = match tick {
         _ if pg_worker_core::host_launch::feeder_off(home) => Err("kill_switch"),
         Some(tick) if decision["error"] != true && decision["decision"] == "would_spawn" => {
-            first_pick(tick, decision, &mut skipped)
+            select(tick, &decision["would_start"][0], &decision["host"])
         }
         _ => Err(reason.as_str()),
     };
@@ -69,9 +66,6 @@ pub(super) fn observe(
         selection.map(|draft| move |id, made, until| draft.pick(id, made, until)),
         || Setting::require_trial(home).map(|()| pg_worker_core::host_launch::feeder_off(home)),
     );
-    if !skipped.is_empty() {
-        decision["trial_skipped"] = json!(skipped);
-    }
     match publish {
         Ok(waiting) => waiting.show(decision),
         Err(reason) => decision["pick_state_error"] = json!(reason),
@@ -80,7 +74,10 @@ pub(super) fn observe(
 
 struct Draft<'a> {
     reviews: &'a Path,
-    admitted_card: &'a Value,
+    repo: &'a Path,
+    policy: &'a Policy,
+    host: &'a str,
+    cap: u64,
     item: Item,
     task: super::Task,
     wish: String,
@@ -88,6 +85,8 @@ struct Draft<'a> {
     rules: String,
     repository: RepoId,
     addresses: RemoteUrls,
+    ci: &'a str,
+    landing: &'a str,
 }
 
 impl Draft<'_> {
@@ -96,18 +95,22 @@ impl Draft<'_> {
         let directory = self.reviews.join(format!("status-{id}"));
         let status = directory.join("status.txt");
         let items = std::slice::from_ref(&self.task);
-        let mut card = self.admitted_card.clone();
-        card["review_dir"] = json!(directory);
-        card["writer_status_path"] = json!(status);
-        card["writer_cap"] = json!(1);
+        let mut card = launch_text::batch_card(
+            items,
+            &self.repo.to_string_lossy(),
+            &self.reviews.to_string_lossy(),
+            &status.to_string_lossy(),
+            self.policy,
+            self.host,
+        );
+        card["writer_cap"] = json!(self.cap);
         card["item_keys"] = json!([self.item.key]);
-        card["batch_reason"] = json!(SINGLETON_REASON);
         card["batch_id"] = json!(id);
         card["base_ref"] = json!("refs/heads/main");
         card["batch_steps"] = json!({
             "base":self.spec.commit, "batch_key":id, "repo":self.repository.path,
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
-            "writer_cap":card["writer_cap"], "trial_format":TRIAL_FORMAT,
+            "writer_cap":card["writer_cap"], "ci_class_command":self.ci, "train_join_command":self.landing,
         });
         let trailer = launch_text::native_trailer(&card);
         let rules = self.rules.replace("{{writer_trailer}}", &trailer);
@@ -132,100 +135,63 @@ impl Draft<'_> {
     }
 }
 
-/// Bound all proposal validation by one read window and the ordinary tick deadline.
-fn selection_deadline() -> Instant {
-    let cap = Instant::now() + Duration::from_secs(5);
-    work_deadline().map_or(cap, |end| end.min(cap))
-}
-
-/// Take the first eligible proposal, retaining the reasons earlier proposals were held.
-fn first_pick<'a>(
-    tick: &Tick<'a>,
-    decision: &'a Value,
-    skipped: &mut Vec<Value>,
-) -> Result<Draft<'a>, &'static str> {
-    checks::writer_room(decision)?;
-    let end = selection_deadline();
-    let inventory = Prerequisites::read(tick.snapshot).map_err(|_| "item_changed")?;
-    let mut first_hold = None;
-    for proposal in decision["would_start"].as_array().into_iter().flatten() {
-        if Instant::now() >= end {
-            return Err("tick_budget");
-        }
-        match select(tick, &inventory, proposal, end) {
-            Ok(draft) => return Ok(draft),
-            Err(reason) => {
-                first_hold.get_or_insert(reason);
-                skipped.push(json!({"item_keys":proposal["item_keys"],"reason":reason}));
-            }
-        }
-    }
-    Err(first_hold.unwrap_or("trial_no_selection"))
-}
-
-/// Bind the immutable inputs of one complete ordinary native proposal.
+/// Select the seed of the first ordinary native proposal and resolve its immutable inputs.
 fn select<'a>(
     tick: &Tick<'a>,
-    inventory: &Prerequisites<'_>,
     proposal: &'a Value,
-    end: Instant,
+    host: &'a Value,
 ) -> Result<Draft<'a>, &'static str> {
     let card = &proposal["card"];
-    if card["run_kind"] != super::WRITER_LEG
-        || card["writer_cap"].as_u64().is_none_or(|cap| cap == 0)
-        || card["estimate_tokens"] != tick.policy.estimate_tokens
-        || card["repo"].as_str() != tick.repo.to_str()
-        || card["model"].as_str().is_none()
-        || card["effort"].as_str().is_none()
-    {
+    if card["run_kind"] != super::WRITER_LEG {
         return Err("trial_pick_ineligible");
     }
-    let Some([key]) = proposal["item_keys"].as_array().map(Vec::as_slice) else {
-        return Err("trial_roster_not_singleton");
-    };
-    if proposal["item_key"] != *key
-        || card["item_key"] != *key
-        || card
-            .get("item_keys")
-            .is_some_and(|keys| keys != &proposal["item_keys"])
-        || card.get("batch_exception").is_some()
-        || card
-            .get("batch_reason")
-            .is_some_and(|reason| reason != SINGLETON_REASON)
-    {
-        return Err("trial_roster_not_singleton");
-    }
-    let key = key
-        .as_str()
-        .filter(|key| valid_item_key(key))
-        .ok_or("item_changed")?;
-    let (row, item) = pin_item(inventory, key)?;
+    let cap = card["writer_cap"]
+        .as_u64()
+        .filter(|&cap| cap > 0)
+        .ok_or("trial_pick_ineligible")?;
     let reviews = card["review_dir"]
         .as_str()
         .map(Path::new)
         .and_then(Path::parent)
         .ok_or("trial_pick_ineligible")?;
+    let key = proposal["item_key"]
+        .as_str()
+        .filter(|key| valid_item_key(key))
+        .ok_or("item_changed")?;
     let ready = tick.ready["items"]
         .as_array()
         .ok_or("item_changed")?
         .iter()
         .find(|row| row["key"] == key)
         .ok_or("item_changed")?;
-    if ready["updated_at"] != item.revision || ready["epoch"] != item.epoch {
-        return Err("item_changed");
-    }
-    let wish = wish(inventory, row).ok_or("pick_wish_missing")?;
+    let inventory = Prerequisites::read(tick.snapshot).map_err(|_| "item_changed")?;
+    let row = inventory.member(key).ok_or("item_changed")?;
+    let item = pin_item(&inventory, row, ready)?;
+    let wish = wish(&inventory, row).ok_or("pick_wish_missing")?;
     let mut task = super::decode_task(row).map_err(|_| "item_changed")?;
     let admitted = super::decode_task(ready).map_err(|_| "item_changed")?;
     task.files = admitted.files.clone();
     if super::brief(&task, "") != super::brief(&admitted, "")
         || row["review_tier"] != ready["review_tier"]
-        || card["files"] != json!(admitted.files)
     {
         return Err("item_changed");
     }
-    let (tree, spec) = spec::for_item(tick, row, &task.files, end)?;
-    checks::related_ready(tick, inventory, &task, &item, end)?;
+    let provider = |name| {
+        tick.env
+            .get(name)
+            .filter(|command| {
+                let path = Path::new(command);
+                path.is_absolute()
+                    && can_execute(path)
+                    && pg_worker_core::redact::redact(command) == **command
+            })
+            .map(String::as_str)
+            .ok_or("pick_batch_provider_unavailable")
+    };
+    let ci = provider("PLANGRAPH_BATCH_CI_CLASS_COMMAND")?;
+    let landing = provider("PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND")?;
+    let cap_at = Instant::now() + Duration::from_secs(5);
+    let end = work_deadline().map_or(cap_at, |end| end.min(cap_at));
     let (repository, addresses) =
         lane_repo::checked_destination_before(tick.repo, "origin", Some(end), validate_origin)
             .map_err(|reason| match reason.as_str() {
@@ -242,6 +208,26 @@ fn select<'a>(
         tick.env.get("GH_HOST").map(String::as_str),
     )
     .map_err(|_| "pick_repository_ineligible")?;
+    let key_query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
+    let keeper_card = tick
+        .keeper
+        .call_before(
+            &format!("show?fmt=json&pick_card=1&key={key_query}"),
+            None,
+            Some(end),
+        )
+        .map_err(|_| "item_risk_unreadable")?;
+    let risk_tags = keeper_card["risk_tags"]
+        .as_array()
+        .filter(|_| keeper_card["key"] == key)
+        .ok_or("item_risk_unreadable")?;
+    let source = Source {
+        repo: tick.repo.into(),
+        reference: "refs/remotes/origin/main".into(),
+    };
+    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
+    let tree = Inventory::read(tick.repo, &commit, end).map_err(|_| "spec_not_on_main")?;
+    let spec = spec::pin(tick.repo, &tree, commit, row, &task.files, risk_tags)?;
     let rules = if tick.rules.is_absolute() {
         tick.rules
             .strip_prefix(tick.repo)
@@ -256,12 +242,12 @@ fn select<'a>(
         return Err("house_rules_not_on_main");
     }
     let rules = tree.file(rules).map_err(|_| "house_rules_not_on_main")?;
-    if Instant::now() >= end {
-        return Err("tick_budget");
-    }
     Ok(Draft {
         reviews,
-        admitted_card: card,
+        repo: tick.repo,
+        policy: tick.policy,
+        host: host.as_str().ok_or("trial_pick_ineligible")?,
+        cap,
         item,
         task,
         wish,
@@ -269,15 +255,17 @@ fn select<'a>(
         rules,
         repository,
         addresses,
+        ci,
+        landing,
     })
 }
 
-/// Check the named item in the snapshot even if Keeper omitted it from the ready list.
-fn pin_item<'a>(
-    inventory: &Prerequisites<'a>,
-    key: &str,
-) -> Result<(&'a Value, Item), &'static str> {
-    let row = inventory.member(key).ok_or("item_changed")?;
+/// Require the authoritative open item and matching ready revision.
+fn pin_item(
+    snapshot: &Prerequisites<'_>,
+    row: &Value,
+    ready: &Value,
+) -> Result<Item, &'static str> {
     if matches!(
         row["state"].as_str(),
         Some("claimed" | "running" | "in_review")
@@ -290,25 +278,25 @@ fn pin_item<'a>(
     if row["operator"] == true
         || row["operator"] == 1
         || row["waits_on_operator"] == true
-        || !inventory.parked(row).is_empty()
+        || !snapshot.parked(row).is_empty()
     {
         return Err("waits_for_owner");
-    }
-    if !matches!(row["state"].as_str(), Some("open" | "ready")) {
-        return Err("item_changed");
     }
     let revision = row["updated_at"]
         .as_str()
         .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
         .ok_or("item_changed")?;
-    Ok((
-        row,
-        Item {
-            key: key.into(),
-            epoch: row["epoch"].as_u64().ok_or("item_changed")?,
-            revision: revision.into(),
-        },
-    ))
+    if !matches!(row["state"].as_str(), Some("open" | "ready"))
+        || ready["updated_at"] != revision
+        || ready["epoch"] != row["epoch"]
+    {
+        return Err("item_changed");
+    }
+    Ok(Item {
+        key: row["key"].as_str().ok_or("item_changed")?.into(),
+        epoch: row["epoch"].as_u64().ok_or("item_changed")?,
+        revision: revision.into(),
+    })
 }
 
 /// Resolve the explicit link through the Keeper's owner-wish register.
@@ -334,7 +322,7 @@ fn wish(inventory: &Prerequisites<'_>, row: &Value) -> Option<String> {
     (refs.iter().any(|entry| entry == &key) && inventory.member(&key).is_some()).then_some(key)
 }
 
-/// Permit Git's conventional SSH user while refusing credentials in every effective address.
+/// Refuse login data before accepting any effective fetch or push address.
 fn validate_origin(address: &str) -> Result<(), &'static str> {
     if address.chars().any(char::is_control) {
         return Err("pick_origin_address_invalid");
@@ -349,37 +337,22 @@ fn validate_origin(address: &str) -> Result<(), &'static str> {
     }
     if let Some((_, rest)) = address.split_once("://") {
         let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
-        let authority = rest.split('/').next().unwrap_or_default();
-        let authority = if url.scheme() == "ssh" && url.username() == "git" {
-            authority.strip_prefix("git@").unwrap_or(authority)
-        } else {
-            authority
-        };
-        if authority.contains('@')
+        if rest
+            .split('/')
+            .next()
+            .is_some_and(|authority| authority.contains('@'))
+            || !url.username().is_empty()
             || url.password().is_some()
             || url.query().is_some()
             || url.fragment().is_some()
         {
             return Err("touches_secrets");
         }
-        if !matches!(url.scheme(), "https" | "http" | "ssh" | "git" | "file") {
-            return Err("pick_origin_address_invalid");
-        }
-    } else if let Some((authority, path)) = address
+    } else if address
         .split_once(':')
-        .filter(|(authority, _)| !authority.contains(['/', '\\']))
+        .is_some_and(|(authority, _)| !authority.contains(['/', '\\']) && authority.contains('@'))
     {
-        if authority
-            .strip_prefix("git@")
-            .unwrap_or(authority)
-            .contains('@')
-            || path.contains(['?', '#'])
-        {
-            return Err("touches_secrets");
-        }
-        if path.starts_with(':') {
-            return Err("pick_origin_address_invalid");
-        }
+        return Err("touches_secrets");
     }
     Ok(())
 }

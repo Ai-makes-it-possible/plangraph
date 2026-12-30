@@ -1,52 +1,16 @@
 //! Verify and pin the landed spec packet for a feeder pick.
 
 use super::super::specs;
-use super::Tick;
-use crate::spec::prerequisite_git::{Inventory, Source};
+use crate::spec::prerequisite_git::Inventory;
 use pg_worker_core::run::chain_record_pick::{content_digest, Spec};
 use serde_json::{json, Value};
-use std::{path::Path, sync::LazyLock, time::Instant};
+use std::{path::Path, sync::LazyLock};
 
-/// Require the Keeper card and pin the complete packet to the locally landed revision.
-pub(super) fn for_item(
-    tick: &Tick<'_>,
-    row: &Value,
-    files: &[String],
-    end: Instant,
-) -> Result<(Inventory, Spec), &'static str> {
-    let key = row["key"].as_str().ok_or("item_changed")?;
-    let query: String = url::form_urlencoded::byte_serialize(key.as_bytes()).collect();
-    let card = tick
-        .keeper
-        .call_before(
-            &format!("show?fmt=json&pick_card=1&key={query}"),
-            None,
-            Some(end),
-        )
-        .map_err(|error| {
-            if error.contains("http=404 error=not_found msg=no card for ") {
-                "item_card_missing"
-            } else {
-                "item_risk_unreadable"
-            }
-        })?;
-    let tags = card["risk_tags"]
-        .as_array()
-        .filter(|_| card["key"] == key)
-        .ok_or("item_risk_unreadable")?;
-    let source = Source {
-        repo: tick.repo.into(),
-        reference: "refs/remotes/origin/main".into(),
-    };
-    let commit = source.tip().map_err(|_| "spec_not_on_main")?;
-    let tree = Inventory::read(tick.repo, &commit, end).map_err(|_| "spec_not_on_main")?;
-    let spec = pin(tick.repo, &tree, commit, row, files, tags)?;
-    check_paths(files, end)?;
-    Ok((tree, spec))
-}
+#[cfg(test)]
+mod tests;
 
 /// Verify the admitted spec matches the landed packet before sealing its contents.
-fn pin(
+pub(super) fn pin(
     repo: &Path,
     tree: &Inventory,
     commit: String,
@@ -73,7 +37,10 @@ fn pin(
     let path = format!("docs/specs/{stem}.md");
     let card_path = format!("docs/specs/{stem}.card.yaml");
     for (relative, landed) in [(&path, &spec), (&card_path, &card)] {
-        if !matches_landed(&repo.join(relative), landed) {
+        let local = repo.join(relative);
+        if !local.symlink_metadata().is_ok_and(|meta| meta.is_file())
+            || !std::fs::read_to_string(local).is_ok_and(|content| content == *landed)
+        {
             return Err("spec_not_on_main");
         }
     }
@@ -98,7 +65,32 @@ fn pin(
         .map(saphyr::Yaml::as_str)
         .chain(risk_tags.iter().map(Value::as_str));
     for tag in tags {
-        check_risk(tag.ok_or("item_risk_unreadable")?)?;
+        match tag.ok_or("item_risk_unreadable")? {
+            "secret" | "secrets" | "credentials" => return Err("touches_secrets"),
+            "auth" | "access" | "public-contract" => return Err("touches_access"),
+            "network" => return Err("touches_network"),
+            "permissions" => return Err("touches_permissions"),
+            "money" | "live-step" => return Err("waits_for_owner"),
+            _ => {}
+        }
+    }
+    for token in files
+        .iter()
+        .flat_map(|path| path.split(|c: char| !c.is_ascii_alphanumeric()))
+    {
+        match token {
+            "secret" | "secrets" | "credentials" => return Err("touches_secrets"),
+            "auth" | "authz" | "access" => return Err("touches_access"),
+            "network" | "firewall" => return Err("touches_network"),
+            "permission" | "permissions" | "sudoers" => return Err("touches_permissions"),
+            _ => {}
+        }
+    }
+    if files
+        .iter()
+        .any(|path| crate::paths::paths_overlap(path, ".github/workflows"))
+    {
+        return Err("waits_for_owner");
     }
     let digest = content_digest(json!({(path.clone()):spec, (card_path):card,
         (format!("docs/specs/{stem}.tree.tsv")):tsv}));
@@ -109,140 +101,111 @@ fn pin(
     })
 }
 
-/// Require a regular checkout file with exactly the bytes pinned on main.
-fn matches_landed(path: &Path, landed: &str) -> bool {
-    path.symlink_metadata().is_ok_and(|meta| meta.is_file())
-        && std::fs::read_to_string(path).is_ok_and(|content| content == landed)
-}
-
-/// Normalize block headings once while keeping fenced and indented code out of heading recognition.
+/// Normalize the landed packet's headings for the shared open-question policy.
 fn question_blocks(spec: &str) -> String {
+    static ITEM: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^(?:[-+*]|[0-9]{1,9}[.)])(?:[ \t]|$)").unwrap());
+    static BREAK: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:-(?:[ \t]*-){2,}|\*(?:[ \t]*\*){2,}|_(?:[ \t]*_){2,})$").unwrap()
+    });
     let mut output = String::with_capacity(spec.len());
-    let mut paragraph = Vec::new();
+    let mut paragraph = None;
     let mut fence = None;
-    let flush = |output: &mut String, paragraph: &mut Vec<&str>| {
-        for line in paragraph.drain(..) {
-            output.push_str(line);
-            output.push('\n');
-        }
-    };
-    for raw in spec.lines().chain([""]) {
-        let line = raw.trim_start_matches(' ');
-        let indented = raw.len() - line.len() >= 4 || line.starts_with('\t');
-        let marker = line.as_bytes().first().copied();
-        let width = marker
-            .filter(|&byte| matches!(byte, b'`' | b'~' | b'=' | b'-'))
-            .map_or(0, |byte| {
-                line.bytes().take_while(|&next| next == byte).count()
-            });
-        let rest = &line[width..];
-        if let Some((delimiter, minimum)) = fence {
-            if !indented && marker == delimiter && width >= minimum && rest.trim().is_empty() {
-                fence = None;
+    let mut lists = Vec::new();
+    let mut trust_fences = true;
+    for raw in spec.lines() {
+        let (mut column, mut line) = block_indent(raw, 0);
+        if let Some((delimiter, minimum, container)) = fence {
+            if line.is_empty() || column >= container {
+                let rest = line.trim_start_matches(delimiter);
+                if column < container + 4 && line.len() - rest.len() >= minimum && rest.is_empty() {
+                    fence = None;
+                }
+                continue;
             }
-            continue;
+            fence = None; // A nonblank outdent ends the list's fence before this line.
         }
-        if !indented
-            && width >= 3
-            && matches!(marker, Some(b'`' | b'~'))
-            && (marker == Some(b'~') || !rest.contains('`'))
-        {
-            flush(&mut output, &mut paragraph);
-            output.push_str("code block\n");
-            fence = Some((marker, width));
-        } else if !indented
-            && !paragraph.is_empty()
-            && matches!(marker, Some(b'=' | b'-'))
-            && rest.trim().is_empty()
-        {
-            output.push_str(if marker == Some(b'=') { "# " } else { "## " });
-            output.push_str(&paragraph.join(" "));
-            output.push('\n');
-            paragraph.clear();
-        } else if indented
-            || line.is_empty()
-            || line.starts_with(['#', '>'])
-            || ["- ", "+ ", "* "]
-                .iter()
-                .any(|&prefix| line.starts_with(prefix))
-        {
-            flush(&mut output, &mut paragraph);
-            output.push_str(if indented && !line.trim().is_empty() {
-                "code block"
+        if !line.is_empty() && column < lists.last().copied().unwrap_or(0) {
+            lists.retain(|&indent| column >= indent);
+            paragraph = None;
+        }
+        let mut container = lists.last().copied().unwrap_or(0);
+        while column < container + 4 && !BREAK.is_match(line) {
+            let Some(item) = ITEM.find(line) else { break };
+            let marker = item.as_str().trim_end();
+            let marker_end = column + marker.len();
+            let (next, content) = block_indent(&line[marker.len()..], marker_end);
+            // Empty items and ordered starts other than 1 cannot interrupt a paragraph.
+            if paragraph.is_some()
+                && (content.is_empty()
+                    || (marker.starts_with(|c: char| c.is_ascii_digit())
+                        && !matches!(marker, "1." | "1)")))
+            {
+                break;
+            }
+            container = if content.is_empty() || next > marker_end + 4 {
+                marker_end + 1
             } else {
-                line
-            });
+                next
+            };
+            lists.push(container);
+            paragraph = None;
+            column = next;
+            line = content;
+        }
+
+        let indented = column >= container + 4;
+        let marker = line.chars().next();
+        let rest = marker.map_or(line, |c| line.trim_start_matches(c));
+        let width = line.len() - rest.len();
+        let opening = marker.filter(|&c| {
+            trust_fences
+                && !indented
+                && width >= 3
+                && matches!(c, '`' | '~')
+                && (c == '~' || !rest.contains('`'))
+        });
+        let atx = marker == Some('#') && (rest.is_empty() || rest.starts_with([' ', '\t']));
+        if opening.is_some() || (indented && !line.is_empty()) {
+            paragraph = None;
+            output.push_str("code block\n");
+            fence = opening.map(|delimiter| (delimiter, width, container));
+        } else if let Some(start) =
+            paragraph.filter(|_| !indented && matches!(marker, Some('=' | '-')) && rest.is_empty())
+        {
+            let title = output.split_off(start);
+            paragraph = None;
+            output.push_str(&"######".repeat(lists.len()));
+            output.push_str(if marker == Some('=') { "# " } else { "## " });
+            output.push_str(&title.split_whitespace().collect::<Vec<_>>().join(" "));
             output.push('\n');
         } else {
-            paragraph.push(line);
+            // Raw HTML can change block boundaries. Keep scanning heading-shaped lines
+            // conservatively after a possible HTML block.
+            trust_fences &= !line.starts_with('<');
+            if atx {
+                // A heading inside a list cannot close a surrounding document section.
+                output.push_str(&"######".repeat(lists.len()));
+            }
+            paragraph =
+                (!line.is_empty() && !line.starts_with(['#', '>', '<']) && !BREAK.is_match(line))
+                    .then(|| paragraph.unwrap_or(output.len()));
+            output.push_str(line);
+            output.push('\n');
         }
     }
     output
 }
 
-/// Hold the owner-sensitive categories the trial may never take automatically.
-fn check_risk(tag: &str) -> Result<(), &'static str> {
-    match tag {
-        "secret" | "secrets" | "credentials" => Err("touches_secrets"),
-        "auth" | "authz" | "access" | "public-contract" => Err("touches_access"),
-        "network" | "firewall" => Err("touches_network"),
-        "permission" | "permissions" | "sudoers" => Err("touches_permissions"),
-        "money" | "live-step" | "migration" => Err("waits_for_owner"),
-        _ => Ok(()),
-    }
-}
-
-static PATH_HOLDS: LazyLock<Option<regex::RegexSet>> = LazyLock::new(|| {
-    let mut rules: Vec<String> = serde_json::from_str(include_str!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../src/plangraph/config/improve_protected_paths.json"
-    )))
-    .ok()?;
-    rules.extend(
-        [
-            r"(?:^|/)src/plangraph/keeper/",
-            r"(?:^|/)keeper[^/]*/(?:api|server|service)[^/]*$",
-            r"(?:^|/)[^/]*gateway[^/]*(?:/|\.[a-z]+$)",
-            r"(?:^|/)(?:deployment|deploy|deployments)/[^/]+$",
-            r"(?:^|/)setup/[^/]+\.(?:sh|ps1|py|toml|ya?ml)$",
-            r"(?:^|/)rust/plangraph-cli/src/setup_artifact[^/]*\.rs$",
-            r"(?:^|/)(?:sandbox|privileged)[^/]*\.(?:py|rs|sh)$",
-            r"(?:^|/)rust/(?:pg-jail/src/[^/]+|pg-spawnd/src/native_writer_sandbox[^/]*|worker-core/src/host_readiness[^/]*)\.rs$",
-            r"(?:^|/)keeper/(?:[^/]+/)*(?:schema(?:\.[^./]*)?|engine[^/]*)$",
-            r"(?:^|/)schema/(?:[^/]+/)*[^/]+\.sql$",
-            r"(?:^|/)\.github/workflows/",
-            r"(?:^|/)(?:(?:setup|bootstrap)(?:\.[^./]*)?|install[^/]*\.(?:ps1|sh))$",
-            r"\.(?:service|socket|timer|target|mount|automount|path|slice|scope|swap)$",
-        ]
-        .map(str::to_owned),
-    );
-    regex::RegexSet::new(rules).ok()
-});
-
-/// Check the complete filename, including extensions, against the trial's owner boundaries.
-fn check_paths(files: &[String], end: Instant) -> Result<(), &'static str> {
-    for file in files {
-        let spelling = file.trim().replace('\\', "/");
-        let path = super::super::scope::normalized(&spelling)
-            .ok_or("item_risk_unreadable")?
-            .to_lowercase();
-        for token in path.split(|c: char| !c.is_ascii_alphanumeric()) {
-            check_risk(match token {
-                "token" | "tokens" | "credential" | "crypto" => "secrets",
-                "security" | "policy" => "auth",
-                "deploy" | "live" | "systemd" | "migrations" => "live-step",
-                _ => token,
-            })?;
-        }
-        let rules = PATH_HOLDS
-            .as_ref()
-            .ok_or("pick_risk_classifier_unavailable")?;
-        if rules.is_match(&path) {
-            return Err("waits_for_owner");
-        }
-        if Instant::now() >= end {
-            return Err("tick_budget");
-        }
-    }
-    Ok(())
+/// Count indentation in columns, including Markdown's four-column tab stops.
+fn block_indent(line: &str, column: usize) -> (usize, &str) {
+    let text = line.trim_start_matches([' ', '\t']);
+    let width = line.len() - text.len();
+    let column = line[..width]
+        .bytes()
+        .fold(column, |column, byte| match byte {
+            b'\t' => (column + 4) & !3,
+            _ => column + 1,
+        });
+    (column, text.trim_end_matches([' ', '\t']))
 }

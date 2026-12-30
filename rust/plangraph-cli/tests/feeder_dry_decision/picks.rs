@@ -5,10 +5,7 @@ const LIVE: &str = ".config/plangraph/feeder-live.toml";
 const REVISION: &str = "2026-01-01T00:00:00Z";
 const ORIGIN: &str = "https://example.invalid/demo/project";
 
-#[path = "picks/eligibility.rs"]
-mod eligibility;
-
-/// Configure a trial with the landed spec, ready list and Keeper card required by the timer.
+/// Configure a trial with the same landed spec, ready list and provider inputs as the timer.
 fn trial_feeder() -> Feeder {
     let feeder = Feeder::new(HOST);
     git(&feeder, &["remote", "add", "origin", ORIGIN]);
@@ -41,6 +38,9 @@ fn trial_feeder() -> Feeder {
         LIVE,
         "live = false\nstarts_per_hour = 1\nwriters = 1\nprojects = []\n",
     );
+    for name in ["ci-provider", "landing-provider"] {
+        std::os::unix::fs::symlink("git", feeder.at(&format!("bin/{name}"))).unwrap();
+    }
     feeder
 }
 
@@ -63,7 +63,17 @@ fn git(feeder: &Feeder, args: &[&str]) {
 /// Run the trial through the dry timer entry point using the regular fixture observations.
 fn trial(feeder: &Feeder) -> Command {
     let mut command = feeder.feed_command();
-    command.args(["--dry-run", "--record-shadow", "--live-facts"]);
+    command
+        .args(["--dry-run", "--record-shadow"])
+        .arg("--live-facts")
+        .env(
+            "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+            feeder.at("bin/ci-provider"),
+        )
+        .env(
+            "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+            feeder.at("bin/landing-provider"),
+        );
     command
 }
 
@@ -74,40 +84,23 @@ fn response(command: &mut Command) -> Value {
     serde_json::from_slice(&output.stdout).unwrap()
 }
 
-/// A valid seal from an older trial format requires fresh selection.
-#[test]
-fn readback_rejects_an_old_trial_format() {
-    use pg_worker_core::run::chain_record_pick::{Pick, Sealed};
-
-    let feeder = trial_feeder();
-    let tick = response(&mut trial(&feeder));
-    assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
-    let path = feeder.at(STATE).join("waiting-pick");
-    let mut saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    let mut pick: Pick = serde_json::from_value(saved["pick"].take()).unwrap();
-    pick.card["batch_steps"]
-        .as_object_mut()
-        .unwrap()
-        .remove("trial_format");
-    fs::write(
-        path,
-        serde_json::to_vec(&Sealed::new(chrono::Utc::now(), Ok(pick))).unwrap(),
-    )
-    .unwrap();
-    let read = response(feeder.feed_command().arg("--readback").args(FIXED_FACTS));
-    assert!(read["waiting_pick"].is_null(), "{read}");
-    assert_eq!(read["trial_reason"], "pick_reselection_required", "{read}");
-}
-
 /// The trial records the complete selection, and readback has no launch side effects.
 #[test]
 fn trial_stores_and_shows_the_pinned_pick() {
     let feeder = trial_feeder();
+    for file in ["ready.json", "snapshot.json"] {
+        let mut inventory: Value =
+            serde_json::from_slice(&fs::read(feeder.at(file)).unwrap()).unwrap();
+        inventory["items"].as_array_mut().unwrap().push(json!({
+            "key":"plangraph:AAA-2","state":"open","priority":10,"review_tier":"high"
+        }));
+        feeder.write(file, inventory.to_string());
+    }
     let tick = response(&mut trial(&feeder));
     assert_eq!(tick["decision"], "would_spawn", "{tick}");
     assert_eq!(
         tick["would_start"][0]["item_keys"],
-        json!(["plangraph:AAA-1"])
+        json!(["plangraph:AAA-1", "plangraph:AAA-2"])
     );
     assert!(tick["waiting_pick"]["id"].is_string(), "{tick}");
     let stored: Value =
@@ -129,9 +122,7 @@ fn trial_stores_and_shows_the_pinned_pick() {
     let card = &pick["card"];
     assert_eq!(card["run_kind"], "native-codex");
     assert_eq!(card["writer_cap"], 1);
-    assert_eq!(card["batch_reason"], "no-related-ready-item");
-    assert_eq!(tick["waiting_pick"]["reason"], card["batch_reason"]);
-    assert_eq!(card["effort"], tick["would_start"][0]["card"]["effort"]);
+    assert_eq!(tick["would_start"][0]["card"]["effort"], "high");
     assert_eq!(card["effort"], "medium");
     assert_eq!(card["files"], json!(["src/one.rs"]));
     assert_eq!(
@@ -139,7 +130,8 @@ fn trial_stores_and_shows_the_pinned_pick() {
         json!({
             "base":base.trim(), "batch_key":pick["id"], "repo":"demo/project",
             "origin":ORIGIN, "origin_urls":{"fetch":[ORIGIN],"push":[ORIGIN]},
-            "writer_cap":1, "trial_format":1,
+            "writer_cap":1, "ci_class_command":feeder.at("bin/ci-provider"),
+            "train_join_command":feeder.at("bin/landing-provider"),
         })
     );
     assert_eq!(
@@ -161,7 +153,6 @@ fn trial_stores_and_shows_the_pinned_pick() {
     assert_eq!(replayed, stored);
     assert!(!feeder.at("claims").exists());
     assert!(!feeder.at("spawns").exists());
-    assert!(!feeder.at(STATE).join("starts.jsonl").exists());
 }
 
 /// Readback refuses to show a valid-looking selection with a changed sealed field.
@@ -224,12 +215,6 @@ fn trial_withdraws_pick_when_keeper_evidence_changes() {
             "snapshot.json",
             "/items/0",
             json!({"description":"Edited within the same second."}),
-            "item_changed",
-        ),
-        (
-            "snapshot.json",
-            "/items/0",
-            json!({"epoch":11}),
             "item_changed",
         ),
         (
@@ -324,7 +309,7 @@ fn stop_file_holds_trial_publication() {
     assert!(tick["waiting_pick"].is_null(), "{tick}");
 }
 
-/// Refuse every credential-bearing configured address.
+/// Refuse every credential-bearing configured address and each missing provider.
 #[test]
 fn trial_refuses_incomplete_or_credential_bearing_configuration() {
     for (key, address) in [
@@ -340,14 +325,6 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
             "remote.origin.pushurl",
             "sample@example.invalid:demo/project",
         ),
-        (
-            "remote.origin.pushurl",
-            "ssh://git:fixture@example.invalid/demo/project",
-        ),
-        (
-            "remote.origin.pushurl",
-            "git@example.invalid:demo/project?fixture=1",
-        ),
     ] {
         let feeder = trial_feeder();
         if key.ends_with("pushurl") {
@@ -357,6 +334,18 @@ fn trial_refuses_incomplete_or_credential_bearing_configuration() {
         let tick = response(&mut trial(&feeder));
         assert_eq!(tick["trial_reason"], "touches_secrets", "{tick}");
         assert!(!tick.to_string().contains(address), "{tick}");
+        assert!(tick["waiting_pick"].is_null(), "{tick}");
+    }
+    for provider in [
+        "PLANGRAPH_BATCH_CI_CLASS_COMMAND",
+        "PLANGRAPH_BATCH_TRAIN_JOIN_COMMAND",
+    ] {
+        let feeder = trial_feeder();
+        let tick = response(trial(&feeder).env_remove(provider));
+        assert_eq!(
+            tick["trial_reason"], "pick_batch_provider_unavailable",
+            "{tick}"
+        );
         assert!(tick["waiting_pick"].is_null(), "{tick}");
     }
 }

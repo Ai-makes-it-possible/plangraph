@@ -1,1 +1,1 @@
-- Fix feeder trial selection to keep admitted single-item rosters, consider later eligible proposals, and validate landed scope and Git origin without legacy CI or train command pins.
+- Fix sealed feeder trial checks for open questions around Markdown lists and fences, and hold write scopes that overlap GitHub workflows.
