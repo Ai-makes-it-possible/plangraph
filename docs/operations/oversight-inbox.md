@@ -26,8 +26,11 @@ for the local inbox. Run `plangraph oversight collect` to refresh the
 overseer's remote snapshots without displaying the findings.
 WSL entries use the registered distribution and guest PATH for both collection
 and acknowledgement. A fresh report remains visible if its cache cannot be
-written. On a cache miss the acknowledgement command looks up the finding
-in the live inboxes.
+written. A newer revision from a live report by the registered emitter can
+supersede a stored finding. Cached and migrated copies remain visible when
+they are the only evidence, and a stored alarm stays visible without a newer
+verified revision. Collection reconciles fixed revisions before filtering
+them from display.
 
 The text inbox and resume digest show one open row for each combination of
 check ID, emitting host and signal key. The row totals the counts of its
@@ -48,8 +51,12 @@ item. Otherwise the incident role is `unavailable`. An acknowledgment leaves
 that ownership available to other open findings for the same cause.
 
 Use `plangraph oversight ack ID --item KEY` to link a finding to the item
-tracking its fix. This acknowledges the named finding on the emitting host
-when its collected copy is newer than a local copy. The actionable view
+tracking its fix. When IDs collide, use `--host HOST` with the emitting host
+label shown on the row. An acknowledgment for a remote finding succeeds
+after the registered emitter confirms the update. If the emitter is
+unreachable, the command reports a failure. Remote acknowledgment requires
+an emitter running the version that supports emitter-pinned acknowledgments.
+The actionable view
 continues to show any other unacknowledged findings for the cause. The full inbox retains
 the acknowledgment and continues to record whether the signal persists
 or recovers. `inbox --json` returns the individual finding records for

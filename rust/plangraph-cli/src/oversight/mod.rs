@@ -6,6 +6,7 @@ mod collect;
 mod config;
 mod finding;
 mod inbox;
+mod inbox_ack;
 mod inbox_view;
 mod outbox;
 mod probe;
@@ -18,6 +19,8 @@ mod writers;
 #[cfg(test)]
 mod collect_tests;
 #[cfg(test)]
+mod inbox_authority_tests;
+#[cfg(test)]
 mod inbox_tests;
 #[cfg(test)]
 mod probe_fake;
@@ -29,7 +32,8 @@ mod schedule_tests;
 use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
 use inbox::Store;
-use inbox_view::{acknowledge, inbox_text, InboxOwnership};
+use inbox_ack::acknowledge;
+use inbox_view::{inbox_text, InboxOwnership};
 use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
 use std::collections::BTreeMap;
@@ -48,7 +52,7 @@ pub(crate) use release::installed_live;
 pub(crate) use release::live_page_alarm;
 pub(crate) use release::{release_failure, release_recovered, release_reprobe, ReprobeObservation};
 
-const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
+const USAGE: &str = "usage: plangraph oversight run --due | run --check ID | inbox --role ROLE [--hosts all] [--json [--coverage]] [--open] [--actionable] | ack ID [--host HOST] --item KEY [--lesson LE] [--fix SHA] | collect | baseline --accept | handoff-check | writers";
 
 /// Runs the oversight command with the CLI's effective environment.
 pub fn run(home: &Path, env: &BTreeMap<String, String>, args: &[String]) -> i32 {
@@ -69,11 +73,7 @@ fn command(
 ) -> Result<(), String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let config_dir = crate::paths::config_from_env(home, env);
-    let host = ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
-        .into_iter()
-        .filter_map(|name| env.get(name))
-        .find(|host| config::valid_id(host))
-        .map_or("local", String::as_str);
+    let host = host_label(env);
     let Some((verb, args)) = args.split_first() else {
         return Err(USAGE.into());
     };
@@ -185,10 +185,15 @@ fn command(
         "writers" if args.is_empty() => writers::print(home, env)?,
         "ack" => {
             let (id, args) = args.split_first().ok_or(USAGE)?;
-            let flags = options(args, &["--item", "--lesson", "--fix", "--role"], &[])?;
+            let flags = options(
+                args,
+                &["--item", "--lesson", "--fix", "--role", "--host"],
+                &["--local-only"],
+            )?;
+            let local = collect::local_target(&config_dir, host);
             acknowledge(
                 &store,
-                (host, clock.now()),
+                (&local, clock.now()),
                 id,
                 &flags,
                 || collect::targets(&config_dir),
@@ -207,10 +212,16 @@ pub(crate) fn open_inbox(home: &Path, now: i64) -> Result<Vec<String>, String> {
     let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
-    let process = std::env::var(CHECKS_ENV)
-        .ok()
-        .map(|path| (CHECKS_ENV.into(), path));
-    open_inbox_with_env(home, now, &env_path, process)
+    let process: Vec<_> = [
+        CHECKS_ENV,
+        "XDG_CONFIG_HOME",
+        "PLANGRAPH_HOST_NAME",
+        "HOSTNAME",
+    ]
+    .into_iter()
+    .filter_map(|key| std::env::var(key).ok().map(|value| (key.into(), value)))
+    .collect();
+    open_inbox_with_env(home, now, &env_path, &process)
 }
 
 /// Keep the stored digest available even when its optional ownership registry cannot be read.
@@ -218,15 +229,17 @@ fn open_inbox_with_env(
     home: &Path,
     now: i64,
     env_path: &Path,
-    process: Option<(String, String)>,
+    process: &[(String, String)],
 ) -> Result<Vec<String>, String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let mut lines = vec![runner_line(&store, &SystemClock, "local", None)];
-    let config = crate::env::configured(env_path, process.clone())
-        .or_else(|_| crate::env::load_accepted_lines(env_path, process))
-        .and_then(|env| load_config(&env))
+    let env = crate::env::configured(env_path, process.iter().cloned())
+        .or_else(|_| crate::env::load_accepted_lines(env_path, process.iter().cloned()))
         .ok();
-    let ownership = InboxOwnership::new(config.as_ref(), &[], &[]);
+    let config = env.as_ref().and_then(|env| load_config(env).ok());
+    let config_dir = crate::paths::config_from_env(home, env.as_ref().unwrap_or(&BTreeMap::new()));
+    let local = collect::local_target(&config_dir, env.as_ref().map_or("local", host_label));
+    let ownership = InboxOwnership::new(config.as_ref(), &local, &[], &[]);
     let inbox = store.read()?;
     lines.extend(inbox_text(
         inbox.list("overseer", now),
@@ -236,6 +249,14 @@ fn open_inbox_with_env(
         false,
     ));
     Ok(lines)
+}
+
+fn host_label(env: &BTreeMap<String, String>) -> &str {
+    ["PLANGRAPH_HOST_NAME", "HOSTNAME"]
+        .into_iter()
+        .filter_map(|name| env.get(name))
+        .find(|host| config::valid_id(host))
+        .map_or("local", String::as_str)
 }
 
 /// File an advisory observation from a completed CI run in the overseer inbox.

@@ -3,9 +3,8 @@ use super::collect::{collect, Target};
 use super::config::{fixture_config, OWNER};
 use super::finding::{Finding, Severity, Signal, State};
 use super::inbox::{write_json, Inbox, Reading, Store, FLOOD_LIMIT};
-use super::inbox_view::{
-    acknowledge, inbox_rows, inbox_text, record_registry_owner, InboxOwnership,
-};
+use super::inbox_ack::acknowledge;
+use super::inbox_view::{inbox_rows, inbox_text, record_registry_owner, InboxOwnership};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -180,7 +179,7 @@ fn profile_drift_keeps_distinct_messages() {
     assert_ne!(findings[0].id, findings[1].id);
 }
 
-fn cause_finding(host: &str, key: &str, at: i64, count: u64, to: &[&str]) -> Finding {
+pub(super) fn cause_finding(host: &str, key: &str, at: i64, count: u64, to: &[&str]) -> Finding {
     let mut signal = Signal::new(key, Severity::Warn, "fixture cause");
     signal.window_count = Some(count);
     Finding::new(
@@ -193,7 +192,7 @@ fn cause_finding(host: &str, key: &str, at: i64, count: u64, to: &[&str]) -> Fin
     )
 }
 
-fn store_finding(root: &Path, row: &Finding) {
+pub(super) fn store_finding(root: &Path, row: &Finding) {
     for role in &row.to {
         let dir = root.join("inbox").join(role);
         let dir = match row.cleared_at {
@@ -223,8 +222,9 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         store_finding(&root, row);
     }
 
-    let lines = super::open_inbox_with_env(home.path(), 400, &home.path().join("absent.env"), None)
-        .unwrap();
+    let env_path = home.path().join("fixture.env");
+    fs::write(&env_path, "PLANGRAPH_HOST_NAME=fixture-a\n").unwrap();
+    let lines = super::open_inbox_with_env(home.path(), 400, &env_path, &[]).unwrap();
     assert_eq!(lines.len(), 4, "{lines:#?}");
     let line = lines.iter().find(|line| line.contains(&newest.id)).unwrap();
     assert_eq!(line.split_whitespace().nth(2), Some(newest.id.as_str()));
@@ -248,6 +248,12 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
 
     // The emitter has a newer revision of the displayed ID than the collector.
     let local = Store::new(&home.path().join("local"));
+    let local_host = Target {
+        id: "fixture-b".into(),
+        aliases: Vec::new(),
+        route: None,
+        wsl: None,
+    };
     for row in [&old, &older_copy, &other_key, &other_host] {
         store_finding(&local.root, row);
     }
@@ -291,7 +297,7 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
     let rows = inbox_rows(&inbox, &reports, "overseer", 400);
     let raw: Vec<Finding> = serde_json::from_str(&serde_json::to_string(&rows).unwrap()).unwrap();
     assert_eq!(raw.len(), 7);
-    let ownership = InboxOwnership::new(Some(&config), &targets(), &reports);
+    let ownership = InboxOwnership::new(Some(&config), &local_host, &targets(), &reports);
     let lines = inbox_text(rows, &ownership, 400, true, false);
     assert_eq!(lines.len(), 4, "{lines:#?}");
     assert!(lines.iter().any(|line| {
@@ -315,7 +321,7 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
 
     acknowledge(
         &local,
-        ("fixture-collector", 400),
+        (&local_host, 400),
         id,
         &[("--item", "fixture:ACK")].into(),
         || Ok(Vec::from(targets())),
@@ -338,7 +344,7 @@ fn open_inbox_groups_cause_copies_and_reports_ownership() {
         .all(|row| row.ack.is_none()));
     let reports = collect(&local, "overseer", 400, &targets(), fetch).unwrap();
     let inbox = local.read().unwrap();
-    let ownership = InboxOwnership::new(Some(&config), &targets(), &reports);
+    let ownership = InboxOwnership::new(Some(&config), &local_host, &targets(), &reports);
     let rows = inbox_rows(&inbox, &reports, "overseer", 400);
     let actionable = inbox_text(rows, &ownership, 400, true, true);
     let line = actionable
@@ -369,14 +375,20 @@ fn inbox_and_digest_keep_findings_when_ownership_registry_is_unreadable() {
             home.path(),
             400,
             &home.path().join("absent.env"),
-            Some(process.clone()),
+            std::slice::from_ref(&process),
         )
         .unwrap();
         assert!(lines
             .iter()
             .any(|line| line.contains(&row.id) && line.contains("owner=unavailable")));
         let config = super::load_config(&[process].into()).ok();
-        let ownership = InboxOwnership::new(config.as_ref(), &[], &[]);
+        let local_host = Target {
+            id: "fixture".into(),
+            aliases: Vec::new(),
+            route: None,
+            wsl: None,
+        };
+        let ownership = InboxOwnership::new(config.as_ref(), &local_host, &[], &[]);
         let text = inbox_text(vec![&row], &ownership, 400, true, false);
         assert!(text
             .iter()

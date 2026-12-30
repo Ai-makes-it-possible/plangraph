@@ -49,11 +49,10 @@ impl RegistryOwner {
         let Some(config) = config else {
             return Self::Unavailable;
         };
-        config
-            .check
-            .iter()
-            .find(|row| row.id == check)
-            .and_then(Check::ownership)
+        let Some(row) = config.check.iter().find(|row| row.id == check) else {
+            return Self::Unavailable;
+        };
+        row.ownership()
             .map_or(Self::Unassigned, |(role, item)| Self::Assigned {
                 role: role.into(),
                 item: item.into(),

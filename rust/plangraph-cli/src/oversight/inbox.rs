@@ -170,13 +170,14 @@ impl Inbox {
     }
 
     pub fn list(&self, role: &str, now: i64) -> Vec<&Finding> {
+        self.role_rows(role, now, false)
+    }
+
+    pub(super) fn role_rows(&self, role: &str, now: i64, reconcile: bool) -> Vec<&Finding> {
         let mut findings: Vec<_> = self
             .findings
             .values()
-            .filter(|f| {
-                f.to.iter().any(|target| target == role)
-                    && (f.is_open() || f.ack.as_ref().is_none_or(|ack| ack.fix_commit.is_none()))
-            })
+            .filter(|f| f.to.iter().any(|target| target == role) && (reconcile || reportable(f)))
             .collect();
         findings.sort_by_key(|f| {
             let priority = match (f.cleared_at, f.ack.as_ref(), f.reopened) {
@@ -241,13 +242,29 @@ pub(super) fn visible(row: &Finding, open_only: bool, actionable: bool) -> bool 
     (!open_only || row.is_open()) && (!actionable || row.ack.is_none())
 }
 
+/// Fixed, cleared rows still participate in reconciliation before display filtering.
+pub(super) fn reportable(row: &Finding) -> bool {
+    row.is_open() || row.ack.as_ref().is_none_or(|ack| ack.fix_commit.is_none())
+}
+
 /// Compare the source revisions used for rollup selection and acknowledgement routing.
 pub(super) fn newer_copy(row: &Finding, prior: &Finding) -> bool {
     (row.revision, row.last_seen) > (prior.revision, prior.last_seen)
 }
 
-/// Coalesce source copies and group open causes before applying the actionable filter.
-pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Finding>> {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum SourceAuthority {
+    Migrated,
+    CachedEmitter,
+    Current,
+}
+
+/// Prefer authoritative copies before comparing revisions and filtering terminal rows.
+pub(super) fn cause_groups(
+    rows: Vec<&Finding>,
+    open_only: bool,
+    authority: impl Fn(&Finding) -> SourceAuthority,
+) -> Vec<Vec<&Finding>> {
     fn cause(row: &Finding) -> (&str, &str, &str) {
         (&row.check, &row.host, &row.key)
     }
@@ -261,7 +278,8 @@ pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Fin
                 distinct.len() - 1
             });
         let prior = distinct[index];
-        if newer_copy(row, prior) {
+        let (source, selected) = (authority(row), authority(prior));
+        if source > selected || (source == selected && newer_copy(row, prior)) {
             distinct[index] = row;
         }
     }
@@ -270,7 +288,7 @@ pub(super) fn cause_groups(rows: Vec<&Finding>, open_only: bool) -> Vec<Vec<&Fin
     let mut groups: Vec<Vec<&Finding>> = Vec::new();
     for row in distinct
         .into_iter()
-        .filter(|row| visible(row, open_only, false))
+        .filter(|row| reportable(row) && visible(row, open_only, false))
     {
         if row.is_open() {
             let index = *positions.entry(cause(row)).or_insert_with(|| {

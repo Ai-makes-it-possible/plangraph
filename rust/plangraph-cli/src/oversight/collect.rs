@@ -2,10 +2,10 @@ use super::config::valid_id;
 use super::finding::{one_line, Finding, Severity, Signal};
 use super::inbox::{read_json, write_json, Reading, Store};
 use pg_worker_core::host_command::{
-    capture_with_environment_until, child_stdin, output, output_before, ssh, wsl_exec,
+    capture_with_environment_until, child_stdin, output, ssh, wsl_exec,
 };
 use pg_worker_core::hosts::{same_name, HostEntry, HostRegistry};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -20,13 +20,35 @@ pub(super) struct Target {
 
 impl Target {
     /// Whether a host that calls itself `name` is this one.
-    fn answers_to(&self, name: &str) -> bool {
+    pub(super) fn answers_to(&self, name: &str) -> bool {
         let mut names = std::iter::once(&self.id).chain(&self.aliases);
         names.any(|known| same_name(known, name))
+    }
+
+    pub(super) fn cache_path(&self, store: &Store, role: &str) -> PathBuf {
+        store
+            .root
+            .join("collect")
+            .join(role)
+            .join(format!("{}.json", self.id))
+    }
+}
+
+/// Use the local inventory entry when available and the runner label on standalone hosts.
+pub(super) fn local_target(config_dir: &Path, host: &str) -> Target {
+    match HostRegistry::load(&config_dir.join("hosts.json")) {
+        Ok(registry) => target(registry.self_host()),
+        Err(_) => Target {
+            id: host.into(),
+            aliases: Vec::new(),
+            route: None,
+            wsl: None,
+        },
     }
 }
 
 pub(super) struct RemoteInbox {
+    pub source: String,
     pub line: String,
     pub findings: Vec<Finding>,
     pub comparison: Option<serde_json::Value>,
@@ -75,11 +97,7 @@ pub(super) fn collect(
         if !valid_id(&target.id) {
             return Err("invalid inventory host label".into());
         }
-        let cached = store
-            .root
-            .join("collect")
-            .join(role)
-            .join(format!("{}.json", target.id));
+        let cached = target.cache_path(store, role);
         let result = fetch(target, role).and_then(|text| parse_remote(&text, target, role));
         let (report, reason) = match result {
             Ok(report) => {
@@ -105,6 +123,7 @@ pub(super) fn collect(
                     ),
                 };
                 let report = RemoteInbox {
+                    source: target.id.clone(),
                     line: format!("RUNNER STALE {} unknown", target.id),
                     findings,
                     comparison: None,
@@ -194,58 +213,6 @@ fn observe_stale(inbox: &mut super::inbox::Inbox, host: &str, now: i64, reason: 
     );
 }
 
-/// Locate a remote finding using readable caches, then verify live reports on a cache miss.
-pub(super) fn cached_target<'a>(
-    store: &Store,
-    role: &str,
-    id: &str,
-    targets: &'a [Target],
-) -> Result<Option<&'a Target>, String> {
-    if !valid_id(id) || !valid_id(role) {
-        return Err("invalid inbox role or finding identifier".into());
-    }
-    let mut matched = None;
-    for target in targets {
-        if !valid_id(&target.id) {
-            return Err("invalid inventory host label".into());
-        }
-        let path = store
-            .root
-            .join("collect")
-            .join(role)
-            .join(format!("{}.json", target.id));
-        let cached: Option<Vec<Finding>> = read_json(&path).unwrap_or_default();
-        if cached.is_some_and(|rows| rows.iter().any(|row| row.id == id)) {
-            if matched.is_some() {
-                return Err("finding ID appears in more than one remote inbox".into());
-            }
-            matched = Some(target);
-        }
-    }
-    Ok(matched)
-}
-
-/// Find the owner of a displayed finding even if a previous cache publication failed.
-pub(super) fn fresh_target<'a>(
-    targets: &'a [Target],
-    role: &str,
-    id: &str,
-    mut fetch: impl FnMut(&Target, &str) -> Result<String, String>,
-) -> Result<Option<&'a Target>, String> {
-    if !valid_id(id) || !valid_id(role) {
-        return Err("invalid inbox role or finding identifier".into());
-    }
-    let mut matched = None;
-    for target in targets {
-        if let Ok(report) = fetch(target, role).and_then(|text| parse_remote(&text, target, role)) {
-            if report.findings.iter().any(|row| row.id == id) && matched.replace(target).is_some() {
-                return Err("finding ID appears in more than one remote inbox".into());
-            }
-        }
-    }
-    Ok(matched)
-}
-
 /// Reach the guest executable through its configured Windows SSH hop, if present.
 pub(super) fn remote_command(target: &Target) -> Result<Command, String> {
     let route = target
@@ -274,7 +241,15 @@ pub(super) fn remote_ack(
         return Err("invalid inbox role or finding identifier".into());
     }
     let mut command = remote_command(target)?;
-    command.args(["ack", id, "--role", role]);
+    command.args([
+        "ack",
+        id,
+        "--role",
+        role,
+        "--host",
+        &target.id,
+        "--local-only",
+    ]);
     for flag in ["--item", "--lesson", "--fix"] {
         if let Some(value) = flags.get(flag) {
             if value.is_empty()
@@ -287,9 +262,16 @@ pub(super) fn remote_ack(
             command.args([flag, value]);
         }
     }
-    output(&mut command, REMOTE_TIMEOUT)
-        .map(|_| ())
-        .map_err(|e| format!("remote acknowledgement failed: {e}"))
+    let reply = output(&mut command, REMOTE_TIMEOUT)
+        .map_err(|e| format!("remote acknowledgement failed: {e}"))?;
+    if String::from_utf8_lossy(&reply)
+        .lines()
+        .any(|line| line == format!("ACK {id}"))
+    {
+        Ok(())
+    } else {
+        Err("remote emitter did not confirm the acknowledgement".into())
+    }
 }
 
 /// Verify a remote runner summary and its role-scoped findings. The reply is another host's
@@ -301,23 +283,29 @@ pub(super) fn parse_remote(text: &str, target: &Target, role: &str) -> Result<Re
         .split_once('\n')
         .ok_or_else(|| wrong("has no runner line"))?;
     let seconds = |age: &str| {
-        let number = age
-            .strip_suffix('s')
-            .and_then(|age| age.parse::<i64>().ok());
-        age == "unknown" || number.is_some()
+        age.strip_suffix('s')
+            .and_then(|age| age.parse::<i64>().ok())
     };
     let fields = line.split_whitespace().collect::<Vec<_>>();
     let (state, name, age) = match fields.as_slice() {
         ["RUNNER", state @ ("OK" | "STALE"), name, age] => (*state, *name, *age),
-        ["RUNNER", "OK" | "STALE", age] if seconds(age) => return Err(wrong("has no host label")),
+        ["RUNNER", "OK" | "STALE", age] if *age == "unknown" || seconds(age).is_some() => {
+            return Err(wrong("has no host label"));
+        }
         _ => return Err(wrong("has an invalid runner line")),
     };
     if !target.answers_to(name) {
         return Err(wrong("carries another host's label"));
     }
-    if !seconds(age) {
+    let age_seconds = seconds(age);
+    if age != "unknown" && age_seconds.is_none() {
         return Err(wrong("has no age number"));
     }
+    let state = if super::checks::heartbeat_is_stale(age_seconds) {
+        "STALE"
+    } else {
+        state
+    };
     let (rows, comparison) = body
         .rsplit_once("\nFEEDER-SHADOW ")
         .map_or((body, None), |(rows, evidence)| (rows, Some(evidence)));
@@ -331,6 +319,7 @@ pub(super) fn parse_remote(text: &str, target: &Target, role: &str) -> Result<Re
         return Err(wrong("has a row of an invalid schema, identifier or role"));
     }
     Ok(RemoteInbox {
+        source: host.clone(),
         line: format!("RUNNER {state} {host} {age}"),
         findings,
         comparison,
@@ -339,31 +328,38 @@ pub(super) fn parse_remote(text: &str, target: &Target, role: &str) -> Result<Re
 
 /// Read a remote role inbox over the registered SSH route.
 pub(super) fn remote(target: &Target, role: &str) -> Result<String, String> {
-    remote_before(target, role, None)
+    remote_listing(target, role, &[&["--reconcile"], &[]])
 }
 
 /// Request coverage alongside findings, preserving old inbox readers on mixed releases.
 pub(super) fn remote_with_coverage(target: &Target, role: &str) -> Result<String, String> {
-    let deadline = Instant::now() + REMOTE_TIMEOUT;
-    let mut command = remote_command(target)?;
-    command.args(["inbox", "--role", role, "--json", "--coverage"]);
-    child_stdin(&mut command, None);
-    let result = capture_with_environment_until(&mut command, deadline)
-        .map_err(|error| format!("remote inbox unavailable: {error}"))?;
-    if result.status.success() {
-        String::from_utf8(result.stdout).map_err(|_| "remote inbox is not UTF-8".into())
-    } else if String::from_utf8_lossy(&result.stderr).contains("usage: plangraph oversight") {
-        remote_before(target, role, Some(deadline))
-    } else {
-        Err(format!("remote inbox unavailable: {}", result.status))
-    }
+    remote_listing(
+        target,
+        role,
+        &[&["--reconcile", "--coverage"], &["--coverage"], &[]],
+    )
 }
 
-/// Bound the ordinary inbox read by the collection deadline when retrying an old release.
-fn remote_before(target: &Target, role: &str, deadline: Option<Instant>) -> Result<String, String> {
-    let mut command = remote_command(target)?;
-    command.args(["inbox", "--role", role, "--json"]);
-    let bytes = output_before(&mut command, REMOTE_TIMEOUT, deadline)
-        .map_err(|e| format!("remote inbox unavailable: {e}"))?;
-    String::from_utf8(bytes).map_err(|_| "remote inbox is not UTF-8".into())
+/// Remember terminal revisions on current peers and still read older report formats.
+fn remote_listing(target: &Target, role: &str, options: &[&[&str]]) -> Result<String, String> {
+    let deadline = Instant::now() + REMOTE_TIMEOUT;
+    for flags in options {
+        let mut command = remote_command(target)?;
+        command
+            .args(["inbox", "--role", role, "--json"])
+            .args(*flags);
+        child_stdin(&mut command, None);
+        let result = capture_with_environment_until(&mut command, deadline)
+            .map_err(|error| format!("remote inbox unavailable: {error}"))?;
+        if result.status.success() {
+            return String::from_utf8(result.stdout)
+                .map_err(|_| "remote inbox is not UTF-8".into());
+        }
+        if flags.is_empty()
+            || !String::from_utf8_lossy(&result.stderr).contains("usage: plangraph oversight")
+        {
+            return Err(format!("remote inbox unavailable: {}", result.status));
+        }
+    }
+    Err("remote inbox has no supported listing format".into())
 }

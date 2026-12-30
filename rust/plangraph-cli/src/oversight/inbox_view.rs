@@ -1,11 +1,10 @@
-//! Inbox presentation and single-finding acknowledgement routing.
+//! Inbox presentation with source-aware reconciliation.
 use super::clock::Clock;
-use super::config::{self, Config, RegistryOwner};
+use super::config::{Config, RegistryOwner};
 use super::finding::{self, Finding};
-use super::inbox::{self, read_json, Inbox, Store};
+use super::inbox::{self, Inbox, SourceAuthority, Store};
 use super::runner::{self, runner_line};
 use super::{checks, collect, load_config, options, USAGE};
-use pg_worker_core::hosts::HostRegistry;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
@@ -21,24 +20,22 @@ pub(super) fn command(
     let role = options(
         args,
         &["--role", "--hosts"],
-        &["--json", "--open", "--actionable", "--coverage"],
+        &[
+            "--json",
+            "--open",
+            "--actionable",
+            "--coverage",
+            "--reconcile",
+        ],
     )?;
     let target = role.get("--role").copied().unwrap_or("overseer");
-    // Who answers: a caller on another host takes no reply that names a different one.
-    let named = env
-        .get("PLANGRAPH_HOST_NAME")
-        .filter(|name| config::valid_id(name))
-        .cloned()
-        .or_else(|| {
-            let registry = HostRegistry::load(&config_dir.join("hosts.json")).ok()?;
-            // The canonical id: `self` may be an alias that no runner line can carry.
-            Some(registry.self_host().id.clone())
-        });
-    let line = runner_line(store, clock, host, named.as_deref());
+    let local = collect::local_target(config_dir, host);
+    let line = runner_line(store, clock, host, Some(&local.id));
     let all_hosts = role.get("--hosts") == Some(&"all");
     let show_coverage = all_hosts && !role.contains_key("--json") && target == "overseer";
     let export_coverage = role.contains_key("--coverage");
-    if export_coverage && (all_hosts || !role.contains_key("--json")) {
+    let reconcile = role.contains_key("--reconcile");
+    if (export_coverage || reconcile) && (all_hosts || !role.contains_key("--json")) {
         return Err(USAGE.into());
     }
     let local_coverage = (show_coverage || export_coverage)
@@ -82,7 +79,9 @@ pub(super) fn command(
     let open_only = role.contains_key("--open");
     let actionable = role.contains_key("--actionable");
     if role.contains_key("--json") {
-        rows.retain(|row| inbox::visible(row, open_only, actionable));
+        rows.retain(|row| {
+            (reconcile || inbox::reportable(row)) && inbox::visible(row, open_only, actionable)
+        });
         let json = if export_coverage {
             let config = load_config(env).ok();
             let rows: Vec<_> = rows
@@ -90,12 +89,7 @@ pub(super) fn command(
                 .copied()
                 .cloned()
                 .map(|mut exported| {
-                    let names = [Some(host), named.as_deref()];
-                    if names
-                        .into_iter()
-                        .flatten()
-                        .any(|name| pg_worker_core::hosts::same_name(name, &exported.host))
-                    {
+                    if local.answers_to(&exported.host) {
                         record_registry_owner(&mut exported, config.as_ref());
                     }
                     exported
@@ -111,103 +105,12 @@ pub(super) fn command(
         }
     } else {
         let config = load_config(env).ok();
-        let ownership = InboxOwnership::new(config.as_ref(), &targets, &remote);
+        let ownership = InboxOwnership::new(config.as_ref(), &local, &targets, &remote);
         for line in inbox_text(rows, &ownership, now, open_only, actionable) {
             println!("{line}");
         }
     }
     Ok(())
-}
-
-/// Acknowledge the winning copy of an ID, including a newer copy collected from its emitter.
-pub(super) fn acknowledge(
-    store: &Store,
-    (host, now): (&str, i64),
-    id: &str,
-    flags: &BTreeMap<&str, &str>,
-    targets: impl FnOnce() -> Result<Vec<collect::Target>, String>,
-    mut fetch: impl FnMut(&collect::Target, &str) -> Result<String, String>,
-    send: impl FnOnce(&collect::Target, &str, &str, &BTreeMap<&str, &str>) -> Result<(), String>,
-) -> Result<(), String> {
-    let role = flags.get("--role").copied().unwrap_or("overseer");
-    let inbox = store.read()?;
-    let local = inbox.finding(id);
-    let targets = match targets() {
-        Ok(targets) => targets,
-        Err(_) if local.is_some() => Vec::new(),
-        Err(error) => return Err(error),
-    };
-    let cached = collect::cached_target(store, role, id, &targets)?;
-    let target = if let Some(local) = local {
-        if cached.is_none() && pg_worker_core::hosts::same_name(host, &local.host) {
-            None
-        } else {
-            newer_emitter(store, role, local, cached, &targets, &mut fetch)?
-        }
-    } else {
-        match cached {
-            Some(target) => Some(target),
-            None => collect::fresh_target(&targets, role, id, fetch)?,
-        }
-    };
-    if let Some(target) = target {
-        return send(target, role, id, flags);
-    }
-    store.edit(|inbox| {
-        inbox.ack(
-            id,
-            role,
-            now,
-            flags.get("--item").copied(),
-            flags.get("--lesson").copied(),
-            flags.get("--fix").copied(),
-        )
-    })
-}
-
-/// Use a verified cached or fetched copy when it supersedes the local copy of the same cause.
-fn newer_emitter<'a>(
-    store: &Store,
-    role: &str,
-    local: &Finding,
-    cached: Option<&'a collect::Target>,
-    targets: &'a [collect::Target],
-    fetch: &mut impl FnMut(&collect::Target, &str) -> Result<String, String>,
-) -> Result<Option<&'a collect::Target>, String> {
-    let newer = |rows: &[Finding]| -> Result<bool, String> {
-        let Some(remote) = rows.iter().find(|row| row.id == local.id) else {
-            return Ok(false);
-        };
-        if (&remote.host, &remote.check, &remote.key) != (&local.host, &local.check, &local.key) {
-            return Err("finding ID appears in more than one cause".into());
-        }
-        Ok(inbox::newer_copy(remote, local))
-    };
-    if let Some(target) = cached {
-        let path = store
-            .root
-            .join("collect")
-            .join(role)
-            .join(format!("{}.json", target.id));
-        if let Ok(Some(rows)) = read_json::<Vec<Finding>>(&path) {
-            if newer(&rows)? {
-                return Ok(Some(target));
-            }
-        }
-    }
-
-    // A fresh report may have won the rollup even when its cache write failed.
-    let mut emitter = None;
-    for target in targets {
-        if let Ok(report) =
-            fetch(target, role).and_then(|text| collect::parse_remote(&text, target, role))
-        {
-            if newer(&report.findings)? && emitter.replace(target).is_some() {
-                return Err("finding ID appears in more than one remote inbox".into());
-            }
-        }
-    }
-    Ok(emitter)
 }
 
 /// Join the local and collected role views without changing any finding IDs.
@@ -218,7 +121,7 @@ pub(super) fn inbox_rows<'a>(
     now: i64,
 ) -> Vec<&'a Finding> {
     local
-        .list(role, now)
+        .role_rows(role, now, true)
         .into_iter()
         .chain(remote.iter().flat_map(|report| {
             report
@@ -243,29 +146,34 @@ pub(super) fn record_registry_owner(row: &mut Finding, config: Option<&Config>) 
 
 pub(super) struct InboxOwnership<'a> {
     local: Option<&'a Config>,
+    local_host: &'a collect::Target,
     fleet: BTreeMap<String, BTreeMap<String, RegistryOwner>>,
-    collected: HashMap<*const Finding, RegistryOwner>,
+    collected: HashMap<*const Finding, (SourceAuthority, RegistryOwner)>,
 }
 
 impl<'a> InboxOwnership<'a> {
     /// Accept a registry claim only from the collected host that owns the row's host label.
     pub(super) fn new(
         local: Option<&'a Config>,
+        local_host: &'a collect::Target,
         targets: &[collect::Target],
         reports: &'a [collect::RemoteInbox],
     ) -> Self {
         let mut fleet = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut collected = HashMap::new();
-        for (target, report) in targets.iter().zip(reports) {
-            let labels = std::iter::once(&target.id).chain(&target.aliases);
-            for name in labels.clone() {
-                fleet.entry(name.to_lowercase()).or_default();
-            }
+        for report in reports {
+            let target = targets.iter().find(|target| target.id == report.source);
             for row in &report.findings {
-                let verified = report.line.starts_with("RUNNER OK ")
-                    && labels
-                        .clone()
-                        .any(|name| pg_worker_core::hosts::same_name(name, &row.host));
+                let emitter = target.is_some_and(|target| target.answers_to(&row.host))
+                    && !local_host.answers_to(&row.host);
+                let verified = emitter && report.line.starts_with("RUNNER OK ");
+                let authority = if verified {
+                    SourceAuthority::Current
+                } else if emitter {
+                    SourceAuthority::CachedEmitter
+                } else {
+                    SourceAuthority::Migrated
+                };
                 let registry = if verified && row.evidence.get(REGISTRY_OWNER).is_some() {
                     let registry = RegistryOwner::reported(&row.evidence[REGISTRY_OWNER]);
                     fleet
@@ -277,27 +185,52 @@ impl<'a> InboxOwnership<'a> {
                     RegistryOwner::Unavailable
                 };
                 // The selected row retains its source even when its label is no longer an alias.
-                collected.insert(std::ptr::from_ref(row), registry);
+                collected.insert(std::ptr::from_ref(row), (authority, registry));
             }
         }
         Self {
             local,
+            local_host,
             fleet,
             collected,
         }
     }
 
+    fn authority(&self, row: &Finding) -> SourceAuthority {
+        // A stored alarm stays visible until a fresh publication from its emitter supersedes it.
+        match self.collected.get(&std::ptr::from_ref(row)) {
+            Some((source, _)) => *source,
+            None if row.is_open() || self.local_host.answers_to(&row.host) => {
+                SourceAuthority::Current
+            }
+            None => SourceAuthority::Migrated,
+        }
+    }
+
+    fn incident<'b>(&self, row: &'b Finding) -> Option<inbox::IncidentOwner<'b>> {
+        let verified = match self.collected.get(&std::ptr::from_ref(row)) {
+            Some((source, _)) => *source == SourceAuthority::Current,
+            None => self.local_host.answers_to(&row.host),
+        };
+        verified
+            .then(|| inbox::incident_owner(&row.check, &row.evidence))
+            .flatten()
+    }
+
     /// Use the emitter's registry, or indicate that its metadata was unavailable.
     fn for_row(&self, row: &Finding) -> RegistryOwner {
-        if let Some(source) = self.collected.get(&std::ptr::from_ref(row)) {
+        if let Some((_, source)) = self.collected.get(&std::ptr::from_ref(row)) {
             return source.clone();
+        }
+        if self.local_host.answers_to(&row.host) {
+            return RegistryOwner::resolve(self.local, &row.check);
         }
         match self.fleet.get(&row.host.to_lowercase()) {
             Some(checks) => checks
                 .get(&row.check)
                 .cloned()
                 .unwrap_or(RegistryOwner::Unavailable),
-            None => RegistryOwner::resolve(self.local, &row.check),
+            None => RegistryOwner::Unavailable,
         }
     }
 }
@@ -314,13 +247,13 @@ pub(super) fn inbox_text(
     if ownership.local.is_none() {
         lines.push("OWNERSHIP unavailable for the local check registry".into());
     }
-    for mut members in inbox::cause_groups(rows, open_only) {
+    for mut members in inbox::cause_groups(rows, open_only, |row| ownership.authority(row)) {
         members.sort_unstable_by(|a, b| (a.last_seen, &a.id).cmp(&(b.last_seen, &b.id)));
         let incident = members
             .iter()
             .copied()
             .rev()
-            .find_map(|row| inbox::incident_owner(&row.check, &row.evidence));
+            .find_map(|row| ownership.incident(row));
         members.retain(|row| inbox::visible(row, open_only, actionable));
         let Some(&row) = members.last() else {
             continue;
@@ -343,6 +276,7 @@ pub(super) fn inbox_text(
             row.check,
             row.status()
         );
+        let host = finding::one_line(&row.host, 160);
         if row.is_open() {
             let registry = ownership.for_row(row);
             let (mapped_role, mapped_item) = registry.fields();
@@ -357,13 +291,14 @@ pub(super) fn inbox_text(
                 _ => (mapped_role, mapped_item),
             };
             let first = first.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
-            let host = finding::one_line(&row.host, 160);
             let mut ids: Vec<_> = members.iter().map(|row| row.id.as_str()).collect();
             ids.sort_unstable();
             let ids = ids.join(",");
             line.push_str(&format!(
                 " host={host} first={first} owner={owner} item={item} ids={ids}"
             ));
+        } else {
+            line.push_str(&format!(" host={host}"));
         }
         if row.check == checks::ready::ID {
             // Keep the landing prompt on its own line in both human views.
