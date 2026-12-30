@@ -3,6 +3,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, io::Write};
 
+#[cfg(test)]
+#[path = "attempt_outcome_tests.rs"]
+mod tests;
+
 // The watchdog settles this input-specific failure. CLI and I/O errors stay retryable.
 const UNPROJECTABLE_EXIT: i32 = 3;
 
@@ -117,6 +121,44 @@ pub(crate) fn terminal(run: &Value) -> bool {
         )
 }
 
+/// Classify the saved outcome, using native writer exit details before the shared rules.
+fn exit_class(run: &Value, native: bool, note: &str) -> &'static str {
+    let status = run["status"].as_str();
+    let code = run["exit_code"].as_i64();
+    if status == Some("completed") && code == Some(0) {
+        return "ok";
+    }
+    if native {
+        let reason = run["reason"].as_str().unwrap_or("");
+        match (status, code) {
+            (Some("stopped"), _) => return "cancelled",
+            (_, Some(11)) => return "usage_limit",
+            (_, Some(3)) => return "check_fail",
+            (_, Some(4)) => return "outage",
+            _ if reason == "blocked_no_diff" => return "needs_input",
+            _ if reason.starts_with(crate::native_writer::FAST_CHECKS_BUSY) => return "outage",
+            _ if reason.starts_with("fast checks failed") => return "check_fail",
+            _ if !run["push_pending"].is_null() || reason.starts_with("push ") => {
+                return "merge_refused";
+            }
+            _ => {}
+        }
+    }
+    match (status, note.split(':').next().unwrap_or("")) {
+        (Some("succeeded"), _) if code == Some(0) => "ok",
+        (Some("cancelled" | "killed"), _) => "cancelled",
+        (Some("timeout" | "timed_out"), _) => "timeout",
+        (Some("stalled" | "stalled_no_leg"), _) => "stall",
+        (_, "usage_limit" | "credit_limit" | "quota_limited") => "usage_limit",
+        (_, "outage" | "not_served_on_host") => "outage",
+        (_, "check_fail") => "check_fail",
+        (_, "writer_no_changes") => "no_change",
+        (Some("refused"), _) => "contract_defect",
+        _ => "worker_crash",
+    }
+}
+
+/// Project a saved terminal run using the strongest available evidence for its leg and model.
 pub(crate) fn project(run: Value) -> Result<Value, String> {
     if !terminal(&run) {
         return Ok(Value::Null);
@@ -137,38 +179,29 @@ pub(crate) fn project(run: Value) -> Result<Value, String> {
         .unwrap_or(if native { "codex" } else { "unwitnessed" });
     let fallback = json!({
         "id": if native { "native-codex" } else { run["leg"].as_str().unwrap_or(harness) },
-        "harness": harness, "model": run["requested_model"], "effort": run["effort"]
+        "harness": harness, "effort": run["effort"]
     });
+    let plan = &run["plan"];
     let (leg, witness) = if let Some(last) = last {
         (&last["leg"], last)
     } else if run["chosen_leg"].is_object() {
         (&run["chosen_leg"], &run)
     } else {
-        (&fallback, &run)
+        let launching = run["launching_leg"]
+            .as_str()
+            .and_then(|id| plan["legs"].as_array()?.iter().find(|leg| leg["id"] == id));
+        (launching.unwrap_or(&fallback), &run)
     };
     for name in ["run_id", "host", "role"] {
         if !run[name].as_str().is_some_and(|value| !value.is_empty()) {
             return Err(format!("spawn record missing {name}"));
         }
     }
-    let plan = &run["plan"];
     let effort = &plan["effort"];
     let note = witness["skip_reason"]
         .as_str()
         .or_else(|| run["reason"].as_str())
         .unwrap_or("");
-    let exit_class = match (run["status"].as_str(), note.split(':').next().unwrap_or("")) {
-        (Some("completed" | "succeeded"), _) if run["exit_code"] == 0 => "ok",
-        (Some("cancelled" | "killed"), _) => "cancelled",
-        (Some("timeout" | "timed_out"), _) => "timeout",
-        (Some("stalled" | "stalled_no_leg"), _) => "stall",
-        (_, "usage_limit" | "credit_limit" | "quota_limited") => "usage_limit",
-        (_, "outage" | "not_served_on_host") => "outage",
-        (_, "check_fail") => "check_fail",
-        (_, "writer_no_changes") => "no_change",
-        (Some("refused"), _) => "contract_defect",
-        _ => "worker_crash",
-    };
     // A refusal before the start records no start time. The keeper requires one, and a refused
     // delivery is never sent again: such a run lasted no time.
     let started = Some(&run["started"])
@@ -179,14 +212,15 @@ pub(crate) fn project(run: Value) -> Result<Value, String> {
         "card_key":run["item_key"].as_str().filter(|key| crate::records::valid_item(key)),
         "harness":leg["harness"].as_str().unwrap_or(harness),
         "leg":leg["id"].as_str().or_else(|| fallback["id"].as_str()),
-        "requested_model":leg["model"].as_str().or_else(|| run["requested_model"].as_str()),
+        "requested_model":leg["model"].as_str()
+            .or_else(|| run["requested_model"].as_str()).or_else(|| run["model"].as_str()),
         "served_model":witness["served_model"].as_str().unwrap_or("unwitnessed"), "effort":leg["effort"],
         "level":effort["level"], "level_reason":effort["reason"],
         "bucket":effort["bucket"],
         "task_class":effort["task_class"].as_str().or_else(|| run["task_class"].as_str()).unwrap_or("adhoc"),
         "risk_band":effort["risk_band"],
         "plan_hash":crate::pyjson::card_hash(plan), "route":route(plan, &leg["id"], native)?,
-        "started":started, "ended":run["ended"], "exit_class":exit_class,
+        "started":started, "ended":run["ended"], "exit_class":exit_class(&run, native, note),
         "tokens_in":witness["usage"]["input_tokens"], "tokens_out":witness["usage"]["output_tokens"],
         "cost":witness["usage"]["cost"]
     }))
