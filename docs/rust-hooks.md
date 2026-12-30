@@ -237,6 +237,16 @@ pre-commit targets so they can be restored. The Rust pre-push shim looks in the
 Cargo bin directory first and prepares protected policy before delegating to the
 existing hook. The prepared checkout resolves a relative local origin from the
 source checkout and keeps Git remote transport addresses unchanged.
+The policy build releases its lease after recording the private executable's
+digest. Preflight can then take the target exclusively. Linux native pushes
+reuse the worker's verified copy and still run the Git checks.
+
+Deploy compatible builds of `pg-spawnd`, `commit-msg` and `plangraph` together
+for managed hook protocol `plangraph-managed-writer-hooks/2`. Before a native
+push, the worker verifies the run owns the worktree and compares both hooks
+with the staged installer. It accepts a version 1 pair only for replacement.
+Refresh requires the commit gate and pre-push script to match the protected
+base. Missing hooks or an unsafe installation stop publication.
 The launcher's identity supplies the managed Writer trailer after Git message
 cleanup and staged validation. Independent commits supply explicit attribution.
 

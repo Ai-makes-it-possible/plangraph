@@ -101,10 +101,7 @@ impl Host {
             pg_worker_core::disk_runtime::pre_push_cargo(&self.cwd, &pin)
                 .map_err(|error| format!("cargo push preflight: {error}"))?;
         }
-        self.lock_worktree(Needs {
-            target: true,
-            policy: pg_worker_core::writer_publish::is_managed_repository(&self.repo),
-        })
+        self.lock_publication_hooks()
     }
 
     /// Push `head` to `target` with its receipt in one push (a lane gets its designated receipt
@@ -118,6 +115,8 @@ impl Host {
         pg_worker_core::fast_check_stamp::push_with_receipt(&self.cwd, head, target, |args| {
             let mut command = self.command("git");
             self.apply_cargo_target(&mut command)?;
+            #[cfg(target_os = "linux")]
+            pg_worker_core::writer_publish::export_native_preparation(&self.cwd, &mut command)?;
             output(
                 command
                     .arg("-C")
@@ -170,6 +169,72 @@ impl Host {
         pg_worker_core::writer_hooks::install(&self.repo, &self.cwd, cargo, |installer| {
             self.command(installer)
         })
+    }
+
+    /// Build a checked hook installer before taking control, then refresh only this owned worktree.
+    fn lock_publication_hooks(&self) -> Result<Locked, String> {
+        use pg_worker_core::{writer_hooks, writer_publish};
+        if !writer_publish::is_managed_repository(&self.repo) {
+            return self.lock_worktree(Needs {
+                target: true,
+                ..Needs::default()
+            });
+        }
+        let pin = self.cargo_build()?;
+        self.cargo_slot(&pin)?;
+        let lease = self.wait_for_policy_lease()?;
+        #[cfg(test)]
+        let fixture = writer_publish::publication_git(&self.cwd)
+            .args(["rev-parse", "--path-format=absolute", "--git-path", "hooks"])
+            .output()
+            .is_ok_and(|output| output.stdout.ends_with(b"/managed-hooks\n"));
+        #[cfg(not(test))]
+        let fixture = false;
+        let verify_owned = || {
+            let refusal = "prepare writer hooks: checkout is not owned by this native run";
+            let run = pg_worker_core::run::record::run_dir(&self.state, &self.run_id)
+                .map_err(|_| refusal)?;
+            let record = commands::read_record(&self.record_path)?;
+            if self.record_path != run.join("record.json")
+                || record["run_id"] != self.run_id
+                || record["cwd"].as_str().map(Path::new) != Some(&self.cwd)
+                || record["repo"].as_str().map(Path::new) != Some(&self.repo)
+                || record["overflow_remote"] == true
+            {
+                return Err(refusal.into());
+            }
+            writer_hooks::verify_native_checkout(
+                &self.repo,
+                &self.cwd,
+                &run.join("worktree"),
+                &self.run_id,
+                self.merge_other.is_some(),
+            )
+        };
+        let installer = if fixture {
+            None
+        } else {
+            verify_owned()?;
+            writer_hooks::managed_generation(&self.cwd)?;
+            let mut cargo = self.command("cargo");
+            super::cargo::configure_build(&mut cargo, &pin, &pin.primary)?;
+            Some(writer_hooks::PublicationInstaller::stage(
+                &self.repo,
+                cargo,
+                |installer| self.command(installer),
+            )?)
+        };
+        #[allow(unused_mut)]
+        let mut guard = Locked::new(&self.record_path, lease)?;
+        if let Some(installer) = installer {
+            verify_owned()?;
+            installer.refresh(&self.cwd, |installer| self.command(installer))?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            guard.publication = Some(writer_publish::NativePreparation::enter(&self.cwd)?);
+        }
+        Ok(guard)
     }
 }
 

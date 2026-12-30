@@ -270,41 +270,73 @@ fn writer_provenance_prepares_origin_relative_to_source() {
         &root,
         &["remote", "add", "origin", &format!("../{upstream_name}")],
     );
-    let artifact = fixture.join("compiled-policy");
+    let target = fixture.join("target");
+    fs::create_dir(&target).unwrap();
+    let artifact = target.join("compiled-policy");
     fs::write(&artifact, b"protected policy artifact").unwrap();
     let cargo_json = serde_json::json!({
         "reason": "compiler-artifact",
         "target": {"name": "pg-policy", "kind": ["bin"]},
         "executable": artifact
     });
-    let mut cargo = Command::new("git");
-    cargo
-        .args([
-            "-c",
-            concat!(
-                "alias.build=!f() { ",
-                "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
-                "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
-                "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
-            ),
-        ])
-        .env("CARGO_TARGET_DIR", "caller-target")
-        .env("CARGO_BUILD_BUILD_DIR", "caller-target")
-        .env(
-            "FIXTURE_EXPECTED",
-            if cfg!(target_os = "linux") {
-                fixture.join("target").into_os_string()
-            } else {
-                "caller-target".into()
-            },
-        )
-        .env("FIXTURE_ARTIFACT", cargo_json.to_string());
-    let staged = prepare_publication(&root, &base, cargo).unwrap();
+    let cargo = || {
+        let mut command = Command::new("git");
+        command
+            .args([
+                "-c",
+                concat!(
+                    "alias.build=!f() { ",
+                    "test \"$CARGO_TARGET_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                    "test \"$CARGO_BUILD_BUILD_DIR\" = \"$FIXTURE_EXPECTED\" && ",
+                    "printf '%s\\n' \"$FIXTURE_ARTIFACT\"; }; f"
+                ),
+            ])
+            .env("CARGO_TARGET_DIR", "caller-target")
+            .env("CARGO_BUILD_BUILD_DIR", "caller-target")
+            .env(
+                "FIXTURE_EXPECTED",
+                if cfg!(target_os = "linux") {
+                    target.clone().into_os_string()
+                } else {
+                    "caller-target".into()
+                },
+            )
+            .env("FIXTURE_ARTIFACT", cargo_json.to_string());
+        command
+    };
+    #[cfg(target_os = "linux")]
+    use crate::cargo_cache::{try_exclusive_lease, try_shared_lease};
+    #[cfg(target_os = "linux")]
+    let caller = try_shared_lease(&target).unwrap().unwrap();
+    let staged = prepare_publication(&root, &base, cargo()).unwrap();
     let record: Record = serde_json::from_slice(&fs::read(staged.record()).unwrap()).unwrap();
-    assert_eq!(staged._lease.is_some(), cfg!(target_os = "linux"));
+    #[cfg(target_os = "linux")]
+    {
+        assert!(try_exclusive_lease(&target).unwrap().is_none());
+        drop(caller);
+    }
+    #[cfg(target_os = "linux")]
+    let reclaim = try_exclusive_lease(&target)
+        .unwrap()
+        .expect("protected preparation must release its build lease before replay");
+    fs::remove_file(artifact).unwrap();
     assert_eq!(
-        fs::read(record.executable).unwrap(),
+        fs::read(&record.executable).unwrap(),
         b"protected policy artifact"
+    );
+    #[cfg(target_os = "linux")]
+    drop(reclaim);
+    let failure = prepare_publication(&root, &base, cargo()).err().unwrap();
+    assert!(failure.contains("stage pg-policy"), "{failure}");
+    #[cfg(target_os = "linux")]
+    assert!(try_exclusive_lease(&target).unwrap().is_some());
+    assert!(verify_preparation(&root, &base, staged.record()).is_ok());
+    fs::write(&record.executable, b"tampered policy artifact").unwrap();
+    assert_eq!(
+        verify_preparation(&root, &base, staged.record())
+            .err()
+            .as_deref(),
+        Some("missing or stale protected policy; retry with the managed pre-push hook")
     );
     assert_eq!(
         Path::new(&git(&record.checkout, &["remote", "get-url", "origin"]))
@@ -344,4 +376,7 @@ fn writer_provenance_prepares_origin_relative_to_source() {
     assert!(python_interpreter(&root, None)
         .unwrap_err()
         .contains("named user has no home directory"));
+    drop(staged);
+    assert!(!record.executable.exists());
+    assert!(!record.checkout.exists());
 }

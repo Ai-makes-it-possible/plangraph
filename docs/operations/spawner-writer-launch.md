@@ -67,9 +67,17 @@ commits supply their explicit trailer.
 
 Managed writer, batch and spec branch pushes run the trailer checker, new-code
 policy and public scrub from a pinned `origin/main` against the outgoing commit.
-The shim prepares protected policy before the bounded hook check, then passes the
-Git remote and original ref records to the existing hook. A refusal names the
+The shim verifies the Linux native worker's private policy copy when present.
+Otherwise it prepares policy before the bounded check. It passes the Git
+remote and original ref records to the existing hook. A refusal names the
 failed gate in the originating run or Git output. Retry with updated inputs and
 a fresh preparation for the current protected base.
+
+The policy build holds the shared Cargo target lease while it builds the
+executable, copies it to private storage and records its digest. It releases
+the lease before replay so preflight can acquire the same target exclusively.
+The private checkout, executable and record remain available until the push
+checks finish.
+
 The protected hook fetches freshness information from the checkout's original
 upstream and streams its diagnostics as the checks run.

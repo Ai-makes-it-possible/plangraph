@@ -1,0 +1,1 @@
+Managed pushes release the Cargo build lease before preflight. Linux native pushes reuse the verified policy copy. Native publication refreshes older hooks on owned worktrees. Deploy compatible versions of pg-spawnd, commit-msg and the plangraph CLI together.

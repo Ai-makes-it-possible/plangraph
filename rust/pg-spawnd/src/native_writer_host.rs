@@ -20,6 +20,7 @@ pub(crate) use publication::{
 use serde_json::{json, Value};
 use std::path::Path;
 use std::{
+    cell::RefCell,
     fs,
     io::{Read, Seek, SeekFrom},
     path::PathBuf,
@@ -112,6 +113,46 @@ struct Host {
     /// families it is reviewed against.
     python_src: Option<PathBuf>,
 }
+
+struct PublicationBuildLease {
+    record: PathBuf,
+    lease: pg_worker_core::writer_publish::Lease,
+}
+
+thread_local! {
+    static PUBLICATION_BUILD_LEASE: RefCell<Option<PublicationBuildLease>> = const { RefCell::new(None) };
+}
+
+/// Hand the pre-acquired build lease to the staging callback during synchronous publication.
+struct PublicationLeaseScope(Option<PublicationBuildLease>);
+
+impl PublicationLeaseScope {
+    /// Bind the lease to the writer whose protected check will consume it.
+    fn enter(record: &Path, lease: pg_worker_core::writer_publish::Lease) -> Self {
+        Self(PUBLICATION_BUILD_LEASE.replace(Some(PublicationBuildLease {
+            record: record.to_owned(),
+            lease,
+        })))
+    }
+
+    /// Transfer ownership once, so preparation releases the lease after private staging.
+    fn take(record: &Path) -> pg_worker_core::writer_publish::Lease {
+        PUBLICATION_BUILD_LEASE.with_borrow_mut(|pending| {
+            pending
+                .as_mut()
+                .filter(|pending| pending.record == record)
+                .and_then(|pending| pending.lease.take())
+        })
+    }
+}
+
+impl Drop for PublicationLeaseScope {
+    /// Release an unused lease on refusal and restore the enclosing scope.
+    fn drop(&mut self) {
+        drop(PUBLICATION_BUILD_LEASE.replace(self.0.take()));
+    }
+}
+
 fn output(command: &mut Command) -> Result<String, String> {
     let result = command.output().map_err(|e| e.to_string())?;
     if !result.status.success() {
@@ -774,8 +815,11 @@ impl Driver for Host {
         let Some(target) = self.push_ref.clone() else {
             return Ok(None);
         };
-        let _guard = self.lock_publication()?;
-        self.publish_head(head, &target)?;
+        let mut guard = self.lock_publication()?;
+        {
+            let _policy = PublicationLeaseScope::enter(&self.record_path, guard.take_policy());
+            self.publish_head(head, &target)?;
+        }
         if self.lab.enabled {
             let branch = target
                 .strip_prefix("refs/heads/")
