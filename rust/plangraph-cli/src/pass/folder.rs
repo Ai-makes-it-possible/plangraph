@@ -14,6 +14,9 @@ use std::time::Duration;
 
 const LOCK_WAIT: Duration = Duration::from_secs(10);
 
+/// Device, inode and modification time of a published seen mark.
+pub(crate) type SeenVersion = (u64, u64, i64, i64);
+
 /// A folder that holds `ROLE.events`, `ROLE.seen`, `ROLE.urgent` and `ROLE.lock`.
 #[derive(Clone, Debug)]
 pub struct Folder(pub PathBuf);
@@ -27,6 +30,15 @@ impl Folder {
     /// Whether the role has completed a wait or holds its live wait lock.
     pub fn knows(&self, role: &str) -> bool {
         self.knows_with(role, waiter_holds_lock)
+    }
+
+    /// Observe current waiting on Linux; other Unix systems recognise completed waits.
+    pub(crate) fn listening(&self, role: &str) -> bool {
+        if cfg!(target_os = "linux") {
+            safe_name(role) && waiter_holds_lock(&self.file(role, "lock"))
+        } else {
+            self.knows(role)
+        }
     }
 
     /// Read registration across a wait that can finish during the lock observation.
@@ -98,10 +110,34 @@ impl Folder {
             .and_then(|bytes| std::str::from_utf8(&bytes).ok()?.trim().parse().ok())
     }
 
-    /// Whether the role has seen line `number`; a mark past the end is one of an older file.
-    pub fn has_seen(&self, role: &str, number: usize) -> io::Result<bool> {
+    /// Identify the seen mark that a later acknowledgment must supersede.
+    pub(crate) fn seen_version(&self, role: &str) -> Option<SeenVersion> {
+        let file = open(OpenOptions::new().read(true), &self.file(role, "seen")).ok()?;
+        let m = file.metadata().ok()?;
+        Some((m.dev(), m.ino(), m.mtime(), m.mtime_nsec()))
+    }
+
+    /// Check the notice itself before accepting a count from an events file.
+    pub(crate) fn has_seen_notice(
+        &self,
+        role: &str,
+        number: usize,
+        rest: &str,
+    ) -> io::Result<bool> {
         let seen = self.seen(role);
-        Ok(seen >= number && seen <= lines(&self.file(role, "events"))?.len())
+        let events = lines(&self.file(role, "events"))?;
+        Ok(seen >= number
+            && seen <= events.len()
+            && number
+                .checked_sub(1)
+                .and_then(|index| events.get(index))
+                .and_then(|line| line.split_once(' '))
+                .is_some_and(|(_, message)| message == rest))
+    }
+
+    /// Locate an existing notice for a retry or a folder handoff.
+    pub(crate) fn notice_line(&self, role: &str, rest: &str) -> io::Result<Option<usize>> {
+        find(&self.file(role, "events"), &one_line(rest))
     }
 
     /// Append `AT REST` to the urgent file, unless the role has it or has seen events line
@@ -113,7 +149,7 @@ impl Folder {
         // In this order: a wait stores its mark before it removes what it took.
         if find(&path, &rest)?.is_some()
             || find(&self.file(role, "urgent.taken"), &rest)?.is_some()
-            || self.has_seen(role, number)?
+            || self.has_seen_notice(role, number, &rest)?
         {
             return Ok(());
         }

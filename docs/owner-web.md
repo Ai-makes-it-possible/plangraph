@@ -211,6 +211,9 @@ It looks every 30 seconds.
 - **Fallback.** When the asker has neither a queue nor a registered wait, or the item names no
   asking session, the registered overseer gets the line with the reason. Delivery stays pending
   while the overseer lacks a registered wait or a selected destination has a write failure.
+  On Linux, readiness and fallback delivery require the overseer to hold its wait lock.
+  On other Unix systems a completed wait counts as registration. For a direct fallback the
+  page shows `Saved` until a fresh seen mark covers that exact event line.
 - **Settings.** Set `pass_dir` to the folder on which this computer’s sessions wait. Set
   `overseer_role` to the overseeing session’s role in that folder. Defaults are `pass` below
   the plangraph state folder and the role `overseer`. The service checks at startup and on
@@ -222,11 +225,22 @@ It looks every 30 seconds.
   The check returns 1 for missing settings or unusable notice requirements and 2 if configured
   settings fail to read or validate.
 
-The service keeps its first delivery cutoff in the Plangraph state directory for the settings file.
-Answers whose five-minute grace period expired at or before that cutoff stay out of delivery. Keep
-the same settings file when correcting `pass_dir` so answers that became due while the service used
-the old folder remain eligible. On upgrade, start the service with the original `pass_dir` first so
-it can carry forward the cutoff from that folder’s delivery record. Then correct `pass_dir` and restart.
+### Moving the notice folder
+
+Keep the same settings file when changing `pass_dir`. Leave the old folder readable so the service
+can recover pending notices and check acknowledgments against the original event lines.
+
+If you change folders before the first start after an upgrade, the service looks for the old
+delivery record in the default pass folder. If the old folder was custom, set `previous_pass_dir`
+to its absolute path in `owner-web.toml` before starting the upgraded service. Use the directory
+that contains `owner-web.sent.json`. A missing record at an explicitly supplied location prevents
+delivery. Run `plangraph setup check --component pg-owner-web` with the overseer waiting.
+
+The service merges the old and new records before saving the new folder location in the
+Plangraph state directory. It keeps the earlier delivery cutoff. Answers whose five-minute
+grace period expired at or before that cutoff stay out of delivery. If the state directory
+is unavailable, delivery can continue with an existing writable record. Keep the previous
+folder setting available for a later move if the service could not save the location.
 
 `owner-web.sent.json` tracks progress in each pass folder. A retry to the same destination reuses
 the existing event line. A delivery failure leaves the answer saved in the Keeper and pending for a
@@ -269,7 +283,7 @@ order applies, and the Keeper gets the lift verbs last.
 mode 0600; with another owner or mode the service does not start. Unit: `deploy/systemd/pg-owner-web.service`. The proxy
 steps and live checks are in `deploy/keeper-proxy/README.md`.
 
-Optional: `sign_out_url` and `[readers]` (above), and `pass_dir` and `overseer_role`
+Optional: `sign_out_url` and `[readers]` (above), and `pass_dir`, `previous_pass_dir` and `overseer_role`
 ([delivery](#how-a-session-learns-of-a-row)).
 
 ## Known limits

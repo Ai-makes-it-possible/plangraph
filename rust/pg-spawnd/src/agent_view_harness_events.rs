@@ -1,8 +1,8 @@
 //! Decode the allowlisted telemetry events and assemble bounded host observations.
 use super::{checkout, checkpoint::Offer, Cursor, Harness, LocalPath};
 use pg_worker_core::resource_history::harness::{
-    codex_turn_marker, model_name, sanitize, session_tag, Coverage, Page, Session, Tokens,
-    MAX_RECORDS,
+    branch_tag, codex_turn_marker, model_name, sanitize, session_tag, Coverage, Page, Session,
+    Tokens, MAX_RECORDS,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -137,6 +137,13 @@ pub(super) fn merge_model(model: &mut Option<String>, current: Option<&str>) {
     }
 }
 
+/// Keep unattributed usage distinct when another turn names a known model.
+fn observed_model(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(|name| model_name(name).unwrap_or_else(|| "unknown".into()))
+}
+
 /// The activity and message ledger of each parent, including its discovered child files.
 pub(super) fn summaries(cursors: &BTreeMap<LocalPath, Cursor>) -> Vec<Session> {
     let mut children = BTreeMap::<PathBuf, Vec<&Cursor>>::new();
@@ -157,7 +164,9 @@ pub(super) fn summaries(cursors: &BTreeMap<LocalPath, Cursor>) -> Vec<Session> {
                     children.get(path.path()).map_or(&[], Vec::as_slice),
                 ))
             } else {
-                Some(cursor.summary.clone())
+                let mut row = cursor.summary.clone();
+                row.turn_ended = cursor.turn_end;
+                Some(row)
             }
         })
         .collect()
@@ -280,7 +289,7 @@ impl Cursor {
                 self.observe_checkout(&body["cwd"], &body["git"]["branch"]);
             }
             (Some("turn_context"), _) => {
-                let model = body["model"].as_str().and_then(model_name);
+                let model = observed_model(&body["model"]);
                 merge_model(&mut self.summary.model, model.as_deref());
                 self.turn_end = None;
             }
@@ -324,7 +333,7 @@ impl Cursor {
             .zip(tokens(&msg["usage"], Harness::Claude))
         {
             let key = session_tag(key);
-            let model = msg["model"].as_str().and_then(model_name);
+            let model = observed_model(&msg["model"]);
             let within_budget =
                 self.claude_usage.len() < self.message_limit.unwrap_or(super::MAX_MESSAGES);
             use std::collections::btree_map::Entry;
@@ -360,7 +369,7 @@ impl Cursor {
         }
         if self.recorded_branch.is_none() {
             if let Some(branch) = branch.as_str().filter(|text| !text.is_empty()) {
-                let batch = checkout::batch_branch(branch);
+                let batch = branch_tag(branch);
                 self.recorded_branch = Some(session_tag(branch));
                 self.summary.branch = batch;
                 self.summary.item = None;

@@ -135,7 +135,12 @@ and resolution of a missing repository can be retried. The repository is the
 `origin` address in the checkout's own Git configuration file; no Git process
 starts, and an address that needs a rewrite rule stays unresolved. The private reply
 carries a session digest, repository digest, times, attribution and token
-counters. Codex supplies cumulative usage and turn boundaries. Claude supplies
+counters. The host sends a digest of a batch branch. The controller can match
+it against a verified landing branch by computing the same digest locally.
+An older sender may still transmit the branch name until upgraded. The new
+receiver converts those names to digests on input. A slash-qualified model
+name must match the shipped catalog before it can appear in the summary.
+Codex supplies cumulative usage and turn boundaries. Claude supplies
 per-message counters and is settled after an hour without activity.
 
 The controller accumulates pages in its private `agents-harness-inbox.json`

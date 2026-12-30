@@ -72,9 +72,10 @@ reports `out-of-scope`.
 
 Run `plangraph setup check --component pg-owner-web` on the owner write service host.
 It uses the same merged environment as `owner serve` to locate `owner-web.toml`.
-It checks that `pass_dir` has evidence from a pass wait and that `overseer_role`
-has a usable destination there. The check leaves the settings and pass folder
-untouched. See [Owner web](owner-web.md).
+Run the check while the overseer is waiting. On Linux the check observes the
+wait lock for `overseer_role` in `pass_dir`. It also checks the event destination
+and delivery records without changing them. If a folder move coincides with
+an upgrade, see [Moving the notice folder](owner-web.md#moving-the-notice-folder).
 
 ## Work places
 

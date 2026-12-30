@@ -2,6 +2,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use std::{collections::BTreeSet, sync::OnceLock};
 #[path = "harness_inbox.rs"]
 mod inbox;
 pub use inbox::{Inbox, Observation};
@@ -38,6 +39,9 @@ pub struct Session {
     pub started: Option<i64>,
     pub last: Option<i64>,
     pub ended: Option<i64>,
+    /// The observed turn boundary, independent of session closure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_ended: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claude: bool,
     pub repository: Option<String>,
@@ -58,6 +62,16 @@ pub struct Session {
 }
 
 impl Session {
+    /// Normalize private identifiers before sending or reusing a legacy observation.
+    fn normalize_identifiers(&mut self) {
+        self.model = self.model.as_deref().and_then(model_name);
+        self.branch = self.branch.as_deref().and_then(branch_identity);
+        self.item = self
+            .item
+            .take()
+            .filter(|text| crate::run::record::valid_item_key(text));
+    }
+
     /// Return the final sign once a fully read session has reached its end or gone idle.
     pub fn closed_at(&self, now: i64) -> Option<i64> {
         let last = self.last.filter(|last| (0..=now).contains(last))?;
@@ -165,6 +179,43 @@ pub fn session_tag(id: &str) -> String {
     format!("{:x}", Sha256::digest(id.as_bytes()))[..16].to_owned()
 }
 
+const BRANCH_TAG_PREFIX: &str = "batch-id:";
+
+/// Tag an exact batch ref for comparison with independently verified landing evidence.
+pub fn branch_tag(branch: &str) -> Option<String> {
+    let name = branch.strip_prefix("codex/batch-")?;
+    if !identifier(name, b"._-/") {
+        return None;
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"plangraph:harness-branch\0");
+    digest.update(branch.as_bytes());
+    let digest = format!("{:x}", digest.finalize());
+    // Keep each group below the scrubber's long-token thresholds.
+    Some(format!(
+        "{BRANCH_TAG_PREFIX}{}.{}.{}.{}",
+        &digest[..16],
+        &digest[16..32],
+        &digest[32..48],
+        &digest[48..]
+    ))
+}
+
+/// Accept a canonical tag or convert a legacy clear batch ref at the boundary.
+fn branch_identity(value: &str) -> Option<String> {
+    if let Some(digest) = value.strip_prefix(BRANCH_TAG_PREFIX) {
+        return (digest.len() == 67
+            && digest.split('.').all(|group| {
+                group.len() == 16
+                    && group
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
+            }))
+        .then(|| value.to_owned());
+    }
+    branch_tag(value)
+}
+
 /// Match a hosted checkout to a configured forge repository without exporting its URL.
 pub fn repository_tag(host: &str, name: &str) -> Option<String> {
     let (owner, repo) = name.split_once('/')?;
@@ -190,19 +241,55 @@ pub fn writer_role(role: &str) -> bool {
     matches!(role, "implement" | "fix" | "writer")
 }
 
-/// Accept provider-prefixed and suffixed model identifiers without arbitrary text or paths.
+/// Accept plain model labels and catalogued qualified models with an optional scalar suffix.
 pub fn model_name(text: &str) -> Option<String> {
-    (!text.is_empty()
+    if text.len() > 160 || text.contains("..") {
+        return None;
+    }
+    let name = if let Some((name, suffix)) = text.split_once('[') {
+        let suffix = suffix.strip_suffix(']')?;
+        if !model_component(suffix) {
+            return None;
+        }
+        name
+    } else {
+        text
+    };
+    let accepted = if name.contains('/') {
+        catalogued_models().contains(name)
+    } else {
+        model_component(name)
+    };
+    accepted.then(|| text.to_owned())
+}
+
+/// Check one path-free model component or suffix.
+fn model_component(text: &str) -> bool {
+    text.starts_with(|c: char| c.is_ascii_alphanumeric()) && identifier(text, b"._-")
+}
+
+/// Use the shipped model labels for slash-qualified names, which can otherwise be paths.
+fn catalogued_models() -> &'static BTreeSet<String> {
+    static MODELS: OnceLock<BTreeSet<String>> = OnceLock::new();
+    MODELS.get_or_init(|| {
+        let catalog: Value =
+            serde_json::from_str(include_str!("../../../../catalog/ai-registry.json"))
+                .expect("shipped model catalog");
+        catalog["models"]
+            .as_object()
+            .into_iter()
+            .flat_map(|models| models.keys().cloned())
+            .collect()
+    })
+}
+
+/// Bound an ASCII telemetry name to the existing identifier size.
+fn identifier(text: &str, extra: &[u8]) -> bool {
+    !text.is_empty()
         && text.len() <= 160
-        && !text.contains("..")
-        && text.split('/').count() <= 2
-        && text
-            .split('/')
-            .all(|part| part.starts_with(|c: char| c.is_ascii_alphanumeric()))
         && text
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-/[]".contains(&b)))
-    .then(|| text.into())
+            .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
 }
 
 /// Accept only bounded identifiers and scalar counters at the remote inventory boundary.
@@ -216,27 +303,17 @@ pub fn sanitize(mut row: Session) -> Option<Session> {
     if !digest(&row.id) {
         return None;
     }
-    let identifier = |text: &str, extra: &[u8]| {
-        !text.is_empty()
-            && text.len() <= 160
-            && text
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || extra.contains(&byte))
-    };
     row.repository = row.repository.filter(|tag| digest(tag));
     row.started = row.started.filter(|at| *at >= 0);
     row.last = row.last.filter(|at| *at >= row.started.unwrap_or_default());
     row.ended = row
         .ended
         .filter(|at| row.last.is_some_and(|last| (0..=last).contains(at)));
-    row.model = row.model.as_deref().and_then(model_name);
-    row.branch = row.branch.filter(|text| {
-        text.strip_prefix("codex/batch-")
-            .is_some_and(|name| identifier(name, b"._-/"))
+    row.turn_ended = row.turn_ended.filter(|at| {
+        row.last
+            .is_some_and(|last| (row.started.unwrap_or_default()..=last).contains(at))
     });
-    row.item = row
-        .item
-        .filter(|text| crate::run::record::valid_item_key(text));
+    row.normalize_identifiers();
     row.role = row.role.filter(|role| {
         matches!(
             role.as_str(),

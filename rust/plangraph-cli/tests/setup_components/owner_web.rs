@@ -43,6 +43,9 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     fs::write(pass.join("writer.seen"), "1\n").unwrap();
     check(1, &[UNKNOWN_OVERSEER]);
     fs::write(pass.join("fixture-overseer.seen"), "0\n").unwrap();
+    check(1, &[UNKNOWN_OVERSEER]);
+    let lock = fs::File::create(pass.join("fixture-overseer.lock")).unwrap();
+    lock.try_lock().unwrap();
     check(0, &[READY]);
 
     for (obstruction, diagnostic) in [
@@ -67,6 +70,12 @@ fn owner_web_setup_checks_notice_destination_without_writing() {
     let state = state_parent.join("plangraph");
     fs::write(&state, "fixture obstruction\n").unwrap();
     check(1, &["pg-owner-web notice delivery state is unusable"]);
+    fs::write(
+        pass.join("owner-web.sent.json"),
+        r#"{"since":"2000-01-01T00:00:00Z","sent":{}}"#,
+    )
+    .unwrap();
+    check(0, &[READY]);
     fs::remove_file(state).unwrap();
     check(0, &[READY]);
 }
@@ -121,6 +130,8 @@ fn owner_web_setup_uses_an_explicit_config_override() {
     let pass = fixture.home.join("fixture-pass");
     fs::create_dir(&pass).unwrap();
     fs::write(pass.join("overseer.seen"), "0\n").unwrap();
+    let lock = fs::File::create(pass.join("overseer.lock")).unwrap();
+    lock.try_lock().unwrap();
     let settings = fixture.config.join("explicit.toml");
     fs::write(
         &settings,

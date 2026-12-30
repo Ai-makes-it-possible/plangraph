@@ -1,6 +1,6 @@
 //! Shared readiness checks for owner answer notices and setup.
 use super::config::SettingsError;
-use super::deliver::storage_ready;
+use super::deliver::History;
 use super::Config;
 use crate::pass::folder::Folder;
 use std::{collections::BTreeMap, path::Path};
@@ -31,14 +31,14 @@ pub(super) struct Findings([bool; 4]);
 
 impl Findings {
     /// Check registration and the writable files that a delivery would use.
-    pub(super) fn read(folder: &Folder, overseer: &str, cutoff: &Path) -> Self {
-        let overseer_known = folder.knows(overseer);
+    pub(super) fn read(folder: &Folder, overseer: &str, history: &History) -> Self {
+        let overseer_known = folder.listening(overseer);
         let overseer_usable = overseer_known && folder.can_append(overseer);
         Self([
             !overseer_usable && !folder.has_other_listener(overseer),
             !overseer_known,
             overseer_known && !overseer_usable,
-            !storage_ready(folder, cutoff),
+            !history.ready(folder),
         ])
     }
 
@@ -66,7 +66,7 @@ pub(crate) fn check(home: &Path, env: &BTreeMap<String, String>) -> (i32, Vec<St
         }
     };
     let folder = Folder(config.notice_folder(home));
-    let findings = Findings::read(&folder, &config.overseer_role, &config.notice_cutoff);
+    let findings = Findings::read(&folder, &config.overseer_role, &History::new(&config));
     let rows: Vec<_> = findings
         .changes_since(Findings::default())
         .map(|issue| format!("{COMPONENT} {issue}"))
@@ -92,8 +92,8 @@ mod tests {
     fn notice_findings_log_once_per_change() {
         let dir = tempfile::tempdir().unwrap();
         let folder = Folder(dir.path().to_owned());
-        let cutoff = dir.path().join("cutoff.json");
-        let scan = || Findings::read(&folder, "lead", &cutoff);
+        let history = History::fixture(dir.path().join("cutoff.json"), &folder);
+        let scan = || Findings::read(&folder, "lead", &history);
         let empty = scan();
         assert_eq!(empty.changes_since(Findings::default()).count(), 2);
         assert_eq!(scan().changes_since(empty).count(), 0);
@@ -114,6 +114,11 @@ mod tests {
         std::os::unix::fs::symlink(folder.file("writer-2", "events"), &events).unwrap();
         assert_eq!(scan().changes_since(missing_overseer).count(), 0);
         fs::write(folder.file("lead", "seen"), "0\n").unwrap();
+        if cfg!(target_os = "linux") {
+            assert_eq!(scan().changes_since(missing_overseer).count(), 0);
+        }
+        let lock = fs::File::open(folder.file("lead", "lock")).unwrap();
+        lock.try_lock().unwrap();
         let blocked = scan();
         assert_eq!(
             blocked.changes_since(missing_overseer).collect::<Vec<_>>(),
@@ -130,6 +135,7 @@ mod tests {
         );
         assert_eq!(ready.changes_since(Findings::default()).count(), 0);
         fs::remove_file(folder.file("lead", "seen")).unwrap();
+        lock.unlock().unwrap();
         assert_eq!(
             scan().changes_since(ready).collect::<Vec<_>>(),
             ["overseer_role is unknown in pass_dir"]
@@ -142,8 +148,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let folder = Folder(dir.path().to_owned());
         let lock = fs::File::create(folder.file("lead", "lock")).unwrap();
-        let cutoff = dir.path().join("cutoff.json");
-        let scan = || Findings::read(&folder, "lead", &cutoff).0;
+        let history = History::fixture(dir.path().join("cutoff.json"), &folder);
+        let scan = || Findings::read(&folder, "lead", &history).0;
         let idle = [true, true, false, false];
         let ready = [false; 4];
         assert_eq!(scan(), idle);

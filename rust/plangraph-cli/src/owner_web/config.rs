@@ -32,6 +32,8 @@ pub struct Config {
     pub readers: BTreeMap<String, Vec<String>>,
     /// The pass folder of this computer's sessions; `owner serve` names one where none is set.
     pub pass_dir: Option<PathBuf>,
+    /// The former custom pass folder when its legacy ledger has no handoff record.
+    pub(super) previous_pass_dir: Option<PathBuf>,
     /// The role that is told of an answer that reaches no asker.
     #[serde(default = "overseer")]
     pub overseer_role: String,
@@ -40,6 +42,8 @@ pub struct Config {
     /// First delivery cutoff, kept independently of the configured pass folder.
     #[serde(skip)]
     pub(super) notice_cutoff: PathBuf,
+    #[serde(skip)]
+    pub(super) default_pass_dir: PathBuf,
 }
 
 /// Missing input and settings that could not be read or accepted.
@@ -109,6 +113,7 @@ impl Config {
         let key = Sha256::digest(path.as_os_str().as_encoded_bytes());
         config.notice_cutoff =
             crate::paths::state(home).join(format!("owner-web-since-{key:x}.json"));
+        config.default_pass_dir = crate::pass::default_folder(home);
         Ok(config)
     }
 
@@ -141,10 +146,15 @@ impl Config {
         if !(config.receivers.values().chain(default)).all(|name| is_principal(name)) {
             return Err(invalid("receivers"));
         }
-        if let Some(folder) = &mut config.pass_dir {
-            *folder = expand(home, &folder.to_string_lossy());
-            if !folder.is_absolute() {
-                return Err(invalid("pass_dir"));
+        for (field, folder) in [
+            ("pass_dir", &mut config.pass_dir),
+            ("previous_pass_dir", &mut config.previous_pass_dir),
+        ] {
+            if let Some(folder) = folder {
+                *folder = expand(home, &folder.to_string_lossy());
+                if !folder.is_absolute() {
+                    return Err(invalid(field));
+                }
             }
         }
         if !pg_worker_core::turn_budget::safe_name(&config.overseer_role) {

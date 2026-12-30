@@ -31,7 +31,11 @@ impl Inbox {
     /// Read the private controller snapshot.
     pub fn load(path: &Path) -> io::Result<Self> {
         let file = crate::run::record_file::open_record(path)?;
-        Ok(serde_json::from_reader(BufReader::new(file))?)
+        let mut inbox: Self = serde_json::from_reader(BufReader::new(file))?;
+        for row in inbox.rows.values_mut() {
+            row.session.normalize_identifiers();
+        }
+        Ok(inbox)
     }
 
     /// Merge a bounded page and record unavailable or partial host coverage.
@@ -59,6 +63,7 @@ impl Inbox {
             self.hosts.insert(host.into(), page.coverage);
         }
         for mut session in page.records {
+            session.normalize_identifiers();
             session.ended = session.closed_at(now);
             let writer_seen =
                 session.writer_seen || session.role.as_deref().is_some_and(writer_role);

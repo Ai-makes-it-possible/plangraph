@@ -31,18 +31,23 @@ user only.
 A line is added in one write under a lock, so two writers never lose a line or join two. A line that a cut-off
 write left open is ended before the next one, and only ended lines are read. A file of the folder that is a
 link or no regular file is refused.
-Owner notice readiness uses a valid nonnegative count in `ROLE.seen` or, on Linux, an exclusive
-`ROLE.lock` held by a wait. The check observes the lock without acquiring it. The pass folder must
-allow the delivery record and event locks to be written. An existing events file can also receive
-an asker's answer before its first wait starts. A write failure leaves the answer pending for retry.
+
+On Linux the overseer must hold its wait lock for the notice check to report ready.
+The check observes the lock without taking it. On other Unix systems a completed
+wait counts as registration. A direct fallback notice remains pending until a new
+`ROLE.seen` mark covers the same line in the original events file.
+
+The pass folder must allow writes to the delivery record and event locks.
+An existing events file can receive an asker's answer before its first wait.
+A failed append leaves the selected destination on record for the next attempt.
 
 To check the settings used by `plangraph owner serve --config FILE`, run
 `PLANGRAPH_OWNER_WEB_CONFIG=FILE plangraph setup check --component pg-owner-web`. Missing settings or
 an unavailable notice destination return 1. Settings that fail to read or validate return 2.
-Keep the same settings file when correcting `pass_dir`. The service preserves its first delivery cutoff
-in the Plangraph state directory so an answer that became due before the correction remains eligible for
-delivery. On upgrade, start the service with its existing settings once so it can carry forward the
-cutoff from the old pass folder.
+Keep the same settings file when correcting `pass_dir`. The service reads the old
+default folder on the first upgraded start. If you also move from a custom folder,
+set `previous_pass_dir` to that folder so pending answers remain eligible.
+See [Moving the notice folder](owner-web.md#moving-the-notice-folder).
 
 ## run
 

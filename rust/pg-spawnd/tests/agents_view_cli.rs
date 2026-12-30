@@ -205,9 +205,10 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     let home = tempfile::tempdir().unwrap();
     let root = home.path();
     let checkout = root.join("checkout");
+    let branch = "codex/batch-sync/home/user";
     fs::create_dir(&checkout).unwrap();
     for args in [
-        &["init", "-q", "-b", "codex/batch-fixture"][..],
+        &["init", "-q", "-b", branch][..],
         &["remote", "add", "origin", "https://github.com/fixture/repo"],
     ] {
         assert!(git_test_support::command(&checkout)
@@ -308,6 +309,7 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
             .expect("a collection within its time")
     };
     let wire = private_page();
+    assert!(!wire.to_string().contains("/home/user"));
     assert_eq!(
         wire["hosts"][0][harness::SOURCE]["records"]
             .as_array()
@@ -333,9 +335,11 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
         .expect("both sessions and their repository in the inbox");
     let session = |id| &inbox.rows[&harness::session_tag(id)].session;
     assert_eq!(session(codex).role.as_deref(), Some("implement"));
+    assert_eq!(session(codex).branch, harness::branch_tag(branch));
     assert_eq!(session(codex).item.as_deref(), Some("fixture:HARNESS-ITEM"));
     let last = activity.timestamp();
     assert_eq!(session(codex).last, Some(last));
+    assert_eq!(session(codex).turn_ended, Some(last));
     assert_eq!(session(codex).ended, None);
     assert!(!session(codex).scan_pending);
     // Replay the same wire evidence at the idle boundary without waiting for wall time.
@@ -353,9 +357,9 @@ fn agents_view_collects_both_harnesses_into_the_private_inbox() {
     assert_eq!(session(claude).role.as_deref(), Some("review"));
     assert_eq!(session(claude).tokens.unwrap().total, 3);
     assert!(!run(&["--publish"]).to_string().contains("HARNESS-ITEM"));
-    assert!(!fs::read_to_string(root.join(harness::INBOX))
-        .unwrap()
-        .contains(&checkout.to_string_lossy().to_string()));
+    let stored = fs::read_to_string(root.join(harness::INBOX)).unwrap();
+    assert!(!stored.contains(&checkout.to_string_lossy().to_string()));
+    assert!(!stored.contains("/home/user"));
     // A bad record in either role source withholds branch inference and preserves known roles.
     for path in [
         "state/runs/unreadable/record.json",

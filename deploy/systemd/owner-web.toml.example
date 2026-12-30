@@ -13,6 +13,9 @@ default_receiver = "router"
 # sign_out_url = "https://auth.example.invalid/logout"
 # Set this to the pass folder on which this computer's sessions wait (docs/pass-command.md).
 # pass_dir = "~/.local/state/plangraph/pass"
+# When moving from a custom folder on the first upgraded start, name the old
+# directory containing owner-web.sent.json. The service checks the default automatically.
+# previous_pass_dir = "/example/old-pass"
 # Set this to the overseeing session's role in that folder for answers that reach no asker.
 # overseer_role = "overseer"
 

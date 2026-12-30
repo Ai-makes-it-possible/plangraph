@@ -59,13 +59,16 @@ fn harness_collector_joins_claude_subagents_and_keeps_ordinary_roles() {
     let child_id = "21234567-0123-4567-8123-0123456789ab";
     append(
         &mut parent,
-        usage(ID, "inherited", "fixture/model-a", false),
+        usage(ID, "inherited", "anthropic/claude-sonnet-5", false),
     );
     append(
         &mut agent,
-        usage(child_id, "inherited", "fixture/model-a", true),
+        usage(child_id, "inherited", "anthropic/claude-sonnet-5", true),
     );
-    append(&mut agent, usage(child_id, "new", "fixture/model-b", true));
+    append(
+        &mut agent,
+        usage(child_id, "new", "openai/gpt-oss-120b", true),
+    );
     append(
         &mut agent,
         json!({"type":"progress","sessionId":child_id,
@@ -281,7 +284,7 @@ fn harness_checkout_retries_and_prefers_the_recorded_branch() {
     fs::create_dir(root.join(".git")).unwrap();
     fs::write(root.join(".git/HEAD"), "ref: refs/heads/codex/batch-live\n").unwrap();
     scan(&mut cursor);
-    assert_eq!(cursor.summary.branch.as_deref(), Some("codex/batch-live"));
+    assert_eq!(cursor.summary.branch, branch_tag("codex/batch-live"));
     let mut recorded = Cursor::default();
     recorded.event(
         &json!({"type":"session_meta","timestamp":AT,"payload":{
@@ -289,10 +292,7 @@ fn harness_checkout_retries_and_prefers_the_recorded_branch() {
         }}),
         Harness::Codex,
     );
-    assert_eq!(
-        recorded.summary.branch.as_deref(),
-        Some("codex/batch-recorded")
-    );
+    assert_eq!(recorded.summary.branch, branch_tag("codex/batch-recorded"));
 }
 
 /// Turn boundaries and content-free activity both survive alternate event spellings.
@@ -322,11 +322,11 @@ fn harness_codex_tracks_alternate_turns_and_activity() {
     assert_eq!(cursor.turn_end, cursor.summary.last);
 }
 
-/// Cumulative usage after a model switch keeps the earlier model evidence.
+/// A masked model still makes cumulative usage from different models mixed.
 #[test]
 fn harness_codex_marks_cumulative_usage_from_distinct_models() {
     let mut cursor = Cursor::default();
-    for (model, total) in [("fixture/a", 20), ("fixture/b[fast]", 40)] {
+    for (model, total) in [("home/demo", 20), ("openai/gpt-oss-120b[fast]", 40)] {
         cursor.event(
             &json!({"type":"turn_context","timestamp":AT,
             "payload":{"model":model}}),

@@ -277,8 +277,11 @@ impl Charts {
             }
             let day = usage.at.div_euclid(DAY) * DAY;
             let dim = scrub(Dimensions {
-                project: usage.project.clone(),
-                model: usage.model.clone(),
+                project: usage
+                    .project
+                    .clone()
+                    .filter(|project| !project.contains(['/', '\\'])),
+                model: usage.model.as_deref().and_then(harness::model_name),
                 computer: dimensions(&serde_json::json!({"host":usage.host})).computer,
                 ..Dimensions::default()
             });
@@ -304,7 +307,9 @@ fn writer_match<'a>(cohort: &'a Cohort, row: &Session) -> Option<(u64, &'a write
         .filter(|_| row.role.as_deref().is_some_and(harness::writer_role))?;
     let mut parts = cohort.parts.iter().filter(|(_, part)| {
         match row.branch.as_deref().zip(part.branch.as_deref()) {
-            Some((observed, verified)) => observed == verified,
+            Some((observed, verified)) => {
+                harness::branch_tag(verified).as_deref() == Some(observed)
+            }
             None => row
                 .item
                 .as_ref()

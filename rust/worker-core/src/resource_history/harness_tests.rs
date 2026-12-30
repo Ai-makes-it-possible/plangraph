@@ -1,6 +1,71 @@
 use super::*;
 use serde_json::json;
 
+/// Mixed-version pages retain a stable branch join and shed path-shaped labels.
+#[test]
+fn resource_history_harness_projects_legacy_paths_and_turn_evidence() {
+    let branch = "codex/batch-sync/home/user";
+    let page = Page::read(&json!({"complete":true,"records":[{
+        "id":session_tag("fixture"),"started":20,"last":30,"turn_ended":30,
+        "branch":branch,"model":"home/user","item":"fixture:/home/user","role":"implement"
+    }]}))
+    .unwrap();
+    let row = &page.records[0];
+    assert!(page.coverage.complete);
+    assert_eq!(row.branch, branch_tag(branch));
+    let tag = "batch-id:19de52fa65d8b511.c7d63fc994f0be9f.7874f7b5f93b3ab9.c269f12a4cccc725";
+    assert_eq!(row.branch.as_deref(), Some(tag));
+    assert_eq!(crate::redact::redact(tag), tag);
+    assert!(row.model.is_none() && row.item.is_none());
+    assert_eq!(row.role.as_deref(), Some("implement"));
+    assert_eq!(row.turn_ended, Some(30));
+    assert_eq!(row.closed_at(31), None);
+    let encoded = json!(page);
+    assert!(!encoded.to_string().contains("home/user"));
+    assert_eq!(Page::read(&encoded).unwrap().records[0].branch, row.branch);
+    for invalid in [tag.replace('.', ""), format!("{tag}/home/user")] {
+        assert!(branch_identity(&invalid).is_none());
+    }
+    for suspect in [
+        "home/user",
+        "/home/user",
+        r"C:\fixture\private",
+        "gpt-fixture[home/user]",
+        "anthropic/home",
+    ] {
+        assert_eq!(model_name(suspect), None, "{suspect}");
+    }
+    let model = "anthropic/claude-sonnet-5[fast]";
+    assert_eq!(model_name(model).as_deref(), Some(model));
+}
+
+/// Loading and rewriting an older private inbox removes clear branch paths.
+#[test]
+fn resource_history_harness_normalizes_a_stored_legacy_inbox() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("inbox.json");
+    let id = session_tag("fixture legacy inbox");
+    let branch = "codex/batch-sync/home/user";
+    let data = json!({"hosts":{},"updated":100,"rows":{(&id):{
+        "host":"fixture","observed":100,"writer_seen":true,
+        "session":{"id":id,"started":20,"last":30,"branch":branch,"role":"implement",
+            "model":"home/user","item":"fixture:/home/user","tokens":{
+                "input":4,"cached_input":0,"cache_creation":0,"output":2,"reasoning":0,"total":6
+            }}
+    }}});
+    std::fs::write(&path, data.to_string()).unwrap();
+    let state = Inbox::load(&path).unwrap();
+    let read = &state.rows[&id];
+    assert_eq!(read.session.branch, branch_tag(branch));
+    assert!(read.session.model.is_none() && read.session.item.is_none());
+    assert!(read.writer_seen);
+    assert_eq!(read.session.tokens.unwrap().total, 6);
+    Inbox::record(&path, &[], 120).unwrap();
+    assert!(!std::fs::read_to_string(&path)
+        .unwrap()
+        .contains("home/user"));
+}
+
 /// The public helper selects an entire cumulative packet, preferring latest on equal totals.
 #[test]
 fn resource_history_harness_best_tokens_keeps_the_cumulative_contract() {
@@ -40,7 +105,7 @@ fn resource_history_harness_prefers_fresh_transcript_evidence() {
         records: vec![Session {
             id: session_tag("fixture"),
             last: Some(last),
-            model: Some("fixture/model[fast]".into()),
+            model: Some("anthropic/claude-sonnet-5[fast]".into()),
             role: Some(role.into()),
             tokens: Some(Tokens {
                 total: last as u64,
@@ -71,7 +136,10 @@ fn resource_history_harness_prefers_fresh_transcript_evidence() {
         assert_eq!(row.session.last, Some(300));
         assert_eq!(row.session.tokens.unwrap().total, 300);
         assert_eq!(row.session.role.as_deref(), Some("routing"));
-        assert_eq!(row.session.model.as_deref(), Some("fixture/model[fast]"));
+        assert_eq!(
+            row.session.model.as_deref(),
+            Some("anthropic/claude-sonnet-5[fast]")
+        );
         assert!(row.writer_seen);
     }
 }

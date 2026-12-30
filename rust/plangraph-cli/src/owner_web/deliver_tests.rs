@@ -1,4 +1,5 @@
 use super::*;
+use crate::pass::folder;
 use std::fs;
 
 /// Only the listener can establish registration, including after a wait releases its lock.
@@ -35,6 +36,11 @@ fn an_unknown_overseer_cannot_be_registered_by_delivery() {
     assert!(append().is_err());
 
     fs::write(&mark, "0\n").unwrap();
+    if cfg!(target_os = "linux") {
+        assert!(append().is_err());
+    }
+    let lock = fs::File::open(&lock_path).unwrap();
+    lock.try_lock().unwrap();
     assert_eq!(append().unwrap(), 1);
     assert_eq!(append().unwrap(), 1);
     assert_eq!(folder::lines(&events).unwrap().len(), 1);

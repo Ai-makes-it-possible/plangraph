@@ -1,6 +1,6 @@
 use super::*;
 use crate::agent_view_projection::session_wire::transfer;
-use pg_worker_core::resource_history::harness::{session_tag, MAX_RECORDS};
+use pg_worker_core::resource_history::harness::{branch_tag, session_tag, MAX_RECORDS};
 use serde_json::{json, Value};
 use std::{fs::File, io::Write};
 
@@ -55,7 +55,10 @@ fn codex_offsets_and_partial_lines_keep_only_telemetry() {
     assert_eq!(cursor.offset, file.metadata().unwrap().len());
     assert_eq!(cursor.turn_end, cursor.summary.last);
     assert!(cursor.summary.ended.is_none());
-    let public = serde_json::to_string(&cursor.summary).unwrap();
+    let summaries = events::summaries(&BTreeMap::from([(LocalPath::new(path).unwrap(), cursor)]));
+    assert_eq!(summaries[0].turn_ended, summaries[0].last);
+    assert!(summaries[0].ended.is_none());
+    let public = serde_json::to_string(&summaries[0]).unwrap();
     assert!(!public.contains("fixture secret"));
     assert!(!public.contains("/fixture/private"));
     assert!(!public.contains(ID));
@@ -105,6 +108,33 @@ fn fleet_transfer_accepts_only_the_session_wire_fields() {
     assert!(projected.contains("0123456701234567"));
     assert!(!projected.contains("fixture secret"));
     assert!(!projected.contains("/fixture/private"));
+}
+
+/// Nested branch paths stay private even when the configured scrub list is empty.
+#[test]
+fn harness_wire_hides_nested_branch_paths_with_empty_scrub_words() {
+    use crate::agent_view_projection::mask_words;
+    let fixture = tempfile::tempdir().unwrap();
+    let words = fixture.path().join("words.txt");
+    fs::write(&words, "").unwrap();
+    let source = json!({"harness_sessions":{"complete":true,"records":[{
+        "id":session_tag("fixture"),"last":2,"role":"implement",
+        "branch":"codex/batch-sync/home/user","model":"home/user","item":"fixture:/home/user"
+    }]}});
+    let mut host = json!({});
+    transfer(&mut host, &source);
+    for incoming in [host, source] {
+        let mut data = json!({"hosts":[incoming]});
+        mask_words(&mut data, &words);
+        let row = &data["hosts"][0]["harness_sessions"]["records"][0];
+        assert!(!row.to_string().contains("/home/user"), "{row}");
+        assert_eq!(
+            row["branch"],
+            branch_tag("codex/batch-sync/home/user").unwrap()
+        );
+        assert!(row["model"].is_null() && row["item"].is_null(), "{row}");
+        assert_eq!(row["role"], "implement");
+    }
 }
 
 /// A large transcript entry must not strand the usage before or after it.
@@ -169,7 +199,7 @@ fn harness_repository_recovers_without_changing_session_checkout_facts() {
     };
     scan(&mut cursor);
     assert!(cursor.summary.repository.is_none());
-    assert_eq!(cursor.summary.branch.as_deref(), Some("codex/batch-first"));
+    assert_eq!(cursor.summary.branch, branch_tag("codex/batch-first"));
     let item = cursor.summary.item.clone();
     assert_eq!(item.as_deref(), Some("fixture:FIRST"));
     let offset = cursor.offset;
@@ -191,7 +221,7 @@ fn harness_repository_recovers_without_changing_session_checkout_facts() {
         pg_worker_core::resource_history::harness::repository_tag("github.com", "fixture/repo")
     );
     assert_eq!(cursor.offset, offset);
-    assert_eq!(cursor.summary.branch.as_deref(), Some("codex/batch-first"));
+    assert_eq!(cursor.summary.branch, branch_tag("codex/batch-first"));
     assert_eq!(cursor.summary.item, item);
 }
 

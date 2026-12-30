@@ -37,9 +37,11 @@ The batch brief. Decisions taken by the writer:
 
 The private SSH reply (`--settings-receipts`) can carry a harness page for the throughput collector. The controller accumulates these pages in a separate private inbox. The written agent inventory and `agents-view --publish` use the public schema and omit the page. See [Collecting harness sessions](../throughput-telemetry.md#collecting-harness-sessions).
 
-A writing collector with a usable admission registry asks over SSH for private registry
-readings with `agents-view --local --json --settings-receipts`. Ordinary JSON collection asks
-for the public inventory. An older peer that rejects the private option is asked for its
+A writing collector requests `agents-view --local --json --settings-receipts` over SSH
+even when the admission registry is unavailable. The private page identifies a batch
+branch by a digest. The sender applies the configured masks to that digest, including
+when converting an older page. Ordinary JSON collection reads the public inventory
+without scanning session transcripts. An older peer that rejects the private option is asked for its
 usual reply within the same time budget. The admission registry under `XDG_CONFIG_HOME`
 or `HOME` resolves the route and reported names independently of the overflow configuration.
 The private inventory keeps the latest answer for each computer and numeric key, dated by

@@ -2,7 +2,7 @@
 use crate::agent_view_processes::read_text;
 use pg_worker_core::{
     lane_repo,
-    resource_history::harness::{repository_tag, session_tag, writer_role, Session},
+    resource_history::harness::{branch_tag, repository_tag, session_tag, writer_role, Session},
     run::record::valid_item_key,
 };
 use serde_json::Value;
@@ -158,7 +158,7 @@ pub(super) fn identify(cwd: &Path, summary: &mut Session, recorded: Option<&str>
         return false;
     };
     if recorded.is_none() {
-        summary.branch = branch.as_deref().and_then(batch_branch);
+        summary.branch = branch.as_deref().and_then(branch_tag);
     }
     if summary.branch.is_some()
         && (recorded.is_none() || branch.as_deref().map(session_tag).as_deref() == recorded)
@@ -166,16 +166,6 @@ pub(super) fn identify(cwd: &Path, summary: &mut Session, recorded: Option<&str>
         summary.item = brief_keys(root).into_iter().next();
     }
     true
-}
-
-/// Keep only bounded batch branch names in private and wire summaries.
-pub(super) fn batch_branch(branch: &str) -> Option<String> {
-    (branch.len() <= 172
-        && writer_branch(branch)
-        && branch
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b)))
-    .then(|| branch.into())
 }
 
 /// Read the qualified assignment shared by the live process and transcript collectors.

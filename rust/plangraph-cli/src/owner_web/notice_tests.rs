@@ -26,6 +26,11 @@ fn notice_readiness_requires_numeric_marks_and_writable_destinations() {
             .any(|row| row.contains("overseer_role is unknown")));
     }
     fs::write(&mark, "0\n").unwrap();
+    if cfg!(target_os = "linux") {
+        assert_eq!(scan().0, 1);
+    }
+    let lock = fs::File::create(pass.join("overseer.lock")).unwrap();
+    lock.try_lock().unwrap();
     assert_eq!(scan().0, 0);
 
     fs::write(pass.join("overseer.events"), "").unwrap();
@@ -53,6 +58,8 @@ fn notice_readiness_requires_numeric_marks_and_writable_destinations() {
         assert_eq!(code, 1, "{rows:?}");
     }
     assert_eq!(scan().0, 0);
+    drop(lock);
+    fs::remove_file(pass.join("overseer.lock")).unwrap();
     assert_eq!(fs::read_dir(&pass).unwrap().count(), 1);
     assert_eq!(fs::read_dir(home).unwrap().count(), 2);
 }
