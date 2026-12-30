@@ -213,28 +213,127 @@ fn unbound_saved_epochs_keep_their_existing_acquisition_path() {
     }
 }
 
-/// A later refusal reads the current key in order and rolls back only the earlier grant.
+/// A newer live claim of the authorized parent can cover a stale saved epoch.
+#[test]
+fn newer_bound_parent_claim_covers_a_stale_saved_epoch() {
+    let saved = json!({KEY:7});
+    let mut row = claimed(KEY, Some(json!(FOREIGN)));
+    row["epoch"] = json!(8);
+    let fixture = Fixture::new(&saved, BTreeMap::from([(KEY, row)]));
+    let card = json!({"lane_admitted":true,"item_keys":[KEY]});
+    let claims = for_run(
+        Some(fixture.call.clone()),
+        fixture.dir.path(),
+        &card,
+        &mut json!({"run_id":RUN}),
+        BTreeMap::from([(KEY.into(), "fixture-holder".into())]),
+    )
+    .unwrap();
+    assert!(claims.epochs().is_empty());
+    drop(claims);
+    fixture.assert_calls(&["show demo:SAVED"]);
+    assert_eq!(fixture.saved(), saved);
+}
+
+/// The parent exception needs a newer live epoch, a valid binding, and scope authority.
+#[test]
+fn parent_overlap_keeps_binding_refusals() {
+    let saved = json!({KEY:7});
+    for (epoch, lease, binding, parent, presented) in [
+        (7, LIVE, json!(FOREIGN), "fixture-holder", false),
+        (6, LIVE, json!(FOREIGN), "fixture-holder", false),
+        (8, EXPIRED, json!(FOREIGN), "fixture-holder", false),
+        (8, LIVE, Value::Null, "fixture-holder", false),
+        (8, LIVE, json!(FOREIGN), "fixture-other", false),
+        (8, LIVE, json!(FOREIGN), "fixture-holder", true),
+    ] {
+        let mut row = claimed(KEY, Some(binding));
+        row["epoch"] = json!(epoch);
+        row["lease_until"] = json!(lease);
+        let fixture = Fixture::new(&saved, BTreeMap::from([(KEY, row)]));
+        let mut card = json!({"lane_admitted":true,"item_keys":[KEY]});
+        if presented {
+            card["claim_epochs"] = saved.clone();
+        }
+        let err = for_run(
+            Some(fixture.call.clone()),
+            fixture.dir.path(),
+            &card,
+            &mut json!({"run_id":RUN}),
+            BTreeMap::from([(KEY.into(), parent.into())]),
+        )
+        .unwrap_err();
+        assert!(
+            err.starts_with("keeper_claim_unknown: demo:SAVED:"),
+            "{err}"
+        );
+        fixture.assert_calls(&["show demo:SAVED"]);
+        assert_eq!(fixture.saved(), saved);
+    }
+}
+
+/// A later refusal reads keys in order, returns the fresh grant, and keeps the saved lease.
 #[test]
 fn a_bad_later_saved_epoch_rolls_back_an_earlier_new_claim() {
+    let healthy = "demo:HEALTHY";
     let later = "demo:LATER";
-    let saved = json!({KEY:7,later:7});
+    let saved = json!({healthy:7,KEY:7,later:7});
     let fixture = Fixture::new(
         &saved,
         BTreeMap::from([
+            (healthy, claimed(healthy, Some(json!(RUN)))),
             (KEY, claimed(KEY, Some(json!(FOREIGN)))),
             (later, claimed(later, None)),
         ]),
     );
-    let card = json!({"lane_admitted":true,"item_keys":["demo:FRESH",KEY,later]});
+    let card = json!({"lane_admitted":true,"item_keys":[healthy,"demo:FRESH",KEY,later]});
     let err = fixture.admit(&card, Some(RUN)).unwrap_err();
     assert!(
         err.starts_with("keeper_claim_unknown: demo:SAVED:"),
         "{err}"
     );
     fixture.assert_calls(&[
+        "show demo:HEALTHY",
         "claim demo:FRESH",
         "show demo:SAVED",
         "release demo:FRESH 8",
     ]);
     assert_eq!(fixture.saved(), saved);
+}
+
+/// If the resume receipt cannot be saved, rollback only the new claim.
+#[test]
+fn a_failed_receipt_write_keeps_the_saved_claim() {
+    let saved = json!({KEY:7});
+    let fixture = Fixture::new(
+        &saved,
+        BTreeMap::from([(KEY, claimed(KEY, Some(json!(RUN))))]),
+    );
+    let file = fixture.dir.path().join(FILE);
+    let old_file = file.with_extension("previous");
+    let backup = old_file.clone();
+    let keeper = fixture.call.clone();
+    let call: Call = Arc::new(move |verb| {
+        if matches!(&verb, Verb::Claim("demo:FRESH")) {
+            fs::rename(&file, &backup).unwrap();
+            fs::create_dir(&file).unwrap();
+        }
+        keeper(verb)
+    });
+    let card = json!({"lane_admitted":true,"item_keys":[KEY,"demo:FRESH"]});
+    let err = for_run(
+        Some(call),
+        fixture.dir.path(),
+        &card,
+        &mut json!({"run_id":RUN}),
+        BTreeMap::new(),
+    )
+    .unwrap_err();
+    assert!(err.starts_with("lane claim could not be saved:"), "{err}");
+    fixture.assert_calls(&[
+        "show demo:SAVED",
+        "claim demo:FRESH",
+        "release demo:FRESH 8",
+    ]);
+    assert_eq!(read_json(&old_file).unwrap(), saved);
 }

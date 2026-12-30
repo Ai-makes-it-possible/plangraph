@@ -1,1 +1,1 @@
-- Validate the Keeper run binding before reusing a saved writer claim and refuse a lapsed bound claim before the legacy release and acquisition path.
+- Validate Keeper run bindings before reusing saved writer claims, refuse lapsed bound claims, preserve healthy saved leases on admission failure, and honor newer leases of authorized launch parents.

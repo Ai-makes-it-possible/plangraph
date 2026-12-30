@@ -57,6 +57,11 @@ pub(crate) fn leased(show: &Value) -> bool {
             .is_some_and(|until| until > Utc::now())
 }
 
+/// The authorized launch parent still holds the key's live lease.
+fn parent_holds(show: &Value, parent: &str) -> bool {
+    leased(show) && show["claimed_by"] == parent
+}
+
 /// An epoch alone proves ownership only for a claim with no run binding.
 pub(crate) fn check_claim_binding(show: &Value, run_id: Option<&str>) -> Result<(), String> {
     let Some(binding) = show
@@ -218,8 +223,24 @@ pub fn take(
     held: &Held,
     override_requested: bool,
 ) -> Result<(Claims, bool), Refusal> {
-    let mut claims = Claims::default();
-    claims.call = Some(call.clone());
+    take_with_receipt(call, keys, held, override_requested, None)
+}
+
+/// Register saved epochs for release only after admission and any receipt write succeed.
+fn take_with_receipt(
+    call: Call,
+    keys: &[String],
+    held: &Held,
+    override_requested: bool,
+    file: Option<PathBuf>,
+) -> Result<(Claims, bool), Refusal> {
+    let mut claims = Claims {
+        call: Some(call.clone()),
+        held: BTreeMap::new(),
+        file: None,
+        started: false,
+    };
+    let mut saved = BTreeMap::new();
     let mut overridden = false;
     for key in keys {
         let unknown = |error: String| Refusal {
@@ -228,14 +249,24 @@ pub fn take(
         };
         let own = held.own.get(key);
         let presented = held.presented.get(key);
+        let parent = held.parent.get(key);
         if let Some(epoch) = own.or(presented) {
             let show = call(Verb::Show(key)).map_err(unknown)?;
+            // A newer parent lease can cover a stale saved receipt through scope admission.
+            if own.is_some()
+                && presented.is_none()
+                && show["epoch"].as_u64().is_some_and(|live| live > *epoch)
+                && show["claim_run_id"].as_str().is_some_and(valid_run_id)
+                && parent.is_some_and(|parent| parent_holds(&show, parent))
+            {
+                continue;
+            }
             check_claim_binding(&show, held.run_id.as_deref()).map_err(unknown)?;
             let matches_epoch =
                 show["state"] == "claimed" && show["epoch"].as_u64() == Some(*epoch);
             if matches_epoch && leased(&show) {
                 if own.is_some() {
-                    claims.held.insert(key.clone(), *epoch);
+                    saved.insert(key.clone(), *epoch);
                 }
                 continue;
             }
@@ -252,9 +283,9 @@ pub fn take(
                 }
             }
         }
-        if let Some(parent) = held.parent.get(key) {
+        if let Some(parent) = parent {
             let show = call(Verb::Show(key)).map_err(unknown)?;
-            if leased(&show) && show["claimed_by"] == parent.as_str() {
+            if parent_holds(&show, parent) {
                 continue;
             }
         }
@@ -291,6 +322,18 @@ pub fn take(
             None => return Err(unknown("claim answer is malformed".into())),
         }
     }
+    if let Some(file) = file.filter(|_| !saved.is_empty() || !claims.held.is_empty()) {
+        let epochs: BTreeMap<_, _> = saved.iter().chain(&claims.held).collect();
+        atomic_write_private(&file, json!(epochs).to_string().as_bytes()).map_err(|error| {
+            Refusal {
+                code: "lane_claim_save",
+                message: format!("lane claim could not be saved: {error}"),
+            }
+        })?;
+        claims.file = Some(file);
+    }
+    saved.append(&mut claims.held);
+    claims.held = saved;
     Ok((claims, overridden))
 }
 
@@ -332,15 +375,16 @@ pub fn for_run(
         .as_str()
         .map(str::trim)
         .filter(|reason| !reason.is_empty() && !reason.chars().any(char::is_control));
-    let (mut claims, overridden) = take(call, &canonical_keys(&named), &held, reason.is_some())
-        .map_err(|refusal| refusal.message)?;
+    let (claims, overridden) = take_with_receipt(
+        call,
+        &canonical_keys(&named),
+        &held,
+        reason.is_some(),
+        Some(file),
+    )
+    .map_err(|refusal| refusal.message)?;
     if let Some(reason) = reason.filter(|_| overridden) {
         record["lane_override"] = json!(reason);
-    }
-    if !claims.held.is_empty() {
-        atomic_write_private(&file, json!(claims.held).to_string().as_bytes())
-            .map_err(|error| format!("lane claim could not be saved: {error}"))?;
-        claims.file = Some(file);
     }
     Ok(claims)
 }
