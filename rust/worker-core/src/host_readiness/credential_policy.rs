@@ -1,0 +1,218 @@
+//! Path inventory and named permissions for the explicit native writer probe.
+use serde::{de::Error as _, Deserialize, Deserializer};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    env, fs, io,
+    path::{Component, Path, PathBuf},
+};
+
+const PROBE_DIRECTORY: &str = "plangraph-denial-probe";
+const SITE_UNAVAILABLE: &str = "credential denial site settings unavailable";
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct SandboxSettings {
+    #[serde(deserialize_with = "absolute_or_home_paths")]
+    additional_read_bans: Vec<PathBuf>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Site {
+    sandbox: SandboxSettings,
+    keeper: Keeper,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Keeper {
+    profiles: BTreeMap<String, Principal>,
+}
+
+#[derive(Deserialize)]
+struct Principal {
+    token_file: PathBuf,
+}
+
+pub(super) struct Policy {
+    paths: BTreeSet<PathBuf>,
+    pub(super) codex_home: PathBuf,
+    pub(super) marker: PathBuf,
+}
+
+impl Policy {
+    /// Resolve the intended native writer paths without opening their contents.
+    pub(super) fn load(project: &Path) -> io::Result<Self> {
+        let home = env_path("HOME")
+            .or_else(|| env_path("USERPROFILE"))
+            .filter(|path| path.is_absolute())
+            .ok_or_else(|| {
+                io::Error::other("credential denial requires an absolute account home")
+            })?;
+        let config = home.join(".config/plangraph");
+        let xdg = env_path("XDG_CONFIG_HOME")
+            .filter(|path| path.is_absolute())
+            .map_or_else(|| config.clone(), |path| path.join("plangraph"));
+        let site = read_site(&config.join("site.toml"))?;
+        let default_codex_home = home.join(".codex");
+        let codex_home = env_path("CODEX_HOME")
+            .map(|path| project.join(path))
+            .unwrap_or_else(|| default_codex_home.clone());
+        let mut paths = vec![config.clone(), xdg.clone()];
+        for dir in [config.clone(), xdg, home.join(".local/share/plangraph")] {
+            paths.extend([dir.join("keeper.json"), dir.join("reader.json")]);
+        }
+        paths.extend([
+            default_codex_home.join("auth.json"),
+            codex_home.join("auth.json"),
+        ]);
+        let selected = ["PG_CONFIG", "PG_TOKEN_FILE"]
+            .into_iter()
+            .filter_map(env_path);
+        let principals = site
+            .keeper
+            .profiles
+            .into_values()
+            .map(|profile| profile.token_file);
+        paths.extend(
+            selected
+                .chain(principals)
+                .map(|path| expand(&home, project, path)),
+        );
+        let mut marker_dirs = BTreeSet::new();
+        for path in site.sandbox.additional_read_bans {
+            let path = expand(&home, project, path);
+            if path.ends_with(PROBE_DIRECTORY) {
+                marker_dirs.insert(canonical_candidate(&path)?);
+            }
+            paths.push(path);
+        }
+        if marker_dirs.len() > 1 {
+            return Err(io::Error::other(
+                "multiple configured credential probe directories",
+            ));
+        }
+        let marker_dir = match marker_dirs.into_iter().next() {
+            Some(dir) => dir,
+            None => {
+                let dir = canonical_candidate(&config.join(PROBE_DIRECTORY))?;
+                if !dir.starts_with(canonical_candidate(&config)?) {
+                    return Err(io::Error::other(
+                        "credential probe marker is outside the config boundary",
+                    ));
+                }
+                dir
+            }
+        };
+        let marker = marker_dir.join("marker");
+        let mut resolved = BTreeSet::new();
+        for path in paths {
+            resolved.extend([canonical_candidate(&path)?, path]);
+        }
+        Ok(Self {
+            paths: resolved,
+            codex_home,
+            marker,
+        })
+    }
+
+    /// Build the single named writer profile with its Git write roots and path denials.
+    pub(super) fn args(&self, roots: &[PathBuf]) -> io::Result<Vec<String>> {
+        let mut entries = vec![r#"":root"="read",":tmpdir"="write",":slash_tmp"="write",":project_roots"={"."="write"}"#.to_owned()];
+        for path in roots.iter().collect::<BTreeSet<_>>() {
+            if !self.paths.contains(path) {
+                entries.push(format!("{}=\"write\"", quote_path(path)?));
+            }
+        }
+        for path in &self.paths {
+            entries.push(format!("{}=\"none\"", quote_path(path)?));
+        }
+        Ok(super::sandbox_config_args([
+            r#"default_permissions="writer""#.to_owned(),
+            "permissions.writer.network.enabled=true".to_owned(),
+            format!("permissions.writer.filesystem={{{}}}", entries.join(",")),
+        ]))
+    }
+}
+
+/// Require public additions to state an absolute or account-relative path.
+fn absolute_or_home_paths<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<PathBuf>, D::Error> {
+    let paths = Vec::<PathBuf>::deserialize(de)?;
+    paths
+        .iter()
+        .all(|path| {
+            path.is_absolute()
+                || path
+                    .strip_prefix("~")
+                    .is_ok_and(|tail| !tail.as_os_str().is_empty())
+        })
+        .then_some(paths)
+        .ok_or_else(|| D::Error::custom("additional_read_bans requires absolute or ~/ paths"))
+}
+
+/// Treat empty environment selectors as unset.
+fn env_path(key: &str) -> Option<PathBuf> {
+    env::var_os(key)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Resolve account-relative values and project-relative launch paths.
+fn expand(home: &Path, project: &Path, path: PathBuf) -> PathBuf {
+    match path.strip_prefix("~") {
+        Ok(tail) => home.join(tail),
+        Err(_) => project.join(path),
+    }
+}
+
+/// Read the selected public site policy, distinguishing an absent default from a broken link.
+fn read_site(default: &Path) -> io::Result<Site> {
+    use crate::run::record_file::{read_bytes, ReadError};
+    let selected = env_path("PLANGRAPH_SITE_CONFIG");
+    let source = std::path::absolute(selected.as_deref().unwrap_or(default))
+        .and_then(|path| canonical_candidate(&path))
+        .map_err(|_| io::Error::other(SITE_UNAVAILABLE))?;
+    let bytes = match read_bytes(&source) {
+        Ok(bytes) => bytes,
+        Err(ReadError::Missing) if selected.is_none() => return Ok(Site::default()),
+        Err(_) => return Err(io::Error::other(SITE_UNAVAILABLE)),
+    };
+    std::str::from_utf8(&bytes)
+        .ok()
+        .and_then(|text| toml::from_str(text).ok())
+        .ok_or_else(|| io::Error::other("invalid credential denial site settings"))
+}
+
+/// Resolve existing links even when the credential file itself has yet to be created.
+fn canonical_candidate(path: &Path) -> io::Result<PathBuf> {
+    let unresolved = || io::Error::other("unresolved credential denial path");
+    if !path.is_absolute() {
+        return Err(unresolved());
+    }
+    for parent in path.ancestors() {
+        match fs::symlink_metadata(parent) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(unresolved()),
+            Ok(_) => {
+                let tail = path.strip_prefix(parent).expect("path ancestor");
+                if tail
+                    .components()
+                    .any(|part| matches!(part, Component::ParentDir))
+                {
+                    return Err(unresolved());
+                }
+                let mut canonical = parent.canonicalize().map_err(|_| unresolved())?;
+                canonical.extend(tail);
+                return Ok(canonical);
+            }
+        }
+    }
+    Err(unresolved())
+}
+
+/// Quote filesystem keys for Codex's TOML configuration override.
+fn quote_path(path: &Path) -> io::Result<String> {
+    serde_json::to_string(path)
+        .map(|text| text.replace('\u{7f}', "\\u007f"))
+        .map_err(|_| io::Error::other("sandbox path is not UTF-8"))
+}

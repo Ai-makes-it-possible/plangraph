@@ -13,6 +13,12 @@ path = "tests/support/live_probe_child.rs"
 test = false
 required-features = ["test-support"]
 
+[[bin]]
+name = "readiness_probe_fixture"
+path = "tests/support/readiness_probe_fixture.rs"
+test = false
+required-features = ["test-support"]
+
 [package.metadata.plangraph]
 host-binaries = ["flow-watchdog", "pg-disk-hygiene", "pg-fleet-series", "pg-process-cwds", "pg-worktree-sweep", "turn-budget-hook"]
 
@@ -30,6 +36,7 @@ thiserror = "2"
 libc = "0.2"
 rand = "0.9"
 regex = "1"
+same-file = "1"
 saphyr = "0.3.4"
 shlex = "1"
 syn = { version = "2", features = ["full"] }

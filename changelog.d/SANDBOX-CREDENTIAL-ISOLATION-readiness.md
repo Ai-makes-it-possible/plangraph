@@ -1,0 +1,1 @@
+- Add an opt-in host-readiness command that checks a disposable read-denial marker and a readable control inside the proposed native Codex writer permissions profile.
