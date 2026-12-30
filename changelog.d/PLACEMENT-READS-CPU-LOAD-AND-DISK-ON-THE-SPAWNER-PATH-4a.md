@@ -1,0 +1,1 @@
+- Skip configured native writer work drives whose WSL backing volume cannot meet the drive's free-space requirements.

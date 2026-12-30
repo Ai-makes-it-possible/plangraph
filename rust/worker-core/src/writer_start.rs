@@ -18,6 +18,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(target_os = "linux")]
+mod work_backing;
+
 /// A writer whose build is still to come: the checkout it works in and the mount of its build,
 /// each `None` where the record names none.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -165,6 +168,27 @@ pub fn next_start(
     work_sample: impl Fn(&Path) -> io::Result<DiskSpace>,
     build_probe: &impl MountProbe,
 ) -> io::Result<Drives> {
+    next_start_with_work(
+        lookup,
+        unbuilt,
+        pin,
+        host,
+        intent,
+        |path| work_sample(path).map(Into::into),
+        build_probe,
+    )
+}
+
+/// Use the same start policy for a single filesystem or a guest with required backing.
+fn next_start_with_work(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    pin: Option<&Placement>,
+    host: &str,
+    intent: Intent,
+    work_sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
+    build_probe: &impl MountProbe,
+) -> io::Result<Drives> {
     crate::disk_pressure::admit_with(lookup)?;
     let once = OneReading {
         inner: build_probe,
@@ -173,7 +197,7 @@ pub fn next_start(
     if let Some(pin) = pin {
         pin.check_supplied(&once)?;
     }
-    let work = next_work_drive(lookup, unbuilt, intent, work_sample)?;
+    let work = select_work_drive(lookup, unbuilt, intent, work_sample)?;
     let probe = StartProbe {
         inner: &once,
         unbuilt,
@@ -188,9 +212,12 @@ pub fn next_start(
 /// and mounts.
 pub fn take_drives(unbuilt: &[Unbuilt], pin: Option<&Placement>, host: &str) -> io::Result<Drives> {
     let lookup = |key: &str| std::env::var_os(key);
-    let sample = work_disks::mounted_space;
+    #[cfg(target_os = "linux")]
+    let sample = work_backing::local_sampler();
+    #[cfg(not(target_os = "linux"))]
+    let sample = |path: &Path| work_disks::mounted_space(path).map(Into::into);
     let probe = system_probe();
-    next_start(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
+    next_start_with_work(&lookup, unbuilt, pin, host, Intent::Take, sample, &probe)
 }
 
 /// The work drive half of [`next_start`]: its worktree root and free space.
@@ -199,6 +226,18 @@ pub fn next_work_drive(
     unbuilt: &[Unbuilt],
     intent: Intent,
     sample: impl Fn(&Path) -> io::Result<DiskSpace>,
+) -> io::Result<Option<(PathBuf, DiskSpace)>> {
+    select_work_drive(lookup, unbuilt, intent, |mount| {
+        sample(mount).map(Into::into)
+    })
+}
+
+/// Check start demand for every filesystem before ranking the work drive by usable free bytes.
+fn select_work_drive(
+    lookup: &dyn Fn(&str) -> Option<OsString>,
+    unbuilt: &[Unbuilt],
+    intent: Intent,
+    sample: impl Fn(&Path) -> io::Result<work_disks::DriveSpace>,
 ) -> io::Result<Option<(PathBuf, DiskSpace)>> {
     let [mounts, policy, selection, percent] = work_disks::DRIVE_VARIABLES.map(lookup);
     let rule = Selection::of_order(selection.and_then(|value| value.into_string().ok()));
@@ -215,8 +254,17 @@ pub fn next_work_drive(
         rule,
         &choice,
         |mount| {
+            let space = sample(mount)?;
             let writers = writers_on(unbuilt, &work, mount, Role::Work);
-            work_disks::placement_space(sample(mount)?, writers)
+            work_disks::placement_space(space.guest, writers)?;
+            if let Some(backing) = space.backing {
+                // Run records do not yet retain backing identities. Each unfinished writer
+                // could use this Windows volume, including through a different guest mount.
+                work_disks::placement_space(backing, unbuilt.len()).map_err(|error| {
+                    io::Error::new(error.kind(), format!("backing volume: {error}"))
+                })?;
+            }
+            Ok(space)
         },
     )
 }

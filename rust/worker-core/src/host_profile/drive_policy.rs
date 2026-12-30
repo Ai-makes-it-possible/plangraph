@@ -6,7 +6,7 @@ use std::{
     ffi::OsStr,
     fs, io,
     path::{Path, PathBuf},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub const BUILD_POLICY: &str = "PLANGRAPH_BUILD_DRIVE_POLICY";
@@ -198,8 +198,13 @@ impl DrivePolicy {
         self.rule == Selection::Pinned
     }
 
-    /// Select using the generated rule. A role-local counter persists round-robin across processes.
-    pub(crate) fn select(&self, eligible: &[Option<u64>], role: &str) -> io::Result<Option<usize>> {
+    /// Select through the role's cursor while the eligible drive readings are current.
+    pub(crate) fn select(
+        &self,
+        eligible: &[Option<u64>],
+        role: &str,
+        end: Option<Instant>,
+    ) -> io::Result<Option<usize>> {
         if !eligible.iter().any(Option::is_some) {
             return Ok(None);
         }
@@ -211,9 +216,11 @@ impl DrivePolicy {
                 .join("drive-selection")
                 .join(format!("{role}.cursor"));
             if self.preview {
-                read_drive_cursor(&path)?
+                let cursor = read_drive_cursor(&path)?;
+                crate::cleanup_policy::in_time(end)?;
+                cursor
             } else {
-                reserve_drive_cursor(&path)?
+                reserve_drive_cursor_before(&path, end)?
             }
         } else {
             0
@@ -224,6 +231,11 @@ impl DrivePolicy {
 
 /// Reserve the next round-robin cursor under an exclusive lock and persist it atomically.
 pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
+    reserve_drive_cursor_before(path, None)
+}
+
+/// Recheck the reading's lifetime under the cursor lock before consuming the turn.
+fn reserve_drive_cursor_before(path: &Path, end: Option<Instant>) -> io::Result<u64> {
     let dir = path
         .parent()
         .ok_or_else(|| io::Error::other("drive cursor has no parent"))?;
@@ -235,6 +247,7 @@ pub fn reserve_drive_cursor(path: &Path) -> io::Result<u64> {
     )
     .map_err(io::Error::other)?;
     let cursor = read_drive_cursor(path)?;
+    crate::cleanup_policy::in_time(end)?;
     crate::run::record_io::atomic_write_private(
         path,
         cursor.wrapping_add(1).to_string().as_bytes(),
@@ -289,5 +302,19 @@ mod tests {
         assert_eq!(Selection::RoundRobin.choose(&eligible, 1), Some(2));
         assert_eq!(Selection::RoundRobin.choose(&eligible, 2), Some(1));
         assert_eq!(Selection::Pinned.choose(&eligible, 0), None);
+    }
+
+    /// An expired reading cannot consume a round-robin turn.
+    #[test]
+    fn expired_reading_leaves_the_round_robin_cursor() {
+        let state = tempfile::tempdir().unwrap();
+        let cursor = state.path().join("worktree.cursor");
+        assert_eq!(
+            reserve_drive_cursor_before(&cursor, Some(Instant::now()))
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(reserve_drive_cursor(&cursor).unwrap(), 0);
     }
 }
