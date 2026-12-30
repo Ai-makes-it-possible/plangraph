@@ -5,13 +5,16 @@ mod plain;
 
 use super::{
     batch::{invoke, method},
-    MethodDef, Object, Python, Raw, Result,
+    claim::cache::adapter_namespace,
+    MethodDef, Object, Python, Raw, Result, CALLBACK_API,
 };
 use crate::keeper_policy::deploy_snapshot::History;
 use serde_json::Value;
 use std::{
     collections::BTreeSet,
+    ffi::CStr,
     path::PathBuf,
+    sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
 
@@ -21,6 +24,8 @@ use super::super::{
 };
 
 const CLASSES: &str = "_native_landing_classes";
+const DIFFS: &str = "_native_landing_diffs";
+const DIFF_OWNER: &CStr = c"plangraph.native_landing_diffs";
 const DIFF_UNAVAILABLE: &str = "landing_diff_unavailable";
 const UNUSABLE_FIXED: &str = "_native_plain_merge_until_unusable";
 static PROOFS: MethodDef = method(c"native_delivery_proofs", delivery_proofs);
@@ -35,6 +40,12 @@ static FLOOR: MethodDef = MethodDef {
 const PROOF_FLOOR: &str = "_proof_floor";
 
 impl Python {
+    /// Count invocations of the first-parent landing diff reader on this test thread.
+    #[cfg(test)]
+    pub(in super::super) fn net_diff_reads(&self) -> usize {
+        classify::NET_DIFF_READS.with(std::cell::Cell::get)
+    }
+
     /// Bind the same evidence filter to the writer and its committed read views.
     pub(in super::super) fn bind_delivery_gate(&self) -> Result<()> {
         self.bind_release_proof()?;
@@ -113,29 +124,83 @@ impl Python {
         let fixed = setting
             .as_ref()
             .map_or(Ok(None), |value| plain::fixed_commit(value, &history));
-        if fixed.is_err() {
-            index.method(
-                "__setitem__",
-                &[&self.text(UNUSABLE_FIXED)?, &self.json(&true)?],
-            )?;
-        }
+        index.method(
+            "__setitem__",
+            &[&self.text(UNUSABLE_FIXED)?, &self.json(&fixed.is_err())?],
+        )?;
         let fixed = fixed.ok().flatten();
+        let capsule = landing_cache(self, git)?;
+        let mut batch = {
+            let mut cache = capsule.as_ref().map(lock_landing_cache).transpose()?;
+            classify::Batch::new(&repo, shas, cache.as_deref_mut())
+        };
         let classes = self.native(|| {
             classify::classify(
                 &repo,
                 &head,
                 &history,
-                shas,
+                &mut batch,
                 setting.is_some(),
                 fixed.as_deref(),
                 deadline,
             )
         });
+        if let Some(capsule) = &capsule {
+            let mut cache = lock_landing_cache(capsule)?;
+            batch.publish(&mut cache);
+        }
         index.method(
             "__setitem__",
             &[&self.text(CLASSES)?, &self.json(&classes)?],
         )?;
         Ok(())
+    }
+}
+
+/// Attach a typed diff partition to the adapter and retain its owner through a warming call.
+fn landing_cache<'py>(py: &'py Python, git: &Object<'py>) -> Result<Option<Object<'py>>> {
+    let none = py.module("builtins")?.attr("None")?;
+    let Some(namespace) = adapter_namespace(py, git, DIFFS, &none)? else {
+        return Ok(None);
+    };
+    let key = py.text("entries")?;
+    let existing = namespace.method("get", &[&key])?;
+    if existing.value != none.value {
+        return Ok(Some(existing));
+    }
+    CALLBACK_API.get_or_init(|| py.0);
+    let state = Box::into_raw(Box::new(Mutex::new(classify::DiffCache::default())));
+    // The capsule owns this allocation once the C API succeeds.
+    let raw = unsafe { (py.0.capsule)(state.cast(), DIFF_OWNER.as_ptr(), drop_landing_cache) };
+    if raw.is_null() {
+        unsafe { drop(Box::from_raw(state)) };
+    }
+    let capsule = py.object(raw, "allocate landing diff cache")?;
+    namespace.method("setdefault", &[&key, &capsule]).map(Some)
+}
+
+/// Borrow the cache for a short lookup or publication while the caller holds the capsule.
+fn lock_landing_cache<'a>(capsule: &'a Object<'_>) -> Result<MutexGuard<'a, classify::DiffCache>> {
+    let py = capsule.python;
+    let state = unsafe { (py.0.capsule_pointer)(capsule.value, DIFF_OWNER.as_ptr()) }
+        .cast::<Mutex<classify::DiffCache>>();
+    if state.is_null() {
+        return Err(py.error("read landing diff cache"));
+    }
+    // The borrowed capsule keeps the allocation alive through the returned guard.
+    unsafe { &*state }
+        .lock()
+        .map_err(|_| "landing diff cache lock poisoned".into())
+}
+
+/// Release the typed cache when the adapter and the last warming caller release it.
+unsafe extern "C" fn drop_landing_cache(raw: Raw) {
+    if let Some(api) = CALLBACK_API.get() {
+        let state = unsafe { (api.capsule_pointer)(raw, DIFF_OWNER.as_ptr()) }
+            .cast::<Mutex<classify::DiffCache>>();
+        if !state.is_null() {
+            unsafe { drop(Box::from_raw(state)) };
+        }
     }
 }
 
