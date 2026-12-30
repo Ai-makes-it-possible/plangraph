@@ -1,13 +1,13 @@
-use super::adapters::{release_claim, Transport};
+use super::adapters::Transport;
 use super::sources::read_json;
-use pg_worker_core::{
-    admission::{writer_capacity_reason, CPU_LOAD, CPU_SHORT},
-    run::record::valid_run_id,
-};
+use pg_worker_core::run::{record::valid_run_id, review_signal::is_origin_copy};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::{fmt, fs, io};
+
+#[path = "receiver_settlement.rs"]
+mod receiver_settlement;
 
 /// A complete refusal authorizes release of the attempt's claims and keeps its typed reason.
 #[derive(Debug)]
@@ -173,147 +173,16 @@ pub(super) fn write_admission(
     crate::atomic::write(path, receipt.to_string().as_bytes())
 }
 
-/// Match an unreserved terminal receiver to the original card and the feeder's pending epochs.
-fn receiver_refused(path: &Path, receipt: &Value, run: &Value, epochs: &Value) -> bool {
-    let Ok(card) = pg_worker_core::run::record_file::read_json(&path.with_file_name("card.json"))
-    else {
-        return false;
-    };
-    let Some(members) = roster(&receipt["item_keys"], &receipt["item_key"]) else {
-        return false;
-    };
-    let code = run["reason"].as_str().and_then(writer_capacity_reason);
-    let exit = match code {
-        Some(CPU_LOAD | CPU_SHORT) => 3,
-        Some(_) => 8,
-        None => return false,
-    };
-    let Some(status) = card["writer_status_path"]
-        .as_str()
-        .filter(|path| !path.is_empty())
-    else {
-        return false;
-    };
-    matches!(
-        receipt["status"].as_str(),
-        Some("queued" | "running" | "unknown")
-    ) && run["run_id"].as_str().is_some_and(valid_run_id)
-        && run["status"] == "refused"
-        && run["run_kind"] == "native-codex"
-        && run["origin_receipt"] != true
-        && run["overflow_remote"] != true
-        && run["reason"] == run["error"]
-        && run["exit_code"] == exit
-        && run["ended"].is_number()
-        && proven_end(run)
-        && [
-            "pid",
-            "pid_start",
-            "supervisor_pid",
-            "session_id",
-            "batch_steps_file",
-            "cargo_build",
-            "drive_reservation",
-        ]
-        .into_iter()
-        .all(|field| run[field].is_null())
-        && run["writer_status_path"] == status
-        && run["role"] == "implement"
-        && roster(&run["item_keys"], &run["item_key"]).as_ref() == Some(&members)
-        && roster(&card["item_keys"], &card["item_key"]).as_ref() == Some(&members)
-        && run["receiver_capacity_refused"] == card["claim_epochs"]
-        && card["claim_epochs"].as_object().is_some_and(|original| {
-            original.len() == members.len()
-                && original.iter().all(|(key, epoch)| {
-                    members.contains(key.as_str()) && epoch.as_u64().is_some_and(|epoch| epoch > 0)
-                })
-        })
-        && epochs.as_object().is_some_and(|pending| {
-            pending
-                .iter()
-                .all(|(key, epoch)| card["claim_epochs"].get(key) == Some(epoch))
-        })
-}
-
-/// Decide whether a terminal run's association can be pruned. A failed Keeper request
-/// leaves that claim in the receipt for the next tick.
-fn terminal_settled(
-    path: &Path,
-    receipt: &Value,
-    run: &Value,
-    handoff: bool,
-    keeper: &impl Transport,
-) -> bool {
-    let Some(epochs) = receipt.get("claim_epochs") else {
-        // Legacy receipts identify the run but do not authorize any epoch release.
-        return true;
-    };
-    let capacity = !run["receiver_capacity_refused"].is_null()
-        || (run["status"] == "refused"
-            && (handoff
-                || run["reason"]
-                    .as_str()
-                    .and_then(writer_capacity_reason)
-                    .is_some()));
-    if handoff && !proven_end(run) {
-        return false;
-    }
-    if capacity {
-        if !receiver_refused(path, receipt, run, epochs) {
-            return false;
-        }
-    } else if handoff
-        || run["status"] != "failed"
-        || !run["reason"]
-            .as_str()
-            .is_some_and(|reason| reason.starts_with("no_commit:"))
-    {
-        return true;
-    } else if run["role"] != "implement" || !run["ended"].is_number() || run["exit_code"] != 7 {
-        return false;
-    }
-
-    let Ok(mut claims) = serde_json::from_value::<BTreeMap<String, u64>>(epochs.clone()) else {
-        eprintln!("feeder claim cleanup: invalid epochs for {}", run["run_id"]);
-        return false;
-    };
-    let total = claims.len();
-    claims.retain(|key, epoch| {
-        match release_claim(keeper, key, *epoch) {
-            Ok(()) => false,
-            // A replay after a release or a new claim has no effect on the new owner.
-            Err(error)
-                if matches!(
-                    error.as_str(),
-                    "item_refused:bad_state" | "item_refused:epoch_stale"
-                ) =>
-            {
-                false
-            }
-            Err(error) => {
-                eprintln!("feeder claim cleanup: {} {key}: {error}", run["run_id"]);
-                true
-            }
-        }
-    });
-    if claims.is_empty() && !capacity {
-        return true;
-    }
-    if claims.len() < total && write_admission(path, receipt, &claims).is_err() {
-        eprintln!(
-            "feeder claim cleanup: could not save progress for {}",
-            run["run_id"]
-        );
-        return false;
-    }
-    claims.is_empty()
-}
-
-/// Read exactly one row for a run. Duplicate observations cannot prove which result owns it.
+/// Select a single owner even when its mirror is listed. Competing owner rows stay ambiguous.
 fn unique_run<'a>(runs: &'a [Value], id: &str) -> Option<&'a Value> {
-    let mut same = runs.iter().filter(|run| run["run_id"] == id);
-    let first = same.next()?;
-    same.next().is_none().then_some(first)
+    let same = || runs.iter().filter(|run| run["run_id"] == id);
+    let mut owners = same().filter(|run| !is_origin_copy(run));
+    if let Some(owner) = owners.next() {
+        return owners.next().is_none().then_some(owner);
+    }
+    let mut mirrors = same();
+    let first = mirrors.next()?;
+    mirrors.next().is_none().then_some(first)
 }
 
 /// A completed queue hands off to its one named receiver, which can still be starting.
@@ -363,6 +232,7 @@ pub(super) fn receipt_paths(state: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(paths)
 }
 
+/// Compare launch receipts against owner observations before the inventory merges rows.
 pub(super) fn associations(
     state: &Path,
     runs: &[Value],
@@ -375,7 +245,9 @@ pub(super) fn associations(
             continue;
         };
         if let Some((run, handoff)) = terminal_run(&receipt, runs) {
-            if !read_only && terminal_settled(&path, &receipt, run, handoff, keeper) {
+            if !read_only
+                && receiver_settlement::terminal_settled(&path, &receipt, run, handoff, keeper)
+            {
                 let _ = fs::remove_file(&path);
             }
         } else {

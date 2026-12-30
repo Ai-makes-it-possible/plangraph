@@ -191,11 +191,13 @@ pub(crate) fn execute(args: Vec<String>) -> Result<(), String> {
             .ok_or("record_path missing")?,
     );
     let _owner = crate::writer_control::supervisor_guard(&record_path)?;
+    fence_receiver_replay(&record_path)?;
     #[cfg(target_os = "linux")]
     super::batch_steps::refuse_legacy(&record_path)?;
     let mut record = request["record"].clone();
     if let Some(fields) = record.as_object_mut() {
         fields.remove("receiver_capacity_refused");
+        fields.remove("receiver_refusal_adapter");
     }
     crate::records::bind_writer_paths(&mut record, &request["card"]);
     record["native_request_sha256"] = json!(request_digest);
@@ -270,6 +272,45 @@ pub(super) fn unreserved(record: &Value) -> bool {
     .all(|field| record[field].is_null())
 }
 
+/// Keep a published grant-return receipt terminal even when the same request is replayed.
+fn fence_receiver_replay(path: &Path) -> Result<(), String> {
+    use pg_spawnd::record_file::{read_json, ReadError};
+    let state = path.ancestors().nth(3).ok_or("receiver state missing")?;
+    lifecycle::recover(state).map_err(|error| error.to_string())?;
+    match read_json(path) {
+        Ok(saved) if saved["receiver_capacity_refused"].is_object() => Err(saved["reason"]
+            .as_str()
+            .filter(|reason| {
+                saved["status"] == "refused" && writer_capacity_reason(reason).is_some()
+            })
+            .unwrap_or("native receiver already holds a grant-return receipt")
+            .into()),
+        Ok(_) | Err(ReadError::Missing) => Ok(()),
+        Err(ReadError::Invalid) => Err("receiver admission record unreadable".into()),
+    }
+}
+
+/// Pin the detached adapter's saved supervisor stamp to our actual parent and its birth tick.
+fn receiver_adapter(saved: &Value) -> Result<Value, String> {
+    if saved["supervisor_pid"].is_null() && saved["supervisor_pid_start"].is_null() {
+        return Ok(Value::Null);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: getppid only reads the current process's parent ID.
+        let parent = unsafe { libc::getppid() } as u32;
+        if parent > 1 && saved["supervisor_pid"] == parent {
+            if let Some(start) =
+                pg_worker_core::run::group_unix::proc_start_time(Path::new("/proc"), parent)
+                    .filter(|&start| start > 0 && saved["supervisor_pid_start"] == start)
+            {
+                return Ok(json!({"pid":parent, "start":start}));
+            }
+        }
+    }
+    Err("receiver admission names another supervisor".into())
+}
+
 /// Bind receiver evidence to the saved run and the exact grants its admitted card supplied.
 fn refuse_receiver(
     path: &Path,
@@ -302,7 +343,8 @@ fn refuse_receiver(
         || !saved["started"].is_number()
         || !saved["ended"].is_null()
         || !unreserved(&saved)
-        || !saved["supervisor_pid"].is_null()
+        || saved["landing_resume"] == true
+        || !saved["resume_number"].is_null()
         || saved["origin_receipt"] == true
         || saved["overflow_remote"] == true
         || !same(&["run_id", "run_kind", "role", "started"])
@@ -311,6 +353,7 @@ fn refuse_receiver(
         return Err("receiver admission changed before capacity refusal".into());
     }
     let mut refused = start_refusal(saved.clone(), path, code, reason.into())?;
+    refused["receiver_refusal_adapter"] = receiver_adapter(&saved)?;
     refused
         .as_object_mut()
         .unwrap()

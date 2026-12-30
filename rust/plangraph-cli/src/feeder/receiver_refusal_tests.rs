@@ -124,7 +124,10 @@ fn receiver_refusal_rejects_ambiguous_and_forged_evidence() {
 /// An acknowledged receiver receipt can be settled directly without an invented queue link.
 #[test]
 fn receiver_refusal_settles_a_direct_admission() {
-    let (root, receipt, _, run) = launch();
+    let (root, receipt, _, mut run) = launch();
+    run["supervisor_pid"] = json!(52);
+    run["supervisor_pid_start"] = json!(112);
+    run["receiver_refusal_adapter"] = json!({"pid":52, "start":112});
     let mut admitted = read_json(&receipt).unwrap();
     admitted["run_id"] = run["run_id"].clone();
     admitted["status"] = json!("running");
@@ -133,7 +136,54 @@ fn receiver_refusal_settles_a_direct_admission() {
         results: RefCell::new(VecDeque::from([Ok(json!({})), Ok(json!({}))])),
         ..Keeper::default()
     };
+    let mut another_supervisor = run.clone();
+    another_supervisor["supervisor_pid_start"] = json!(113);
+    associations(root.path(), &[another_supervisor], false, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty() && receipt.is_file());
     associations(root.path(), &[run], false, &keeper).unwrap();
+    assert_eq!(keeper.calls.borrow().len(), 2);
+    assert!(!receipt.exists());
+}
+
+/// Disk refusal still retires the queue receipt without sending any return.
+#[test]
+fn definitive_disk_refusal_prunes_a_completed_queue() {
+    let (root, receipt, handoff, mut run) = launch();
+    run.as_object_mut()
+        .unwrap()
+        .remove("receiver_capacity_refused");
+    run["reason"] = json!("disk_low: fixture");
+    run["error"] = run["reason"].clone();
+    run["exit_code"] = json!(8);
+    let keeper = Keeper::default();
+    associations(root.path(), &[handoff, run], false, &keeper).unwrap();
+    assert!(keeper.calls.borrow().is_empty());
+    assert!(!receipt.exists());
+}
+
+/// The inventory keeps conflicting owners visible to settlement while merging its displayed rows.
+#[test]
+fn inventory_with_conflicting_receiver_owners_retains_the_grants() {
+    use super::super::sources::settle_inventory_receipts;
+
+    let (root, receipt, handoff, run) = launch();
+    let mut active = run.clone();
+    active["status"] = json!("running");
+    active["pid"] = json!(19);
+    active["ended"] = Value::Null;
+    let keeper = Keeper::default();
+    let mut listing = json!({"runs":[handoff, run, active]});
+    settle_inventory_receipts(&mut listing, root.path(), false, &keeper).unwrap();
+    assert_eq!(listing["runs"].as_array().unwrap().len(), 2);
+    assert!(keeper.calls.borrow().is_empty() && receipt.is_file());
+
+    active["origin_receipt"] = json!(true);
+    let keeper = Keeper {
+        results: RefCell::new(VecDeque::from([Ok(json!({})), Ok(json!({}))])),
+        ..Keeper::default()
+    };
+    let mut listing = json!({"runs":[handoff, active, run]});
+    settle_inventory_receipts(&mut listing, root.path(), false, &keeper).unwrap();
     assert_eq!(keeper.calls.borrow().len(), 2);
     assert!(!receipt.exists());
 }
