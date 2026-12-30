@@ -60,6 +60,7 @@ fn green_jobs(tier: &str) -> Vec<Job> {
         .collect()
 }
 
+/// Start with a fixture that has no recorded job or step finish times.
 fn attempt(
     number: u32,
     status: &str,
@@ -74,6 +75,7 @@ fn attempt(
         conclusion: conclusion.map(Into::into),
         started,
         concluded: started,
+        completion_times: vec![],
         tier: tier.into(),
         jobs,
     }
@@ -106,6 +108,46 @@ fn green_run(id: u64, event: &str) -> Run {
 
 fn state(runs: &[Run], now: i64) -> State {
     evaluate(&matrix(), runs, 0, now, T)
+}
+
+/// Main admission uses the same inactivity boundary as the stalled verdict.
+#[test]
+fn stall_age_resets_only_on_valid_attempt_progress() {
+    let started = 1_000;
+    let recent = started + 2 * T;
+    let future = recent + 2 * T;
+    for (case, times, last_progress) in [
+        ("no completions", vec![], started),
+        ("invalid completions", vec![0, started - 1, future], started),
+        (
+            "latest valid completion",
+            vec![recent, future, started + T, 0, started - 1],
+            recent,
+        ),
+    ] {
+        let mut current = attempt(1, "in_progress", None, started, "hosted", vec![]);
+        current.completion_times = times;
+        let runs = [run(7, "push", vec![current])];
+        let pending = state(&runs, last_progress + T - 1);
+        assert_eq!(pending, State::Pending, "{case}");
+        assert_eq!(
+            admit(&pending, Some("EXCEPTION:main-red-fix")),
+            Err("main_pending"),
+            "{case}"
+        );
+
+        let red = state(&runs, last_progress + T);
+        assert!(
+            matches!(&red, State::Red { blocking } if blocking.len() == 1 && blocking[0].stalled),
+            "{case}: {red:?}"
+        );
+        assert_eq!(admit(&red, None), Err("main_red"), "{case}");
+        assert_eq!(
+            admit(&red, Some("EXCEPTION:main-red-fix")),
+            Ok(()),
+            "{case}"
+        );
+    }
 }
 
 #[test]

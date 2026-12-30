@@ -2,7 +2,7 @@ use super::checks::{self, Context, Observation};
 use super::clock::{timestamp, Clock};
 use super::config::{Check, Config, RUNNER_PERIOD};
 use super::finding::{one_line, Finding, Severity, Signal};
-use super::inbox::{private_dirs, read_json, write_json, Reading, Store};
+use super::inbox::{incident_item, private_dirs, read_json, write_json, Reading, Store};
 use super::probe::Probe;
 use super::schedule::is_due;
 use crate::atomic;
@@ -15,11 +15,101 @@ use std::path::PathBuf;
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 
+const DELETION_COVERAGE_SECONDS: i64 = 86_400;
+
 #[derive(Default, Deserialize, Serialize)]
 struct CheckState {
     last_run: Option<i64>,
     blind: i64,
     data: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    red_coverage: Option<RedCoverage>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RedCoverage {
+    last_red: i64,
+    period: i64,
+    covered_seconds: i64,
+    unowned: bool,
+}
+
+impl RedCoverage {
+    fn elapsed(&self, now: i64, period: i64) -> Option<i64> {
+        let elapsed = now.checked_sub(self.last_red)?;
+        (self.period == period && (0..=period.saturating_add(RUNNER_PERIOD)).contains(&elapsed))
+            .then_some(elapsed)
+    }
+
+    fn observe(
+        previous: Option<&Self>,
+        check: &Check,
+        now: i64,
+        observation: &Observation,
+    ) -> Option<Self> {
+        if !observation.complete || observation.blind.is_some() {
+            return None;
+        }
+        // An incident can still be awaiting recovery with zero failures in its current window.
+        let has_red = observation
+            .signals
+            .iter()
+            .any(|signal| signal.window_count != Some(0));
+        if !has_red {
+            return None;
+        }
+        let covered_seconds = previous
+            .and_then(|prior| {
+                prior.elapsed(now, check.period).map(|elapsed| {
+                    prior
+                        .covered_seconds
+                        .saturating_add(elapsed.min(check.period))
+                })
+            })
+            .unwrap_or_default();
+        Some(Self {
+            last_red: now,
+            period: check.period,
+            covered_seconds,
+            unowned: observation
+                .signals
+                .iter()
+                .all(|signal| incident_item(&check.id, &signal.evidence).is_none()),
+        })
+    }
+}
+
+impl CheckState {
+    fn deletion_candidate(&self, check: &Check, now: i64) -> Option<DeletionCandidate> {
+        let coverage = self.red_coverage.as_ref()?;
+        (coverage.unowned
+            && check.ownership().is_none()
+            && coverage.covered_seconds >= DELETION_COVERAGE_SECONDS
+            && coverage.elapsed(now, check.period).is_some())
+        .then(|| DeletionCandidate {
+            check: check.id.clone(),
+            covered_seconds: coverage.covered_seconds,
+            last_red: coverage.last_red,
+        })
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct DeletionCandidate {
+    check: String,
+    covered_seconds: i64,
+    last_red: i64,
+}
+
+impl DeletionCandidate {
+    pub fn line(&self, host: &str) -> String {
+        format!(
+            "DELETION-CANDIDATE {host} {} covered={}s last_red={}",
+            self.check,
+            self.covered_seconds,
+            timestamp(self.last_red).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+        )
+    }
 }
 
 /// Read coverage evidence independently of the presence or severity of an inbox finding.
@@ -62,6 +152,8 @@ pub(super) struct RunReport {
     pub checked: usize,
     pub blind: usize,
     pub dropped: usize,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub deletion_candidates: Vec<DeletionCandidate>,
     elapsed_ms: u64,
     errors: BTreeMap<String, String>,
     /// Every name a check could not check; its finding line has room for the first two only.
@@ -89,6 +181,7 @@ pub(super) fn run_checks(
     let at = timestamp(now);
     let began = Instant::now();
     let mut pending = BTreeMap::new();
+    let mut deletion_candidates = Vec::new();
     if let Some(id) = forced {
         if !checks::CHECK_IDS.contains(&id) {
             return Err(format!("unknown scheduled check {id}"));
@@ -106,8 +199,17 @@ pub(super) fn run_checks(
             continue;
         }
         let path = store.root.join("state").join(format!("{}.json", check.id));
-        let state: CheckState = read_json(&path)?.unwrap_or_default();
+        let mut state: CheckState = read_json(&path)?.unwrap_or_default();
         if forced.is_none() && !is_due(clock, check, state.last_run) {
+            if state
+                .red_coverage
+                .as_ref()
+                .is_some_and(|prior| prior.period != check.period)
+            {
+                state.red_coverage = None;
+                write_json(&path, &state)?;
+            }
+            deletion_candidates.extend(state.deletion_candidate(check, now));
             continue;
         }
         let sender = sender.clone();
@@ -146,6 +248,7 @@ pub(super) fn run_checks(
         checked: pending.len(),
         blind: 0,
         dropped: 0,
+        deletion_candidates,
         elapsed_ms: 0,
         errors: BTreeMap::new(),
         not_checked: BTreeMap::new(),
@@ -241,6 +344,21 @@ pub(super) fn run_checks(
             if let Some(data) = new_state {
                 prior.data = data;
             }
+            if forced.is_none() {
+                let previous = prior
+                    .red_coverage
+                    .as_ref()
+                    .filter(|_| prior.last_run.is_none_or(|last| now >= last));
+                prior.red_coverage =
+                    result
+                        .and_then(|result| result.as_ref().ok())
+                        .and_then(|observation| {
+                            RedCoverage::observe(previous, check, now, observation)
+                        });
+                report
+                    .deletion_candidates
+                    .extend(prior.deletion_candidate(check, now));
+            }
             heartbeat.checks.insert(
                 id.clone(),
                 Evaluation {
@@ -287,6 +405,9 @@ pub(super) fn run_checks(
     for (path, state) in checkpoints {
         write_json(&path, &state)?;
     }
+    report
+        .deletion_candidates
+        .sort_unstable_by(|a, b| a.check.cmp(&b.check));
     report.elapsed_ms = began.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
     append_report(store, &report)?;
     heartbeat.at = Some(timestamp(clock.now()));

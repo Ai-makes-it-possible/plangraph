@@ -4,7 +4,8 @@ use super::github::Github;
 use super::main_freeze::{self, Alert, Diagnosis, Effects, FreezeState, Kind};
 use super::{fix_key, logs, Result, Task};
 use crate::atomic;
-use crate::land::main_state::{Answer, State};
+use crate::land::main_gh::GhSource;
+use crate::land::main_state::{stalled, Answer, State};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -34,6 +35,18 @@ impl<G: Github, F: FnMut(&mut Task) -> Result<bool>, C: FnMut(&str) -> Result<bo
             .gh
             .value(&format!("actions/runs/{run}/attempts/{latest}"))?;
         Ok((latest, info["status"] == "completed"))
+    }
+    /// Refresh the jobs first so the last read can detect a completed or replaced attempt.
+    fn still_stalled(&mut self, run: u64, number: u32, bound_t: i64) -> Result<bool> {
+        let attempt = GhSource::attempt(self.gh, run, number)?;
+        let latest = self.gh.value(&format!("actions/runs/{run}"))?;
+        let latest_number = latest["run_attempt"]
+            .as_u64()
+            .ok_or("run without attempt")?;
+        let status = latest["status"].as_str().ok_or("run without status")?;
+        Ok(latest_number == u64::from(number)
+            && status != "completed"
+            && stalled(&attempt, system_now(), bound_t))
     }
     fn latest_conclusion(&mut self, run: u64) -> Option<String> {
         let latest = self.attempts(run).ok()?.0;

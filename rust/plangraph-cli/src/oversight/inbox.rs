@@ -2,6 +2,7 @@ use super::clock::timestamp;
 use super::config::valid_id;
 use super::finding::{Ack, Finding, Signal, State};
 use crate::atomic;
+use pg_worker_core::run::record::valid_item_key;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -234,6 +235,63 @@ impl Inbox {
         finding.touch();
         Ok(())
     }
+}
+
+pub(super) fn visible(row: &Finding, open_only: bool, actionable: bool) -> bool {
+    (!open_only || row.is_open()) && (!actionable || row.ack.is_none())
+}
+
+/// Coalesce source copies before applying display filters, then group the visible open causes.
+pub(super) fn cause_groups(
+    rows: Vec<&Finding>,
+    open_only: bool,
+    actionable: bool,
+) -> Vec<Vec<&Finding>> {
+    fn cause(row: &Finding) -> (&str, &str, &str) {
+        (&row.check, &row.host, &row.key)
+    }
+    let mut positions = BTreeMap::new();
+    let mut distinct: Vec<&Finding> = Vec::new();
+    for row in rows {
+        let index = *positions
+            .entry((cause(row), row.id.as_str()))
+            .or_insert_with(|| {
+                distinct.push(row);
+                distinct.len() - 1
+            });
+        let prior = distinct[index];
+        if (row.revision, row.last_seen) > (prior.revision, prior.last_seen) {
+            distinct[index] = row;
+        }
+    }
+
+    let mut positions = BTreeMap::new();
+    let mut groups: Vec<Vec<&Finding>> = Vec::new();
+    for row in distinct
+        .into_iter()
+        .filter(|row| visible(row, open_only, actionable))
+    {
+        if row.is_open() {
+            let index = *positions.entry(cause(row)).or_insert_with(|| {
+                groups.push(Vec::new());
+                groups.len() - 1
+            });
+            groups[index].push(row);
+        } else {
+            groups.push(vec![row]);
+        }
+    }
+    groups
+}
+
+/// The existing incident detector records the Keeper item on which it opened the incident.
+pub(super) fn incident_item<'a>(check: &str, evidence: &'a serde_json::Value) -> Option<&'a str> {
+    if check != super::checks::always_failing::ID {
+        return None;
+    }
+    evidence["item"]
+        .as_str()
+        .filter(|item| valid_item_key(item))
 }
 
 pub(super) struct Store {

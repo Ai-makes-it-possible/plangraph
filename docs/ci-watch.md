@@ -136,8 +136,16 @@ The recovery table, one action per ref at a time, with a budget persisted per ru
 | failure maps to a FLAKE item (`deploy/ci-watch/flakes.toml`), log complete | one failed-job rerun |
 | no FLAKE item, a second red attempt, or a capped log | the fix task of rule 3.46 (once per run) |
 | cancelled, timed_out, startup_failure, or an expected job missing | one full rerun |
-| an attempt older than the bound T | cancel it, then one rerun |
+| an unfinished attempt with no progress for the bound T | cancel it, then one rerun |
 | budget spent, GitHub refuses the request, run id `none` | no action; an alert for routing |
+
+Main admission and CI Watch measure inactivity from the latest valid job or step
+completion in that attempt, using the attempt start when there is no such completion.
+They ignore missing, invalid, future and pre-attempt completion times. T is twice the
+median duration of the last 20 green push runs, with a 30-minute minimum. Before
+reserving a cancellation, CI Watch refreshes the jobs and checks that the attempt
+is still the latest unfinished attempt and has reached T of inactivity. A failed
+refresh defers cancellation.
 
 Each request is reserved in the state file before it is sent and reconciled by reading the run's attempts;
 after 10 minutes without a new attempt it stays recorded as unresolved, is never sent again, routing is

@@ -67,6 +67,7 @@ fn state_with_schedule(jobs: Vec<Job>, schedule: Option<(Vec<Job>, &str)>) -> St
             conclusion: Some("success".into()),
             started: 0,
             concluded: 1,
+            completion_times: vec![],
             tier: "hosted".into(),
             jobs,
         }],

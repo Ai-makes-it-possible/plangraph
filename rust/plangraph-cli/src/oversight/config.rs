@@ -1,3 +1,4 @@
+use pg_worker_core::run::record::valid_item_key;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -20,6 +21,8 @@ pub(super) struct Check {
     pub hosts: Vec<String>,
     pub dedup: String,
     pub to: Vec<String>,
+    owner_role: Option<String>,
+    owner_item: Option<String>,
     #[serde(default = "clear_default")]
     pub clear_after: u32,
     #[serde(default)]
@@ -75,6 +78,11 @@ impl Config {
             {
                 return Err(format!("invalid or duplicate check row {}", row.id));
             }
+            match (row.owner_role.as_deref(), row.owner_item.as_deref()) {
+                (None, None) => (),
+                (Some(role), Some(item)) if valid_id(role) && valid_item_key(item) => (),
+                _ => return Err(format!("invalid ownership mapping for check {}", row.id)),
+            }
         }
         let mut units = BTreeSet::new();
         for timer in &config.timer {
@@ -112,6 +120,11 @@ pub(super) fn valid_id(name: &str) -> bool {
 }
 
 impl Check {
+    /// The role and item explicitly assigned to this check.
+    pub fn ownership(&self) -> Option<(&str, &str)> {
+        self.owner_role.as_deref().zip(self.owner_item.as_deref())
+    }
+
     pub fn applies(&self, roles: &BTreeSet<String>) -> bool {
         self.hosts
             .iter()
@@ -127,6 +140,8 @@ impl Check {
             hosts: vec!["all".into()],
             dedup: "oversight.blind:<check>:<host>".into(),
             to: vec!["overseer".into()],
+            owner_role: None,
+            owner_item: None,
             clear_after: clear_default(),
             limit: 0,
             urgent: 3,
@@ -143,6 +158,8 @@ impl Check {
             hosts: vec!["all".into()],
             dedup: id.into(),
             to: vec!["overseer".into()],
+            owner_role: None,
+            owner_item: None,
             clear_after: clear_default(),
             limit: 0,
             urgent: 0,

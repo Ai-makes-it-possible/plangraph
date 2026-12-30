@@ -28,7 +28,7 @@ mod schedule_tests;
 use clock::{Clock, SystemClock};
 use config::{Config, BUILTIN};
 use finding::Finding;
-use inbox::Store;
+use inbox::{Inbox, Store};
 use pg_worker_core::hosts::HostRegistry;
 use probe::SystemProbe;
 use runner::{run_checks, runner_line, Runtime};
@@ -39,6 +39,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
+const CHECKS_ENV: &str = "PLANGRAPH_OVERSIGHT_CHECKS";
 pub(crate) use checks::ready::observe as landing_waiting;
 pub(crate) use checks::ready::release_gate;
 pub use release::host_profile_observation;
@@ -113,6 +114,9 @@ fn command(
                 "OVERSIGHT checked={} blind={} dropped={}",
                 report.checked, report.blind, report.dropped
             );
+            for candidate in &report.deletion_candidates {
+                println!("{}", candidate.line(&runtime.host));
+            }
             if let Some(shadow) = report.shadow {
                 println!("FEEDER-SHADOW {shadow}");
             }
@@ -215,19 +219,12 @@ fn command(
                 }
             }
             let inbox = store.read()?;
-            let rows = inbox
-                .list(target, clock.now())
-                .into_iter()
-                .chain(remote.iter().flat_map(|report| {
-                    report
-                        .findings
-                        .iter()
-                        .filter(|row| row.check != "oversight.stale")
-                }))
-                .filter(|row| !role.contains_key("--open") || row.is_open())
-                .filter(|row| !role.contains_key("--actionable") || row.ack.is_none())
-                .collect::<Vec<_>>();
+            let now = clock.now();
+            let mut rows = inbox_rows(&inbox, &remote, target, now);
+            let open_only = role.contains_key("--open");
+            let actionable = role.contains_key("--actionable");
             if role.contains_key("--json") {
+                rows.retain(|row| inbox::visible(row, open_only, actionable));
                 println!(
                     "{}",
                     serde_json::to_string(&rows).map_err(|e| e.to_string())?
@@ -236,8 +233,9 @@ fn command(
                     println!("FEEDER-SHADOW {evidence}");
                 }
             } else {
-                for row in rows {
-                    println!("{}", inbox_line(row, clock.now()));
+                let config = load_config(env)?;
+                for line in inbox_text(rows, &config, now, open_only, actionable) {
+                    println!("{line}");
                 }
             }
         }
@@ -300,14 +298,23 @@ fn command(
 pub(crate) fn open_inbox(home: &Path, now: i64) -> Result<Vec<String>, String> {
     let store = Store::new(&home.join(".local/state/plangraph/oversight"));
     let mut lines = vec![runner_line(&store, &SystemClock, "local", None)];
-    lines.extend(
-        store
-            .read()?
-            .list("overseer", now)
-            .into_iter()
-            .filter(|row| row.is_open())
-            .map(|row| inbox_line(row, now)),
-    );
+    let env_path = std::env::var_os("PLANGRAPH_ENV_FILE")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| home.join(".config/plangraph/plangraph.env"));
+    let process = std::env::var(CHECKS_ENV)
+        .ok()
+        .map(|path| (CHECKS_ENV.into(), path));
+    let env = crate::env::configured(&env_path, process.clone())
+        .or_else(|_| crate::env::load_accepted_lines(&env_path, process))?;
+    let config = load_config(&env)?;
+    let inbox = store.read()?;
+    lines.extend(inbox_text(
+        inbox.list("overseer", now),
+        &config,
+        now,
+        true,
+        false,
+    ));
     Ok(lines)
 }
 
@@ -342,22 +349,89 @@ pub(crate) fn record_ci_timing(
     })
 }
 
-/// Render one stored finding exactly as in the textual inbox.
-fn inbox_line(row: &Finding, now: i64) -> String {
-    if row.check == checks::ready::ID {
-        return row.summary.clone();
+/// Join the local and collected role views without changing any finding IDs.
+fn inbox_rows<'a>(
+    local: &'a Inbox,
+    remote: &'a [collect::RemoteInbox],
+    role: &str,
+    now: i64,
+) -> Vec<&'a Finding> {
+    local
+        .list(role, now)
+        .into_iter()
+        .chain(remote.iter().flat_map(|report| {
+            report
+                .findings
+                .iter()
+                .filter(|row| row.check != "oversight.stale" && row.to.iter().any(|to| to == role))
+        }))
+        .collect()
+}
+
+/// Render the human view without replacing any persisted finding or acknowledgment.
+fn inbox_text(
+    rows: Vec<&Finding>,
+    config: &Config,
+    now: i64,
+    open_only: bool,
+    actionable: bool,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    for mut members in inbox::cause_groups(rows, open_only, actionable) {
+        members.sort_unstable_by(|a, b| (a.last_seen, &a.id).cmp(&(b.last_seen, &b.id)));
+        let row = *members.last().expect("a group has a finding");
+        let (first, count, severity) = members.iter().fold(
+            (row.first_seen, 0u64, row.severity),
+            |(first, count, severity), member| {
+                (
+                    first.min(member.first_seen),
+                    count.saturating_add(member.count),
+                    severity.max(member.severity),
+                )
+            },
+        );
+        let age = now.saturating_sub(first.timestamp()).max(0);
+        let mut line = format!(
+            "{} {age} {} {} count={count} {}",
+            severity.label(),
+            row.id,
+            row.check,
+            row.status()
+        );
+        if row.is_open() {
+            let ownership = config
+                .check
+                .iter()
+                .find(|check| check.id == row.check)
+                .and_then(config::Check::ownership);
+            let owner = ownership.map_or("unassigned", |(role, _)| role);
+            let incident = members
+                .iter()
+                .rev()
+                .find_map(|row| inbox::incident_item(&row.check, &row.evidence));
+            let item = incident
+                .or(ownership.map(|(_, item)| item))
+                .unwrap_or("unassigned");
+            let first = first.to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true);
+            let host = finding::one_line(&row.host, 160);
+            let mut ids: Vec<_> = members.iter().map(|row| row.id.as_str()).collect();
+            ids.sort_unstable();
+            let ids = ids.join(",");
+            line.push_str(&format!(
+                " host={host} first={first} owner={owner} item={item} ids={ids}"
+            ));
+        }
+        if row.check == checks::ready::ID {
+            // Keep the landing prompt on its own line in both human views.
+            lines.push(row.summary.clone());
+            if row.is_open() {
+                lines.push(format!("  {line}"));
+            }
+        } else {
+            lines.push(format!("{line} {}", row.summary));
+        }
     }
-    let age = now.saturating_sub(row.first_seen.timestamp()).max(0);
-    format!(
-        "{} {} {} {} count={} {} {}",
-        row.severity.label(),
-        age,
-        row.id,
-        row.check,
-        row.count,
-        row.status(),
-        row.summary
-    )
+    lines
 }
 
 fn options<'a>(
@@ -386,7 +460,7 @@ fn options<'a>(
 }
 
 fn load_config(env: &BTreeMap<String, String>) -> Result<Config, String> {
-    match env.get("PLANGRAPH_OVERSIGHT_CHECKS") {
+    match env.get(CHECKS_ENV) {
         Some(path) => Config::parse(&fs::read_to_string(path).map_err(|e| e.to_string())?),
         None => Config::parse(BUILTIN),
     }

@@ -38,6 +38,9 @@ pub struct Attempt {
     /// Epoch seconds the attempt concluded (0 while it runs).
     #[serde(default)]
     pub concluded: i64,
+    /// Epoch seconds when a job or step in this attempt completed.
+    #[serde(default)]
+    pub completion_times: Vec<i64>,
     /// Runner tier the attempt ran on; selects the expected job matrix.
     pub tier: String,
     pub jobs: Vec<Job>,
@@ -191,8 +194,19 @@ fn complete_green(matrix: &Matrix, attempt: &Attempt) -> bool {
         && expected_ok(matrix, attempt)
 }
 
-fn stalled(attempt: &Attempt, now: i64, t: i64) -> bool {
-    attempt.status != "completed" && now - attempt.started >= t
+/// An unfinished attempt stalls once T has elapsed since its last valid completion or its start.
+pub(crate) fn stalled(attempt: &Attempt, now: i64, t: i64) -> bool {
+    if attempt.status == "completed" {
+        return false;
+    }
+    let last_progress = attempt
+        .completion_times
+        .iter()
+        .copied()
+        .filter(|at| (attempt.started..=now).contains(at))
+        .max()
+        .unwrap_or(attempt.started);
+    now.saturating_sub(last_progress) >= t
 }
 
 /// Suites of an attempt whose every job succeeded, or was skipped by the selection while the attempt's select and

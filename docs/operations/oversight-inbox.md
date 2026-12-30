@@ -29,11 +29,38 @@ and acknowledgement. A fresh report remains visible if its cache cannot be
 written. On a cache miss the acknowledgement command looks up the finding
 in the live inboxes.
 
+The text inbox and resume digest show one open row for each combination of
+check ID, emitting host and signal key. The row totals the counts of its
+visible findings and shows the earliest first-seen time. Its main ID comes
+from the most recently seen finding, with ties resolved by ID. The `ids=`
+field lists all the findings that contribute to the row. In a fleet inbox,
+copies of the same finding contribute once.
+
+An audited registry edit can assign a check's `owner_role` and `owner_item`
+together. The item uses a `project:item` key. Delivery subscriptions in
+`to` are independent of ownership. When the always-failing detector has
+opened an incident, the inbox shows that incident's Keeper item. Fields
+without an assignment appear as `unassigned`.
+
 Use `plangraph oversight ack ID --item KEY` to link a finding to the item
-tracking its fix. An acknowledged finding leaves the actionable view.
-The full inbox retains it and continues to record whether the signal
-persists or recovers. After recovery, use
+tracking its fix. This acknowledges the named finding, including when it
+was collected from another host. The actionable view continues to show
+any other unacknowledged findings for the cause. The full inbox retains
+the acknowledgment and continues to record whether the signal persists
+or recovers. `inbox --json` returns the individual finding records for
+collection and acknowledgment routing. After recovery, use
 `plangraph oversight ack ID --fix SHA` to record the fix commit.
+
+The scheduled runner prints `DELETION-CANDIDATE` lines and records the
+same candidates in `runs.jsonl` under `deletion_candidates`. A check without
+a registry assignment or an owning incident appears after 86,400 covered
+seconds and while the last complete red sample is fresh. The first red
+sample starts at zero. Consecutive complete red samples must be at most
+one check period plus one runner tick apart, and each interval earns at
+most one period. Green, incomplete or failed observations, longer gaps,
+period changes and clock reversal break coverage. Forced reads add no
+coverage. Resolve a candidate through an audited registry edit that assigns
+ownership or removes the check.
 
 To inspect one signal, run `plangraph oversight run --check ID`.
 Urgent transitions notify the configured recipient roles through
