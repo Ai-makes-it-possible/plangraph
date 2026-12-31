@@ -17,7 +17,7 @@ fn distinct_wsl_guests_can_share_a_windows_endpoint() {
     peer["wsl_distro"] = json!("fixturea");
     peer["ssh_target"] = json!("FIXTURE@WINDOWS-BOX.example.invalid.");
     let same = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(controller(&same).unwrap_err(), "refusing self SSH");
+    assert_eq!(refusal(&same).unwrap_err(), "refusing self SSH");
 
     peer["ssh_target"] = json!("other-fixture@WINDOWS-BOX.example.invalid.");
     let distinct_account = registry(&[local.clone(), peer.clone()]);
@@ -25,14 +25,16 @@ fn distinct_wsl_guests_can_share_a_windows_endpoint() {
 
     peer["ssh_target"] = json!("WINDOWS-BOX.example.invalid.");
     let implicit_account = registry(&[local.clone(), peer.clone()]);
-    assert_eq!(
-        controller(&implicit_account).unwrap_err(),
-        "refusing self SSH"
-    );
+    assert_eq!(refusal(&implicit_account).unwrap_err(), "refusing self SSH");
+
+    peer["ssh_target"] = json!("fixture@CEDAR.localhost.");
+    peer["wsl_distro"] = json!("FixtureB");
+    let loopback_name = registry(&[local.clone(), peer.clone()]);
+    assert_eq!(refusal(&loopback_name).unwrap_err(), "refusing self SSH");
 
     local["ssh_target"] = json!("127.0.0.1");
     peer["ssh_target"] = json!("127.0.0.1");
     peer["wsl_distro"] = json!("FixtureB");
     let loopback = registry(&[local, peer]);
-    assert_eq!(controller(&loopback).unwrap_err(), "refusing self SSH");
+    assert_eq!(refusal(&loopback).unwrap_err(), "refusing self SSH");
 }

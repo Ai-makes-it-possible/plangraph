@@ -30,6 +30,18 @@ fn report(host: &str, at: DateTime<Utc>) -> Value {
     })
 }
 
+/// Machine identity of a fixture where every route leads back to this computer.
+fn same_machine(_: Option<&HostEntry>) -> io::Result<String> {
+    Ok("a".repeat(32))
+}
+
+/// The controller choice followed by the identity proof on a fixture whose routes reach this computer.
+fn refusal(registry: &HostRegistry) -> Result<String, String> {
+    let controller = controller(registry)?;
+    prove_distinct(registry, controller, same_machine)?;
+    Ok(controller.id.clone())
+}
+
 /// A worker-only registry reads the canonical report through its opted-in controller alias.
 #[test]
 fn controller_return_uses_canonical_path_and_original_evidence() {
@@ -57,6 +69,7 @@ fn controller_return_uses_canonical_path_and_original_evidence() {
                 reads.set(reads.get() + 1);
                 Ok(serde_json::to_vec(row).unwrap())
             },
+            same_machine,
         )
     };
     let first = read(&remote).unwrap();
@@ -104,11 +117,16 @@ fn controller_return_uses_canonical_path_and_original_evidence() {
         );
         remote[field] = good;
     }
-    assert!(
-        readiness_with(home, &registry, worker, || now, |_, _| Ok(b"{".to_vec()))
-            .unwrap_err()
-            .ends_with("invalid host-ready JSON")
-    );
+    assert!(readiness_with(
+        home,
+        &registry,
+        worker,
+        || now,
+        |_, _| Ok(b"{".to_vec()),
+        same_machine
+    )
+    .unwrap_err()
+    .ends_with("invalid host-ready JSON"));
     let boundary = DateTime::from_timestamp(1600, 100_000_000).unwrap();
     let clock = Cell::new(boundary);
     let refusal = readiness_with(
@@ -120,6 +138,7 @@ fn controller_return_uses_canonical_path_and_original_evidence() {
             clock.set(now);
             Ok(serde_json::to_vec(&stale).unwrap())
         },
+        same_machine,
     );
     assert!(refusal.unwrap_err().ends_with("readiness 600 s old"));
 }
@@ -132,7 +151,7 @@ fn controller_refuses_missing_duplicate_self_and_unroutable_routes() {
     let mut local = entry(state, "fern", "local");
     let mut first = entry(state, "cedar", "ssh");
     let mut second = entry(state, "maple", "ssh");
-    let choose = |hosts: &[Value]| controller(&registry(hosts)).map(|host| host.id.clone());
+    let choose = |hosts: &[Value]| refusal(&registry(hosts));
     assert_eq!(
         choose(&[local.clone(), first.clone()]).unwrap_err(),
         "no registered readiness controller"
@@ -214,6 +233,9 @@ fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
             ("fern..site-b.example.invalid.", false),
             ("FERN-ALIAS.site-b.example.invalid.", false),
             ("localhost.site-b.example.invalid.", false),
+            ("cedar.localhost", false),
+            ("fixture@nested.cedar.LoCaLhOsT.", false),
+            ("cedar.localhost.example.invalid", true),
             ("127.0.0.1", false),
             (local_address.as_str(), false),
             (unspecified.as_str(), false),
@@ -231,6 +253,7 @@ fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
                     assert_eq!(relative, ".local/state/plangraph/host-ready/fern.json");
                     Ok(serde_json::to_vec(&report("fern", checked)).unwrap())
                 },
+                same_machine,
             );
             if remote {
                 let ready = result.unwrap();
@@ -245,6 +268,54 @@ fn controller_distinguishes_qualified_endpoints_with_the_same_label() {
             }
         }
     }
+}
+
+/// A short local ID leaves a same-label controller target to the machine identity proof.
+#[test]
+fn controller_with_short_local_name_is_proven_by_machine_identity() {
+    let state = tempfile::tempdir().unwrap();
+    let mut local = entry(state.path(), "fern", "local");
+    local["aliases"] = json!([]);
+    let mut peer = entry(state.path(), "cedar", "ssh");
+    peer["env"]["PG_HOST_ROLES"] = json!("keeper");
+    peer["ssh_target"] = json!("fixture@FERN.site-b.example.invalid.");
+    let data = json!({"version":1, "self":"fern", "hosts":[local, peer]});
+    let registry = HostRegistry::from_json_str(&data.to_string()).unwrap();
+    assert_eq!(controller(&registry).unwrap().id, "cedar");
+
+    let checked = DateTime::from_timestamp(1400, 0).unwrap();
+    let now = DateTime::from_timestamp(1600, 0).unwrap();
+    let read = |id: &dyn Fn(Option<&HostEntry>) -> io::Result<String>| {
+        readiness_with(
+            state.path(),
+            &registry,
+            registry.self_host(),
+            || now,
+            |_, _| Ok(serde_json::to_vec(&report("fern", checked)).unwrap()),
+            id,
+        )
+    };
+    let distinct = |host: Option<&HostEntry>| Ok(if host.is_some() { "b" } else { "a" }.repeat(32));
+    assert!(read(&distinct).is_ok());
+    assert_eq!(
+        read(&same_machine).unwrap_err(),
+        "local: missing host-ready report; controller: refusing self SSH"
+    );
+    let unreadable = |host: Option<&HostEntry>| match host {
+        None => Ok("a".repeat(32)),
+        Some(_) => Err(io::Error::other("no route")),
+    };
+    assert_eq!(
+        read(&unreadable).unwrap_err(),
+        "local: missing host-ready report; controller: controller identity unproven: controller machine id: no route"
+    );
+    let local_unreadable = |host: Option<&HostEntry>| match host {
+        None => Err(io::Error::other("missing")),
+        Some(_) => Ok("b".repeat(32)),
+    };
+    assert!(read(&local_unreadable)
+        .unwrap_err()
+        .ends_with("local machine id: missing"));
 }
 
 #[path = "route_wsl_tests.rs"]

@@ -5,8 +5,24 @@ use crate::hosts::{
 };
 use std::net::IpAddr;
 
-/// Identify local and ambiguous routes before constructing the controller command.
+/// What the registered names alone say about a controller route.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Route {
+    /// The route names the collector itself.
+    Own,
+    /// Only a shared short label links the route to the collector: names cannot decide.
+    Ambiguous,
+    /// The names show a different endpoint.
+    Distinct,
+}
+
+/// Identify local routes before constructing the controller command.
 pub(super) fn is_self_route(registry: &HostRegistry, host: &HostEntry, route: &str) -> bool {
+    classify(registry, host, route) == Route::Own
+}
+
+/// Name-based verdict on a controller route; `Ambiguous` needs a machine identity proof.
+pub(super) fn classify(registry: &HostRegistry, host: &HostEntry, route: &str) -> Route {
     let local = registry.self_host();
     let (login, endpoint) = ssh_parts(route);
     let local_route = local.ssh_target.as_deref().map(ssh_parts);
@@ -17,8 +33,12 @@ pub(super) fn is_self_route(registry: &HostRegistry, host: &HostEntry, route: &s
         Some(ip) => ip.is_loopback() || ip.is_unspecified(),
         None => numeric_ipv4_name(endpoint),
     };
-    if label.eq_ignore_ascii_case("localhost") || unsafe_address {
-        return true;
+    let localhost_suffix = endpoint
+        .trim_end_matches('.')
+        .rsplit_once('.')
+        .is_some_and(|(_, label)| label.eq_ignore_ascii_case("localhost"));
+    if label.eq_ignore_ascii_case("localhost") || localhost_suffix || unsafe_address {
+        return Route::Own;
     }
 
     let local_names = std::iter::once(local.id.as_str())
@@ -33,13 +53,16 @@ pub(super) fn is_self_route(registry: &HostRegistry, host: &HostEntry, route: &s
     let shares_qualified_label = local_names
         .filter_map(qualified_label)
         .any(|local_label| local_label.eq_ignore_ascii_case(label));
+    let mut label_only = false;
     let same_endpoint = exact_local
         || if shares_qualified_label {
             qualified_label(endpoint).is_none()
         } else {
             let names = registry_names(registry);
-            same_host(endpoint, &local.id, &names)
-                || local_target.is_some_and(|target| same_host(endpoint, target, &names))
+            let same = same_host(endpoint, &local.id, &names)
+                || local_target.is_some_and(|target| same_host(endpoint, target, &names));
+            label_only = same && qualified_label(endpoint).is_some();
+            same
         };
 
     let different_account = local_route
@@ -48,7 +71,11 @@ pub(super) fn is_self_route(registry: &HostRegistry, host: &HostEntry, route: &s
         .is_some_and(|(a, b)| !a.eq_ignore_ascii_case(b));
     let different_guest = matches!((&local.wsl_distro, &host.wsl_distro), (Some(a), Some(b))
             if !a.eq_ignore_ascii_case(b) || different_account);
-    same_endpoint && !different_guest
+    match (same_endpoint && !different_guest, label_only) {
+        (false, _) => Route::Distinct,
+        (true, true) => Route::Ambiguous,
+        (true, false) => Route::Own,
+    }
 }
 
 /// Split out the explicit SSH account and retain the endpoint spelling.

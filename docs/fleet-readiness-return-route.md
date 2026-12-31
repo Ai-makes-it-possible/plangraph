@@ -19,7 +19,12 @@ readiness and disk headroom unavailable.
 A controller's fully qualified name can share a first DNS label with a local
 qualified name in another domain. The collector checks the local registry ID,
 all aliases and any SSH target for an exact match before using that distinction.
-A qualified local alias can establish the distinction on its own. A short or
+A qualified local alias or SSH target with the shared label can establish the
+distinction. When only a short local name is registered for that label, names
+cannot decide, so the collector compares the machine identity
+(`/etc/machine-id`) of this computer with the controller's, read through the
+same SSH or WSL route. It refuses with `refusing self SSH` when the two are equal
+and with `controller identity unproven` when either cannot be read. A short or
 malformed destination that could name the local host is refused.
 
 On the selected controller the filename uses the measured worker's canonical
@@ -33,6 +38,8 @@ Two WSL routes on a shared Windows endpoint can name distinct distributions
 or explicit Windows accounts. A same-distribution route with an implicit
 account is ambiguous. The collector compares numeric addresses in canonical
 form and refuses loopback, unspecified and ambiguous legacy IPv4 spellings.
+The collector also refuses names under `.localhost`, regardless of case,
+a trailing dot or WSL guest identity.
 
 ## Placement request freshness
 

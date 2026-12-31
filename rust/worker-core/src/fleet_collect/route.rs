@@ -85,7 +85,7 @@ pub fn readiness(
     registry: &HostRegistry,
     host: &HostEntry,
 ) -> Result<CheckedReadiness, String> {
-    readiness_with(home, registry, host, Utc::now, read_controller)
+    readiness_with(home, registry, host, Utc::now, read_controller, machine_id)
 }
 
 /// Resolve and validate existing evidence at the time each report finishes reading.
@@ -95,6 +95,7 @@ fn readiness_with(
     host: &HostEntry,
     clock: impl Fn() -> DateTime<Utc>,
     read_controller: impl FnOnce(&HostEntry, &str) -> io::Result<Vec<u8>>,
+    machine_id: impl Fn(Option<&HostEntry>) -> io::Result<String>,
 ) -> Result<CheckedReadiness, String> {
     if !valid_id(&host.id) {
         return Err("invalid host-ready identity".into());
@@ -110,6 +111,7 @@ fn readiness_with(
         Err(ReadError::Invalid) => "unreadable host-ready report".into(),
     };
     let remote = controller(registry).and_then(|controller| {
+        prove_distinct(registry, controller, machine_id)?;
         let bytes = read_controller(controller, &relative).map_err(|err| err.to_string())?;
         let row =
             serde_json::from_slice(&bytes).map_err(|_| "invalid host-ready JSON".to_owned())?;
@@ -156,6 +158,47 @@ fn validate_controller_route(registry: &HostRegistry, host: &HostEntry) -> io::R
         return Err(io::Error::other("refusing self SSH"));
     }
     ssh_command(&route, host.wsl_distro.as_deref()).map(drop)
+}
+
+/// A route that only shares a short label with this host must reach another machine.
+/// Refuse when both machine identities are equal, or when either cannot be read.
+fn prove_distinct(
+    registry: &HostRegistry,
+    controller: &HostEntry,
+    machine_id: impl Fn(Option<&HostEntry>) -> io::Result<String>,
+) -> Result<(), String> {
+    let ambiguous = controller.ssh_route().is_some_and(|route| {
+        identity::classify(registry, controller, &route) == identity::Route::Ambiguous
+    });
+    if !ambiguous {
+        return Ok(());
+    }
+    let local = machine_id(None)
+        .map_err(|err| format!("controller identity unproven: local machine id: {err}"))?;
+    let remote = machine_id(Some(controller))
+        .map_err(|err| format!("controller identity unproven: controller machine id: {err}"))?;
+    if local.eq_ignore_ascii_case(&remote) {
+        return Err("refusing self SSH".into());
+    }
+    Ok(())
+}
+
+/// Read the stable machine identity of this computer or of an SSH or WSL controller.
+fn machine_id(controller: Option<&HostEntry>) -> io::Result<String> {
+    let path = Path::new("/etc/machine-id");
+    let bytes = match controller {
+        None => std::fs::read(path)?,
+        Some(host) => remote_file(host, path)?,
+    };
+    let id = String::from_utf8_lossy(&bytes).trim().to_owned();
+    if id.len() == 32 && id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        Ok(id)
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid machine id",
+        ))
+    }
 }
 
 /// Read only the canonical report in the controller's home, with a destination process cap.
