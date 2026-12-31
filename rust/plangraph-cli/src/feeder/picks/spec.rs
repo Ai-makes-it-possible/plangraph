@@ -206,10 +206,7 @@ fn walk_questions<'a>(
                 if let Some(shallowest) = item_headings.last_mut() {
                     *shallowest = Some(shallowest.map_or(depth, |old| old.min(depth)));
                 }
-                if scan.heading(depth, &title, !item_headings.is_empty()) {
-                    return true;
-                }
-                false
+                scan.heading(depth, &title, !item_headings.is_empty())
             }
             "paragraph" => {
                 if let Some(marks) = continuation_marks.as_deref_mut() {
