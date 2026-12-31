@@ -256,7 +256,11 @@ fn real_recovery_with_coverage_write_faults(marker_blocked: bool) {
     )
     .unwrap();
     assert_eq!(retry.checked, 1);
-    assert!(retry.deletion_candidates.is_empty(), "marker_blocked={marker_blocked} n={}", retry.deletion_candidates.len());
+    assert!(
+        retry.deletion_candidates.is_empty(),
+        "marker_blocked={marker_blocked} n={}",
+        retry.deletion_candidates.len()
+    );
     assert!(!path.with_extension("coverage-break").exists());
     assert_eq!(keeper.lock().unwrap().notes.len(), 2);
 }

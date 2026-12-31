@@ -154,6 +154,8 @@ reading that saw it. It is answered by `ANSWER:` on the line or on an indented l
 A question that is unanswered for an hour is reported with its file and line. With no state file
 configured the check stays blind and names that.
 
+The inbox sources are kept in `rustfmt` form, which the format check of the pull request enforces.
+
 ## Queue runner offer
 
 The `ci.variables` finding for `CI_QUEUE_LINUX_POOL` gives the age of an expired

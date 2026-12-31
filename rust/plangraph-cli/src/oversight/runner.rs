@@ -373,7 +373,9 @@ fn ledger_broke_coverage(store: &Store, id: &str, last_red: i64) -> bool {
         return true;
     };
     let mut bytes = Vec::new();
-    if file.seek(SeekFrom::Start(length.saturating_sub(TAIL))).is_err()
+    if file
+        .seek(SeekFrom::Start(length.saturating_sub(TAIL)))
+        .is_err()
         || file.read_to_end(&mut bytes).is_err()
     {
         return true;
