@@ -104,6 +104,7 @@ pending until it has authoritative landing and controller-owned transport.
 
 A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
 record. The feeder shows it through `feed --once --readback`.
+The sealed pick record has a test-only fixture that pins the order of the preclaims and the revisions granted at admission, as described in [Pick receipt](spawner/PICK-RECEIPT-A2.md); it adds nothing to the PS output.
 
 Before a configured RSS replacement, the daemon checks local ownership records
 with admission closed. Any unsettled or unreadable record defers the restart.
