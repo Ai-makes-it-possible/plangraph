@@ -13,9 +13,9 @@ pub(super) const DIED: &str = "the start ended before native registration";
 /// Publish `chain/pick.json` for a booked attempt before the spawner is asked.
 pub(super) fn publish(spawner: &Path, booked: &Booking) -> Result<(), String> {
     let pick = booked.pick();
-    let [item] = pick.items.as_slice() else {
+    if pick.items.is_empty() || booked.pins.len() != pick.items.len() {
         return Err("invalid pick roster".into());
-    };
+    }
     let repository = pick.card["batch_steps"]["repo"]
         .as_str()
         .ok_or("pick_repository_unavailable")?;
@@ -26,10 +26,15 @@ pub(super) fn publish(spawner: &Path, booked: &Booking) -> Result<(), String> {
             batch_id: pick.id.clone(),
             writer_run_id: booked.run.clone(),
             repository: repository.into(),
-            items: vec![Rostered {
-                key: item.key.clone(),
-                revision: booked.revision.clone(),
-            }],
+            items: pick
+                .items
+                .iter()
+                .zip(&booked.pins)
+                .map(|(item, pin)| Rostered {
+                    key: item.key.clone(),
+                    revision: pin.revision.clone(),
+                })
+                .collect(),
             time: Utc::now(),
             attempt: 1,
             state: "picked".into(),

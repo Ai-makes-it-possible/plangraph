@@ -57,6 +57,7 @@ impl Booking {
         row.sealed = row.sealed.open()?;
         if dispatch.is_some_and(|phase| (phase == Dispatch::Prepared) != row.unsent)
             || row.sealed.pick.as_ref().is_none_or(|pick| pick.id != id)
+            || row.pins.len() != row.pick().items.len()
             || !valid_run_id(&row.run)
             || !row
                 .status
@@ -135,12 +136,12 @@ impl Booking {
     }
 
     /// Read the retry epoch under the batch lock from dispatch and claim evidence.
-    pub fn retry_epoch(
+    pub fn retry_advances(
         &self,
         spawner: &Path,
         dispatch: Option<Dispatch>,
         proven_end: impl FnOnce(&Value) -> bool,
-    ) -> Result<u64, String> {
+    ) -> Result<bool, String> {
         let run = &self.run;
         let held = |reason| format!("pick already booked for {run}: {reason}");
         let directory = run_dir(spawner, run).map_err(|_| held("invalid run id"))?;
@@ -161,22 +162,28 @@ impl Booking {
         if owner_missing && !missing(&directory.join("batch-handoff.json")) {
             return Err(held("handoff exists without a terminal owner record"));
         }
-        let [item] = self.pick().items.as_slice() else {
+        let items = &self.pick().items;
+        if items.is_empty() || self.pins.len() != items.len() {
             return Err(held("invalid roster"));
-        };
+        }
         match chain_record::read::<Admission>(spawner, run) {
             Ok(Some(receipt))
                 if receipt.common.state == "released"
                     && receipt.common.batch_id == self.pick().id
-                    && receipt.detail.epochs.len() == 1 =>
+                    && receipt.detail.epochs.len() == items.len() =>
             {
-                receipt
-                    .detail
-                    .epochs
-                    .get(&item.key)
-                    .copied()
-                    .filter(|epoch| self.epoch.checked_add(1) == Some(*epoch))
-                    .ok_or_else(|| held("returned claim has the wrong epoch"))
+                let advanced = items.iter().zip(&self.pins).all(|(item, pin)| {
+                    receipt
+                        .detail
+                        .epochs
+                        .get(&item.key)
+                        .is_some_and(|epoch| pin.epoch.checked_add(1) == Some(*epoch))
+                });
+                if advanced {
+                    Ok(true)
+                } else {
+                    Err(held("returned claim has the wrong epoch"))
+                }
             }
             Ok(None)
                 if (matches!(dispatch, Some(Dispatch::Prepared | Dispatch::Armed))
@@ -184,7 +191,7 @@ impl Booking {
                     && owner_missing
                     && missing(&directory.join("native-request.json")) =>
             {
-                Ok(self.epoch)
+                Ok(false)
             }
             Ok(None) => Err(held("dispatch outcome is unknown")),
             _ => Err(held("claim return is unconfirmed")),

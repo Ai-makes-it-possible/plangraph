@@ -12,15 +12,23 @@ use std::path::{Path, PathBuf};
 mod dispatch;
 pub use dispatch::{lock_batch, Dispatch};
 
+/// What was observed of one roster member when the attempt was booked.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Pin {
+    pub epoch: u64,
+    pub revision: String,
+    pub definition: String,
+}
+
+/// One booking per pick; `pins` is aligned with the items of its pick.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Booking {
     pub sealed: Sealed,
     pub run: String,
     pub status: PathBuf,
-    pub epoch: u64,
-    pub revision: String,
-    pub definition: String,
+    pub pins: Vec<Pin>,
     pub refused: bool,
     #[serde(default)]
     pub unsent: bool,
@@ -62,7 +70,14 @@ impl Booking {
             || *run != booking.run
             || *card != booking.card()
             || !card["batch_steps"].is_object()
-            || !matches!(booking.pick().items.as_slice(), [item] if card["item_keys"] == json!([item.key]))
+            || booking.pick().items.is_empty()
+            || card["item_keys"]
+                != json!(booking
+                    .pick()
+                    .items
+                    .iter()
+                    .map(|item| &item.key)
+                    .collect::<Vec<_>>())
         {
             return Err("pick launch differs from its booking".into());
         }
@@ -194,9 +209,14 @@ mod tests {
             ),
             run: RUN.into(),
             status: status_path(state, RUN).unwrap(),
-            epoch: 10,
-            revision: "before-claim".into(),
-            definition: "fixture".into(),
+            pins: keys
+                .iter()
+                .map(|_| Pin {
+                    epoch: 10,
+                    revision: "before-claim".into(),
+                    definition: "fixture".into(),
+                })
+                .collect(),
             refused: false,
             unsent: false,
         }
@@ -250,9 +270,13 @@ mod tests {
         fs::write(&path, serde_json::to_vec(&booking).unwrap()).unwrap();
         assert!(Booking::authorize(state, &card).is_err());
 
-        let multiple = booked(state, &[ITEM, "demo:TWO"]);
-        fs::write(&path, serde_json::to_vec(&multiple).unwrap()).unwrap();
-        assert!(Booking::authorize(state, &multiple.card()).is_err());
+        // A roster is authorized whole, and only with its keys in the sealed order.
+        let roster = booked(state, &[ITEM, "demo:TWO"]);
+        fs::write(&path, serde_json::to_vec(&roster).unwrap()).unwrap();
+        assert!(Booking::authorize(state, &roster.card()).unwrap().is_some());
+        let mut reordered = roster.card();
+        reordered["item_keys"] = json!(["demo:TWO", ITEM]);
+        assert!(Booking::authorize(state, &reordered).is_err());
     }
 
     /// A start the feeder took back no longer authorizes the booking it belonged to.
@@ -421,8 +445,8 @@ mod tests {
         assert!(Booking::authorize(state, &old_card).unwrap().is_some());
         assert!(lock_batch(state, ID).is_err());
         assert_eq!(
-            original.retry_epoch(state, Some(Dispatch::Armed), |_| false),
-            Ok(10)
+            original.retry_advances(state, Some(Dispatch::Armed), |_| false),
+            Ok(false)
         );
         original.archive(state).unwrap();
         let mut next = booked(state, &[ITEM]);
@@ -453,7 +477,7 @@ mod tests {
         let (_, phase) = Booking::read_attempt(state, ID).unwrap().unwrap();
         assert_eq!(phase, Some(Dispatch::Entered));
         assert!(booking
-            .retry_epoch(state, phase, |_| false)
+            .retry_advances(state, phase, |_| false)
             .unwrap_err()
             .contains("unknown"));
         let dir = run_dir(state, RUN).unwrap();

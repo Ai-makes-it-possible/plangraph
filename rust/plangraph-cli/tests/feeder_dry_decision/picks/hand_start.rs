@@ -225,3 +225,52 @@ FIXTURE_RECEIPT="{\"status\":\"running\",\"base_admitted\":true,\"role\":\"imple
         String::from_utf8_lossy(&admitted.stderr)
     );
 }
+
+/// A whole-roster pick is booked once and the card it spawned passes batch admission.
+#[test]
+fn a_roster_pick_starts_and_passes_batch_admission() {
+    let feeder = trial_feeder();
+    add_second_member(&feeder);
+    let tick = response(&mut trial(&feeder));
+    let id = tick["waiting_pick"]["id"].as_str().unwrap().to_owned();
+    feeder.write(
+        "on-spawn",
+        r#"card=$(/bin/tr -d '\n ' < "$HOME/card-at-spawn")
+run=$(printf '%s' "$card" | /bin/sed 's/.*"feeder_pick_run":"\([^"]*\)".*/\1/')
+status=$(printf '%s' "$card" | /bin/sed 's/.*"writer_status_path":"\([^"]*\)".*/\1/')
+batch=$(printf '%s' "$card" | /bin/sed 's/.*"batch_id":"\([^"]*\)".*/\1/')
+FIXTURE_RECEIPT="{\"status\":\"running\",\"base_admitted\":true,\"role\":\"implement\",\"run_kind\":\"native-codex\",\"run_id\":\"$run\",\"writer_status_path\":\"$status\",\"feeder_pick_id\":\"$batch\",\"item_keys\":[\"plangraph:AAA-1\",\"plangraph:AAA-2\"]}"
+"#,
+    );
+    let output = start_pick(&feeder, &id).output().unwrap();
+    let row: Value =
+        serde_json::from_slice(&output.stdout).unwrap_or_else(|_| panic!("{output:?}"));
+    assert_eq!(row["decision"], "started_pick", "{row}");
+    let rows = fs::read_to_string(feeder.at(STATE).join("starts.jsonl")).unwrap();
+    let events: Vec<Value> = rows
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        events[0]["items"],
+        json!(["plangraph:AAA-1", "plangraph:AAA-2"])
+    );
+    let card = fs::read(feeder.at("card-at-spawn")).unwrap();
+    feeder.script("pg-spawnd", "echo '{\"admitted\":true}'");
+    let mut admit = feeder
+        .command()
+        .args(["batch", "admit", "--repo"])
+        .arg(feeder.at(""))
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    std::io::Write::write_all(&mut admit.stdin.take().unwrap(), &card).unwrap();
+    let admitted = admit.wait_with_output().unwrap();
+    assert!(
+        admitted.status.success(),
+        "{}",
+        String::from_utf8_lossy(&admitted.stderr)
+    );
+}

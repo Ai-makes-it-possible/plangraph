@@ -21,8 +21,10 @@ use std::{
 };
 
 pub(in crate::feeder) mod checks;
+mod pin;
 mod spec;
 pub(in crate::feeder) mod store;
+use pin::{pin_item, validate_origin, wish};
 pub(super) use store::waiting;
 
 /// The ordinary tick, as already evaluated by Keeper, policy, and local admission.
@@ -79,8 +81,8 @@ struct Draft<'a> {
     policy: &'a Policy,
     host: &'a str,
     cap: u64,
-    item: Item,
-    task: super::Task,
+    items: Vec<Item>,
+    tasks: Vec<super::Task>,
     wish: String,
     spec: Spec,
     rules: String,
@@ -95,7 +97,7 @@ impl Draft<'_> {
     fn pick(&self, id: String, made: i64, valid_until: i64) -> Pick {
         let directory = self.reviews.join(format!("status-{id}"));
         let status = directory.join("status.txt");
-        let items = std::slice::from_ref(&self.task);
+        let items = self.tasks.as_slice();
         let mut card = launch_text::batch_card(
             items,
             &self.repo.to_string_lossy(),
@@ -105,11 +107,13 @@ impl Draft<'_> {
             self.host,
         );
         card["writer_cap"] = json!(self.cap);
-        card["item_keys"] = json!([self.item.key]);
+        card["item_keys"] = json!(self.items.iter().map(|item| &item.key).collect::<Vec<_>>());
         card["batch_id"] = json!(id);
         card["base_ref"] = json!("refs/heads/main");
-        // Batch admission re-reads the Keeper and refuses the pick if a related item is ready.
-        card["batch_reason"] = json!("no-related-ready-item");
+        // Batch admission re-reads the Keeper and refuses a lone item if a related one is ready.
+        if self.items.len() == 1 {
+            card["batch_reason"] = json!("no-related-ready-item");
+        }
         card["batch_steps"] = json!({
             "base":self.spec.commit, "batch_key":id, "repo":self.repository.path,
             "origin":self.addresses.fetch[0], "origin_urls":self.addresses,
@@ -129,7 +133,7 @@ impl Draft<'_> {
         );
         Pick {
             id,
-            items: vec![self.item.clone()],
+            items: self.items.clone(),
             spec: self.spec.clone(),
             made,
             valid_until,
@@ -155,22 +159,14 @@ fn provider<'a>(env: &'a Env, name: &str) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// Check the seed item of each admitted proposal in order without changing the ordinary decision.
+/// Check each admitted proposal in order, as a whole roster, without changing the ordinary decision.
 fn first_pick<'a>(tick: &Tick<'a>, decision: &'a Value) -> Result<Draft<'a>, &'static str> {
     let mut first_hold = None;
     for proposal in decision["would_start"].as_array().into_iter().flatten() {
         if work_deadline().is_some_and(|end| Instant::now() >= end) {
             return Err("tick_budget");
         }
-        // A related set goes out whole; a pick of its seed alone would never pass batch admission.
-        if proposal["item_keys"]
-            .as_array()
-            .is_some_and(|keys| keys.len() != 1)
-        {
-            first_hold.get_or_insert("pick_roster_not_single");
-            continue;
-        }
-        match select(tick, proposal, &proposal["item_key"], &decision["host"]) {
+        match select(tick, proposal, &decision["host"]) {
             Ok(draft) => return Ok(draft),
             Err(reason) => {
                 first_hold.get_or_insert(reason);
@@ -180,11 +176,66 @@ fn first_pick<'a>(tick: &Tick<'a>, decision: &'a Value) -> Result<Draft<'a>, &'s
     Err(first_hold.unwrap_or("trial_no_selection"))
 }
 
-/// Resolve the immutable inputs of one item in an ordinary native proposal.
+/// The keys of a proposal's roster, in proposal order and without repeats.
+fn roster_keys(proposal: &Value) -> Result<Vec<&str>, &'static str> {
+    let keys = match proposal["item_keys"].as_array() {
+        Some(keys) => keys.iter().map(Value::as_str).collect::<Vec<_>>(),
+        None => vec![proposal["item_key"].as_str()],
+    };
+    let keys = keys
+        .into_iter()
+        .map(|key| key.filter(|key| valid_item_key(key)).ok_or("item_changed"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let distinct = keys.iter().collect::<std::collections::BTreeSet<_>>().len();
+    if keys.is_empty() || keys.len() > super::batch_admission::MAX_ITEMS || distinct != keys.len() {
+        return Err("trial_pick_ineligible");
+    }
+    Ok(keys)
+}
+
+/// What one roster member pins before the shared repository checks.
+struct Member {
+    item: Item,
+    task: super::Task,
+    wish: String,
+    row: Value,
+}
+
+/// Resolve the live item, wish and task of one roster member against the ready inventory.
+fn member(
+    tick: &Tick<'_>,
+    inventory: &Prerequisites<'_>,
+    key: &str,
+) -> Result<Member, &'static str> {
+    let ready = tick.ready["items"]
+        .as_array()
+        .ok_or("item_changed")?
+        .iter()
+        .find(|row| row["key"] == key)
+        .ok_or("item_changed")?;
+    let row = inventory.member(key).ok_or("item_changed")?;
+    let item = pin_item(inventory, row, ready)?;
+    let wish = wish(inventory, row).ok_or("pick_wish_missing")?;
+    let mut task = super::decode_task(row).map_err(|_| "item_changed")?;
+    let admitted = super::decode_task(ready).map_err(|_| "item_changed")?;
+    task.files = admitted.files.clone();
+    if super::brief(&task, "") != super::brief(&admitted, "")
+        || row["review_tier"] != ready["review_tier"]
+    {
+        return Err("item_changed");
+    }
+    Ok(Member {
+        item,
+        task,
+        wish,
+        row: row.clone(),
+    })
+}
+
+/// Resolve the immutable inputs of every item in an ordinary native proposal.
 fn select<'a>(
     tick: &Tick<'a>,
     proposal: &'a Value,
-    key: &Value,
     host: &'a Value,
 ) -> Result<Draft<'a>, &'static str> {
     let card = &proposal["card"];
@@ -200,28 +251,11 @@ fn select<'a>(
         .map(Path::new)
         .and_then(Path::parent)
         .ok_or("trial_pick_ineligible")?;
-    let key = key
-        .as_str()
-        .filter(|key| valid_item_key(key))
-        .ok_or("item_changed")?;
-    let ready = tick.ready["items"]
-        .as_array()
-        .ok_or("item_changed")?
-        .iter()
-        .find(|row| row["key"] == key)
-        .ok_or("item_changed")?;
     let inventory = Prerequisites::read(tick.snapshot).map_err(|_| "item_changed")?;
-    let row = inventory.member(key).ok_or("item_changed")?;
-    let item = pin_item(&inventory, row, ready)?;
-    let wish = wish(&inventory, row).ok_or("pick_wish_missing")?;
-    let mut task = super::decode_task(row).map_err(|_| "item_changed")?;
-    let admitted = super::decode_task(ready).map_err(|_| "item_changed")?;
-    task.files = admitted.files.clone();
-    if super::brief(&task, "") != super::brief(&admitted, "")
-        || row["review_tier"] != ready["review_tier"]
-    {
-        return Err("item_changed");
-    }
+    let members = roster_keys(proposal)?
+        .into_iter()
+        .map(|key| member(tick, &inventory, key))
+        .collect::<Result<Vec<_>, _>>()?;
     let [ci_class_command, train_join_command] = [CI_COMMAND, LANDING_COMMAND].map(|name| {
         provider(tick.env, name)
             .map(str::to_owned)
@@ -246,7 +280,19 @@ fn select<'a>(
         tick.env.get("GH_HOST").map(String::as_str),
     )
     .map_err(|_| "pick_repository_ineligible")?;
-    let (tree, spec) = spec_for_item(tick.repo, tick.keeper, row, &task.files, end)?;
+    let mut packet = None;
+    for member in &members {
+        let landed = spec_for_item(
+            tick.repo,
+            tick.keeper,
+            &member.row,
+            Some(&member.task.files),
+            end,
+        )?;
+        packet.get_or_insert(landed);
+    }
+    let (tree, spec) = packet.ok_or("trial_pick_ineligible")?;
+    let wish = members[0].wish.clone();
     let rules = if tick.rules.is_absolute() {
         tick.rules
             .strip_prefix(tick.repo)
@@ -267,8 +313,8 @@ fn select<'a>(
         policy: tick.policy,
         host: host.as_str().ok_or("trial_pick_ineligible")?,
         cap,
-        item,
-        task,
+        items: members.iter().map(|member| member.item.clone()).collect(),
+        tasks: members.into_iter().map(|member| member.task).collect(),
         wish,
         spec,
         rules,
@@ -284,7 +330,7 @@ fn spec_for_item(
     repo: &Path,
     keeper: &dyn Transport,
     row: &Value,
-    files: &[String],
+    files: Option<&[String]>,
     end: Instant,
 ) -> Result<(Inventory, Spec), &'static str> {
     let key = row["key"].as_str().ok_or("item_changed")?;
@@ -314,101 +360,4 @@ fn spec_for_item(
     let tree = Inventory::read(repo, &commit, end).map_err(|_| "spec_not_on_main")?;
     let spec = spec::pin(repo, &tree, commit, row, files, risk_tags)?;
     Ok((tree, spec))
-}
-
-/// Require the authoritative open item and matching ready revision.
-fn pin_item(
-    snapshot: &Prerequisites<'_>,
-    row: &Value,
-    ready: &Value,
-) -> Result<Item, &'static str> {
-    if matches!(
-        row["state"].as_str(),
-        Some("claimed" | "running" | "in_review")
-    ) || row["claimed_by"]
-        .as_str()
-        .is_some_and(|name| !name.is_empty())
-    {
-        return Err("item_claimed");
-    }
-    if row["operator"] == true
-        || row["operator"] == 1
-        || row["waits_on_operator"] == true
-        || !snapshot.parked(row).is_empty()
-    {
-        return Err("waits_for_owner");
-    }
-    let revision = row["updated_at"]
-        .as_str()
-        .filter(|rev| DateTime::parse_from_rfc3339(rev).is_ok())
-        .ok_or("item_changed")?;
-    if !matches!(row["state"].as_str(), Some("open" | "ready"))
-        || ready["updated_at"] != revision
-        || ready["epoch"] != row["epoch"]
-    {
-        return Err("item_changed");
-    }
-    Ok(Item {
-        key: row["key"].as_str().ok_or("item_changed")?.into(),
-        epoch: row["epoch"].as_u64().ok_or("item_changed")?,
-        revision: revision.into(),
-    })
-}
-
-/// Resolve the explicit link through the Keeper's owner-wish register.
-fn wish(inventory: &Prerequisites<'_>, row: &Value) -> Option<String> {
-    let key = row["wish"]
-        .as_str()
-        .or_else(|| row["serves"].as_str())
-        .or_else(|| {
-            ["note", "description"].into_iter().find_map(|field| {
-                row[field].as_str()?.lines().find_map(|line| {
-                    let (name, value) = line.trim_start_matches([' ', '-']).split_once(": ")?;
-                    matches!(name.to_ascii_lowercase().as_str(), "wish" | "serves")
-                        .then_some(value.trim().trim_matches(['"', '`']))
-                })
-            })
-        })?;
-    let key = if key.contains(':') {
-        key.to_owned()
-    } else {
-        format!("{}:{key}", row["project"].as_str()?)
-    };
-    let refs = inventory.member("plangraph:OWNER-WISHES")?["depends_on"].as_array()?;
-    (refs.iter().any(|entry| entry == &key) && inventory.member(&key).is_some()).then_some(key)
-}
-
-/// Refuse login data before accepting any effective fetch or push address.
-fn validate_origin(address: &str) -> Result<(), &'static str> {
-    if address.chars().any(char::is_control) {
-        return Err("pick_origin_address_invalid");
-    }
-    if Path::new(address).is_absolute()
-        || matches!(
-            address.as_bytes(),
-            [b'A'..=b'Z' | b'a'..=b'z', b':', b'/' | b'\\', ..]
-        )
-    {
-        return Ok(());
-    }
-    if let Some((_, rest)) = address.split_once("://") {
-        let url = url::Url::parse(address).map_err(|_| "pick_origin_address_invalid")?;
-        if rest
-            .split('/')
-            .next()
-            .is_some_and(|authority| authority.contains('@'))
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
-            return Err("touches_secrets");
-        }
-    } else if address
-        .split_once(':')
-        .is_some_and(|(authority, _)| !authority.contains(['/', '\\']) && authority.contains('@'))
-    {
-        return Err("touches_secrets");
-    }
-    Ok(())
 }

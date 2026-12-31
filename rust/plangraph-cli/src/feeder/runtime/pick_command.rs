@@ -8,8 +8,8 @@ use pg_worker_core::{
     run::{
         chain_record::{self, Admission, Receipt},
         chain_record_pick::{
-            booking::{self, Booking, Dispatch},
-            Item, Pick,
+            booking::{self, Booking, Dispatch, Pin},
+            Pick,
         },
         record::new_run_id,
     },
@@ -97,11 +97,9 @@ fn start(
         .is_some_and(|(_, phase)| matches!(phase, Some(Dispatch::Prepared | Dispatch::Armed)));
     let retry = previous
         .as_ref()
-        .map(|(row, phase)| row.retry_epoch(spawner, *phase, receipts::proven_end))
+        .map(|(row, phase)| row.retry_advances(spawner, *phase, receipts::proven_end))
         .transpose()?;
-    let prior_pins = previous
-        .as_ref()
-        .map(|(row, _)| (row.epoch, row.revision.clone(), row.definition.clone()));
+    let prior_pins = previous.as_ref().map(|(row, _)| row.pins.clone());
     let original = match previous {
         Some((previous, _)) => {
             previous.archive(state)?;
@@ -117,34 +115,48 @@ fn start(
         .ok_or("pick_not_stored")?;
     let pick = sealed.pick.as_ref().expect("named sealed pick");
     checks::controls(home, pick)?;
-    let checks::Rebuilt { item, definition } = compare(pick).map_err(|reason| redact(&reason))?;
-    let [selected] = pick.items.as_slice() else {
+    let checks::Rebuilt { items, definitions } = compare(pick).map_err(|reason| redact(&reason))?;
+    if items.is_empty() || items.len() != pick.items.len() || definitions.len() != items.len() {
         return Err("invalid pick roster".into());
-    };
-    if item.key != selected.key || (retry.is_none() && item.revision != selected.revision) {
-        return Err("item_revision_changed".into());
     }
-    if item.epoch != retry.unwrap_or(selected.epoch) {
-        return Err("item_epoch_changed".into());
-    }
-    if let Some((epoch, revision, pin)) = prior_pins {
-        if definition != pin || (item.epoch == epoch && item.revision != revision) {
+    for (index, (item, selected)) in items.iter().zip(&pick.items).enumerate() {
+        if item.key != selected.key || (retry.is_none() && item.revision != selected.revision) {
             return Err("item_revision_changed".into());
+        }
+        // A returned claim moved every member's epoch by one; a retry otherwise keeps the booked one.
+        let expected = match (retry, &prior_pins) {
+            (Some(advanced), Some(pins)) => pins[index].epoch + u64::from(advanced),
+            _ => selected.epoch,
+        };
+        if item.epoch != expected {
+            return Err("item_epoch_changed".into());
+        }
+        if let Some(pins) = &prior_pins {
+            let pin = &pins[index];
+            if definitions[index] != pin.definition
+                || (item.epoch == pin.epoch && item.revision != pin.revision)
+            {
+                return Err("item_revision_changed".into());
+            }
         }
     }
     checks::controls(home, pick)?;
     let run = new_run_id();
     let status = booking::status_path(spawner, &run)?;
-    let Item {
-        epoch, revision, ..
-    } = item;
+    let pins = items
+        .into_iter()
+        .zip(definitions)
+        .map(|(item, definition)| Pin {
+            epoch: item.epoch,
+            revision: item.revision,
+            definition,
+        })
+        .collect();
     let mut booked = Booking {
         sealed,
         run,
         status,
-        epoch,
-        revision,
-        definition,
+        pins,
         refused: false,
         unsent: true,
     };

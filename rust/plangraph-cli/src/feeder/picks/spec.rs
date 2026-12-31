@@ -12,7 +12,7 @@ pub(super) fn pin(
     tree: &Inventory,
     commit: String,
     row: &Value,
-    files: &[String],
+    files: Option<&[String]>,
     risk_tags: &[Value],
 ) -> Result<Spec, &'static str> {
     let stem = row["key"]
@@ -57,7 +57,9 @@ pub(super) fn pin(
     if specs::has_open_question(&headings) || specs::open_approvals(&parsed) {
         return Err("waits_for_owner");
     }
-    if specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")? != files {
+    // A recheck without the admitted files relies on the sealed digest of this very card.
+    let write_set = specs::card_write_set(&parsed, &stem).map_err(|_| "item_changed")?;
+    if files.is_some_and(|files| write_set != files) {
         return Err("item_changed");
     }
     let entry = parsed
@@ -83,7 +85,7 @@ pub(super) fn pin(
             _ => {}
         }
     }
-    for token in files
+    for token in write_set
         .iter()
         .flat_map(|path| path.split(|c: char| !c.is_ascii_alphanumeric()))
     {

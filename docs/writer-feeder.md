@@ -78,11 +78,10 @@ The shared booking validator binds a sealed singleton card to its exact run
 and report path and requires one matching start journal entry; a later
 withdrawn row for the same report path takes that start back. A pick past its validity
 authorizes no start, at registration as at the start command. The card and
-brief handed to the spawner name the attempt's own report path. A pick is
-sealed only for a single-item proposal, with the reason
-`no-related-ready-item`; a proposal of several items is held with
-`pick_roster_not_single`, because a pick of one of its items would be refused
-by batch admission while the others are ready.
+brief handed to the spawner name the attempt's own report path. A pick is sealed for the whole roster of a proposal: every member is pinned with its
+own epoch, revision and definition, and the booking, the start journal, the budget and the
+claim checks cover all of them. A lone item carries the reason
+`no-related-ready-item`; one member that cannot be pinned holds the whole proposal.
 
 The feeder takes its own lock before the native explicit-batch lock and drops
 the batch lock before spawning. Registration reauthorizes under that batch
