@@ -1,0 +1,34 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":false}
+cards:
+  LE-CI-GO-VERIFY-REUSED-RUN-BINDING:
+    outcome: "Computed GO accepts a full CI run only through a verified same-tree reword binding and names both heads in the GO row."
+    read_set:
+      - "rust/plangraph-cli/src/land/ci_full.rs"
+      - "rust/plangraph-cli/src/ci_select/selection.rs"
+    write_set:
+      - "rust/plangraph-cli/src/ci_select/dispatch.rs"
+      - "rust/plangraph-cli/src/ci_select/dispatch_tests.rs"
+      - "rust/plangraph-cli/src/ci_select/command.rs"
+      - "docs/ci-gate.md"
+      - "capabilities.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.toml"
+      - "changelog.d/LE-CI-GO-VERIFY-REUSED-RUN-BINDING.md"
+      - "rust/plangraph-cli/src/land/go_verify.rs"
+      - "rust/plangraph-cli/src/land/go_collect.rs"
+      - "rust/plangraph-cli/src/land/go_verify_tests.rs"
+      - "rust/plangraph-cli/src/land/go_collect_tests.rs"
+      - "rust/plangraph-cli/src/land/go_publish.rs"
+      - "rust/plangraph-cli/src/land/finish_row.rs"
+      - "rust/plangraph-cli/src/ci_select/gate.rs"
+      - ".github/workflows/tests.yml"
+    exports: []
+    forbid_paths:
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=ci_select::dispatch::tests::ci_select_dispatch_proof_binds_to_the_exact_green_attempt)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'kind(lib) & binary(=plangraph_cli) & test(=land::go_verify_tests::the_workflow_event_and_binding_are_pinned)'"
+    heldout_check: null
+    window_class: null
+    risk_tags:
+      - "public-contract"
+    estimate_tokens: 33000

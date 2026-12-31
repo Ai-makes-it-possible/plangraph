@@ -51,7 +51,7 @@ pub fn configured() -> io::Result<Vec<DriveLimits>> {
 }
 
 /// Resolve the backing file from Windows into the mounted Windows filesystem.
-fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
+pub(crate) fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
     let bytes = crate::host_command::output_before(
         Command::new("wslpath").arg("-u").arg(backing),
         SPACE_PROBE_FOR,
@@ -60,8 +60,7 @@ fn outer_file(backing: &Path, end: Instant) -> io::Result<PathBuf> {
     let name = std::str::from_utf8(&bytes).map_err(io::Error::other)?;
     let file = Path::new(name.trim_end_matches(['\n', '\r'])).canonicalize()?;
     let table = fs::read("/proc/self/mountinfo")?;
-    let kind = crate::proc_mounts::filesystem_type_at(&table, &file)?;
-    if !file.metadata()?.is_file() || !matches!(kind.as_deref(), Some(b"9p" | b"drvfs")) {
+    if !file.metadata()?.is_file() || super::windows_volume_at(&table, &file)?.is_none() {
         return Err(io::Error::other(
             "sparse disk backing file is outside a Windows volume",
         ));

@@ -1,0 +1,1 @@
+- The feeder checks the original readiness time at placement evaluation and withholds ranking and disk headroom after the 600-second boundary. Fallback build capacity requires a fresh affirmative readiness report.

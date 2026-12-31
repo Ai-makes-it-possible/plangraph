@@ -91,6 +91,17 @@ locally written queue and outcome files. A failed import keeps the daemon at the
 same page for the next poll. A changed chain receipt advances the owner journal
 even if the run status is unchanged.
 
+Keeper checks origin-owned runs in the configured repository during apply.
+Under the chain lock, `chain/install.json` checks the full selected local queue
+receipt and the install receipt's run, batch, repository and item revisions.
+Proof requires a merged selection. Changed selections and imported install
+receipts refuse publication. A changed receipt advances the attempt by one.
+Each write is atomic and leaves its lifecycle notification pending.
+
+The lifecycle transport currently carries install receipts under writer
+ownership. Keeper keeps [installation watches](keeper/merged-close.md#installation-watches)
+pending until it has authoritative landing and controller-owned transport.
+
 A sealed [feeder trial pick](writer-feeder.md#trial-picks) is a local selection
 record. The feeder shows it through `feed --once --readback`.
 

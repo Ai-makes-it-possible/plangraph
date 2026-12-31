@@ -170,31 +170,6 @@ pub struct LandingQueue {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Install {
-    pub entries: Vec<Activation>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-pub struct Activation {
-    pub computer: String,
-    pub contains_merge_commit: bool,
-    pub activation: String,
-    pub revision: String,
-    pub acceptance_digest: String,
-    pub answers: BTreeMap<String, GoalAnswer>,
-    pub watch_start: DateTime<Utc>,
-    pub watch_end: DateTime<Utc>,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum GoalAnswer {
-    Passed,
-    Failed,
-    Unclear,
-}
-
-#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Outcome {
     pub missing_goals: Vec<String>,
     pub proofs: BTreeMap<String, Proof>,
@@ -331,16 +306,21 @@ pub fn read<T: Step>(state: &Path, run: &str) -> io::Result<Option<Receipt<T>>> 
 
 /// Publish an entire receipt once. Changes require exactly the next attempt for this run.
 pub fn write<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, true)
+    write_receipt(state, receipt, true, || Ok(()))
 }
 
 /// Save a timed rollback receipt without waiting for a journal notification.
 pub fn write_deferred<T: Step>(state: &Path, receipt: &Receipt<T>) -> io::Result<()> {
-    write_receipt(state, receipt, false)
+    write_receipt(state, receipt, false, || Ok(()))
 }
 
 /// Persist the receipt and leave its notification pending when the caller must return promptly.
-fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) -> io::Result<()> {
+fn write_receipt<T: Step>(
+    state: &Path,
+    receipt: &Receipt<T>,
+    notify_now: bool,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
     let run = &receipt.common.writer_run_id;
     validate(receipt, run)?;
     let dir = directory(state, run)?;
@@ -351,6 +331,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
         Duration::ZERO
     };
     let _lock = crate::lockfile::lock_for(&dir.join("lock"), wait).map_err(io::Error::other)?;
+    check()?;
     let pending = dir.join(format!("{}.notify-pending", T::FILE));
     let notify = || {
         #[cfg(unix)]
@@ -365,10 +346,7 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
             }
             return Ok(());
         }
-        if previous.common.batch_id != receipt.common.batch_id
-            || previous.common.repository != receipt.common.repository
-            || previous.common.items != receipt.common.items
-        {
+        if !same_identity(&previous.common, &receipt.common) {
             return Err(io::Error::other("chain receipt identity changed"));
         }
         previous
@@ -399,6 +377,11 @@ fn write_receipt<T: Step>(state: &Path, receipt: &Receipt<T>, notify_now: bool) 
         Ok(())
     }
 }
+
+#[path = "chain_record_publication.rs"]
+mod publication;
+use publication::same_identity;
+pub use publication::{write_install_checked, Activation, GoalAnswer, Install};
 
 #[path = "chain_record_transport.rs"]
 mod transport;
