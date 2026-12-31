@@ -253,7 +253,7 @@ fn execute(home: &Path, env: &BTreeMap<String, String>) -> Result<i32, String> {
         &ctx,
         &mut World {
             gh: &mut gh,
-            main: &mut || main_gh::answer_for(named.clone(), "main", ledger.clone(), &matrix),
+            main: &mut || main_gh::answer_shared(named.clone(), "main", ledger.clone(), &matrix),
             items: &mut || {
                 keeper_items(&SlowKeeper {
                     env,

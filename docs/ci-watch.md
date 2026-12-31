@@ -162,3 +162,15 @@ For an existing open fix lane still attached to an orchestration phase, use one
 Keeper operation batch to attach it to `MAIN-CI-HEALTH` and remove the phase
 dependency. Record the migration decision for the affected lanes. Read back each
 lane and its two parent edges before applying the batch.
+
+## GitHub request budget
+
+The timed jobs (`land-queue tick`, `ci-watch`) share the one GitHub client
+(`rust/plangraph-cli/src/ci_watch/github.rs`) and keep below 1,500 requests per hour together.
+Every REST read stores its ETag in `~/.cache/plangraph/github` (`PG_GITHUB_CACHE` moves it) and
+repeats as a conditional request; GitHub does not count the 304 answer. A completed run attempt, its
+completed jobs and a commit object are read once. The tick and ci-watch read main's state once for the
+same tip while the stored answer is younger than 45 seconds; an unreadable state is never stored.
+When GitHub refuses a request for its limit, the client reads the reset time from the free
+`rate_limit` endpoint, sends nothing before it, and the error says when reads resume. An
+answer that cannot be read still counts as not green.

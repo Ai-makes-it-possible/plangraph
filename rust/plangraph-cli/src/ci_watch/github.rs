@@ -1,3 +1,4 @@
+use super::github_budget as budget;
 use super::logs::LOG_CAP;
 use serde_json::Value;
 use std::cell::Cell;
@@ -81,6 +82,11 @@ pub(crate) fn authenticated_api(token: &str, args: &[&str]) -> Result<Value, Str
 /// Keep command output and credentials out of failure messages.
 fn stdout(program: &str, output: Output) -> Result<String, String> {
     if !output.status.success() {
+        if program == "gh" {
+            if let Some(refusal) = budget::refusal(&output, &mut |args| run("gh", args)) {
+                return Err(refusal);
+            }
+        }
         return Err(format!("{program} request failed (details suppressed)"));
     }
     String::from_utf8(output.stdout).map_err(|_| "non-UTF8 response".into())
@@ -95,6 +101,11 @@ fn run(program: &str, args: &[&str]) -> Result<Output, String> {
 
 /// Apply the caller's deadline to its command.
 fn execute(mut command: Command, program: &str) -> Result<Output, String> {
+    if program == "gh" {
+        if let Some(refusal) = budget::gate(&command) {
+            return Err(refusal);
+        }
+    }
     match DEADLINE.get() {
         None => command.output(),
         Some(deadline) => {
@@ -220,25 +231,50 @@ fn failed_step_log_uses_the_larger_capture_budget() {
     assert_eq!(read_failed_log(&mut command).unwrap().len(), 1_500_000);
 }
 
+/// One REST read through the stored ETags and finished answers, or plain when no cache folder exists.
+fn first_page(path: &str) -> Result<budget::Reply, String> {
+    match budget::dir() {
+        Some(dir) => budget::fetch(&dir, path, budget::now(), &mut |args| run("gh", args)),
+        None => Ok(budget::Reply {
+            body: command("gh", &["api", path])?,
+            more: false,
+        }),
+    }
+}
+
+/// The complete listing when its first page is also the last; `None` when it needs more pages.
+fn whole(path: &str) -> Result<Option<String>, String> {
+    let Some(dir) = budget::dir() else {
+        return Ok(None);
+    };
+    if budget::long_listing(&dir, path, budget::now()) {
+        return Ok(None);
+    }
+    let reply = first_page(path)?;
+    if reply.more {
+        budget::mark_long(&dir, path, budget::now());
+        return Ok(None);
+    }
+    Ok(Some(reply.body))
+}
+
 impl Github for Gh {
     fn pages(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command(
-            "gh",
-            &[
-                "api",
-                "--paginate",
-                &format!("repos/{}/{endpoint}", self.repo),
-            ],
-        )?;
-        parse_pages(&raw, field)
+        let path = format!("repos/{}/{endpoint}", self.repo);
+        match whole(&path)? {
+            Some(raw) => parse_pages(&raw, field),
+            None => parse_pages(&command("gh", &["api", "--paginate", &path])?, field),
+        }
     }
     fn inventory(&mut self, endpoint: &str, field: &str) -> Result<Vec<Value>, String> {
-        let endpoint = format!("repos/{}/{endpoint}", self.repo);
-        let raw = command("gh", &["api", "--paginate", &endpoint])?;
-        parse_inventory(&raw, field)
+        let path = format!("repos/{}/{endpoint}", self.repo);
+        match whole(&path)? {
+            Some(raw) => parse_inventory(&raw, field),
+            None => parse_inventory(&command("gh", &["api", "--paginate", &path])?, field),
+        }
     }
     fn page(&mut self, endpoint: &str, field: Option<&str>) -> Result<Vec<Value>, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
+        let raw = first_page(&format!("repos/{}/{endpoint}", self.repo))?.body;
         parse_pages(&raw, field)
     }
     fn log(&mut self, job: u64) -> Result<String, String> {
@@ -350,10 +386,13 @@ impl Github for Gh {
         serde_json::from_slice::<Value>(&output.stdout)
             .ok()
             .filter(|reply| output.status.success() || reply["errors"].is_array())
-            .ok_or_else(|| "gh request failed (details suppressed)".into())
+            .ok_or_else(|| {
+                budget::refusal(&output, &mut |args| run("gh", args))
+                    .unwrap_or_else(|| "gh request failed (details suppressed)".into())
+            })
     }
     fn value(&mut self, endpoint: &str) -> Result<Value, String> {
-        let raw = command("gh", &["api", &format!("repos/{}/{endpoint}", self.repo)])?;
+        let raw = first_page(&format!("repos/{}/{endpoint}", self.repo))?.body;
         serde_json::from_str(&raw).map_err(|_| "invalid gh JSON".into())
     }
     fn rerun(&mut self, run: u64) -> Result<(), String> {

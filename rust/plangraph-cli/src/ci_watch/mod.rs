@@ -9,6 +9,7 @@ mod fix_key;
 mod fix_key_tests;
 mod flake_artifact;
 pub(crate) mod github;
+pub(crate) mod github_budget;
 pub(crate) mod keeper;
 #[cfg(test)]
 mod ledger_tests;
@@ -384,8 +385,16 @@ fn run_main_freeze(
         now: || chrono::Utc::now().timestamp(),
         land_app: crate::land::main_gh::land_app_from_env(),
     };
-    let answer =
-        crate::land::main_state::observe(&mut source, &mut ledger, &matrix_from_toml(MATRIX)?);
+    let matrix = matrix_from_toml(MATRIX)?;
+    let live = Gh {
+        repo: repo.to_owned(),
+    }
+    .value("git/ref/heads/main")
+    .ok()
+    .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
+    let answer = crate::land::main_shared::through(repo, "main", live.as_deref(), now, || {
+        crate::land::main_state::observe(&mut source, &mut ledger, &matrix)
+    });
     let mut gh = Gh {
         repo: repo.to_owned(),
     };

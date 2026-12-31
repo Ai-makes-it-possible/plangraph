@@ -418,6 +418,19 @@ pub fn answer_for(repo: String, branch: &str, ledger_path: PathBuf, matrix: &Mat
     observe(&mut source, &mut ledger, matrix)
 }
 
+/// `answer_for` for the timed readers: the answer another timed reader stored for the same tip a
+/// moment ago is taken instead of reading every run and attempt again.
+pub fn answer_shared(repo: String, branch: &str, ledger_path: PathBuf, matrix: &Matrix) -> Answer {
+    let live = Gh { repo: repo.clone() }
+        .value(&format!("git/ref/heads/{branch}"))
+        .ok()
+        .and_then(|v| v["object"]["sha"].as_str().map(str::to_owned));
+    let shared = repo.clone();
+    super::main_shared::through(&shared, branch, live.as_deref(), now_secs(), || {
+        answer_for(repo, branch, ledger_path, matrix)
+    })
+}
+
 /// The repository named by `--repo` or by the `origin` remote, and where its tip ledger lives.
 pub fn repo_and_ledger(
     home: &Path,
