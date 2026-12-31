@@ -60,7 +60,7 @@ mod tests {
     /// The spawner's own setting wins; otherwise its state follows the state directory.
     #[test]
     fn spawner_state_follows_its_setting_then_the_state_directory() {
-        let home = Path::new("/home/user");
+        let home = Path::new("/synthetic");
         let env = |pairs: &[(&str, &str)]| {
             pairs
                 .iter()
@@ -69,7 +69,7 @@ mod tests {
         };
         assert_eq!(
             spawn_state_from_env(home, &env(&[])),
-            Path::new("/home/user/.local/state/plangraph")
+            Path::new("/synthetic/.local/state/plangraph")
         );
         assert_eq!(
             spawn_state_from_env(home, &env(&[("XDG_STATE_HOME", "/x")])),
