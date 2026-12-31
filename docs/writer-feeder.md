@@ -415,7 +415,17 @@ for every known window leaves strictly more than the floor. An incomplete
 account cannot supply headroom. A fresh observation after a reset can
 restore the first model to the top of the order.
 
-The shipped order contains only the native Sol writer. Its existing account
+The shipped order is the native Sol writer, then `claude-sonnet-5-6` with
+the `claude` quota provider, a floor of 10 percent for every window and an
+optional `weekly_floor_percent` of 55 for the weekly window alone: while Sol is
+at its floor, Sonnet writes until 45 percent of the Claude week is used, and
+stops until its reset when the 5-hour window falls to 10 percent. Sol goes
+first again after its reset. A missing or old Claude reading skips Sonnet as
+`unknown` or `stale`, so the pick stays closed. When every model stands at a
+fresh ceiling, `limits.provider_limit_until` is the earliest second at which
+one of them is above its floor again, taken from the reset times in the
+quota snapshots; a booked limit keeps its own end, and one missing or old
+reading leaves it null. Sol's existing account
 and booking checks still apply. An additional model can use its center-published
 pool alongside local Codex readings. Additional models use the spawner's
 implementation route. Use the model spelling returned by that route. Before selecting a model,

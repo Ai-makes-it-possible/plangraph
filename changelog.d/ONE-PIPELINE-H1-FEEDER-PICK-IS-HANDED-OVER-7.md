@@ -1,0 +1,1 @@
+- The shipped feeder writer order adds Claude Sonnet 5.6 after Sol while less than 45 percent of the Claude week is used, and the stop at both ceilings names the real reset time in `provider_limit_until`.

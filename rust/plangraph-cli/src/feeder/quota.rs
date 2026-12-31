@@ -280,6 +280,50 @@ pub(crate) fn windows(rows: &Value, now: i64, max_age: i64) -> Vec<Window> {
         .collect()
 }
 
+/// The window the weekly floor applies to.
+pub(crate) const WEEKLY: &str = "weekly";
+
+/// The snapshot rows of the weekly window alone.
+pub(crate) fn weekly_rows(rows: &Value) -> Value {
+    Value::Array(
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| window(row) == Some(WEEKLY))
+            .cloned()
+            .collect(),
+    )
+}
+
+/// The second at which the first account of `provider` that is at or below `floor` (or, in the
+/// weekly window, `weekly_floor`) is above it again: the latest reset among that account's
+/// exhausted windows. `None` when no account is exhausted or an exhausted window names no reset.
+pub(crate) fn reset_after(
+    rows: &Value,
+    provider: &str,
+    floor: f64,
+    weekly_floor: Option<f64>,
+    now: i64,
+    max_age: i64,
+) -> Option<i64> {
+    let mut back: BTreeMap<String, Option<i64>> = BTreeMap::new();
+    for window in windows(rows, now, max_age) {
+        let limit = match weekly_floor {
+            Some(weekly) if window.window == WEEKLY => weekly,
+            _ => floor,
+        };
+        if window.provider != provider || window.remaining.is_none_or(|left| left > limit) {
+            continue;
+        }
+        let entry = back.entry(window.account).or_insert(Some(i64::MIN));
+        *entry = (*entry).zip(window.reset).map(|(a, b)| a.max(b));
+    }
+    back.into_values()
+        .collect::<Option<Vec<_>>>()?
+        .into_iter()
+        .min()
+}
+
 /// Read the live quota snapshots under the collector's deadline.
 pub(crate) fn shadow_rows(
     env: &Env,

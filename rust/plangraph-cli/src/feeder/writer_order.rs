@@ -10,7 +10,11 @@ use std::path::Path;
 pub struct WriterBudget {
     pub model: String,
     pub quota_provider: String,
+    /// Every window of the account must stay above this floor.
     pub remaining_floor_percent: f64,
+    /// A stricter floor for the weekly window alone; that window must then be fresh.
+    #[serde(default)]
+    pub weekly_floor_percent: Option<f64>,
 }
 
 /// The model of the native writer leg, from the one catalog function.
@@ -100,6 +104,32 @@ pub(super) fn headroom<'a>(accounts: impl Iterator<Item = &'a quota::AccountQuot
     }
 }
 
+/// The quota of a non-native budget. All windows count against `remaining_floor_percent`; a
+/// weekly floor also needs a fresh weekly reading, and a week at or below it is a ceiling.
+pub(super) fn budget_quota(
+    budget: &WriterBudget,
+    rows: Option<&Value>,
+    now: i64,
+    max_age: i64,
+) -> Quota {
+    let Some(rows) = rows else {
+        return Quota::Unknown;
+    };
+    let all = headroom(quota::account_quota(rows, &budget.quota_provider, now, max_age).values());
+    let Some(weekly_floor) = budget.weekly_floor_percent else {
+        return all;
+    };
+    let weekly_rows = quota::weekly_rows(rows);
+    let weekly =
+        headroom(quota::account_quota(&weekly_rows, &budget.quota_provider, now, max_age).values());
+    match (all, weekly) {
+        (Quota::Fresh(_), Quota::Fresh(week)) if week <= weekly_floor => Quota::Ceiling,
+        (Quota::Fresh(_), Quota::Fresh(_)) => all,
+        (Quota::Fresh(_), other) => other,
+        (other, _) => other,
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Selection {
     pub writer: Option<Writer>,
@@ -107,6 +137,40 @@ pub(super) struct Selection {
 }
 
 impl Selection {
+    /// The second at which a model can be above its floor again, only when every model of the
+    /// order stood at a fresh ceiling; one missing or old reading leaves it unknown.
+    pub(super) fn reset_until(
+        &self,
+        order: &[WriterBudget],
+        rows: Option<&Value>,
+        now: i64,
+        max_age: i64,
+    ) -> Option<f64> {
+        if self.writer.is_some()
+            || self.skipped.len() != order.len()
+            || self.skipped.iter().any(|skip| skip["reason"] != "ceiling")
+        {
+            return None;
+        }
+        let rows = rows?;
+        order
+            .iter()
+            .map(|budget| {
+                quota::reset_after(
+                    rows,
+                    &budget.quota_provider,
+                    budget.remaining_floor_percent,
+                    budget.weekly_floor_percent,
+                    now,
+                    max_age,
+                )
+            })
+            .collect::<Option<Vec<_>>>()?
+            .into_iter()
+            .min()
+            .map(|at| at as f64)
+    }
+
     /// Record model identity and every preceding skip, including when no model was chosen.
     pub(super) fn report(&self) -> Value {
         json!({
