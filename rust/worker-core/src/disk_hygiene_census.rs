@@ -8,6 +8,9 @@ use std::{
     time::SystemTime,
 };
 
+/// A target the count did not reach. Only the count was cut short, so reclamation is not partial.
+const COUNT_LIMIT: &str = "count_budget";
+
 /// Report idle clone targets using the process snapshot already taken for this pass.
 pub fn count_clone_targets(
     report: &mut HygieneReport,
@@ -96,9 +99,12 @@ pub fn count_clone_targets(
                 Err(error) if error.kind() == io::ErrorKind::TimedOut => Some("run_budget"),
                 Err(_) => Some("probe_unavailable"),
             };
+            let cached = scan.unchanged(&item.path);
+            // A cached size skips the measurement that takes the lease: a build may hold it now.
+            let reason = reason.or_else(|| cached.and_then(|_| item.lease().err()));
             let row = Ranked {
                 target: true,
-                cached: scan.unchanged(&item.path),
+                cached,
                 wrapped: scan.passed(&item, true),
                 reason,
                 ..Ranked::default()
@@ -123,7 +129,13 @@ pub fn count_clone_targets(
                 })
             }
             Some("vanished") => (),
-            reason => report.keep_boundary(item.path, reason.unwrap_or("run_budget")),
+            reason => report.keep_boundary(
+                item.path,
+                reason.map_or(COUNT_LIMIT, |reason| match reason {
+                    "run_budget" => COUNT_LIMIT,
+                    other => other,
+                }),
+            ),
         }
     }
     Ok(())
@@ -143,7 +155,7 @@ fn visit_dirs(
     };
     for entry in entries {
         if !permit() {
-            report.keep_boundary(root.to_path_buf(), "discovery_budget");
+            report.keep_boundary(root.to_path_buf(), COUNT_LIMIT);
             break;
         }
         let Some(entry) = candidate_read(entry, root, report) else {

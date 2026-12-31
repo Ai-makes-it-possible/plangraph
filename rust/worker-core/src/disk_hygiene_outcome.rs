@@ -284,4 +284,20 @@ mod tests {
         assert_eq!(row["not_reached"][0]["path"], "/clone");
         assert_eq!(row["not_reached"][0]["bytes"], 7);
     }
+
+    /// A clone count cut short by its time says nothing about reclamation: a drive below its
+    /// cleanup floor that freed nothing is still a failed pass.
+    #[test]
+    #[cfg(target_os = "linux")]
+    fn an_unfinished_clone_count_does_not_hide_zero_progress() {
+        let mut report = HygieneReport::new(Duration::ZERO, false);
+        report
+            .devices
+            .insert(1, outer_drive("/work", 3, 3));
+        report.keep_boundary("/work/hand/clone/rust/target".into(), "count_budget");
+        assert!(!report.partial());
+        let alerts = report.pressure_events();
+        assert_eq!(alerts.len(), 1, "{alerts:?}");
+        assert!(report.summary.error.is_some(), "{report:?}");
+    }
 }
