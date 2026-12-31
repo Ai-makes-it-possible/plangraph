@@ -47,6 +47,11 @@ impl Booking {
 
     /// Read the booking for the exact sealed card handed to native admission.
     pub fn authorize(state: &Path, card: &Value) -> Result<Option<Self>, String> {
+        Self::authorize_at(state, card, chrono::Utc::now().timestamp())
+    }
+
+    /// Authorize at a given time: a pick past its validity must not start.
+    pub fn authorize_at(state: &Path, card: &Value, now: i64) -> Result<Option<Self>, String> {
         let Some(run) = card.get("feeder_pick_run") else {
             return Ok(None);
         };
@@ -60,6 +65,9 @@ impl Booking {
             || !matches!(booking.pick().items.as_slice(), [item] if card["item_keys"] == json!([item.key]))
         {
             return Err("pick launch differs from its booking".into());
+        }
+        if now >= booking.pick().valid_until {
+            return Err("pick_expired".into());
         }
         booking.check_journal(state)?;
         Ok(Some(booking))
@@ -155,7 +163,7 @@ mod tests {
 
     /// Construct a sealed booking for the supplied roster.
     fn booked(state: &Path, keys: &[&str]) -> Booking {
-        let now = chrono::DateTime::from_timestamp(1_760_000_000, 0).unwrap();
+        let now = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp(), 0).unwrap();
         Booking {
             sealed: Sealed::new(
                 now,
@@ -297,6 +305,97 @@ mod tests {
         let owner = json!({"run_id":RUN,"writer_status_path":card["writer_status_path"],
             "feeder_pick_id":ID,"item_keys":[ITEM]});
         assert!(booking.matches(&owner));
+    }
+
+    /// A pick past its validity no longer authorizes a start, whatever its journal says.
+    #[test]
+    fn an_expired_pick_does_not_authorize() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        let booking = booked(state, &[ITEM]);
+        let card = booking.card();
+        fs::write(
+            Booking::path(state, ID).unwrap(),
+            serde_json::to_vec(&booking).unwrap(),
+        )
+        .unwrap();
+        let start = json!({"event":"start","pick_id":ID,"run_id":RUN,"status_path":booking.status});
+        fs::write(state.join("starts.jsonl"), format!("{start}\n")).unwrap();
+        let valid_until = booking.pick().valid_until;
+        assert!(Booking::authorize_at(state, &card, valid_until - 1)
+            .unwrap()
+            .is_some());
+        assert_eq!(
+            Booking::authorize_at(state, &card, valid_until)
+                .err()
+                .as_deref(),
+            Some("pick_expired")
+        );
+    }
+
+    /// A stored booking that is torn, for another pick or for a foreign report path is refused.
+    #[test]
+    fn a_damaged_booking_is_refused_on_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path();
+        assert!(Booking::read(state, ID).unwrap().is_none());
+        assert!(Booking::read(state, "../escape").is_err());
+        let path = Booking::path(state, ID).unwrap();
+        fs::write(&path, b"{").unwrap();
+        assert_eq!(
+            Booking::read(state, ID).err().as_deref(),
+            Some("pick_booking_invalid")
+        );
+        let good = booked(state, &[ITEM]);
+        let mut wrong_pick = serde_json::to_value(&good).unwrap();
+        wrong_pick["sealed"]["pick"]["id"] = json!("run-other");
+        fs::write(&path, wrong_pick.to_string()).unwrap();
+        assert!(Booking::read(state, ID).is_err());
+        let mut wrong_status = good;
+        wrong_status.status = state.join("reviews/status-pick-run-other/status.txt");
+        fs::write(&path, serde_json::to_vec(&wrong_status).unwrap()).unwrap();
+        assert_eq!(
+            Booking::read(state, ID).err().as_deref(),
+            Some("pick_booking_invalid")
+        );
+    }
+
+    /// An owner result matches only the exact run, report path, pick and roster.
+    #[test]
+    fn an_owner_result_must_match_every_identity_field() {
+        let dir = tempfile::tempdir().unwrap();
+        let booking = booked(dir.path(), &[ITEM]);
+        let owner = json!({"run_id":RUN,"writer_status_path":booking.status,
+            "feeder_pick_id":ID,"item_keys":[ITEM]});
+        assert!(booking.matches(&owner));
+        for (field, other) in [
+            ("run_id", json!("run-other")),
+            ("writer_status_path", json!("/elsewhere/status.txt")),
+            ("feeder_pick_id", json!("run-other")),
+            ("item_keys", json!(["demo:OTHER"])),
+        ] {
+            let mut changed = owner.clone();
+            changed[field] = other;
+            assert!(!booking.matches(&changed), "{field}");
+        }
+    }
+
+    /// Report names bind a run only when they carry the pick prefix.
+    #[test]
+    fn report_names_bind_only_pick_runs() {
+        let named = Path::new("/state/runs/run-a/reviews/status-pick-run-a/status.txt");
+        assert_eq!(report_run(named), Some("run-a"));
+        assert!(status_matches(named, Some("run-a")));
+        assert!(!status_matches(named, Some("run-b")));
+        assert!(!status_matches(named, None));
+        let older = Path::new("/state/reviews/status-run-a/status.txt");
+        assert_eq!(report_run(older), None);
+        assert!(status_matches(older, None));
+        assert!(status_matches(older, Some("run-b")));
+        assert_eq!(
+            state(Path::new("/home/x")),
+            Path::new("/home/x/.local/state/plangraph/feeder")
+        );
     }
 
     /// Put the exact dispatch identity in the start journal before native entry.

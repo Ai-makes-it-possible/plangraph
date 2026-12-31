@@ -76,7 +76,8 @@ A tick without a selection withdraws the waiting pick and exposes its
 
 The shared booking validator binds a sealed singleton card to its exact run
 and report path and requires one matching start journal entry; a later
-withdrawn row for the same report path takes that start back. The card and
+withdrawn row for the same report path takes that start back. A pick past its validity
+authorizes no start, at registration as at the start command. The card and
 brief handed to the spawner name the attempt's own report path. A pick is
 sealed only for a single-item proposal, with the reason
 `no-related-ready-item`; a proposal of several items is held with
