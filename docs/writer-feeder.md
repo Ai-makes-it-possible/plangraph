@@ -416,6 +416,8 @@ for every known window leaves strictly more than the floor. An incomplete
 account cannot supply headroom. A fresh observation after a reset can
 restore the first model to the top of the order.
 
+The `claude` pool is fed by the [native Claude observation](writer-feeder-quota.md#native-claude-quota-observations).
+
 The shipped order contains only the native Sol writer. Its existing account
 and booking checks still apply. An additional model can use its center-published
 pool alongside local Codex readings. Additional models use the spawner's
