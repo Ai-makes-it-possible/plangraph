@@ -111,10 +111,12 @@ pub(super) fn resolve_unheld() -> io::Result<Placement> {
 }
 
 fn resolve_unheld_with(
-    config: BuildConfig,
+    mut config: BuildConfig,
     percent: Option<&OsStr>,
     probe: &impl MountProbe,
 ) -> io::Result<Placement> {
+    // Without the pressure record no drive is passed over for being held.
+    config.state = None;
     let admission = Admission {
         preview: true,
         ..Admission::default()

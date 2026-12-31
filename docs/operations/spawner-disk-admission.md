@@ -37,10 +37,12 @@ Invocations that allow legacy placement use `PLANGRAPH_CARGO_TARGET_DIR` or
 is independent.
 
 The local pressure hold applies to native admission, profile placement and
-`host build-target` previews. A held filesystem returns `disk_low` before drive
-selection or inherited pin validation. The startup writability probe resolves
-the target independently of a sampled hold so it can report filesystem access
-while builds are paused. See the
+`host build-target` previews. A held filesystem refuses only a build that uses it
+and is passed over for a work folder or build folder while another configured
+drive has room; it returns `disk_low` when no drive is left, or for an
+inherited pin on the held drive. The startup writability probe resolves the
+target independently of a sampled hold so it can report filesystem access while
+builds are paused. See the
 [profile and native admission checks](../../rust/worker-core/src/cargo_build_profile.rs#L22-L56),
 [child placement](../../rust/worker-core/src/cargo_build_target.rs#L86-L105),
 and [startup writability probe](../../rust/pg-spawnd/src/host_tools.rs#L73-L78).

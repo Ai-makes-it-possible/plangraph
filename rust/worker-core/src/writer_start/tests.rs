@@ -79,8 +79,8 @@ fn a_hold_refuses_only_starts_on_the_held_drive_and_placement_avoids_it() {
     assert_eq!(take().unwrap_err().kind(), io::ErrorKind::StorageFull);
 }
 
-/// A held work drive is passed over for one that is not held; a question about the drives
-/// ignores the hold, and every work drive held refuses.
+/// A held work drive is passed over, for a start and for a question, for one that is not
+/// held; every work drive held refuses.
 #[cfg(unix)]
 #[test]
 fn a_held_work_drive_is_passed_over_for_one_that_is_not_held() {
@@ -103,11 +103,16 @@ fn a_held_work_drive_is_passed_over_for_one_that_is_not_held() {
     };
     let root_of = |mount: &Path| work_disks::worktree_root(mount);
     record(&state, 100, [(1, 4 * GB), (2, 40 * GB)].into(), limits).unwrap();
-    assert_eq!(pick(Intent::Take).unwrap().unwrap().0, root_of(&second));
-    assert_eq!(pick(Intent::Ask).unwrap().unwrap().0, root_of(&first));
-    record(&state, 200, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
-    assert!(pick(Intent::Take).is_err());
-    assert_eq!(pick(Intent::Ask).unwrap().unwrap().0, root_of(&first));
+    for intent in [Intent::Take, Intent::Ask] {
+        assert_eq!(pick(intent).unwrap().unwrap().0, root_of(&second), "{intent:?}");
+    }
+    record(&state, 200, [(1, 40 * GB), (2, 40 * GB)].into(), limits).unwrap();
+    assert_eq!(pick(Intent::Take).unwrap().unwrap().0, root_of(&first));
+    record(&state, 300, [(1, 4 * GB), (2, 4 * GB)].into(), limits).unwrap();
+    for intent in [Intent::Take, Intent::Ask] {
+        let refused = pick(intent).unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::StorageFull, "{intent:?}");
+    }
 }
 
 /// The temp folder of a start counts, the working directory of the process does not.

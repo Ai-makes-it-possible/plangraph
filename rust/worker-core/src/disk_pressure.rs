@@ -334,7 +334,7 @@ pub fn require_capacity_on(state: &Path, places: &[Option<u64>]) -> io::Result<(
     let snapshot = read(state).map_err(|error| {
         io::Error::other(format!("disk_low: cannot read build pressure: {error}"))
     })?;
-    let unknown = places.iter().any(Option::is_none);
+    let unknown = places.is_empty() || places.iter().any(Option::is_none);
     if let Some((device, sample)) = snapshot.devices.into_iter().find(|(device, sample)| {
         sample.held_since.is_some() && (unknown || places.contains(&Some(*device)))
     }) {
@@ -365,11 +365,12 @@ pub(crate) fn admit_placement_with(
     lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     placement: &crate::cargo_build_target::Placement,
 ) -> io::Result<()> {
-    admit_devices_with(lookup, &[placement.device])
+    let checkout = env::current_dir().ok().and_then(|dir| path_device(&dir));
+    admit_devices_with(lookup, &[placement.device, checkout])
 }
 
-/// Admit a build that also uses the devices in `own`: its temp folder and checkout (the
-/// working directory) are added here.
+/// Admit a start that uses the devices in `own` and the temp folder of the environment that
+/// `lookup` reads. A start places its checkout in `own`.
 pub(crate) fn admit_devices_with(
     lookup: &dyn Fn(&str) -> Option<std::ffi::OsString>,
     own: &[Option<u64>],
@@ -379,7 +380,6 @@ pub(crate) fn admit_devices_with(
         .map_or_else(env::temp_dir, Into::into);
     let mut places = own.to_vec();
     places.push(path_device(&temp));
-    places.push(env::current_dir().ok().and_then(|dir| path_device(&dir)));
     admit_on_with(lookup, &places)
 }
 
@@ -405,12 +405,15 @@ pub(crate) fn held_in(state: Option<&Path>) -> std::collections::BTreeSet<u64> {
         .unwrap_or_default()
 }
 
-/// The device a path lies on, `None` when it cannot be read.
+/// The device a path lies on (a folder not made yet lies on that of its nearest existing
+/// parent), `None` when it cannot be read.
 pub(crate) fn path_device(path: &Path) -> Option<u64> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt as _;
-        fs::metadata(path).ok().map(|meta| meta.dev())
+        path.ancestors()
+            .find_map(|dir| fs::metadata(dir).ok())
+            .map(|meta| meta.dev())
     }
     #[cfg(not(unix))]
     {

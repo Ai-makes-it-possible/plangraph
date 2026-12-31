@@ -307,6 +307,7 @@ fn select_work_drive_on(
         preview: intent == Intent::Ask,
         state: crate::cleanup_policy::site_state_from(lookup).ok(),
     };
+    let held = crate::disk_pressure::held_in(choice.state.as_deref());
     work_disks::resolve_worktree(
         mounts.as_deref(),
         percent.as_deref(),
@@ -314,6 +315,13 @@ fn select_work_drive_on(
         rule,
         &choice,
         |mount| {
+            // A held drive takes no new work folder while another one has room.
+            if let Some(device) = device(mount).filter(|device| held.contains(device)) {
+                return Err(io::Error::new(
+                    io::ErrorKind::StorageFull,
+                    format!("disk_low: build hold on device {device}"),
+                ));
+            }
             let space = sample(mount)?;
             let writers = if space.windows_guest {
                 unbuilt.len()
