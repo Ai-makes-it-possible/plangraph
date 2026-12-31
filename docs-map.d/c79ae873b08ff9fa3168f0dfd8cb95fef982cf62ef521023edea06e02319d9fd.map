@@ -1,1 +1,1 @@
-rust/plangraph-cli/src/oversight/** -> docs/host-tools.md
+rust/plangraph-cli/src/oversight/** -> docs/host-tools.md, docs/operations/host-oversight-handoff.md
