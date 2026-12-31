@@ -426,11 +426,7 @@ pub(super) fn maintain(
     }
     let grants = admitted_grants(&admission)?;
     let items: Vec<_> = grants.iter().map(|grant| grant.key.clone()).collect();
-    let live = service.renewed_grants(&items, &grants)?;
-    if live.len() < grants.len() {
-        for grant in live {
-            service.release(grant, None)?;
-        }
+    if service.reconcile_launch_grants(&items, &grants, &admission.detail.claimant)? {
         save_release(state, admission, KEEPER_CLAIM_ENDED, now, false)?;
     }
     Ok(())

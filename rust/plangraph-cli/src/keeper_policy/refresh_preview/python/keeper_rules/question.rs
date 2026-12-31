@@ -1,30 +1,55 @@
 //! Apply the question rule where the Store defines and edits items, and keep `choices.refs`.
 use super::super::{batch::method, delivery::refused, MethodDef, Object, Python, Raw, Result};
 use crate::keeper_policy::question_rules::{self, parse_reference, Reference, KINDS};
-use pg_worker_core::{host_command, run::record::valid_item_key};
+use pg_worker_core::run::record::valid_item_key;
 use serde_json::{json, Value};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
-    process::Command,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
-/// What the Keeper saw of references outside the graph, read before a batch takes the writer;
-/// `None` where the time ran out before it was seen.
-pub(in super::super) type Observed = BTreeMap<Reference, Option<bool>>;
+#[path = "question_projection_lookups.rs"]
+mod lookups;
+#[path = "question_projection.rs"]
+mod projection;
+#[cfg(test)]
+#[path = "question_projection_tests.rs"]
+mod projection_tests;
 
-/// What one request may spend on git lookups, below the 15 s a caller waits for a create.
+/// What the Keeper saw of references outside the graph, read before a batch takes the writer;
+/// `None` where time ran out before it was seen. Every operation shares these facts.
+#[derive(Clone, Default)]
+pub(in super::super) struct Observed {
+    references: Rc<BTreeMap<Reference, Option<bool>>>,
+    incomplete: bool,
+}
+
+impl Observed {
+    /// An empty set of batch observations.
+    pub(in super::super) fn new() -> Self {
+        Self::default()
+    }
+
+    /// Publish a single shared map for the Store's create and edit hooks.
+    fn from_reads(references: BTreeMap<Reference, Option<bool>>, incomplete: bool) -> Self {
+        Self {
+            references: Rc::new(references),
+            incomplete,
+        }
+    }
+
+    /// Return the fact about a reference in the edit's resolved scope.
+    fn get(&self, reference: &Reference) -> Option<&Option<bool>> {
+        self.references.get(reference)
+    }
+}
+
+/// What one request may spend on external lookups, below the 15 s a caller waits for a create.
 const LOOKUP_BUDGET: Duration = Duration::from_secs(8);
 const MAX_REFS: usize = 10;
 const MAX_REF_CHARS: usize = 200;
-/// The audit fields of a running batch belong to it even while the request lock is free.
-const AUDIT_FIELDS: [&str; 4] = [
-    "_oversight_meta_list",
-    "_oversight_ops",
-    "_oversight_fail",
-    "_oversight_denied_written",
-];
-
 /// Whether the rule covers an item of this kind.
 pub(in super::super) fn covers(row: &Value) -> bool {
     row["kind"]
@@ -33,136 +58,11 @@ pub(in super::super) fn covers(row: &Value) -> bool {
 }
 
 /// `choices` as sent or stored: an object, or the JSON text of one.
-fn choices_of(value: &Value) -> Value {
+fn choices_of(value: &Value) -> Cow<'_, Value> {
     value
         .as_str()
         .and_then(|text| serde_json::from_str(text).ok())
-        .unwrap_or_else(|| value.clone())
-}
-
-/// Let other requests run while something outside the database is read.
-fn unlocked<'py, T>(
-    py: &'py Python,
-    store: &Object<'py>,
-    work: impl FnOnce() -> Result<T>,
-) -> Result<T> {
-    if store.attr_or_none("_batch")?.truth()? {
-        return work(); // The batch holds the writer; its references were read before.
-    }
-    let audit = AUDIT_FIELDS
-        .iter()
-        .map(|name| store.attr_or_none(name))
-        .collect::<Result<Vec<_>>>()?;
-    let timing = py.module("plangraph.keeper.timing")?;
-    let outside = timing.method("outside_request_lock", &[])?;
-    let result = py.with(&outside, |_| work());
-    for (name, value) in AUDIT_FIELDS.into_iter().zip(audit) {
-        store.set(name, &value)?;
-    }
-    result
-}
-
-/// The configured checkout and default ref of a project.
-fn repository<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    project: &str,
-) -> Result<Option<(String, String)>> {
-    let git = store.method("_adapter", &[&py.text("git")?])?;
-    if !git.truth()? {
-        return Ok(None);
-    }
-    let project = py.text(project)?;
-    let path = git.method("repo_path", &[&project])?;
-    if !path.truth()? {
-        return Ok(None);
-    }
-    let reference = git.method("repo_ref", &[&project])?;
-    Ok(Some((py.decode(&path)?, py.decode(&reference)?)))
-}
-
-/// Run one read-only git command; `None` when it fails or the request's time is up.
-fn git(repo: &str, args: &[&str], deadline: Instant) -> Option<Vec<u8>> {
-    let left = deadline.saturating_duration_since(Instant::now());
-    if left.is_zero() {
-        return None;
-    }
-    let mut command = Command::new("git");
-    command
-        .arg("-C")
-        .arg(repo)
-        .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0");
-    host_command::output(&mut command, left).ok()
-}
-
-/// A decision in the decisions log, a file on the default branch or a pull request of origin.
-fn opens_outside<'py>(
-    py: &'py Python,
-    store: &Object<'py>,
-    reference: &Reference,
-    deadline: Instant,
-) -> Result<bool> {
-    match reference {
-        Reference::Item(_) => Ok(false),
-        Reference::Decision(id) => {
-            let adapter = store.method("_adapter", &[&py.text("decisions")?])?;
-            if !adapter.truth()? {
-                return Ok(false);
-            }
-            let id = py.text(id)?;
-            unlocked(py, store, || {
-                match adapter
-                    .attr("has")?
-                    .call_preserving_error(&[&id], || Ok(()))?
-                {
-                    Some(found) => found.truth(),
-                    None => {
-                        py.clear_exception(); // An unreadable log opens nothing.
-                        Ok(false)
-                    }
-                }
-            })
-        }
-        Reference::Document { repo, path } => {
-            let Some((checkout, branch)) = repository(py, store, repo)? else {
-                return Ok(false);
-            };
-            unlocked(py, store, || {
-                Ok(py.native(|| {
-                    // A clone without origin's branch has only its own to read. Else the file
-                    // must be on origin's: an old local branch may still hold a removed one.
-                    let name = branch.strip_prefix("refs/heads/").unwrap_or(&branch);
-                    let origin = format!("refs/remotes/origin/{name}");
-                    let list = ["for-each-ref", "--format=%(refname)", &origin];
-                    // Without an answer neither branch is known to be the right one.
-                    let Some(found) = git(&checkout, &list, deadline) else {
-                        return false;
-                    };
-                    let listed = found.split(|b| *b == b'\n').any(|l| l == origin.as_bytes());
-                    let at = if listed { &origin } else { &branch };
-                    git(
-                        &checkout,
-                        &["cat-file", "-t", &format!("{at}:{path}")],
-                        deadline,
-                    )
-                    .is_some_and(|kind| kind.starts_with(b"blob"))
-                }))
-            })
-        }
-        Reference::Pull { repo, number } => {
-            let Some((checkout, _)) = repository(py, store, repo)? else {
-                return Ok(false);
-            };
-            let head = format!("refs/pull/{number}/head");
-            unlocked(py, store, || {
-                Ok(py.native(|| {
-                    let list = ["ls-remote", "--exit-code", "origin", &head];
-                    git(&checkout, &list, deadline).is_some()
-                }))
-            })
-        }
-    }
+        .map_or(Cow::Borrowed(value), Cow::Owned)
 }
 
 /// The parts `row` lacks. Items of the same create open each other, an item never itself.
@@ -176,7 +76,8 @@ fn gaps<'py>(
     deadline: Instant,
 ) -> Result<Vec<String>> {
     let mut cut = false;
-    let mut missing = question_rules::missing(
+    let mut projection_cut = false;
+    let mut missing = question_rules::missing::<String>(
         key.split(':').next().unwrap_or_default(),
         row["description"].as_str().unwrap_or_default(),
         &choices_of(&row["choices"]),
@@ -195,18 +96,24 @@ fn gaps<'py>(
                     cut |= found.is_none();
                     Ok(*found == Some(true))
                 }
-                // A batch holds the writer, so it runs no git here.
-                None if !matches!(outside, Reference::Decision(_))
-                    && store.attr_or_none("_batch")?.truth()? =>
-                {
+                // A batch holds the writer and can only use the facts collected in preflight.
+                None if store.attr_or_none("_batch")?.truth()? => {
+                    projection_cut |= observed.incomplete;
                     Ok(false)
                 }
-                None => opens_outside(py, store, outside, deadline),
+                None => {
+                    let found = lookups::opens_outside(py, store, outside, deadline)?;
+                    cut |= found.is_none();
+                    Ok(found == Some(true))
+                }
             },
         },
     )?;
     if !missing.is_empty() && (cut || Instant::now() >= deadline) {
         missing.push("reference lookups ran out of time; send it again".into());
+    } else if !missing.is_empty() && projection_cut {
+        missing
+            .push("reference lookup planning reached its work limit; send a smaller batch".into());
     }
     Ok(missing)
 }
@@ -317,108 +224,20 @@ pub(in super::super) fn check_edit<'py>(
     Ok(true)
 }
 
-/// Add the references the writer will open for the question `row`.
-fn want(wanted: &mut BTreeSet<Reference>, key: &str, row: &Value) {
-    wanted.extend(question_rules::references(
-        key.split(':').next().unwrap_or_default(),
-        row["description"].as_str().unwrap_or_default(),
-        &choices_of(&row["choices"]),
-    ));
-}
-
-/// Read the references a batch names outside the graph before it takes the writer. Its rows are
-/// followed from operation to operation, so each question is read as the writer will judge it.
+/// Read external references in possible edit scopes before the Store takes the writer.
 pub(in super::super) fn observe<'py>(
     py: &'py Python,
     store: &Object<'py>,
     ops: &[Value],
 ) -> Result<Observed> {
-    let mut wanted = BTreeSet::new();
-    let mut rows = BTreeMap::<String, Value>::new();
-    let mut renamed = BTreeMap::<String, String>::new();
-    for op in ops {
-        let kind = op["op"].as_str().unwrap_or_default();
-        if kind == "create" {
-            let item = &op["item"];
-            let created = item
-                .as_array()
-                .map_or(std::slice::from_ref(item), Vec::as_slice);
-            for row in created {
-                let Some(key) = row_key(row) else { continue };
-                if covers(row) {
-                    want(&mut wanted, &key, row);
-                }
-                rows.insert(key, row.clone());
-            }
-            continue;
-        }
-        let fields = &op["fields"];
-        let decides = kind == "edit" && DECIDING.iter().any(|name| fields.get(name).is_some());
-        if !decides && !matches!(kind, "set_kind" | "rehome") {
-            continue;
-        }
-        let Some(key) = op["key"].as_str() else {
-            continue;
-        };
-        let mut key = super::super::spec_prerequisites::resolve(py, store, key)?;
-        if let Some(to) = renamed.get(&key) {
-            key.clone_from(to);
-        }
-        let mut row = match rows.get(&key) {
-            Some(row) => row.clone(),
-            None => super::super::spec_prerequisites::item(py, store, &key)?,
-        };
-        if row.is_null() {
-            continue; // The writer refuses an unknown key.
-        }
-        match kind {
-            "set_kind" => row["kind"] = op["kind"].clone(),
-            "rehome" => {
-                let (Some(project), Some((_, id))) =
-                    (op["new_project"].as_str(), key.split_once(':'))
-                else {
-                    continue;
-                };
-                let new = format!("{project}:{id}");
-                // The Store refuses a move onto a key in use, so the row stays where it is.
-                if rows.contains_key(&new)
-                    || super::super::spec_prerequisites::resolve(py, store, &new)? != new
-                    || !super::super::spec_prerequisites::item(py, store, &new)?.is_null()
-                {
-                    continue;
-                }
-                for to in renamed.values_mut().filter(|to| **to == key) {
-                    to.clone_from(&new);
-                }
-                renamed.insert(key.clone(), new.clone());
-                key = new;
-            }
-            _ => {
-                for name in DECIDING {
-                    if let Some(value) = fields.get(name) {
-                        row[name] = value.clone();
-                    }
-                }
-                if covers(&row) {
-                    want(&mut wanted, &key, &row);
-                }
-            }
-        }
-        rows.insert(key, row);
-    }
-    let deadline = Instant::now() + LOOKUP_BUDGET;
-    let mut observed = Observed::new();
-    for reference in wanted {
-        if !matches!(reference, Reference::Item(_)) {
-            let found = opens_outside(py, store, &reference, deadline)?;
-            // A git lookup the time cut short says nothing about its reference.
-            let cut = !found
-                && !matches!(reference, Reference::Decision(_))
-                && Instant::now() >= deadline;
-            observed.insert(reference, (!cut).then_some(found));
-        }
-    }
-    Ok(observed)
+    let (wanted, incomplete) = projection::project(py, store, ops)?.into_lookups();
+    lookups::read_observations(
+        wanted,
+        incomplete,
+        Instant::now() + LOOKUP_BUDGET,
+        Instant::now,
+        |reference, deadline| lookups::opens_outside(py, store, reference, deadline),
+    )
 }
 
 static CHOICES: MethodDef = method(c"native_keeper_choices", choices);
@@ -430,7 +249,10 @@ unsafe extern "C" fn choices(original: Raw, args: Raw) -> Raw {
         let value = args.tuple_at(0)?;
         let kind = args.tuple_at(1)?;
         let key = args.tuple_at(2)?;
-        let decoded = value.decode_json::<Value>().ok().map(|v| choices_of(&v));
+        let decoded = value
+            .decode_json::<Value>()
+            .ok()
+            .map(|v| choices_of(&v).into_owned());
         let Some(Value::Object(mut fields)) = decoded else {
             return original.call_preserving_error(&[&value, &kind, &key], || Ok(()));
         };

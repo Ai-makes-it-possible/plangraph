@@ -1,0 +1,28 @@
+project: plangraph
+prerequisites:
+  - {"kind":"held_at_dispatch","value":true}
+cards:
+  LE-DRAFT-LANE-PR-TO-MAIN-GETS-GREEN-CI-GATE-WITHOUT-TESTS:
+    outcome: "Draft shortcuts never publish the protected ci-gate check and ready-for-review triggers the real workflow."
+    read_set:
+      - "deploy/ci-watch/matrix.toml"
+      - "rust/plangraph-cli/src/land/go_verify.rs"
+    write_set:
+      - ".github/workflows/tests.yml"
+      - "rust/pg-spawnd/tests/ci_merge_policy.rs"
+      - "rust/plangraph-cli/tests/ci_workflow_rules.rs"
+      - "docs/ci-gate.md"
+      - "capabilities.d/LE-DRAFT-LANE-PR-TO-MAIN-GETS-GREEN-CI-GATE-WITHOUT-TESTS.toml"
+      - "changelog.d/LE-DRAFT-LANE-PR-TO-MAIN-GETS-GREEN-CI-GATE-WITHOUT-TESTS.md"
+    exports: []
+    forbid_paths:
+      - "tools/"
+      - "src/"
+      - "capabilities.toml"
+    smoke_checks: []
+    check_cmd: "cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'binary(=ci_merge_policy) & test(=draft_lane_admission_keeps_the_required_check_without_suite_selection)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p plangraph-cli --no-tests=fail -E 'binary(=ci_workflow_rules) & test(=every_job_has_a_distinct_name_and_every_pinned_name_exists)' && cargo nextest run --locked --manifest-path rust/Cargo.toml -p pg-spawnd --no-tests=fail -E 'binary(=ci_merge_policy) & test(=full_tier_needs_every_workflow_job)'"
+    heldout_check: null
+    window_class: null
+    risk_tags:
+      - "public-contract"
+    estimate_tokens: 22000
